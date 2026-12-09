@@ -6,7 +6,7 @@ Phases are ordered by dependency, not dates. Items in later phases are intention
 |---|---|---|
 | 1. MVP preview | Built | Usable always-online multi-account IMAP client |
 | 2. Hardening | Next | Trust, distribution and real-world testing |
-| 3. Next features | Planned | Server drafts, Google Calendar and Contacts, more providers |
+| 3. Next features | Planned | Google Calendar and Contacts (with contact photos), more providers |
 | 4. Later | Ideas | Unscheduled |
 
 ## Phase 1: MVP preview (built)
@@ -39,7 +39,7 @@ Implemented and documented in the [user guide](USER_GUIDE.md):
 
 ## Phase 3: Next
 
-- **Server-side drafts:** autosave the composer to the account's Drafts folder over IMAP (APPEND/replace) and resume from there. *Planned, not implemented:* today the composer keeps nothing and asks for confirmation before discarding.
+- **Server-side drafts:** autosave the composer to the account's Drafts folder over IMAP (APPEND/replace) and resume from there. *Implemented:* see the README section "Server drafts".
 - **Gmail OAuth polish** and account re-authentication prompts when a token expires.
 - **Google Calendar** (view and respond to invitations, basic agenda) via Google OAuth.
 - **Google Contacts**, including **contact photos**, feeding recipient suggestions and sender avatars. Contacts would be fetched on demand and held in memory, consistent with the always-online model.

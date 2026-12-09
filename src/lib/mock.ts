@@ -3,6 +3,9 @@
 import type {
   Account,
   Address,
+  DraftDetail,
+  DraftRef,
+  DraftSaved,
   Folder,
   Identity,
   MessageDetail,
@@ -109,6 +112,8 @@ const signatureData: SignaturesData = {
 };
 
 const store = new Map<string, MockMessage[]>();
+// Browser preview only: what a server draft holds beyond a normal message.
+const draftExtras = new Map<number, { bcc: Address[]; identityId: string | null; inReplyTo: string | null }>();
 let notificationsEnabled = true;
 let nextUid = 5000;
 
@@ -171,6 +176,26 @@ function sorted(list: MockMessage[]) {
 
 function str(args: Args, key: string): string {
   return String(args[key] ?? "");
+}
+
+/** Parses "Name <a@b>, c@d" entries from the composer into addresses. */
+function mockAddresses(list: string[]): Address[] {
+  return list.map((entry) => {
+    const m = entry.match(/^(.*)<([^>]*)>\s*$/);
+    return m ? { name: m[1].trim().replace(/^"|"$/g, "") || null, email: m[2].trim() } : { name: null, email: entry.trim() };
+  });
+}
+
+const MOCK_UID_VALIDITY = 1;
+
+/** Removes the draft only when it is exactly this account's message in this folder generation. */
+function removeDraft(accountId: string, ref: DraftRef | null | undefined): boolean {
+  if (!ref || ref.accountId !== accountId || ref.folder !== "Drafts" || ref.uidValidity !== MOCK_UID_VALIDITY) return false;
+  const list = folderMessages(accountId, "Drafts");
+  if (!list.some((m) => m.uid === ref.uid)) return false;
+  store.set(`${accountId}|Drafts`, list.filter((m) => m.uid !== ref.uid));
+  draftExtras.delete(ref.uid);
+  return true;
 }
 
 export async function mockInvoke(command: string, args: Args): Promise<unknown> {
@@ -347,7 +372,65 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const available = identityAccount(message.accountId);
       if (message.identityId && !available.some((identity) => identity.id === message.identityId)) throw "Identity not found";
       if (!message.to.length) throw "At least one recipient is required";
+      removeDraft(message.accountId, message.draft);
       return null;
+    }
+    case "save_draft": {
+      const message = args.message as OutgoingMessage;
+      const previous = (args.previous as DraftRef | null) ?? null;
+      const available = identityAccount(message.accountId);
+      if (message.identityId && !available.some((identity) => identity.id === message.identityId)) throw "Identity not found";
+      const uid = nextUid++;
+      const html = message.html ?? "";
+      // Append first; the previous draft goes only after the new one exists.
+      folderMessages(message.accountId, "Drafts").push({
+        uid,
+        subject: message.subject,
+        from: [{ name: accounts.find((a) => a.id === message.accountId)?.displayName ?? null, email: accounts.find((a) => a.id === message.accountId)?.email ?? "" }],
+        to: mockAddresses(message.to),
+        cc: mockAddresses(message.cc),
+        date: new Date().toISOString(),
+        seen: true,
+        flagged: false,
+        answered: false,
+        size: html.length,
+        messageId: `<mock-draft-${uid}@example.com>`,
+        text: message.body,
+        html,
+      });
+      draftExtras.set(uid, { bcc: mockAddresses(message.bcc), identityId: message.identityId ?? null, inReplyTo: message.inReplyTo });
+      const previousRemoved = removeDraft(message.accountId, previous);
+      return {
+        draft: { accountId: message.accountId, folder: "Drafts", uid, uidValidity: MOCK_UID_VALIDITY },
+        previousRemoved,
+      } satisfies DraftSaved;
+    }
+    case "get_draft": {
+      const accountId = str(args, "accountId");
+      const m = folderMessages(accountId, "Drafts").find((x) => x.uid === args.uid);
+      if (!m) throw "Message no longer exists";
+      const extra = draftExtras.get(m.uid);
+      // Same consent as the reader: remote images only when approved.
+      const hasRemote = /<img\b[^>]*\bsrc="https?:/i.test(m.html);
+      const allow = args.allowRemoteImages === true;
+      const html = hasRemote && !allow ? m.html.replace(/<img\b[^>]*\bsrc="https?:[^>]*>/gi, "") : m.html;
+      return {
+        draft: { accountId, folder: "Drafts", uid: m.uid, uidValidity: MOCK_UID_VALIDITY },
+        message: {
+          uid: m.uid, folder: "Drafts", subject: m.subject, from: m.from, to: m.to, cc: m.cc, replyTo: [], date: m.date,
+          messageId: m.messageId, references: [], html, text: m.text, attachments: [],
+          remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
+        },
+        bcc: extra?.bcc ?? [],
+        inReplyTo: extra?.inReplyTo ?? null,
+        identityId: extra?.identityId ?? null,
+      } satisfies DraftDetail;
+    }
+    case "delete_draft": {
+      const accountId = str(args, "accountId");
+      const ref = args.draft as DraftRef;
+      if (ref.accountId !== accountId) throw "That draft belongs to another account; it was kept.";
+      return removeDraft(accountId, ref);
     }
     case "pick_attachments":
       return [{ path: "C:\\Users\\demo\\Documents\\notes.txt", name: "notes.txt", size: 1_234 }];

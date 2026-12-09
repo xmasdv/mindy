@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Server drafts: autosave to the account's IMAP Drafts folder, resume, and discard with confirmation; drafts are bound to account, folder, UID and UIDVALIDITY and are never stored locally.
+
+### Added
+
 - Open-source community documentation: overhauled README, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), root `SECURITY.md`, `docs/USER_GUIDE.md`, `docs/TRANSLATING.md`, extended `docs/ARCHITECTURE.md` and `docs/ROADMAP.md`.
 - GitHub community files: structured bug report and feature request forms, pull request template, `CODEOWNERS`, and weekly Dependabot updates for npm, Cargo and GitHub Actions.
 
@@ -53,7 +57,7 @@ First preview of the Rust rewrite. It replaces the earlier Thunderbird-based pro
 
 - Unsigned Windows installer: SmartScreen warns on install.
 - Gmail OAuth runs in Google testing mode (100 test users, sign-in expires after seven days).
-- Server-side drafts, Google Calendar and Contacts, and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
+- Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
 [Unreleased]: https://github.com/xmasdv/mindy/commits/main

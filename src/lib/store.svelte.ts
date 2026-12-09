@@ -1,6 +1,7 @@
 // In-memory application state. Mail data never leaves memory (S4).
 import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
 import { selectRow } from "./selection";
+import { resumedDraft } from "./drafts";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { toasts } from "./toast.svelte";
 import { tr } from "$lib/locale.svelte";
@@ -15,6 +16,7 @@ import type {
   Signature,
   UnifiedCursor,
   UnifiedFailure,
+  DraftRef,
 } from "./types";
 
 interface Location {
@@ -721,6 +723,11 @@ class MailStore {
     const loc = this.locationOf(summary);
     if (!loc) return;
     const uid = summary?.uid ?? row;
+    if (this.folders[loc.accountId]?.find((f) => f.path === loc.folder)?.role === "drafts") {
+      this.cursorUid = row;
+      await this.resumeDraft(loc.accountId, uid);
+      return;
+    }
     const view = this.viewKey();
     this.cursorUid = row;
     this.openUid = row;
@@ -949,6 +956,30 @@ class MailStore {
       mode === "forward" ? forwardDraft(account, detail) : replyDraft(account, detail, mode === "replyAll");
   }
 
+  /** Opens a server draft in the composer (its recipients, subject, body, identity, attachments). */
+  async resumeDraft(accountId: string, uid: number) {
+    if (this.compose) {
+      toasts.info(tr("Close the message you are writing before opening a draft.", "Cierra el mensaje que estás redactando antes de abrir un borrador."));
+      return;
+    }
+    try {
+      // Remote images stay blocked until the user approves them, as in the reader.
+      const detail = await api.getDraft(accountId, uid, false);
+      if (this.compose) return;
+      this.compose = resumedDraft(accountId, detail);
+    } catch (e) {
+      toasts.error(tr(`Could not open the draft: ${errorMessage(e)}`, `No se pudo abrir el borrador: ${errorMessage(e)}`));
+    }
+  }
+
+  /** The Drafts folder changed on the server; refresh what is on screen. */
+  async draftsChanged(accountId: string) {
+    const drafts = this.folders[accountId]?.find((f) => f.role === "drafts");
+    if (!drafts) return;
+    void this.refreshStatus(accountId, [drafts.path]);
+    if (this.current?.accountId === accountId && this.current.folder === drafts.path) await this.refresh();
+  }
+
   // ---------- Signatures ----------
 
   /** Loads the saved signatures once; later calls reuse the result. */
@@ -1000,6 +1031,7 @@ class MailStore {
     recipients: { to: string[]; cc: string[]; bcc: string[] },
     content: { html: string; text: string; attachments: { path: string }[]; forward: ForwardAttachments | null },
     identityId: string | null = null,
+    saved: DraftRef | null = null,
   ) {
     await api.sendMessage({
       accountId: draft.accountId,
@@ -1014,8 +1046,10 @@ class MailStore {
       references: draft.references,
       attachments: content.attachments,
       forwardAttachments: content.forward ?? undefined,
+      draft: saved,
     });
     toasts.success(tr("Message sent", "Mensaje enviado"));
+    if (saved !== null) void this.draftsChanged(draft.accountId);
     if ((draft.mode === "reply" || draft.mode === "replyAll") && this.detail) {
       const m = this.find(this.openUid);
       if (m) m.answered = true;

@@ -46,6 +46,35 @@ pub fn build_message_with_identity(
     files: &[FileAttachment],
     identity: Option<&Identity>,
 ) -> AppResult<Message> {
+    build_inner(account, outgoing, files, identity, false)
+}
+
+/// Formats an unsent draft for the server's Drafts folder. Unlike a message to
+/// send it may have no recipients and keeps Bcc; the identity is recorded in an
+/// `X-Mindy-Identity` header so resuming the draft can select it again.
+pub fn build_draft(
+    account: &Account,
+    outgoing: &OutgoingMessage,
+    files: &[FileAttachment],
+    identity: Option<&Identity>,
+) -> AppResult<Vec<u8>> {
+    let mut raw = Vec::new();
+    if let Some(identity) = identity {
+        raw.extend_from_slice(format!("{IDENTITY_HEADER}: {}\r\n", identity.id).as_bytes());
+    }
+    raw.extend(build_inner(account, outgoing, files, identity, true)?.formatted());
+    Ok(raw)
+}
+
+pub const IDENTITY_HEADER: &str = "X-Mindy-Identity";
+
+fn build_inner(
+    account: &Account,
+    outgoing: &OutgoingMessage,
+    files: &[FileAttachment],
+    identity: Option<&Identity>,
+    draft: bool,
+) -> AppResult<Message> {
     if outgoing.account_id != account.id || outgoing.identity_id.as_deref() != identity.map(|i| i.id.as_str()) {
         return Err(AppError::Invalid("Identity not found".into()));
     }
@@ -66,7 +95,7 @@ pub fn build_message_with_identity(
     let to = parse_recipients(&outgoing.to)?;
     let cc = parse_recipients(&outgoing.cc)?;
     let bcc = parse_recipients(&outgoing.bcc)?;
-    if to.is_empty() && cc.is_empty() && bcc.is_empty() {
+    if !draft && to.is_empty() && cc.is_empty() && bcc.is_empty() {
         return Err(AppError::Invalid("Add at least one recipient".into()));
     }
 
@@ -79,8 +108,13 @@ pub fn build_message_with_identity(
             uuid::Uuid::new_v4().simple(),
             from_address.domain()
         )));
-    // The account remains the SMTP envelope sender, even when From is an alias.
-    if identity.is_some() {
+    if draft {
+        // Never sent: the envelope only satisfies the builder when there are no recipients.
+        let envelope = lettre::address::Envelope::new(Some(from_address.clone()), vec![from_address.clone()])
+            .map_err(|e| AppError::Invalid(e.to_string()))?;
+        builder = builder.envelope(envelope).keep_bcc();
+    } else if identity.is_some() {
+        // The account remains the SMTP envelope sender, even when From is an alias.
         let recipients = to.iter().chain(&cc).chain(&bcc).map(|mailbox| mailbox.email.clone()).collect();
         let envelope = lettre::address::Envelope::new(Some(from_address.clone()), recipients)
             .map_err(|e| AppError::Invalid(e.to_string()))?;
@@ -240,6 +274,7 @@ mod tests {
             references: vec![],
             attachments: vec![],
             forward_attachments: None,
+            draft: None,
         }
     }
 

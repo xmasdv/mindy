@@ -1,6 +1,7 @@
 mod css;
 pub mod commands;
 pub mod compose;
+pub mod drafts;
 pub mod error;
 pub mod folder_management;
 pub mod imap;
@@ -141,6 +142,9 @@ pub fn run() {
             commands::save_attachment,
             commands::pick_attachments,
             commands::describe_attachments,
+            commands::save_draft,
+            commands::get_draft,
+            commands::delete_draft,
             commands::list_identities,
             commands::save_identity,
             commands::delete_identity,

@@ -70,7 +70,7 @@ Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> or <kbd>/</kbd>
 5. **Attach** files with the picker or by dragging them onto the composer ("Drop files to attach"). The total of attachments (including forwarded ones) may not exceed **25 MB**. Forwarding includes the original attachments by default; they are fetched from the server at send time and never cached.
 6. Press **Send** or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>.
 
-Mindy does not save drafts: closing a composer with changes asks you to confirm ("Your changes will be lost. Mindy does not save drafts locally."). Server-side drafts are [planned](ROADMAP.md).
+Drafts are saved on the server, never on your computer. While you write, Mindy autosaves the message about four seconds after your last edit, and again when you close the composer, into the Drafts folder your server advertises (the IMAP `\\Drafts` special-use role). Open a message in **Drafts** to resume it. **Discard** asks for confirmation and deletes the server copy. Sending a message removes its draft after the server accepts the message. If your server advertises no Drafts folder, Mindy shows an error instead of guessing a folder. Remote images in a resumed draft stay blocked until you choose **Show images** or **Remove images and continue**. See the README section "Server drafts" for the exact replacement and deletion rules.
 
 Mail is sent through your account's SMTP server. After sending, a copy is appended to your Sent folder, except on Gmail, which files sent mail itself.
 
@@ -171,7 +171,6 @@ For bugs, [open an issue](https://github.com/xmasdv/mindy/issues/new/choose) and
 
 These are on the [roadmap](ROADMAP.md) but **not implemented**:
 
-- Server-side drafts (autosave to your Drafts folder).
 - Google Calendar and Google Contacts, including contact photos.
 - Microsoft OAuth (Outlook, Microsoft 365).
 - Signed Windows installers and a published automatic update channel.

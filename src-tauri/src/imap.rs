@@ -421,7 +421,7 @@ pub async fn fetch_raw(session: &mut ImapSession, folder: &str, uid: u32, peek: 
         .ok_or_else(|| AppError::Imap("Message no longer exists".into()))
 }
 
-fn parsed_addresses(addr: Option<&mail_parser::Address<'_>>) -> Vec<Address> {
+pub(crate) fn parsed_addresses(addr: Option<&mail_parser::Address<'_>>) -> Vec<Address> {
     addr.map(|a| {
         a.iter()
             .filter_map(|x| {

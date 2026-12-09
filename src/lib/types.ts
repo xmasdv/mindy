@@ -160,6 +160,33 @@ export interface OutgoingMessage {
   attachments?: { path: string }[];
   /** Attachments of the forwarded message, re-fetched from the server at send time. */
   forwardAttachments?: ForwardAttachments;
+  /** Server draft removed by the backend after a successful send (only if it belongs to accountId). */
+  draft?: DraftRef | null;
+}
+
+/** Where a draft lives. A UID is only meaningful with its account, folder and UIDVALIDITY. */
+export interface DraftRef {
+  accountId: string;
+  folder: string;
+  uid: number;
+  uidValidity: number;
+}
+
+/** Outcome of replacing the server draft. */
+export interface DraftSaved {
+  /** The new draft; null when the server did not let the backend identify it with certainty. */
+  draft: DraftRef | null;
+  /** False when there was no previous draft or it was kept (no UIDPLUS). */
+  previousRemoved: boolean;
+}
+
+/** A draft read back from the server for editing. */
+export interface DraftDetail {
+  draft: DraftRef;
+  message: MessageDetail;
+  bcc: Address[];
+  inReplyTo: string | null;
+  identityId: string | null;
 }
 
 export interface ForwardAttachments {

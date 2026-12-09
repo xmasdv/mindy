@@ -58,7 +58,18 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Shortcuts | Thunderbird-style keys: <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, and more. Press <kbd>?</kbd> in the app. |
 | Updates | Opt-in signed updater. It is compiled out unless a trusted public key and an HTTPS endpoint are embedded, and it never installs without your confirmation. |
 
-Planned, **not** implemented yet: server-side drafts (autosave to the Drafts folder), Google Calendar and Contacts, Microsoft OAuth, signed releases. See the [roadmap](docs/ROADMAP.md).
+Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), Microsoft OAuth, signed releases. See the [roadmap](docs/ROADMAP.md).
+
+## Server drafts
+
+While you write, Mindy saves the message to the account's **Drafts** folder on the IMAP server a few seconds after you stop typing, and again when you close the composer. Nothing is kept on this computer.
+
+- **Folder:** only a folder the server advertises with the SPECIAL-USE `\Drafts` attribute is used; Mindy never guesses by name. If there is none, saving fails with an explanation and the composer stays open (mark a Drafts folder in your provider's settings, then try again).
+- **Replacing:** each save appends the new copy first. Only after the server confirms it, the previous copy is removed by its UID (`UID STORE \Deleted` + `UID EXPUNGE`). That needs the UIDPLUS extension; without it Mindy keeps the earlier copies (and tells you once) rather than risk a mailbox-wide `EXPUNGE`. A failed save leaves the previous draft untouched, and saves are never retried automatically.
+- **Identity of a draft:** Mindy remembers each saved draft as account + folder + UID + UIDVALIDITY, taken from the server's `APPENDUID` answer or, without it, from a search that must match exactly one DRAFT-flagged message by Message-ID; if that is not certain the previous copy is kept. A draft is deleted only for the same account, in that account's Drafts folder, while UIDVALIDITY is unchanged. Changing the sender account leaves the old account's draft untouched and starts a new draft for the new account.
+- **Resume:** open a message in the Drafts folder to continue it in the composer, with its recipients (including Bcc), subject, formatted body and sender identity. Remote images stay blocked, as in the reader, and saving is paused until you show them (**Show images**) or choose **Remove images and continue**. Attachments are re-read from the draft on the server, like forwarded attachments.
+- **Sending** removes the draft after the server accepted the message. **Discard** asks for confirmation and deletes the saved draft.
+- **Limitations:** recipients that are not valid addresses yet are not stored in the draft. The sender identity is recorded in an `X-Mindy-Identity` header that only Mindy reads. If the server does not let Mindy find the new copy again, the previous copy is kept. Closing the whole app mid-edit saves nothing beyond the last autosave.
 
 ## Install
 
