@@ -1,0 +1,52 @@
+name: Release preview
+
+# Builds an unsigned Windows installer and attaches it to a draft
+# prerelease when a version tag (for example v0.1.0) is pushed.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run backend tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build installer and draft release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional: enables "Sign in with Google" in the build. Without
+          # these repository secrets the app offers IMAP sign-in only.
+          MINDY_GOOGLE_CLIENT_ID: ${{ secrets.MINDY_GOOGLE_CLIENT_ID }}
+          MINDY_GOOGLE_CLIENT_SECRET: ${{ secrets.MINDY_GOOGLE_CLIENT_SECRET }}
+        with:
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('preview-{0}', github.run_number) }}
+          releaseName: Mindy ${{ github.ref_type == 'tag' && github.ref_name || format('preview {0}', github.run_number) }}
+          releaseBody: |
+            Unsigned Windows preview of Mindy. Windows SmartScreen may warn before installing.
+            Gmail sign-in works only for registered test users while Google verification is pending.
+          releaseDraft: true
+          prerelease: true
