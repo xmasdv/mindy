@@ -4,6 +4,7 @@ import { emptyDraft, forwardDraft, isInbox, replyDraft, type ComposeDraft } from
 import { toasts } from "./toast.svelte";
 import type {
   Account,
+  Address,
   Folder,
   FolderStatus,
   ForwardAttachments,
@@ -47,6 +48,25 @@ class MailStore {
   /** Unread counts from IMAP STATUS: account id -> folder path -> status. */
   status = $state<Record<string, Record<string, FolderStatus>>>({});
   notificationsEnabled = $state(true);
+
+  /** Addresses learned from loaded messages only, scoped to the account and session. */
+  recipientMemory = $state<Record<string, Address[]>>({});
+
+  private rememberRecipients(accountId: string, messages: (MessageSummary | MessageDetail)[]) {
+    const addresses = this.recipientMemory[accountId] ?? [];
+    const known = new Set(addresses.map((a) => a.email.trim().toLowerCase()));
+    for (const message of messages) {
+      const all = [...message.from, ...message.to, ...("cc" in message ? [...message.cc, ...message.replyTo] : [])];
+      for (const address of all) {
+        const key = address.email.trim().toLowerCase();
+        if (key && !known.has(key)) {
+          known.add(key);
+          addresses.push({ ...address });
+        }
+      }
+    }
+    this.recipientMemory[accountId] = addresses;
+  }
 
   messages = $state<MessageSummary[]>([]);
   total = $state(0);
@@ -269,6 +289,7 @@ class MailStore {
     }
     this.accounts = this.accounts.filter((a) => a.id !== accountId);
     delete this.folders[accountId];
+    delete this.recipientMemory[accountId];
     delete this.status[accountId];
     delete this.expanded[accountId];
     for (const key of [...this.detailCache.keys()]) {
@@ -338,6 +359,7 @@ class MailStore {
     try {
       const page = await api.listUnifiedInbox(null);
       if (token !== this.listToken) return;
+      for (const message of page.messages) if (message.accountId) this.rememberRecipients(message.accountId, [message]);
       this.messages = this.tagRows(page.messages);
       this.total = page.total;
       this.page = 0;
@@ -360,6 +382,7 @@ class MailStore {
     try {
       const page = await api.listUnifiedInbox(cursor);
       if (token !== this.listToken) return;
+      for (const message of page.messages) if (message.accountId) this.rememberRecipients(message.accountId, [message]);
       const fresh = this.tagRows(page.messages);
       const known = new Set(this.messages.map((m) => this.rowId(m)));
       const added = fresh.filter((m) => !known.has(this.rowId(m)));
@@ -386,6 +409,7 @@ class MailStore {
     try {
       const page = await api.listMessages(loc.accountId, loc.folder, 0, PAGE_SIZE);
       if (token !== this.listToken) return;
+      this.rememberRecipients(loc.accountId, page.messages);
       this.messages = [...page.messages].sort(byNewest);
       this.total = page.total;
       this.page = 0;
@@ -409,6 +433,7 @@ class MailStore {
     try {
       const page = await api.listMessages(loc.accountId, loc.folder, next, PAGE_SIZE);
       if (token !== this.listToken) return;
+      this.rememberRecipients(loc.accountId, page.messages);
       const known = new Set(this.messages.map((m) => m.uid));
       const fresh = page.messages.filter((m) => !known.has(m.uid));
       this.messages = [...this.messages, ...fresh.sort(byNewest)];
@@ -441,6 +466,7 @@ class MailStore {
     try {
       const page = await api.searchMessages(loc.accountId, loc.folder, q);
       if (token !== this.listToken) return;
+      this.rememberRecipients(loc.accountId, page.messages);
       this.messages = [...page.messages].sort(byNewest);
       this.total = page.total;
       this.keepCursorValid();
@@ -530,6 +556,7 @@ class MailStore {
     this.detailLoading = true;
     try {
       const detail = await api.getMessage(loc.accountId, loc.folder, uid);
+      this.rememberRecipients(loc.accountId, [detail]);
       this.detailCache.set(key, detail);
       if (token !== this.detailToken) return;
       this.detail = detail;

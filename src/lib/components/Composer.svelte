@@ -10,6 +10,7 @@
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import RichTextEditor from "./RichTextEditor.svelte";
+  import RecipientInput from "./RecipientInput.svelte";
 
   /** Same limit the backend enforces on the attachments of one message. */
   const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -23,7 +24,7 @@
   let sending = $state(false);
   let error = $state<string | null>(null);
   let confirmDiscard = $state(false);
-  let toEl: HTMLInputElement;
+  let toEl = $state<HTMLInputElement>();
 
   // Rich-text body. The editor is created once the saved signatures are known,
   // so the default signature is part of its first content.
@@ -158,7 +159,7 @@
     const bcc = parseAddressList(draft.bcc);
     if (!to.length && !cc.length && !bcc.length) {
       error = "Add at least one recipient.";
-      toEl.focus();
+      toEl?.focus();
       return;
     }
     const invalid = [...invalidRecipients(draft.to), ...invalidRecipients(draft.cc), ...invalidRecipients(draft.bcc)];
@@ -168,7 +169,7 @@
     }
     if (!to.length) {
       error = "Add at least one recipient in To.";
-      toEl.focus();
+      toEl?.focus();
       return;
     }
     if (!editor) return;
@@ -234,22 +235,22 @@
           </select>
         </label>
       {/if}
-      <label class="row">
+      <div class="row">
         <span>To</span>
-        <input bind:this={toEl} class="bare" bind:value={draft.to} spellcheck="false" autocomplete="off" placeholder="name@example.com, …" disabled={sending} />
+        <RecipientInput label="To" bind:input={toEl} bind:value={draft.to} memory={mail.recipientMemory} accountId={draft.accountId} placeholder="name@example.com, …" disabled={sending} />
         {#if !showCcBcc}
           <button class="cc-toggle" type="button" onclick={() => (showCcBcc = true)}>Cc Bcc</button>
         {/if}
-      </label>
+      </div>
       {#if showCcBcc}
-        <label class="row">
+        <div class="row">
           <span>Cc</span>
-          <input class="bare" bind:value={draft.cc} spellcheck="false" autocomplete="off" disabled={sending} />
-        </label>
-        <label class="row">
+          <RecipientInput label="Cc" bind:value={draft.cc} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
+        </div>
+        <div class="row">
           <span>Bcc</span>
-          <input class="bare" bind:value={draft.bcc} spellcheck="false" autocomplete="off" disabled={sending} />
-        </label>
+          <RecipientInput label="Bcc" bind:value={draft.bcc} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
+        </div>
       {/if}
       <label class="row">
         <span>Subject</span>
