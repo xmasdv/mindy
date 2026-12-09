@@ -1,0 +1,546 @@
+//! Always-online IMAP access. Nothing fetched here is written to disk.
+
+use std::sync::Arc;
+
+use async_imap::types::{Fetch, Flag, NameAttribute};
+use async_imap::{Authenticator, Client, Session};
+use futures::TryStreamExt;
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
+
+use crate::error::{AppError, AppResult};
+use crate::model::{
+    Account, Address, AttachmentInfo, Folder, MessageDetail, MessagePage, MessageSummary, Security,
+};
+use crate::paging::page_sequence;
+use crate::sanitize::{sanitize_html, text_to_html};
+
+pub type ImapSession = Session<TlsStream<TcpStream>>;
+
+/// What an account signs in with, resolved from the credential store.
+pub enum Credential {
+    Password(String),
+    /// An OAuth 2.0 access token, used with SASL XOAUTH2.
+    Bearer(String),
+}
+
+
+struct XOAuth2(String);
+
+impl Authenticator for XOAuth2 {
+    type Response = String;
+    fn process(&mut self, _challenge: &[u8]) -> String {
+        self.0.clone()
+    }
+}
+
+fn tls_connector() -> TlsConnector {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    TlsConnector::from(Arc::new(config))
+}
+
+async fn tls_wrap(host: &str, tcp: TcpStream) -> AppResult<TlsStream<TcpStream>> {
+    let name = rustls::pki_types::ServerName::try_from(host.to_owned())
+        .map_err(|_| AppError::Invalid(format!("Invalid server name: {host}")))?;
+    tls_connector()
+        .connect(name, tcp)
+        .await
+        .map_err(|e| AppError::Network(format!("TLS with {host} failed: {e}")))
+}
+
+/// Opens an authenticated IMAP session for an account.
+pub async fn connect(account: &Account, credential: &Credential) -> AppResult<ImapSession> {
+    let host = account.imap.host.as_str();
+    let tcp = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        TcpStream::connect((host, account.imap.port)),
+    )
+    .await
+    .map_err(|_| AppError::Network(format!("{host} did not answer")))??;
+
+    let stream = match account.imap.security {
+        Security::Tls => tls_wrap(host, tcp).await?,
+        Security::StartTls => {
+            let mut plain = Client::new(tcp);
+            plain
+                .read_response()
+                .await?
+                .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
+            plain.run_command_and_check_ok("STARTTLS", None).await?;
+            tls_wrap(host, plain.into_inner()).await?
+        }
+    };
+
+    let mut client = Client::new(stream);
+    client
+        .read_response()
+        .await?
+        .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
+
+    let session = match credential {
+        Credential::Password(password) => client
+            .login(&account.username, password)
+            .await
+            .map_err(|(e, _)| AppError::Auth(error_text(e)))?,
+        Credential::Bearer(token) => client
+            .authenticate(
+                "XOAUTH2",
+                XOAuth2(crate::oauth::xoauth2_response(&account.username, token)),
+            )
+            .await
+            .map_err(|(e, _)| AppError::Auth(error_text(e)))?,
+    };
+    Ok(session)
+}
+
+fn error_text(err: async_imap::error::Error) -> String {
+    match err {
+        async_imap::error::Error::No(m) | async_imap::error::Error::Bad(m) => m,
+        other => other.to_string(),
+    }
+}
+
+/// Decodes a raw header value, including RFC 2047 encoded words.
+pub fn decode_header_value(raw: &[u8]) -> String {
+    // Line breaks would end the synthetic header early.
+    let value: Vec<u8> = raw
+        .iter()
+        .map(|&b| if b == b'\r' || b == b'\n' { b' ' } else { b })
+        .collect();
+    let mut header = Vec::with_capacity(value.len() + 16);
+    header.extend_from_slice(b"Subject: ");
+    header.extend_from_slice(&value);
+    header.extend_from_slice(b"\r\n\r\n");
+    mail_parser::MessageParser::default()
+        .parse(&header)
+        .and_then(|m| m.subject().map(str::to_owned))
+        .unwrap_or_else(|| String::from_utf8_lossy(&value).trim().to_string())
+}
+
+/// Quotes a string for an IMAP command argument.
+pub fn quote(value: &str) -> String {
+    let escaped = value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(['\r', '\n'], " ");
+    format!("\"{escaped}\"")
+}
+
+fn role_of(name: &str, attributes: &[NameAttribute<'_>]) -> Option<String> {
+    if name.eq_ignore_ascii_case("INBOX") {
+        return Some("inbox".into());
+    }
+    attributes.iter().find_map(|a| match a {
+        NameAttribute::Sent => Some("sent".into()),
+        NameAttribute::Drafts => Some("drafts".into()),
+        NameAttribute::Trash => Some("trash".into()),
+        NameAttribute::Junk => Some("junk".into()),
+        NameAttribute::Archive => Some("archive".into()),
+        NameAttribute::All => Some("all".into()),
+        NameAttribute::Flagged => Some("flagged".into()),
+        _ => None,
+    })
+}
+
+pub async fn list_folders(session: &mut ImapSession) -> AppResult<Vec<Folder>> {
+    let names: Vec<_> = session.list(Some(""), Some("*")).await?.try_collect().await?;
+    let mut folders: Vec<Folder> = names
+        .iter()
+        .map(|n| {
+            let path = n.name().to_string();
+            let delimiter = n.delimiter().map(str::to_owned);
+            let name = match &delimiter {
+                Some(d) if !d.is_empty() => path.rsplit(d.as_str()).next().unwrap_or(&path).to_string(),
+                _ => path.clone(),
+            };
+            Folder {
+                role: role_of(&path, n.attributes()),
+                selectable: !n.attributes().iter().any(|a| matches!(a, NameAttribute::NoSelect)),
+                name,
+                path,
+                delimiter,
+            }
+        })
+        .collect();
+    folders.sort_by_key(|f| (f.role.as_deref() != Some("inbox"), f.role.is_none(), f.path.to_lowercase()));
+    Ok(folders)
+}
+
+fn addresses(list: Option<&Vec<async_imap::imap_proto::Address<'_>>>) -> Vec<Address> {
+    list.map(|items| {
+        items
+            .iter()
+            .filter_map(|a| {
+                let mailbox = a.mailbox.as_deref().map(|m| String::from_utf8_lossy(m).into_owned())?;
+                let email = match a.host.as_deref() {
+                    Some(host) => format!("{}@{}", mailbox, String::from_utf8_lossy(host)),
+                    None => mailbox,
+                };
+                let name = a
+                    .name
+                    .as_deref()
+                    .map(decode_header_value)
+                    .filter(|n| !n.trim().is_empty());
+                Some(Address { name, email })
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn summary(fetch: &Fetch) -> Option<MessageSummary> {
+    let uid = fetch.uid?;
+    let envelope = fetch.envelope();
+    let flags: Vec<Flag<'_>> = fetch.flags().collect();
+    Some(MessageSummary {
+        uid,
+        subject: envelope
+            .and_then(|e| e.subject.as_deref())
+            .map(decode_header_value)
+            .unwrap_or_default(),
+        from: addresses(envelope.and_then(|e| e.from.as_ref())),
+        to: addresses(envelope.and_then(|e| e.to.as_ref())),
+        date: fetch.internal_date().map(|d| d.to_rfc3339()),
+        seen: flags.contains(&Flag::Seen),
+        flagged: flags.contains(&Flag::Flagged),
+        answered: flags.contains(&Flag::Answered),
+        size: fetch.size.unwrap_or(0),
+    })
+}
+
+const SUMMARY_ITEMS: &str = "(UID FLAGS ENVELOPE INTERNALDATE RFC822.SIZE)";
+
+pub async fn list_messages(
+    session: &mut ImapSession,
+    folder: &str,
+    page: u32,
+    page_size: u32,
+) -> AppResult<MessagePage> {
+    let mailbox = session.examine(folder).await?;
+    let mut messages = Vec::new();
+    if let Some(seq) = page_sequence(mailbox.exists, page, page_size) {
+        let fetches: Vec<Fetch> = session.fetch(seq, SUMMARY_ITEMS).await?.try_collect().await?;
+        messages = fetches.iter().filter_map(summary).collect();
+        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+    }
+    Ok(MessagePage {
+        folder: folder.to_string(),
+        total: mailbox.exists,
+        page,
+        page_size,
+        messages,
+    })
+}
+
+/// Searches the folder on the server and returns the newest matches.
+pub async fn search(
+    session: &mut ImapSession,
+    folder: &str,
+    query: &str,
+    limit: usize,
+) -> AppResult<MessagePage> {
+    session.examine(folder).await?;
+    let mut uids: Vec<u32> = session
+        .uid_search(format!("CHARSET UTF-8 TEXT {}", quote(query)))
+        .await?
+        .into_iter()
+        .collect();
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    uids.truncate(limit);
+    let mut messages = Vec::new();
+    if !uids.is_empty() {
+        let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let fetches: Vec<Fetch> = session.uid_fetch(set, SUMMARY_ITEMS).await?.try_collect().await?;
+        messages = fetches.iter().filter_map(summary).collect();
+        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+    }
+    Ok(MessagePage {
+        folder: folder.to_string(),
+        total: messages.len() as u32,
+        page: 0,
+        page_size: limit as u32,
+        messages,
+    })
+}
+
+async fn fetch_raw(session: &mut ImapSession, folder: &str, uid: u32, peek: bool) -> AppResult<Vec<u8>> {
+    if peek {
+        session.examine(folder).await?;
+    } else {
+        session.select(folder).await?;
+    }
+    let item = if peek { "BODY.PEEK[]" } else { "BODY[]" };
+    let fetches: Vec<Fetch> = session.uid_fetch(uid.to_string(), item).await?.try_collect().await?;
+    fetches
+        .iter()
+        .find_map(|f| f.body().map(<[u8]>::to_vec))
+        .ok_or_else(|| AppError::Imap("Message no longer exists".into()))
+}
+
+fn parsed_addresses(addr: Option<&mail_parser::Address<'_>>) -> Vec<Address> {
+    addr.map(|a| {
+        a.iter()
+            .filter_map(|x| {
+                Some(Address {
+                    name: x.name().map(str::to_owned),
+                    email: x.address()?.to_string(),
+                })
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Builds the reader view of a raw RFC 5322 message.
+pub fn parse_message(raw: &[u8], folder: &str, uid: u32) -> AppResult<MessageDetail> {
+    use base64::Engine;
+    use mail_parser::{MessageParser, MimeHeaders};
+
+    let message = MessageParser::default()
+        .parse(raw)
+        .ok_or_else(|| AppError::Imap("Could not read the message".into()))?;
+
+    let text = message.body_text(0).map(|t| t.into_owned()).unwrap_or_default();
+    // Use the HTML body only when the message has a real text/html part;
+    // mail-parser otherwise synthesizes HTML from the text body.
+    let has_html_part = message.html_body.iter().any(|&id| {
+        message
+            .parts
+            .get(id as usize)
+            .is_some_and(|p| matches!(p.body, mail_parser::PartType::Html(_)))
+    });
+    let mut html = match message.body_html(0) {
+        Some(h) if has_html_part => h.into_owned(),
+        _ => text_to_html(&text),
+    };
+
+    let mut attachments = Vec::new();
+    for (index, part) in message.attachments().enumerate() {
+        let content_type = part
+            .content_type()
+            .map(|c| match c.subtype() {
+                Some(sub) => format!("{}/{}", c.ctype(), sub),
+                None => c.ctype().to_string(),
+            })
+            .unwrap_or_else(|| "application/octet-stream".into());
+        // Inline images referenced by Content-ID become data URIs so they
+        // render without any network access.
+        if let Some(cid) = part.content_id() {
+            let reference = format!("cid:{}", cid.trim_matches(|c| c == '<' || c == '>'));
+            if content_type.starts_with("image/") && html.contains(&reference) {
+                let data = base64::engine::general_purpose::STANDARD.encode(part.contents());
+                html = html.replace(&reference, &format!("data:{content_type};base64,{data}"));
+                continue;
+            }
+        }
+        attachments.push(AttachmentInfo {
+            index,
+            filename: part
+                .attachment_name()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("attachment-{}", index + 1)),
+            content_type,
+            size: part.contents().len(),
+        });
+    }
+
+    Ok(MessageDetail {
+        uid,
+        folder: folder.to_string(),
+        subject: message.subject().unwrap_or_default().to_string(),
+        from: parsed_addresses(message.from()),
+        to: parsed_addresses(message.to()),
+        cc: parsed_addresses(message.cc()),
+        reply_to: parsed_addresses(message.reply_to()),
+        date: message.date().map(|d| d.to_rfc3339()),
+        message_id: message.message_id().map(str::to_owned),
+        references: message
+            .references()
+            .as_text_list()
+            .map(|l| l.into_iter().map(|s| s.to_string()).collect())
+            .unwrap_or_default(),
+        html: sanitize_html(&html),
+        text,
+        attachments,
+    })
+}
+
+/// Fetches and parses a message. Opening a message marks it as read, like
+/// every mail client does.
+pub async fn get_message(session: &mut ImapSession, folder: &str, uid: u32) -> AppResult<MessageDetail> {
+    let raw = fetch_raw(session, folder, uid, false).await?;
+    parse_message(&raw, folder, uid)
+}
+
+/// Returns one attachment's bytes, fetched fresh from the server.
+pub async fn get_attachment(
+    session: &mut ImapSession,
+    folder: &str,
+    uid: u32,
+    index: usize,
+) -> AppResult<(String, Vec<u8>)> {
+    use mail_parser::{MessageParser, MimeHeaders};
+    let raw = fetch_raw(session, folder, uid, true).await?;
+    let message = MessageParser::default()
+        .parse(&raw)
+        .ok_or_else(|| AppError::Imap("Could not read the message".into()))?;
+    let part = message
+        .attachments()
+        .nth(index)
+        .ok_or_else(|| AppError::Invalid("Attachment not found".into()))?;
+    let name = part
+        .attachment_name()
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("attachment-{}", index + 1));
+    Ok((name, part.contents().to_vec()))
+}
+
+fn uid_set(uids: &[u32]) -> AppResult<String> {
+    if uids.is_empty() {
+        return Err(AppError::Invalid("No messages selected".into()));
+    }
+    Ok(uids.iter().map(u32::to_string).collect::<Vec<_>>().join(","))
+}
+
+/// Adds or removes a system flag (`\Seen`, `\Flagged`, ...) on messages.
+pub async fn set_flag(
+    session: &mut ImapSession,
+    folder: &str,
+    uids: &[u32],
+    flag: &str,
+    enabled: bool,
+) -> AppResult<()> {
+    let flag = match flag {
+        "seen" => "\\Seen",
+        "flagged" => "\\Flagged",
+        "answered" => "\\Answered",
+        other => return Err(AppError::Invalid(format!("Unknown flag: {other}"))),
+    };
+    session.select(folder).await?;
+    let op = if enabled { "+FLAGS.SILENT" } else { "-FLAGS.SILENT" };
+    let _: Vec<Fetch> = session
+        .uid_store(uid_set(uids)?, format!("{op} ({flag})"))
+        .await?
+        .try_collect()
+        .await?;
+    Ok(())
+}
+
+pub async fn move_messages(
+    session: &mut ImapSession,
+    folder: &str,
+    uids: &[u32],
+    target: &str,
+) -> AppResult<()> {
+    let set = uid_set(uids)?;
+    let caps = session.capabilities().await?;
+    session.select(folder).await?;
+    if caps.has_str("MOVE") {
+        session.uid_mv(&set, target).await?;
+    } else {
+        session.uid_copy(&set, target).await?;
+        expunge_uids(session, &set, caps.has_str("UIDPLUS")).await?;
+    }
+    Ok(())
+}
+
+async fn expunge_uids(session: &mut ImapSession, set: &str, uidplus: bool) -> AppResult<()> {
+    let _: Vec<Fetch> = session
+        .uid_store(set, "+FLAGS.SILENT (\\Deleted)")
+        .await?
+        .try_collect()
+        .await?;
+    if uidplus {
+        let _: Vec<_> = session.uid_expunge(set).await?.try_collect().await?;
+    } else {
+        let _: Vec<_> = session.expunge().await?.try_collect().await?;
+    }
+    Ok(())
+}
+
+/// Moves messages to Trash, or deletes them for good when they already are
+/// in Trash or the account has no Trash folder.
+pub async fn delete_messages(
+    session: &mut ImapSession,
+    folder: &str,
+    uids: &[u32],
+) -> AppResult<()> {
+    let folders = list_folders(session).await?;
+    let trash = folders.iter().find(|f| f.role.as_deref() == Some("trash"));
+    match trash {
+        Some(t) if t.path != folder => move_messages(session, folder, uids, &t.path).await,
+        _ => {
+            let set = uid_set(uids)?;
+            let caps = session.capabilities().await?;
+            session.select(folder).await?;
+            expunge_uids(session, &set, caps.has_str("UIDPLUS")).await
+        }
+    }
+}
+
+/// Stores a sent message in the Sent folder. Gmail does this itself.
+pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> AppResult<()> {
+    let folders = list_folders(session).await?;
+    if let Some(sent) = folders.iter().find(|f| f.role.as_deref() == Some("sent")) {
+        session.append(&sent.path, Some("(\\Seen)"), None, raw).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_encoded_words() {
+        assert_eq!(decode_header_value(b"=?UTF-8?B?Q2Fmw6k=?="), "Café");
+        assert_eq!(decode_header_value(b"=?ISO-8859-1?Q?Se=F1or?="), "Señor");
+    }
+
+    #[test]
+    fn plain_header_values_pass_through() {
+        assert_eq!(decode_header_value(b"Weekly report"), "Weekly report");
+        assert_eq!(decode_header_value(b""), "");
+    }
+
+    #[test]
+    fn quote_escapes_quotes_and_backslashes() {
+        assert_eq!(quote("hello"), "\"hello\"");
+        assert_eq!(quote(r#"say "hi" \ bye"#), r#""say \"hi\" \\ bye""#);
+    }
+
+    #[test]
+    fn quote_strips_line_breaks() {
+        assert_eq!(quote("a\r\nb"), "\"a  b\"");
+    }
+
+    const SIMPLE: &[u8] = b"From: Ana <ana@example.com>\r\nTo: bob@example.com\r\nSubject: =?UTF-8?B?SG9sYQ==?=\r\nMessage-ID: <m1@example.com>\r\nDate: Tue, 1 Jul 2025 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nLine one\r\n<b>not html</b>\r\n";
+
+    #[test]
+    fn parses_plain_text_message_safely() {
+        let m = parse_message(SIMPLE, "INBOX", 7).unwrap();
+        assert_eq!(m.subject, "Hola");
+        assert_eq!(m.from[0].email, "ana@example.com");
+        assert_eq!(m.from[0].name.as_deref(), Some("Ana"));
+        assert_eq!(m.message_id.as_deref(), Some("m1@example.com"));
+        assert!(m.text.contains("Line one"));
+        assert!(m.html.contains("&lt;b&gt;not html&lt;/b&gt;"));
+        assert_eq!(m.uid, 7);
+    }
+
+    const HTML_WITH_CID: &[u8] = b"From: a@example.com\r\nSubject: pic\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi</p><img src=\"cid:logo1\"><img src=\"https://track.example/x.gif\"><script>bad()</script>\r\n--b\r\nContent-Type: image/png\r\nContent-ID: <logo1>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--b--\r\n";
+
+    #[test]
+    fn inlines_cid_images_and_sanitizes_html() {
+        let m = parse_message(HTML_WITH_CID, "INBOX", 1).unwrap();
+        assert!(m.html.contains("data:image/png;base64,"));
+        assert!(!m.html.contains("track.example"));
+        assert!(!m.html.contains("bad()"));
+        assert!(m.attachments.is_empty());
+    }
+}
