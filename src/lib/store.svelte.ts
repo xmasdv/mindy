@@ -82,6 +82,7 @@ class MailStore {
   selectedRows = $state<number[]>([]);
   selectionAnchor = $state<number | null>(null);
   batchBusy = $state(false);
+  specialBusy = $state(false);
   dragRows = $state<number[]>([]);
   private pointerMove: { row: number; pointerId: number; x: number; y: number; dragging: boolean } | null = null;
 
@@ -596,6 +597,34 @@ class MailStore {
         }
       }
     } finally { this.batchBusy = false; }
+  }
+
+  async moveToSpecial(role: "archive" | "junk", rows = this.selectedRows) {
+    if (this.batchBusy || this.specialBusy) return;
+    const view = this.viewKey();
+    const listToken = this.listToken;
+    const groups = this.selectedGroups([...rows]);
+    const accounts = [...new Set(groups.map((group) => group.accountId))];
+    this.specialBusy = true;
+    try {
+      for (const accountId of accounts) {
+        if (!this.folders[accountId]) await this.loadFolders(accountId);
+        if (this.viewKey() !== view || this.listToken !== listToken || this.batchBusy) return;
+        if (!this.folders[accountId] && this.foldersError[accountId]) {
+          toasts.error(`Could not load folders for account ${accountId}: ${this.foldersError[accountId]}. Retry loading folders.`);
+          continue;
+        }
+        const target = this.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);
+        if (!target) {
+          toasts.error(`No ${role} folder advertised for account ${accountId}. Configure a ${role} folder on the server and refresh folders.`);
+          continue;
+        }
+        const accountRows = groups.filter((group) => group.accountId === accountId).flatMap((group) => group.rows);
+        await this.moveSelected(accountId, target.path, accountRows);
+      }
+    } finally {
+      this.specialBusy = false;
+    }
   }
 
   async moveSelected(accountId: string, target: string, rows = this.selectedRows) {

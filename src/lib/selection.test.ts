@@ -108,6 +108,93 @@ describe("shared selection actions", () => {
     expect(flag).toHaveBeenCalledWith("a", "INBOX", [1], "seen", false);
   });
 
+  it.each(["archive", "junk"] as const)("moves selected same-UID messages to each account's advertised %s folder", async (role) => {
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.folders = {
+      a: [{ path: "A special", name: "A", delimiter: null, role, selectable: true }],
+      b: [{ path: "B special", name: "B", delimiter: null, role, selectable: true }],
+    };
+    mail.selectedRows = [101, 102];
+    await mail.moveToSpecial(role);
+    expect(move).toHaveBeenCalledTimes(2);
+    expect(move).toHaveBeenCalledWith("a", "INBOX", [1], "A special");
+    expect(move).toHaveBeenCalledWith("b", "INBOX", [1], "B special");
+    expect(mail.messages.map((m) => m.rowId)).toEqual([103, 104]);
+    expect(mail.selectedRows).toEqual([]);
+    expect(mail.total).toBe(2);
+  });
+
+  it.each(["archive", "junk"] as const)("reports a missing %s folder without moving or changing that account's messages", async (role) => {
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.folders = {
+      a: [{ path: "A special", name: "A", delimiter: null, role, selectable: true }],
+      b: [{ path: "named like a target", name: "Archive", delimiter: null, role: null, selectable: true }],
+    };
+    mail.selectedRows = [101, 102];
+    await mail.moveToSpecial(role);
+    expect(move).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], "A special");
+    expect(mail.messages.map((m) => m.rowId)).toEqual([102, 103, 104]);
+    expect(mail.selectedRows).toEqual([102]);
+    expect(mail.total).toBe(3);
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("b"));
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("folder"));
+  });
+
+  it("reports folder discovery failure distinctly without moving or changing the selection", async () => {
+    vi.spyOn(api, "listFolders").mockRejectedValue(new Error("offline"));
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.selectedRows = [102];
+    await mail.moveToSpecial("archive");
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102, 103, 104]);
+    expect(mail.selectedRows).toEqual([102]);
+    expect(mail.total).toBe(4);
+    expect(toasts.error).toHaveBeenCalledWith("Could not load folders for account b: offline. Retry loading folders.");
+  });
+
+  it.each([false, true])("cancels deferred discovery after navigation (return to original: %s)", async (returnToOriginal) => {
+    let resolve!: (folders: Awaited<ReturnType<typeof api.listFolders>>) => void;
+    vi.spyOn(api, "listFolders").mockReturnValue(new Promise((done) => { resolve = done; }));
+    vi.spyOn(mail, "loadList").mockResolvedValue();
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.selectedRows = [102];
+    const pending = mail.moveToSpecial("archive");
+    await mail.selectFolder("b", "Other");
+    if (returnToOriginal) await mail.selectUnified();
+    mail.messages = [row("b", "INBOX", 1, 102)];
+    mail.selectedRows = [102];
+    mail.total = 1;
+    resolve([{ path: "Archive", name: "Archive", delimiter: null, role: "archive", selectable: true }]);
+    await pending;
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.messages.map((m) => m.rowId)).toEqual([102]);
+    expect(mail.selectedRows).toEqual([102]);
+    expect(mail.total).toBe(1);
+    expect(toasts.error).not.toHaveBeenCalled();
+  });
+
+  it("loads an uncached account's folders and uses only selectable advertised roles", async () => {
+    const list = vi.spyOn(api, "listFolders").mockResolvedValue([
+      { path: "Hidden", name: "Hidden", delimiter: null, role: "junk", selectable: false },
+      { path: "Spam", name: "Spam", delimiter: null, role: "junk", selectable: true },
+    ]);
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.selectedRows = [102];
+    await mail.moveToSpecial("junk");
+    expect(list).toHaveBeenCalledExactlyOnceWith("b");
+    expect(move).toHaveBeenCalledExactlyOnceWith("b", "INBOX", [1], "Spam");
+  });
+
+  it("moves only the opened row when one is explicitly supplied", async () => {
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.folders = { b: [{ path: "B archive", name: "B", delimiter: null, role: "archive", selectable: true }] };
+    mail.selectedRows = [101, 102];
+    await mail.moveToSpecial("archive", [102]);
+    expect(move).toHaveBeenCalledExactlyOnceWith("b", "INBOX", [1], "B archive");
+    expect(mail.selectedRows).toEqual([101]);
+    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 103, 104]);
+  });
+
   it("rejects cross-account moves before transport", async () => {
     const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
     mail.selectedRows = [101, 102];
