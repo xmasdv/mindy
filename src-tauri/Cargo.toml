@@ -1,0 +1,58 @@
+[package]
+name = "mindy"
+version = "0.1.0"
+description = "Mindy, an always-online open-source email client"
+authors = ["Mindy contributors"]
+license = "MPL-2.0"
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "mindy_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.54.1", features = ["full"] }
+async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
+webpki-roots = "1.0.12"
+futures = "0.3.34"
+mail-parser = "0.11.9"
+ammonia = "4.2.6"
+dom_query = "0.30.0"
+cssparser = "0.38.0"
+thiserror = "2.0.21"
+base64 = "0.23.1"
+sha2 = "0.11.3"
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4"] }
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls", "hostname"] }
+chrono = { version = "0.4.45", features = ["serde"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "form"] }
+tauri-plugin-dialog = "2.9.0"
+mime_guess = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-updater = "2"
+minisign-verify = "0.3"
+
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

@@ -1,0 +1,725 @@
+//! Tauri commands called by the interface. Every mailbox operation goes to
+//! the IMAP server; nothing fetched is written to disk except an attachment
+//! the user explicitly saves.
+
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::compose;
+use crate::drafts::{self, DraftDetail, DraftSaved};
+use crate::error::{AppError, AppResult};
+use crate::imap::{self, Credential};
+use crate::identities::{Identity, IdentityStore};
+use crate::model::{
+    Account, AttachmentFile, AuthMethod, DraftRef, Folder, FolderStatus, MessageDetail, MessagePage,
+    NewPasswordAccount,
+    OutgoingMessage, Security, ServerConfig,
+};
+use crate::notifications::NotificationSettings;
+use crate::language::Language;
+use crate::oauth::{self, GoogleClient};
+use crate::signatures::{Signature, SignatureStore, Signatures};
+use crate::smtp;
+use crate::state::AppState;
+use crate::trusted::TrustedSenders;
+use crate::unified::{self, AccountPage, Cursor, UnifiedFailure, UnifiedPage};
+use crate::watch::Watchers;
+
+const GMAIL_IMAP_HOST: &str = "imap.gmail.com";
+const SEARCH_LIMIT: usize = 100;
+const MAX_PAGE_SIZE: u32 = 200;
+/// One unreachable account must not stall the whole unified inbox.
+const UNIFIED_ACCOUNT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[tauri::command]
+pub async fn list_accounts(state: State<'_, AppState>) -> AppResult<Vec<Account>> {
+    Ok(state.accounts().await)
+}
+
+#[tauri::command]
+pub fn google_sign_in_available() -> bool {
+    GoogleClient::from_env().is_ok()
+}
+
+fn trimmed_server(server: ServerConfig) -> ServerConfig {
+    ServerConfig { host: server.host.trim().to_string(), ..server }
+}
+
+#[tauri::command]
+pub async fn add_password_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
+    input: NewPasswordAccount,
+) -> AppResult<Account> {
+    let email = input.email.trim().to_string();
+    let account = Account {
+        id: uuid::Uuid::new_v4().to_string(),
+        display_name: input.display_name.trim().to_string(),
+        username: input
+            .username
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+            .unwrap_or(&email)
+            .to_string(),
+        email,
+        imap: trimmed_server(input.imap),
+        smtp: trimmed_server(input.smtp),
+        auth: AuthMethod::Password,
+    };
+    crate::store::validate_new(&state.accounts().await, &account)?;
+    if input.password.is_empty() {
+        return Err(AppError::Invalid("Password is required".into()));
+    }
+    // Sign in before saving anything, so only working accounts are kept.
+    let session = imap::connect(&account, &Credential::Password(input.password.clone())).await?;
+    state.add_account(account.clone(), &input.password).await?;
+    state.cache_session(&account.id, session).await;
+    watchers.start(&app, &account.id);
+    Ok(account)
+}
+
+#[tauri::command]
+pub async fn add_google_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
+    login_hint: Option<String>,
+) -> AppResult<Account> {
+    let client = GoogleClient::from_env()?;
+    let hint = login_hint.as_deref().map(str::trim).filter(|h| !h.is_empty());
+    let signed_in = oauth::sign_in(&client, hint, |url| {
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| AppError::Auth(format!("Could not open the browser: {e}")))
+    })
+    .await?;
+
+    let account = Account {
+        id: uuid::Uuid::new_v4().to_string(),
+        display_name: signed_in
+            .name
+            .clone()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| signed_in.email.clone()),
+        email: signed_in.email.clone(),
+        username: signed_in.email.clone(),
+        imap: ServerConfig { host: GMAIL_IMAP_HOST.into(), port: 993, security: Security::Tls },
+        smtp: ServerConfig { host: "smtp.gmail.com".into(), port: 465, security: Security::Tls },
+        auth: AuthMethod::GoogleOauth,
+    };
+    crate::store::validate_new(&state.accounts().await, &account)?;
+    let session =
+        imap::connect(&account, &Credential::Bearer(signed_in.access.token.clone())).await?;
+    state.add_account(account.clone(), &signed_in.refresh_token).await?;
+    state.cache_token(&account.id, signed_in.access).await;
+    state.cache_session(&account.id, session).await;
+    watchers.start(&app, &account.id);
+    Ok(account)
+}
+
+#[tauri::command]
+pub async fn remove_account(
+    state: State<'_, AppState>,
+    signatures: State<'_, SignatureStore>,
+    identities: State<'_, IdentityStore>,
+    watchers: State<'_, Watchers>,
+    account_id: String,
+) -> AppResult<()> {
+    state.remove_account(&account_id).await?;
+    watchers.stop(&account_id);
+    if let Err(e) = signatures.forget_account(&account_id) {
+        // The account is already gone; a stale default is harmless.
+        eprintln!("mindy: could not clear the signature default: {e}");
+    }
+    if let Err(e) = identities.forget_account(&account_id) {
+        eprintln!("mindy: could not clear account identities: {e}");
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_folders(state: State<'_, AppState>, account_id: String) -> AppResult<Vec<Folder>> {
+    state
+        .with_session(&account_id, |s| Box::pin(imap::list_folders(s)))
+        .await
+}
+
+#[tauri::command]
+pub async fn create_folder(state: State<'_, AppState>, account_id: String, name: String) -> AppResult<()> {
+    state.with_session_once(&account_id, |s| {
+        let name = name.clone();
+        Box::pin(async move { imap::mutate_folder(s, crate::folder_management::Mutation::Create(&name)).await })
+    }).await
+}
+
+#[tauri::command]
+pub async fn rename_folder(state: State<'_, AppState>, account_id: String, folder: String, name: String) -> AppResult<()> {
+    state.with_session_once(&account_id, |s| {
+        let (folder, name) = (folder.clone(), name.clone());
+        Box::pin(async move { imap::mutate_folder(s, crate::folder_management::Mutation::Rename(&folder, &name)).await })
+    }).await
+}
+
+#[tauri::command]
+pub async fn delete_folder(state: State<'_, AppState>, account_id: String, folder: String) -> AppResult<()> {
+    state.with_session_once(&account_id, |s| {
+        let folder = folder.clone();
+        Box::pin(async move { imap::mutate_folder(s, crate::folder_management::Mutation::Delete(&folder)).await })
+    }).await
+}
+
+#[tauri::command]
+pub async fn list_messages(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    page: u32,
+    page_size: u32,
+) -> AppResult<MessagePage> {
+    let page_size = page_size.clamp(1, MAX_PAGE_SIZE);
+    state
+        .with_session(&account_id, |s| {
+            let folder = folder.clone();
+            Box::pin(async move { imap::list_messages(s, &folder, page, page_size).await })
+        })
+        .await
+}
+
+/// Unread and total counts for folders, through IMAP STATUS.
+#[tauri::command]
+pub async fn folder_status(
+    state: State<'_, AppState>,
+    account_id: String,
+    folders: Vec<String>,
+) -> AppResult<Vec<FolderStatus>> {
+    state
+        .with_session(&account_id, |s| {
+            let folders = folders.clone();
+            Box::pin(async move { imap::folder_status(s, &folders).await })
+        })
+        .await
+}
+
+/// The INBOX of every account merged newest first. Accounts that cannot be
+/// read are reported in `failures` instead of failing the call.
+#[tauri::command]
+pub async fn list_unified_inbox(
+    state: State<'_, AppState>,
+    page_size: u32,
+    cursor: Option<Cursor>,
+) -> AppResult<UnifiedPage> {
+    let page_size = page_size.clamp(1, MAX_PAGE_SIZE);
+    let cursor = cursor.unwrap_or_default();
+    let state = &*state;
+    let accounts = state.accounts().await;
+    let results = futures::future::join_all(accounts.iter().map(|account| {
+        let id = account.id.clone();
+        let offset = cursor.get(&id).copied().unwrap_or(0);
+        async move {
+            let fetched = tokio::time::timeout(
+                UNIFIED_ACCOUNT_TIMEOUT,
+                state.with_session(&id, |s| {
+                    Box::pin(async move { imap::list_offset(s, unified::INBOX, offset, page_size).await })
+                }),
+            )
+            .await
+            .unwrap_or_else(|_| Err(AppError::Network("the server did not answer in time".into())));
+            (id, offset, fetched)
+        }
+    }))
+    .await;
+
+    let mut pages = Vec::new();
+    let mut failures = Vec::new();
+    let mut total = 0u32;
+    for (account_id, offset, fetched) in results {
+        match fetched {
+            Ok((exists, messages)) => {
+                total = total.saturating_add(exists);
+                pages.push(AccountPage { account_id, offset, total: exists, messages });
+            }
+            Err(e) => failures.push(UnifiedFailure { account_id, error: e.to_string() }),
+        }
+    }
+    let merged = unified::merge(pages, page_size as usize);
+    let cursor = unified::next_cursor(&cursor, &merged);
+    Ok(UnifiedPage { messages: merged.messages, cursor, failures, total })
+}
+
+#[tauri::command]
+pub fn read_language(language: State<'_, Language>) -> &'static str {
+    language.read().as_str()
+}
+
+#[tauri::command]
+pub fn set_language(language: State<'_, Language>, locale: String) -> AppResult<()> {
+    language.set(&locale)
+}
+
+#[tauri::command]
+pub fn get_notifications_enabled(settings: State<'_, NotificationSettings>) -> bool {
+    settings.enabled()
+}
+
+#[tauri::command]
+pub fn set_notifications_enabled(
+    settings: State<'_, NotificationSettings>,
+    enabled: bool,
+) -> AppResult<()> {
+    settings.set_enabled(enabled)
+}
+
+#[tauri::command]
+pub async fn search_messages(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    query: String,
+) -> AppResult<MessagePage> {
+    let query = query.trim().to_string();
+    state
+        .with_session(&account_id, |s| {
+            let folder = folder.clone();
+            let query = query.clone();
+            Box::pin(async move {
+                if query.is_empty() {
+                    imap::list_messages(s, &folder, 0, SEARCH_LIMIT as u32).await
+                } else {
+                    imap::search(s, &folder, &query, SEARCH_LIMIT).await
+                }
+            })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn get_message(
+    state: State<'_, AppState>,
+    trusted: State<'_, TrustedSenders>,
+    account_id: String,
+    folder: String,
+    uid: u32,
+    allow_remote_images: Option<bool>,
+) -> AppResult<MessageDetail> {
+    // A settings file that cannot be read fails closed: images stay blocked.
+    let trusted = trusted.list().unwrap_or_else(|e| {
+        eprintln!("mindy: trusted senders unavailable: {e}");
+        Vec::new()
+    });
+    let allow = allow_remote_images.unwrap_or(false);
+    state
+        .with_session(&account_id, |s| {
+            let folder = folder.clone();
+            let trusted = trusted.clone();
+            Box::pin(async move { imap::get_message(s, &folder, uid, allow, &trusted).await })
+        })
+        .await
+}
+
+/// Fetch a separate print view with remote content blocked even for trusted senders.
+#[tauri::command]
+pub async fn get_print_message(state: State<'_, AppState>, account_id: String, folder: String, uid: u32) -> AppResult<MessageDetail> {
+    state.with_session(&account_id, |s| {
+        let folder = folder.clone();
+        Box::pin(async move {
+            let raw = imap::fetch_raw(s, &folder, uid, true).await?;
+            imap::parse_message(&raw, &folder, uid, false, &[])
+        })
+    }).await
+}
+
+#[tauri::command]
+pub fn list_trusted_senders(trusted: State<'_, TrustedSenders>) -> AppResult<Vec<String>> {
+    trusted.list()
+}
+
+#[tauri::command]
+pub fn trust_sender(trusted: State<'_, TrustedSenders>, email: String) -> AppResult<()> {
+    trusted.add(&email)
+}
+
+#[tauri::command]
+pub fn untrust_sender(trusted: State<'_, TrustedSenders>, email: String) -> AppResult<()> {
+    trusted.remove(&email)
+}
+
+#[tauri::command]
+pub async fn set_flag(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    uids: Vec<u32>,
+    flag: String,
+    enabled: bool,
+) -> AppResult<()> {
+    state
+        .with_session(&account_id, |s| {
+            let (folder, uids, flag) = (folder.clone(), uids.clone(), flag.clone());
+            Box::pin(async move { imap::set_flag(s, &folder, &uids, &flag, enabled).await })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn move_messages(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    uids: Vec<u32>,
+    target: String,
+) -> AppResult<()> {
+    if target == folder {
+        return Ok(());
+    }
+    state
+        .with_session_once(&account_id, |s| {
+            let (folder, uids, target) = (folder.clone(), uids.clone(), target.clone());
+            Box::pin(async move { imap::move_messages(s, &folder, &uids, &target).await })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn delete_messages(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    uids: Vec<u32>,
+) -> AppResult<()> {
+    state
+        .with_session_once(&account_id, |s| {
+            let (folder, uids) = (folder.clone(), uids.clone());
+            Box::pin(async move { imap::delete_messages(s, &folder, &uids).await })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn send_message(
+    state: State<'_, AppState>,
+    identities: State<'_, IdentityStore>,
+    message: OutgoingMessage,
+) -> AppResult<()> {
+    let account = state.account(&message.account_id).await?;
+    // Reject unknown or foreign identity ids before accessing credentials or mail.
+    let identity = identities.resolve(&account.id, message.identity_id.as_deref())?;
+    let credential = state.credential(&account).await?;
+    let mut files = compose::load_attachments(&message.attachments).await?;
+    if let Some(forward) = message.forward_attachments.as_ref().filter(|f| !f.indexes.is_empty()) {
+        // The original's attachments come from the server; nothing is cached on disk.
+        let fetched = state
+            .with_session(&forward.account_id, |s| {
+                let (folder, indexes) = (forward.folder.clone(), forward.indexes.clone());
+                let uid = forward.uid;
+                Box::pin(async move { imap::get_attachments(s, &folder, uid, &indexes).await })
+            })
+            .await?;
+        files.extend(fetched);
+    }
+    let raw = smtp::send(&account, &credential, &message, &files, identity.as_ref()).await?;
+    // The draft is only removed once the server accepted the message. A failure
+    // here is reported, never turned into a send error that invites a duplicate.
+    if let Some(draft) = message.draft.clone() {
+        let removed = state
+            .with_session_once(&account.id, |s| {
+                let (account_id, draft) = (account.id.clone(), draft.clone());
+                Box::pin(async move { drafts::delete_draft(s, &account_id, &draft).await })
+            })
+            .await;
+        if let Err(e) = removed {
+            eprintln!("mindy: sent draft not removed from Drafts: {e}");
+        }
+    }
+    // Gmail files sent mail itself; other servers need the copy appended.
+    if !account.imap.host.eq_ignore_ascii_case(GMAIL_IMAP_HOST) {
+        let appended = state
+            .with_session_once(&account.id, |s| {
+                let raw = raw.clone();
+                Box::pin(async move { imap::append_sent(s, &raw).await })
+            })
+            .await;
+        if let Err(e) = appended {
+            // The message is already sent; failing here would invite a
+            // duplicate send, so the missing Sent copy is only reported.
+            eprintln!("mindy: sent message not copied to Sent: {e}");
+        }
+    }
+    Ok(())
+}
+
+/// Replaces the account's server draft. The previous draft (if any) is removed
+/// only after the new one was appended.
+#[tauri::command]
+pub async fn save_draft(
+    state: State<'_, AppState>,
+    identities: State<'_, IdentityStore>,
+    message: OutgoingMessage,
+    previous: Option<DraftRef>,
+) -> AppResult<DraftSaved> {
+    let account = state.account(&message.account_id).await?;
+    let identity = identities.resolve(&account.id, message.identity_id.as_deref())?;
+    let mut files = compose::load_attachments(&message.attachments).await?;
+    if let Some(forward) = message.forward_attachments.as_ref().filter(|f| !f.indexes.is_empty()) {
+        let fetched = state
+            .with_session(&forward.account_id, |s| {
+                let (folder, indexes) = (forward.folder.clone(), forward.indexes.clone());
+                let uid = forward.uid;
+                Box::pin(async move { imap::get_attachments(s, &folder, uid, &indexes).await })
+            })
+            .await?;
+        files.extend(fetched);
+    }
+    let raw = smtp::build_draft(&account, &message, &files, identity.as_ref())?;
+    let message_id = mail_parser::MessageParser::default()
+        .parse(&raw)
+        .and_then(|m| m.message_id().map(str::to_owned))
+        .ok_or_else(|| AppError::Invalid("Could not build the draft".into()))?;
+    // APPEND is not idempotent: never replayed.
+    state
+        .with_session_once(&account.id, |s| {
+            let (raw, message_id, previous, account_id) = (raw.clone(), message_id.clone(), previous.clone(), account.id.clone());
+            Box::pin(async move { drafts::save_draft(s, &account_id, &raw, &message_id, previous.as_ref()).await })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn get_draft(
+    state: State<'_, AppState>,
+    trusted: State<'_, TrustedSenders>,
+    account_id: String,
+    uid: u32,
+    allow_remote_images: Option<bool>,
+) -> AppResult<DraftDetail> {
+    // Same consent rules as the reader; unreadable settings fail closed.
+    let trusted = trusted.list().unwrap_or_else(|e| {
+        eprintln!("mindy: trusted senders unavailable: {e}");
+        Vec::new()
+    });
+    let allow = allow_remote_images.unwrap_or(false);
+    state
+        .with_session(&account_id, |s| {
+            let (account_id, trusted) = (account_id.clone(), trusted.clone());
+            Box::pin(async move { drafts::read_draft(s, &account_id, uid, allow, &trusted).await })
+        })
+        .await
+}
+
+/// Deletes a draft; false when it was kept (no UIDPLUS, or the folder changed).
+/// A draft that belongs to another account is refused.
+#[tauri::command]
+pub async fn delete_draft(state: State<'_, AppState>, account_id: String, draft: DraftRef) -> AppResult<bool> {
+    state
+        .with_session_once(&account_id, |s| {
+            let (account_id, draft) = (account_id.clone(), draft.clone());
+            Box::pin(async move { drafts::delete_draft(s, &account_id, &draft).await })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn pick_attachments(app: AppHandle) -> AppResult<Vec<AttachmentFile>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_files(move |picked| {
+        let _ = tx.send(picked);
+    });
+    let Some(picked) = rx.await.ok().flatten() else {
+        return Ok(Vec::new());
+    };
+    picked
+        .into_iter()
+        .map(|p| {
+            let path = p
+                .into_path()
+                .map_err(|e| AppError::Invalid(format!("Cannot attach that file: {e}")))?;
+            compose::attachment_file(&path)
+        })
+        .collect()
+}
+
+/// Name and size of files dropped on the composer.
+#[tauri::command]
+pub fn describe_attachments(paths: Vec<String>) -> AppResult<Vec<AttachmentFile>> {
+    paths.iter().map(|p| compose::attachment_file(std::path::Path::new(p))).collect()
+}
+
+#[tauri::command]
+pub async fn list_identities(state: State<'_, AppState>, store: State<'_, IdentityStore>, account_id: String) -> AppResult<Vec<Identity>> {
+    state.account(&account_id).await?;
+    store.list(&account_id)
+}
+
+#[tauri::command]
+pub async fn save_identity(state: State<'_, AppState>, store: State<'_, IdentityStore>, account_id: String, identity: Identity) -> AppResult<Identity> {
+    state.account(&account_id).await?;
+    store.save(&account_id, identity)
+}
+
+#[tauri::command]
+pub async fn delete_identity(state: State<'_, AppState>, store: State<'_, IdentityStore>, account_id: String, id: String) -> AppResult<()> {
+    state.account(&account_id).await?;
+    store.delete(&account_id, &id)
+}
+
+#[tauri::command]
+pub fn list_signatures(store: State<'_, SignatureStore>) -> AppResult<Signatures> {
+    store.list()
+}
+
+#[tauri::command]
+pub fn save_signature(store: State<'_, SignatureStore>, signature: Signature) -> AppResult<Signature> {
+    store.save(signature)
+}
+
+#[tauri::command]
+pub fn delete_signature(store: State<'_, SignatureStore>, id: String) -> AppResult<()> {
+    store.delete(&id)
+}
+
+#[tauri::command]
+pub async fn set_default_signature(
+    state: State<'_, AppState>,
+    store: State<'_, SignatureStore>,
+    account_id: String,
+    signature_id: Option<String>,
+) -> AppResult<()> {
+    state.account(&account_id).await?;
+    store.set_default(&account_id, signature_id.as_deref())
+}
+
+/// Keeps only the final path segment and removes characters Windows and
+/// other systems do not allow in file names.
+fn safe_file_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let cleaned: String = last
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.').to_string();
+    if cleaned.is_empty() { "attachment".into() } else { cleaned }
+}
+
+#[tauri::command]
+pub async fn save_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    uid: u32,
+    index: usize,
+) -> AppResult<Option<String>> {
+    let (name, bytes) = state
+        .with_session(&account_id, |s| {
+            let folder = folder.clone();
+            Box::pin(async move { imap::get_attachment(s, &folder, uid, index).await })
+        })
+        .await?;
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_file_name(safe_file_name(&name))
+        .save_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    let Some(picked) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| AppError::Invalid(format!("Cannot save to that location: {e}")))?;
+    tokio::fs::write(&path, &bytes)
+        .await
+        .map_err(|e| AppError::Storage(e.to_string()))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// Save the server's original bytes only after the user chooses a destination.
+#[tauri::command]
+pub async fn export_message(app: AppHandle, state: State<'_, AppState>, account_id: String, folder: String, uid: u32) -> AppResult<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let filter = app.state::<Language>().read().export_filter();
+    app.dialog().file().set_file_name("message.eml").add_filter(filter, &["eml"]).save_file(move |picked| { let _ = tx.send(picked); });
+    let path = rx.await.ok().flatten().map(|picked| picked.into_path()
+        .map_err(|e| AppError::Invalid(format!("Cannot save to that location: {e}")))).transpose()?;
+    export_selected(path, || async {
+        state.with_session(&account_id, |s| {
+            let folder = folder.clone();
+            Box::pin(async move { imap::fetch_raw(s, &folder, uid, true).await })
+        }).await
+    }).await
+}
+
+async fn export_selected<F, Fut>(path: Option<std::path::PathBuf>, fetch: F) -> AppResult<Option<String>>
+where F: FnOnce() -> Fut, Fut: std::future::Future<Output = AppResult<Vec<u8>>> {
+    let Some(path) = path else { return Ok(None) };
+    let bytes = fetch().await?;
+    tokio::fs::write(&path, &bytes).await.map_err(|e| AppError::Storage(e.to_string()))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn print_view_blocks_remote_images() {
+        let raw = b"From: test@example.test\r\nSubject: fixture\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<img src=\"https://example.test/tracker\"><p>hello</p>";
+        let detail = imap::parse_message(raw, "INBOX", 7, false, &[]).unwrap();
+        assert!(!detail.html.contains("https://example.test/tracker"));
+        assert!(detail.html.contains("hello"));
+    }
+
+    #[tokio::test]
+    async fn export_cancel_does_not_fetch_or_write() {
+        let result = export_selected(None, || async { panic!("cancel must not fetch") }).await.unwrap();
+        assert_eq!(result, None);
+    }
+
+    #[tokio::test]
+    async fn export_writes_exact_original_bytes() {
+        let dir = std::env::temp_dir().join(format!("mindy-export-test-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let path = dir.join("original.eml");
+        let original = b"Subject: synthetic\r\nX-Test: \xff\r\n\r\nbody\x00\r\n".to_vec();
+        let expected = original.clone();
+        let saved = export_selected(Some(path.clone()), || async move { Ok(original) }).await.unwrap();
+        assert_eq!(saved, Some(path.to_string_lossy().into_owned()));
+        assert_eq!(tokio::fs::read(&path).await.unwrap(), expected);
+        tokio::fs::remove_file(path).await.unwrap();
+        tokio::fs::remove_dir(dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn export_failed_fetch_preserves_existing_destination() {
+        let dir = std::env::temp_dir().join(format!("mindy-export-failure-test-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let path = dir.join("existing.eml");
+        let original = b"synthetic existing bytes\x00\xff\r\n";
+        tokio::fs::write(&path, original).await.unwrap();
+        let result = export_selected(Some(path.clone()), || async {
+            Err(AppError::Network("synthetic fetch failure".into()))
+        }).await;
+        let retained = tokio::fs::read(&path).await.unwrap();
+        tokio::fs::remove_file(path).await.unwrap();
+        tokio::fs::remove_dir(dir).await.unwrap();
+        assert!(matches!(result, Err(AppError::Network(ref message)) if message == "synthetic fetch failure"));
+        assert_eq!(retained, original);
+    }
+
+    #[test]
+    fn attachment_names_cannot_escape_the_chosen_folder() {
+        assert_eq!(safe_file_name("../../etc/passwd"), "passwd");
+        assert_eq!(safe_file_name("..\\..\\boot.ini"), "boot.ini");
+        assert_eq!(safe_file_name("a:b?.pdf"), "a_b_.pdf");
+        assert_eq!(safe_file_name(".."), "attachment");
+        assert_eq!(safe_file_name("report.pdf"), "report.pdf");
+    }
+}

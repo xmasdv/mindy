@@ -1,0 +1,257 @@
+//! Data shared between the Rust backend and the interface.
+
+use serde::{Deserialize, Serialize};
+
+/// How a mail server connection is secured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Security {
+    /// TLS from the first byte (IMAP 993, SMTP 465).
+    Tls,
+    /// Plain connection upgraded with STARTTLS (IMAP 143, SMTP 587).
+    StartTls,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerConfig {
+    pub host: String,
+    pub port: u16,
+    pub security: Security,
+}
+
+/// How Mindy signs in to an account. Secrets never live here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AuthMethod {
+    /// Password or app password stored in the OS credential store.
+    Password,
+    /// Google OAuth 2.0; the refresh token is stored in the OS credential store.
+    GoogleOauth,
+}
+
+/// An account's settings. This is the only data Mindy persists to disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: String,
+    pub display_name: String,
+    pub email: String,
+    /// Login name for IMAP and SMTP; usually the email address.
+    pub username: String,
+    pub imap: ServerConfig,
+    pub smtp: ServerConfig,
+    pub auth: AuthMethod,
+}
+
+/// Input for adding a password account.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewPasswordAccount {
+    pub display_name: String,
+    pub email: String,
+    pub username: Option<String>,
+    pub password: String,
+    pub imap: ServerConfig,
+    pub smtp: ServerConfig,
+}
+
+impl std::fmt::Debug for NewPasswordAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewPasswordAccount")
+            .field("display_name", &self.display_name)
+            .field("email", &self.email)
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .field("imap", &self.imap)
+            .field("smtp", &self.smtp)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    /// Full IMAP mailbox name, used for every operation.
+    pub path: String,
+    /// Last path segment, for display.
+    pub name: String,
+    pub delimiter: Option<String>,
+    /// Special-use role: inbox, sent, drafts, trash, junk, archive, all.
+    pub role: Option<String>,
+    pub selectable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Address {
+    pub name: Option<String>,
+    pub email: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageSummary {
+    pub uid: u32,
+    pub subject: String,
+    pub from: Vec<Address>,
+    pub to: Vec<Address>,
+    /// RFC 3339 date, when the server reported one.
+    pub date: Option<String>,
+    pub seen: bool,
+    pub flagged: bool,
+    pub answered: bool,
+    pub size: u32,
+}
+
+/// Unread and total message counts of a folder, from IMAP STATUS.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderStatus {
+    pub path: String,
+    pub unseen: u32,
+    pub total: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagePage {
+    pub folder: String,
+    pub total: u32,
+    pub page: u32,
+    pub page_size: u32,
+    pub messages: Vec<MessageSummary>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentInfo {
+    pub index: usize,
+    pub filename: String,
+    pub content_type: String,
+    pub size: usize,
+}
+
+/// Whether a message had remote images and what happened to them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RemoteImages {
+    /// The message has no remote images.
+    None,
+    /// It has remote images and they were removed.
+    Blocked,
+    /// It has remote images and they are kept (approved or trusted sender).
+    Shown,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageDetail {
+    pub uid: u32,
+    pub folder: String,
+    pub subject: String,
+    pub from: Vec<Address>,
+    pub to: Vec<Address>,
+    pub cc: Vec<Address>,
+    pub reply_to: Vec<Address>,
+    pub date: Option<String>,
+    pub message_id: Option<String>,
+    pub references: Vec<String>,
+    /// Sanitized HTML, safe to render in the sandboxed reader frame.
+    pub html: String,
+    /// Plain-text body, used for quoting replies.
+    pub text: String,
+    pub attachments: Vec<AttachmentInfo>,
+    pub remote_images: RemoteImages,
+}
+
+/// A message to send.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingMessage {
+    pub account_id: String,
+    /// A configured identity belonging to account_id; absent uses the account sender.
+    #[serde(default)]
+    pub identity_id: Option<String>,
+    pub to: Vec<String>,
+    #[serde(default)]
+    pub cc: Vec<String>,
+    #[serde(default)]
+    pub bcc: Vec<String>,
+    pub subject: String,
+    /// Plain-text body. Ignored when `html` is set (the text alternative is
+    /// derived from the HTML).
+    #[serde(default)]
+    pub body: String,
+    /// Rich-text body; the message is sent as multipart/alternative.
+    #[serde(default)]
+    pub html: Option<String>,
+    pub in_reply_to: Option<String>,
+    #[serde(default)]
+    pub references: Vec<String>,
+    /// Files from disk, read at send time.
+    #[serde(default)]
+    pub attachments: Vec<AttachmentRef>,
+    /// Attachments of the message being forwarded, fetched from the server.
+    #[serde(default)]
+    pub forward_attachments: Option<ForwardAttachments>,
+    /// Server draft to remove after a successful send; ignored unless it belongs to `account_id`.
+    #[serde(default)]
+    pub draft: Option<DraftRef>,
+}
+
+/// A draft on the server. The UID alone is meaningless: it only identifies a
+/// message within one account's folder while UIDVALIDITY is unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftRef {
+    pub account_id: String,
+    pub folder: String,
+    pub uid: u32,
+    pub uid_validity: u32,
+}
+
+/// A file on disk to attach.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AttachmentRef {
+    pub path: String,
+}
+
+/// A file the user picked to attach.
+#[derive(Debug, Clone, Serialize)]
+pub struct AttachmentFile {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+}
+
+/// Attachments to carry over when forwarding.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardAttachments {
+    pub account_id: String,
+    pub folder: String,
+    pub uid: u32,
+    /// Attachment indexes as reported by `get_message`.
+    pub indexes: Vec<usize>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_hides_the_password() {
+        let server = ServerConfig { host: "h".into(), port: 993, security: Security::Tls };
+        let input = NewPasswordAccount {
+            display_name: "Ana".into(),
+            email: "ana@example.com".into(),
+            username: None,
+            password: "hunter2-pw".into(),
+            imap: server.clone(),
+            smtp: server,
+        };
+        let out = format!("{input:?}");
+        assert!(!out.contains("hunter2-pw"), "{out}");
+        assert!(out.contains("<redacted>"), "{out}");
+        assert!(out.contains("ana@example.com"), "{out}");
+    }
+}

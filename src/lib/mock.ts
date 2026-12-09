@@ -1,0 +1,510 @@
+// Dev-only in-memory backend used when the UI runs in a plain browser (no Tauri).
+// Loaded lazily by api.ts only when `window.__TAURI_INTERNALS__` is absent and in dev mode.
+import type {
+  Account,
+  Address,
+  DraftDetail,
+  DraftRef,
+  DraftSaved,
+  Folder,
+  Identity,
+  MessageDetail,
+  MessagePage,
+  MessageSummary,
+  NewPasswordAccount,
+  OutgoingMessage,
+  Signature,
+  SignaturesData,
+  UnifiedPage,
+} from "./types";
+
+type Args = Record<string, unknown>;
+
+interface MockMessage extends MessageSummary {
+  cc: Address[];
+  messageId: string;
+  html: string;
+  text: string;
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const trusted: string[] = [];
+
+const accounts: Account[] = [
+  {
+    id: "demo-1",
+    displayName: "Ada Lovelace",
+    email: "ada@example.com",
+    username: "ada@example.com",
+    imap: { host: "imap.example.com", port: 993, security: "tls" },
+    smtp: { host: "smtp.example.com", port: 465, security: "tls" },
+    auth: "password",
+  },
+  {
+    id: "demo-2", displayName: "Grace Hopper", email: "grace@example.test", username: "grace@example.test",
+    imap: { host: "imap.example.test", port: 993, security: "tls" },
+    smtp: { host: "smtp.example.test", port: 465, security: "tls" }, auth: "password",
+  },
+];
+
+// Browser preview only: synthetic settings in memory, never mail-derived.
+const identities = new Map<string, Identity[]>([
+  ["demo-1", [{ id: "demo-alias-1", displayName: "Ada Work", email: "ada-work@example.test", replyTo: "team@example.test" }]],
+  ["demo-2", [{ id: "demo-alias-2", displayName: "Grace Work", email: "grace-work@example.test", replyTo: null }]],
+]);
+let nextIdentity = 0;
+function identityAccount(id: string): Identity[] {
+  if (!accounts.some((a) => a.id === id)) throw "Account not found";
+  return identities.get(id) ?? [];
+}
+
+function foldersFor(): Folder[] {
+  const f = (path: string, role: string | null = null, selectable = true): Folder => ({
+    path,
+    name: path.split("/").pop() ?? path,
+    delimiter: "/",
+    role,
+    selectable,
+  });
+  return [
+    f("INBOX", "inbox"),
+    f("Drafts", "drafts"),
+    f("Sent", "sent"),
+    f("Archive", "archive"),
+    f("Junk", "junk"),
+    f("Trash", "trash"),
+    f("Projects", null, false),
+    f("Projects/Mindy"),
+    f("Projects/Website"),
+    f("Receipts"),
+  ];
+}
+
+const people: Address[] = [
+  { name: "Grace Hopper", email: "grace@navy.example" },
+  { name: "Alan Turing", email: "alan@bletchley.example" },
+  { name: "Katherine Johnson", email: "katherine@nasa.example" },
+  { name: null, email: "notifications@github.example" },
+  { name: "Linus T.", email: "linus@kernel.example" },
+  { name: "Margaret Hamilton", email: "margaret@apollo.example" },
+];
+
+const subjects = [
+  "Quarterly planning notes",
+  "Re: Compiler meeting moved to Thursday",
+  "Your invoice #4821 is ready",
+  "Lunch on Friday?",
+  "[mindy] New issue: folder tree collapses on refresh",
+  "Draft: launch announcement",
+  "Trip photos 🌄",
+  "Security alert: new sign-in",
+  "Fwd: Contract for review",
+  "Weekly digest",
+];
+
+const signatureData: SignaturesData = {
+  signatures: [
+    { id: "sig-1", name: "Work", html: "<p><b>Ada Lovelace</b><br>Analytical Engines Ltd.</p>" },
+    { id: "sig-2", name: "Personal", html: "<p>Ada</p>" },
+  ],
+  defaults: { "demo-1": "sig-1" },
+};
+
+const store = new Map<string, MockMessage[]>();
+// Browser preview only: what a server draft holds beyond a normal message.
+const draftExtras = new Map<number, { bcc: Address[]; identityId: string | null; inReplyTo: string | null }>();
+let notificationsEnabled = true;
+let nextUid = 5000;
+
+function makeMessages(folder: string, count: number): MockMessage[] {
+  const now = Date.now();
+  const list: MockMessage[] = [];
+  for (let i = 0; i < count; i++) {
+    const from = people[i % people.length];
+    const subject = subjects[i % subjects.length];
+    const uid = count - i + 100;
+    const date = new Date(now - i * 1000 * 60 * 47 * (1 + (i % 3))).toISOString();
+    const text = `Hi Ada,\n\nThis is sample message ${uid} in ${folder}.\nIt only exists in the browser preview.\n\nBest,\n${from.name ?? from.email}`;
+    list.push({
+      uid,
+      subject,
+      from: [from],
+      to: [{ name: "Ada Lovelace", email: "ada@example.com" }],
+      cc: i % 4 === 0 ? [{ name: "Charles Babbage", email: "charles@engine.example" }] : [],
+      date,
+      seen: i > 6 && i % 5 !== 0,
+      flagged: i % 9 === 2,
+      answered: i % 11 === 3,
+      size: 2048 + i * 13,
+      messageId: `<mock-${uid}@example.com>`,
+      text,
+      html:
+        `<h2 style="margin-top:0">${subject}</h2>` +
+        `<p>Hi Ada,</p><p>This is sample message <b>${uid}</b> in <i>${folder}</i>. ` +
+        `It only exists in the browser preview. Here is <a href="https://example.com/docs">a link</a> ` +
+        `and an <a href="mailto:grace@navy.example">email link</a>.</p>` +
+        `<blockquote>Quoted text from an earlier message, rendered in the sandboxed frame.</blockquote>` +
+        `<table style="border-collapse:collapse;margin:12px 0"><tr><td style="border:1px solid #ccc;padding:6px">Cell A</td>` +
+        `<td style="border:1px solid #ccc;padding:6px">Cell B</td></tr></table>` +
+        (i % 3 === 0 ? `<p><img src="https://example.com/tracker.png" alt="remote image"></p>` : "") +
+        `<p>Best,<br>${from.name ?? from.email}</p>`,
+    });
+  }
+  return list;
+}
+
+function folderMessages(accountId: string, folder: string): MockMessage[] {
+  const key = `${accountId}|${folder}`;
+  let list = store.get(key);
+  if (!list) {
+    const counts: Record<string, number> = { INBOX: 137, Sent: 24, Drafts: 2, Junk: 6, Trash: 0 };
+    list = makeMessages(folder, counts[folder] ?? 12);
+    store.set(key, list);
+  }
+  return list;
+}
+
+function summary(m: MockMessage): MessageSummary {
+  const { uid, subject, from, to, date, seen, flagged, answered, size } = m;
+  return { uid, subject, from, to, date, seen, flagged, answered, size };
+}
+
+function sorted(list: MockMessage[]) {
+  return [...list].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+}
+
+function str(args: Args, key: string): string {
+  return String(args[key] ?? "");
+}
+
+/** Parses "Name <a@b>, c@d" entries from the composer into addresses. */
+function mockAddresses(list: string[]): Address[] {
+  return list.map((entry) => {
+    const m = entry.match(/^(.*)<([^>]*)>\s*$/);
+    return m ? { name: m[1].trim().replace(/^"|"$/g, "") || null, email: m[2].trim() } : { name: null, email: entry.trim() };
+  });
+}
+
+const MOCK_UID_VALIDITY = 1;
+
+/** Removes the draft only when it is exactly this account's message in this folder generation. */
+function removeDraft(accountId: string, ref: DraftRef | null | undefined): boolean {
+  if (!ref || ref.accountId !== accountId || ref.folder !== "Drafts" || ref.uidValidity !== MOCK_UID_VALIDITY) return false;
+  const list = folderMessages(accountId, "Drafts");
+  if (!list.some((m) => m.uid === ref.uid)) return false;
+  store.set(`${accountId}|Drafts`, list.filter((m) => m.uid !== ref.uid));
+  draftExtras.delete(ref.uid);
+  return true;
+}
+
+export async function mockInvoke(command: string, args: Args): Promise<unknown> {
+  await wait(command === "add_google_account" ? 2500 : 180 + Math.random() * 220);
+  switch (command) {
+    case "list_accounts":
+      return accounts;
+    case "google_sign_in_available":
+      return true;
+    case "add_password_account": {
+      const input = args.input as NewPasswordAccount;
+      if (input.password === "wrong") throw "IMAP login failed: authentication failed";
+      const account: Account = {
+        id: `demo-${accounts.length + 1}-${Date.now()}`,
+        displayName: input.displayName,
+        email: input.email,
+        username: input.username ?? input.email,
+        imap: input.imap,
+        smtp: input.smtp,
+        auth: "password",
+      };
+      accounts.push(account);
+      return account;
+    }
+    case "add_google_account": {
+      const email = (args.loginHint as string | null) ?? "someone@gmail.com";
+      const account: Account = {
+        id: `google-${Date.now()}`,
+        displayName: email.split("@")[0],
+        email,
+        username: email,
+        imap: { host: "imap.gmail.com", port: 993, security: "tls" },
+        smtp: { host: "smtp.gmail.com", port: 465, security: "tls" },
+        auth: "google-oauth",
+      };
+      accounts.push(account);
+      return account;
+    }
+    case "remove_account": {
+      const i = accounts.findIndex((a) => a.id === args.accountId);
+      if (i >= 0) accounts.splice(i, 1);
+      identities.delete(str(args, "accountId"));
+      return null;
+    }
+    case "list_folders":
+      return foldersFor();
+    case "list_messages": {
+      const list = sorted(folderMessages(str(args, "accountId"), str(args, "folder")));
+      const page = Number(args.page);
+      const pageSize = Number(args.pageSize);
+      const slice = list.slice(page * pageSize, page * pageSize + pageSize).map(summary);
+      return { folder: str(args, "folder"), total: list.length, page, pageSize, messages: slice } satisfies MessagePage;
+    }
+    case "folder_status": {
+      const accountId = str(args, "accountId");
+      return (args.folders as string[]).map((path) => {
+        const list = folderMessages(accountId, path);
+        return { path, unseen: list.filter((m) => !m.seen).length, total: list.length };
+      });
+    }
+    case "list_unified_inbox": {
+      // The mock cursor is a single global offset under the key "*".
+      const cursor = args.cursor as Record<string, number> | null;
+      const offset = cursor?.["*"] ?? 0;
+      const pageSize = Number(args.pageSize);
+      const all = accounts
+        .flatMap((a) =>
+          folderMessages(a.id, "INBOX").map((m) => ({ ...summary(m), accountId: a.id, folder: "INBOX", date: m.date })),
+        )
+        .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+      const messages = all.slice(offset, offset + pageSize);
+      const next = offset + messages.length;
+      return {
+        messages,
+        cursor: next < all.length ? { "*": next } : null,
+        failures: [],
+        total: all.length,
+      } satisfies UnifiedPage;
+    }
+    case "get_notifications_enabled":
+      return notificationsEnabled;
+    case "set_notifications_enabled":
+      notificationsEnabled = Boolean(args.enabled);
+      return null;
+    case "search_messages": {
+      const q = str(args, "query").toLowerCase();
+      const list = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).filter(
+        (m) =>
+          m.subject.toLowerCase().includes(q) ||
+          m.from.some((a) => (a.name ?? "").toLowerCase().includes(q) || a.email.includes(q)) ||
+          m.text.toLowerCase().includes(q),
+      );
+      const messages = list.slice(0, 100).map(summary);
+      return { folder: str(args, "folder"), total: messages.length, page: 0, pageSize: 100, messages };
+    }
+    case "list_trusted_senders":
+      return [...trusted];
+    case "trust_sender": {
+      const email = str(args, "email").trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw "Enter a valid email address";
+      if (!trusted.includes(email)) trusted.push(email);
+      trusted.sort();
+      return null;
+    }
+    case "untrust_sender": {
+      const email = str(args, "email").trim().toLowerCase();
+      const i = trusted.indexOf(email);
+      if (i >= 0) trusted.splice(i, 1);
+      return null;
+    }
+    case "get_message":
+    case "get_print_message": {
+      const m = folderMessages(str(args, "accountId"), str(args, "folder")).find((x) => x.uid === args.uid);
+      if (!m) throw "Message not found";
+      if (command === "get_message") m.seen = true;
+      const hasRemote = /<img\b[^>]*\bsrc="https?:/i.test(m.html);
+      const allow = command === "get_message" && (args.allowRemoteImages === true || trusted.includes(m.from[0]?.email.toLowerCase() ?? ""));
+      const html = hasRemote && !allow ? m.html.replace(/<img\b[^>]*\bsrc="https?:[^>]*>/gi, "") : m.html;
+      return {
+        uid: m.uid,
+        folder: str(args, "folder"),
+        subject: m.subject,
+        from: m.from,
+        to: m.to,
+        cc: m.cc,
+        replyTo: [],
+        date: m.date,
+        messageId: m.messageId,
+        references: [],
+        html,
+        text: m.text,
+        remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
+        attachments:
+          m.uid % 4 === 0
+            ? [
+                { index: 0, filename: "report-q3.pdf", contentType: "application/pdf", size: 248_113 },
+                { index: 1, filename: "chart.png", contentType: "image/png", size: 51_200 },
+              ]
+            : [],
+      } satisfies MessageDetail;
+    }
+    case "set_flag": {
+      const list = folderMessages(str(args, "accountId"), str(args, "folder"));
+      const uids = args.uids as number[];
+      for (const m of list) {
+        if (!uids.includes(m.uid)) continue;
+        if (args.flag === "seen") m.seen = Boolean(args.enabled);
+        if (args.flag === "flagged") m.flagged = Boolean(args.enabled);
+        if (args.flag === "answered") m.answered = Boolean(args.enabled);
+      }
+      return null;
+    }
+    case "move_messages":
+    case "delete_messages": {
+      const accountId = str(args, "accountId");
+      const folder = str(args, "folder");
+      const target = command === "delete_messages" ? "Trash" : str(args, "target");
+      const list = folderMessages(accountId, folder);
+      const uids = args.uids as number[];
+      const moved = list.filter((m) => uids.includes(m.uid));
+      store.set(
+        `${accountId}|${folder}`,
+        list.filter((m) => !uids.includes(m.uid)),
+      );
+      if (folder !== target || command === "move_messages") {
+        if (folder !== "Trash" || command === "move_messages") {
+          folderMessages(accountId, target).push(...moved.map((m) => ({ ...m, uid: nextUid++ })));
+        }
+      }
+      return null;
+    }
+    case "send_message": {
+      const message = args.message as OutgoingMessage;
+      const available = identityAccount(message.accountId);
+      if (message.identityId && !available.some((identity) => identity.id === message.identityId)) throw "Identity not found";
+      if (!message.to.length) throw "At least one recipient is required";
+      removeDraft(message.accountId, message.draft);
+      return null;
+    }
+    case "save_draft": {
+      const message = args.message as OutgoingMessage;
+      const previous = (args.previous as DraftRef | null) ?? null;
+      const available = identityAccount(message.accountId);
+      if (message.identityId && !available.some((identity) => identity.id === message.identityId)) throw "Identity not found";
+      const uid = nextUid++;
+      const html = message.html ?? "";
+      // Append first; the previous draft goes only after the new one exists.
+      folderMessages(message.accountId, "Drafts").push({
+        uid,
+        subject: message.subject,
+        from: [{ name: accounts.find((a) => a.id === message.accountId)?.displayName ?? null, email: accounts.find((a) => a.id === message.accountId)?.email ?? "" }],
+        to: mockAddresses(message.to),
+        cc: mockAddresses(message.cc),
+        date: new Date().toISOString(),
+        seen: true,
+        flagged: false,
+        answered: false,
+        size: html.length,
+        messageId: `<mock-draft-${uid}@example.com>`,
+        text: message.body,
+        html,
+      });
+      draftExtras.set(uid, { bcc: mockAddresses(message.bcc), identityId: message.identityId ?? null, inReplyTo: message.inReplyTo });
+      const previousRemoved = removeDraft(message.accountId, previous);
+      return {
+        draft: { accountId: message.accountId, folder: "Drafts", uid, uidValidity: MOCK_UID_VALIDITY },
+        previousRemoved,
+      } satisfies DraftSaved;
+    }
+    case "get_draft": {
+      const accountId = str(args, "accountId");
+      const m = folderMessages(accountId, "Drafts").find((x) => x.uid === args.uid);
+      if (!m) throw "Message no longer exists";
+      const extra = draftExtras.get(m.uid);
+      // Same consent as the reader: remote images only when approved.
+      const hasRemote = /<img\b[^>]*\bsrc="https?:/i.test(m.html);
+      const allow = args.allowRemoteImages === true;
+      const html = hasRemote && !allow ? m.html.replace(/<img\b[^>]*\bsrc="https?:[^>]*>/gi, "") : m.html;
+      return {
+        draft: { accountId, folder: "Drafts", uid: m.uid, uidValidity: MOCK_UID_VALIDITY },
+        message: {
+          uid: m.uid, folder: "Drafts", subject: m.subject, from: m.from, to: m.to, cc: m.cc, replyTo: [], date: m.date,
+          messageId: m.messageId, references: [], html, text: m.text, attachments: [],
+          remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
+        },
+        bcc: extra?.bcc ?? [],
+        inReplyTo: extra?.inReplyTo ?? null,
+        identityId: extra?.identityId ?? null,
+      } satisfies DraftDetail;
+    }
+    case "delete_draft": {
+      const accountId = str(args, "accountId");
+      const ref = args.draft as DraftRef;
+      if (ref.accountId !== accountId) throw "That draft belongs to another account; it was kept.";
+      return removeDraft(accountId, ref);
+    }
+    case "pick_attachments":
+      return [{ path: "C:\\Users\\demo\\Documents\\notes.txt", name: "notes.txt", size: 1_234 }];
+    case "describe_attachments":
+      return (args.paths as string[]).map((path) => ({
+        path,
+        name: path.split(/[\\/]/).pop() ?? path,
+        size: 2_048,
+      }));
+    case "list_identities":
+      return structuredClone(identityAccount(str(args, "accountId")));
+    case "save_identity": {
+      const accountId = str(args, "accountId");
+      const list = identityAccount(accountId);
+      const input = args.identity as Identity;
+      const displayName = input.displayName.trim();
+      const email = input.email.trim();
+      const replyTo = input.replyTo?.trim() || null;
+      const valid = (value: string) => /^[^@\s<>]+@[^@\s<>]+$/.test(value) && !/[\x00-\x1f\x7f]/.test(value);
+      if (/[\x00-\x1f\x7f]/.test(displayName) || displayName.length > 320) throw "Invalid identity display name";
+      if (!valid(email)) throw "Invalid identity sender address";
+      if (replyTo && !valid(replyTo)) throw "Invalid identity reply-to address";
+      const saved = { id: input.id || `mock-identity-${++nextIdentity}`, displayName, email, replyTo };
+      if (input.id) {
+        const index = list.findIndex((i) => i.id === input.id);
+        if (index < 0) throw "Identity not found";
+        list[index] = saved;
+      } else list.push(saved);
+      identities.set(accountId, list);
+      return { ...saved };
+    }
+    case "delete_identity": {
+      const accountId = str(args, "accountId");
+      const list = identityAccount(accountId);
+      const index = list.findIndex((i) => i.id === args.id);
+      if (index < 0) throw "Identity not found";
+      list.splice(index, 1);
+      return null;
+    }
+    case "list_signatures":
+      return structuredClone(signatureData);
+    case "save_signature": {
+      const input = args.signature as Signature;
+      if (!input.name.trim()) throw "Signature name is required";
+      if (!input.id) {
+        const created = { ...input, id: `sig-${Date.now()}`, name: input.name.trim() };
+        signatureData.signatures.push(created);
+        return created;
+      }
+      const existing = signatureData.signatures.find((s) => s.id === input.id);
+      if (!existing) throw "Signature not found";
+      Object.assign(existing, { name: input.name.trim(), html: input.html });
+      return { ...existing };
+    }
+    case "delete_signature": {
+      signatureData.signatures = signatureData.signatures.filter((s) => s.id !== args.id);
+      for (const [account, id] of Object.entries(signatureData.defaults)) {
+        if (id === args.id) delete signatureData.defaults[account];
+      }
+      return null;
+    }
+    case "set_default_signature": {
+      const accountId = str(args, "accountId");
+      if (args.signatureId) signatureData.defaults[accountId] = str(args, "signatureId");
+      else delete signatureData.defaults[accountId];
+      return null;
+    }
+    case "export_message":
+      // A browser preview has no native save dialog or original server bytes.
+      // Treat the unavailable dialog like cancellation rather than claiming a save.
+      return null;
+    case "save_attachment":
+      return `C:\\Users\\demo\\Downloads\\attachment-${String(args.index)}`;
+    default:
+      throw `Unknown command: ${command}`;
+  }
+}

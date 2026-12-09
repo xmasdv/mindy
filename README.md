@@ -1,0 +1,185 @@
+<div align="center">
+
+# Mindy
+
+**A fast, private, always-online desktop email client for people who juggle several accounts.**
+
+Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev). Open source under MPL-2.0.
+
+[![CI](https://github.com/xmasdv/mindy/actions/workflows/ci.yml/badge.svg)](https://github.com/xmasdv/mindy/actions/workflows/ci.yml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
+[![Status: preview](https://img.shields.io/badge/status-early%20preview-orange.svg)](CHANGELOG.md)
+[![Rust](https://img.shields.io/badge/rust-stable-b7410e.svg?logo=rust)](https://www.rust-lang.org)
+[![Tauri 2](https://img.shields.io/badge/tauri-2-24c8db.svg?logo=tauri)](https://tauri.app)
+[![Svelte 5](https://img.shields.io/badge/svelte-5-ff3e00.svg?logo=svelte)](https://svelte.dev)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
+[Download](#install) · [User guide](docs/USER_GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Contribute](CONTRIBUTING.md)
+
+</div>
+
+> **Status: early preview.** Mindy is usable but young. Official builds are unsigned Windows installers; macOS and Linux can be built from source. Expect rough edges and please [report them](https://github.com/xmasdv/mindy/issues/new/choose).
+
+## Why Mindy
+
+- **Always online, nothing stored locally.** Every mailbox operation goes straight to your IMAP server. Message bodies and headers are held in memory only and are gone when you quit. There is no local mail database to leak, sync, or corrupt.
+- **Private by default.** Mail HTML is sanitized in Rust and rendered without scripts. Remote images and other remote content are blocked until you approve them. No telemetry.
+- **Several accounts, one window.** Per-account folder trees, a unified "All inboxes" view, unread badges and desktop notifications.
+- **Familiar and fast.** Keyboard shortcuts for every common action, light/dark/system themes, English and Latin American Spanish.
+- **Open.** MPL-2.0, small codebase, a documented architecture and a welcoming contribution process.
+
+## Screenshots
+
+There are no screenshots yet. Contributing the first set is a great [first contribution](CONTRIBUTING.md#good-first-contributions): capture the main window (light and dark), the composer and the settings dialog using a throwaway test account, and place the images in `docs/images/` with a pull request that updates this section. Never include real mail or addresses in screenshots.
+
+## Features
+
+Everything below is implemented in the code today. See the [user guide](docs/USER_GUIDE.md) for step-by-step instructions.
+
+| Area | What you get |
+|---|---|
+| Accounts | Any IMAP/SMTP provider with password or app password, plus Gmail through Google sign-in (OAuth 2.0 with PKCE, XOAUTH2). Add, list and remove accounts. |
+| Navigation | Folder tree per account, unread counts from the server, and an **All inboxes** view when two or more accounts exist. |
+| Notifications | Desktop notifications for new INBOX mail via IMAP IDLE (one extra connection per account), switchable in the sidebar. |
+| Reading | Paged list (newest first), server-side search, sanitized HTML reader, attachments saved to a path you choose. |
+| Newsletters | A strict allowlist keeps safe layout CSS (spacing, colors, borders, tables) while stripping anything that could fetch or run code. |
+| Remote images | Blocked by default. Show them for one message or always for a sender you trust (Settings → Privacy). |
+| Writing | Rich-text composer (bold, italic, underline, links, lists, quotes) sent as HTML plus a plain-text alternative. Reply, reply all, forward (forwards carry original attachments). |
+| Attachments | Attach files with a picker or drag and drop, up to 25 MB per message. |
+| Signatures | Several named HTML signatures, a default per account, and a picker in the composer. |
+| Sender identities | Aliases per account with display name, address and optional Reply-To. |
+| Undo send | Sending waits five seconds before SMTP is contacted; undo or close the composer to cancel. |
+| Recipient suggestions | To, Cc and Bcc suggest addresses from messages loaded this session (memory only). |
+| Triage | Flags (read, starred), multi-select (checkbox, Ctrl-click, Shift-click), move, drag to folder, archive, mark as junk, delete (to Trash; permanent when already in Trash). |
+| Folder management | Create, rename and delete ordinary folders. INBOX and server-designated special folders are protected. |
+| Print and export | Print or save as PDF through the system dialog (remote content always blocked) and export the original message as `.eml`. |
+| Appearance | Light, Dark or System theme. |
+| Language | English and Español (Latinoamérica), switchable live. |
+| Shortcuts | Keys: <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, and more. Press <kbd>?</kbd> in the app. |
+| Updates | Opt-in signed updater. It is compiled out unless a trusted public key and an HTTPS endpoint are embedded, and it never installs without your confirmation. |
+
+Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), Microsoft OAuth, signed releases. See the [roadmap](docs/ROADMAP.md).
+
+## Server drafts
+
+While you write, Mindy saves the message to the account's **Drafts** folder on the IMAP server a few seconds after you stop typing, and again when you close the composer. Nothing is kept on this computer.
+
+- **Folder:** only a folder the server advertises with the SPECIAL-USE `\Drafts` attribute is used; Mindy never guesses by name. If there is none, saving fails with an explanation and the composer stays open (mark a Drafts folder in your provider's settings, then try again).
+- **Replacing:** each save appends the new copy first. Only after the server confirms it, the previous copy is removed by its UID (`UID STORE \Deleted` + `UID EXPUNGE`). That needs the UIDPLUS extension; without it Mindy keeps the earlier copies (and tells you once) rather than risk a mailbox-wide `EXPUNGE`. A failed save leaves the previous draft untouched, and saves are never retried automatically.
+- **Identity of a draft:** Mindy remembers each saved draft as account + folder + UID + UIDVALIDITY, taken from the server's `APPENDUID` answer or, without it, from a search that must match exactly one DRAFT-flagged message by Message-ID; if that is not certain the previous copy is kept. A draft is deleted only for the same account, in that account's Drafts folder, while UIDVALIDITY is unchanged. Changing the sender account leaves the old account's draft untouched and starts a new draft for the new account.
+- **Resume:** open a message in the Drafts folder to continue it in the composer, with its recipients (including Bcc), subject, formatted body and sender identity. Remote images stay blocked, as in the reader, and saving is paused until you show them (**Show images**) or choose **Remove images and continue**. Attachments are re-read from the draft on the server, like forwarded attachments.
+- **Sending** removes the draft after the server accepted the message. **Discard** asks for confirmation and deletes the saved draft.
+- **Limitations:** recipients that are not valid addresses yet are not stored in the draft. The sender identity is recorded in an `X-Mindy-Identity` header that only Mindy reads. If the server does not let Mindy find the new copy again, the previous copy is kept. Closing the whole app mid-edit saves nothing beyond the last autosave.
+
+## Install
+
+1. Open the [Releases page](https://github.com/xmasdv/mindy/releases).
+2. Download the latest `Mindy_*_x64-setup.exe` (Windows 10/11, 64-bit; requires the WebView2 runtime, which Windows 11 includes and the installer fetches on Windows 10 if missing).
+3. Run it. The preview installer is **unsigned**, so Windows SmartScreen may show "Windows protected your PC". Choose **More info → Run anyway** only if you downloaded the file from this repository's Releases page. Code signing is on the [roadmap](docs/ROADMAP.md).
+
+Releases are drafts or prereleases built by [GitHub Actions](.github/workflows/release.yml) from a tagged commit; see [docs/RELEASING.md](docs/RELEASING.md). No release exists until the maintainer publishes one. If none is listed yet, build from source.
+
+Gmail sign-in is only available in builds that embed a Google OAuth client, and while Google verification is pending it works for registered test users only (sign-ins expire after seven days). IMAP/SMTP password accounts work everywhere.
+
+## Build from source
+
+### Prerequisites (all platforms)
+
+- [Rust](https://rustup.rs) (stable toolchain)
+- [Node.js](https://nodejs.org) 20 or newer (CI uses 22) and npm
+- Git
+
+### Windows
+
+1. Install **Visual Studio 2022 Build Tools** with the **Desktop development with C++** workload (MSVC v143 toolset and a Windows 10/11 SDK).
+2. Ensure the WebView2 runtime is installed (included in Windows 11).
+3. Run cargo and Tauri **through the MSVC environment**. Git Bash ships a coreutils `link` that shadows the MSVC linker and breaks Rust builds. Either use PowerShell or the helper at the repository root:
+
+```bat
+build-env.cmd npm install
+build-env.cmd npm run tauri dev
+build-env.cmd npm run tauri build
+```
+
+`build-env.cmd` loads `vcvars64.bat` from the default VS 2022 Build Tools path and then runs the command you pass. If you installed Visual Studio elsewhere, edit the path inside the script.
+
+### macOS
+
+Install the Xcode Command Line Tools (`xcode-select --install`), then follow the [Tauri macOS prerequisites](https://tauri.app/start/prerequisites/#macos). The credential store is the macOS Keychain. The repository only configures an NSIS (Windows) installer target, so use `npm run tauri dev` or pass a bundle target such as `npm run tauri build -- --bundles app`. macOS builds are not tested by the maintainers; reports and fixes are welcome.
+
+### Linux
+
+Install the [Tauri Linux prerequisites](https://tauri.app/start/prerequisites/#linux). On Debian/Ubuntu these are typically:
+
+```sh
+sudo apt install build-essential curl wget file pkg-config libssl-dev libdbus-1-dev \
+  libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+```
+
+Credentials use the Secret Service API, so a provider such as GNOME Keyring or KWallet must be running. Pass a bundle target, for example `npm run tauri build -- --bundles deb`. Linux builds are not tested by the maintainers; reports and fixes are welcome.
+
+### Run, test, build
+
+```sh
+npm install
+npm run tauri dev                                   # desktop app with hot reload
+npm run dev                                         # UI only in a browser, with a mock backend
+npm test                                            # frontend unit tests (Vitest)
+npm run check                                       # Svelte and TypeScript checks
+npm run build                                       # production frontend build
+cargo test --manifest-path src-tauri/Cargo.toml     # backend tests
+npm run tauri build                                 # installer (NSIS on Windows)
+```
+
+### Enabling Google sign-in in your own build
+
+Create a Google Cloud OAuth client of type **Desktop app** with the Gmail API enabled and the `https://mail.google.com/` scope, then provide its credentials at build or run time:
+
+```sh
+MINDY_GOOGLE_CLIENT_ID=... MINDY_GOOGLE_CLIENT_SECRET=... npm run tauri dev
+```
+
+Without them Mindy offers password sign-in only. A desktop-app client secret is not confidential under Google's model; never reuse one that protects anything else.
+
+## Privacy model
+
+Mindy's core promise is that your mail lives on your server, not on your disk.
+
+| Data | Where it lives |
+|---|---|
+| Messages, headers, folder lists, search results, recipient suggestions | **Memory only.** Gone when the app exits. |
+| Passwords, app passwords, OAuth refresh tokens | **OS credential store:** Windows Credential Manager, macOS Keychain, Secret Service on Linux. Never plain files. |
+| Account settings (server, port, display name) | `accounts.json` in the app config directory |
+| Trusted senders (email addresses) | `trusted_senders.json` |
+| Signatures and per-account defaults | `signatures.json` |
+| Sender identities | `identities.json` |
+| Notifications on/off | `notifications.json` |
+| Language | `language.json` (desktop) or browser local storage (UI preview) |
+| Theme | Webview `localStorage` |
+| Attachments, exported `.eml`, PDFs | Written only where you choose in a save dialog |
+
+Network destinations are your own mail servers and, if you use Gmail sign-in, Google; remote images load only after your approval. Mindy sends no telemetry. The full threat model is in [docs/SECURITY.md](docs/SECURITY.md); to report a vulnerability privately, read [SECURITY.md](SECURITY.md).
+
+## Documentation
+
+| Document | Purpose |
+|---|---|
+| [User guide](docs/USER_GUIDE.md) | Every feature step by step, plus keyboard shortcuts |
+| [Architecture](docs/ARCHITECTURE.md) | Frontend/backend split, IPC commands, session model, sanitizer, watchers, updater trust |
+| [Translating](docs/TRANSLATING.md) | Add or improve a UI language |
+| [Roadmap](docs/ROADMAP.md) | What is planned and what is not |
+| [Product](docs/PRODUCT.md) | Users, scope and non-goals |
+| [Security model](docs/SECURITY.md) | Threats, controls and invariants |
+| [Open-source model](docs/OPEN_SOURCE.md) | Licensing and contribution terms |
+| [Releasing](docs/RELEASING.md) | Release workflow and updater trust |
+| [Installer testing](docs/INSTALLER-TESTING.md) | Windows installer smoke check |
+| [Design](DESIGN.md) | Visual identity and accessibility |
+| [Changelog](CHANGELOG.md) | Notable changes |
+
+## Contributing
+
+Collaboration is very welcome, from typo fixes and translations to protocol edge cases and new providers. Start with [CONTRIBUTING.md](CONTRIBUTING.md), look for issues labeled [`good first issue`](https://github.com/xmasdv/mindy/labels/good%20first%20issue) or [`help wanted`](https://github.com/xmasdv/mindy/labels/help%20wanted), and read the [Code of Conduct](CODE_OF_CONDUCT.md). Security issues go through [SECURITY.md](SECURITY.md), never public issues.
+
+## License
+
+Mindy is licensed under the [Mozilla Public License 2.0](LICENSE).

@@ -1,0 +1,581 @@
+<script lang="ts">
+  import { addressListLabel, folderLabel, formatFullDate, formatListDate } from "$lib/format";
+  import { mail } from "$lib/store.svelte";
+  import { tr, currentLocale } from "$lib/locale.svelte";
+  import type { MessageSummary } from "$lib/types";
+  import Icon from "./Icon.svelte";
+
+  let { searchInput = $bindable() }: { searchInput?: HTMLInputElement } = $props();
+
+  let listEl = $state<HTMLDivElement>();
+  let sentinel = $state<HTMLDivElement>();
+  let query = $state("");
+  let moveTarget = $state("");
+  let suppressClick = false;
+
+  function pointerMove(event: PointerEvent) {
+    if (mail.updatePointerMove(event.pointerId, event.clientX, event.clientY)) suppressClick = true;
+  }
+
+  function pointerUp(event: PointerEvent) {
+    const element = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-move-account][data-move-folder]");
+    const accountId = element?.dataset.moveAccount;
+    const folder = element?.dataset.moveFolder;
+    void mail.endPointerMove(event.pointerId, accountId !== undefined && folder !== undefined ? { accountId, folder } : null);
+  }
+  const moveFolders = $derived(mail.selectionAccount ? (mail.folders[mail.selectionAccount] ?? []).filter((f) => f.selectable) : []);
+
+  const folder = $derived(mail.currentFolder);
+  const accountLabel = (id: string | undefined) => {
+    const a = mail.accounts.find((x) => x.id === id);
+    return a ? a.email : "";
+  };
+  const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
+  const unreadLoaded = $derived(mail.messages.reduce((n, m) => n + (m.seen ? 0 : 1), 0));
+
+  // Keep the search box in sync when the store clears the query (folder change).
+  $effect(() => {
+    if (!mail.searchActive && !mail.searchQuery) query = "";
+  });
+
+  // Infinite scroll: load the next page when the sentinel scrolls into view.
+  $effect(() => {
+    if (!sentinel || !listEl) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void mail.loadMore();
+      },
+      { root: listEl, rootMargin: "400px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  });
+
+  // Keep the keyboard cursor row visible.
+  $effect(() => {
+    const uid = mail.cursorUid;
+    if (uid === null || !listEl) return;
+    listEl.querySelector(`[data-row="${uid}"]`)?.scrollIntoView({ block: "nearest" });
+  });
+
+  function sender(m: MessageSummary) {
+    if (showRecipients) return m.to.length ? tr(`To: ${addressListLabel(m.to)}`, `Para: ${addressListLabel(m.to)}`) : tr("(no recipients)", "(sin destinatarios)");
+    return addressListLabel(m.from) || tr("(unknown sender)", "(remitente desconocido)");
+  }
+
+  function onSearchKey(event: KeyboardEvent) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void mail.search(query);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (query || mail.searchActive) clear();
+      else (event.currentTarget as HTMLInputElement).blur();
+    }
+  }
+
+  function clear() {
+    query = "";
+    void mail.clearSearch();
+    searchInput?.focus();
+  }
+
+  function onListKey(event: KeyboardEvent) {
+    // Arrow keys/Enter when the list itself has focus (global j/k are handled by the page).
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      mail.moveCursor(1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      mail.moveCursor(-1);
+    } else if (event.key === "Enter" && mail.cursorUid !== null) {
+      event.preventDefault();
+      void mail.open(mail.cursorUid);
+    }
+  }
+</script>
+
+<svelte:window onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={(event) => mail.cancelPointerMove(event.pointerId)} onblur={() => mail.cancelPointerMove()} />
+
+<section class="pane" aria-label={tr("Messages", "Mensajes")}>
+  <header class="toolbar">
+    <div class="title">
+      <h1>{mail.unified ? tr("All inboxes", "Todas las bandejas de entrada") : folder ? folderLabel(folder) : tr("Mail", "Correo")}</h1>
+      {#if mail.unified}
+        <span class="sub">{tr(`${mail.accounts.length} ${mail.accounts.length === 1 ? "account" : "accounts"}`, `${mail.accounts.length} ${mail.accounts.length === 1 ? "cuenta" : "cuentas"}`)}</span>
+      {:else if mail.currentAccount}
+        <span class="sub">{mail.currentAccount.email}</span>
+      {/if}
+    </div>
+    <button
+      class="icon-btn"
+      type="button"
+      aria-label={tr("Refresh", "Actualizar")}
+      title={tr("Refresh", "Actualizar")}
+      disabled={(!mail.current && !mail.unified) || mail.listLoading}
+      onclick={() => mail.refresh()}
+    >
+      <span class={["spin-wrap", mail.listLoading && "spinning"]}><Icon name="refresh" /></span>
+    </button>
+  </header>
+
+  <div class="search">
+    <Icon name="search" size={15} />
+    <input
+      bind:this={searchInput}
+      bind:value={query}
+      type="search"
+      placeholder={mail.unified ? tr("Open a folder to search", "Abre una carpeta para buscar") : tr("Search this folder", "Buscar en esta carpeta")}
+      aria-label={tr("Search this folder (press Enter)", "Buscar en esta carpeta (presiona Enter)")}
+      spellcheck="false"
+      disabled={!mail.current}
+      onkeydown={onSearchKey}
+    />
+    {#if query || mail.searchActive}
+      <button class="clear" type="button" aria-label={tr("Clear search", "Borrar búsqueda")} onclick={clear}><Icon name="x" size={14} /></button>
+    {:else}
+      <kbd aria-hidden="true">/</kbd>
+    {/if}
+  </div>
+
+  {#if mail.selectedRows.length}
+    <div class="batch" role="toolbar" aria-label={tr("Selected message actions", "Acciones de mensajes seleccionados")}>
+      <span>{tr(`${mail.selectedRows.length} selected`, `${mail.selectedRows.length} seleccionados`)}</span>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} onclick={() => mail.moveToSpecial("archive")}>{tr("Archive", "Archivar")}</button>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} onclick={() => mail.moveToSpecial("junk")}>{tr("Mark as junk", "Marcar como correo no deseado")}</button>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(true)}>{tr("Mark read", "Marcar como leído")}</button>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(false)}>{tr("Mark unread", "Marcar como no leído")}</button>
+      <select aria-label={tr("Move selected to folder", "Mover selección a carpeta")} bind:value={moveTarget} disabled={mail.batchBusy || !mail.selectionAccount}>
+        <option value="">{tr("Move to…", "Mover a…")}</option>
+        {#each moveFolders as target (target.path)}<option value={target.path}>{target.role ? folderLabel(target) : target.path}</option>{/each}
+      </select>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy || !mail.selectionAccount || !moveFolders.some((f) => f.path === moveTarget)} onclick={() => { if (mail.selectionAccount) void mail.moveSelected(mail.selectionAccount, moveTarget); }}>{tr("Move", "Mover")}</button>
+    </div>
+  {/if}
+
+  {#if mail.unified && mail.unifiedFailures.length}
+    <div class="banner warn" role="alert">
+      {tr("Couldn’t reach", "No se pudo conectar con")} {mail.unifiedFailures
+        .map((f) => accountLabel(f.accountId) || f.accountId)
+        .join(", ")}: {mail.unifiedFailures[0].error}
+      <button class="link" type="button" onclick={() => mail.refresh()}>{tr("Retry", "Reintentar")}</button>
+    </div>
+  {/if}
+
+  {#if mail.searchActive && !mail.listLoading && !mail.listError}
+    <div class="banner num" role="status">
+      {tr(`${mail.messages.length} ${mail.messages.length === 1 ? "result" : "results"} for “${mail.searchQuery}”`, `${mail.messages.length} ${mail.messages.length === 1 ? "resultado" : "resultados"} para “${mail.searchQuery}”`)}{mail.messages.length >= 100 ? tr(" (newest 100)", " (los 100 más recientes)") : ""}
+    </div>
+  {:else if !mail.searchActive && mail.total > 0 && !mail.listLoading}
+    <div class="banner num" aria-live="polite">
+      {tr(`${mail.total.toLocaleString(currentLocale())} ${mail.total === 1 ? "message" : "messages"}`, `${mail.total.toLocaleString(currentLocale())} ${mail.total === 1 ? "mensaje" : "mensajes"}`)}{unreadLoaded ? tr(` · ${unreadLoaded} unread loaded`, ` · ${unreadLoaded} sin leer cargados`) : ""}
+    </div>
+  {/if}
+
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    class="list"
+    bind:this={listEl}
+    role="listbox"
+    aria-label={tr("Message list", "Lista de mensajes")}
+    aria-multiselectable="true"
+    tabindex="0"
+    aria-activedescendant={mail.cursorUid !== null ? `msg-${mail.cursorUid}` : undefined}
+    aria-busy={mail.listLoading}
+    onkeydown={onListKey}
+  >
+    {#if mail.listLoading && !mail.messages.length}
+      {#each Array.from({ length: 9 }, (_, i) => i) as i (i)}
+        <div class="skel-row" aria-hidden="true">
+          <div class="skel-line"><span class="skeleton" style:width="{38 + ((i * 17) % 30)}%"></span><span class="skeleton" style:width="44px"></span></div>
+          <span class="skeleton" style:width="{55 + ((i * 23) % 35)}%"></span>
+        </div>
+      {/each}
+    {:else if mail.listError}
+      <div class="state error" role="alert">
+        <Icon name="alert" size={22} />
+        <p class="state-title">{tr("Couldn’t load messages", "No se pudieron cargar los mensajes")}</p>
+        <p class="state-detail">{mail.listError}</p>
+        <button class="btn" type="button" onclick={() => mail.refresh()}>{tr("Try again", "Intentar de nuevo")}</button>
+      </div>
+    {:else if !mail.current && !mail.unified}
+      <div class="state"><p class="state-detail">{tr("Select a folder.", "Selecciona una carpeta.")}</p></div>
+    {:else if !mail.messages.length}
+      <div class="state">
+        <Icon name={mail.searchActive ? "search" : "inbox"} size={22} />
+        <p class="state-title">{mail.searchActive ? tr("No matches", "Sin resultados") : tr("This folder is empty", "Esta carpeta está vacía")}</p>
+        {#if mail.searchActive}
+          <button class="btn" type="button" onclick={clear}>{tr("Clear search", "Borrar búsqueda")}</button>
+        {/if}
+      </div>
+    {:else}
+      {#each mail.messages as m (mail.rowId(m))}
+        {@const row = mail.rowId(m)}
+        <!-- Keyboard is handled by the listbox (aria-activedescendant). -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div
+          id="msg-{row}"
+          data-row={row}
+          role="option"
+          tabindex="-1"
+          aria-selected={mail.selectedRows.includes(row)}
+          class={["row", !m.seen && "unread", mail.cursorUid === row && "cursor", (mail.openUid === row || mail.selectedRows.includes(row)) && "open"]}
+          onpointerdown={(event) => {
+            if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
+            suppressClick = false;
+            mail.beginPointerMove(row, event.pointerId, event.clientX, event.clientY);
+          }}
+          onclick={(event) => {
+            if (suppressClick) { suppressClick = false; return; }
+            mail.clickRow(row, event.ctrlKey || event.metaKey, event.shiftKey);
+          }}
+        >
+          <input type="checkbox" class="select" aria-label={tr(`Select ${m.subject || "(no subject)"}`, `Seleccionar ${m.subject || "(sin asunto)"}`)} checked={mail.selectedRows.includes(row)} onclick={(event) => { event.stopPropagation(); mail.selectRow(row, true, event.shiftKey); }} />
+          <span class="dot" aria-hidden="true"></span>
+          <div class="line1">
+            <span class="from">{sender(m)}</span>
+            {#if m.answered}<span class="answered" title={tr("Replied", "Respondido")}><Icon name="reply" size={12} label={tr("Replied", "Respondido")} /></span>{/if}
+            {#if m.accountId}<span class="acct" title={accountLabel(m.accountId)}>{accountLabel(m.accountId)}</span>{/if}
+            <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
+          </div>
+          <div class="line2">
+            <span class="subject">{m.subject || tr("(no subject)", "(sin asunto)")}</span>
+            <button
+              type="button"
+              tabindex="-1"
+              class={["star", m.flagged && "on"]}
+              aria-label={m.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar")}
+              aria-pressed={m.flagged}
+              onclick={(e) => {
+                e.stopPropagation();
+                void mail.toggleFlag(row);
+              }}
+            >
+              <Icon name="star" size={14} filled={m.flagged} />
+            </button>
+          </div>
+          {#if !m.seen}<span class="sr-only">{tr("Unread", "No leído")}</span>{/if}
+        </div>
+      {/each}
+      <div bind:this={sentinel} class="sentinel"></div>
+      {#if mail.hasMore}
+        <div class="more">
+          <button class="btn quiet" type="button" disabled={mail.loadingMore} onclick={() => mail.loadMore()}>
+            {#if mail.loadingMore}<span class="spinner"></span> {tr("Loading…", "Cargando…")}{:else}{tr("Load more", "Cargar más")}{/if}
+          </button>
+        </div>
+      {/if}
+    {/if}
+  </div>
+</section>
+
+<style>
+  .pane {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+    background: var(--surface-subtle);
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
+    min-height: 52px;
+  }
+  .title {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+  }
+  h1 {
+    margin: 0;
+    font-size: var(--text-lg);
+    font-weight: 600;
+    font-family: var(--font-display);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sub {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .spin-wrap {
+    display: grid;
+  }
+  .spinning {
+    animation: spin 0.9s linear infinite;
+  }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0 var(--space-3) var(--space-2);
+    padding: 0 6px 0 10px;
+    height: 32px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-base);
+    color: var(--text-secondary);
+    transition: border-color var(--dur-fast) var(--ease);
+  }
+  .search:focus-within {
+    border-color: var(--border-focus);
+    box-shadow: 0 0 0 1px var(--border-focus);
+  }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--text-primary);
+  }
+  .search input::-webkit-search-cancel-button {
+    display: none;
+  }
+  .search input::placeholder {
+    color: var(--text-disabled);
+  }
+  .clear {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+  }
+  .clear:hover {
+    background: var(--action-quiet-hover);
+    color: var(--text-primary);
+  }
+  .batch {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    font-size: var(--text-sm);
+  }
+  .batch select { min-width: 0; max-width: 150px; }
+  .banner {
+    padding: 2px var(--space-4) 6px;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .banner.warn {
+    color: var(--status-danger);
+    overflow-wrap: anywhere;
+  }
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-decoration: underline;
+  }
+  .acct {
+    flex: none;
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background: var(--selection-hover);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+  .list {
+    flex: 1;
+    overflow-y: auto;
+    outline: none;
+    padding: var(--space-1) 0;
+  }
+  .list:focus-visible .row.cursor {
+    box-shadow: inset 0 0 0 2px var(--border-focus);
+  }
+  .row {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0 var(--space-2);
+    padding: 8px 10px 8px 42px;
+    border-radius: var(--radius-md);
+    cursor: default;
+    user-select: none;
+    transition: background-color var(--dur-fast) var(--ease);
+  }
+  .row:hover {
+    background: var(--selection-hover);
+  }
+  .row.cursor {
+    background: var(--selection-hover);
+    box-shadow: inset 0 0 0 1px var(--border-default);
+  }
+  .row.open {
+    background: var(--selection-active);
+    box-shadow: none;
+  }
+  .row.open::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--selection-edge);
+  }
+  .select {
+    position: absolute;
+    inset-inline-start: 8px;
+    top: 12px;
+  }
+  .dot {
+    position: absolute;
+    inset-inline-start: 29px;
+    top: 15px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: transparent;
+  }
+  .unread .dot {
+    background: var(--data-unread);
+  }
+  .line1,
+  .line2 {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .from {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-primary);
+  }
+  .answered {
+    color: var(--text-secondary);
+    display: grid;
+  }
+  .date {
+    flex: none;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+  .subject {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+  }
+  /* Unread uses weight without changing row geometry. */
+  .unread .from,
+  .unread .subject {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .unread .date {
+    color: var(--data-unread);
+    font-weight: 600;
+  }
+  .star {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    margin: -2px -4px -2px 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-disabled);
+    opacity: 0;
+    transition:
+      opacity var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  .row:hover .star,
+  .row.cursor .star,
+  .row.open .star,
+  .star.on {
+    opacity: 1;
+  }
+  .star:hover {
+    color: var(--data-flagged);
+  }
+  .star.on {
+    color: var(--data-flagged);
+  }
+  .skel-row {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0 var(--space-2);
+    padding: 11px 10px 11px 22px;
+  }
+  .skel-line {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-4);
+  }
+  .skel-row .skeleton {
+    display: block;
+    height: 10px;
+  }
+  .state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-8) var(--space-6);
+    text-align: center;
+    color: var(--text-secondary);
+  }
+  .state p {
+    margin: 0;
+  }
+  .state-title {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .state-detail {
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+  .state.error :global(svg) {
+    color: var(--status-danger);
+  }
+  .state .btn {
+    margin-top: var(--space-2);
+  }
+  .sentinel {
+    height: 1px;
+  }
+  .more {
+    display: flex;
+    justify-content: center;
+    padding: var(--space-2) 0 var(--space-3);
+  }
+</style>

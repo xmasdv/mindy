@@ -1,0 +1,148 @@
+// Typed wrappers for the Tauri command contract (see docs/ARCHITECTURE.md).
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import type {
+  Account,
+  Identity,
+  FlagName,
+  Folder,
+  FolderStatus,
+  MailChangedEvent,
+  MessageDetail,
+  MessagePage,
+  NewMailEvent,
+  NewPasswordAccount,
+  OutgoingMessage,
+  AttachmentFile,
+  DraftDetail,
+  DraftRef,
+  DraftSaved,
+  Signature,
+  SignaturesData,
+  UnifiedCursor,
+  UnifiedPage,
+} from "./types";
+
+export const PAGE_SIZE = 50;
+
+/** True inside the Tauri webview. */
+export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/** Backend errors serialize to a readable string; normalize anything else. */
+export function errorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object" && "message" in error) {
+    return String((error as { message: unknown }).message);
+  }
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  // Strip Svelte state proxies so the IPC layer receives plain data.
+  const plain = args ? (JSON.parse(JSON.stringify(args)) as Record<string, unknown>) : undefined;
+  try {
+    if (isTauri) return await invoke<T>(command, plain);
+    if (import.meta.env.DEV) {
+      // Browser-only preview with sample data (`npm run dev` outside Tauri).
+      const { mockInvoke } = await import("./mock");
+      return (await mockInvoke(command, plain ?? {})) as T;
+    }
+  } catch (error) {
+    throw new Error(errorMessage(error));
+  }
+  throw new Error("Mindy must run inside its desktop app.");
+}
+
+export const api = {
+  listAccounts: () => call<Account[]>("list_accounts"),
+  googleSignInAvailable: () => call<boolean>("google_sign_in_available"),
+  addPasswordAccount: (input: NewPasswordAccount) => call<Account>("add_password_account", { input }),
+  addGoogleAccount: (loginHint?: string) =>
+    call<Account>("add_google_account", { loginHint: loginHint || null }),
+  removeAccount: (accountId: string) => call<null>("remove_account", { accountId }),
+  listFolders: (accountId: string) => call<Folder[]>("list_folders", { accountId }),
+  createFolder: (accountId: string, name: string) => call<null>("create_folder", { accountId, name }),
+  renameFolder: (accountId: string, folder: string, name: string) => call<null>("rename_folder", { accountId, folder, name }),
+  deleteFolder: (accountId: string, folder: string) => call<null>("delete_folder", { accountId, folder }),
+  listMessages: (accountId: string, folder: string, page: number, pageSize = PAGE_SIZE) =>
+    call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
+  folderStatus: (accountId: string, folders: string[]) =>
+    call<FolderStatus[]>("folder_status", { accountId, folders }),
+  listUnifiedInbox: (cursor: UnifiedCursor | null, pageSize = PAGE_SIZE) =>
+    call<UnifiedPage>("list_unified_inbox", { pageSize, cursor }),
+  getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
+  setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
+  searchMessages: (accountId: string, folder: string, query: string) =>
+    call<MessagePage>("search_messages", { accountId, folder, query }),
+  getMessage: (accountId: string, folder: string, uid: number, allowRemoteImages = false) =>
+    call<MessageDetail>("get_message", { accountId, folder, uid, allowRemoteImages }),
+  getPrintMessage: (accountId: string, folder: string, uid: number) =>
+    call<MessageDetail>("get_print_message", { accountId, folder, uid }),
+  exportMessage: (accountId: string, folder: string, uid: number) =>
+    call<string | null>("export_message", { accountId, folder, uid }),
+  listTrustedSenders: () => call<string[]>("list_trusted_senders"),
+  trustSender: (email: string) => call<null>("trust_sender", { email }),
+  untrustSender: (email: string) => call<null>("untrust_sender", { email }),
+  setFlag: (accountId: string, folder: string, uids: number[], flag: FlagName, enabled: boolean) =>
+    call<null>("set_flag", { accountId, folder, uids, flag, enabled }),
+  moveMessages: (accountId: string, folder: string, uids: number[], target: string) =>
+    call<null>("move_messages", { accountId, folder, uids, target }),
+  deleteMessages: (accountId: string, folder: string, uids: number[]) =>
+    call<null>("delete_messages", { accountId, folder, uids }),
+  sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
+  saveAttachment: (accountId: string, folder: string, uid: number, index: number) =>
+    call<string | null>("save_attachment", { accountId, folder, uid, index }),
+  saveDraft: (message: OutgoingMessage, previous: DraftRef | null) =>
+    call<DraftSaved>("save_draft", { message, previous }),
+  getDraft: (accountId: string, uid: number, allowRemoteImages = false) =>
+    call<DraftDetail>("get_draft", { accountId, uid, allowRemoteImages }),
+  deleteDraft: (accountId: string, draft: DraftRef) => call<boolean>("delete_draft", { accountId, draft }),
+  pickAttachments: () => call<AttachmentFile[]>("pick_attachments"),
+  describeAttachments: (paths: string[]) => call<AttachmentFile[]>("describe_attachments", { paths }),
+  listIdentities: (accountId: string) => call<Identity[]>("list_identities", { accountId }),
+  saveIdentity: (accountId: string, identity: Identity) => call<Identity>("save_identity", { accountId, identity }),
+  deleteIdentity: (accountId: string, id: string) => call<null>("delete_identity", { accountId, id }),
+  listSignatures: () => call<SignaturesData>("list_signatures"),
+  saveSignature: (signature: Signature) => call<Signature>("save_signature", { signature }),
+  deleteSignature: (id: string) => call<null>("delete_signature", { id }),
+  setDefaultSignature: (accountId: string, signatureId: string | null) =>
+    call<null>("set_default_signature", { accountId, signatureId }),
+};
+
+/** Subscribes to backend mail events (IDLE watchers). A no-op outside Tauri. */
+export async function onMailEvents(handlers: {
+  changed: (event: MailChangedEvent) => void;
+  fresh: (event: NewMailEvent) => void;
+}): Promise<() => void> {
+  if (!isTauri) return () => {};
+  const offs = await Promise.all([
+    listen<MailChangedEvent>("mail:changed", (e) => handlers.changed(e.payload)),
+    listen<NewMailEvent>("mail:new", (e) => handlers.fresh(e.payload)),
+  ]);
+  return () => offs.forEach((off) => off());
+}
+
+const EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+/** Open an http(s)/mailto link in the system handler. Other schemes are ignored. */
+export async function openExternal(href: string): Promise<boolean> {
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return false;
+  }
+  if (!EXTERNAL_PROTOCOLS.has(url.protocol)) return false;
+  if (isTauri) {
+    await openUrl(url.href);
+  } else {
+    window.open(url.href, "_blank", "noopener,noreferrer");
+  }
+  return true;
+}

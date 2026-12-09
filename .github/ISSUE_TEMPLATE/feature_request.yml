@@ -1,0 +1,75 @@
+name: Feature request
+description: Propose an outcome grounded in a clear user problem
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Proposals are welcome. Start with the user problem, not the implementation, and check the [roadmap](https://github.com/xmasdv/mindy/blob/main/docs/ROADMAP.md) and [product scope](https://github.com/xmasdv/mindy/blob/main/docs/PRODUCT.md) first: Mindy is intentionally focused, always online and private, so some ideas (local mail storage, telemetry) will be declined.
+  - type: textarea
+    id: problem
+    attributes:
+      label: User problem or job
+      description: What is the person trying to accomplish, and what prevents it today?
+    validations:
+      required: true
+  - type: input
+    id: target-user
+    attributes:
+      label: Who has this problem
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: Current workaround
+      description: How is it handled today, and what does that cost?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Proposed outcome
+      description: Describe the observable result without prescribing a large implementation.
+    validations:
+      required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Area
+      options:
+        - Accounts or providers
+        - Reading or search
+        - Composing or sending
+        - Triage or folders
+        - Calendar or contacts (planned)
+        - Server drafts (planned)
+        - Notifications
+        - Appearance, accessibility or localization
+        - Security or privacy
+        - Build, release or updates
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Privacy and always-online impact
+      description: Would this store mail locally, contact a new server, or load remote content? Explain how it fits Mindy's model.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Research, examples, or how many people are affected. Do not include private mailbox data.
+  - type: checkboxes
+    id: acknowledgement
+    attributes:
+      label: Acknowledgements
+      options:
+        - label: I understand that accepting a proposal does not guarantee implementation, and that out-of-scope ideas may be declined.
+          required: true
+        - label: I am interested in helping build this (optional).
+          required: false

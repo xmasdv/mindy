@@ -1,0 +1,64 @@
+# Changelog
+
+All notable changes to Mindy are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it leaves preview. Until 1.0, minor versions may include breaking changes.
+
+## [Unreleased]
+
+### Added
+
+- Server drafts: autosave to the account's IMAP Drafts folder, resume, and discard with confirmation; drafts are bound to account, folder, UID and UIDVALIDITY and are never stored locally.
+
+### Added
+
+- Open-source community documentation: overhauled README, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), root `SECURITY.md`, `docs/USER_GUIDE.md`, `docs/TRANSLATING.md`, extended `docs/ARCHITECTURE.md` and `docs/ROADMAP.md`.
+- GitHub community files: structured bug report and feature request forms, pull request template, `CODEOWNERS`, and weekly Dependabot updates for npm, Cargo and GitHub Actions.
+
+### Changed
+
+- Contribution policy now welcomes direct pull requests for documentation, translations and small fixes; larger or privacy-affecting work still starts with an issue.
+- Security contact is GitHub private vulnerability reporting.
+
+## [0.1.0] - Preview (not yet tagged)
+
+First preview of the Rust rewrite. Unsigned Windows installer only.
+
+### Added
+
+- **Accounts:** generic IMAP/SMTP with password or app password, and Gmail through Google OAuth 2.0 (PKCE loopback, XOAUTH2). Passwords and refresh tokens live in the operating system credential store. Add, list and remove accounts.
+- **Always-online IMAP core:** folders, paged newest-first lists, server-side search, message fetch, flags, move, delete, SMTP send. No message bodies or headers are written to disk. Session reuse with a single retry for reads; move, delete and append are never replayed after a connection failure.
+- **Svelte 5 interface:** three-pane layout with folder tree, message list and reader.
+- **Safe HTML rendering:** Rust sanitizer (ammonia allowlist) and a sandboxed iframe without scripts; remote content blocked by default.
+- **Remote images with approval:** show for one message or always for a trusted sender; trusted senders manageable in Settings.
+- **Keyboard shortcuts** (Ctrl+N, Ctrl+R, Ctrl+Shift+R, Ctrl+L, Ctrl+K/F, Ctrl+Enter, M, S, Delete, F5) with an in-app help overlay.
+- **Themes:** light, dark and follow-system.
+- **Rich-text composer** (TipTap) that sends HTML plus a plain-text alternative, with file attachments (25 MB total), drag and drop, and forwards that carry original attachments.
+- **Multiple saved HTML signatures** with a default per account.
+- **Unified inbox**, unread badges from IMAP STATUS, and desktop notifications through IMAP IDLE with reconnect backoff.
+- **Recipient suggestions** from messages loaded in the current session (memory only).
+- **Multi-select** with checkboxes, Ctrl-click and Shift-click; move, drag to folder, archive and mark as junk within the owning account.
+- **Folder management:** create, rename and delete ordinary folders, with INBOX and special-use folders protected.
+- **Sender identities (aliases)** per account with optional Reply-To.
+- **Undo send:** five-second delay before SMTP is contacted.
+- **Print / Save PDF** through the system dialog with remote content always blocked, and `.eml` export of the original message.
+- **Newsletter rendering:** conservative CSS allowlist for inline styles and `<style>` blocks, with no external resources.
+- **Language:** English and Español (Latinoamérica), switched live, persisted natively; notification text follows the language.
+- **Opt-in signed updater:** active only when a valid minisign public key and HTTPS endpoints are embedded; installs only after explicit confirmation.
+- **CI and releases:** Windows checks (`npm run check`, `npm run build`, `cargo test`), unsigned preview release workflow, and a disposable-runner installer smoke check.
+
+### Fixed
+
+- Targeted expunge now requires a tagged store success before removing messages.
+- Keychain module renamed so it is no longer ignored by `.gitignore`; IMAP refusals (NO/BAD) are no longer treated as connection loss; credential types redact sensitive values from `Debug` output.
+- Sidebar follows the light theme.
+
+### Known limitations
+
+- Unsigned Windows installer: SmartScreen warns on install.
+- Gmail OAuth runs in Google testing mode (100 test users, sign-in expires after seven days).
+- Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
+- Limited live-server testing; macOS and Linux are untested by maintainers.
+
+[Unreleased]: https://github.com/xmasdv/mindy/commits/main
+[0.1.0]: https://github.com/xmasdv/mindy/releases

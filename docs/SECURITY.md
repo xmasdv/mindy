@@ -1,0 +1,75 @@
+# Mindy Security Model
+
+Mindy handles mailbox content and account credentials while rendering untrusted inbound email. Security constraints apply before convenience features.
+
+> **Status:** early MVP preview. This document describes implemented controls and known gaps; it is not a certification or audit claim.
+
+## Assets
+
+- Account credentials: passwords, app passwords, OAuth refresh and access tokens.
+- Mailbox content: headers, bodies, and attachments, held only in memory.
+- Sender identity: which account sends a message.
+
+## Untrusted inputs
+
+- Every inbound message: headers, HTML, links, attachments.
+- Server and network responses.
+- The OAuth redirect request on the loopback port.
+
+## Controls
+
+| Threat | Control |
+|---|---|
+| Malicious HTML or script in mail | HTML is sanitized in Rust with an `ammonia` allowlist (`sanitize.rs`); rendered in an iframe sandboxed without `allow-scripts` |
+| Tracking pixels, remote content | Remote resources are stripped by default, so opening a message contacts no third party. The only exception is remote images the user approves; see [Remote images](#remote-images) |
+| Credential theft from disk | Passwords and refresh tokens live in the OS credential store (`keychain.rs`); `accounts.json` holds only server settings |
+| Secrets in logs | Credential types redact secrets from `Debug` output |
+| OAuth code interception | PKCE (S256), loopback redirect bound to `127.0.0.1`, `state` checked before the code is accepted |
+| Transport eavesdropping | TLS for IMAP and SMTP via rustls |
+| Arbitrary file writes | Attachments and `.eml` exports are saved only to a path the user picks in the native save dialog |
+| Hostile CSS in newsletters | `css.rs` keeps a small allowlist of declarations and drops URLs, `@import`, `@font-face`, `position` and legacy script-capable properties |
+| Unverified updates | The updater registers only with a valid minisign public key and HTTPS endpoint; installs need explicit user confirmation and a valid signature (see [Updater trust](ARCHITECTURE.md#updater-trust)) |
+| Unsafe folder deletion | INBOX and special-use mailboxes are protected; deletion needs confirmation and runs once, never replayed |
+| Wrong-account sending | Compose is bound to the selected account; send uses that account's SMTP settings |
+| Telemetry | None. Mindy makes no network calls except to the user's mail servers and Google sign-in |
+
+## Remote images
+
+- By default the sanitizer removes every `img` whose source is not an inline `data:` image, and the reader shows a banner ("Remote images are blocked to protect your privacy.") with **Show images** (this message only, one fetch) and **Always show from <sender>**.
+- When approved, or when the sender's email is in `trusted_senders.json`, the sanitizer keeps only absolute `http`/`https` `img src` values and adds `referrerpolicy="no-referrer"`. CSS `url()`/`image-set()`, `srcset`, `background` attributes, `poster`, `link`, frames, and every other remote resource are still removed.
+- The CSP therefore allows `img-src 'self' data: blob: https: http:`. The CSP can no longer block remote images by itself: **the sanitizer is the guard**, and any new content path must go through it. Scripts, frames, styles, fonts, and connections stay local-only.
+- Approval is per message and not remembered; trust is per sender address (case-insensitive) and stored as a settings file, not mail. Trusted senders are listed and removable in Settings > Privacy. If the file cannot be read, images stay blocked.
+- Images with no usable source (blocked) are rendered as nothing: the reader hides `img` elements without `src`, including their alt text, so blocked images leave no empty boxes.
+- Loading an approved image reveals the user's IP address and the fact the message was opened to the image host; that is why it needs approval.
+
+## Invariants
+
+- Messages are never persisted: no body or header cache on disk.
+- Rendering content never grants access to Tauri commands or application APIs.
+- Failures fail closed: sanitizer or connection errors show an error, not unsanitized content.
+- Operations that must not run twice (move, delete, append to Sent) are never replayed after a connection drop.
+
+## Known gaps
+
+- No code signing yet; Windows builds are unsigned.
+- Gmail OAuth runs in Google testing mode (see [PRODUCT.md](PRODUCT.md#known-limits)).
+- The Google OAuth client secret for a desktop app is not confidential by Google's model; do not treat it as a secret store.
+- Limited live-server testing; no external security audit.
+- Native review of the security-sensitive modules is still pending before a stable release.
+- A UIDVALIDITY change is not detected by the background watchers.
+
+## Security review checklist
+
+- [ ] Attacker-controlled inputs and trust boundaries identified.
+- [ ] New content paths go through the sanitizer and CSP.
+- [ ] No secret reaches logs, errors, or disk outside the keychain.
+- [ ] No new network destination or telemetry.
+- [ ] Destructive operations are not replayed on reconnect.
+
+## Reporting a vulnerability
+
+**Do not file a public issue or discussion for a suspected vulnerability.** Use GitHub's [private vulnerability reporting form](https://github.com/xmasdv/mindy/security/advisories/new). Scope, response goals, supported versions and safe harbor are in the root [SECURITY.md](../SECURITY.md). Do not post exploit details, credentials, mailbox data, tokens, or personal information publicly.
+
+## Related documents
+
+[Overview](../README.md) | [Security policy](../SECURITY.md) | [Product](PRODUCT.md) | [Architecture](ARCHITECTURE.md) | [Roadmap](ROADMAP.md) | [Contributing](../CONTRIBUTING.md)
