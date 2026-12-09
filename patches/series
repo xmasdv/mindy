@@ -1,3 +1,14 @@
 # One patch path per line, relative to this directory.
 # Patch paths are rooted at vendor/gecko; use comm/ for Thunderbird files.
 0002-mindy-mail-shell.patch
+0003-mindy-identity-namespace.patch
+0004-mindy-branding-package.patch
+0005-mindy-windows-app-identity.patch
+0006-mindy-windows-installer-identity.patch
+0007-mindy-workspace-frame.patch
+0008-mindy-mail-workspace.patch
+0009-mindy-message-reader.patch
+0010-mindy-compose-window.patch
+0011-mindy-vendor-service-isolation.patch
+0012-mindy-first-run-and-about.patch
+0013-mindy-empty-workspace.patch

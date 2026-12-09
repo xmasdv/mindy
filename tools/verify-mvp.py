@@ -22,12 +22,13 @@ def verify_mail():
     )
     if tests.returncode:
         return tests.returncode
-    patch = ROOT / "patches" / "0002-mindy-mail-shell.patch"
+    patch = ROOT / "patches" / "0010-mindy-compose-window.patch"
     checkout = ROOT / "vendor" / "gecko"
-    applied = subprocess.run(["git", "apply", "--check", str(patch)], cwd=checkout)
+    probe = {"cwd": checkout, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    applied = subprocess.run(["git", "apply", "--check", str(patch)], **probe)
     if applied.returncode:
         applied = subprocess.run(
-            ["git", "apply", "--reverse", "--check", str(patch)], cwd=checkout
+            ["git", "apply", "--reverse", "--check", str(patch)], **probe
         )
         if applied.returncode:
             return applied.returncode
@@ -43,9 +44,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "area",
-        choices=("bootstrap", "mail", "ai", "app-update", "ai-update", "validation"),
+        choices=("bootstrap", "identity", "branding", "windows-app", "windows-installer", "mail", "ai", "app-update", "ai-update", "validation"),
     )
     area = parser.parse_args().area
+    if area in ("identity", "branding"):
+        module = f"overlay.tests.test_{area}_{'namespace' if area == 'identity' else 'package'}"
+        return subprocess.run(
+            [sys.executable, "-m", "unittest", module, "-v"], cwd=ROOT
+        ).returncode
+    if area in ("windows-app", "windows-installer"):
+        module = f"overlay.tests.test_{area.replace('-', '_')}_identity"
+        return subprocess.run(
+            [sys.executable, "-m", "unittest", module, "-v"], cwd=ROOT
+        ).returncode
     if area == "mail":
         return verify_mail()
     if area != "bootstrap":

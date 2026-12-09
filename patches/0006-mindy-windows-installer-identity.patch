@@ -1,0 +1,519 @@
+diff --git a/comm/mail/installer/windows/nsis/defines.nsi.in b/comm/mail/installer/windows/nsis/defines.nsi.in
+--- a/comm/mail/installer/windows/nsis/defines.nsi.in
++++ b/comm/mail/installer/windows/nsis/defines.nsi.in
+@@ -5,23 +5,23 @@
+ 
+ 
+ # These defines should match application.ini settings
+-!define AppName               "Thunderbird"
++!define AppName               "Mindy"
+ !define AppVersion            "@MOZ_APP_VERSION@"
+ 
+ !define GREVersion            @MOZILLA_VERSION@
+ !define AB_CD                 "@AB_CD@"
+ 
+ !define FileMainEXE           "@MOZ_APP_NAME@.exe"
+-!define WindowClass           "ThunderbirdMessageWindow"
++!define WindowClass           "MindyMessageWindow"
+ 
+-!define AppRegNameMail        "Thunderbird"
+-!define AppRegNameNews        "Thunderbird (News)"
+-!define AppRegNameCalendar    "Thunderbird (Calendar)"
++!define AppRegNameMail        "Mindy"
++!define AppRegNameNews        "Mindy (News)"
++!define AppRegNameCalendar    "Mindy (Calendar)"
+ !define ToastAumidPrefix      "@MOZ_TOAST_APP_NAME@Toast-"
+ 
+-!define ClientsRegName        "Mozilla Thunderbird"
++!define ClientsRegName        "Mindy"
+ 
+-!define BrandProductName      "Thunderbird"
++!define BrandProductName      "Mindy"
+ !define BrandShortName        "@MOZ_APP_DISPLAYNAME@"
+ !ifndef BrandFullName
+ !define BrandFullName         "${BrandFullNameInternal}"
+@@ -43,13 +43,6 @@
+ !endif
+ !define InstDirName           "${BrandFullName}"
+ 
+-!define CERTIFICATE_NAME            "Mozilla Corporation"
+-!define CERTIFICATE_ISSUER          "DigiCert Trusted G4 Code Signing RSA4096 SHA384 2021 CA1"
+-; Changing the name or issuer requires us to have both the old and the new
+-;  in the registry at the same time, temporarily.
+-!define CERTIFICATE_NAME_PREVIOUS   "Mozilla Corporation"
+-!define CERTIFICATE_ISSUER_PREVIOUS "DigiCert SHA2 Assured ID Code Signing CA"
+-
+ # ARCH is used when it is necessary to differentiate the x64 registry keys from
+ # the x86 registry keys (e.g. the uninstall registry key).
+ #ifdef HAVE_64BIT_BUILD
+@@ -79,11 +72,6 @@
+ # File details shared by both the installer and uninstaller
+ VIProductVersion "1.0.0.0"
+ VIAddVersionKey "ProductName"     "${BrandShortName}"
+-VIAddVersionKey "CompanyName"     "${CompanyName}"
+-#ifdef MOZ_OFFICIAL_BRANDING
+-VIAddVersionKey "LegalTrademarks" "${BrandShortName} is a Trademark of The Mozilla Foundation."
+-#endif
+-VIAddVersionKey "LegalCopyright"  "${CompanyName}"
+ VIAddVersionKey "FileVersion"     "${AppVersion}"
+ VIAddVersionKey "ProductVersion"  "${AppVersion}"
+ # Comments is not used but left below commented out for future reference
+diff --git a/comm/mail/installer/windows/nsis/installer.nsi b/comm/mail/installer/windows/nsis/installer.nsi
+--- a/comm/mail/installer/windows/nsis/installer.nsi
++++ b/comm/mail/installer/windows/nsis/installer.nsi
+@@ -48,8 +48,6 @@
+ ; are a member of the Administrators group.
+ !define NONADMIN_ELEVATE
+ 
+-!define AbortSurveyURL "https://live.thunderbird.net/survey/cancel/?page="
+-
+ ; Other included files may depend upon these includes!
+ ; The following includes are provided by NSIS.
+ !include FileFunc.nsh
+@@ -270,7 +268,7 @@ Section "-InstallStartCleanup"
+   ${InitHashAppModelId} "$INSTDIR" "Software\Mozilla\${AppName}\TaskBarIDs"
+ 
+   ; Clean up old maintenance service logs
+-  ${CleanMaintenanceServiceLogs} "Thunderbird"
++  ${CleanMaintenanceServiceLogs} "Mindy"
+ 
+   ${RemovePrecompleteEntries} "false"
+ 
+@@ -422,30 +420,28 @@ Section "-Application" APP_IDX
+   ; it doesn't cause problems always add them.
+   ${SetUninstallKeys}
+ 
+-  ; On install always add the ThunderbirdEML, Thunderbird.Url.mailto,
+-  ; Thunderbird.Url.mid, Thunderbird.Url.news, Thunderbird.webcal and
+-  ; ThunderbirdICS keys.
++  ; On install always add the Mindy-owned file and protocol handler keys.
+   ${GetLongPath} "$INSTDIR\${FileMainEXE}" $8
+   StrCpy $0 "SOFTWARE\Classes"
+   StrCpy $1 "$\"$8$\" $\"%1$\""
+   StrCpy $2 "$\"$8$\" -osint -compose $\"%1$\""
+   StrCpy $3 "$\"$8$\" -osint -mail $\"%1$\""
+ 
+-  ; An empty string is used for the 5th param because ThunderbirdEML is not a
++  ; An empty string is used for the 5th param because MindyEML is not a
+   ; protocol handler
+-  ${AddHandlerValues} "$0\ThunderbirdEML"  "$1" "$8,0" \
++  ${AddHandlerValues} "$0\MindyEML"  "$1" "$8,0" \
+                       "${AppRegNameMail} Document" "" ""
+-  ${AddHandlerValues} "$0\Thunderbird.Url.mailto"  "$2" "$8,0" \
++  ${AddHandlerValues} "$0\Mindy.Url.mailto"  "$2" "$8,0" \
+                       "${AppRegNameMail} URL" "delete" ""
+-  ${AddHandlerValues} "$0\Thunderbird.Url.news" "$3" "$8,0" \
++  ${AddHandlerValues} "$0\Mindy.Url.news" "$3" "$8,0" \
+                       "${AppRegNameNews} URL" "delete" ""
+-  ${AddHandlerValues} "$0\Thunderbird.Url.mid"  "$1" "$8,0" \
++  ${AddHandlerValues} "$0\Mindy.Url.mid"  "$1" "$8,0" \
+                       "${AppRegNameMail} URL" "delete" ""
+-  ${AddHandlerValues} "$0\Thunderbird.Url.webcal"  "$1" "$8,0" \
++  ${AddHandlerValues} "$0\Mindy.Url.webcal"  "$1" "$8,0" \
+                       "${AppRegNameCalendar} URL" "delete" ""
+-  ; An empty string is used for the 5th param because ThunderbirdICS is not a
++  ; An empty string is used for the 5th param because MindyICS is not a
+   ; protocol handler
+-  ${AddHandlerValues} "$0\ThunderbirdICS" "$1" "$8,0" \
++  ${AddHandlerValues} "$0\MindyICS" "$1" "$8,0" \
+                       "${AppRegNameCalendar} Document" "" ""
+ 
+   ; The keys below can be set in HKCU if needed.
+@@ -647,70 +645,13 @@ SectionEnd
+ 
+ ################################################################################
+-# Install Abort Survey Functions
+-
+-Function CustomAbort
+-  ${If} "${AB_CD}" == "en-US"
+-  ${AndIf} "$PageName" != ""
+-  ${AndIf} ${FileExists} "$EXEDIR\core\distribution\distribution.ini"
+-    ReadINIStr $0 "$EXEDIR\core\distribution\distribution.ini" "Global" "about"
+-    ClearErrors
+-    ${WordFind} "$0" "Funnelcake" "E#" $1
+-    ${Unless} ${Errors}
+-      ; Yes = fill out the survey and exit, No = don't fill out survey and exit,
+-      ; Cancel = don't exit.
+-      MessageBox MB_YESNO|MB_ICONEXCLAMATION \
+-                 "Would you like to tell us why you are canceling this installation?" \
+-                 IDYes +1 IDNO CustomAbort_finish
+-      ${If} "$PageName" == "Welcome"
+-          GetFunctionAddress $0 AbortSurveyWelcome
+-      ${ElseIf} "$PageName" == "Options"
+-          GetFunctionAddress $0 AbortSurveyOptions
+-      ${ElseIf} "$PageName" == "Directory"
+-          GetFunctionAddress $0 AbortSurveyDirectory
+-      ${ElseIf} "$PageName" == "Shortcuts"
+-          GetFunctionAddress $0 AbortSurveyShortcuts
+-      ${ElseIf} "$PageName" == "Summary"
+-          GetFunctionAddress $0 AbortSurveySummary
+-      ${EndIf}
+-      ClearErrors
+-      ${GetParameters} $1
+-      ${GetOptions} "$1" "/UAC:" $2
+-      ${If} ${Errors}
+-        Call $0
+-      ${Else}
+-        UAC::ExecCodeSegment $0
+-      ${EndIf}
+-
+-      CustomAbort_finish:
+-      Return
+-    ${EndUnless}
+-  ${EndIf}
+-
++# Install Abort Function
++
++Function CustomAbort
+   MessageBox MB_YESNO|MB_ICONEXCLAMATION "$(MOZ_MUI_TEXT_ABORTWARNING)" \
+              IDYES +1 IDNO +2
+   Return
+   Abort
+ FunctionEnd
+-
+-Function AbortSurveyWelcome
+-  ExecShell "open" "${AbortSurveyURL}step1"
+-FunctionEnd
+-
+-Function AbortSurveyOptions
+-  ExecShell "open" "${AbortSurveyURL}step2"
+-FunctionEnd
+-
+-Function AbortSurveyDirectory
+-  ExecShell "open" "${AbortSurveyURL}step3"
+-FunctionEnd
+-
+-Function AbortSurveyShortcuts
+-  ExecShell "open" "${AbortSurveyURL}step4"
+-FunctionEnd
+-
+-Function AbortSurveySummary
+-  ExecShell "open" "${AbortSurveyURL}step5"
+-FunctionEnd
+ 
+ ################################################################################
+ # Helper Functions
+diff --git a/comm/mail/installer/windows/nsis/shared.nsh b/comm/mail/installer/windows/nsis/shared.nsh
+--- a/comm/mail/installer/windows/nsis/shared.nsh
++++ b/comm/mail/installer/windows/nsis/shared.nsh
+@@ -361,19 +361,19 @@
+   StrCpy $1 "$\"$8$\" $\"%1$\""
+   StrCpy $2 "$\"$8$\" -osint -compose $\"%1$\""
+ 
+-  ; An empty string is used for the 5th param because ThunderbirdEML is not a
++  ; An empty string is used for the 5th param because MindyEML is not a
+   ; protocol handler
+-  ${AddHandlerValues} "$0\ThunderbirdEML"  "$1" "$8,0" \
++  ${AddHandlerValues} "$0\MindyEML"  "$1" "$8,0" \
+                       "${AppRegNameMail} Document" "" ""
+-  ${AddHandlerValues} "$0\Thunderbird.Url.mailto"  "$2" "$8,0" "${AppRegNameMail} URL" "delete" ""
++  ${AddHandlerValues} "$0\Mindy.Url.mailto"  "$2" "$8,0" "${AppRegNameMail} URL" "delete" ""
+   ${AddHandlerValues} "$0\mailto" "$2" "$8,0" "${AppRegNameMail} URL" "true" ""
+-  ${AddHandlerValues} "$0\Thunderbird.Url.mid"  "$1" "$8,0" "${AppRegNameMail} URL" "delete" ""
++  ${AddHandlerValues} "$0\Mindy.Url.mid"  "$1" "$8,0" "${AppRegNameMail} URL" "delete" ""
+   ${AddHandlerValues} "$0\mid" "$1" "$8,0" "${AppRegNameMail} URL" "true" ""
+ 
+-  ; Associate the file handlers with ThunderbirdEML
++  ; Associate the file handlers with MindyEML
+   ReadRegStr $6 SHCTX ".eml" ""
+-  ${If} "$6" != "ThunderbirdEML"
+-    WriteRegStr SHCTX "$0\.eml"   "" "ThunderbirdEML"
++  ${If} "$6" != "MindyEML"
++    WriteRegStr SHCTX "$0\.eml"   "" "MindyEML"
+   ${EndIf}
+ !macroend
+ !define SetHandlersMail "!insertmacro SetHandlersMail"
+@@ -383,7 +383,7 @@
+   StrCpy $0 "SOFTWARE\Classes"
+   StrCpy $1 "$\"$8$\" -osint -mail $\"%1$\""
+ 
+-  ${AddHandlerValues} "$0\Thunderbird.Url.news" "$1" "$8,0" \
++  ${AddHandlerValues} "$0\Mindy.Url.news" "$1" "$8,0" \
+                       "${AppRegNameNews} URL" "delete" ""
+   ${AddHandlerValues} "$0\news"   "$1" "$8,0" "${AppRegNameNews} URL" "true" ""
+   ${AddHandlerValues} "$0\nntp"   "$1" "$8,0" "${AppRegNameNews} URL" "true" ""
+@@ -397,18 +397,18 @@
+   StrCpy $0 "SOFTWARE\Classes"
+   StrCpy $1 "$\"$8$\" $\"%1$\""
+ 
+-  ${AddHandlerValues} "$0\Thunderbird.Url.webcal"  "$1" "$8,0" "${AppRegNameCalendar} URL" "delete" ""
++  ${AddHandlerValues} "$0\Mindy.Url.webcal"  "$1" "$8,0" "${AppRegNameCalendar} URL" "delete" ""
+   ${AddHandlerValues} "$0\webcal" "$1" "$8,0" "${AppRegNameCalendar} URL" "true" ""
+   ${AddHandlerValues} "$0\webcals" "$1" "$8,0" "${AppRegNameCalendar} URL" "true" ""
+-  ; An empty string is used for the 5th param because ThunderbirdICS is not a
++  ; An empty string is used for the 5th param because MindyICS is not a
+   ; protocol handler
+-  ${AddHandlerValues} "$0\ThunderbirdICS" "$1" "$8,0" \
++  ${AddHandlerValues} "$0\MindyICS" "$1" "$8,0" \
+                       "${AppRegNameCalendar} Document" "" ""
+ 
+-  ;; Associate the file handlers with ThunderbirdICS
++  ;; Associate the file handlers with MindyICS
+   ReadRegStr $6 SHCTX ".ics" ""
+-  ${If} "$6" != "ThunderbirdICS"
+-    WriteRegStr SHCTX "$0\.ics"   "" "ThunderbirdICS"
++  ${If} "$6" != "MindyICS"
++    WriteRegStr SHCTX "$0\.ics"   "" "MindyICS"
+   ${EndIf}
+ !macroend
+ !define SetHandlersCalendar "!insertmacro SetHandlersCalendar"
+@@ -494,11 +494,11 @@
+   WriteRegStr ${RegKey} "$0\Capabilities" "ApplicationDescription" "$(REG_APP_DESC)"
+   WriteRegStr ${RegKey} "$0\Capabilities" "ApplicationIcon" "$8,0"
+   WriteRegStr ${RegKey} "$0\Capabilities" "ApplicationName" "${AppRegNameMail}"
+-  WriteRegStr ${RegKey} "$0\Capabilities\FileAssociations" ".eml"   "ThunderbirdEML"
+-  WriteRegStr ${RegKey} "$0\Capabilities\FileAssociations" ".wdseml" "ThunderbirdEML"
++  WriteRegStr ${RegKey} "$0\Capabilities\FileAssociations" ".eml"   "MindyEML"
++  WriteRegStr ${RegKey} "$0\Capabilities\FileAssociations" ".wdseml" "MindyEML"
+   WriteRegStr ${RegKey} "$0\Capabilities\StartMenu" "Mail" "${ClientsRegName}"
+-  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "mailto" "Thunderbird.Url.mailto"
+-  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "mid" "Thunderbird.Url.mid"
++  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "mailto" "Mindy.Url.mailto"
++  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "mid" "Mindy.Url.mid"
+ 
+   ; Registered Application
+   WriteRegStr ${RegKey} "Software\RegisteredApplications" "${AppRegNameMail}" "$0\Capabilities"
+@@ -625,9 +625,9 @@
+   WriteRegStr ${RegKey} "$0\Capabilities" "ApplicationDescription" "$(REG_APP_DESC)"
+   WriteRegStr ${RegKey} "$0\Capabilities" "ApplicationIcon" "$8,0"
+   WriteRegStr ${RegKey} "$0\Capabilities" "ApplicationName" "${AppRegNameNews}"
+-  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "nntp" "Thunderbird.Url.news"
+-  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "news" "Thunderbird.Url.news"
+-  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "snews" "Thunderbird.Url.news"
++  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "nntp" "Mindy.Url.news"
++  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "news" "Mindy.Url.news"
++  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "snews" "Mindy.Url.news"
+ 
+   ; Protocols
+   StrCpy $1 "$\"$8$\" -osint -mail $\"%1$\""
+@@ -668,9 +668,9 @@
+   WriteRegStr ${RegKey} "$0\Capabilities" "ApplicationDescription" "$(REG_APP_DESC)"
+   WriteRegStr ${RegKey} "$0\Capabilities" "ApplicationIcon" "$8,0"
+   WriteRegStr ${RegKey} "$0\Capabilities" "ApplicationName" "${AppRegNameCalendar}"
+-  WriteRegStr ${RegKey} "$0\Capabilities\FileAssociations" ".ics"    "ThunderbirdICS"
+-  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "webcal" "Thunderbird.Url.webcal"
+-  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "webcals" "Thunderbird.Url.webcal"
++  WriteRegStr ${RegKey} "$0\Capabilities\FileAssociations" ".ics"    "MindyICS"
++  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "webcal" "Mindy.Url.webcal"
++  WriteRegStr ${RegKey} "$0\Capabilities\URLAssociations" "webcals" "Mindy.Url.webcal"
+ 
+   ; Registered Application
+   WriteRegStr ${RegKey} "Software\RegisteredApplications" "${AppRegNameCalendar}" "$0\Capabilities"
+@@ -773,10 +773,7 @@
+     ${WriteRegStr2} $1 "$0" "DisplayName" "${BrandFullNameInternal}$3 (${ARCH} ${AB_CD})" 0
+     ${WriteRegStr2} $1 "$0" "DisplayVersion" "${AppVersion}" 0
+     ${WriteRegStr2} $1 "$0" "InstallLocation" "$8" 0
+-    ${WriteRegStr2} $1 "$0" "Publisher" "Mozilla" 0
+     ${WriteRegStr2} $1 "$0" "UninstallString" "$\"$8\uninstall\helper.exe$\"" 0
+-    ${WriteRegStr2} $1 "$0" "URLInfoAbout" "${URLInfoAbout}" 0
+-    ${WriteRegStr2} $1 "$0" "URLUpdateInfo" "${URLUpdateInfo}" 0
+     ${WriteRegDWORD2} $1 "$0" "NoModify" 1 0
+     ${WriteRegDWORD2} $1 "$0" "NoRepair" 1 0
+ 
+@@ -804,15 +801,15 @@
+ 
+   ; Only set the file and protocol handlers if the existing one under HKCR is
+   ; for this install location.
+-  ${IsHandlerForInstallDir} "ThunderbirdEML" $R9
++  ${IsHandlerForInstallDir} "MindyEML" $R9
+   ${If} "$R9" == "true"
+-    ${AddHandlerValues} "SOFTWARE\Classes\ThunderbirdEML" "$3" "$8,0" \
++    ${AddHandlerValues} "SOFTWARE\Classes\MindyEML" "$3" "$8,0" \
+                         "${AppRegNameMail} Document" "" ""
+   ${EndIf}
+ 
+-  ${IsHandlerForInstallDir} "Thunderbird.Url.mailto" $R9
++  ${IsHandlerForInstallDir} "Mindy.Url.mailto" $R9
+   ${If} "$R9" == "true"
+-    ${AddHandlerValues} "SOFTWARE\Classes\Thunderbird.Url.mailto" "$1" "$8,0" \
++    ${AddHandlerValues} "SOFTWARE\Classes\Mindy.Url.mailto" "$1" "$8,0" \
+                         "${AppRegNameMail} URL" "delete" ""
+   ${EndIf}
+ 
+@@ -821,9 +818,9 @@
+     ${AddHandlerValues} "SOFTWARE\Classes\mailto" "$1" "$8,0" "" "" ""
+   ${EndIf}
+ 
+-  ${IsHandlerForInstallDir} "Thunderbird.Url.mid" $R9
++  ${IsHandlerForInstallDir} "Mindy.Url.mid" $R9
+   ${If} "$R9" == "true"
+-    ${AddHandlerValues} "SOFTWARE\Classes\Thunderbird.Url.mid" "$3" "$8,0" \
++    ${AddHandlerValues} "SOFTWARE\Classes\Mindy.Url.mid" "$3" "$8,0" \
+                         "${AppRegNameMail} URL" "delete" ""
+   ${EndIf}
+ 
+@@ -832,9 +829,9 @@
+     ${AddHandlerValues} "SOFTWARE\Classes\mid" "$3" "$8,0" "" "" ""
+   ${EndIf}
+ 
+-  ${IsHandlerForInstallDir} "Thunderbird.Url.news" $R9
++  ${IsHandlerForInstallDir} "Mindy.Url.news" $R9
+   ${If} "$R9" == "true"
+-    ${AddHandlerValues} "SOFTWARE\Classes\Thunderbird.Url.news" "$2" "$8,0" \
++    ${AddHandlerValues} "SOFTWARE\Classes\Mindy.Url.news" "$2" "$8,0" \
+                         "${AppRegNameNews} URL" "delete" ""
+   ${EndIf}
+ 
+@@ -853,9 +850,9 @@
+     ${AddHandlerValues} "SOFTWARE\Classes\nntp" "$2" "$8,0" "" "" ""
+   ${EndIf}
+ 
+-  ${IsHandlerForInstallDir} "Thunderbird.Url.webcal" $R9
++  ${IsHandlerForInstallDir} "Mindy.Url.webcal" $R9
+   ${If} "$R9" == "true"
+-    ${AddHandlerValues} "SOFTWARE\Classes\Thunderbird.Url.webcal" "$3" "$8,0" \
++    ${AddHandlerValues} "SOFTWARE\Classes\Mindy.Url.webcal" "$3" "$8,0" \
+                         "${AppRegNameCalendar} URL" "delete" ""
+   ${EndIf}
+ 
+@@ -869,9 +866,9 @@
+     ${AddHandlerValues} "SOFTWARE\Classes\webcals" "$3" "$8,0" "" "" ""
+   ${EndIf}
+ 
+-  ${IsHandlerForInstallDir} "ThunderbirdICS" $R9
++  ${IsHandlerForInstallDir} "MindyICS" $R9
+   ${If} "$R9" == "true"
+-    ${AddHandlerValues} "SOFTWARE\Classes\ThunderbirdICS" "$3" "$8,0" \
++    ${AddHandlerValues} "SOFTWARE\Classes\MindyICS" "$3" "$8,0" \
+                         "${AppRegNameCalendar} Document" "" ""
+   ${EndIf}
+ !macroend
+@@ -878,52 +875,5 @@
+ !define UpdateProtocolHandlers "!insertmacro UpdateProtocolHandlers"
+ 
+-!ifdef MOZ_MAINTENANCE_SERVICE
+-; Adds maintenance service certificate keys for the install dir.
+-; For the cert to work, it must also be signed by a trusted cert for the user.
+-!macro AddMaintCertKeys
+-  Push $R0
+-  ; Allow main Mozilla cert information for updates
+-  ; This call will push the needed key on the stack
+-  ServicesHelper::PathToUniqueRegistryPath "$INSTDIR"
+-  Pop $R0
+-  ${If} $R0 != ""
+-    ; More than one certificate can be specified in a different subfolder
+-    ; for example: $R0\1, but each individual binary can be signed
+-    ; with at most one certificate.  A fallback certificate can only be used
+-    ; if the binary is replaced with a different certificate.
+-    ; We always use the 64bit registry for certs.
+-    ${If} ${RunningX64}
+-    ${OrIf} ${IsNativeARM64}
+-      SetRegView 64
+-    ${EndIf}
+-    DeleteRegKey HKLM "$R0"
+-
+-    ; Setting the Attempted value will ensure that a new Maintenance Service
+-    ; install will never be attempted again after this from updates.  The value
+-    ; is used only to see if updates should attempt new service installs.
+-    WriteRegDWORD HKLM "Software\Mozilla\MaintenanceService" "Attempted" 1
+-
+-    ; These values associate the allowed certificates for the current
+-    ; installation.
+-    WriteRegStr HKLM "$R0\0" "name" "${CERTIFICATE_NAME}"
+-    WriteRegStr HKLM "$R0\0" "issuer" "${CERTIFICATE_ISSUER}"
+-    ; These values associate the allowed certificates for the previous
+-    ;  installation, so that we can update from it cleanly using the
+-    ;  old updater.exe (which will still have this signature).
+-    WriteRegStr HKLM "$R0\1" "name" "${CERTIFICATE_NAME_PREVIOUS}"
+-    WriteRegStr HKLM "$R0\1" "issuer" "${CERTIFICATE_ISSUER_PREVIOUS}"
+-    ${If} ${RunningX64}
+-    ${OrIf} ${IsNativeARM64}
+-      SetRegView lastused
+-    ${EndIf}
+-    ClearErrors
+-  ${EndIf}
+-  ; Restore the previously used value back
+-  Pop $R0
+-!macroend
+-!define AddMaintCertKeys "!insertmacro AddMaintCertKeys"
+-!endif
+-
+ !macro RegisterAccessibleMarshal
+   ${RegisterDLL} "$INSTDIR\AccessibleMarshal.dll"
+ !macroend
+@@ -978,12 +975,6 @@
+     DeleteRegKey HKLM "SOFTWARE\clients\news\Shredder"
+   ${EndUnless}
+ 
+-  ; The shim for 1.5.0.10 writes out a set of bogus keys which we need to
+-  ; cleanup. Intentionally hard coding Mozilla Thunderbird here
+-  ; as this is the string used by the shim.
+-  DeleteRegKey HKLM "$0\Mozilla Thunderbird.Url.mailto"
+-  DeleteRegValue HKLM "Software\RegisteredApplications" "Mozilla Thunderbird"
+-
+   ; Remove the app compatibility registry key
+   StrCpy $0 "Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers"
+   DeleteRegValue HKLM "$0" "$INSTDIR\${FileMainEXE}"
+diff --git a/comm/mail/installer/windows/nsis/uninstaller.nsi b/comm/mail/installer/windows/nsis/uninstaller.nsi
+--- a/comm/mail/installer/windows/nsis/uninstaller.nsi
++++ b/comm/mail/installer/windows/nsis/uninstaller.nsi
+@@ -284,7 +284,7 @@ Section "Uninstall"
+   ${EndIf}
+ 
+   ; Clean up old maintenance service logs
+-  ${un.CleanMaintenanceServiceLogs} "Thunderbird"
++  ${un.CleanMaintenanceServiceLogs} "Mindy"
+ 
+   ; Remove any app model id's stored in the registry for this install path
+   DeleteRegValue HKCU "Software\Mozilla\${AppName}\TaskBarIDs" "$INSTDIR"
+@@ -303,12 +303,12 @@ Section "Uninstall"
+     ${un.DeleteShortcuts}
+   ${EndIf}
+ 
+-  ${un.RegCleanAppHandler} "Thunderbird.Url.mailto"
+-  ${un.RegCleanAppHandler} "Thunderbird.Url.mid"
+-  ${un.RegCleanAppHandler} "Thunderbird.Url.news"
+-  ${un.RegCleanAppHandler} "Thunderbird.Url.webcal"
+-  ${un.RegCleanAppHandler} "ThunderbirdEML"
+-  ${un.RegCleanAppHandler} "ThunderbirdICS"
++  ${un.RegCleanAppHandler} "Mindy.Url.mailto"
++  ${un.RegCleanAppHandler} "Mindy.Url.mid"
++  ${un.RegCleanAppHandler} "Mindy.Url.news"
++  ${un.RegCleanAppHandler} "Mindy.Url.webcal"
++  ${un.RegCleanAppHandler} "MindyEML"
++  ${un.RegCleanAppHandler} "MindyICS"
+   ${un.RegCleanProtocolHandler} "mailto"
+   ${un.RegCleanProtocolHandler} "mid"
+   ${un.RegCleanProtocolHandler} "news"
+@@ -318,25 +318,25 @@ Section "Uninstall"
+   ${un.RegCleanProtocolHandler} "webcals"
+ 
+   ClearErrors
+-  ReadRegStr $R9 HKCR "ThunderbirdEML" ""
+-  ; Don't clean up the file handlers if the ThunderbirdEML key still exists
++  ReadRegStr $R9 HKCR "MindyEML" ""
++  ; Don't clean up the file handlers if the MindyEML key still exists
+   ; since there could be a second installation that may be the default file
+   ; handler.
+   ${If} ${Errors}
+-    ${un.RegCleanFileHandler}  ".eml"   "ThunderbirdEML"
+-    ${un.RegCleanFileHandler}  ".wdseml" "ThunderbirdEML"
++    ${un.RegCleanFileHandler}  ".eml"   "MindyEML"
++    ${un.RegCleanFileHandler}  ".wdseml" "MindyEML"
+     DeleteRegValue HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\explorer\KindMap" ".wdseml"
+     ; It doesn't matter if the value didn't exist
+     ClearErrors
+   ${EndIf}
+ 
+   ClearErrors
+-  ReadRegStr $R9 HKCR "ThunderbirdICS" ""
+-  ; Don't clean up the file handlers if the ThunderbirdICS key still exists
++  ReadRegStr $R9 HKCR "MindyICS" ""
++  ; Don't clean up the file handlers if the MindyICS key still exists
+   ; since there could be a second installation that may be the default file
+   ; handler.
+   ${If} ${Errors}
+-    ${un.RegCleanFileHandler}  ".ics"   "ThunderbirdICS"
++    ${un.RegCleanFileHandler}  ".ics"   "MindyICS"
+     ; It doesn't matter if the value didn't exist
+     ClearErrors
+   ${EndIf}
+@@ -523,7 +523,7 @@ Section "Uninstall"
+ !endif
+ 
+ !ifdef MOZ_BITS_DOWNLOAD
+-  BitsUtils::CancelBitsJobsByName "MozillaUpdate $AppUserModelID"
++  BitsUtils::CancelBitsJobsByName "MindyUpdate $AppUserModelID"
+   Pop $0
+ !endif
+ 

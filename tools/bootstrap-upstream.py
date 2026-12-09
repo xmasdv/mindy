@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_PATH = ROOT / "sources.lock"
 PATCH_DIR = ROOT / "patches"
+BRANDING_OVERLAY = ROOT / "overlay" / "comm" / "mail" / "branding" / "mindy"
 MOZCONFIG = (ROOT / "config" / "mozconfig-pilot").resolve()
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 
@@ -66,12 +67,27 @@ def read_series(text=None, patch_dir=PATCH_DIR):
 def verify_contract():
     lock = load_lock()
     text = MOZCONFIG.read_text(encoding="utf-8")
-    if "ac_add_options --enable-project=comm/mail" not in text:
-        raise ValueError("mozconfig does not select comm/mail")
+    required_options = {
+        "ac_add_options --enable-project=comm/mail": "select comm/mail",
+        "ac_add_options --disable-lto": "disable LTO",
+        "mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-mindy-pilot": "use the pilot objdir",
+    }
+    for option, purpose in required_options.items():
+        if option not in text:
+            raise ValueError(f"mozconfig does not {purpose}")
     if not MOZCONFIG.is_absolute():
         raise ValueError("MOZCONFIG path is not absolute")
     read_series()
+    if not (BRANDING_OVERLAY / "moz.build").is_file():
+        raise ValueError("Mindy branding overlay is incomplete")
     return lock
+
+
+def copy_branding_overlay(gecko, source=BRANDING_OVERLAY):
+    destination = Path(gecko) / "comm" / "mail" / "branding" / "mindy"
+    if destination.exists():
+        raise RuntimeError(f"refusing existing branding destination: {destination}")
+    shutil.copytree(source, destination)
 
 def run(command, cwd=None, env=None):
     print("+", subprocess.list2cmdline([str(part) for part in command]))
@@ -153,6 +169,10 @@ def verify_checkout(lock):
 
 def apply_patches(lock):
     verify_checkout(lock)
+    gecko, _ = paths(lock)
+    destination = gecko / "comm" / "mail" / "branding" / "mindy"
+    if destination.exists():
+        raise RuntimeError(f"refusing existing branding destination: {destination}")
     patch_files = read_series()
     if patch_files:
         git = shutil.which("git")
@@ -160,6 +180,7 @@ def apply_patches(lock):
             raise RuntimeError("git is required to apply the ordered patch series")
         run([git, "apply", "--directory=vendor/gecko", "--check", *patch_files], cwd=ROOT)
         run([git, "apply", "--directory=vendor/gecko", *patch_files], cwd=ROOT)
+    copy_branding_overlay(gecko)
 
 def build_pilot(lock):
     if sys.platform != "win32":

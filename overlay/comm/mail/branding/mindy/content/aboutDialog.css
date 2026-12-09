@@ -1,0 +1,36 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#clientBox {
+  background-color: var(--client-box-background);
+}
+
+#leftBox {
+  background: url("chrome://branding/content/about-logo.svg") no-repeat;
+  min-width: 210px;
+  min-height: 210px;
+  margin-top: 20px;
+  margin-inline-start: 30px;
+}
+
+#rightBox {
+  background-size: 260px auto;
+}
+
+#codenameLogo {
+  width: 180px;
+  height: 56px;
+  margin-block-start: 12px;
+}
+
+#updateDeck > hbox > label:not([class="text-link"]),
+#trademark {
+  opacity: 0.6;
+}
+
+#trademark {
+  margin-block: 10px;
+  font-size: xx-small;
+  text-align: center;
+}

@@ -50,10 +50,12 @@ class BootstrapContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             self.module.read_series("one.patch\none.patch\n", self.root)
 
-    def test_mozconfig_selects_mail_and_an_in_tree_object_directory(self):
+    def test_pilot_mozconfig_disables_lto_and_preserves_build_layout(self):
         text = (ROOT / "config" / "mozconfig-pilot").read_text(encoding="utf-8")
         self.assertIn("ac_add_options --enable-project=comm/mail", text)
+        self.assertIn("ac_add_options --disable-lto", text)
         self.assertIn("MOZ_OBJDIR=@TOPSRCDIR@/obj-mindy-pilot", text)
+        self.assertIn("restore release optimization on adequate infrastructure", text)
 
     def test_verify_mvp_bootstrap_runs_the_focused_contract(self):
         result = subprocess.run(
@@ -115,6 +117,18 @@ class BootstrapContractTests(unittest.TestCase):
         os.chmod(read_only, stat.S_IREAD)
         self.module.cleanup_created_clone(self.destination, self.vendor)
         self.assertFalse(self.destination.exists())
+
+    def test_branding_overlay_copies_once_to_the_expected_upstream_path(self):
+        source = self.root / "branding"
+        source.mkdir()
+        (source / "moz.build").write_text("Mindy", encoding="utf-8")
+        gecko = self.root / "gecko"
+        gecko.mkdir()
+        self.module.copy_branding_overlay(gecko, source)
+        destination = gecko / "comm" / "mail" / "branding" / "mindy"
+        self.assertEqual("Mindy", (destination / "moz.build").read_text())
+        with self.assertRaisesRegex(RuntimeError, "existing branding destination"):
+            self.module.copy_branding_overlay(gecko, source)
 
 if __name__ == "__main__":
     unittest.main()
