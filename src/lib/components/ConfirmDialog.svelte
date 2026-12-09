@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "$lib/locale.svelte";
   import Modal from "./Modal.svelte";
 
   interface Props {
@@ -20,7 +21,7 @@
     <div class="actions">
       <!-- Safe default focus: Cancel comes first and receives initial focus. -->
       <!-- svelte-ignore a11y_autofocus -->
-      <button class="btn" type="button" onclick={oncancel} autofocus>Cancel</button>
+      <button class="btn" type="button" onclick={oncancel} autofocus>{tr("Cancel", "Cancelar")}</button>
       <button class={["btn", danger ? "danger" : "primary"]} type="button" disabled={busy} onclick={onconfirm}>
         {#if busy}<span class="spinner"></span>{/if}
         {confirmLabel}

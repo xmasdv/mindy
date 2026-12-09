@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "$lib/locale.svelte";
   import type { Editor } from "@tiptap/core";
   import { api, errorMessage, isTauri } from "$lib/api";
   import { applySignature, composeHtml } from "$lib/editor/extensions";
@@ -52,7 +53,7 @@
   let forwarded = $state<ForwardChip[]>(start.forward ? start.forward.attachments.map((a) => ({ ...a })) : []);
   let dragging = $state(false);
 
-  const TITLES = { new: "New message", reply: "Reply", replyAll: "Reply all", forward: "Forward" } as const;
+  const titles = $derived({ new: tr("New message", "Nuevo mensaje"), reply: tr("Reply", "Responder"), replyAll: tr("Reply all", "Responder a todos"), forward: tr("Forward", "Reenviar") });
 
   const dirty = $derived(
     draft.to !== start.to ||
@@ -180,23 +181,23 @@
     const cc = parseAddressList(draft.cc);
     const bcc = parseAddressList(draft.bcc);
     if (!to.length && !cc.length && !bcc.length) {
-      error = "Add at least one recipient.";
+      error = tr("Add at least one recipient.", "Agrega al menos un destinatario.");
       toEl?.focus();
       return;
     }
     const invalid = [...invalidRecipients(draft.to), ...invalidRecipients(draft.cc), ...invalidRecipients(draft.bcc)];
     if (invalid.length) {
-      error = `Check ${invalid.length === 1 ? "this address" : "these addresses"}: ${invalid.join(", ")}`;
+      error = `${invalid.length === 1 ? tr("Check this address", "Revisa esta dirección") : tr("Check these addresses", "Revisa estas direcciones")}: ${invalid.join(", ")}`;
       return;
     }
     if (!to.length) {
-      error = "Add at least one recipient in To.";
+      error = tr("Add at least one recipient in To.", "Agrega al menos un destinatario en Para.");
       toEl?.focus();
       return;
     }
     if (!editor) return;
     if (overLimit) {
-      error = `Attachments total ${formatSize(attachmentBytes)}; the limit is 25 MB.`;
+      error = tr(`Attachments total ${formatSize(attachmentBytes)}; the limit is 25 MB.`, `Los archivos adjuntos suman ${formatSize(attachmentBytes)}; el límite es 25 MB.`);
       return;
     }
     const forward = draft.forward;
@@ -217,7 +218,7 @@
       if (result === "sent") close();
     } catch (e) {
       uncertain = true;
-      error = `Delivery may have succeeded. Check Sent before retrying. ${errorMessage(e)}`;
+      error = `${tr("Delivery may have succeeded. Check Sent before retrying.", "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.")} ${errorMessage(e)}`;
     } finally {
       pending = false;
       sending = false;
@@ -232,7 +233,7 @@
   }
 </script>
 
-<Modal label={TITLES[draft.mode]} width="760px" onrequestclose={requestClose}>
+<Modal label={titles[draft.mode]} width="760px" onrequestclose={requestClose}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <form
     class="composer"
@@ -243,14 +244,14 @@
     {onkeydown}
   >
     <header>
-      <h2>{TITLES[draft.mode]}</h2>
-      <button class="icon-btn" type="button" aria-label="Close" onclick={requestClose} disabled={sending && !pending}><Icon name="x" /></button>
+      <h2>{titles[draft.mode]}</h2>
+      <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={requestClose} disabled={sending && !pending}><Icon name="x" /></button>
     </header>
 
     <div class="fields">
       {#if mail.accounts.length > 1}
         <label class="row">
-          <span>From</span>
+          <span>{tr("From", "De")}</span>
           <select class="bare" value={draft.accountId} onchange={(e) => chooseAccount(e.currentTarget.value)} disabled={sending || draft.mode !== "new"}>
             {#each mail.accounts as a (a.id)}
               <option value={a.id}>{a.displayName ? `${a.displayName} <${a.email}>` : a.email}</option>
@@ -259,41 +260,41 @@
         </label>
       {/if}
       <label class="row">
-        <span>Identity</span>
-        <select class="bare" aria-label="Sender identity" value={identityState.selectedId} onchange={(e) => identities.select(e.currentTarget.value)} disabled={sending || identityState.loading}>
-          <option value="">Account default</option>
+        <span>{tr("Identity", "Identidad")}</span>
+        <select class="bare" aria-label={tr("Sender identity", "Identidad del remitente")} value={identityState.selectedId} onchange={(e) => identities.select(e.currentTarget.value)} disabled={sending || identityState.loading}>
+          <option value="">{tr("Account default", "Predeterminada de la cuenta")}</option>
           {#each identityState.identities as identity (identity.id)}
             <option value={identity.id}>{identity.displayName ? `${identity.displayName} <${identity.email}>` : identity.email}</option>
           {/each}
         </select>
       </label>
-      {#if identityState.error}<div class="alert" role="alert">Could not load identities: {identityState.error}</div>{/if}
+      {#if identityState.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {identityState.error}</div>{/if}
       <div class="row">
-        <span>To</span>
-        <RecipientInput label="To" bind:input={toEl} bind:value={draft.to} memory={mail.recipientMemory} accountId={draft.accountId} placeholder="name@example.com, …" disabled={sending} />
+        <span>{tr("To", "Para")}</span>
+        <RecipientInput label={tr("To", "Para")} id="to" bind:input={toEl} bind:value={draft.to} memory={mail.recipientMemory} accountId={draft.accountId} placeholder="name@example.com, …" disabled={sending} />
         {#if !showCcBcc}
-          <button class="cc-toggle" type="button" onclick={() => (showCcBcc = true)}>Cc Bcc</button>
+          <button class="cc-toggle" type="button" onclick={() => (showCcBcc = true)}>{tr("Cc Bcc", "Cc Cco")}</button>
         {/if}
       </div>
       {#if showCcBcc}
         <div class="row">
           <span>Cc</span>
-          <RecipientInput label="Cc" bind:value={draft.cc} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
+          <RecipientInput label="Cc" id="cc" bind:value={draft.cc} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
         </div>
         <div class="row">
-          <span>Bcc</span>
-          <RecipientInput label="Bcc" bind:value={draft.bcc} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
+          <span>{tr("Bcc", "Cco")}</span>
+          <RecipientInput label={tr("Bcc", "Cco")} id="bcc" bind:value={draft.bcc} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
         </div>
       {/if}
       <label class="row">
-        <span>Subject</span>
+        <span>{tr("Subject", "Asunto")}</span>
         <input class="bare subject" bind:value={draft.subject} disabled={sending} />
       </label>
       {#if mail.signatures.length}
         <label class="row">
-          <span>Signature</span>
-          <select class="bare" value={signatureId} onchange={(e) => chooseSignature(e.currentTarget.value)} disabled={sending || !editorReady} aria-label="Signature">
-            <option value="">No signature</option>
+          <span>{tr("Signature", "Firma")}</span>
+          <select class="bare" value={signatureId} onchange={(e) => chooseSignature(e.currentTarget.value)} disabled={sending || !editorReady} aria-label={tr("Signature", "Firma")}>
+            <option value="">{tr("No signature", "Sin firma")}</option>
             {#each mail.signatures as s (s.id)}
               <option value={s.id}>{s.name}</option>
             {/each}
@@ -303,19 +304,19 @@
     </div>
 
     {#if editorReady}
-      <RichTextEditor content={initialContent} label="Message body" disabled={sending} onchange={(html) => (editorHtml = html)} onready={editorReadyHandler} />
+      <RichTextEditor content={initialContent} label={tr("Message body", "Cuerpo del mensaje")} disabled={sending} onchange={(html) => (editorHtml = html)} onready={editorReadyHandler} />
     {:else}
       <div class="body-loading" aria-busy="true"></div>
     {/if}
 
     {#if files.length || forwarded.length}
-      <ul class="chips" aria-label="Attachments">
+      <ul class="chips" aria-label={tr("Attachments", "Archivos adjuntos")}>
         {#each forwarded as chip (chip.index)}
           <li class="chip">
             <Icon name="paperclip" size={13} />
             <span class="chip-name" title={chip.filename}>{chip.filename}</span>
             <span class="chip-size">{formatSize(chip.size)}</span>
-            <button type="button" class="chip-x" aria-label="Remove {chip.filename}" disabled={sending} onclick={() => (forwarded = forwarded.filter((f) => f.index !== chip.index))}><Icon name="x" size={12} /></button>
+            <button type="button" class="chip-x" aria-label={`${tr("Remove", "Quitar")} ${chip.filename}`} disabled={sending} onclick={() => (forwarded = forwarded.filter((f) => f.index !== chip.index))}><Icon name="x" size={12} /></button>
           </li>
         {/each}
         {#each files as file (file.path)}
@@ -323,43 +324,43 @@
             <Icon name="paperclip" size={13} />
             <span class="chip-name" title={file.path}>{file.name}</span>
             <span class="chip-size">{formatSize(file.size)}</span>
-            <button type="button" class="chip-x" aria-label="Remove {file.name}" disabled={sending} onclick={() => (files = files.filter((f) => f.path !== file.path))}><Icon name="x" size={12} /></button>
+            <button type="button" class="chip-x" aria-label={`${tr("Remove", "Quitar")} ${file.name}`} disabled={sending} onclick={() => (files = files.filter((f) => f.path !== file.path))}><Icon name="x" size={12} /></button>
           </li>
         {/each}
       </ul>
     {/if}
     {#if overLimit}
-      <p class="note warn"><Icon name="alert" size={14} /> Attachments total {formatSize(attachmentBytes)}; the limit is 25 MB. Remove some files to send.</p>
+      <p class="note warn"><Icon name="alert" size={14} /> {tr(`Attachments total ${formatSize(attachmentBytes)}; the limit is 25 MB. Remove some files to send.`, `Los archivos adjuntos suman ${formatSize(attachmentBytes)}; el límite es 25 MB. Quita algunos archivos para enviar.`)}</p>
     {/if}
     {#if error}
       <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
     {/if}
 
     {#if pending}
-      <p class="note" role="status">Sending in 5 seconds. Undo or close to cancel and keep editing.</p>
+      <p class="note" role="status">{tr("Sending in 5 seconds. Undo or close to cancel and keep editing.", "Se enviará en 5 segundos. Deshaz el envío o cierra para cancelarlo y seguir editando.")}</p>
     {/if}
     <footer>
-      {#if pending}<button class="btn" type="button" onclick={() => delayedSend.cancel()}>Undo send</button>{/if}
+      {#if pending}<button class="btn" type="button" onclick={() => delayedSend.cancel()}>{tr("Undo send", "Deshacer envío")}</button>{/if}
       <button class="btn primary" type="submit" disabled={sending || !editorReady || overLimit}>
-        {#if pending}Waiting…{:else if sending}<span class="spinner"></span> Sending…{:else}<Icon name="sent" size={15} /> Send{/if}
+        {#if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={15} /> {tr("Send", "Enviar")}{/if}
       </button>
       <span class="hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
-      <button class="btn quiet" type="button" onclick={attach} disabled={sending} title="Attach files"><Icon name="paperclip" size={15} /> Attach</button>
+      <button class="btn quiet" type="button" onclick={attach} disabled={sending} title={tr("Attach files", "Adjuntar archivos")}><Icon name="paperclip" size={15} /> {tr("Attach", "Adjuntar")}</button>
       <span class="grow"></span>
-      <button class="btn quiet" type="button" onclick={requestClose} disabled={sending}>Discard</button>
+      <button class="btn quiet" type="button" onclick={requestClose} disabled={sending}>{tr("Discard", "Descartar")}</button>
     </footer>
 
     {#if dragging}
-      <div class="drop" aria-hidden="true"><Icon name="paperclip" size={20} /> Drop files to attach</div>
+      <div class="drop" aria-hidden="true"><Icon name="paperclip" size={20} /> {tr("Drop files to attach", "Suelta archivos para adjuntarlos")}</div>
     {/if}
   </form>
 </Modal>
 
 {#if confirmDiscard}
   <ConfirmDialog
-    title="Discard this message?"
-    message="Your changes will be lost. Mindy does not save drafts locally."
-    confirmLabel="Discard"
+    title={tr("Discard this message?", "¿Descartar este mensaje?")}
+    message={tr("Your changes will be lost. Mindy does not save drafts locally.", "Se perderán tus cambios. Mindy no guarda borradores localmente.")}
+    confirmLabel={tr("Discard", "Descartar")}
     danger
     onconfirm={() => {
       confirmDiscard = false;
@@ -371,9 +372,9 @@
 
 {#if confirmRetry}
   <ConfirmDialog
-    title="Send again?"
-    message="The previous delivery may have succeeded. Check Sent first to avoid sending a duplicate."
-    confirmLabel="Send again"
+    title={tr("Send again?", "¿Enviar de nuevo?")}
+    message={tr("The previous delivery may have succeeded. Check Sent first to avoid sending a duplicate.", "Es posible que el envío anterior se haya completado. Revisa Enviados para evitar enviar un duplicado.")}
+    confirmLabel={tr("Send again", "Enviar de nuevo")}
     danger
     onconfirm={() => { confirmRetry = false; void send(true); }}
     oncancel={() => (confirmRetry = false)}

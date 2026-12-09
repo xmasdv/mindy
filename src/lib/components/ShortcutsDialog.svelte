@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { SHORTCUTS, type Shortcut, type ShortcutGroup } from "$lib/shortcuts";
+  import { SHORTCUTS, type Shortcut, type ShortcutGroup, type ShortcutId } from "$lib/shortcuts";
+  import { tr } from "$lib/locale.svelte";
+  const labels: Record<ShortcutId, string> = {
+    newMessage: "Nuevo mensaje", reply: "Responder", replyAll: "Responder a todos", forward: "Reenviar",
+    search: "Buscar", send: "Enviar mensaje", closeDialog: "Cerrar mensaje, redactor o diálogo",
+    toggleRead: "Marcar como leído / no leído", toggleStar: "Destacar / quitar destacado", delete: "Eliminar",
+    refresh: "Recibir mensajes", next: "Mensaje siguiente", previous: "Mensaje anterior", open: "Abrir mensaje", help: "Atajos de teclado",
+  };
+  const groups: Record<ShortcutGroup, string> = { Messages: "Mensajes", Navigation: "Navegación", Composer: "Redactor", General: "General" };
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -9,22 +17,22 @@
   const byGroup = (group: ShortcutGroup): Shortcut[] => SHORTCUTS.filter((s) => s.group === group);
 </script>
 
-<Modal label="Keyboard shortcuts" width="560px" onrequestclose={onclose}>
+<Modal label={tr("Keyboard shortcuts", "Atajos de teclado")} width="560px" onrequestclose={onclose}>
   <div class="dialog">
     <header>
-      <h2>Keyboard shortcuts</h2>
-      <button class="icon-btn" type="button" aria-label="Close" onclick={onclose}><Icon name="x" /></button>
+      <h2>{tr("Keyboard shortcuts", "Atajos de teclado")}</h2>
+      <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={onclose}><Icon name="x" /></button>
     </header>
     <div class="body">
       {#each GROUPS as group (group)}
         <section>
-          <h3>{group}</h3>
+          <h3>{tr(group, groups[group])}</h3>
           <dl>
             {#each byGroup(group) as s (s.id)}
-              <dt>{s.label}</dt>
+              <dt>{tr(s.label, labels[s.id])}</dt>
               <dd>
                 {#each s.display as keys, i (keys)}
-                  {#if i > 0}<span class="or">or</span>{/if}
+                  {#if i > 0}<span class="or">{tr("or", "o")}</span>{/if}
                   <kbd>{keys}</kbd>
                 {/each}
               </dd>
@@ -32,7 +40,7 @@
           </dl>
         </section>
       {/each}
-      <p class="hint">Single-letter shortcuts are off while you type or while a dialog is open.</p>
+      <p class="hint">{tr("Single-letter shortcuts are off while you type or while a dialog is open.", "Los atajos de una sola letra se desactivan mientras escribes o cuando hay un diálogo abierto.")}</p>
     </div>
   </div>
 </Modal>

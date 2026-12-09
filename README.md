@@ -63,6 +63,10 @@ Thunderbird-style; press `?` or `Ctrl+/` in the app for the full list.
 
 Single-letter keys are off while typing or when a dialog is open.
 
+## Language
+
+Mindy defaults to Español (Latinoamérica). On the welcome screen or in Settings → Language, choose English or Español (Latinoamérica); the change takes effect immediately. The desktop app saves the preference in its settings; browser preview uses local storage. If storage is unavailable, the selection lasts for the current session.
+
 ## Themes
 
 Light, Dark, or System (follows Windows; the default). Choose in Settings (gear in the sidebar). Message HTML always renders on a white sheet so it stays readable in both themes.

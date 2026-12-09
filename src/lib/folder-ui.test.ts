@@ -4,11 +4,18 @@ import { mail } from "./store.svelte";
 import { canManageFolder, deletionMessage, deleteIfConfirmed } from "./folder-actions";
 import type { Folder } from "./types";
 
+const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
+vi.mock("$lib/locale.svelte", () => ({
+  tr: (en: string, es: string) => locale.value === "en" ? en : es,
+  currentLocale: () => locale.value,
+}));
+
 const folder = (path: string, role: string | null = null): Folder => ({ path, name: path, role, delimiter: "/", selectable: true });
 
 describe("folder controls", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    locale.value = "en";
     mail.current = { accountId: "a", folder: "Work/Child" };
     mail.unified = false;
     mail.folders = { a: [folder("Work"), folder("Work/Child")] };
@@ -28,6 +35,10 @@ describe("folder controls", () => {
     expect(remove).not.toHaveBeenCalled();
     await deleteIfConfirmed(true, "a", "Work", remove);
     expect(remove).toHaveBeenCalledExactlyOnceWith("a", "Work");
+  });
+  it("localizes the deletion warning without changing account or folder", () => {
+    locale.value = "es-419";
+    expect(deletionMessage("ana@example.test", "Work/Child")).toBe("¿Eliminar la carpeta “Work/Child” de ana@example.test? Su contenido podría eliminarse permanentemente del servidor. Esta acción no se puede deshacer.");
   });
   it("clears the affected current subtree only after successful rename or delete", async () => {
     vi.spyOn(mail, "loadFolders").mockResolvedValue([]);

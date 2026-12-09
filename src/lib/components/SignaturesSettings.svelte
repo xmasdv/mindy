@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "$lib/locale.svelte";
   import { errorMessage } from "$lib/api";
   import { mail } from "$lib/store.svelte";
   import { toasts } from "$lib/toast.svelte";
@@ -58,7 +59,7 @@
       selectedId = saved.id;
       name = saved.name;
       html = saved.html;
-      toasts.success(`Saved signature “${saved.name}”`);
+      toasts.success(tr(`Saved signature “${saved.name}”`, `Se guardó la firma “${saved.name}”`));
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -79,7 +80,7 @@
         if (next) open(next);
       }
     } catch (e) {
-      toasts.error(`Could not delete signature: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not delete signature: ${errorMessage(e)}`, `No se pudo eliminar la firma: ${errorMessage(e)}`));
     } finally {
       deleting = false;
     }
@@ -96,12 +97,12 @@
 </script>
 
 <section class="signatures" aria-labelledby="signatures-title">
-  <h3 id="signatures-title">Signatures</h3>
-  <p class="lead">Saved on this computer as settings, never as mail. A default signature is added to new messages and replies.</p>
+  <h3 id="signatures-title">{tr("Signatures", "Firmas")}</h3>
+  <p class="lead">{tr("Saved on this computer as settings, never as mail. A default signature is added to new messages and replies.", "Se guardan en esta computadora como configuración, no como correo. La firma predeterminada se agrega a los mensajes nuevos y respuestas.")}</p>
 
   <div class="layout">
     <div class="list">
-      <ul aria-label="Saved signatures">
+      <ul aria-label={tr("Saved signatures", "Firmas guardadas")}>
         {#each mail.signatures as s (s.id)}
           <li>
             <button type="button" class="item" class:selected={selectedId === s.id} aria-current={selectedId === s.id} onclick={() => open(s)}>
@@ -110,20 +111,20 @@
           </li>
         {/each}
       </ul>
-      <button type="button" class="btn" onclick={startNew}><Icon name="plus" size={14} /> New signature</button>
+      <button type="button" class="btn" onclick={startNew}><Icon name="plus" size={14} /> {tr("New signature", "Nueva firma")}</button>
     </div>
 
     <div class="edit">
       {#if selectedId === null}
-        <p class="empty">{mail.signatures.length ? "Choose a signature to edit it." : "No signatures yet. Create one to get started."}</p>
+        <p class="empty">{mail.signatures.length ? tr("Choose a signature to edit it.", "Elige una firma para editarla.") : tr("No signatures yet. Create one to get started.", "Aún no hay firmas. Crea una para comenzar.")}</p>
       {:else}
         <label class="field">
-          <span class="field-label">Name</span>
-          <input class="input" bind:value={name} placeholder="Work, Personal…" maxlength="80" disabled={saving} />
+          <span class="field-label">{tr("Name", "Nombre")}</span>
+          <input class="input" bind:value={name} placeholder={tr("Work, Personal…", "Trabajo, personal…")} maxlength="80" disabled={saving} />
         </label>
         <div class="editor-box">
           {#key editorKey}
-            <RichTextEditor content={initialHtml} label="Signature" remoteImages maxImageBytes={MAX_IMAGE_BYTES} disabled={saving} onchange={(value) => (html = value)} />
+            <RichTextEditor content={initialHtml} label={tr("Signature", "Firma")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} disabled={saving} onchange={(value) => (html = value)} />
           {/key}
         </div>
         {#if error}
@@ -131,12 +132,12 @@
         {/if}
         <div class="actions">
           <button type="button" class="btn primary" onclick={save} disabled={saving || !name.trim()}>
-            {#if saving}<span class="spinner"></span>{/if} Save
+            {#if saving}<span class="spinner"></span>{/if} {tr("Save", "Guardar")}
           </button>
           {#if selectedId}
             {@const current = mail.signatures.find((s) => s.id === selectedId)}
             {#if current}
-              <button type="button" class="btn danger" onclick={() => (confirmDelete = current)} disabled={saving}><Icon name="trash" size={14} /> Delete</button>
+              <button type="button" class="btn danger" onclick={() => (confirmDelete = current)} disabled={saving}><Icon name="trash" size={14} /> {tr("Delete", "Eliminar")}</button>
             {/if}
           {/if}
         </div>
@@ -144,12 +145,12 @@
     </div>
   </div>
 
-  <h4>Default signature per account</h4>
+  <h4>{tr("Default signature per account", "Firma predeterminada por cuenta")}</h4>
   {#each mail.accounts as account (account.id)}
     <label class="default-row">
       <span class="who">{account.email}</span>
-      <select class="select" value={mail.signatureDefaults[account.id] ?? ""} onchange={(e) => setDefault(account.id, e.currentTarget.value)} aria-label="Default signature for {account.email}">
-        <option value="">No signature</option>
+      <select class="select" value={mail.signatureDefaults[account.id] ?? ""} onchange={(e) => setDefault(account.id, e.currentTarget.value)} aria-label={tr(`Default signature for ${account.email}`, `Firma predeterminada para ${account.email}`)}>
+        <option value="">{tr("No signature", "Sin firma")}</option>
         {#each mail.signatures as s (s.id)}
           <option value={s.id}>{s.name}</option>
         {/each}
@@ -163,9 +164,9 @@
 
 {#if confirmDelete}
   <ConfirmDialog
-    title="Delete “{confirmDelete.name}”?"
-    message="The signature is removed and no longer used as a default. Messages already sent keep it."
-    confirmLabel="Delete signature"
+    title={tr(`Delete “${confirmDelete.name}”?`, `¿Eliminar “${confirmDelete.name}”?`)}
+    message={tr("The signature is removed and no longer used as a default. Messages already sent keep it.", "La firma se elimina y deja de ser la predeterminada. Los mensajes enviados la conservan.")}
+    confirmLabel={tr("Delete signature", "Eliminar firma")}
     danger
     busy={deleting}
     onconfirm={remove}

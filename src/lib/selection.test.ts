@@ -5,6 +5,12 @@ import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import type { MessageSummary } from "./types";
 
+const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
+vi.mock("$lib/locale.svelte", () => ({
+  tr: (en: string, es: string) => locale.value === "en" ? en : es,
+  currentLocale: () => locale.value,
+}));
+
 describe("message selection", () => {
   const rows = [10, 20, 30, 40];
   it("replaces the selection on an ordinary click", () => {
@@ -32,6 +38,7 @@ const row = (accountId: string, folder: string, uid: number, rowId: number): Mes
 describe("shared selection actions", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    locale.value = "en";
     mail.unified = true;
     mail.current = null;
     mail.messages = [row("a", "INBOX", 1, 101), row("b", "INBOX", 1, 102), row("a", "Other", 2, 103), row("a", "INBOX", 3, 104)];
@@ -41,6 +48,15 @@ describe("shared selection actions", () => {
     mail.folders = { a: [{ path: "Target", name: "Target", delimiter: "/", role: null, selectable: true }] };
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
     vi.spyOn(toasts, "error").mockImplementation(() => 0);
+  });
+
+  it("reports notification failures in Spanish and restores the setting", async () => {
+    locale.value = "es-419";
+    mail.notificationsEnabled = true;
+    vi.spyOn(api, "setNotificationsEnabled").mockRejectedValue(new Error("offline"));
+    await mail.setNotifications(false);
+    expect(mail.notificationsEnabled).toBe(true);
+    expect(toasts.error).toHaveBeenCalledWith("No se pudieron cambiar las notificaciones: offline");
   });
 
   it("distinguishes clicks and drags and clears cancelled pointers", async () => {
@@ -150,6 +166,17 @@ describe("shared selection actions", () => {
     expect(mail.selectedRows).toEqual([102]);
     expect(mail.total).toBe(4);
     expect(toasts.error).toHaveBeenCalledWith("Could not load folders for account b: offline. Retry loading folders.");
+  });
+
+  it("reports folder discovery failure in Spanish without changing selection", async () => {
+    locale.value = "es-419";
+    vi.spyOn(api, "listFolders").mockRejectedValue(new Error("offline"));
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.selectedRows = [102];
+    await mail.moveToSpecial("archive");
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.selectedRows).toEqual([102]);
+    expect(toasts.error).toHaveBeenCalledWith("No se pudieron cargar las carpetas de la cuenta b: offline. Intenta cargar las carpetas nuevamente.");
   });
 
   it.each([false, true])("cancels deferred discovery after navigation (return to original: %s)", async (returnToOriginal) => {

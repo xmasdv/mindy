@@ -1,8 +1,9 @@
 // In-memory application state. Mail data never leaves memory (S4).
 import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
 import { selectRow } from "./selection";
-import { emptyDraft, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
+import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { toasts } from "./toast.svelte";
+import { tr } from "$lib/locale.svelte";
 import type {
   Account,
   Address,
@@ -214,7 +215,7 @@ class MailStore {
       await api.setNotificationsEnabled(enabled);
     } catch (e) {
       this.notificationsEnabled = before;
-      toasts.error(`Could not change notifications: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not change notifications: ${errorMessage(e)}`, `No se pudieron cambiar las notificaciones: ${errorMessage(e)}`));
     }
   }
 
@@ -316,7 +317,7 @@ class MailStore {
 
   async accountAdded(account: Account) {
     if (!this.accounts.some((a) => a.id === account.id)) this.accounts.push(account);
-    toasts.success(`Added ${account.email}`);
+    toasts.success(tr(`Added ${account.email}`, `Se agregó ${account.email}`));
     await this.expandAndOpenInbox(account.id);
   }
 
@@ -325,7 +326,7 @@ class MailStore {
     try {
       await api.removeAccount(accountId);
     } catch (e) {
-      toasts.error(`Could not remove account: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not remove account: ${errorMessage(e)}`, `No se pudo eliminar la cuenta: ${errorMessage(e)}`));
       return;
     }
     this.accounts = this.accounts.filter((a) => a.id !== accountId);
@@ -354,7 +355,7 @@ class MailStore {
       const next = this.accounts[0];
       if (next) await this.expandAndOpenInbox(next.id);
     }
-    if (account) toasts.success(`Removed ${account.email}`);
+    if (account) toasts.success(tr(`Removed ${account.email}`, `Se eliminó ${account.email}`));
   }
 
   // ---------- Message list ----------
@@ -436,7 +437,7 @@ class MailStore {
       // Guard against an endless loop if nothing new came back.
       this.unifiedCursor = added.length ? page.cursor : null;
     } catch (e) {
-      if (token === this.listToken) toasts.error(`Could not load more messages: ${errorMessage(e)}`);
+      if (token === this.listToken) toasts.error(tr(`Could not load more messages: ${errorMessage(e)}`, `No se pudieron cargar más mensajes: ${errorMessage(e)}`));
     } finally {
       if (token === this.listToken) this.loadingMore = false;
     }
@@ -486,7 +487,7 @@ class MailStore {
       // Guard against an endless loop if the server returns nothing new.
       if (!page.messages.length) this.total = this.messages.length;
     } catch (e) {
-      if (token === this.listToken) toasts.error(`Could not load more messages: ${errorMessage(e)}`);
+      if (token === this.listToken) toasts.error(tr(`Could not load more messages: ${errorMessage(e)}`, `No se pudieron cargar más mensajes: ${errorMessage(e)}`));
     } finally {
       if (token === this.listToken) this.loadingMore = false;
     }
@@ -626,7 +627,7 @@ class MailStore {
           if (!seen && this.viewKey() === view && this.openUid !== null && g.rows.includes(this.openUid)) this.closeReader();
           void this.refreshStatus(g.accountId, [g.folder]);
         } catch (e) {
-          toasts.error(`Could not mark messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`);
+          toasts.error(tr(`Could not mark messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron marcar los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
         }
       }
     } finally { this.batchBusy = false; }
@@ -644,12 +645,12 @@ class MailStore {
         if (!this.folders[accountId]) await this.loadFolders(accountId);
         if (this.viewKey() !== view || this.listToken !== listToken || this.batchBusy) return;
         if (!this.folders[accountId] && this.foldersError[accountId]) {
-          toasts.error(`Could not load folders for account ${accountId}: ${this.foldersError[accountId]}. Retry loading folders.`);
+          toasts.error(tr(`Could not load folders for account ${accountId}: ${this.foldersError[accountId]}. Retry loading folders.`, `No se pudieron cargar las carpetas de la cuenta ${accountId}: ${this.foldersError[accountId]}. Intenta cargar las carpetas nuevamente.`));
           continue;
         }
         const target = this.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);
         if (!target) {
-          toasts.error(`No ${role} folder advertised for account ${accountId}. Configure a ${role} folder on the server and refresh folders.`);
+          toasts.error(tr(`No ${role} folder advertised for account ${accountId}. Configure a ${role} folder on the server and refresh folders.`, `La cuenta ${accountId} no tiene una carpeta de ${role === "archive" ? "archivo" : "correo no deseado"} anunciada. Configúrala en el servidor y actualiza las carpetas.`));
           continue;
         }
         const accountRows = groups.filter((group) => group.accountId === accountId).flatMap((group) => group.rows);
@@ -664,7 +665,7 @@ class MailStore {
     if (this.batchBusy) return;
     const groups = this.selectedGroups(rows);
     if (!groups.length || groups.some((g) => g.accountId !== accountId) || !this.folders[accountId]?.some((f) => f.path === target && f.selectable)) {
-      toasts.error("Select messages from the destination account and a valid folder.");
+      toasts.error(tr("Select messages from the destination account and a valid folder.", "Selecciona mensajes de la cuenta de destino y una carpeta válida."));
       return;
     }
     const view = this.viewKey();
@@ -684,7 +685,7 @@ class MailStore {
           if (this.viewKey() === view) this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
           void this.refreshStatus(g.accountId, [g.folder, target]);
         } catch (e) {
-          toasts.error(`Could not move messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`);
+          toasts.error(tr(`Could not move messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron mover los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
         }
       }
     } finally { this.batchBusy = false; }
@@ -742,7 +743,7 @@ class MailStore {
           (e) => {
             const m = this.viewKey() === view ? this.find(row) : undefined;
             if (m) m.seen = false;
-            toasts.error(`Could not mark as read: ${errorMessage(e)}`);
+            toasts.error(tr(`Could not mark as read: ${errorMessage(e)}`, `No se pudo marcar como leído: ${errorMessage(e)}`));
           },
         );
       }
@@ -779,7 +780,7 @@ class MailStore {
       this.detailCache.set(this.cacheKey(loc.accountId, loc.folder, uid), detail);
       if (token === this.detailToken) this.detail = detail;
     } catch (e) {
-      toasts.error(`Could not load images: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not load images: ${errorMessage(e)}`, `No se pudieron cargar las imágenes: ${errorMessage(e)}`));
     }
   }
 
@@ -787,7 +788,7 @@ class MailStore {
     try {
       this.trustedSenders = await api.listTrustedSenders();
     } catch (e) {
-      toasts.error(`Could not load trusted senders: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not load trusted senders: ${errorMessage(e)}`, `No se pudieron cargar los remitentes de confianza: ${errorMessage(e)}`));
     }
   }
 
@@ -796,20 +797,20 @@ class MailStore {
     try {
       await api.trustSender(email);
     } catch (e) {
-      toasts.error(`Could not trust sender: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not trust sender: ${errorMessage(e)}`, `No se pudo agregar el remitente de confianza: ${errorMessage(e)}`));
       return;
     }
     this.detailCache.clear(); // cached messages from this sender were fetched with images blocked
     await this.loadTrustedSenders();
     await this.showRemoteImages();
-    toasts.success(`Images from ${email} will be shown`);
+    toasts.success(tr(`Images from ${email} will be shown`, `Se mostrarán las imágenes de ${email}`));
   }
 
   async untrustSender(email: string) {
     try {
       await api.untrustSender(email);
     } catch (e) {
-      toasts.error(`Could not remove sender: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not remove sender: ${errorMessage(e)}`, `No se pudo eliminar el remitente: ${errorMessage(e)}`));
       return;
     }
     this.detailCache.clear();
@@ -838,7 +839,7 @@ class MailStore {
     } catch (e) {
       const again = this.viewKey() === view ? this.find(row) : undefined;
       if (again) again.seen = before;
-      toasts.error(`Could not mark as ${seen ? "read" : "unread"}: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not mark as ${seen ? "read" : "unread"}: ${errorMessage(e)}`, `No se pudo marcar como ${seen ? "leído" : "no leído"}: ${errorMessage(e)}`));
     }
   }
 
@@ -854,7 +855,7 @@ class MailStore {
     } catch (e) {
       const again = this.viewKey() === view ? this.find(row) : undefined;
       if (again) again.flagged = !next;
-      toasts.error(`Could not ${next ? "flag" : "unflag"} message: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not ${next ? "flag" : "unflag"} message: ${errorMessage(e)}`, `No se pudo ${next ? "destacar" : "quitar el destacado del"} mensaje: ${errorMessage(e)}`));
     }
   }
 
@@ -891,10 +892,10 @@ class MailStore {
       this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
       void this.refreshStatus(loc.accountId, [loc.folder]);
       const inTrash = this.folders[loc.accountId]?.find((f) => f.path === loc.folder)?.role === "trash";
-      toasts.success(inTrash ? "Message deleted permanently" : "Moved to Trash");
+      toasts.success(inTrash ? tr("Message deleted permanently", "Mensaje eliminado permanentemente") : tr("Moved to Trash", "Movido a la papelera"));
     } catch (e) {
       this.restoreLocal(view, removed);
-      toasts.error(`Could not delete message: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not delete message: ${errorMessage(e)}`, `No se pudo eliminar el mensaje: ${errorMessage(e)}`));
     }
   }
 
@@ -911,10 +912,10 @@ class MailStore {
       this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
       void this.refreshStatus(loc.accountId, [loc.folder, target]);
       const name = this.folders[loc.accountId]?.find((f) => f.path === target);
-      toasts.success(`Moved to ${name ? (isInbox(name) ? "Inbox" : name.name) : target}`);
+      toasts.success(tr(`Moved to ${name ? folderLabel(name) : target}`, `Movido a ${name ? folderLabel(name) : target}`));
     } catch (e) {
       this.restoreLocal(view, removed);
-      toasts.error(`Could not move message: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not move message: ${errorMessage(e)}`, `No se pudo mover el mensaje: ${errorMessage(e)}`));
     }
   }
 
@@ -923,9 +924,9 @@ class MailStore {
     if (!loc) return;
     try {
       const path = await api.saveAttachment(loc.accountId, loc.folder, uid, index);
-      if (path) toasts.success(`Saved to ${path}`);
+      if (path) toasts.success(tr(`Saved to ${path}`, `Guardado en ${path}`));
     } catch (e) {
-      toasts.error(`Could not save attachment: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not save attachment: ${errorMessage(e)}`, `No se pudo guardar el archivo adjunto: ${errorMessage(e)}`));
     }
   }
 
@@ -963,7 +964,7 @@ class MailStore {
       this.signatureDefaults = data.defaults;
     } catch (e) {
       this.signaturesLoading = null;
-      toasts.error(`Could not load signatures: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not load signatures: ${errorMessage(e)}`, `No se pudieron cargar las firmas: ${errorMessage(e)}`));
     }
   }
 
@@ -1014,7 +1015,7 @@ class MailStore {
       attachments: content.attachments,
       forwardAttachments: content.forward ?? undefined,
     });
-    toasts.success("Message sent");
+    toasts.success(tr("Message sent", "Mensaje enviado"));
     if ((draft.mode === "reply" || draft.mode === "replyAll") && this.detail) {
       const m = this.find(this.openUid);
       if (m) m.answered = true;

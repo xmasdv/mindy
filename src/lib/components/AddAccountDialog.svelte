@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "$lib/locale.svelte";
   import { api, errorMessage } from "$lib/api";
   import { isValidEmail } from "$lib/format";
   import { mail } from "$lib/store.svelte";
@@ -119,13 +120,13 @@
 
   const errors = $derived.by(() => {
     const e: Record<string, string> = {};
-    if (!email.trim()) e.email = "Enter your email address.";
-    else if (!isValidEmail(email)) e.email = "Enter a valid email address.";
-    if (!password) e.password = "Enter your password.";
-    if (!imapHost.trim()) e.imapHost = "Enter the IMAP server.";
-    if (!smtpHost.trim()) e.smtpHost = "Enter the SMTP server.";
-    if (!Number.isInteger(imapPort) || imapPort < 1 || imapPort > 65535) e.imapPort = "Port must be 1–65535.";
-    if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) e.smtpPort = "Port must be 1–65535.";
+    if (!email.trim()) e.email = tr("Enter your email address.", "Ingresa tu dirección de correo.");
+    else if (!isValidEmail(email)) e.email = tr("Enter a valid email address.", "Ingresa una dirección de correo válida.");
+    if (!password) e.password = tr("Enter your password.", "Ingresa tu contraseña.");
+    if (!imapHost.trim()) e.imapHost = tr("Enter the IMAP server.", "Ingresa el servidor IMAP.");
+    if (!smtpHost.trim()) e.smtpHost = tr("Enter the SMTP server.", "Ingresa el servidor SMTP.");
+    if (!Number.isInteger(imapPort) || imapPort < 1 || imapPort > 65535) e.imapPort = tr("Port must be 1–65535.", "El puerto debe estar entre 1 y 65535.");
+    if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) e.smtpPort = tr("Port must be 1–65535.", "El puerto debe estar entre 1 y 65535.");
     return e;
   });
 
@@ -183,11 +184,11 @@
   }
 </script>
 
-<Modal label="Add account" width="520px" onrequestclose={requestClose}>
+<Modal label={tr("Add account", "Agregar cuenta")} width="520px" onrequestclose={requestClose}>
   <div class="dialog">
     <header>
-      <h2>Add account</h2>
-      <button class="icon-btn" type="button" aria-label="Close" onclick={requestClose} disabled={submitting}>
+      <h2>{tr("Add account", "Agregar cuenta")}</h2>
+      <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={requestClose} disabled={submitting}>
         <Icon name="x" />
       </button>
     </header>
@@ -199,8 +200,8 @@
             <div class="waiting">
               <span class="spinner"></span>
               <div>
-                <strong>Complete sign-in in your browser…</strong>
-                <p class="hint">Mindy opened Google sign-in in your default browser. Return here when you are done.</p>
+                <strong>{tr("Complete sign-in in your browser…", "Completa el inicio de sesión en tu navegador…")}</strong>
+                <p class="hint">{tr("Mindy opened Google sign-in in your default browser. Return here when you are done.", "Mindy abrió el inicio de sesión de Google en tu navegador. Vuelve aquí cuando termines.")}</p>
               </div>
             </div>
           {:else}
@@ -211,18 +212,18 @@
                 <path fill="#FBBC05" d="M5.7 14c-.2-.7-.4-1.3-.4-2s.1-1.4.4-2V7.1H2A11 11 0 0 0 1 12c0 1.8.4 3.4 1.2 4.9z" />
                 <path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0 0 2 7.1L5.7 10c.9-2.6 3.4-4.6 6.3-4.6z" />
               </svg>
-              Sign in with Google
+              {tr("Sign in with Google", "Iniciar sesión con Google")}
             </button>
           {/if}
           {#if googleError}
             <div class="alert" role="alert"><Icon name="alert" /> <span>{googleError}</span></div>
           {/if}
         </section>
-        <div class="divider"><span>or use IMAP with a password</span></div>
+        <div class="divider"><span>{tr("or use IMAP with a password", "o usa IMAP con contraseña")}</span></div>
       {/if}
 
       <form novalidate onsubmit={submit}>
-        <div class="presets" role="radiogroup" aria-label="Provider">
+        <div class="presets" role="radiogroup" aria-label={tr("Provider", "Proveedor")}>
           {#each PRESETS as p (p.id)}
             <button
               type="button"
@@ -230,18 +231,18 @@
               aria-checked={presetId === p.id}
               class={["chip", presetId === p.id && "on"]}
               disabled={busy}
-              onclick={() => choosePreset(p.id)}>{p.label}</button
+              onclick={() => choosePreset(p.id)}>{p.id === "custom" ? tr("Custom", "Personalizado") : p.label}</button
             >
           {/each}
         </div>
 
         <div class="field">
-          <label for="acc-name">Display name</label>
+          <label for="acc-name">{tr("Display name", "Nombre visible")}</label>
           <input id="acc-name" class="input" bind:value={displayName} placeholder="Ada Lovelace" autocomplete="name" disabled={busy} />
         </div>
 
         <div class="field">
-          <label for="acc-email">Email</label>
+          <label for="acc-email">{tr("Email", "Correo electrónico")}</label>
           <input
             id="acc-email"
             class="input"
@@ -259,7 +260,7 @@
         </div>
 
         <div class="field">
-          <label for="acc-password">Password</label>
+          <label for="acc-password">{tr("Password", "Contraseña")}</label>
           <input
             id="acc-password"
             class="input"
@@ -272,31 +273,35 @@
           />
           {#if attempted && errors.password}<span class="field-error"><Icon name="alert" size={14} />{errors.password}</span>{/if}
           <span id="acc-password-hint" class="hint">
-            {preset.appPassword ?? "Gmail, iCloud and Yahoo need an app password instead of your normal password."}
-            Stored in your system keychain.
+            {#if preset.appPassword}
+              {tr(preset.appPassword, ({ gmail: "Gmail requiere una contraseña de aplicación (Cuenta de Google → Seguridad → Contraseñas de aplicaciones) si está activada la verificación en dos pasos.", icloud: "iCloud requiere una contraseña específica de aplicación de account.apple.com.", yahoo: "Yahoo requiere una contraseña de aplicación desde la configuración de seguridad de la cuenta.", fastmail: "Fastmail requiere una contraseña de aplicación desde Configuración → Privacidad y seguridad.", custom: "" })[presetId])}
+            {:else}
+              {tr("Gmail, iCloud and Yahoo need an app password instead of your normal password.", "Gmail, iCloud y Yahoo requieren una contraseña de aplicación en lugar de tu contraseña habitual.")}
+            {/if}
+            {tr("Stored in your system keychain.", "Se guarda en el llavero del sistema.")}
           </span>
         </div>
 
         <details class="advanced" bind:open={advanced}>
-          <summary>Server settings</summary>
+          <summary>{tr("Server settings", "Configuración del servidor")}</summary>
           <div class="grid">
             <div class="field span2">
-              <label for="acc-user">Username</label>
-              <input id="acc-user" class="input" bind:value={username} placeholder="Same as email" spellcheck="false" disabled={busy} />
+              <label for="acc-user">{tr("Username", "Nombre de usuario")}</label>
+              <input id="acc-user" class="input" bind:value={username} placeholder={tr("Same as email", "Igual que el correo")} spellcheck="false" disabled={busy} />
             </div>
 
             <div class="field">
-              <label for="imap-host">IMAP server</label>
+              <label for="imap-host">{tr("IMAP server", "Servidor IMAP")}</label>
               <input id="imap-host" class="input" bind:value={imapHost} placeholder="imap.example.com" spellcheck="false" aria-invalid={attempted && !!errors.imapHost} disabled={busy} />
               {#if attempted && errors.imapHost}<span class="field-error">{errors.imapHost}</span>{/if}
             </div>
             <div class="pair">
               <div class="field">
-                <label for="imap-port">Port</label>
+                <label for="imap-port">{tr("Port", "Puerto")}</label>
                 <input id="imap-port" class="input num" type="number" min="1" max="65535" bind:value={imapPort} aria-invalid={attempted && !!errors.imapPort} disabled={busy} />
               </div>
               <div class="field">
-                <label for="imap-sec">Security</label>
+                <label for="imap-sec">{tr("Security", "Seguridad")}</label>
                 <select id="imap-sec" class="select" bind:value={imapSecurity} disabled={busy}>
                   <option value="tls">TLS</option>
                   <option value="starttls">STARTTLS</option>
@@ -306,17 +311,17 @@
             {#if attempted && errors.imapPort}<span class="field-error span2">{errors.imapPort}</span>{/if}
 
             <div class="field">
-              <label for="smtp-host">SMTP server</label>
+              <label for="smtp-host">{tr("SMTP server", "Servidor SMTP")}</label>
               <input id="smtp-host" class="input" bind:value={smtpHost} placeholder="smtp.example.com" spellcheck="false" aria-invalid={attempted && !!errors.smtpHost} disabled={busy} />
               {#if attempted && errors.smtpHost}<span class="field-error">{errors.smtpHost}</span>{/if}
             </div>
             <div class="pair">
               <div class="field">
-                <label for="smtp-port">Port</label>
+                <label for="smtp-port">{tr("Port", "Puerto")}</label>
                 <input id="smtp-port" class="input num" type="number" min="1" max="65535" bind:value={smtpPort} aria-invalid={attempted && !!errors.smtpPort} disabled={busy} />
               </div>
               <div class="field">
-                <label for="smtp-sec">Security</label>
+                <label for="smtp-sec">{tr("Security", "Seguridad")}</label>
                 <select id="smtp-sec" class="select" bind:value={smtpSecurity} disabled={busy}>
                   <option value="tls">TLS</option>
                   <option value="starttls">STARTTLS</option>
@@ -332,10 +337,10 @@
         {/if}
 
         <footer>
-          <span class="hint lock"><Icon name="lock" size={14} /> Mail stays on the server; nothing is downloaded.</span>
-          <button class="btn" type="button" onclick={requestClose} disabled={submitting}>Cancel</button>
+          <span class="hint lock"><Icon name="lock" size={14} /> {tr("Mail stays on the server; nothing is downloaded.", "El correo permanece en el servidor; no se descarga nada.")}</span>
+          <button class="btn" type="button" onclick={requestClose} disabled={submitting}>{tr("Cancel", "Cancelar")}</button>
           <button class="btn primary" type="submit" disabled={busy}>
-            {#if submitting}<span class="spinner"></span> Connecting…{:else}Add account{/if}
+            {#if submitting}<span class="spinner"></span> {tr("Connecting…", "Conectando…")}{:else}{tr("Add account", "Agregar cuenta")}{/if}
           </button>
         </footer>
       </form>

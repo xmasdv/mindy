@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "$lib/locale.svelte";
   import { fly } from "svelte/transition";
   import { toasts } from "$lib/toast.svelte";
   import Icon from "./Icon.svelte";
@@ -13,7 +14,7 @@
     >
       <Icon name={toast.kind === "error" ? "alert" : toast.kind === "success" ? "check" : "mail"} size={16} />
       <span class="msg">{toast.message}</span>
-      <button class="close" type="button" aria-label="Dismiss" onclick={() => toasts.dismiss(toast.id)}>
+      <button class="close" type="button" aria-label={tr("Dismiss", "Descartar")} onclick={() => toasts.dismiss(toast.id)}>
         <Icon name="x" size={14} />
       </button>
     </div>

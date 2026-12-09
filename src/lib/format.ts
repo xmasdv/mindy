@@ -1,3 +1,4 @@
+import { tr, currentLocale } from "$lib/locale.svelte";
 import type { Account, Address, Folder, MessageDetail } from "./types";
 
 // ---------- Dates ----------
@@ -17,18 +18,18 @@ export function formatListDate(iso: string | null, now = new Date()): string {
   const d = parseDate(iso);
   if (!d) return "";
   const days = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000);
-  if (days <= 0) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  if (days === 1) return "Yesterday";
+  if (days <= 0) return d.toLocaleTimeString(currentLocale(), { hour: "numeric", minute: "2-digit" });
+  if (days === 1) return tr("Yesterday", "Ayer");
   if (d.getFullYear() === now.getFullYear()) {
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return d.toLocaleDateString(currentLocale(), { month: "short", day: "numeric" });
   }
-  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  return d.toLocaleDateString(currentLocale(), { year: "numeric", month: "short", day: "numeric" });
 }
 
 export function formatFullDate(iso: string | null): string {
   const d = parseDate(iso);
   if (!d) return "";
-  return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return d.toLocaleString(currentLocale(), { dateStyle: "medium", timeStyle: "short" });
 }
 
 // ---------- Sizes ----------
@@ -36,7 +37,7 @@ export function formatFullDate(iso: string | null): string {
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024)).toLocaleString(currentLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`;
 }
 
 // ---------- Addresses ----------
@@ -123,7 +124,16 @@ export function isInbox(f: Folder): boolean {
 }
 
 export function folderLabel(f: Folder): string {
-  return isInbox(f) ? "Inbox" : f.name || f.path;
+  switch (folderRole(f)) {
+    case "inbox": return tr("Inbox", "Bandeja de entrada");
+    case "drafts": return tr("Drafts", "Borradores");
+    case "sent": return tr("Sent", "Enviados");
+    case "archive": return tr("Archive", "Archivo");
+    case "all": return tr("All mail", "Todos los correos");
+    case "junk": return tr("Spam", "Correo no deseado");
+    case "trash": return tr("Trash", "Papelera");
+    default: return f.name || f.path;
+  }
 }
 
 export function folderRole(f: Folder): string | null {
@@ -252,9 +262,9 @@ export function replyDraft(account: Account, msg: MessageDetail, all: boolean): 
   }
   // Replying to your own sent message: fall back to its recipients.
   if (!to.length) to = dedupe(msg.to, own);
-  const sender = addressLabel(msg.from[0]) || "someone";
+  const sender = addressLabel(msg.from[0]) || tr("someone", "alguien");
   const when = formatFullDate(msg.date);
-  const header = when ? `On ${when}, ${sender} wrote:` : `${sender} wrote:`;
+  const header = when ? tr(`On ${when}, ${sender} wrote:`, `El ${when}, ${sender} escribió:`) : tr(`${sender} wrote:`, `${sender} escribió:`);
   return {
     mode: all ? "replyAll" : "reply",
     accountId: account.id,
@@ -271,10 +281,10 @@ export function replyDraft(account: Account, msg: MessageDetail, all: boolean): 
 
 export function forwardDraft(account: Account, msg: MessageDetail): ComposeDraft {
   const lines = [
-    `From: ${formatAddressList(msg.from)}`,
-    msg.date ? `Date: ${formatFullDate(msg.date)}` : null,
-    `Subject: ${msg.subject}`,
-    msg.to.length ? `To: ${formatAddressList(msg.to)}` : null,
+    `${tr("From", "De")}: ${formatAddressList(msg.from)}`,
+    msg.date ? `${tr("Date", "Fecha")}: ${formatFullDate(msg.date)}` : null,
+    `${tr("Subject", "Asunto")}: ${msg.subject}`,
+    msg.to.length ? `${tr("To", "Para")}: ${formatAddressList(msg.to)}` : null,
     msg.cc.length ? `Cc: ${formatAddressList(msg.cc)}` : null,
   ].filter((l): l is string => l !== null);
   return {
@@ -285,7 +295,7 @@ export function forwardDraft(account: Account, msg: MessageDetail): ComposeDraft
     bcc: "",
     subject: prefixed(msg.subject, "Fwd"),
     quote:
-      `<p>---------- Forwarded message ----------</p>` +
+      `<p>---------- ${tr("Forwarded message", "Mensaje reenviado")} ----------</p>` +
       `<p>${lines.map(escapeHtml).join("<br>")}</p>` +
       `<blockquote>${msg.html}</blockquote>`,
     inReplyTo: null,

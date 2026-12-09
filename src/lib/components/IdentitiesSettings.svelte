@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "$lib/locale.svelte";
   import { onMount } from "svelte";
   import { api, errorMessage } from "$lib/api";
   import { IdentitySelection, type IdentitySelectionState } from "$lib/identity-selection";
@@ -43,34 +44,34 @@
 </script>
 
 <section aria-labelledby="identities-title">
-  <h3 id="identities-title">Sender identities</h3>
-  <p>Configure aliases for an account. Your provider must allow the sender address. Only settings you enter are saved.</p>
+  <h3 id="identities-title">{tr("Sender identities", "Identidades de remitente")}</h3>
+  <p>{tr("Configure aliases for an account. Your provider must allow the sender address. Only settings you enter are saved.", "Configura alias para una cuenta. Tu proveedor debe permitir la dirección del remitente. Solo se guardan los datos que ingresas.")}</p>
   {#if mail.accounts.length}
-    <label class="field"><span>Account</span>
-      <select class="select" aria-label="Identity account" value={view.accountId} disabled={busy} onchange={(e) => switchAccount(e.currentTarget.value)}>
+    <label class="field"><span>{tr("Account", "Cuenta")}</span>
+      <select class="select" aria-label={tr("Identity account", "Cuenta de la identidad")} value={view.accountId} disabled={busy} onchange={(e) => switchAccount(e.currentTarget.value)}>
         {#each mail.accounts as account (account.id)}<option value={account.id}>{account.email}</option>{/each}
       </select>
     </label>
-    {#if view.loading}<p>Loading identities…</p>{/if}
-    {#if view.error}<div class="alert" role="alert">Could not load identities: {view.error}</div>{/if}
-    <ul aria-label="Sender identities">
+    {#if view.loading}<p>{tr("Loading identities…", "Cargando identidades…")}</p>{/if}
+    {#if view.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {view.error}</div>{/if}
+    <ul aria-label={tr("Sender identities", "Identidades de remitente")}>
       {#each view.identities as identity (identity.id)}
         <li><span>{identity.displayName} &lt;{identity.email}&gt;{identity.replyTo ? ` · Reply-To: ${identity.replyTo}` : ""}</span>
-          <button type="button" class="btn" disabled={busy} onclick={() => edit(identity)}>Edit</button>
-          <button type="button" class="btn danger" disabled={busy} onclick={() => remove(identity.id)}>Delete</button>
+          <button type="button" class="btn" disabled={busy} onclick={() => edit(identity)}>{tr("Edit", "Editar")}</button>
+          <button type="button" class="btn danger" disabled={busy} onclick={() => remove(identity.id)}>{tr("Delete", "Eliminar")}</button>
         </li>
       {/each}
     </ul>
     <div class="fields">
-      <h4>{editing ? "Edit identity" : "New identity"}</h4>
-      <label class="field"><span>Display name</span><input class="input" bind:value={displayName} disabled={busy} /></label>
-      <label class="field"><span>Sender address</span><input class="input" type="email" bind:value={email} disabled={busy} /></label>
-      <label class="field"><span>Reply-To (optional)</span><input class="input" type="email" bind:value={replyTo} disabled={busy} /></label>
+      <h4>{editing ? tr("Edit identity", "Editar identidad") : tr("New identity", "Nueva identidad")}</h4>
+      <label class="field"><span>{tr("Display name", "Nombre visible")}</span><input class="input" bind:value={displayName} disabled={busy} /></label>
+      <label class="field"><span>{tr("Sender address", "Dirección del remitente")}</span><input class="input" type="email" bind:value={email} disabled={busy} /></label>
+      <label class="field"><span>{tr("Reply-To (optional)", "Responder a (opcional)")}</span><input class="input" type="email" bind:value={replyTo} disabled={busy} /></label>
       {#if error}<div class="alert" role="alert">{error}</div>{/if}
-      <div class="actions"><button class="btn primary" type="button" disabled={busy || view.loading || !email.trim()} onclick={save}>Save identity</button>
-        {#if editing}<button class="btn" type="button" disabled={busy} onclick={clear}>Cancel edit</button>{/if}</div>
+      <div class="actions"><button class="btn primary" type="button" disabled={busy || view.loading || !email.trim()} onclick={save}>{tr("Save identity", "Guardar identidad")}</button>
+        {#if editing}<button class="btn" type="button" disabled={busy} onclick={clear}>{tr("Cancel edit", "Cancelar edición")}</button>{/if}</div>
     </div>
-  {:else}<p>Add an account to configure identities.</p>{/if}
+  {:else}<p>{tr("Add an account to configure identities.", "Agrega una cuenta para configurar identidades.")}</p>{/if}
 </section>
 
 <style>

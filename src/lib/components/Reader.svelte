@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { addressLabel, folderLabel, formatAddress, formatFullDate, formatSize, isInbox } from "$lib/format";
+  import { addressLabel, folderLabel, formatAddress, formatFullDate, formatSize } from "$lib/format";
   import { mail } from "$lib/store.svelte";
+  import { tr } from "$lib/locale.svelte";
   import { api, errorMessage } from "$lib/api";
   import { printDocument, printMessage } from "$lib/message-actions";
   import { toasts } from "$lib/toast.svelte";
@@ -42,7 +43,7 @@
     return (mail.folders[loc.accountId] ?? [])
       .filter((f) => f.selectable && f.path !== loc.folder)
       .map((f) => ({
-        label: isInbox(f) ? "Inbox" : f.delimiter ? f.path.split(f.delimiter).join(" / ") : folderLabel(f),
+        label: f.role ? folderLabel(f) : f.delimiter ? f.path.split(f.delimiter).join(" / ") : folderLabel(f),
         icon: "folder",
         run: () => void mail.moveMessage(uid, f.path),
       }));
@@ -72,10 +73,10 @@
       if (action === "print") await printMessage(location, api.getPrintMessage, printDocument);
       else {
         const path = await api.exportMessage(location.accountId, location.folder, location.uid);
-        if (path) toasts.success(`Saved to ${path}`);
+        if (path) toasts.success(tr(`Saved to ${path}`, `Guardado en ${path}`));
       }
     } catch (e) {
-      toasts.error(`Could not ${action === "print" ? "print" : "export"} message: ${errorMessage(e)}`);
+      toasts.error(tr(`Could not ${action === "print" ? "print" : "export"} message: ${errorMessage(e)}`, `No se pudo ${action === "print" ? "imprimir" : "exportar"} el mensaje: ${errorMessage(e)}`));
     } finally { actionBusy = false; }
   }
 
@@ -84,42 +85,42 @@
   }
 </script>
 
-<section class="reader" aria-label="Message">
+<section class="reader" aria-label={tr("Message", "Mensaje")}>
   {#if mail.openUid === null}
     <div class="empty">
       <Icon name="mail" size={28} />
-      <p>Select a message to read it.</p>
-      <p class="keys"><kbd>J</kbd> <kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>Ctrl</kbd>+<kbd>N</kbd> compose · <kbd>Ctrl</kbd>+<kbd>K</kbd> search · <kbd>?</kbd> all shortcuts</p>
+      <p>{tr("Select a message to read it.", "Selecciona un mensaje para leerlo.")}</p>
+      <p class="keys"><kbd>J</kbd> <kbd>K</kbd> {tr("move", "mover") } · <kbd>Enter</kbd> {tr("open", "abrir")} · <kbd>Ctrl</kbd>+<kbd>N</kbd> {tr("compose", "redactar")} · <kbd>Ctrl</kbd>+<kbd>K</kbd> {tr("search", "buscar")} · <kbd>?</kbd> {tr("all shortcuts", "todos los atajos")}</p>
     </div>
   {:else}
-    <div class="toolbar" role="toolbar" aria-label="Message actions">
-      <button class="icon-btn" type="button" title="Reply (Ctrl+R)" aria-label="Reply" disabled={!detail} onclick={() => mail.startCompose("reply")}><Icon name="reply" /></button>
-      <button class="icon-btn" type="button" title="Reply all (Ctrl+Shift+R)" aria-label="Reply all" disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" /></button>
-      <button class="icon-btn" type="button" title="Forward (Ctrl+L)" aria-label="Forward" disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" /></button>
+    <div class="toolbar" role="toolbar" aria-label={tr("Message actions", "Acciones del mensaje")}>
+      <button class="icon-btn" type="button" title={tr("Reply (Ctrl+R)", "Responder (Ctrl+R)")} aria-label={tr("Reply", "Responder")} disabled={!detail} onclick={() => mail.startCompose("reply")}><Icon name="reply" /></button>
+      <button class="icon-btn" type="button" title={tr("Reply all (Ctrl+Shift+R)", "Responder a todos (Ctrl+Shift+R)")} aria-label={tr("Reply all", "Responder a todos")} disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" /></button>
+      <button class="icon-btn" type="button" title={tr("Forward (Ctrl+L)", "Reenviar (Ctrl+L)")} aria-label={tr("Forward", "Reenviar")} disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" /></button>
       <span class="sep" aria-hidden="true"></span>
-      <button class="icon-btn" type="button" title="Mark as unread" aria-label="Mark as unread" disabled={!summary} onclick={() => mail.openUid !== null && mail.setSeen(mail.openUid, false)}><Icon name="mail" /></button>
+      <button class="icon-btn" type="button" title={tr("Mark as unread", "Marcar como no leído")} aria-label={tr("Mark as unread", "Marcar como no leído")} disabled={!summary} onclick={() => mail.openUid !== null && mail.setSeen(mail.openUid, false)}><Icon name="mail" /></button>
       <button
         class={["icon-btn", summary?.flagged && "active"]}
         type="button"
-        title={summary?.flagged ? "Unflag (S)" : "Flag (S)"}
-        aria-label={summary?.flagged ? "Unflag" : "Flag"}
+        title={summary?.flagged ? tr("Unflag (S)", "Quitar destacado (S)") : tr("Flag (S)", "Destacar (S)")}
+        aria-label={summary?.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar")}
         aria-pressed={!!summary?.flagged}
         disabled={!summary}
         onclick={() => mail.openUid !== null && mail.toggleFlag(mail.openUid)}><Icon name="star" filled={!!summary?.flagged} /></button
       >
-      <button class="icon-btn" type="button" title="Archive" aria-label="Archive" disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("archive", [mail.openUid])}><Icon name="archive" /></button>
-      <button class="icon-btn" type="button" title="Mark as junk" aria-label="Mark as junk" disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("junk", [mail.openUid])}><Icon name="junk" /></button>
-      <button class="icon-btn" type="button" title="Move to folder" aria-label="Move to folder" aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMove}><Icon name="move" /></button>
-      <button class="icon-btn danger" type="button" title="Delete (Del)" aria-label="Delete" disabled={!summary} onclick={() => mail.openUid !== null && mail.deleteMessage(mail.openUid)}><Icon name="trash" /></button>
-      <button class="btn small" type="button" disabled={!detail || actionBusy} onclick={() => messageAction("print")}>Print / Save PDF</button>
-      <button class="btn small" type="button" disabled={!detail || actionBusy} onclick={() => messageAction("export")}>Export .eml</button>
+      <button class="icon-btn" type="button" title={tr("Archive", "Archivar")} aria-label={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("archive", [mail.openUid])}><Icon name="archive" /></button>
+      <button class="icon-btn" type="button" title={tr("Mark as junk", "Marcar como correo no deseado")} aria-label={tr("Mark as junk", "Marcar como correo no deseado")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("junk", [mail.openUid])}><Icon name="junk" /></button>
+      <button class="icon-btn" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-label={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMove}><Icon name="move" /></button>
+      <button class="icon-btn danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} aria-label={tr("Delete", "Eliminar")} disabled={!summary} onclick={() => mail.openUid !== null && mail.deleteMessage(mail.openUid)}><Icon name="trash" /></button>
+      <button class="btn small" type="button" disabled={!detail || actionBusy} onclick={() => messageAction("print")}>{tr("Print / Save PDF", "Imprimir / Guardar PDF")}</button>
+      <button class="btn small" type="button" disabled={!detail || actionBusy} onclick={() => messageAction("export")}>{tr("Export .eml", "Exportar .eml")}</button>
       <span class="grow"></span>
-      <button class="icon-btn" type="button" title="Close (Esc)" aria-label="Close message" onclick={() => mail.closeReader()}><Icon name="x" /></button>
+      <button class="icon-btn" type="button" title={tr("Close (Esc)", "Cerrar (Esc)")} aria-label={tr("Close message", "Cerrar mensaje")} onclick={() => mail.closeReader()}><Icon name="x" /></button>
     </div>
 
     <div class="scroll">
       {#if mail.detailLoading}
-        <div class="loading" aria-busy="true" aria-label="Loading message">
+        <div class="loading" aria-busy="true" aria-label={tr("Loading message", "Cargando mensaje")}>
           <span class="skeleton" style:width="60%" style:height="20px"></span>
           <span class="skeleton" style:width="35%"></span>
           <span class="skeleton" style:width="25%"></span>
@@ -129,39 +130,39 @@
       {:else if mail.detailError}
         <div class="error" role="alert">
           <Icon name="alert" size={22} />
-          <p class="title">Couldn’t open this message</p>
+          <p class="title">{tr("Couldn’t open this message", "No se pudo abrir este mensaje")}</p>
           <p class="detail">{mail.detailError}</p>
-          <button class="btn" type="button" onclick={() => mail.openUid !== null && mail.open(mail.openUid)}>Try again</button>
+          <button class="btn" type="button" onclick={() => mail.openUid !== null && mail.open(mail.openUid)}>{tr("Try again", "Intentar de nuevo")}</button>
         </div>
       {:else if detail}
         <article>
-          <h2 class="subject">{detail.subject || "(no subject)"}</h2>
+          <h2 class="subject">{detail.subject || tr("(no subject)", "(sin asunto)")}</h2>
           <div class="meta">
             <div class="from-line">
-              <span class="from-name">{addressLabel(detail.from[0]) || "(unknown sender)"}</span>
+              <span class="from-name">{addressLabel(detail.from[0]) || tr("(unknown sender)", "(remitente desconocido)")}</span>
               {#if detail.from[0]?.name}<span class="from-email">&lt;{detail.from[0].email}&gt;</span>{/if}
               <time class="date num" datetime={detail.date ?? undefined}>{formatFullDate(detail.date)}</time>
             </div>
             <dl class={["recipients", showAllRecipients && "all"]}>
-              {#if detail.to.length}<dt>To</dt><dd>{people(detail.to)}</dd>{/if}
+              {#if detail.to.length}<dt>{tr("To", "Para")}</dt><dd>{people(detail.to)}</dd>{/if}
               {#if detail.cc.length}<dt>Cc</dt><dd>{people(detail.cc)}</dd>{/if}
-              {#if detail.replyTo.length}<dt>Reply-To</dt><dd>{people(detail.replyTo)}</dd>{/if}
+              {#if detail.replyTo.length}<dt>{tr("Reply-To", "Responder a")}</dt><dd>{people(detail.replyTo)}</dd>{/if}
             </dl>
             {#if detail.to.length + detail.cc.length > 2}
               <button class="toggle" type="button" onclick={() => (showAllRecipients = !showAllRecipients)}>
-                {showAllRecipients ? "Show less" : "Show all recipients"}
+                {showAllRecipients ? tr("Show less", "Mostrar menos") : tr("Show all recipients", "Mostrar todos los destinatarios")}
               </button>
             {/if}
           </div>
 
           {#if detail.attachments.length}
-            <ul class="attachments" aria-label="Attachments">
+            <ul class="attachments" aria-label={tr("Attachments", "Archivos adjuntos")}>
               {#each detail.attachments as a (a.index)}
                 <li>
                   <Icon name="paperclip" size={14} />
-                  <span class="att-name" title={a.filename}>{a.filename || "attachment"}</span>
+                  <span class="att-name" title={a.filename}>{a.filename || tr("attachment", "archivo adjunto")}</span>
                   <span class="att-size num">{formatSize(a.size)}</span>
-                  <button class="icon-btn small" type="button" aria-label="Save {a.filename}" title="Save…" disabled={saving === a.index} onclick={() => save(a.index)}>
+                  <button class="icon-btn small" type="button" aria-label={tr(`Save ${a.filename}`, `Guardar ${a.filename}`)} title={tr("Save…", "Guardar…")} disabled={saving === a.index} onclick={() => save(a.index)}>
                     {#if saving === a.index}<span class="spinner"></span>{:else}<Icon name="download" size={14} />{/if}
                   </button>
                 </li>
@@ -172,17 +173,17 @@
           {#if imagesBlocked}
             <div class="notice" role="status">
               <Icon name="imageOff" size={14} />
-              <span class="notice-text">Remote images are blocked to protect your privacy.</span>
-              <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(false)}>Show images</button>
+              <span class="notice-text">{tr("Remote images are blocked to protect your privacy.", "Las imágenes remotas están bloqueadas para proteger tu privacidad.")}</span>
+              <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(false)}>{tr("Show images", "Mostrar imágenes")}</button>
               {#if senderEmail}
-                <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(true)}>Always show from {senderEmail}</button>
+                <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(true)}>{tr(`Always show from ${senderEmail}`, `Mostrar siempre las imágenes de ${senderEmail}`)}</button>
               {/if}
             </div>
           {/if}
 
           <div class="body">
             {#if detail.html.trim()}
-              <MessageFrame html={detail.html} title="Message body: {detail.subject}" />
+              <MessageFrame html={detail.html} title={tr(`Message body: ${detail.subject}`, `Contenido del mensaje: ${detail.subject}`)} />
             {:else}
               <pre class="plain">{detail.text}</pre>
             {/if}
@@ -194,7 +195,7 @@
 </section>
 
 {#if moveMenu}
-  <Menu x={moveMenu.x} y={moveMenu.y} label="Move to folder" items={moveTargets} onclose={() => (moveMenu = null)} />
+  <Menu x={moveMenu.x} y={moveMenu.y} label={tr("Move to folder", "Mover a carpeta")} items={moveTargets} onclose={() => (moveMenu = null)} />
 {/if}
 
 <style>

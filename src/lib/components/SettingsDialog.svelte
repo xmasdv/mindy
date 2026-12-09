@@ -1,5 +1,6 @@
 <script lang="ts">
   import { mail } from "$lib/store.svelte";
+  import { tr, currentLocale, setLocale } from "$lib/locale.svelte";
   import { theme, type ThemePref } from "$lib/theme.svelte";
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
@@ -10,10 +11,10 @@
 
   let { onclose }: { onclose: () => void } = $props();
 
-  const THEMES: { value: ThemePref; label: string; hint: string }[] = [
-    { value: "system", label: "System", hint: "Follow Windows" },
-    { value: "light", label: "Light", hint: "Warm canvas" },
-    { value: "dark", label: "Dark", hint: "Navy" },
+  const THEMES: { value: ThemePref; label: string; es: string; hint: string; hintEs: string }[] = [
+    { value: "system", label: "System", es: "Sistema", hint: "Follow Windows", hintEs: "Seguir Windows" },
+    { value: "light", label: "Light", es: "Claro", hint: "Warm canvas", hintEs: "Fondo cálido" },
+    { value: "dark", label: "Dark", es: "Oscuro", hint: "Navy", hintEs: "Azul marino" },
   ];
 
   let removing = $state<string | null>(null);
@@ -27,40 +28,47 @@
   }
 </script>
 
-<Modal label="Settings" width="820px" onrequestclose={onclose}>
+<Modal label={tr("Settings", "Configuración")} width="820px" onrequestclose={onclose}>
   <div class="dialog">
     <header>
-      <h2>Settings</h2>
-      <button class="icon-btn" type="button" aria-label="Close" onclick={onclose}><Icon name="x" /></button>
+      <h2>{tr("Settings", "Configuración")}</h2>
+      <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={onclose}><Icon name="x" /></button>
     </header>
     <div class="body">
+      <section aria-labelledby="language-heading">
+        <h3 id="language-heading">{tr("Language", "Idioma")}</h3>
+        <select class="select" aria-labelledby="language-heading" value={currentLocale()} onchange={(event) => setLocale(event.currentTarget.value as "en" | "es-419")}>
+          <option value="es-419">Español (Latinoamérica)</option>
+          <option value="en">English</option>
+        </select>
+      </section>
       <section aria-labelledby="appearance">
-        <h3 id="appearance">Appearance</h3>
-        <div class="themes" role="radiogroup" aria-label="Theme">
+        <h3 id="appearance">{tr("Appearance", "Apariencia")}</h3>
+        <div class="themes" role="radiogroup" aria-label={tr("Theme", "Tema")}>
           {#each THEMES as t (t.value)}
             <label class={["theme", theme.pref === t.value && "selected"]}>
               <input type="radio" name="theme" value={t.value} checked={theme.pref === t.value} onchange={() => theme.set(t.value)} />
-              <span class="name">{t.label}</span>
-              <span class="hint">{t.hint}</span>
+              <span class="name">{tr(t.label, t.es)}</span>
+              <span class="hint">{tr(t.hint, t.hintEs)}</span>
             </label>
           {/each}
         </div>
       </section>
 
       <section aria-labelledby="privacy">
-        <h3 id="privacy">Privacy</h3>
-        <p class="hint">Remote images are blocked by default. Images from these senders are always shown.</p>
+        <h3 id="privacy">{tr("Privacy", "Privacidad")}</h3>
+        <p class="hint">{tr("Remote images are blocked by default. Images from these senders are always shown.", "Las imágenes remotas se bloquean por defecto. Las imágenes de estos remitentes siempre se muestran.")}</p>
         {#if mail.trustedSenders.length}
-          <ul class="senders" aria-label="Trusted senders">
+          <ul class="senders" aria-label={tr("Trusted senders", "Remitentes de confianza")}>
             {#each mail.trustedSenders as email (email)}
               <li>
                 <span class="email" title={email}>{email}</span>
-                <button class="btn small" type="button" disabled={removing === email} aria-label="Remove {email}" onclick={() => remove(email)}>Remove</button>
+                <button class="btn small" type="button" disabled={removing === email} aria-label={tr(`Remove ${email}`, `Quitar ${email}`)} onclick={() => remove(email)}>{tr("Remove", "Quitar")}</button>
               </li>
             {/each}
           </ul>
         {:else}
-          <p class="empty">No trusted senders yet.</p>
+          <p class="empty">{tr("No trusted senders yet.", "Todavía no hay remitentes de confianza.")}</p>
         {/if}
       </section>
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { addressListLabel, folderLabel, formatFullDate, formatListDate } from "$lib/format";
   import { mail } from "$lib/store.svelte";
+  import { tr, currentLocale } from "$lib/locale.svelte";
   import type { MessageSummary } from "$lib/types";
   import Icon from "./Icon.svelte";
 
@@ -58,8 +59,8 @@
   });
 
   function sender(m: MessageSummary) {
-    if (showRecipients) return m.to.length ? `To: ${addressListLabel(m.to)}` : "(no recipients)";
-    return addressListLabel(m.from) || "(unknown sender)";
+    if (showRecipients) return m.to.length ? tr(`To: ${addressListLabel(m.to)}`, `Para: ${addressListLabel(m.to)}`) : tr("(no recipients)", "(sin destinatarios)");
+    return addressListLabel(m.from) || tr("(unknown sender)", "(remitente desconocido)");
   }
 
   function onSearchKey(event: KeyboardEvent) {
@@ -97,12 +98,12 @@
 
 <svelte:window onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={(event) => mail.cancelPointerMove(event.pointerId)} onblur={() => mail.cancelPointerMove()} />
 
-<section class="pane" aria-label="Messages">
+<section class="pane" aria-label={tr("Messages", "Mensajes")}>
   <header class="toolbar">
     <div class="title">
-      <h1>{mail.unified ? "All inboxes" : folder ? folderLabel(folder) : "Mail"}</h1>
+      <h1>{mail.unified ? tr("All inboxes", "Todas las bandejas de entrada") : folder ? folderLabel(folder) : tr("Mail", "Correo")}</h1>
       {#if mail.unified}
-        <span class="sub">{mail.accounts.length} accounts</span>
+        <span class="sub">{tr(`${mail.accounts.length} ${mail.accounts.length === 1 ? "account" : "accounts"}`, `${mail.accounts.length} ${mail.accounts.length === 1 ? "cuenta" : "cuentas"}`)}</span>
       {:else if mail.currentAccount}
         <span class="sub">{mail.currentAccount.email}</span>
       {/if}
@@ -110,8 +111,8 @@
     <button
       class="icon-btn"
       type="button"
-      aria-label="Refresh"
-      title="Refresh"
+      aria-label={tr("Refresh", "Actualizar")}
+      title={tr("Refresh", "Actualizar")}
       disabled={(!mail.current && !mail.unified) || mail.listLoading}
       onclick={() => mail.refresh()}
     >
@@ -125,51 +126,50 @@
       bind:this={searchInput}
       bind:value={query}
       type="search"
-      placeholder={mail.unified ? "Open a folder to search" : "Search this folder"}
-      aria-label="Search this folder (press Enter)"
+      placeholder={mail.unified ? tr("Open a folder to search", "Abre una carpeta para buscar") : tr("Search this folder", "Buscar en esta carpeta")}
+      aria-label={tr("Search this folder (press Enter)", "Buscar en esta carpeta (presiona Enter)")}
       spellcheck="false"
       disabled={!mail.current}
       onkeydown={onSearchKey}
     />
     {#if query || mail.searchActive}
-      <button class="clear" type="button" aria-label="Clear search" onclick={clear}><Icon name="x" size={14} /></button>
+      <button class="clear" type="button" aria-label={tr("Clear search", "Borrar búsqueda")} onclick={clear}><Icon name="x" size={14} /></button>
     {:else}
       <kbd aria-hidden="true">/</kbd>
     {/if}
   </div>
 
   {#if mail.selectedRows.length}
-    <div class="batch" role="toolbar" aria-label="Selected message actions">
-      <span>{mail.selectedRows.length} selected</span>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} onclick={() => mail.moveToSpecial("archive")}>Archive</button>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} onclick={() => mail.moveToSpecial("junk")}>Mark as junk</button>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(true)}>Mark read</button>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(false)}>Mark unread</button>
-      <select aria-label="Move selected to folder" bind:value={moveTarget} disabled={mail.batchBusy || !mail.selectionAccount}>
-        <option value="">Move to…</option>
-        {#each moveFolders as target (target.path)}<option value={target.path}>{target.path}</option>{/each}
+    <div class="batch" role="toolbar" aria-label={tr("Selected message actions", "Acciones de mensajes seleccionados")}>
+      <span>{tr(`${mail.selectedRows.length} selected`, `${mail.selectedRows.length} seleccionados`)}</span>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} onclick={() => mail.moveToSpecial("archive")}>{tr("Archive", "Archivar")}</button>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} onclick={() => mail.moveToSpecial("junk")}>{tr("Mark as junk", "Marcar como correo no deseado")}</button>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(true)}>{tr("Mark read", "Marcar como leído")}</button>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(false)}>{tr("Mark unread", "Marcar como no leído")}</button>
+      <select aria-label={tr("Move selected to folder", "Mover selección a carpeta")} bind:value={moveTarget} disabled={mail.batchBusy || !mail.selectionAccount}>
+        <option value="">{tr("Move to…", "Mover a…")}</option>
+        {#each moveFolders as target (target.path)}<option value={target.path}>{target.role ? folderLabel(target) : target.path}</option>{/each}
       </select>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy || !mail.selectionAccount || !moveFolders.some((f) => f.path === moveTarget)} onclick={() => { if (mail.selectionAccount) void mail.moveSelected(mail.selectionAccount, moveTarget); }}>Move</button>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy || !mail.selectionAccount || !moveFolders.some((f) => f.path === moveTarget)} onclick={() => { if (mail.selectionAccount) void mail.moveSelected(mail.selectionAccount, moveTarget); }}>{tr("Move", "Mover")}</button>
     </div>
   {/if}
 
   {#if mail.unified && mail.unifiedFailures.length}
     <div class="banner warn" role="alert">
-      Couldn’t reach {mail.unifiedFailures
+      {tr("Couldn’t reach", "No se pudo conectar con")} {mail.unifiedFailures
         .map((f) => accountLabel(f.accountId) || f.accountId)
         .join(", ")}: {mail.unifiedFailures[0].error}
-      <button class="link" type="button" onclick={() => mail.refresh()}>Retry</button>
+      <button class="link" type="button" onclick={() => mail.refresh()}>{tr("Retry", "Reintentar")}</button>
     </div>
   {/if}
 
   {#if mail.searchActive && !mail.listLoading && !mail.listError}
     <div class="banner num" role="status">
-      {mail.messages.length}
-      {mail.messages.length === 1 ? "result" : "results"} for “{mail.searchQuery}”{mail.messages.length >= 100 ? " (newest 100)" : ""}
+      {tr(`${mail.messages.length} ${mail.messages.length === 1 ? "result" : "results"} for “${mail.searchQuery}”`, `${mail.messages.length} ${mail.messages.length === 1 ? "resultado" : "resultados"} para “${mail.searchQuery}”`)}{mail.messages.length >= 100 ? tr(" (newest 100)", " (los 100 más recientes)") : ""}
     </div>
   {:else if !mail.searchActive && mail.total > 0 && !mail.listLoading}
     <div class="banner num" aria-live="polite">
-      {mail.total.toLocaleString()} messages{unreadLoaded ? ` · ${unreadLoaded} unread loaded` : ""}
+      {tr(`${mail.total.toLocaleString(currentLocale())} ${mail.total === 1 ? "message" : "messages"}`, `${mail.total.toLocaleString(currentLocale())} ${mail.total === 1 ? "mensaje" : "mensajes"}`)}{unreadLoaded ? tr(` · ${unreadLoaded} unread loaded`, ` · ${unreadLoaded} sin leer cargados`) : ""}
     </div>
   {/if}
 
@@ -178,7 +178,7 @@
     class="list"
     bind:this={listEl}
     role="listbox"
-    aria-label="Message list"
+    aria-label={tr("Message list", "Lista de mensajes")}
     aria-multiselectable="true"
     tabindex="0"
     aria-activedescendant={mail.cursorUid !== null ? `msg-${mail.cursorUid}` : undefined}
@@ -195,18 +195,18 @@
     {:else if mail.listError}
       <div class="state error" role="alert">
         <Icon name="alert" size={22} />
-        <p class="state-title">Couldn’t load messages</p>
+        <p class="state-title">{tr("Couldn’t load messages", "No se pudieron cargar los mensajes")}</p>
         <p class="state-detail">{mail.listError}</p>
-        <button class="btn" type="button" onclick={() => mail.refresh()}>Try again</button>
+        <button class="btn" type="button" onclick={() => mail.refresh()}>{tr("Try again", "Intentar de nuevo")}</button>
       </div>
     {:else if !mail.current && !mail.unified}
-      <div class="state"><p class="state-detail">Select a folder.</p></div>
+      <div class="state"><p class="state-detail">{tr("Select a folder.", "Selecciona una carpeta.")}</p></div>
     {:else if !mail.messages.length}
       <div class="state">
         <Icon name={mail.searchActive ? "search" : "inbox"} size={22} />
-        <p class="state-title">{mail.searchActive ? "No matches" : "This folder is empty"}</p>
+        <p class="state-title">{mail.searchActive ? tr("No matches", "Sin resultados") : tr("This folder is empty", "Esta carpeta está vacía")}</p>
         {#if mail.searchActive}
-          <button class="btn" type="button" onclick={clear}>Clear search</button>
+          <button class="btn" type="button" onclick={clear}>{tr("Clear search", "Borrar búsqueda")}</button>
         {/if}
       </div>
     {:else}
@@ -231,21 +231,21 @@
             mail.clickRow(row, event.ctrlKey || event.metaKey, event.shiftKey);
           }}
         >
-          <input type="checkbox" class="select" aria-label="Select {m.subject || '(no subject)'}" checked={mail.selectedRows.includes(row)} onclick={(event) => { event.stopPropagation(); mail.selectRow(row, true, event.shiftKey); }} />
+          <input type="checkbox" class="select" aria-label={tr(`Select ${m.subject || "(no subject)"}`, `Seleccionar ${m.subject || "(sin asunto)"}`)} checked={mail.selectedRows.includes(row)} onclick={(event) => { event.stopPropagation(); mail.selectRow(row, true, event.shiftKey); }} />
           <span class="dot" aria-hidden="true"></span>
           <div class="line1">
             <span class="from">{sender(m)}</span>
-            {#if m.answered}<span class="answered" title="Replied"><Icon name="reply" size={12} label="Replied" /></span>{/if}
+            {#if m.answered}<span class="answered" title={tr("Replied", "Respondido")}><Icon name="reply" size={12} label={tr("Replied", "Respondido")} /></span>{/if}
             {#if m.accountId}<span class="acct" title={accountLabel(m.accountId)}>{accountLabel(m.accountId)}</span>{/if}
             <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
           </div>
           <div class="line2">
-            <span class="subject">{m.subject || "(no subject)"}</span>
+            <span class="subject">{m.subject || tr("(no subject)", "(sin asunto)")}</span>
             <button
               type="button"
               tabindex="-1"
               class={["star", m.flagged && "on"]}
-              aria-label={m.flagged ? "Unflag" : "Flag"}
+              aria-label={m.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar")}
               aria-pressed={m.flagged}
               onclick={(e) => {
                 e.stopPropagation();
@@ -255,14 +255,14 @@
               <Icon name="star" size={14} filled={m.flagged} />
             </button>
           </div>
-          {#if !m.seen}<span class="sr-only">Unread</span>{/if}
+          {#if !m.seen}<span class="sr-only">{tr("Unread", "No leído")}</span>{/if}
         </div>
       {/each}
       <div bind:this={sentinel} class="sentinel"></div>
       {#if mail.hasMore}
         <div class="more">
           <button class="btn quiet" type="button" disabled={mail.loadingMore} onclick={() => mail.loadMore()}>
-            {#if mail.loadingMore}<span class="spinner"></span> Loading…{:else}Load more{/if}
+            {#if mail.loadingMore}<span class="spinner"></span> {tr("Loading…", "Cargando…")}{:else}{tr("Load more", "Cargar más")}{/if}
           </button>
         </div>
       {/if}

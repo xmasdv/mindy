@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "$lib/locale.svelte";
   import AddAccountDialog from "$lib/components/AddAccountDialog.svelte";
   import Composer from "$lib/components/Composer.svelte";
   import MessageList from "$lib/components/MessageList.svelte";
@@ -152,7 +153,7 @@
 <svelte:window {onkeydown} />
 
 {#if !mail.accountsLoaded}
-  <div class="boot" aria-busy="true" aria-label="Loading Mindy"></div>
+  <div class="boot" aria-busy="true" aria-label={tr("Loading Mindy", "Cargando Mindy")}></div>
 {:else if !mail.accounts.length}
   <Welcome />
 {:else}
@@ -164,7 +165,7 @@
       class="splitter"
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize folder pane"
+      aria-label={tr("Resize folder pane", "Cambiar el ancho del panel de carpetas")}
       aria-valuenow={sidebarWidth}
       aria-valuemin={180}
       aria-valuemax={420}
@@ -178,7 +179,7 @@
       class="splitter"
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize message list"
+      aria-label={tr("Resize message list", "Cambiar el ancho de la lista de mensajes")}
       aria-valuenow={listWidth}
       aria-valuemin={280}
       aria-valuemax={640}

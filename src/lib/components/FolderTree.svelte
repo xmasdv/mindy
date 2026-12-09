@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { folderRole, type FolderNode } from "$lib/format";
+  import { folderLabel, folderRole, type FolderNode } from "$lib/format";
+  import { tr } from "$lib/locale.svelte";
   import type { Folder } from "$lib/types";
   import Icon from "./Icon.svelte";
   import FolderTree from "./FolderTree.svelte";
@@ -29,9 +30,10 @@
   };
 </script>
 
-<ul role={depth === 0 ? "tree" : "group"} class="tree" aria-label={depth === 0 ? "Folders" : undefined}>
+<ul role={depth === 0 ? "tree" : "group"} class="tree" aria-label={depth === 0 ? tr("Folders", "Carpetas") : undefined}>
   {#each nodes as node (node.key)}
     {@const role = node.folder ? folderRole(node.folder) : null}
+    {@const label = node.folder ? folderLabel(node.folder) : node.name}
     {@const selectable = !!node.folder?.selectable}
     {@const hasChildren = node.children.length > 0}
     {@const isOpen = !collapsed[node.key]}
@@ -45,7 +47,7 @@
           <button
             type="button"
             class="twisty"
-            aria-label={isOpen ? `Collapse ${node.name}` : `Expand ${node.name}`}
+            aria-label={isOpen ? tr(`Collapse ${label}`, `Contraer ${label}`) : tr(`Expand ${label}`, `Expandir ${label}`)}
             onclick={() => (collapsed[node.key] = isOpen)}
           >
             <Icon name={isOpen ? "chevronDown" : "chevronRight"} size={12} />
@@ -63,13 +65,13 @@
           data-move-folder={selectable ? node.folder?.path : undefined}
         >
           <Icon name={(role && ROLE_ICONS[role]) || "folder"} size={15} />
-          <span class="name">{node.name}</span>
+          <span class="name">{label}</span>
           {#if node.folder && unseen?.(node.folder.path)}
-            <span class="badge num" aria-label="{unseen(node.folder.path)} unread">{unseen(node.folder.path)}</span>
+            <span class="badge num" aria-label={tr(`${unseen(node.folder.path)} unread`, `${unseen(node.folder.path)} sin leer`)}>{unseen(node.folder.path)}</span>
           {/if}
         </button>
         {#if node.folder && onoptions}
-          <button type="button" class="options" aria-label="Folder options for {node.folder.path}" aria-haspopup="menu" onclick={(event) => {
+          <button type="button" class="options" aria-label={tr(`Folder options for ${label}`, `Opciones de la carpeta ${label}`)} aria-haspopup="menu" onclick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
             if (node.folder) onoptions?.(node.folder, rect.left, rect.bottom + 4);
           }}><Icon name="more" size={15} /></button>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "$lib/locale.svelte";
   import { Editor } from "@tiptap/core";
   import Image from "@tiptap/extension-image";
   import StarterKit from "@tiptap/starter-kit";
@@ -74,6 +75,7 @@
 
   $effect(() => {
     editor?.setEditable(!disabled);
+    editor?.setOptions({ editorProps: { ...editor.options.editorProps, attributes: { class: "prose", role: "textbox", "aria-multiline": "true", "aria-label": label } } });
   });
 
   function active(name: string): boolean {
@@ -114,7 +116,7 @@
     }
     const href = normalizeUrl(linkUrl);
     if (!href) {
-      linkError = "Enter a web address or an email address.";
+      linkError = tr("Enter a web address or an email address.", "Ingresa una dirección web o de correo electrónico.");
       return;
     }
     if (editor.state.selection.empty && !editor.isActive("link")) {
@@ -137,11 +139,11 @@
     imageError = null;
     if (!file || !editor) return;
     if (!file.type.startsWith("image/")) {
-      imageError = "Choose an image file.";
+      imageError = tr("Choose an image file.", "Elige un archivo de imagen.");
       return;
     }
     if (file.size > maxImageBytes) {
-      imageError = `Image is too large (limit ${Math.round(maxImageBytes / 1000)} KB).`;
+      imageError = tr(`Image is too large (limit ${Math.round(maxImageBytes / 1000)} KB).`, `La imagen es demasiado grande (límite de ${Math.round(maxImageBytes / 1000)} KB).`);
       return;
     }
     const reader = new FileReader();
@@ -184,27 +186,27 @@
 {/snippet}
 
 <div class="editor" class:disabled>
-  <div class="toolbar" role="toolbar" aria-label="Formatting">
-    <button type="button" class="icon-btn" class:active={active("bold")} aria-pressed={active("bold")} title="Bold (Ctrl+B)" aria-label="Bold" {disabled} onclick={() => run((c) => c.toggleBold())}><b>B</b></button>
-    <button type="button" class="icon-btn" class:active={active("italic")} aria-pressed={active("italic")} title="Italic (Ctrl+I)" aria-label="Italic" {disabled} onclick={() => run((c) => c.toggleItalic())}><i>I</i></button>
-    <button type="button" class="icon-btn" class:active={active("underline")} aria-pressed={active("underline")} title="Underline (Ctrl+U)" aria-label="Underline" {disabled} onclick={() => run((c) => c.toggleUnderline())}><u>U</u></button>
-    <button type="button" class="icon-btn" class:active={active("link")} aria-pressed={active("link")} title="Link" aria-label="Link" {disabled} onclick={openLink}>{@render glyph("link")}</button>
+  <div class="toolbar" role="toolbar" aria-label={tr("Formatting", "Formato")}>
+    <button type="button" class="icon-btn" class:active={active("bold")} aria-pressed={active("bold")} title={tr("Bold (Ctrl+B)", "Negrita (Ctrl+B)")} aria-label={tr("Bold", "Negrita")} {disabled} onclick={() => run((c) => c.toggleBold())}><b>B</b></button>
+    <button type="button" class="icon-btn" class:active={active("italic")} aria-pressed={active("italic")} title={tr("Italic (Ctrl+I)", "Cursiva (Ctrl+I)")} aria-label={tr("Italic", "Cursiva")} {disabled} onclick={() => run((c) => c.toggleItalic())}><i>I</i></button>
+    <button type="button" class="icon-btn" class:active={active("underline")} aria-pressed={active("underline")} title={tr("Underline (Ctrl+U)", "Subrayado (Ctrl+U)")} aria-label={tr("Underline", "Subrayado")} {disabled} onclick={() => run((c) => c.toggleUnderline())}><u>U</u></button>
+    <button type="button" class="icon-btn" class:active={active("link")} aria-pressed={active("link")} title={tr("Link", "Enlace")} aria-label={tr("Link", "Enlace")} {disabled} onclick={openLink}>{@render glyph("link")}</button>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" class="icon-btn" class:active={active("bulletList")} aria-pressed={active("bulletList")} title="Bulleted list" aria-label="Bulleted list" {disabled} onclick={() => run((c) => c.toggleBulletList())}>{@render glyph("bullets")}</button>
-    <button type="button" class="icon-btn" class:active={active("orderedList")} aria-pressed={active("orderedList")} title="Numbered list" aria-label="Numbered list" {disabled} onclick={() => run((c) => c.toggleOrderedList())}>{@render glyph("numbers")}</button>
-    <button type="button" class="icon-btn" class:active={active("blockquote")} aria-pressed={active("blockquote")} title="Quote" aria-label="Quote" {disabled} onclick={() => run((c) => c.toggleBlockquote())}>{@render glyph("quote")}</button>
+    <button type="button" class="icon-btn" class:active={active("bulletList")} aria-pressed={active("bulletList")} title={tr("Bulleted list", "Lista con viñetas")} aria-label={tr("Bulleted list", "Lista con viñetas")} {disabled} onclick={() => run((c) => c.toggleBulletList())}>{@render glyph("bullets")}</button>
+    <button type="button" class="icon-btn" class:active={active("orderedList")} aria-pressed={active("orderedList")} title={tr("Numbered list", "Lista numerada")} aria-label={tr("Numbered list", "Lista numerada")} {disabled} onclick={() => run((c) => c.toggleOrderedList())}>{@render glyph("numbers")}</button>
+    <button type="button" class="icon-btn" class:active={active("blockquote")} aria-pressed={active("blockquote")} title={tr("Quote", "Cita")} aria-label={tr("Quote", "Cita")} {disabled} onclick={() => run((c) => c.toggleBlockquote())}>{@render glyph("quote")}</button>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" class="icon-btn" title="Insert image" aria-label="Insert image" {disabled} onclick={() => imageInput.click()}>{@render glyph("image")}</button>
-    <button type="button" class="icon-btn" title="Clear formatting" aria-label="Clear formatting" {disabled} onclick={() => run((c) => c.clearNodes().unsetAllMarks())}>{@render glyph("clear")}</button>
+    <button type="button" class="icon-btn" title={tr("Insert image", "Insertar imagen")} aria-label={tr("Insert image", "Insertar imagen")} {disabled} onclick={() => imageInput.click()}>{@render glyph("image")}</button>
+    <button type="button" class="icon-btn" title={tr("Clear formatting", "Borrar formato")} aria-label={tr("Clear formatting", "Borrar formato")} {disabled} onclick={() => run((c) => c.clearNodes().unsetAllMarks())}>{@render glyph("clear")}</button>
     <input bind:this={imageInput} class="sr-only" type="file" accept="image/*" tabindex="-1" aria-hidden="true" onchange={pickImage} />
   </div>
 
   {#if linkOpen}
     <!-- A div, not a form: the editor lives inside the composer's form. -->
-    <div class="link-bar" role="group" aria-label="Link">
-      <input bind:this={linkInput} class="input" bind:value={linkUrl} placeholder="https://example.com" aria-label="Link address" spellcheck="false" autocomplete="off" onkeydown={onLinkKeydown} />
-      <button class="btn primary" type="button" onclick={applyLink}>Apply</button>
-      <button class="btn quiet" type="button" onclick={removeLink}>Remove link</button>
+    <div class="link-bar" role="group" aria-label={tr("Link", "Enlace")}>
+      <input bind:this={linkInput} class="input" bind:value={linkUrl} placeholder="https://example.com" aria-label={tr("Link address", "Dirección del enlace")} spellcheck="false" autocomplete="off" onkeydown={onLinkKeydown} />
+      <button class="btn primary" type="button" onclick={applyLink}>{tr("Apply", "Aplicar")}</button>
+      <button class="btn quiet" type="button" onclick={removeLink}>{tr("Remove link", "Quitar enlace")}</button>
       {#if linkError}<span class="err" role="alert">{linkError}</span>{/if}
     </div>
   {/if}
