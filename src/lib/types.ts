@@ -102,9 +102,43 @@ export interface OutgoingMessage {
   cc: string[];
   bcc: string[];
   subject: string;
+  /** Plain-text body; the backend derives the text alternative from `html` when it is set. */
   body: string;
+  /** Rich-text body. The message is sent as multipart/alternative. */
+  html?: string;
   inReplyTo: string | null;
   references: string[];
+  /** Files from disk, read by the backend at send time. */
+  attachments?: { path: string }[];
+  /** Attachments of the forwarded message, re-fetched from the server at send time. */
+  forwardAttachments?: ForwardAttachments;
+}
+
+export interface ForwardAttachments {
+  accountId: string;
+  folder: string;
+  uid: number;
+  indexes: number[];
+}
+
+/** A file picked to attach (Rust `AttachmentFile`). */
+export interface AttachmentFile {
+  path: string;
+  name: string;
+  size: number;
+}
+
+/** A saved HTML signature (Rust `Signature`). `id` is empty when creating. */
+export interface Signature {
+  id: string;
+  name: string;
+  html: string;
+}
+
+/** Rust `Signatures`: all signatures plus the default signature id per account id. */
+export interface SignaturesData {
+  signatures: Signature[];
+  defaults: Record<string, string>;
 }
 
 export type FlagName = "seen" | "flagged" | "answered";

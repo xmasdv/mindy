@@ -9,6 +9,9 @@ import type {
   MessagePage,
   NewPasswordAccount,
   OutgoingMessage,
+  AttachmentFile,
+  Signature,
+  SignaturesData,
 } from "./types";
 
 export const PAGE_SIZE = 50;
@@ -72,6 +75,13 @@ export const api = {
   sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
   saveAttachment: (accountId: string, folder: string, uid: number, index: number) =>
     call<string | null>("save_attachment", { accountId, folder, uid, index }),
+  pickAttachments: () => call<AttachmentFile[]>("pick_attachments"),
+  describeAttachments: (paths: string[]) => call<AttachmentFile[]>("describe_attachments", { paths }),
+  listSignatures: () => call<SignaturesData>("list_signatures"),
+  saveSignature: (signature: Signature) => call<Signature>("save_signature", { signature }),
+  deleteSignature: (id: string) => call<null>("delete_signature", { id }),
+  setDefaultSignature: (accountId: string, signatureId: string | null) =>
+    call<null>("set_default_signature", { accountId, signatureId }),
 };
 
 const EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);

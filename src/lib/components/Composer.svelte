@@ -1,11 +1,18 @@
 <script lang="ts">
-  import { errorMessage } from "$lib/api";
-  import { invalidRecipients, parseAddressList, type ComposeDraft } from "$lib/format";
+  import type { Editor } from "@tiptap/core";
+  import { api, errorMessage, isTauri } from "$lib/api";
+  import { applySignature, composeHtml } from "$lib/editor/extensions";
+  import { formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "$lib/format";
   import { mail } from "$lib/store.svelte";
-  import { untrack } from "svelte";
+  import type { AttachmentFile } from "$lib/types";
+  import { onMount, untrack } from "svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
+  import RichTextEditor from "./RichTextEditor.svelte";
+
+  /** Same limit the backend enforces on the attachments of one message. */
+  const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
   let { draft: initial }: { draft: ComposeDraft } = $props();
 
@@ -16,8 +23,22 @@
   let sending = $state(false);
   let error = $state<string | null>(null);
   let confirmDiscard = $state(false);
-  let bodyEl: HTMLTextAreaElement;
   let toEl: HTMLInputElement;
+
+  // Rich-text body. The editor is created once the saved signatures are known,
+  // so the default signature is part of its first content.
+  let editor: Editor | undefined;
+  let editorReady = $state(false);
+  let initialContent = $state("");
+  let initialHtml = "";
+  let editorHtml = $state("");
+  let signatureId = $state("");
+  let signatureTouched = false;
+
+  // Attachments: files from disk, and the original's attachments when forwarding.
+  let files = $state<AttachmentFile[]>([]);
+  let forwarded = $state<ForwardChip[]>(start.forward ? start.forward.attachments.map((a) => ({ ...a })) : []);
+  let dragging = $state(false);
 
   const TITLES = { new: "New message", reply: "Reply", replyAll: "Reply all", forward: "Forward" } as const;
 
@@ -26,22 +47,59 @@
       draft.cc !== start.cc ||
       draft.bcc !== start.bcc ||
       draft.subject !== start.subject ||
-      draft.body !== start.body,
+      (editorReady && editorHtml !== initialHtml) ||
+      files.length > 0 ||
+      forwarded.length !== (start.forward?.attachments.length ?? 0),
   );
 
-  $effect(() => {
-    // After the dialog opens: replies start in the body (before the quote); others in To.
-    const frame = requestAnimationFrame(() => {
-      if (start.mode === "reply" || start.mode === "replyAll") {
-        bodyEl.focus();
-        bodyEl.setSelectionRange(0, 0);
-        bodyEl.scrollTop = 0;
-      } else {
-        toEl.focus();
-      }
+  const attachmentBytes = $derived(
+    files.reduce((sum, f) => sum + f.size, 0) + forwarded.reduce((sum, f) => sum + f.size, 0),
+  );
+  const overLimit = $derived(attachmentBytes > MAX_ATTACHMENT_BYTES);
+
+  onMount(() => {
+    let alive = true;
+    void mail.ensureSignatures().then(() => {
+      if (!alive) return;
+      const signature = mail.defaultSignature(start.accountId);
+      signatureId = signature?.id ?? "";
+      initialContent = composeHtml(signature, start.quote);
+      editorReady = true;
     });
-    return () => cancelAnimationFrame(frame);
+
+    // Files dropped on the window arrive as paths (best effort; Tauri only).
+    let unlisten: (() => void) | undefined;
+    if (isTauri) {
+      void import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
+        const off = await getCurrentWebview().onDragDropEvent((event) => {
+          const payload = event.payload;
+          if (payload.type === "enter" || payload.type === "over") dragging = !sending;
+          else if (payload.type === "leave") dragging = false;
+          else if (payload.type === "drop") {
+            dragging = false;
+            if (!sending) void addDropped(payload.paths);
+          }
+        });
+        if (alive) unlisten = off;
+        else off();
+      });
+    }
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
   });
+
+  function editorReadyHandler(ed: Editor) {
+    editor = ed;
+    initialHtml = ed.getHTML();
+    editorHtml = initialHtml;
+    // Replies start in the body (before the quote); others in To.
+    requestAnimationFrame(() => {
+      if (start.mode === "reply" || start.mode === "replyAll") ed.commands.focus("start");
+      else toEl?.focus();
+    });
+  }
 
   function close() {
     mail.compose = null;
@@ -51,6 +109,45 @@
     if (sending) return;
     if (dirty) confirmDiscard = true;
     else close();
+  }
+
+  function chooseSignature(id: string) {
+    signatureId = id;
+    signatureTouched = true;
+    if (editor) applySignature(editor, mail.signatures.find((s) => s.id === id) ?? null);
+  }
+
+  function chooseAccount(accountId: string) {
+    draft.accountId = accountId;
+    // A signature picked by hand stays; otherwise follow the new sender's default.
+    if (!signatureTouched && editor) {
+      const signature = mail.defaultSignature(accountId);
+      signatureId = signature?.id ?? "";
+      applySignature(editor, signature);
+    }
+  }
+
+  function addFiles(picked: AttachmentFile[]) {
+    const known = new Set(files.map((f) => f.path));
+    files.push(...picked.filter((f) => !known.has(f.path)));
+  }
+
+  async function attach() {
+    error = null;
+    try {
+      addFiles(await api.pickAttachments());
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+
+  async function addDropped(paths: string[]) {
+    error = null;
+    try {
+      addFiles(await api.describeAttachments(paths));
+    } catch (e) {
+      error = errorMessage(e);
+    }
   }
 
   async function send() {
@@ -74,9 +171,27 @@
       toEl.focus();
       return;
     }
+    if (!editor) return;
+    if (overLimit) {
+      error = `Attachments total ${formatSize(attachmentBytes)}; the limit is 25 MB.`;
+      return;
+    }
     sending = true;
     try {
-      await mail.send($state.snapshot(draft) as ComposeDraft, { to, cc, bcc });
+      const forward = draft.forward;
+      await mail.send(
+        $state.snapshot(draft) as ComposeDraft,
+        { to, cc, bcc },
+        {
+          html: editor.getHTML(),
+          text: editor.getText(),
+          attachments: files.map((f) => ({ path: f.path })),
+          forward:
+            forward && forwarded.length
+              ? { accountId: forward.accountId, folder: forward.folder, uid: forward.uid, indexes: forwarded.map((f) => f.index) }
+              : null,
+        },
+      );
       close();
     } catch (e) {
       error = errorMessage(e);
@@ -93,7 +208,7 @@
   }
 </script>
 
-<Modal label={TITLES[draft.mode]} width="720px" onrequestclose={requestClose}>
+<Modal label={TITLES[draft.mode]} width="760px" onrequestclose={requestClose}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <form
     class="composer"
@@ -112,7 +227,7 @@
       {#if mail.accounts.length > 1}
         <label class="row">
           <span>From</span>
-          <select class="bare" bind:value={draft.accountId} disabled={sending || draft.mode !== "new"}>
+          <select class="bare" value={draft.accountId} onchange={(e) => chooseAccount(e.currentTarget.value)} disabled={sending || draft.mode !== "new"}>
             {#each mail.accounts as a (a.id)}
               <option value={a.id}>{a.displayName ? `${a.displayName} <${a.email}>` : a.email}</option>
             {/each}
@@ -140,28 +255,65 @@
         <span>Subject</span>
         <input class="bare subject" bind:value={draft.subject} disabled={sending} />
       </label>
+      {#if mail.signatures.length}
+        <label class="row">
+          <span>Signature</span>
+          <select class="bare" value={signatureId} onchange={(e) => chooseSignature(e.currentTarget.value)} disabled={sending || !editorReady} aria-label="Signature">
+            <option value="">No signature</option>
+            {#each mail.signatures as s (s.id)}
+              <option value={s.id}>{s.name}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
     </div>
 
-    <textarea bind:this={bodyEl} class="body" bind:value={draft.body} aria-label="Message body" disabled={sending}></textarea>
+    {#if editorReady}
+      <RichTextEditor content={initialContent} label="Message body" disabled={sending} onchange={(html) => (editorHtml = html)} onready={editorReadyHandler} />
+    {:else}
+      <div class="body-loading" aria-busy="true"></div>
+    {/if}
 
-    {#if draft.droppedAttachments}
-      <p class="note">
-        <Icon name="paperclip" size={14} />
-        {draft.droppedAttachments} original {draft.droppedAttachments === 1 ? "attachment is" : "attachments are"} not included in this forward.
-      </p>
+    {#if files.length || forwarded.length}
+      <ul class="chips" aria-label="Attachments">
+        {#each forwarded as chip (chip.index)}
+          <li class="chip">
+            <Icon name="paperclip" size={13} />
+            <span class="chip-name" title={chip.filename}>{chip.filename}</span>
+            <span class="chip-size">{formatSize(chip.size)}</span>
+            <button type="button" class="chip-x" aria-label="Remove {chip.filename}" disabled={sending} onclick={() => (forwarded = forwarded.filter((f) => f.index !== chip.index))}><Icon name="x" size={12} /></button>
+          </li>
+        {/each}
+        {#each files as file (file.path)}
+          <li class="chip">
+            <Icon name="paperclip" size={13} />
+            <span class="chip-name" title={file.path}>{file.name}</span>
+            <span class="chip-size">{formatSize(file.size)}</span>
+            <button type="button" class="chip-x" aria-label="Remove {file.name}" disabled={sending} onclick={() => (files = files.filter((f) => f.path !== file.path))}><Icon name="x" size={12} /></button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if overLimit}
+      <p class="note warn"><Icon name="alert" size={14} /> Attachments total {formatSize(attachmentBytes)}; the limit is 25 MB. Remove some files to send.</p>
     {/if}
     {#if error}
       <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
     {/if}
 
     <footer>
-      <button class="btn primary" type="submit" disabled={sending}>
+      <button class="btn primary" type="submit" disabled={sending || !editorReady || overLimit}>
         {#if sending}<span class="spinner"></span> Sending…{:else}<Icon name="sent" size={15} /> Send{/if}
       </button>
       <span class="hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
+      <button class="btn quiet" type="button" onclick={attach} disabled={sending} title="Attach files"><Icon name="paperclip" size={15} /> Attach</button>
       <span class="grow"></span>
       <button class="btn quiet" type="button" onclick={requestClose} disabled={sending}>Discard</button>
     </footer>
+
+    {#if dragging}
+      <div class="drop" aria-hidden="true"><Icon name="paperclip" size={20} /> Drop files to attach</div>
+    {/if}
   </form>
 </Modal>
 
@@ -181,9 +333,10 @@
 
 <style>
   .composer {
+    position: relative;
     display: flex;
     flex-direction: column;
-    height: min(680px, calc(100vh - 48px));
+    height: min(720px, calc(100vh - 48px));
   }
   header {
     display: flex;
@@ -243,19 +396,73 @@
     background: var(--action-quiet-hover);
     color: var(--text-primary);
   }
-  .body {
+  .body-loading {
     flex: 1;
     min-height: 160px;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
     margin: 0;
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-2) var(--space-5);
+    list-style: none;
+    border-top: 1px solid var(--border-subtle);
+    max-height: 96px;
+    overflow-y: auto;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 260px;
+    padding: 2px 4px 2px 8px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-pill);
+    background: var(--surface-subtle);
+    font-size: var(--text-sm);
+  }
+  .chip-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .chip-size {
+    flex: none;
+    color: var(--text-secondary);
+  }
+  .chip-x {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
     border: 0;
-    outline: none;
-    resize: none;
+    border-radius: var(--radius-pill);
     background: transparent;
+    color: var(--text-secondary);
+  }
+  .chip-x:hover:not(:disabled) {
+    background: var(--action-quiet-hover);
     color: var(--text-primary);
-    font-family: var(--font-ui);
-    font-size: 14px;
-    line-height: 1.55;
+  }
+  .drop {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    border: 2px dashed var(--border-focus);
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--surface-base) 88%, transparent);
+    color: var(--text-primary);
+    font-size: var(--text-lg);
+    pointer-events: none;
+  }
+  .warn {
+    color: #b42318;
   }
   .note {
     display: flex;

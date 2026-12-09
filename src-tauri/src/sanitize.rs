@@ -40,8 +40,19 @@ pub struct Sanitized {
     pub remote_images: bool,
 }
 
+/// Which remote (non-inline) image sources survive sanitizing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Images {
+    /// Inline `data:` images only.
+    Inline,
+    /// Absolute `http`/`https` images too: approved by the reader.
+    Remote,
+    /// `https` images too: chosen by the user in HTML they write.
+    HttpsOnly,
+}
+
 /// Builds a cleaner. `seen_remote` is set when an http(s) image source is met.
-fn cleaner(allow_remote_images: bool, seen_remote: Arc<AtomicBool>) -> ammonia::Builder<'static> {
+fn cleaner(images: Images, seen_remote: Arc<AtomicBool>) -> ammonia::Builder<'static> {
     let mut tag_attributes = HashMap::new();
     tag_attributes.insert("a", HashSet::from(["href", "name"]));
     tag_attributes.insert("img", HashSet::from(["src", "alt"]));
@@ -61,9 +72,9 @@ fn cleaner(allow_remote_images: bool, seen_remote: Arc<AtomicBool>) -> ammonia::
         .link_rel(Some("noopener noreferrer"))
         .strip_comments(true)
         .attribute_filter(move |element, attribute, value| {
-            filter_attribute(element, attribute, value, allow_remote_images, &seen_remote)
+            filter_attribute(element, attribute, value, images, &seen_remote)
         });
-    if allow_remote_images {
+    if images == Images::Remote {
         // Remote images must never leak the page or the reader as referrer.
         builder.set_tag_attribute_value("img", "referrerpolicy", "no-referrer");
     }
@@ -74,7 +85,7 @@ fn filter_attribute<'u>(
     element: &str,
     attribute: &str,
     value: &'u str,
-    allow_remote_images: bool,
+    images: Images,
     seen_remote: &AtomicBool,
 ) -> Option<Cow<'u, str>> {
     let trimmed = value.trim();
@@ -85,7 +96,12 @@ fn filter_attribute<'u>(
         // load, and only when allowed.
         ("img", "src") if lower.starts_with("http://") || lower.starts_with("https://") => {
             seen_remote.store(true, Ordering::Relaxed);
-            allow_remote_images.then(|| Cow::Borrowed(trimmed))
+            let allowed = match images {
+                Images::Inline => false,
+                Images::Remote => true,
+                Images::HttpsOnly => lower.starts_with("https://"),
+            };
+            allowed.then(|| Cow::Borrowed(trimmed))
         }
         ("img", "src") => None,
         ("a", "href") if lower.starts_with("data:") => None,
@@ -114,13 +130,20 @@ fn filter_attribute<'u>(
 /// targets so the UI can open them externally.
 pub fn sanitize_html_with(html: &str, allow_remote_images: bool) -> Sanitized {
     let seen = Arc::new(AtomicBool::new(false));
-    let html = cleaner(allow_remote_images, seen.clone()).clean(html).to_string();
+    let html = cleaner(if allow_remote_images { Images::Remote } else { Images::Inline }, seen.clone()).clean(html).to_string();
     Sanitized { html, remote_images: seen.load(Ordering::Relaxed) }
 }
 
 /// Sanitizes untrusted message HTML with every remote resource blocked.
 pub fn sanitize_html(html: &str) -> String {
     sanitize_html_with(html, false).html
+}
+
+/// Sanitizes HTML the user writes (signatures and outgoing bodies): like
+/// [`sanitize_html`], but `https` images are kept because the sender chose
+/// them. Scripts, forms, frames, event handlers and remote CSS stay removed.
+pub fn sanitize_signature_html(html: &str) -> String {
+    cleaner(Images::HttpsOnly, Arc::new(AtomicBool::new(false))).clean(html).to_string()
 }
 
 /// Escapes plain text and keeps its line breaks, for text-only messages.
@@ -210,6 +233,27 @@ mod tests {
             assert!(!out.to_ascii_lowercase().contains("javascript"), "{case} -> {out}");
             assert!(!out.contains("onerror"), "{case} -> {out}");
         }
+    }
+
+    #[test]
+    fn signatures_keep_https_and_inline_images_but_nothing_active() {
+        let out = sanitize_signature_html(
+            r#"<p onclick="x()">Hi <b>there</b></p><script>alert(1)</script><img src="https://ok.example/logo.png" alt="logo"><img src="data:image/png;base64,AAAA"><img src="http://plain.example/a.png"><img src="javascript:alert(1)"><p style="background:url(https://x.example/a.png)">t</p><iframe src="https://x.example"></iframe>"#,
+        );
+        assert!(out.contains("<b>there</b>"), "{out}");
+        assert!(out.contains(r#"src="https://ok.example/logo.png""#), "{out}");
+        assert!(out.contains("data:image/png;base64,AAAA"), "{out}");
+        assert!(!out.contains("plain.example"), "{out}");
+        assert!(!out.contains("script"), "{out}");
+        assert!(!out.contains("onclick"), "{out}");
+        assert!(!out.contains("x.example"), "{out}");
+        assert!(!out.contains("iframe"), "{out}");
+    }
+
+    #[test]
+    fn message_sanitizer_still_blocks_https_images() {
+        let out = sanitize_html(r#"<img src="https://ok.example/logo.png">"#);
+        assert!(!out.contains("ok.example"), "{out}");
     }
 
     #[test]

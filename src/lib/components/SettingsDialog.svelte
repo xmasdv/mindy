@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
+  import SignaturesSettings from "./SignaturesSettings.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -24,7 +25,7 @@
   }
 </script>
 
-<Modal label="Settings" width="520px" onrequestclose={onclose}>
+<Modal label="Settings" width="820px" onrequestclose={onclose}>
   <div class="dialog">
     <header>
       <h2>Settings</h2>
@@ -60,6 +61,8 @@
           <p class="empty">No trusted senders yet.</p>
         {/if}
       </section>
+
+      <SignaturesSettings />
     </div>
   </div>
 </Modal>
@@ -68,7 +71,7 @@
   .dialog {
     display: flex;
     flex-direction: column;
-    max-height: calc(100vh - 96px);
+    max-height: calc(100vh - 48px);
   }
   header {
     display: flex;

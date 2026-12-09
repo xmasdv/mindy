@@ -20,12 +20,14 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | `commands.rs` | Tauri command handlers (the IPC surface) |
 | `state.rs` | In-memory state: accounts, cached IMAP sessions, access tokens |
 | `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append |
-| `smtp.rs` | SMTP sending and message building |
+| `smtp.rs` | SMTP sending and message building (MIME tree: mixed, alternative, related) |
+| `compose.rs` | Outgoing helpers: HTML to plain text, `data:` images to `cid:` parts, attachment loading and the 25 MB limit |
+| `signatures.rs` | `signatures.json` settings: signatures and default per account |
 | `oauth.rs` | Google OAuth 2.0 PKCE loopback flow, XOAUTH2 strings |
 | `keychain.rs` | OS credential store access |
 | `store.rs` | `accounts.json` settings persistence; `write_atomic` shared by settings files |
 | `trusted.rs` | `trusted_senders.json`: senders whose remote images load without asking |
-| `sanitize.rs` | HTML sanitizing (ammonia allowlist, remote content removal; optional approved remote images) |
+| `sanitize.rs` | HTML sanitizing (ammonia allowlist, remote content removal; optional approved remote images; a variant for user-written HTML that keeps `https` images) |
 | `paging.rs` | Newest-first paging over IMAP sequence numbers |
 | `model.rs` | Shared serde types (camelCase) |
 | `error.rs` | `AppError` and serialization to the UI |
@@ -38,8 +40,9 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | `store.svelte.ts` | Reactive app state (Svelte 5 runes) |
 | `types.ts`, `format.ts`, `toast.svelte.ts`, `mock.ts` | Types, formatting, notifications, browser-preview mock |
 | `shortcuts.ts` | Keyboard shortcut map and pure matcher (`shortcuts.test.ts`, run with `npm test`) |
-| `theme.svelte.ts`, `ui.svelte.ts` | Theme preference (light, dark, system; `localStorage`) and dialog open state |
-| `components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `Composer`, `AddAccountDialog`, `SettingsDialog` (theme, trusted senders), `ShortcutsDialog`, `Welcome`, dialogs and menus |
+| `editor/extensions.ts` | TipTap helpers: signature and quote blocks, paste sanitizing, signature insertion |
+| `theme.svelte.ts`, `ui.svelte.ts` | Theme preference (light, dark, system; `localStorage`) and dialog open state (`ui.settingsOpen`) |
+| `components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `Composer`, `RichTextEditor` (TipTap), `AddAccountDialog`, `SettingsDialog` (appearance, privacy/trusted senders, signatures), `SignaturesSettings`, `ShortcutsDialog`, `Welcome`, dialogs and menus |
 
 ## Command contract
 
@@ -62,6 +65,24 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | `delete_messages(accountId, folder, uids)` | to Trash; permanent when already in Trash |
 | `send_message(message)` | SMTP send; copy appended to Sent except on Gmail |
 | `save_attachment(accountId, folder, uid, index)` | saved path, or null if cancelled |
+| `pick_attachments()` | `{path, name, size}[]` from the native file picker (empty if cancelled) |
+| `describe_attachments(paths)` | `{path, name, size}[]` for files dropped on the composer |
+| `list_signatures()` | `{signatures: Signature[], defaults: Record<accountId, signatureId>}` |
+| `save_signature(signature)` | `Signature`; created when `id` is empty; HTML sanitized on save |
+| `delete_signature(id)` | removes it and clears the defaults pointing at it |
+| `set_default_signature(accountId, signatureId \| null)` | sets or clears an account's default |
+
+`OutgoingMessage` fields beyond the basics: `html?` (rich body), `attachments?: {path}[]` (files read at send time), `forwardAttachments?: {accountId, folder, uid, indexes}` (re-fetched from the server at send time). `Signature` is `{id, name, html}`.
+
+## Message building
+
+`send_message` builds the MIME tree in `smtp.rs`:
+
+- Plain `body` only: a single `text/plain` part (previous behavior).
+- With `html`: the HTML is sanitized again, the text part is derived from it (`compose::html_to_text`), and the message is `multipart/alternative` (text, then HTML).
+- `data:` images in the HTML become `cid:` references; the HTML then sits in `multipart/related` with the images as inline parts (`Content-ID`).
+- Attachments wrap everything in `multipart/mixed`. File content types come from the extension (`mime_guess`); forwarded attachments keep the original's type.
+- Attachments from disk and from the forwarded message together may not exceed 25 MB; the check runs on file sizes before anything is read, and again when the message is built.
 
 ## Data flow
 
@@ -78,8 +99,9 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | Account settings (server, port, display name) | `accounts.json` in the app config directory |
 | Trusted senders (email addresses) | `trusted_senders.json` in the app config directory |
 | Theme choice | `localStorage` in the webview (UI preference, no mail data) |
+| Signatures and the default signature per account | `signatures.json` in the app config directory (settings, not mail; written atomically) |
 | Passwords, OAuth refresh tokens | OS credential store |
-| Attachments | Only where the user chooses to save them |
+| Attachments | Only where the user chooses to save them; files to send are read from their original location at send time, forwarded ones are fetched from the server and never cached |
 | Messages, headers, folder lists, sessions, access tokens | Memory only; gone on exit |
 
 ## Session reuse and reconnect

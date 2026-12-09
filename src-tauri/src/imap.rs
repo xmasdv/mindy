@@ -9,6 +9,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
+use crate::compose::FileAttachment;
 use crate::error::{AppError, AppResult};
 use crate::model::{
     Account, Address, AttachmentInfo, Folder, MessageDetail, MessagePage, MessageSummary,
@@ -428,6 +429,42 @@ pub async fn get_attachment(
         .map(str::to_owned)
         .unwrap_or_else(|| format!("attachment-{}", index + 1));
     Ok((name, part.contents().to_vec()))
+}
+
+/// Returns several attachments of one message for forwarding, fetched fresh
+/// from the server in a single round trip. Indexes are the ones
+/// `get_message` reports.
+pub async fn get_attachments(
+    session: &mut ImapSession,
+    folder: &str,
+    uid: u32,
+    indexes: &[usize],
+) -> AppResult<Vec<FileAttachment>> {
+    use mail_parser::{MessageParser, MimeHeaders};
+    let raw = fetch_raw(session, folder, uid, true).await?;
+    let message = MessageParser::default()
+        .parse(&raw)
+        .ok_or_else(|| AppError::Imap("Could not read the message".into()))?;
+    let mut files = Vec::new();
+    for &index in indexes {
+        let part = message
+            .attachments()
+            .nth(index)
+            .ok_or_else(|| AppError::Invalid("Attachment not found".into()))?;
+        let name = part
+            .attachment_name()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("attachment-{}", index + 1));
+        let content_type = part
+            .content_type()
+            .map(|c| match c.subtype() {
+                Some(sub) => format!("{}/{}", c.ctype(), sub),
+                None => c.ctype().to_string(),
+            })
+            .unwrap_or_else(|| crate::compose::content_type_for(&name));
+        files.push(FileAttachment { name, content_type, bytes: part.contents().to_vec() });
+    }
+    Ok(files)
 }
 
 fn uid_set(uids: &[u32]) -> AppResult<String> {
