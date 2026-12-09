@@ -9,6 +9,7 @@ import type {
   MessageSummary,
   NewPasswordAccount,
   OutgoingMessage,
+  UnifiedPage,
 } from "./types";
 
 type Args = Record<string, unknown>;
@@ -79,6 +80,7 @@ const subjects = [
 ];
 
 const store = new Map<string, MockMessage[]>();
+let notificationsEnabled = true;
 let nextUid = 5000;
 
 function makeMessages(folder: string, count: number): MockMessage[] {
@@ -192,6 +194,37 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const slice = list.slice(page * pageSize, page * pageSize + pageSize).map(summary);
       return { folder: str(args, "folder"), total: list.length, page, pageSize, messages: slice } satisfies MessagePage;
     }
+    case "folder_status": {
+      const accountId = str(args, "accountId");
+      return (args.folders as string[]).map((path) => {
+        const list = folderMessages(accountId, path);
+        return { path, unseen: list.filter((m) => !m.seen).length, total: list.length };
+      });
+    }
+    case "list_unified_inbox": {
+      // The mock cursor is a single global offset under the key "*".
+      const cursor = args.cursor as Record<string, number> | null;
+      const offset = cursor?.["*"] ?? 0;
+      const pageSize = Number(args.pageSize);
+      const all = accounts
+        .flatMap((a) =>
+          folderMessages(a.id, "INBOX").map((m) => ({ ...summary(m), accountId: a.id, folder: "INBOX", date: m.date })),
+        )
+        .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+      const messages = all.slice(offset, offset + pageSize);
+      const next = offset + messages.length;
+      return {
+        messages,
+        cursor: next < all.length ? { "*": next } : null,
+        failures: [],
+        total: all.length,
+      } satisfies UnifiedPage;
+    }
+    case "get_notifications_enabled":
+      return notificationsEnabled;
+    case "set_notifications_enabled":
+      notificationsEnabled = Boolean(args.enabled);
+      return null;
     case "search_messages": {
       const q = str(args, "query").toLowerCase();
       const list = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).filter(

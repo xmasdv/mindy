@@ -200,7 +200,9 @@ impl AppState {
             .clone()
     }
 
-    async fn connect(&self, account: &Account) -> AppResult<ImapSession> {
+    /// Opens a new, independent IMAP session (never the shared cached one).
+    /// Background watchers use this so they cannot block commands.
+    pub async fn connect(&self, account: &Account) -> AppResult<ImapSession> {
         let credential = self.credential(account).await?;
         let result = imap::connect(account, &credential).await;
         if matches!(result, Err(AppError::Auth(_))) {

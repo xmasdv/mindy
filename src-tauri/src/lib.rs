@@ -3,12 +3,15 @@ pub mod error;
 pub mod imap;
 pub mod keychain;
 pub mod model;
+pub mod notifications;
 pub mod oauth;
 pub mod paging;
 pub mod sanitize;
 pub mod smtp;
 pub mod state;
 pub mod store;
+pub mod unified;
+pub mod watch;
 
 use std::sync::Arc;
 
@@ -26,6 +29,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let store = store::AccountStore::new(&dir);
@@ -33,11 +37,19 @@ pub fn run() {
                 eprintln!("mindy: starting without accounts: {e}");
                 Vec::new()
             });
+            let account_ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
             app.manage(state::AppState::new(
                 store,
                 accounts,
                 Arc::new(keychain::KeyringStore),
             ));
+            app.manage(notifications::NotificationSettings::new(notifications::SettingsStore::new(&dir)));
+            // One background INBOX watcher per account (IMAP IDLE).
+            let watchers = watch::Watchers::default();
+            for id in &account_ids {
+                watchers.start(app.handle(), id);
+            }
+            app.manage(watchers);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -48,6 +60,10 @@ pub fn run() {
             commands::remove_account,
             commands::list_folders,
             commands::list_messages,
+            commands::folder_status,
+            commands::list_unified_inbox,
+            commands::get_notifications_enabled,
+            commands::set_notifications_enabled,
             commands::search_messages,
             commands::get_message,
             commands::set_flag,

@@ -102,6 +102,15 @@ pub struct MessageSummary {
     pub size: u32,
 }
 
+/// Unread and total message counts of a folder, from IMAP STATUS.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderStatus {
+    pub path: String,
+    pub unseen: u32,
+    pub total: u32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessagePage {

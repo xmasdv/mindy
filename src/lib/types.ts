@@ -47,6 +47,11 @@ export interface Address {
 }
 
 export interface MessageSummary {
+  /** Unified-inbox rows only: the account and folder the message lives in. */
+  accountId?: string;
+  folder?: string;
+  /** Client-side row id, unique across accounts (set for unified rows only). */
+  rowId?: number;
   uid: number;
   subject: string;
   from: Address[];
@@ -57,6 +62,41 @@ export interface MessageSummary {
   flagged: boolean;
   answered: boolean;
   size: number;
+}
+
+/** Per-account offsets for "Load more" in the unified inbox (Rust `Cursor`). */
+export type UnifiedCursor = Record<string, number>;
+
+export interface UnifiedFailure {
+  accountId: string;
+  error: string;
+}
+
+/** Result of `list_unified_inbox`. Messages carry `accountId` and `folder`. */
+export interface UnifiedPage {
+  messages: MessageSummary[];
+  /** `null` when every reachable account is exhausted. */
+  cursor: UnifiedCursor | null;
+  failures: UnifiedFailure[];
+  total: number;
+}
+
+export interface FolderStatus {
+  path: string;
+  unseen: number;
+  total: number;
+}
+
+/** Event `mail:new`. */
+export interface NewMailEvent {
+  accountId: string;
+  messages: { uid: number; from: string; subject: string }[];
+}
+
+/** Event `mail:changed`. */
+export interface MailChangedEvent {
+  accountId: string;
+  folder: string;
 }
 
 export interface MessagePage {

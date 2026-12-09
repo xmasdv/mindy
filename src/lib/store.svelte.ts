@@ -1,8 +1,16 @@
 // In-memory application state. Mail data never leaves memory (S4).
-import { api, errorMessage, PAGE_SIZE } from "./api";
+import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
 import { emptyDraft, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { toasts } from "./toast.svelte";
-import type { Account, Folder, MessageDetail, MessageSummary } from "./types";
+import type {
+  Account,
+  Folder,
+  FolderStatus,
+  MessageDetail,
+  MessageSummary,
+  UnifiedCursor,
+  UnifiedFailure,
+} from "./types";
 
 interface Location {
   accountId: string;
@@ -28,6 +36,16 @@ class MailStore {
 
   current = $state<Location | null>(null);
 
+  /** "All inboxes": the INBOX of every account merged newest first. */
+  unified = $state(false);
+  unifiedFailures = $state<UnifiedFailure[]>([]);
+  /** Where the open message lives (differs per row in the unified list). */
+  openLoc = $state<Location | null>(null);
+
+  /** Unread counts from IMAP STATUS: account id -> folder path -> status. */
+  status = $state<Record<string, Record<string, FolderStatus>>>({});
+  notificationsEnabled = $state(true);
+
   messages = $state<MessageSummary[]>([]);
   total = $state(0);
   page = $state(0);
@@ -51,9 +69,60 @@ class MailStore {
   private detailCache = new Map<string, MessageDetail>();
   private listToken = 0;
   private detailToken = 0;
+  private unifiedCursor: UnifiedCursor | null = null;
+  private rowIds = new Map<string, number>();
+  private nextRowId = 1;
+  private unlistenMail: (() => void) | null = null;
+  private refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   get hasMore() {
-    return !this.searchActive && this.messages.length < this.total;
+    if (this.searchActive) return false;
+    return this.unified ? this.unifiedCursor !== null : this.messages.length < this.total;
+  }
+
+  /** The location messages are read from: the open message's in the unified list. */
+  get activeLocation(): Location | null {
+    return this.unified ? this.openLoc : this.current;
+  }
+
+  get activeAccount(): Account | null {
+    return this.accounts.find((a) => a.id === this.activeLocation?.accountId) ?? null;
+  }
+
+  /** Unread messages across every account's INBOX. */
+  get unifiedUnseen() {
+    return this.accounts.reduce((n, a) => n + this.unseenOf(a.id, "INBOX"), 0);
+  }
+
+  unseenOf(accountId: string, path: string) {
+    return this.status[accountId]?.[path]?.unseen ?? 0;
+  }
+
+  /** Row id of a list item: its UID, or a unique id in the unified list. */
+  rowId(m: MessageSummary) {
+    return m.rowId ?? m.uid;
+  }
+
+  /** Where a list item lives. */
+  private locationOf(m: MessageSummary | undefined): Location | null {
+    return m?.accountId && m.folder ? { accountId: m.accountId, folder: m.folder } : this.current;
+  }
+
+  /** Identifies the list on screen, to drop results that arrive after it changed. */
+  private viewKey() {
+    return this.unified ? "unified" : this.current ? `${this.current.accountId}\u0000${this.current.folder}` : "";
+  }
+
+  private tagRows(list: MessageSummary[]): MessageSummary[] {
+    return list.map((m) => {
+      const key = `${m.accountId}\u0000${m.folder}\u0000${m.uid}`;
+      let rowId = this.rowIds.get(key);
+      if (rowId === undefined) {
+        rowId = this.nextRowId++;
+        this.rowIds.set(key, rowId);
+      }
+      return { ...m, rowId };
+    });
   }
 
   get currentAccount(): Account | null {
@@ -70,16 +139,64 @@ class MailStore {
     return `${accountId}\u0000${folder}\u0000${uid}`;
   }
 
-  private sameLocation(loc: Location | null) {
-    return !!loc && !!this.current && loc.accountId === this.current.accountId && loc.folder === this.current.folder;
-  }
 
   // ---------- Accounts ----------
 
   async init() {
     await this.loadAccounts();
+    void this.startMailEvents();
+    void api.getNotificationsEnabled().then(
+      (enabled) => (this.notificationsEnabled = enabled),
+      () => {},
+    );
+    for (const account of this.accounts) void this.refreshStatus(account.id);
     const first = this.accounts[0];
     if (first) await this.expandAndOpenInbox(first.id);
+  }
+
+  // ---------- Unread counts, notifications, live updates ----------
+
+  /** Reads unread counts for folders; badges are best effort, errors are ignored. */
+  async refreshStatus(accountId: string, paths: string[] = ["INBOX"]) {
+    try {
+      const results = await api.folderStatus(accountId, paths);
+      if (!this.accounts.some((a) => a.id === accountId)) return;
+      const known = (this.status[accountId] ??= {});
+      for (const r of results) known[r.path] = r;
+    } catch {
+      /* the next event or refresh tries again */
+    }
+  }
+
+  async setNotifications(enabled: boolean) {
+    const before = this.notificationsEnabled;
+    this.notificationsEnabled = enabled;
+    try {
+      await api.setNotificationsEnabled(enabled);
+    } catch (e) {
+      this.notificationsEnabled = before;
+      toasts.error(`Could not change notifications: ${errorMessage(e)}`);
+    }
+  }
+
+  private async startMailEvents() {
+    if (this.unlistenMail) return;
+    this.unlistenMail = await onMailEvents({
+      changed: (e) => this.mailChanged(e.accountId, e.folder),
+      fresh: (e) => void this.refreshStatus(e.accountId),
+    });
+  }
+
+  /** A watcher saw a change: update badges and, when it is on screen, the list. */
+  private mailChanged(accountId: string, folder: string) {
+    void this.refreshStatus(accountId, [folder]);
+    const visible = this.unified
+      ? folder.toUpperCase() === "INBOX"
+      : this.current?.accountId === accountId && this.current.folder === folder;
+    if (!visible || this.searchActive) return;
+    clearTimeout(this.refreshTimer);
+    // Several events often arrive together (EXISTS, then flags).
+    this.refreshTimer = setTimeout(() => void this.loadList(), 300);
   }
 
   async loadAccounts() {
@@ -106,6 +223,10 @@ class MailStore {
     try {
       const list = await api.listFolders(accountId);
       this.folders[accountId] = list;
+      void this.refreshStatus(
+        accountId,
+        list.filter((f) => f.selectable).map((f) => f.path).slice(0, 60),
+      );
       return list;
     } catch (e) {
       this.foldersError[accountId] = errorMessage(e);
@@ -137,12 +258,23 @@ class MailStore {
     }
     this.accounts = this.accounts.filter((a) => a.id !== accountId);
     delete this.folders[accountId];
+    delete this.status[accountId];
     delete this.expanded[accountId];
     for (const key of [...this.detailCache.keys()]) {
       if (key.startsWith(`${accountId}\u0000`)) this.detailCache.delete(key);
     }
     if (this.compose?.accountId === accountId) this.compose = null;
-    if (this.current?.accountId === accountId) {
+    if (this.unified) {
+      if (this.accounts.length >= 2) await this.selectUnified();
+      else {
+        const next = this.accounts[0];
+        if (next) await this.expandAndOpenInbox(next.id);
+        else {
+          this.unified = false;
+          this.resetList();
+        }
+      }
+    } else if (this.current?.accountId === accountId) {
       this.current = null;
       this.resetList();
       const next = this.accounts[0];
@@ -163,9 +295,22 @@ class MailStore {
     this.loadingMore = false;
     this.closeReader();
     this.cursorUid = null;
+    this.unifiedCursor = null;
+    this.unifiedFailures = [];
+  }
+
+  async selectUnified() {
+    this.unified = true;
+    this.current = null;
+    this.searchActive = false;
+    this.searchQuery = "";
+    this.resetList();
+    for (const account of this.accounts) void this.refreshStatus(account.id);
+    await this.loadList();
   }
 
   async selectFolder(accountId: string, folder: string) {
+    this.unified = false;
     this.current = { accountId, folder };
     this.searchActive = false;
     this.searchQuery = "";
@@ -173,7 +318,53 @@ class MailStore {
     await this.loadList();
   }
 
+  private async loadUnified() {
+    const token = ++this.listToken;
+    this.listLoading = true;
+    this.loadingMore = false;
+    this.listError = null;
+    try {
+      const page = await api.listUnifiedInbox(null);
+      if (token !== this.listToken) return;
+      this.messages = this.tagRows(page.messages);
+      this.total = page.total;
+      this.page = 0;
+      this.unifiedCursor = page.cursor;
+      this.unifiedFailures = page.failures;
+      this.keepCursorValid();
+    } catch (e) {
+      if (token !== this.listToken) return;
+      this.listError = errorMessage(e);
+    } finally {
+      if (token === this.listToken) this.listLoading = false;
+    }
+  }
+
+  private async loadMoreUnified() {
+    const cursor = this.unifiedCursor;
+    if (!cursor || this.loadingMore || this.listLoading) return;
+    const token = this.listToken;
+    this.loadingMore = true;
+    try {
+      const page = await api.listUnifiedInbox(cursor);
+      if (token !== this.listToken) return;
+      const fresh = this.tagRows(page.messages);
+      const known = new Set(this.messages.map((m) => this.rowId(m)));
+      const added = fresh.filter((m) => !known.has(this.rowId(m)));
+      this.messages = [...this.messages, ...added];
+      this.total = page.total;
+      this.unifiedFailures = page.failures;
+      // Guard against an endless loop if nothing new came back.
+      this.unifiedCursor = added.length ? page.cursor : null;
+    } catch (e) {
+      if (token === this.listToken) toasts.error(`Could not load more messages: ${errorMessage(e)}`);
+    } finally {
+      if (token === this.listToken) this.loadingMore = false;
+    }
+  }
+
   async loadList() {
+    if (this.unified) return this.loadUnified();
     const loc = this.current;
     if (!loc) return;
     const token = ++this.listToken;
@@ -197,6 +388,7 @@ class MailStore {
   }
 
   async loadMore() {
+    if (this.unified) return this.loadMoreUnified();
     const loc = this.current;
     if (!loc || this.loadingMore || this.listLoading || !this.hasMore) return;
     const token = this.listToken;
@@ -260,18 +452,19 @@ class MailStore {
   }
 
   private keepCursorValid() {
-    if (this.cursorUid !== null && !this.messages.some((m) => m.uid === this.cursorUid)) this.cursorUid = null;
+    if (this.cursorUid !== null && !this.messages.some((m) => this.rowId(m) === this.cursorUid)) this.cursorUid = null;
   }
 
-  find(uid: number | null) {
-    return uid === null ? undefined : this.messages.find((m) => m.uid === uid);
+  /** Finds a list item by row id (its UID outside the unified list). */
+  find(row: number | null) {
+    return row === null ? undefined : this.messages.find((m) => this.rowId(m) === row);
   }
 
   moveCursor(delta: number) {
     if (!this.messages.length) return;
-    const i = this.messages.findIndex((m) => m.uid === this.cursorUid);
+    const i = this.messages.findIndex((m) => this.rowId(m) === this.cursorUid);
     const next = i < 0 ? (delta > 0 ? 0 : this.messages.length - 1) : Math.min(this.messages.length - 1, Math.max(0, i + delta));
-    this.cursorUid = this.messages[next].uid;
+    this.cursorUid = this.rowId(this.messages[next]);
     if (next >= this.messages.length - 5) void this.loadMore();
   }
 
@@ -280,19 +473,25 @@ class MailStore {
   closeReader() {
     this.detailToken++;
     this.openUid = null;
+    this.openLoc = null;
     this.detail = null;
     this.detailError = null;
     this.detailLoading = false;
   }
 
-  async open(uid: number) {
-    const loc = this.current;
+  /** Opens a message; `row` is its row id (its UID outside the unified list). */
+  async open(row: number) {
+    const summary = this.find(row);
+    const loc = this.locationOf(summary);
     if (!loc) return;
-    this.cursorUid = uid;
-    this.openUid = uid;
+    const uid = summary?.uid ?? row;
+    const view = this.viewKey();
+    this.cursorUid = row;
+    this.openUid = row;
+    this.openLoc = loc;
+    if (!this.folders[loc.accountId] && !this.foldersLoading[loc.accountId]) void this.loadFolders(loc.accountId);
     this.detailError = null;
     const token = ++this.detailToken;
-    const summary = this.find(uid);
     const wasUnread = summary ? !summary.seen : false;
     if (summary) summary.seen = true; // optimistic: get_message marks read
 
@@ -303,11 +502,14 @@ class MailStore {
       this.detailLoading = false;
       // Opening again must still mark it read on the server if it was marked unread meanwhile.
       if (wasUnread) {
-        api.setFlag(loc.accountId, loc.folder, [uid], "seen", true).catch((e) => {
-          const m = this.sameLocation(loc) ? this.find(uid) : undefined;
-          if (m) m.seen = false;
-          toasts.error(`Could not mark as read: ${errorMessage(e)}`);
-        });
+        api.setFlag(loc.accountId, loc.folder, [uid], "seen", true).then(
+          () => void this.refreshStatus(loc.accountId, [loc.folder]),
+          (e) => {
+            const m = this.viewKey() === view ? this.find(row) : undefined;
+            if (m) m.seen = false;
+            toasts.error(`Could not mark as read: ${errorMessage(e)}`);
+          },
+        );
       }
       return;
     }
@@ -319,8 +521,9 @@ class MailStore {
       this.detailCache.set(key, detail);
       if (token !== this.detailToken) return;
       this.detail = detail;
+      if (wasUnread) void this.refreshStatus(loc.accountId, [loc.folder]);
     } catch (e) {
-      const m = this.sameLocation(loc) ? this.find(uid) : undefined;
+      const m = this.viewKey() === view ? this.find(row) : undefined;
       if (m && wasUnread) m.seen = false;
       if (token !== this.detailToken) return;
       this.detailError = errorMessage(e);
@@ -331,88 +534,102 @@ class MailStore {
 
   // ---------- Optimistic message actions ----------
 
-  async setSeen(uid: number, seen: boolean) {
-    const loc = this.current;
-    const m = this.find(uid);
+  async setSeen(row: number, seen: boolean) {
+    const m = this.find(row);
+    const loc = this.locationOf(m);
     if (!loc || !m) return;
+    const view = this.viewKey();
     const before = m.seen;
     m.seen = seen;
     try {
-      await api.setFlag(loc.accountId, loc.folder, [uid], "seen", seen);
-      if (!seen && this.openUid === uid) this.closeReader();
+      await api.setFlag(loc.accountId, loc.folder, [m.uid], "seen", seen);
+      void this.refreshStatus(loc.accountId, [loc.folder]);
+      if (!seen && this.openUid === row) this.closeReader();
     } catch (e) {
-      const again = this.sameLocation(loc) ? this.find(uid) : undefined;
+      const again = this.viewKey() === view ? this.find(row) : undefined;
       if (again) again.seen = before;
       toasts.error(`Could not mark as ${seen ? "read" : "unread"}: ${errorMessage(e)}`);
     }
   }
 
-  async toggleFlag(uid: number) {
-    const loc = this.current;
-    const m = this.find(uid);
+  async toggleFlag(row: number) {
+    const m = this.find(row);
+    const loc = this.locationOf(m);
     if (!loc || !m) return;
+    const view = this.viewKey();
     const next = !m.flagged;
     m.flagged = next;
     try {
-      await api.setFlag(loc.accountId, loc.folder, [uid], "flagged", next);
+      await api.setFlag(loc.accountId, loc.folder, [m.uid], "flagged", next);
     } catch (e) {
-      const again = this.sameLocation(loc) ? this.find(uid) : undefined;
+      const again = this.viewKey() === view ? this.find(row) : undefined;
       if (again) again.flagged = !next;
       toasts.error(`Could not ${next ? "flag" : "unflag"} message: ${errorMessage(e)}`);
     }
   }
 
-  private removeLocal(uid: number) {
-    const i = this.messages.findIndex((m) => m.uid === uid);
+  private removeLocal(row: number) {
+    const i = this.messages.findIndex((m) => this.rowId(m) === row);
     if (i < 0) return null;
     const message = this.messages[i];
     this.messages.splice(i, 1);
     this.total = Math.max(0, this.total - 1);
-    if (this.openUid === uid) this.closeReader();
-    if (this.cursorUid === uid) this.cursorUid = this.messages[Math.min(i, this.messages.length - 1)]?.uid ?? null;
+    if (this.openUid === row) this.closeReader();
+    if (this.cursorUid === row) {
+      const next = this.messages[Math.min(i, this.messages.length - 1)];
+      this.cursorUid = next ? this.rowId(next) : null;
+    }
     return { message: $state.snapshot(message) as MessageSummary, index: i };
   }
 
-  private restoreLocal(loc: Location, removed: { message: MessageSummary; index: number }) {
-    if (!this.sameLocation(loc) || this.messages.some((m) => m.uid === removed.message.uid)) return;
+  private restoreLocal(view: string, removed: { message: MessageSummary; index: number }) {
+    if (this.viewKey() !== view || this.messages.some((m) => this.rowId(m) === this.rowId(removed.message))) return;
     this.messages.splice(Math.min(removed.index, this.messages.length), 0, removed.message);
     this.total += 1;
   }
 
-  async deleteMessage(uid: number) {
-    const loc = this.current;
-    if (!loc) return;
-    const removed = this.removeLocal(uid);
+  async deleteMessage(row: number) {
+    const m = this.find(row);
+    const loc = this.locationOf(m);
+    if (!loc || !m) return;
+    const view = this.viewKey();
+    const uid = m.uid;
+    const removed = this.removeLocal(row);
     if (!removed) return;
     try {
       await api.deleteMessages(loc.accountId, loc.folder, [uid]);
       this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
-      const inTrash = this.currentFolder?.role === "trash";
+      void this.refreshStatus(loc.accountId, [loc.folder]);
+      const inTrash = this.folders[loc.accountId]?.find((f) => f.path === loc.folder)?.role === "trash";
       toasts.success(inTrash ? "Message deleted permanently" : "Moved to Trash");
     } catch (e) {
-      this.restoreLocal(loc, removed);
+      this.restoreLocal(view, removed);
       toasts.error(`Could not delete message: ${errorMessage(e)}`);
     }
   }
 
-  async moveMessage(uid: number, target: string) {
-    const loc = this.current;
-    if (!loc || target === loc.folder) return;
-    const removed = this.removeLocal(uid);
+  async moveMessage(row: number, target: string) {
+    const m = this.find(row);
+    const loc = this.locationOf(m);
+    if (!loc || !m || target === loc.folder) return;
+    const view = this.viewKey();
+    const uid = m.uid;
+    const removed = this.removeLocal(row);
     if (!removed) return;
     try {
       await api.moveMessages(loc.accountId, loc.folder, [uid], target);
       this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
+      void this.refreshStatus(loc.accountId, [loc.folder, target]);
       const name = this.folders[loc.accountId]?.find((f) => f.path === target);
       toasts.success(`Moved to ${name ? (isInbox(name) ? "Inbox" : name.name) : target}`);
     } catch (e) {
-      this.restoreLocal(loc, removed);
+      this.restoreLocal(view, removed);
       toasts.error(`Could not move message: ${errorMessage(e)}`);
     }
   }
 
   async saveAttachment(uid: number, index: number) {
-    const loc = this.current;
+    const loc = this.activeLocation;
     if (!loc) return;
     try {
       const path = await api.saveAttachment(loc.accountId, loc.folder, uid, index);
@@ -426,7 +643,7 @@ class MailStore {
 
   startCompose(mode: "new" | "reply" | "replyAll" | "forward") {
     if (this.compose) return;
-    const account = this.currentAccount ?? this.accounts[0];
+    const account = this.activeAccount ?? this.currentAccount ?? this.accounts[0];
     if (!account) {
       this.addAccountOpen = true;
       return;
@@ -454,7 +671,7 @@ class MailStore {
     });
     toasts.success("Message sent");
     if ((draft.mode === "reply" || draft.mode === "replyAll") && this.detail) {
-      const m = this.find(this.detail.uid);
+      const m = this.find(this.openUid);
       if (m) m.answered = true;
     }
   }

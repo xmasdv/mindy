@@ -8,8 +8,10 @@
     depth?: number;
     selectedPath: string | null;
     onselect: (path: string) => void;
+    /** Unread count for a folder path; 0 hides the badge. */
+    unseen?: (path: string) => number;
   }
-  let { nodes, depth = 0, selectedPath, onselect }: Props = $props();
+  let { nodes, depth = 0, selectedPath, onselect, unseen }: Props = $props();
 
   let collapsed = $state<Record<string, boolean>>({});
 
@@ -57,10 +59,13 @@
         >
           <Icon name={(role && ROLE_ICONS[role]) || "folder"} size={15} />
           <span class="name">{node.name}</span>
+          {#if node.folder && unseen?.(node.folder.path)}
+            <span class="badge num" aria-label="{unseen(node.folder.path)} unread">{unseen(node.folder.path)}</span>
+          {/if}
         </button>
       </div>
       {#if hasChildren && isOpen}
-        <FolderTree nodes={node.children} depth={depth + 1} {selectedPath} {onselect} />
+        <FolderTree nodes={node.children} depth={depth + 1} {selectedPath} {onselect} {unseen} />
       {/if}
     </li>
   {/each}
@@ -143,8 +148,22 @@
     border-radius: var(--radius-sm);
   }
   .name {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .badge {
+    flex: none;
+    min-width: 18px;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background: rgba(14, 165, 164, 0.28);
+    color: var(--nav-text);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    text-align: center;
+    line-height: 18px;
   }
 </style>
