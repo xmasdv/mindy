@@ -1,4 +1,4 @@
-// Typed wrappers for the Tauri command contract (odd/tasks/mindy-rust-mvp.md, Log L6).
+// Typed wrappers for the Tauri command contract (see docs/ARCHITECTURE.md).
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";

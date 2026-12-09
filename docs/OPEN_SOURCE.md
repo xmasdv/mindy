@@ -21,6 +21,6 @@ Issues, proposals and pull requests are welcome. Documentation, translation and 
 
 ## History
 
-An earlier prototype derived from Thunderbird is archived at the `archive/thunderbird-fork` tag. The current codebase is a from-scratch Rust implementation and carries no Thunderbird-derived files.
+Mindy is an original application written from scratch in Rust, TypeScript and Svelte. It contains no code derived from other mail clients.
 
 This document is not legal advice.

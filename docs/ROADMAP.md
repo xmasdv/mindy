@@ -22,7 +22,7 @@ Implemented and documented in the [user guide](USER_GUIDE.md):
 - Multi-select, drag to folder, archive, junk, move, delete; folder create/rename/delete with protected roles.
 - Print / Save PDF and `.eml` export.
 - IMAP IDLE desktop notifications.
-- Light, dark and system themes; English and Español (Latinoamérica); Thunderbird-style shortcuts.
+- Light, dark and system themes; English and Español (Latinoamérica); keyboard shortcuts.
 - Opt-in signed updater (inactive unless a trusted key and HTTPS endpoint are embedded).
 - Unsigned Windows installer built by CI.
 
@@ -59,7 +59,7 @@ All Google Calendar and Contacts work depends on a Google Cloud OAuth client and
 
 - Telemetry or analytics of any kind.
 - Local message storage by default.
-- AI features and Postbox import (out of scope, see [PRODUCT.md](PRODUCT.md)).
+- AI features (out of scope, see [PRODUCT.md](PRODUCT.md)).
 
 ## How to influence the roadmap
 

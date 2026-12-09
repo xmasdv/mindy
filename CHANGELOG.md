@@ -22,7 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.1.0] - Preview (not yet tagged)
 
-First preview of the Rust rewrite. It replaces the earlier Thunderbird-based prototype (archived at the `archive/thunderbird-fork` tag). Unsigned Windows installer only.
+First preview of the Rust rewrite. Unsigned Windows installer only.
 
 ### Added
 
@@ -31,7 +31,7 @@ First preview of the Rust rewrite. It replaces the earlier Thunderbird-based pro
 - **Svelte 5 interface:** three-pane layout with folder tree, message list and reader.
 - **Safe HTML rendering:** Rust sanitizer (ammonia allowlist) and a sandboxed iframe without scripts; remote content blocked by default.
 - **Remote images with approval:** show for one message or always for a trusted sender; trusted senders manageable in Settings.
-- **Thunderbird-style keyboard shortcuts** (Ctrl+N, Ctrl+R, Ctrl+Shift+R, Ctrl+L, Ctrl+K/F, Ctrl+Enter, M, S, Delete, F5) with an in-app help overlay.
+- **Keyboard shortcuts** (Ctrl+N, Ctrl+R, Ctrl+Shift+R, Ctrl+L, Ctrl+K/F, Ctrl+Enter, M, S, Delete, F5) with an in-app help overlay.
 - **Themes:** light, dark and follow-system.
 - **Rich-text composer** (TipTap) that sends HTML plus a plain-text alternative, with file attachments (25 MB total), drag and drop, and forwards that carry original attachments.
 - **Multiple saved HTML signatures** with a default per account.

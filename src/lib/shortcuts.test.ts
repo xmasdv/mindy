@@ -13,7 +13,7 @@ const key = (k: string, mods: Partial<KeyLike> = {}): KeyLike => ({
 });
 
 describe("matchShortcut", () => {
-  it("maps the Thunderbird ctrl shortcuts", () => {
+  it("maps the ctrl shortcuts", () => {
     const ctrl = { ctrlKey: true };
     const cases: [KeyLike, string][] = [
       [key("n", ctrl), "newMessage"],

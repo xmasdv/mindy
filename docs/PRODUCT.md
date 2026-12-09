@@ -9,7 +9,6 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 | User | Situation |
 |---|---|
 | Multi-account independent professional | Handles several mailboxes (work, clients, personal) and wants one fast, calm window. |
-| Former Postbox user | Misses a focused, quick desktop client and wants an actively maintained, open alternative. |
 
 ## Jobs to be done
 
@@ -50,7 +49,6 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 | Local storage or indexing | Search is server-side |
 | Calendar and contacts | Not in the MVP; Google Calendar and Contacts are planned, see [ROADMAP.md](ROADMAP.md) |
 | Microsoft OAuth | Planned, see [ROADMAP.md](ROADMAP.md) |
-| Postbox import | Out of scope |
 | AI features | Out of scope |
 
 ## Known limits
@@ -63,10 +61,6 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 
 - **Notifications need the app running,** and a minimized app is still connected. Clicking a desktop notification is handled by the operating system; Mindy does not yet bring itself to the front or open the message.
 - **The unified inbox covers INBOX only;** other folders stay per account, and search works inside one folder.
-
-## History
-
-An earlier Thunderbird-based prototype is archived at the `archive/thunderbird-fork` tag. It is not part of the current product.
 
 ## Related documents
 

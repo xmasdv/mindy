@@ -25,7 +25,7 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 - **Always online, nothing stored locally.** Every mailbox operation goes straight to your IMAP server. Message bodies and headers are held in memory only and are gone when you quit. There is no local mail database to leak, sync, or corrupt.
 - **Private by default.** Mail HTML is sanitized in Rust and rendered without scripts. Remote images and other remote content are blocked until you approve them. No telemetry.
 - **Several accounts, one window.** Per-account folder trees, a unified "All inboxes" view, unread badges and desktop notifications.
-- **Familiar and fast.** Thunderbird-style keyboard shortcuts, light/dark/system themes, English and Latin American Spanish.
+- **Familiar and fast.** Keyboard shortcuts for every common action, light/dark/system themes, English and Latin American Spanish.
 - **Open.** MPL-2.0, small codebase, a documented architecture and a welcoming contribution process.
 
 ## Screenshots
@@ -55,7 +55,7 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Print and export | Print or save as PDF through the system dialog (remote content always blocked) and export the original message as `.eml`. |
 | Appearance | Light, Dark or System theme. |
 | Language | English and Español (Latinoamérica), switchable live. |
-| Shortcuts | Thunderbird-style keys: <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, and more. Press <kbd>?</kbd> in the app. |
+| Shortcuts | Keys: <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, and more. Press <kbd>?</kbd> in the app. |
 | Updates | Opt-in signed updater. It is compiled out unless a trusted public key and an HTTPS endpoint are embedded, and it never installs without your confirmation. |
 
 Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), Microsoft OAuth, signed releases. See the [roadmap](docs/ROADMAP.md).
@@ -182,4 +182,4 @@ Collaboration is very welcome, from typo fixes and translations to protocol edge
 
 ## License
 
-Mindy is licensed under the [Mozilla Public License 2.0](LICENSE). An earlier Thunderbird-based prototype is archived at the `archive/thunderbird-fork` tag and is not part of this codebase.
+Mindy is licensed under the [Mozilla Public License 2.0](LICENSE).

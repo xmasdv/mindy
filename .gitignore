@@ -12,7 +12,7 @@
 # Vendored upstream source
 /vendor/
 
-# Mozilla build and object directories
+# Build and object directories
 /obj-*/
 /objdir-*/
 **/obj-*/
@@ -73,3 +73,11 @@ vite.config.ts.timestamp-*
 # Rust
 /src-tauri/target/
 /src-tauri/gen/
+
+# Local development tooling and agent tracking (not part of Mindy)
+.engram/
+.atl/
+.codegraph/
+.playwright-mcp/
+.tmp/
+odd/
