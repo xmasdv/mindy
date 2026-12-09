@@ -1,46 +1,47 @@
-## Linked work
+## Summary
 
-- Approved issue:
-- Maintainer-owned design (when applicable):
-- Maintainer-owned task (when applicable):
+<!-- What problem does this solve, and what changed? Link the issue: Closes #123. Docs, typo and translation fixes do not need an issue. -->
 
-- [ ] The linked issue is labeled `approved-for-implementation` by a maintainer.
-- [ ] This pull request stays within the approved issue scope.
-- [ ] I linked the maintainer-owned design and task artifacts when the approved work requires them.
+## Type of change
 
-Unsolicited or unscoped code pull requests may be closed. Only maintainers merge changes into canonical Mindy.
+- [ ] Bug fix
+- [ ] Feature (discussed in an issue first)
+- [ ] Documentation or translation
+- [ ] Refactor, test or tooling
 
-## Intent
+## Scope and non-goals
 
-<!-- What user or project problem does this change solve? -->
-
-## Scope
-
-<!-- List the focused changes included here. -->
-
-## Non-goals
-
-<!-- State what this pull request intentionally does not address. -->
-
-## Upstream boundary
-
-<!-- Identify inherited Thunderbird/Gecko behavior, downstream patches, and patch-size or upgrade impact. Use "Not applicable" for docs-only changes. -->
+<!-- Keep the PR focused. What does it intentionally not address? -->
 
 ## Verification
 
-- [ ] I ran the applicable checks and reported the exact results below.
-- [ ] I added or updated tests where behavior changed, or explained why no test applies.
-- [ ] I considered malicious inbound content, identity/account confusion, data loss, and other relevant threat cases.
-- [ ] I redacted credentials, mailbox content, personal data, and secrets from logs and fixtures.
+Paste exact results; do not tick a box for a check you did not run.
 
-Verification evidence:
+- [ ] `npm test`
+- [ ] `npm run check`
+- [ ] `npm run build`
+- [ ] `cargo test --manifest-path src-tauri/Cargo.toml`
+- [ ] Tests were written first (red, then green), or I explain below why none apply.
 
-## Documentation and accessibility
+```text
+<!-- command output summary -->
+```
 
-- [ ] User-facing behavior and canonical documentation are consistent.
-- [ ] Keyboard, screen-reader, contrast, focus, motion, and localization impacts were considered where applicable.
+## Checklist
+
+- [ ] Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
+- [ ] New user-visible strings use `tr(en, es)` in both languages.
+- [ ] Docs updated (README, USER_GUIDE, ARCHITECTURE) and `CHANGELOG.md` has an entry under **Unreleased**.
+- [ ] New or changed Tauri commands are registered in `lib.rs`, wrapped in `api.ts`, mocked in `mock.ts` and listed in `docs/ARCHITECTURE.md`.
+- [ ] Non-idempotent server operations (move, delete, append) use `with_session_once`.
+- [ ] No credentials, tokens, personal addresses or mailbox content appear in code, fixtures, logs or screenshots.
+- [ ] Keyboard, screen-reader, contrast and focus impacts were considered where relevant.
 - [ ] License notices and third-party attribution are preserved.
 
-## Reviewer notes
+## Security impact
 
-<!-- Point reviewers to the highest-risk decision first and identify follow-up work. -->
+<!-- Required when touching credentials, OAuth, the sanitizer or HTML rendering, mailbox content, file writes, the updater or network destinations. State assets and trust boundaries affected, abuse cases (including malicious inbound email), fail-closed behavior, and data read, written or transmitted. Write "None" otherwise. -->
+
+## Notes for reviewers
+
+<!-- Point to the highest-risk decision first and note follow-up work. Screenshots (with throwaway data) help for UI changes. -->

@@ -1,5 +1,5 @@
 name: Bug report
-description: Report reproducible incorrect behavior in a current or planned Mindy area
+description: Report something in Mindy that does not work as documented
 title: "[Bug]: "
 labels:
   - bug
@@ -7,65 +7,88 @@ body:
   - type: markdown
     attributes:
       value: |
-        Mindy is pre-implementation: there is no runnable client, build, package, or download yet. Use this form for reproducible problems in current project artifacts or clearly identified future behavior.
+        Thanks for helping improve Mindy! Please check the [user guide](https://github.com/xmasdv/mindy/blob/main/docs/USER_GUIDE.md) troubleshooting table and existing issues first.
 
-        **Do not report security vulnerabilities publicly.** Use the repository's [private security advisory reporting page](https://github.com/xmasdv/mindy/security/advisories/new) as the primary channel. If GitHub private vulnerability reporting is unavailable or inaccessible, email [christian@becominds.com](mailto:christian@becominds.com) privately.
+        **Do not report security vulnerabilities here.** Use the [private advisory form](https://github.com/xmasdv/mindy/security/advisories/new) (see [SECURITY.md](https://github.com/xmasdv/mindy/blob/main/SECURITY.md)).
+
+        Want to fix it yourself? Say so below; pull requests are welcome.
   - type: dropdown
     id: area
     attributes:
       label: Affected area
       options:
-        - Documentation or governance
-        - Product or interaction design
-        - Upstream scaffold or build (planned)
-        - Mail or multi-account workflow (planned)
-        - Calendar or contacts (planned/inherited)
-        - Local draft-only AI (planned/optional)
-        - Security model (non-sensitive discussion only)
+        - Accounts or sign-in (password, Google OAuth)
+        - Folders or unified inbox
+        - Message list, search or reader
+        - HTML rendering, newsletters or remote images
+        - Composer, attachments, signatures or identities
+        - Undo send or sending
+        - Multi-select, move, archive, junk or delete
+        - Folder management
+        - Notifications (IMAP IDLE)
+        - Print or .eml export
+        - Settings, themes, language or shortcuts
+        - Installer, updater or build
+        - Documentation
         - Other
     validations:
       required: true
   - type: textarea
     id: behavior
     attributes:
-      label: Reproducible behavior
-      description: State the exact sequence and what happened. For documentation, include the page and section.
+      label: What happened
+      description: Describe the exact steps and what you saw.
       placeholder: |
         1. Open...
-        2. Select...
+        2. Click...
         3. Observe...
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
-      label: Expected behavior
-      description: Explain the expected result and why it follows from current project scope or documentation.
+      label: What you expected
     validations:
       required: true
-  - type: textarea
-    id: environment
+  - type: input
+    id: version
     attributes:
-      label: Environment, if applicable
-      description: Include OS, version, build/revision, account type, and other relevant setup only when a runnable artifact exists.
+      label: Mindy version or commit
+      description: For example 0.1.0, or the commit hash of your build.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Mail provider and sign-in method
+      description: For example "Fastmail, password", "Gmail, Google sign-in", "self-hosted Dovecot". Do not include your address.
   - type: textarea
     id: evidence
     attributes:
       label: Evidence and redacted logs
-      description: Add links, screenshots, or logs. Remove message content, addresses, credentials, tokens, profile data, and other sensitive information.
+      description: Screenshots or console output. Remove message content, addresses, tokens and personal data.
   - type: checkboxes
-    id: privacy
+    id: confirmations
     attributes:
-      label: Sensitive-data check
+      label: Checklist
       options:
-        - label: I confirm this report contains no credentials, tokens, private mailbox data, personal addresses, or other sensitive information.
+        - label: I removed credentials, tokens, mailbox content and personal addresses from everything I attached.
           required: true
-        - label: I have redacted logs, screenshots, and attachments before submitting them.
+        - label: This is not a security vulnerability that needs private disclosure.
           required: true
-  - type: checkboxes
-    id: security
-    attributes:
-      label: Security check
-      options:
-        - label: This is not a security vulnerability requiring private disclosure.
+        - label: I searched existing issues for duplicates.
           required: true
+        - label: I would like to try fixing this myself (optional).
+          required: false

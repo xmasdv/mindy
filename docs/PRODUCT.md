@@ -38,6 +38,9 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 | Signatures | Several named HTML signatures, a default per account, a picker in the composer |
 | Triage | Flags (read, starred, answered), move, delete (to Trash; permanent when already in Trash) |
 | Attachments | Save to a user-chosen path; attach files when composing (25 MB total); forwards carry the original's attachments |
+| Productivity | Sender identities, undo send (five seconds), in-memory recipient suggestions, multi-select with move, archive and junk, folder create/rename/delete, print/PDF and `.eml` export |
+| Appearance and language | Light, dark and system themes; English and Español (Latinoamérica) |
+| Updates | Opt-in signed updater, inactive unless a trusted key and HTTPS endpoint are embedded |
 
 ## Non-goals for the MVP
 
@@ -45,7 +48,7 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 |---|---|
 | Offline mode | Requires the network; no sync engine |
 | Local storage or indexing | Search is server-side |
-| Calendar and contacts | Out of scope |
+| Calendar and contacts | Not in the MVP; Google Calendar and Contacts are planned, see [ROADMAP.md](ROADMAP.md) |
 | Microsoft OAuth | Planned, see [ROADMAP.md](ROADMAP.md) |
 | Postbox import | Out of scope |
 | AI features | Out of scope |
@@ -53,7 +56,8 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 ## Known limits
 
 - **Gmail OAuth is in Google testing mode:** at most 100 test users, and users must sign in again every 7 days until Google verification completes.
-- **Remote images are blocked** in every message; there is no opt-in yet.
+- **Remote images are blocked** by default; approve them per message or per trusted sender.
+- **Server-side drafts are not implemented:** the composer does not autosave anywhere.
 - **Windows preview is unsigned,** so SmartScreen warns on install.
 - Live-server coverage is still limited; expect rough edges with unusual IMAP servers.
 
@@ -66,4 +70,4 @@ An earlier Thunderbird-based prototype is archived at the `archive/thunderbird-f
 
 ## Related documents
 
-[Overview](../README.md) | [Architecture](ARCHITECTURE.md) | [Security](SECURITY.md) | [Roadmap](ROADMAP.md) | [Design](../DESIGN.md)
+[Overview](../README.md) | [User guide](USER_GUIDE.md) | [Architecture](ARCHITECTURE.md) | [Security](SECURITY.md) | [Roadmap](ROADMAP.md) | [Design](../DESIGN.md)

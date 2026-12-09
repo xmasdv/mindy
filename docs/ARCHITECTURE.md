@@ -2,6 +2,26 @@
 
 Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 5 web UI renders the result.
 
+```text
++---------------------------+   Tauri IPC (invoke / events)   +-------------------------------+
+| Webview: Svelte 5 UI      | <-----------------------------> | Rust core (src-tauri/)        |
+| src/  (no network access) |   camelCase args, string errors | IMAP, SMTP, OAuth, keychain,  |
+| sandboxed iframe for mail |                                 | sanitizer, watchers, settings |
++---------------------------+                                 +---------------+---------------+
+                                                                              | TLS (rustls)
+                                                                      your IMAP / SMTP servers,
+                                                                      Google sign-in (optional)
+```
+
+This document is for contributors. For end-user behavior see the [user guide](USER_GUIDE.md); to contribute see [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Design rules
+
+- **Always online:** no message data on disk. State that outlives a request is in memory (`state.rs`) or a small settings file.
+- **Rust owns secrets and the network.** The webview CSP allows `connect-src` only to IPC; the UI cannot fetch anything itself.
+- **Untrusted mail is sanitized in Rust** before it reaches the UI, and the UI renders it in a sandboxed iframe without scripts.
+- **Fail closed:** a sanitizer, settings or connection error produces an error or the safest default (for example remote images stay blocked), never raw content.
+
 ## Process model
 
 | Part | Role |
@@ -32,6 +52,10 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | `trusted.rs` | `trusted_senders.json`: senders whose remote images load without asking |
 | `sanitize.rs` | HTML sanitizing (ammonia allowlist, remote content removal; optional approved remote images; a variant for user-written HTML that keeps `https` images) |
 | `paging.rs` | Newest-first paging over IMAP sequence numbers (by page or by offset) |
+| `css.rs` | Conservative CSS parsing and serialization (cssparser): inline declarations and `<style>` blocks reduced to a resource-free allowlist |
+| `folder_management.rs` | Validation and planning for create/rename/delete folder mutations against a fresh server LIST, including protected-role checks |
+| `identities.rs` | `identities.json`: sender aliases per account, validated on save and again at send time |
+| `language.rs` | `language.json`: UI locale (`en` or `es-419`) shared with native strings such as the export dialog filter and notifications |
 | `model.rs` | Shared serde types (camelCase) |
 | `error.rs` | `AppError` and serialization to the UI |
 
@@ -44,13 +68,28 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | `types.ts`, `format.ts`, `toast.svelte.ts`, `mock.ts` | Types, formatting, notifications, browser-preview mock |
 | `shortcuts.ts` | Keyboard shortcut map and pure matcher (`shortcuts.test.ts`, run with `npm test`) |
 | `editor/extensions.ts` | TipTap helpers: signature and quote blocks, paste sanitizing, signature insertion |
+| `locale.svelte.ts` | `tr(en, es)` translation helper, current locale, persistence (native `set_language`/`read_language` or browser `localStorage`); see [TRANSLATING.md](TRANSLATING.md) |
+| `selection.ts`, `message-actions.ts`, `folder-actions.ts`, `identity-selection.ts`, `recipient-suggestions.ts`, `undo-send.ts` | Pure, unit-tested helpers: multi-select, print/export, folder rules, identity choice, recipient matching, the undo-send timer |
+| `update.ts`, `update-service.ts`, `update-client.ts` | Updater state machine, service and Tauri transport (fail closed when unconfigured) |
 | `theme.svelte.ts`, `ui.svelte.ts` | Theme preference (light, dark, system; `localStorage`) and dialog open state (`ui.settingsOpen`) |
 | `components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `Composer`, `RichTextEditor` (TipTap), `AddAccountDialog`, `SettingsDialog` (appearance, privacy/trusted senders, signatures), `SignaturesSettings`, `ShortcutsDialog`, `Welcome`, dialogs and menus |
 
 ## Command contract
 
+Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.rs`, implemented in `commands.rs` (except `updater_configured`, defined in `lib.rs`) and wrapped in `src/lib/api.ts`. Arguments are camelCase; errors are `AppError` values serialized as readable strings.
+
 | Command | Returns |
 |---|---|
+| `updater_configured` | `bool`: true only when a valid minisign public key and HTTPS endpoint(s) are embedded (see [Updater trust](#updater-trust)) |
+| `create_folder(accountId, name)` | creates a mailbox after validating against a fresh LIST |
+| `rename_folder(accountId, folder, name)` | renames an ordinary mailbox |
+| `delete_folder(accountId, folder)` | deletes an ordinary mailbox (may permanently remove its contents) |
+| `read_language` / `set_language(locale)` | current locale string / persists `en` or `es-419` |
+| `get_print_message(accountId, folder, uid)` | `MessageDetail` with remote content blocked even for trusted senders; does not mark as read |
+| `export_message(accountId, folder, uid)` | saves the original RFC 822 bytes to a path chosen in a save dialog; `null` if cancelled |
+| `list_identities(accountId)` | `Identity[]` for that account |
+| `save_identity(accountId, identity)` | `Identity` (created when `id` is empty; validated) |
+| `delete_identity(accountId, id)` | removes the alias |
 | `list_accounts` | `Account[]` |
 | `google_sign_in_available` | `bool` |
 | `add_password_account(input)` | `Account` (logs in before saving) |
@@ -79,7 +118,7 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | `get_notifications_enabled()` | `bool` |
 | `set_notifications_enabled(enabled)` | saves the switch, then applies it |
 
-`OutgoingMessage` fields beyond the basics: `html?` (rich body), `attachments?: {path}[]` (files read at send time), `forwardAttachments?: {accountId, folder, uid, indexes}` (re-fetched from the server at send time). `Signature` is `{id, name, html}`.
+`OutgoingMessage` also carries `identityId?` (an alias owned by the same account; unknown or foreign ids are rejected before credentials are touched). Fields beyond the basics: `html?` (rich body), `attachments?: {path}[]` (files read at send time), `forwardAttachments?: {accountId, folder, uid, indexes}` (re-fetched from the server at send time). `Signature` is `{id, name, html}`.
 
 ## Message building
 
@@ -111,6 +150,18 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 - Errors reconnect with exponential backoff: 2 s, 4 s, ... capped at 5 minutes; the schedule resets after a successful connection. Mail that arrived while disconnected is reported on reconnect.
 - Nothing is written to disk. Limits: a UIDVALIDITY change is not detected; clicking a notification is left to the operating system (the notification plugin offers no click callback on desktop).
 
+## Sanitizer
+
+All inbound HTML passes through `sanitize.rs` before leaving Rust.
+
+- **Allowlist (ammonia):** formatting, table and layout tags only. `script`, `style` (as an executable carrier), `iframe`, `object`, `embed`, `svg`, `math`, `form` and form controls are removed with their content. Event handlers and unknown attributes are dropped; links get a safe `rel`.
+- **Remote content:** `img` sources that are not inline `data:` images are removed, as are `srcset`, `background`, `poster`, `link`, CSS `url()`/`image-set()`/`src()` and obfuscated variants (escapes, comments). Approved or trusted-sender images keep only absolute `http(s)` `src` values with `referrerpolicy="no-referrer"`.
+- **Newsletter CSS (`css.rs`):** inline `style` attributes keep only a small set of declarations (box sizes, padding/margin, colors, borders, text alignment, simple fonts) whose values validate; `<style>` blocks are parsed with `cssparser`, selectors are restricted to single class, id or tag names (comma lists allowed; no combinators or attribute selectors), only `@media (min-width: Npx)` / `(max-width: Npx)` rules are kept, and `@import`, `@font-face`, `@namespace`, URLs, `position`, `behavior`, `-moz-binding` and `expression()` are discarded. This keeps newsletters readable without any way to fetch or execute.
+- **Signatures and compose:** `sanitize_signature_html` strips `<style>` blocks from user-saved signatures and keeps safe inline formatting; `send_message` sanitizes composer HTML again before building MIME.
+- **Render side:** `MessageFrame` uses an iframe with `sandbox="allow-same-origin"` (no `allow-scripts`) under a restrictive CSP. Print uses a separate view with `img-src data:` only.
+
+Any new content path must go through the sanitizer; the CSP alone cannot block remote images because approved images need `https:`/`http:`.
+
 ## Data flow
 
 1. UI action calls a function in `api.ts`, which invokes a command.
@@ -128,17 +179,44 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | Theme choice | `localStorage` in the webview (UI preference, no mail data) |
 | Signatures and the default signature per account | `signatures.json` in the app config directory (settings, not mail; written atomically) |
 | Notifications on/off | `notifications.json` in the app config directory (atomic write) |
+| Sender identities (display name, address, Reply-To) | `identities.json` in the app config directory (atomic write) |
+| UI language | `language.json` in the app config directory (desktop); `localStorage` in the browser preview |
 | Passwords, OAuth refresh tokens | OS credential store |
 | Attachments | Only where the user chooses to save them; files to send are read from their original location at send time, forwarded ones are fetched from the server and never cached |
 | Messages, headers, folder lists, sessions, access tokens | Memory only; gone on exit |
 
+## State and session model
+
+`AppState` (`state.rs`) is managed Tauri state holding the account list, one lazily opened IMAP session slot per account (a mutex-guarded `ImapSession`), cached OAuth access tokens, and the credential store behind a trait (`KeyringStore` in production, `MemoryStore` in tests). Everything in it is memory only and is rebuilt after a restart; only account settings persist (`accounts.json`), with secrets in the keychain. Commands never hold a global lock: they lock only the slot for the account they use. Other managed state: `TrustedSenders`, `SignatureStore`, `IdentityStore`, `NotificationSettings`, `Language` and `Watchers`.
+
 ## Session reuse and reconnect
 
 - One IMAP session per account is kept and reused.
-- **Reads and idempotent changes** that fail with a connection error are retried once on a fresh session.
+- `with_session` runs reads and idempotent changes (list, fetch, search, set flags). Before using a cached session it is probed with `NOOP`; a connection failure drops the session, reconnects once, and retries the operation once.
+- `with_session_once` is the **replay policy for operations that must not happen twice**: `move_messages`, `delete_messages` and the append of the Sent copy after SMTP. A cached session that no longer answers is replaced *before* the operation starts; once the operation has begun, a connection failure is returned to the caller and the operation is never re-run, because the server may already have applied it. Folder create/rename/delete follow the same rule. When adding a command that changes server state non-idempotently, use `with_session_once`.
 - **Move, delete, and append never re-run** after a connection failure; a dead session is reconnected before they start, so they cannot happen twice.
 - Server refusals (NO/BAD) are returned to the user and do not drop the session.
 - Background watchers do not share this session; each has its own connection (see above), so a long IDLE never blocks a command.
+
+## Identities and sending
+
+An identity is `{id, displayName, email, replyTo?}` owned by one account in `identities.json`. It only changes the `From` and `Reply-To` headers; SMTP sign-in and server settings remain the selected account's. `IdentityStore::resolve(accountId, identityId)` is called first in `send_message` and rejects unknown or foreign ids; `validate` runs on save and again when building the message. The server must permit sending as the alias.
+
+## Language
+
+The UI calls `tr(en, es)` for every visible string; the locale (`en` or `es-419`, default `es-419`) is a Svelte rune so changes re-render live. On desktop the choice is written by `set_language` (writes are serialized so rapid changes persist in order) and read at startup by `read_language`; native-side strings (notifications, the export dialog filter) read the same `Language` state so they match the UI.
+
+## Undo send
+
+The composer hands the validated message to `createUndoSend` (`undo-send.ts`), which waits five seconds before invoking `send_message`. Cancelling during the delay (Undo send, or closing the composer) never reaches Rust. After dispatch starts there is no cancel. The pending message exists only in memory, so quitting during the delay discards it.
+
+## Folder management
+
+`folder_management::prepare` validates against a fresh LIST (consistent single-character hierarchy delimiter, no control characters or wildcards `*`/`%`, no empty path segments) and refuses any path that is, or contains, `INBOX` or a mailbox the server flags with a special-use role (sent, drafts, trash, junk, archive, all). Roles come from LIST special-use attributes in `imap.rs`. Archive and junk actions in the UI move messages to the account's role folder via `move_messages`.
+
+## Updater trust
+
+The updater plugin is registered at startup only if `updater_trusted` accepts the build's `plugins.updater` config: the `pubkey` must be base64 of a valid minisign public key, and `endpoints` must be a non-empty list of HTTPS URLs with a host and no credentials. The checked-in `tauri.conf.json` has neither, so default builds have no updater at all (`updater_configured` returns false and the UI shows that updates are unavailable). The release workflow overlays key and endpoint only for explicitly signed builds; see [RELEASING.md](RELEASING.md). The UI checks on startup only when configured, never downloads or installs without the user confirming, and Tauri verifies the artifact signature against the embedded key. Errors leave the installation unchanged. This is separate from Windows Authenticode code signing.
 
 ## TLS
 
@@ -153,10 +231,10 @@ IMAP and SMTP use TLS through rustls with the `ring` crypto provider.
 
 - Rust unit tests: `cargo test --manifest-path src-tauri/Cargo.toml`.
 - UI type and Svelte checks: `npm run check`.
-- UI unit tests (shortcut matcher): `npm test`.
+- UI unit tests (shortcut matcher, selection, undo send, recipient suggestions, identities, locale, updater state): `npm test`.
 - Frontend build: `npm run build`.
 - Live-server testing is still planned (see [ROADMAP.md](ROADMAP.md)).
 
 ## Related documents
 
-[Overview](../README.md) | [Product](PRODUCT.md) | [Security](SECURITY.md) | [Roadmap](ROADMAP.md) | [Design](../DESIGN.md)
+[Overview](../README.md) | [User guide](USER_GUIDE.md) | [Translating](TRANSLATING.md) | [Product](PRODUCT.md) | [Security](SECURITY.md) | [Roadmap](ROADMAP.md) | [Releasing](RELEASING.md) | [Design](../DESIGN.md)

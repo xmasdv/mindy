@@ -26,7 +26,10 @@ Mindy handles mailbox content and account credentials while rendering untrusted 
 | Secrets in logs | Credential types redact secrets from `Debug` output |
 | OAuth code interception | PKCE (S256), loopback redirect bound to `127.0.0.1`, `state` checked before the code is accepted |
 | Transport eavesdropping | TLS for IMAP and SMTP via rustls |
-| Arbitrary file writes | Attachments are saved only to a path the user picks in the native save dialog |
+| Arbitrary file writes | Attachments and `.eml` exports are saved only to a path the user picks in the native save dialog |
+| Hostile CSS in newsletters | `css.rs` keeps a small allowlist of declarations and drops URLs, `@import`, `@font-face`, `position` and legacy script-capable properties |
+| Unverified updates | The updater registers only with a valid minisign public key and HTTPS endpoint; installs need explicit user confirmation and a valid signature (see [Updater trust](ARCHITECTURE.md#updater-trust)) |
+| Unsafe folder deletion | INBOX and special-use mailboxes are protected; deletion needs confirmation and runs once, never replayed |
 | Wrong-account sending | Compose is bound to the selected account; send uses that account's SMTP settings |
 | Telemetry | None. Mindy makes no network calls except to the user's mail servers and Google sign-in |
 
@@ -52,6 +55,8 @@ Mindy handles mailbox content and account credentials while rendering untrusted 
 - Gmail OAuth runs in Google testing mode (see [PRODUCT.md](PRODUCT.md#known-limits)).
 - The Google OAuth client secret for a desktop app is not confidential by Google's model; do not treat it as a secret store.
 - Limited live-server testing; no external security audit.
+- Native review of the security-sensitive modules is still pending before a stable release.
+- A UIDVALIDITY change is not detected by the background watchers.
 
 ## Security review checklist
 
@@ -63,10 +68,8 @@ Mindy handles mailbox content and account credentials while rendering untrusted 
 
 ## Reporting a vulnerability
 
-**Do not file a public issue or discussion for a suspected vulnerability.** Use GitHub's [private vulnerability reporting form](https://github.com/xmasdv/mindy/security/advisories/new) as the primary channel. If it is unavailable, email [christian@becominds.com](mailto:christian@becominds.com) privately. Do not post exploit details, credentials, mailbox data, tokens, or personal information publicly.
-
-Acknowledgement targets, disclosure timelines, and supported versions are not yet defined and will be set before wider distribution.
+**Do not file a public issue or discussion for a suspected vulnerability.** Use GitHub's [private vulnerability reporting form](https://github.com/xmasdv/mindy/security/advisories/new). Scope, response goals, supported versions and safe harbor are in the root [SECURITY.md](../SECURITY.md). Do not post exploit details, credentials, mailbox data, tokens, or personal information publicly.
 
 ## Related documents
 
-[Overview](../README.md) | [Product](PRODUCT.md) | [Architecture](ARCHITECTURE.md) | [Roadmap](ROADMAP.md) | [Contributing](../CONTRIBUTING.md)
+[Overview](../README.md) | [Security policy](../SECURITY.md) | [Product](PRODUCT.md) | [Architecture](ARCHITECTURE.md) | [Roadmap](ROADMAP.md) | [Contributing](../CONTRIBUTING.md)

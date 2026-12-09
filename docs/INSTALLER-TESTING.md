@@ -7,3 +7,7 @@ Run **Installer smoke check** manually from the Actions tab at the desired ref. 
 The cached generated Tauri NSIS template at `src-tauri/target/release/nsis/x64/installer.nsi` was inspected: it recognizes `/NS`, honors the NSIS `/D=` install directory, and starts the app automatically in silent mode only when `/R` is supplied. The script uses `/S /NS /D=<runner-temp-path>` (with `/D=` last), then starts the installed executable itself and stops only that process. The template and its supported flags should be rechecked when upgrading Tauri. The runner is discarded rather than uninstalling.
 
 A window handle proves only startup, not mail functionality, rendering correctness, or online-only mailbox behavior. A real Windows runner must execute the workflow to establish actual install and launch results; separate isolated-mailbox testing is needed for mail operations and S4.
+
+## Related documents
+
+[Releasing](RELEASING.md) | [Architecture](ARCHITECTURE.md) | [Contributing](../CONTRIBUTING.md) | [Overview](../README.md)

@@ -2,7 +2,7 @@
 
 Mindy is open-source software under the [Mozilla Public License 2.0](../LICENSE). Commercial use is permitted, subject to the license terms.
 
-> Mindy is an early MVP preview. No signing system, update service, or supported release channel exists yet.
+> Mindy is an early MVP preview. No production signing key, update service, or stable release channel exists yet; see [RELEASING.md](RELEASING.md) and the [roadmap](ROADMAP.md).
 
 ## Core licensing
 
@@ -17,7 +17,7 @@ Open source does not require every future Mindy offering to use the MPL. Hosted 
 
 ## Contribution model
 
-Issues and proposals are welcome. Code pull requests require a scoped, approved issue. See [CONTRIBUTING.md](../CONTRIBUTING.md).
+Issues, proposals and pull requests are welcome. Documentation, translation and small fixes can go straight to a pull request; larger features and anything that changes the privacy model start with an issue. See [CONTRIBUTING.md](../CONTRIBUTING.md) and the [Code of Conduct](../CODE_OF_CONDUCT.md).
 
 ## History
 
