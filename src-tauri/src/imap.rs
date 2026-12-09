@@ -150,6 +150,59 @@ fn role_of(name: &str, attributes: &[NameAttribute<'_>]) -> Option<String> {
     })
 }
 
+/// Fetch fresh mailbox metadata and validate before sending exactly one mutation.
+pub async fn mutate_folder(
+    session: &mut ImapSession,
+    mutation: crate::folder_management::Mutation<'_>,
+) -> AppResult<()> {
+    mutate_folder_on(session, mutation).await
+}
+
+async fn mutate_folder_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug>(
+    session: &mut Session<S>, mutation: crate::folder_management::Mutation<'_>,
+) -> AppResult<()> {
+    use async_imap::imap_proto::{MailboxDatum, Response, Status};
+    use crate::folder_management::{self, Mailbox, Mutation};
+
+    let destructive = !matches!(mutation, Mutation::Create(_));
+    if destructive && !session.capabilities().await?.has_str("SPECIAL-USE") {
+        return Err(AppError::Imap("Folder changes require server SPECIAL-USE support".into()));
+    }
+    // Read the tagged completion ourselves: async-imap's LIST stream discards
+    // its status, so it cannot distinguish an accepted request from NO/BAD.
+    let request = session.run_command(if destructive {
+        "LIST \"\" * RETURN (SPECIAL-USE)"
+    } else {
+        "LIST \"\" *"
+    }).await?;
+    let mut mailboxes = Vec::new();
+    loop {
+        let response = session.read_response().await?
+            .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
+        match response.parsed() {
+            Response::MailboxData(MailboxDatum::List(row)) => {
+                let protected = row.name_attributes.iter().any(|attribute| match attribute {
+                    NameAttribute::NoSelect | NameAttribute::NoInferiors | NameAttribute::Marked | NameAttribute::Unmarked => false,
+                    NameAttribute::Extension(value) if value.eq_ignore_ascii_case("\\HasChildren") || value.eq_ignore_ascii_case("\\HasNoChildren") => false,
+                    _ => true,
+                });
+                mailboxes.push(Mailbox { path: row.name.to_string(), delimiter: row.delimiter.as_deref().map(str::to_owned), protected });
+            }
+            Response::Done { tag, status, .. } if tag == &request => {
+                if *status != Status::Ok {
+                    return Err(AppError::Imap("Server refused folder metadata request".into()));
+                }
+                break;
+            }
+            Response::Data { status: Status::Bye, .. } => return Err(AppError::Network("server closed the connection".into())),
+            _ => {}
+        }
+    }
+    let command = folder_management::prepare(&mailboxes, mutation)?;
+    session.run_command_and_check_ok(command).await?;
+    Ok(())
+}
+
 pub async fn list_folders(session: &mut ImapSession) -> AppResult<Vec<Folder>> {
     let names: Vec<_> = session.list(Some(""), Some("*")).await?.try_collect().await?;
     let mut folders: Vec<Folder> = names
@@ -660,6 +713,62 @@ pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> AppResult<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn folder_transcript(caps: &str, list_status: &str, mutation: crate::folder_management::Mutation<'_>) -> (AppResult<()>, Vec<String>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (client, server) = tokio::io::duplex(4096);
+        let caps = caps.to_owned();
+        let list_status = list_status.to_owned();
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut read = BufReader::new(read);
+            let mut commands = Vec::new();
+            loop {
+                let mut line = String::new();
+                if read.read_line(&mut line).await.unwrap() == 0 { break; }
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                commands.push(command.to_owned());
+                let response = if command == "CAPABILITY" {
+                    format!("* CAPABILITY IMAP4rev1 {caps}\r\n{tag} OK capability\r\n")
+                } else if command.starts_with("LIST ") {
+                    format!("* LIST (\\HasChildren) \"/\" \"Work\"\r\n* LIST (\\HasNoChildren) \"/\" \"Work/Notes\"\r\n* LIST (\\Sent \\HasNoChildren) \"/\" \"Special\"\r\n{tag} {list_status} list\r\n")
+                } else { format!("{tag} OK done\r\n") };
+                write.write_all(response.as_bytes()).await.unwrap();
+            }
+            commands
+        });
+        let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let result = mutate_folder_on(&mut session, mutation).await;
+        drop(session);
+        let mut commands = server.await.unwrap();
+        assert!(commands.remove(0).starts_with("LOGIN "));
+        (result, commands)
+    }
+
+    #[tokio::test]
+    async fn folder_roles_use_parsed_list_and_request_special_use() {
+        use crate::folder_management::Mutation;
+        let (result, commands) = folder_transcript("SPECIAL-USE", "OK", Mutation::Rename("Work", "Projects")).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)", "RENAME \"Work\" \"Projects\""]);
+        let (result, commands) = folder_transcript("SPECIAL-USE", "OK", Mutation::Delete("Special")).await;
+        assert!(result.is_err());
+        assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
+    }
+
+    #[tokio::test]
+    async fn folder_refuses_untrusted_roles_but_allows_create() {
+        use crate::folder_management::Mutation;
+        let (result, commands) = folder_transcript("", "OK", Mutation::Delete("Work")).await;
+        assert!(result.is_err());
+        assert_eq!(commands, ["CAPABILITY"]);
+        let (result, commands) = folder_transcript("SPECIAL-USE", "NO", Mutation::Rename("Work", "Other")).await;
+        assert!(result.is_err());
+        assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
+        let (result, commands) = folder_transcript("", "OK", Mutation::Create("New")).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands, ["LIST \"\" *", "CREATE \"New\""]);
+    }
 
     // The server records every command until the client closes the duplex stream.
     async fn move_transcript(capabilities: &str, fail_store: bool) -> (AppResult<()>, Vec<String>) {

@@ -2,6 +2,7 @@ mod css;
 pub mod commands;
 pub mod compose;
 pub mod error;
+pub mod folder_management;
 pub mod imap;
 pub mod keychain;
 pub mod model;
@@ -112,6 +113,9 @@ pub fn run() {
             commands::add_google_account,
             commands::remove_account,
             commands::list_folders,
+            commands::create_folder,
+            commands::rename_folder,
+            commands::delete_folder,
             commands::list_messages,
             commands::folder_status,
             commands::list_unified_inbox,

@@ -1,17 +1,66 @@
 <script lang="ts">
   import { buildFolderTree } from "$lib/format";
+  import { canManageFolder, deletionMessage, deleteIfConfirmed } from "$lib/folder-actions";
+  import { errorMessage } from "$lib/api";
+  import { toasts } from "$lib/toast.svelte";
   import { mail } from "$lib/store.svelte";
   import { ui } from "$lib/ui.svelte";
-  import type { Account } from "$lib/types";
+  import type { Account, Folder } from "$lib/types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import FolderTree from "./FolderTree.svelte";
   import Icon from "./Icon.svelte";
   import Logo from "./Logo.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
+  import Modal from "./Modal.svelte";
 
   let menu = $state<{ x: number; y: number; account: Account } | null>(null);
   let confirmRemove = $state<Account | null>(null);
   let removing = $state(false);
+  let folderMenu = $state<{ x: number; y: number; account: Account; folder: Folder } | null>(null);
+  let folderForm = $state<{ mode: "create" | "rename"; account: Account; folder?: Folder } | null>(null);
+  let folderName = $state("");
+  let confirmFolder = $state<{ account: Account; folder: Folder } | null>(null);
+  let folderBusy = $state(false);
+
+  function openFolderForm(mode: "create" | "rename", account: Account, folder?: Folder) {
+    folderName = folder?.path ?? "";
+    folderForm = { mode, account, folder };
+  }
+
+  function folderMenuItems(account: Account, folder: Folder): MenuItem[] {
+    const disabled = !canManageFolder(folder, mail.folders[account.id] ?? []);
+    return [
+      { label: "Rename folder…", disabled, run: () => openFolderForm("rename", account, folder) },
+      { label: "Delete folder…", danger: true, disabled, run: () => (confirmFolder = { account, folder }) },
+    ];
+  }
+
+  async function saveFolder() {
+    if (!folderForm || folderBusy || !folderName.trim()) return;
+    const { mode, account, folder } = folderForm;
+    folderBusy = true;
+    try {
+      if (mode === "create") await mail.createFolder(account.id, folderName);
+      else if (folder) await mail.renameFolder(account.id, folder.path, folderName);
+      toasts.success(mode === "create" ? "Folder created" : "Folder renamed");
+      folderForm = null;
+    } catch (error) {
+      toasts.error(`Could not ${mode} folder: ${errorMessage(error)}`);
+    } finally { folderBusy = false; }
+  }
+
+  async function removeFolder() {
+    if (!confirmFolder || folderBusy) return;
+    const { account, folder } = confirmFolder;
+    folderBusy = true;
+    try {
+      await deleteIfConfirmed(true, account.id, folder.path, (id, path) => mail.deleteFolder(id, path));
+      toasts.success("Folder deleted");
+      confirmFolder = null;
+    } catch (error) {
+      toasts.error(`Could not delete folder: ${errorMessage(error)}`);
+    } finally { folderBusy = false; }
+  }
 
   function openMenu(account: Account, x: number, y: number) {
     menu = { account, x, y };
@@ -19,6 +68,7 @@
 
   function menuItems(account: Account): MenuItem[] {
     return [
+      { label: "New folder…", icon: "plus", run: () => openFolderForm("create", account) },
       { label: "Refresh folders", icon: "refresh", run: () => void mail.loadFolders(account.id) },
       { label: "Remove account…", icon: "trash", danger: true, run: () => (confirmRemove = account) },
     ];
@@ -129,6 +179,7 @@
                 selectedPath={mail.current?.accountId === account.id ? mail.current.folder : null}
                 onselect={(path) => mail.selectFolder(account.id, path)}
                 unseen={(path) => mail.unseenOf(account.id, path)}
+                onoptions={(folder, x, y) => (folderMenu = { account, folder, x, y })}
               />
             {/if}
           </div>
@@ -161,6 +212,30 @@
   <Menu x={menu.x} y={menu.y} label="Account options" items={menuItems(menu.account)} onclose={() => (menu = null)} />
 {/if}
 
+{#if folderMenu}
+  <Menu x={folderMenu.x} y={folderMenu.y} label="Folder options" items={folderMenuItems(folderMenu.account, folderMenu.folder)} onclose={() => (folderMenu = null)} />
+{/if}
+
+{#if folderForm}
+  <Modal label={folderForm.mode === "create" ? "New folder" : "Rename folder"} onrequestclose={() => !folderBusy && (folderForm = null)}>
+    <form class="folder-form" onsubmit={(event) => { event.preventDefault(); void saveFolder(); }}>
+      <h2>{folderForm.mode === "create" ? "New folder" : "Rename folder"}</h2>
+      <p>Account: {folderForm.account.email}</p>
+      <label class="field" for="folder-name">Full folder path</label>
+      <input id="folder-name" class="input" bind:value={folderName} required disabled={folderBusy} autocomplete="off" />
+      <p class="folder-hint">For nested folders, use the hierarchy delimiter supplied by your mail server.</p>
+      <div class="folder-actions">
+        <button class="btn" type="button" disabled={folderBusy} onclick={() => (folderForm = null)}>Cancel</button>
+        <button class="btn primary" type="submit" disabled={folderBusy || !folderName.trim()}>{folderForm.mode === "create" ? "Create" : "Rename"}</button>
+      </div>
+    </form>
+  </Modal>
+{/if}
+
+{#if confirmFolder}
+  <ConfirmDialog title="Delete folder?" message={deletionMessage(confirmFolder.account.email, confirmFolder.folder.path)} confirmLabel="Delete folder" danger busy={folderBusy} onconfirm={removeFolder} oncancel={() => !folderBusy && (confirmFolder = null)} />
+{/if}
+
 {#if confirmRemove}
   <ConfirmDialog
     title="Remove {confirmRemove.email}?"
@@ -174,6 +249,12 @@
 {/if}
 
 <style>
+  .folder-form { padding: var(--space-5) var(--space-6) var(--space-4); }
+  .folder-form h2 { margin: 0 0 var(--space-2); font-size: var(--text-lg); }
+  .folder-form p { color: var(--text-secondary); }
+  .folder-form .input { width: 100%; }
+  .folder-hint { font-size: var(--text-sm); }
+  .folder-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
   .sidebar {
     display: flex;
     flex-direction: column;

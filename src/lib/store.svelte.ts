@@ -274,6 +274,39 @@ class MailStore {
     }
   }
 
+  async createFolder(accountId: string, name: string) {
+    await api.createFolder(accountId, name);
+    await this.loadFolders(accountId);
+  }
+
+  private clearChangedFolder(accountId: string, folder: string, delimiter: string | null) {
+    const inTree = (path: string) => path === folder || (!!delimiter && path.startsWith(folder + delimiter));
+    for (const key of this.detailCache.keys()) {
+      const [id, path] = key.split("\u0000");
+      if (id === accountId && inTree(path)) this.detailCache.delete(key);
+    }
+    if (!this.unified && this.current?.accountId === accountId && inTree(this.current.folder)) {
+      this.current = null;
+      this.searchActive = false;
+      this.searchQuery = "";
+      this.resetList();
+    }
+  }
+
+  async renameFolder(accountId: string, folder: string, name: string) {
+    const delimiter = this.folders[accountId]?.find((f) => f.path === folder)?.delimiter ?? null;
+    await api.renameFolder(accountId, folder, name);
+    this.clearChangedFolder(accountId, folder, delimiter);
+    await this.loadFolders(accountId);
+  }
+
+  async deleteFolder(accountId: string, folder: string) {
+    const delimiter = this.folders[accountId]?.find((f) => f.path === folder)?.delimiter ?? null;
+    await api.deleteFolder(accountId, folder);
+    this.clearChangedFolder(accountId, folder, delimiter);
+    await this.loadFolders(accountId);
+  }
+
   toggleAccount(accountId: string) {
     const open = !this.expanded[accountId];
     this.expanded[accountId] = open;

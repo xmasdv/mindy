@@ -27,6 +27,7 @@ Gmail OAuth currently runs in Google's testing mode: access is limited to regist
 
 - **All inboxes** (shown with two or more accounts) merges every account's INBOX, newest first. An account that is offline is reported without hiding the others.
 - Select messages with the checkboxes, Ctrl-click, or Shift-click; use the selection toolbar to mark them read or unread, or move them to a folder. Dragging selected messages to a folder also moves them. Moves are limited to one account and require server MOVE or UIDPLUS support.
+- Use an account's options menu to create a folder, or a folder's options button to rename or delete it on that account's server. Enter the full mailbox path, using the server's own hierarchy delimiter for nested folders. INBOX and server-designated special-use folders are protected. Deleting a folder requires confirmation and can permanently remove its contents; check the server before retrying if a connection is lost during an operation.
 - Unread counts come straight from the server (IMAP STATUS) and show next to each folder.
 - While Mindy runs, each account keeps one extra connection open (IMAP IDLE) to learn about new mail immediately and show a desktop notification. Notifications can be switched off in the sidebar; the only thing saved is that on/off choice.
 
