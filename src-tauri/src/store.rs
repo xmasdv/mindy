@@ -33,28 +33,32 @@ impl AccountStore {
 
     /// Replaces the saved accounts atomically.
     pub fn save(&self, accounts: &[Account]) -> AppResult<()> {
-        let storage = |e: std::io::Error| AppError::Storage(e.to_string());
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(storage)?;
-        }
         let json = serde_json::to_vec_pretty(accounts)
             .map_err(|e| AppError::Storage(e.to_string()))?;
-        // Write a temporary sibling and rename it over the target so a crash
-        // never leaves a half-written settings file.
-        let temp = self.path.with_extension("json.tmp");
-        let written = (|| {
-            use std::io::Write;
-            let mut file = std::fs::File::create(&temp)?;
-            file.write_all(&json)?;
-            file.sync_all()?;
-            drop(file);
-            std::fs::rename(&temp, &self.path)
-        })();
-        if written.is_err() {
-            let _ = std::fs::remove_file(&temp);
-        }
-        written.map_err(storage)
+        write_atomic(&self.path, &json)
     }
+}
+
+/// Writes a settings file atomically: a temporary sibling is written and
+/// renamed over the target, so a crash never leaves a half-written file.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> AppResult<()> {
+    let storage = |e: std::io::Error| AppError::Storage(e.to_string());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(storage)?;
+    }
+    let temp = path.with_extension("json.tmp");
+    let written = (|| {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written.map_err(storage)
 }
 
 /// Checks a new account against the rules and the existing accounts.

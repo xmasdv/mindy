@@ -152,10 +152,47 @@ pub struct OutgoingMessage {
     #[serde(default)]
     pub bcc: Vec<String>,
     pub subject: String,
+    /// Plain-text body. Ignored when `html` is set (the text alternative is
+    /// derived from the HTML).
+    #[serde(default)]
     pub body: String,
+    /// Rich-text body; the message is sent as multipart/alternative.
+    #[serde(default)]
+    pub html: Option<String>,
     pub in_reply_to: Option<String>,
     #[serde(default)]
     pub references: Vec<String>,
+    /// Files from disk, read at send time.
+    #[serde(default)]
+    pub attachments: Vec<AttachmentRef>,
+    /// Attachments of the message being forwarded, fetched from the server.
+    #[serde(default)]
+    pub forward_attachments: Option<ForwardAttachments>,
+}
+
+/// A file on disk to attach.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AttachmentRef {
+    pub path: String,
+}
+
+/// A file the user picked to attach.
+#[derive(Debug, Clone, Serialize)]
+pub struct AttachmentFile {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+}
+
+/// Attachments to carry over when forwarding.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardAttachments {
+    pub account_id: String,
+    pub folder: String,
+    pub uid: u32,
+    /// Attachment indexes as reported by `get_message`.
+    pub indexes: Vec<usize>,
 }
 
 #[cfg(test)]

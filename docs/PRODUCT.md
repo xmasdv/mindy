@@ -33,9 +33,10 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 | Accounts | Generic IMAP/SMTP with password (or app password); Gmail via OAuth 2.0 (PKCE) |
 | Navigation | Folder tree per account |
 | Reading | Paged message list (newest first), server-side search, sanitized HTML reader |
-| Writing | Compose, reply, forward (SMTP) |
+| Writing | Rich-text composer (bold, italic, underline, links, lists, quotes) sent as HTML with a plain-text alternative; reply, forward (SMTP) |
+| Signatures | Several named HTML signatures, a default per account, a picker in the composer |
 | Triage | Flags (read, starred, answered), move, delete (to Trash; permanent when already in Trash) |
-| Attachments | Save to a user-chosen path |
+| Attachments | Save to a user-chosen path; attach files when composing (25 MB total); forwards carry the original's attachments |
 
 ## Non-goals for the MVP
 

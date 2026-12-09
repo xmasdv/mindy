@@ -3,6 +3,7 @@
   import Composer from "$lib/components/Composer.svelte";
   import MessageList from "$lib/components/MessageList.svelte";
   import Reader from "$lib/components/Reader.svelte";
+  import SettingsDialog from "$lib/components/SettingsDialog.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import Toasts from "$lib/components/Toasts.svelte";
   import Welcome from "$lib/components/Welcome.svelte";
@@ -77,7 +78,7 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (mail.compose || mail.addAccountOpen || document.querySelector("dialog[open]")) return;
+    if (mail.compose || mail.addAccountOpen || mail.settingsOpen || document.querySelector("dialog[open]")) return;
     const target = event.target as HTMLElement | null;
     if (isEditable(target) || target?.closest?.("[role=menu]")) return;
     const onControl = !!target?.closest?.("button, a, summary, [role=slider]");
@@ -173,6 +174,10 @@
 
 {#if mail.addAccountOpen}
   <AddAccountDialog onclose={() => (mail.addAccountOpen = false)} />
+{/if}
+
+{#if mail.settingsOpen}
+  <SettingsDialog onclose={() => (mail.settingsOpen = false)} />
 {/if}
 
 {#if mail.compose}

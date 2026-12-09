@@ -174,6 +174,14 @@ export function buildFolderTree(folders: Folder[]): FolderNode[] {
 
 export type ComposeMode = "new" | "reply" | "replyAll" | "forward";
 
+/** An attachment of the forwarded message, shown as a removable chip. */
+export interface ForwardChip {
+  /** Index reported by `get_message`. */
+  index: number;
+  filename: string;
+  size: number;
+}
+
 export interface ComposeDraft {
   mode: ComposeMode;
   accountId: string;
@@ -181,11 +189,20 @@ export interface ComposeDraft {
   cc: string;
   bcc: string;
   subject: string;
-  body: string;
+  /** HTML of the quoted original (reply) or forwarded message; goes below the signature. */
+  quote: string;
   inReplyTo: string | null;
   references: string[];
-  /** Number of attachments on a forwarded message (not re-sent). */
-  droppedAttachments: number;
+  /** The forwarded message and its attachments; null unless forwarding. */
+  forward: { accountId: string; folder: string; uid: number; attachments: ForwardChip[] } | null;
+}
+
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 export function emptyDraft(accountId: string): ComposeDraft {
@@ -196,10 +213,10 @@ export function emptyDraft(accountId: string): ComposeDraft {
     cc: "",
     bcc: "",
     subject: "",
-    body: "",
+    quote: "",
     inReplyTo: null,
     references: [],
-    droppedAttachments: 0,
+    forward: null,
   };
 }
 
@@ -209,13 +226,6 @@ function prefixed(subject: string, prefix: "Re" | "Fwd"): string {
   return re.test(s) ? s : `${prefix}: ${s}`;
 }
 
-function quote(text: string): string {
-  return text
-    .replace(/\r\n/g, "\n")
-    .split("\n")
-    .map((line) => (line.startsWith(">") ? `>${line}` : `> ${line}`))
-    .join("\n");
-}
 
 function dedupe(list: Address[], exclude: Set<string>): Address[] {
   const seen = new Set(exclude);
@@ -252,16 +262,15 @@ export function replyDraft(account: Account, msg: MessageDetail, all: boolean): 
     cc: formatAddressList(cc),
     bcc: "",
     subject: prefixed(msg.subject, "Re"),
-    body: `\n\n${header}\n${quote(msg.text)}`,
+    quote: `<p>${escapeHtml(header)}</p><blockquote>${msg.html}</blockquote>`,
     inReplyTo: msg.messageId,
     references: msg.messageId ? [...msg.references, msg.messageId] : [...msg.references],
-    droppedAttachments: 0,
+    forward: null,
   };
 }
 
 export function forwardDraft(account: Account, msg: MessageDetail): ComposeDraft {
   const lines = [
-    "---------- Forwarded message ----------",
     `From: ${formatAddressList(msg.from)}`,
     msg.date ? `Date: ${formatFullDate(msg.date)}` : null,
     `Subject: ${msg.subject}`,
@@ -275,9 +284,17 @@ export function forwardDraft(account: Account, msg: MessageDetail): ComposeDraft
     cc: "",
     bcc: "",
     subject: prefixed(msg.subject, "Fwd"),
-    body: `\n\n${lines.join("\n")}\n\n${msg.text}`,
+    quote:
+      `<p>---------- Forwarded message ----------</p>` +
+      `<p>${lines.map(escapeHtml).join("<br>")}</p>` +
+      `<blockquote>${msg.html}</blockquote>`,
     inReplyTo: null,
     references: [],
-    droppedAttachments: msg.attachments.length,
+    forward: {
+      accountId: account.id,
+      folder: msg.folder,
+      uid: msg.uid,
+      attachments: msg.attachments.map((a) => ({ index: a.index, filename: a.filename, size: a.size })),
+    },
   };
 }

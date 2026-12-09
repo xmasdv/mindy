@@ -122,6 +122,9 @@
     <button type="button" class="add" onclick={() => (mail.addAccountOpen = true)}>
       <Icon name="plus" size={15} /> Add account
     </button>
+    <button type="button" class="add" onclick={() => (mail.settingsOpen = true)}>
+      <Icon name="gear" size={15} /> Settings
+    </button>
   </div>
 </nav>
 

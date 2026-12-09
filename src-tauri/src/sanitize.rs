@@ -30,7 +30,12 @@ const GENERIC_ATTRIBUTES: &[&str] = &[
     "dir", "height", "lang", "rowspan", "style", "title", "valign", "width",
 ];
 
-static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
+static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| cleaner(false));
+
+/// Like [`CLEANER`] but keeps `https` images, for HTML the user writes.
+static AUTHOR_CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| cleaner(true));
+
+fn cleaner(allow_https_images: bool) -> ammonia::Builder<'static> {
     let mut tag_attributes = HashMap::new();
     tag_attributes.insert("a", HashSet::from(["href", "name"]));
     tag_attributes.insert("img", HashSet::from(["src", "alt"]));
@@ -49,15 +54,27 @@ static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
         .url_relative(ammonia::UrlRelative::Deny)
         .link_rel(Some("noopener noreferrer"))
         .strip_comments(true)
-        .attribute_filter(filter_attribute);
+        .attribute_filter(move |element, attribute, value| {
+            filter_attribute(element, attribute, value, allow_https_images)
+        });
     builder
-});
+}
 
-fn filter_attribute<'u>(element: &str, attribute: &str, value: &'u str) -> Option<Cow<'u, str>> {
+fn filter_attribute<'u>(
+    element: &str,
+    attribute: &str,
+    value: &'u str,
+    allow_https_images: bool,
+) -> Option<Cow<'u, str>> {
     let lower = value.trim().to_ascii_lowercase();
     match (element, attribute) {
-        // Remote images are tracking beacons; only inline images render.
-        ("img", "src") if !lower.starts_with("data:") => None,
+        // Remote images are tracking beacons; only inline images render
+        // (and https images the sender chose, in HTML the user writes).
+        ("img", "src")
+            if !lower.starts_with("data:") && !(allow_https_images && lower.starts_with("https://")) =>
+        {
+            None
+        }
         ("a", "href") if lower.starts_with("data:") => None,
         // CSS can fetch remote resources or run legacy expressions.
         (_, "style")
@@ -81,6 +98,13 @@ fn filter_attribute<'u>(element: &str, attribute: &str, value: &'u str) -> Optio
 /// `http`, `https`, and `mailto` targets so the UI can open them externally.
 pub fn sanitize_html(html: &str) -> String {
     CLEANER.clean(html).to_string()
+}
+
+/// Sanitizes HTML the user writes (signatures and outgoing bodies): like
+/// [`sanitize_html`], but `https` images are kept because the sender chose
+/// them. Scripts, forms, frames, event handlers and remote CSS stay removed.
+pub fn sanitize_signature_html(html: &str) -> String {
+    AUTHOR_CLEANER.clean(html).to_string()
 }
 
 /// Escapes plain text and keeps its line breaks, for text-only messages.
@@ -170,6 +194,27 @@ mod tests {
             assert!(!out.to_ascii_lowercase().contains("javascript"), "{case} -> {out}");
             assert!(!out.contains("onerror"), "{case} -> {out}");
         }
+    }
+
+    #[test]
+    fn signatures_keep_https_and_inline_images_but_nothing_active() {
+        let out = sanitize_signature_html(
+            r#"<p onclick="x()">Hi <b>there</b></p><script>alert(1)</script><img src="https://ok.example/logo.png" alt="logo"><img src="data:image/png;base64,AAAA"><img src="http://plain.example/a.png"><img src="javascript:alert(1)"><p style="background:url(https://x.example/a.png)">t</p><iframe src="https://x.example"></iframe>"#,
+        );
+        assert!(out.contains("<b>there</b>"), "{out}");
+        assert!(out.contains(r#"src="https://ok.example/logo.png""#), "{out}");
+        assert!(out.contains("data:image/png;base64,AAAA"), "{out}");
+        assert!(!out.contains("plain.example"), "{out}");
+        assert!(!out.contains("script"), "{out}");
+        assert!(!out.contains("onclick"), "{out}");
+        assert!(!out.contains("x.example"), "{out}");
+        assert!(!out.contains("iframe"), "{out}");
+    }
+
+    #[test]
+    fn message_sanitizer_still_blocks_https_images() {
+        let out = sanitize_html(r#"<img src="https://ok.example/logo.png">"#);
+        assert!(!out.contains("ok.example"), "{out}");
     }
 
     #[test]

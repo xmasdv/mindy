@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod compose;
 pub mod error;
 pub mod imap;
 pub mod keychain;
@@ -6,6 +7,7 @@ pub mod model;
 pub mod oauth;
 pub mod paging;
 pub mod sanitize;
+pub mod signatures;
 pub mod smtp;
 pub mod state;
 pub mod store;
@@ -33,6 +35,7 @@ pub fn run() {
                 eprintln!("mindy: starting without accounts: {e}");
                 Vec::new()
             });
+            app.manage(signatures::SignatureStore::new(&dir));
             app.manage(state::AppState::new(
                 store,
                 accounts,
@@ -55,6 +58,12 @@ pub fn run() {
             commands::delete_messages,
             commands::send_message,
             commands::save_attachment,
+            commands::pick_attachments,
+            commands::describe_attachments,
+            commands::list_signatures,
+            commands::save_signature,
+            commands::delete_signature,
+            commands::set_default_signature,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -6,13 +6,15 @@ use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::compose;
 use crate::error::{AppError, AppResult};
 use crate::imap::{self, Credential};
 use crate::model::{
-    Account, AuthMethod, Folder, MessageDetail, MessagePage, NewPasswordAccount, OutgoingMessage,
-    Security, ServerConfig,
+    Account, AttachmentFile, AuthMethod, Folder, MessageDetail, MessagePage, NewPasswordAccount,
+    OutgoingMessage, Security, ServerConfig,
 };
 use crate::oauth::{self, GoogleClient};
+use crate::signatures::{Signature, SignatureStore, Signatures};
 use crate::smtp;
 use crate::state::AppState;
 
@@ -104,8 +106,17 @@ pub async fn add_google_account(
 }
 
 #[tauri::command]
-pub async fn remove_account(state: State<'_, AppState>, account_id: String) -> AppResult<()> {
-    state.remove_account(&account_id).await
+pub async fn remove_account(
+    state: State<'_, AppState>,
+    signatures: State<'_, SignatureStore>,
+    account_id: String,
+) -> AppResult<()> {
+    state.remove_account(&account_id).await?;
+    if let Err(e) = signatures.forget_account(&account_id) {
+        // The account is already gone; a stale default is harmless.
+        eprintln!("mindy: could not clear the signature default: {e}");
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -225,7 +236,19 @@ pub async fn delete_messages(
 pub async fn send_message(state: State<'_, AppState>, message: OutgoingMessage) -> AppResult<()> {
     let account = state.account(&message.account_id).await?;
     let credential = state.credential(&account).await?;
-    let raw = smtp::send(&account, &credential, &message).await?;
+    let mut files = compose::load_attachments(&message.attachments).await?;
+    if let Some(forward) = message.forward_attachments.as_ref().filter(|f| !f.indexes.is_empty()) {
+        // The original's attachments come from the server; nothing is cached on disk.
+        let fetched = state
+            .with_session(&forward.account_id, |s| {
+                let (folder, indexes) = (forward.folder.clone(), forward.indexes.clone());
+                let uid = forward.uid;
+                Box::pin(async move { imap::get_attachments(s, &folder, uid, &indexes).await })
+            })
+            .await?;
+        files.extend(fetched);
+    }
+    let raw = smtp::send(&account, &credential, &message, &files).await?;
     // Gmail files sent mail itself; other servers need the copy appended.
     if !account.imap.host.eq_ignore_ascii_case(GMAIL_IMAP_HOST) {
         let appended = state
@@ -241,6 +264,58 @@ pub async fn send_message(state: State<'_, AppState>, message: OutgoingMessage) 
         }
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn pick_attachments(app: AppHandle) -> AppResult<Vec<AttachmentFile>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_files(move |picked| {
+        let _ = tx.send(picked);
+    });
+    let Some(picked) = rx.await.ok().flatten() else {
+        return Ok(Vec::new());
+    };
+    picked
+        .into_iter()
+        .map(|p| {
+            let path = p
+                .into_path()
+                .map_err(|e| AppError::Invalid(format!("Cannot attach that file: {e}")))?;
+            compose::attachment_file(&path)
+        })
+        .collect()
+}
+
+/// Name and size of files dropped on the composer.
+#[tauri::command]
+pub fn describe_attachments(paths: Vec<String>) -> AppResult<Vec<AttachmentFile>> {
+    paths.iter().map(|p| compose::attachment_file(std::path::Path::new(p))).collect()
+}
+
+#[tauri::command]
+pub fn list_signatures(store: State<'_, SignatureStore>) -> AppResult<Signatures> {
+    store.list()
+}
+
+#[tauri::command]
+pub fn save_signature(store: State<'_, SignatureStore>, signature: Signature) -> AppResult<Signature> {
+    store.save(signature)
+}
+
+#[tauri::command]
+pub fn delete_signature(store: State<'_, SignatureStore>, id: String) -> AppResult<()> {
+    store.delete(&id)
+}
+
+#[tauri::command]
+pub async fn set_default_signature(
+    state: State<'_, AppState>,
+    store: State<'_, SignatureStore>,
+    account_id: String,
+    signature_id: Option<String>,
+) -> AppResult<()> {
+    state.account(&account_id).await?;
+    store.set_default(&account_id, signature_id.as_deref())
 }
 
 /// Keeps only the final path segment and removes characters Windows and

@@ -9,6 +9,8 @@ import type {
   MessageSummary,
   NewPasswordAccount,
   OutgoingMessage,
+  Signature,
+  SignaturesData,
 } from "./types";
 
 type Args = Record<string, unknown>;
@@ -77,6 +79,14 @@ const subjects = [
   "Fwd: Contract for review",
   "Weekly digest",
 ];
+
+const signatureData: SignaturesData = {
+  signatures: [
+    { id: "sig-1", name: "Work", html: "<p><b>Ada Lovelace</b><br>Analytical Engines Ltd.</p>" },
+    { id: "sig-2", name: "Personal", html: "<p>Ada</p>" },
+  ],
+  defaults: { "demo-1": "sig-1" },
+};
 
 const store = new Map<string, MockMessage[]>();
 let nextUid = 5000;
@@ -262,6 +272,42 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "send_message": {
       const message = args.message as OutgoingMessage;
       if (!message.to.length) throw "At least one recipient is required";
+      return null;
+    }
+    case "pick_attachments":
+      return [{ path: "C:\\Users\\demo\\Documents\\notes.txt", name: "notes.txt", size: 1_234 }];
+    case "describe_attachments":
+      return (args.paths as string[]).map((path) => ({
+        path,
+        name: path.split(/[\\/]/).pop() ?? path,
+        size: 2_048,
+      }));
+    case "list_signatures":
+      return structuredClone(signatureData);
+    case "save_signature": {
+      const input = args.signature as Signature;
+      if (!input.name.trim()) throw "Signature name is required";
+      if (!input.id) {
+        const created = { ...input, id: `sig-${Date.now()}`, name: input.name.trim() };
+        signatureData.signatures.push(created);
+        return created;
+      }
+      const existing = signatureData.signatures.find((s) => s.id === input.id);
+      if (!existing) throw "Signature not found";
+      Object.assign(existing, { name: input.name.trim(), html: input.html });
+      return { ...existing };
+    }
+    case "delete_signature": {
+      signatureData.signatures = signatureData.signatures.filter((s) => s.id !== args.id);
+      for (const [account, id] of Object.entries(signatureData.defaults)) {
+        if (id === args.id) delete signatureData.defaults[account];
+      }
+      return null;
+    }
+    case "set_default_signature": {
+      const accountId = str(args, "accountId");
+      if (args.signatureId) signatureData.defaults[accountId] = str(args, "signatureId");
+      else delete signatureData.defaults[accountId];
       return null;
     }
     case "save_attachment":

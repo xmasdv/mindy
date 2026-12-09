@@ -2,7 +2,7 @@
 import { api, errorMessage, PAGE_SIZE } from "./api";
 import { emptyDraft, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { toasts } from "./toast.svelte";
-import type { Account, Folder, MessageDetail, MessageSummary } from "./types";
+import type { Account, Folder, ForwardAttachments, MessageDetail, MessageSummary, Signature } from "./types";
 
 interface Location {
   accountId: string;
@@ -46,6 +46,12 @@ class MailStore {
 
   compose = $state<ComposeDraft | null>(null);
   addAccountOpen = $state(false);
+  settingsOpen = $state(false);
+
+  /** Saved signatures and the default signature id per account id (settings, not mail). */
+  signatures = $state<Signature[]>([]);
+  signatureDefaults = $state<Record<string, string>>({});
+  private signaturesLoading: Promise<void> | null = null;
 
   /** In-memory only; cleared when the app closes. */
   private detailCache = new Map<string, MessageDetail>();
@@ -78,6 +84,7 @@ class MailStore {
 
   async init() {
     await this.loadAccounts();
+    void this.ensureSignatures();
     const first = this.accounts[0];
     if (first) await this.expandAndOpenInbox(first.id);
   }
@@ -142,6 +149,7 @@ class MailStore {
       if (key.startsWith(`${accountId}\u0000`)) this.detailCache.delete(key);
     }
     if (this.compose?.accountId === accountId) this.compose = null;
+    delete this.signatureDefaults[accountId];
     if (this.current?.accountId === accountId) {
       this.current = null;
       this.resetList();
@@ -441,16 +449,69 @@ class MailStore {
       mode === "forward" ? forwardDraft(account, detail) : replyDraft(account, detail, mode === "replyAll");
   }
 
-  async send(draft: ComposeDraft, recipients: { to: string[]; cc: string[]; bcc: string[] }) {
+  // ---------- Signatures ----------
+
+  /** Loads the saved signatures once; later calls reuse the result. */
+  ensureSignatures(): Promise<void> {
+    this.signaturesLoading ??= this.loadSignatures();
+    return this.signaturesLoading;
+  }
+
+  async loadSignatures() {
+    try {
+      const data = await api.listSignatures();
+      this.signatures = data.signatures;
+      this.signatureDefaults = data.defaults;
+    } catch (e) {
+      this.signaturesLoading = null;
+      toasts.error(`Could not load signatures: ${errorMessage(e)}`);
+    }
+  }
+
+  defaultSignature(accountId: string): Signature | null {
+    const id = this.signatureDefaults[accountId];
+    return this.signatures.find((s) => s.id === id) ?? null;
+  }
+
+  async saveSignature(signature: Signature): Promise<Signature> {
+    const saved = await api.saveSignature(signature);
+    const i = this.signatures.findIndex((s) => s.id === saved.id);
+    if (i >= 0) this.signatures[i] = saved;
+    else this.signatures.push(saved);
+    return saved;
+  }
+
+  async deleteSignature(id: string) {
+    await api.deleteSignature(id);
+    this.signatures = this.signatures.filter((s) => s.id !== id);
+    for (const [accountId, signatureId] of Object.entries(this.signatureDefaults)) {
+      if (signatureId === id) delete this.signatureDefaults[accountId];
+    }
+  }
+
+  async setDefaultSignature(accountId: string, signatureId: string | null) {
+    await api.setDefaultSignature(accountId, signatureId);
+    if (signatureId) this.signatureDefaults[accountId] = signatureId;
+    else delete this.signatureDefaults[accountId];
+  }
+
+  async send(
+    draft: ComposeDraft,
+    recipients: { to: string[]; cc: string[]; bcc: string[] },
+    content: { html: string; text: string; attachments: { path: string }[]; forward: ForwardAttachments | null },
+  ) {
     await api.sendMessage({
       accountId: draft.accountId,
       to: recipients.to,
       cc: recipients.cc,
       bcc: recipients.bcc,
       subject: draft.subject,
-      body: draft.body,
+      body: content.text,
+      html: content.html,
       inReplyTo: draft.inReplyTo,
       references: draft.references,
+      attachments: content.attachments,
+      forwardAttachments: content.forward ?? undefined,
     });
     toasts.success("Message sent");
     if ((draft.mode === "reply" || draft.mode === "replyAll") && this.detail) {
