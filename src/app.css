@@ -60,9 +60,9 @@
 
   --text-primary: var(--ink-900);
   --text-secondary: var(--ink-600);
-  --text-disabled: #8a93a0;
+  --text-disabled: #5b6678; /* hints and placeholders: AA (>= 4.5:1) on every light surface */
   --text-inverse: var(--warm-canvas);
-  --text-link: var(--brand-teal-600);
+  --text-link: #086b69; /* teal-600 darkened: AA on warm-surface as well as warm-canvas */
 
   --border-subtle: #e9e4da;
   --border-default: var(--warm-line);
@@ -116,8 +116,9 @@
   --skeleton-shine: rgba(23, 32, 51, 0.03);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+/* Dark theme: applied when data-theme="dark" (set from the saved choice or the
+   system preference by src/lib/theme.svelte.ts). */
+:root[data-theme="dark"] {
     color-scheme: dark;
     --canvas-app: #0b1322;
     --canvas-content: #0f1828;
@@ -181,7 +182,6 @@
 
     --skeleton: rgba(230, 235, 242, 0.07);
     --skeleton-shine: rgba(230, 235, 242, 0.03);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -316,10 +316,8 @@ button {
 .btn.danger:hover:not(:disabled) {
   filter: brightness(0.92);
 }
-@media (prefers-color-scheme: dark) {
-  .btn.danger {
-    color: #2a0a07;
-  }
+:root[data-theme="dark"] .btn.danger {
+  color: #2a0a07;
 }
 .btn.quiet {
   border-color: transparent;

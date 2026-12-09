@@ -44,6 +44,8 @@ class MailStore {
   detailLoading = $state(false);
   detailError = $state<string | null>(null);
 
+  trustedSenders = $state<string[]>([]);
+
   compose = $state<ComposeDraft | null>(null);
   addAccountOpen = $state(false);
 
@@ -327,6 +329,60 @@ class MailStore {
     } finally {
       if (token === this.detailToken) this.detailLoading = false;
     }
+  }
+
+  /** Re-fetches the open message with remote images shown (this message only). */
+  async showRemoteImages() {
+    const loc = this.current;
+    const uid = this.openUid;
+    if (!loc || uid === null) return;
+    const token = ++this.detailToken;
+    try {
+      const detail = await api.getMessage(loc.accountId, loc.folder, uid, true);
+      this.detailCache.set(this.cacheKey(loc.accountId, loc.folder, uid), detail);
+      if (token === this.detailToken) this.detail = detail;
+    } catch (e) {
+      toasts.error(`Could not load images: ${errorMessage(e)}`);
+    }
+  }
+
+  async loadTrustedSenders() {
+    try {
+      this.trustedSenders = await api.listTrustedSenders();
+    } catch (e) {
+      toasts.error(`Could not load trusted senders: ${errorMessage(e)}`);
+    }
+  }
+
+  /** Always show images from this sender, then reload the open message. */
+  async trustSender(email: string) {
+    try {
+      await api.trustSender(email);
+    } catch (e) {
+      toasts.error(`Could not trust sender: ${errorMessage(e)}`);
+      return;
+    }
+    this.detailCache.clear(); // cached messages from this sender were fetched with images blocked
+    await this.loadTrustedSenders();
+    await this.showRemoteImages();
+    toasts.success(`Images from ${email} will be shown`);
+  }
+
+  async untrustSender(email: string) {
+    try {
+      await api.untrustSender(email);
+    } catch (e) {
+      toasts.error(`Could not remove sender: ${errorMessage(e)}`);
+      return;
+    }
+    this.detailCache.clear();
+    await this.loadTrustedSenders();
+  }
+
+  /** Toggles read state of the cursor (or open) message. */
+  toggleRead(uid: number) {
+    const m = this.find(uid);
+    if (m) void this.setSeen(uid, !m.seen);
   }
 
   // ---------- Optimistic message actions ----------

@@ -25,8 +25,29 @@ Gmail OAuth currently runs in Google's testing mode: access is limited to regist
 ## Privacy and safety
 
 - HTML email is sanitized and displayed without scripts.
-- Remote images and other remote content are blocked.
+- Remote images and other remote content are blocked. Show images for one message, or always for a sender you trust (Settings > Privacy).
 - Mindy sends no telemetry.
+
+## Keyboard shortcuts
+
+Thunderbird-style; press `?` or `Ctrl+/` in the app for the full list.
+
+| Keys | Action |
+|---|---|
+| `Ctrl+N` / `Ctrl+M` | New message |
+| `Ctrl+R` / `Ctrl+Shift+R` / `Ctrl+L` | Reply / reply all / forward |
+| `Ctrl+K` / `Ctrl+F` | Search |
+| `Ctrl+Enter` | Send (composer) |
+| `Esc` | Close message, composer, or dialog |
+| `M` / `S` / `Delete` | Toggle read / toggle star / delete |
+| `F5` / `Ctrl+T` | Get messages |
+| `↑` `↓` or `J` `K`, `Enter` | Move in the list, open |
+
+Single-letter keys are off while typing or when a dialog is open.
+
+## Themes
+
+Light, Dark, or System (follows Windows; the default). Choose in Settings (gear in the sidebar). Message HTML always renders on a white sheet so it stays readable in both themes.
 
 ## Development
 

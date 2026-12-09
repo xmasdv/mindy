@@ -19,6 +19,8 @@
       overflow-wrap: anywhere; word-break: break-word;
     }
     img, video { max-width: 100%; height: auto; }
+    /* Blocked remote images lose their src in the sanitizer; hide the empty box and alt text. */
+    img:not([src]) { display: none; }
     table { max-width: 100%; }
     pre, code { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; font-size: 13px; white-space: pre-wrap; }
     blockquote { margin: 8px 0; padding: 0 0 0 12px; border-left: 3px solid #d8d2c7; color: #526071; }

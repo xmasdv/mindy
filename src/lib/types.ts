@@ -74,6 +74,9 @@ export interface AttachmentInfo {
   size: number;
 }
 
+/** Rust `RemoteImages`: whether the message had remote images and what happened to them. */
+export type RemoteImages = "none" | "blocked" | "shown";
+
 export interface MessageDetail {
   uid: number;
   folder: string;
@@ -90,6 +93,7 @@ export interface MessageDetail {
   /** Plain-text body, used for quoting replies. */
   text: string;
   attachments: AttachmentInfo[];
+  remoteImages: RemoteImages;
 }
 
 export interface OutgoingMessage {

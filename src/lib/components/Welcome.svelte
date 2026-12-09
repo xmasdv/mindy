@@ -41,10 +41,8 @@
   .logo {
     color: var(--brand-navy-950);
   }
-  @media (prefers-color-scheme: dark) {
-    .logo {
-      color: var(--text-primary);
-    }
+  :global(:root[data-theme="dark"]) .logo {
+    color: var(--text-primary);
   }
   h1 {
     margin: 0;

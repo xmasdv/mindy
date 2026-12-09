@@ -9,6 +9,7 @@ pub mod sanitize;
 pub mod smtp;
 pub mod state;
 pub mod store;
+pub mod trusted;
 
 use std::sync::Arc;
 
@@ -33,6 +34,7 @@ pub fn run() {
                 eprintln!("mindy: starting without accounts: {e}");
                 Vec::new()
             });
+            app.manage(trusted::TrustedSenders::new(&dir));
             app.manage(state::AppState::new(
                 store,
                 accounts,
@@ -50,6 +52,9 @@ pub fn run() {
             commands::list_messages,
             commands::search_messages,
             commands::get_message,
+            commands::list_trusted_senders,
+            commands::trust_sender,
+            commands::untrust_sender,
             commands::set_flag,
             commands::move_messages,
             commands::delete_messages,

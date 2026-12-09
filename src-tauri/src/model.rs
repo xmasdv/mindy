@@ -121,6 +121,18 @@ pub struct AttachmentInfo {
     pub size: usize,
 }
 
+/// Whether a message had remote images and what happened to them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RemoteImages {
+    /// The message has no remote images.
+    None,
+    /// It has remote images and they were removed.
+    Blocked,
+    /// It has remote images and they are kept (approved or trusted sender).
+    Shown,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDetail {
@@ -139,6 +151,7 @@ pub struct MessageDetail {
     /// Plain-text body, used for quoting replies.
     pub text: String,
     pub attachments: Vec<AttachmentInfo>,
+    pub remote_images: RemoteImages,
 }
 
 /// A message to send.

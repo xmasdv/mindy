@@ -3,10 +3,13 @@
 //! Message HTML is untrusted. It is rendered in a sandboxed frame without
 //! scripts, and this module removes active content and every remote resource
 //! before it gets there, so opening a message never contacts a third party.
+//! The one exception is remote images the user approved (see
+//! [`sanitize_html_with`]).
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// Formatting tags kept in message bodies.
 const TAGS: &[&str] = &[
@@ -30,7 +33,15 @@ const GENERIC_ATTRIBUTES: &[&str] = &[
     "dir", "height", "lang", "rowspan", "style", "title", "valign", "width",
 ];
 
-static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
+/// A sanitized message body and what was found in the original.
+pub struct Sanitized {
+    pub html: String,
+    /// The original had `http`/`https` images, whether or not they were kept.
+    pub remote_images: bool,
+}
+
+/// Builds a cleaner. `seen_remote` is set when an http(s) image source is met.
+fn cleaner(allow_remote_images: bool, seen_remote: Arc<AtomicBool>) -> ammonia::Builder<'static> {
     let mut tag_attributes = HashMap::new();
     tag_attributes.insert("a", HashSet::from(["href", "name"]));
     tag_attributes.insert("img", HashSet::from(["src", "alt"]));
@@ -49,15 +60,34 @@ static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
         .url_relative(ammonia::UrlRelative::Deny)
         .link_rel(Some("noopener noreferrer"))
         .strip_comments(true)
-        .attribute_filter(filter_attribute);
+        .attribute_filter(move |element, attribute, value| {
+            filter_attribute(element, attribute, value, allow_remote_images, &seen_remote)
+        });
+    if allow_remote_images {
+        // Remote images must never leak the page or the reader as referrer.
+        builder.set_tag_attribute_value("img", "referrerpolicy", "no-referrer");
+    }
     builder
-});
+}
 
-fn filter_attribute<'u>(element: &str, attribute: &str, value: &'u str) -> Option<Cow<'u, str>> {
-    let lower = value.trim().to_ascii_lowercase();
+fn filter_attribute<'u>(
+    element: &str,
+    attribute: &str,
+    value: &'u str,
+    allow_remote_images: bool,
+    seen_remote: &AtomicBool,
+) -> Option<Cow<'u, str>> {
+    let trimmed = value.trim();
+    let lower = trimmed.to_ascii_lowercase();
     match (element, attribute) {
-        // Remote images are tracking beacons; only inline images render.
-        ("img", "src") if !lower.starts_with("data:") => None,
+        ("img", "src") if lower.starts_with("data:") => Some(Cow::Borrowed(value)),
+        // Remote images are tracking beacons: only absolute http(s) sources
+        // load, and only when allowed.
+        ("img", "src") if lower.starts_with("http://") || lower.starts_with("https://") => {
+            seen_remote.store(true, Ordering::Relaxed);
+            allow_remote_images.then(|| Cow::Borrowed(trimmed))
+        }
+        ("img", "src") => None,
         ("a", "href") if lower.starts_with("data:") => None,
         // CSS can fetch remote resources or run legacy expressions.
         (_, "style")
@@ -74,13 +104,23 @@ fn filter_attribute<'u>(element: &str, attribute: &str, value: &'u str) -> Optio
     }
 }
 
-/// Sanitizes untrusted message HTML.
+/// Sanitizes untrusted message HTML and reports whether it had remote images.
 ///
 /// Scripts, event handlers, forms, frames, and styles that can fetch remote
-/// resources are removed. Images keep only inline `data:` sources. Links keep
-/// `http`, `https`, and `mailto` targets so the UI can open them externally.
+/// resources are removed. Images keep inline `data:` sources, plus absolute
+/// `http`/`https` sources (with `referrerpolicy="no-referrer"`) only when
+/// `allow_remote_images` is set. CSS `url()`, `srcset`, and every other remote
+/// resource are dropped either way. Links keep `http`, `https`, and `mailto`
+/// targets so the UI can open them externally.
+pub fn sanitize_html_with(html: &str, allow_remote_images: bool) -> Sanitized {
+    let seen = Arc::new(AtomicBool::new(false));
+    let html = cleaner(allow_remote_images, seen.clone()).clean(html).to_string();
+    Sanitized { html, remote_images: seen.load(Ordering::Relaxed) }
+}
+
+/// Sanitizes untrusted message HTML with every remote resource blocked.
 pub fn sanitize_html(html: &str) -> String {
-    CLEANER.clean(html).to_string()
+    sanitize_html_with(html, false).html
 }
 
 /// Escapes plain text and keeps its line breaks, for text-only messages.
@@ -184,5 +224,49 @@ mod tests {
         let out = text_to_html("a < b\nnext");
         assert!(out.contains("a &lt; b"));
         assert!(out.contains("<br>"));
+    }
+
+    #[test]
+    fn remote_images_are_kept_with_no_referrer_when_allowed() {
+        let html = r#"<img src="https://img.example/p.png" alt="logo">"#;
+        let allowed = sanitize_html_with(html, true);
+        assert!(allowed.html.contains("https://img.example/p.png"), "{}", allowed.html);
+        assert!(allowed.html.contains(r#"referrerpolicy="no-referrer""#), "{}", allowed.html);
+        assert!(allowed.remote_images);
+        let blocked = sanitize_html_with(html, false);
+        assert!(!blocked.html.contains("img.example"), "{}", blocked.html);
+        assert!(blocked.remote_images);
+        assert_eq!(sanitize_html(html), blocked.html);
+    }
+
+    #[test]
+    fn only_http_and_https_images_load_when_allowed() {
+        let out = sanitize_html_with(
+            r#"<img src="ftp://x.example/a.png"><img src="file:///c:/a.png"><img src="javascript:alert(1)"><img src="//x.example/a.png"><img src="data:image/png;base64,AAAA">"#,
+            true,
+        );
+        assert!(!out.html.contains("x.example"), "{}", out.html);
+        assert!(!out.html.contains("file:"), "{}", out.html);
+        assert!(!out.html.contains("javascript"), "{}", out.html);
+        assert!(out.html.contains("data:image/png;base64,AAAA"));
+        assert!(!out.remote_images);
+    }
+
+    #[test]
+    fn allowing_images_still_drops_remote_css_and_srcset() {
+        let out = sanitize_html_with(
+            r#"<img srcset="https://x.example/a.png 1x" src="https://img.example/p.png"><p style="background:url(https://x.example/b.png)">t</p><table background="https://x.example/bg.png"><tr><td>t</td></tr></table><link rel="stylesheet" href="https://x.example/a.css"><video poster="https://x.example/p.png"></video>"#,
+            true,
+        );
+        assert!(!out.html.contains("x.example"), "{}", out.html);
+        assert!(out.html.contains("img.example/p.png"), "{}", out.html);
+    }
+
+    #[test]
+    fn detects_remote_images_in_the_original() {
+        assert!(!sanitize_html_with("<p>text src=\"https://a.example\"</p>", false).remote_images);
+        assert!(!sanitize_html_with(r#"<img src="data:image/png;base64,AAAA">"#, false).remote_images);
+        assert!(!sanitize_html_with(r#"<a href="https://a.example">x</a>"#, false).remote_images);
+        assert!(sanitize_html_with(r#"<img src=" HTTP://a.example/x.gif">"#, false).remote_images);
     }
 }

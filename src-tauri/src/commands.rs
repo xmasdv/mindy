@@ -15,6 +15,7 @@ use crate::model::{
 use crate::oauth::{self, GoogleClient};
 use crate::smtp;
 use crate::state::AppState;
+use crate::trusted::TrustedSenders;
 
 const GMAIL_IMAP_HOST: &str = "imap.gmail.com";
 const SEARCH_LIMIT: usize = 100;
@@ -158,16 +159,40 @@ pub async fn search_messages(
 #[tauri::command]
 pub async fn get_message(
     state: State<'_, AppState>,
+    trusted: State<'_, TrustedSenders>,
     account_id: String,
     folder: String,
     uid: u32,
+    allow_remote_images: Option<bool>,
 ) -> AppResult<MessageDetail> {
+    // A settings file that cannot be read fails closed: images stay blocked.
+    let trusted = trusted.list().unwrap_or_else(|e| {
+        eprintln!("mindy: trusted senders unavailable: {e}");
+        Vec::new()
+    });
+    let allow = allow_remote_images.unwrap_or(false);
     state
         .with_session(&account_id, |s| {
             let folder = folder.clone();
-            Box::pin(async move { imap::get_message(s, &folder, uid).await })
+            let trusted = trusted.clone();
+            Box::pin(async move { imap::get_message(s, &folder, uid, allow, &trusted).await })
         })
         .await
+}
+
+#[tauri::command]
+pub fn list_trusted_senders(trusted: State<'_, TrustedSenders>) -> AppResult<Vec<String>> {
+    trusted.list()
+}
+
+#[tauri::command]
+pub fn trust_sender(trusted: State<'_, TrustedSenders>, email: String) -> AppResult<()> {
+    trusted.add(&email)
+}
+
+#[tauri::command]
+pub fn untrust_sender(trusted: State<'_, TrustedSenders>, email: String) -> AppResult<()> {
+    trusted.remove(&email)
 }
 
 #[tauri::command]

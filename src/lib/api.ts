@@ -58,8 +58,11 @@ export const api = {
     call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
   searchMessages: (accountId: string, folder: string, query: string) =>
     call<MessagePage>("search_messages", { accountId, folder, query }),
-  getMessage: (accountId: string, folder: string, uid: number) =>
-    call<MessageDetail>("get_message", { accountId, folder, uid }),
+  getMessage: (accountId: string, folder: string, uid: number, allowRemoteImages = false) =>
+    call<MessageDetail>("get_message", { accountId, folder, uid, allowRemoteImages }),
+  listTrustedSenders: () => call<string[]>("list_trusted_senders"),
+  trustSender: (email: string) => call<null>("trust_sender", { email }),
+  untrustSender: (email: string) => call<null>("untrust_sender", { email }),
   setFlag: (accountId: string, folder: string, uids: number[], flag: FlagName, enabled: boolean) =>
     call<null>("set_flag", { accountId, folder, uids, flag, enabled }),
   moveMessages: (accountId: string, folder: string, uids: number[], target: string) =>

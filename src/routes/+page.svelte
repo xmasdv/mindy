@@ -6,7 +6,11 @@
   import Sidebar from "$lib/components/Sidebar.svelte";
   import Toasts from "$lib/components/Toasts.svelte";
   import Welcome from "$lib/components/Welcome.svelte";
+  import SettingsDialog from "$lib/components/SettingsDialog.svelte";
+  import ShortcutsDialog from "$lib/components/ShortcutsDialog.svelte";
+  import { matchShortcut } from "$lib/shortcuts";
   import { mail } from "$lib/store.svelte";
+  import { ui } from "$lib/ui.svelte";
   import { onMount } from "svelte";
 
   // UI preferences only (pane widths). Mail data is never written to storage (S4).
@@ -76,54 +80,69 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (mail.compose || mail.addAccountOpen || document.querySelector("dialog[open]")) return;
+    if (event.defaultPrevented) return;
+    const modalOpen =
+      !!mail.compose || mail.addAccountOpen || ui.settingsOpen || ui.shortcutsOpen || !!document.querySelector("dialog[open]");
     const target = event.target as HTMLElement | null;
-    if (isEditable(target) || target?.closest?.("[role=menu]")) return;
-    const onControl = !!target?.closest?.("button, a, summary, [role=slider]");
-    const cursor = mail.cursorUid ?? mail.openUid;
+    const typing = isEditable(target);
+    const match = matchShortcut(event, { typing, modalOpen });
+    if (!match) return;
 
-    switch (event.key) {
-      case "j":
-      case "ArrowDown":
-      case "k":
-      case "ArrowUp": {
-        if (event.key.startsWith("Arrow") && onControl) return;
-        event.preventDefault();
-        mail.moveCursor(event.key === "j" || event.key === "ArrowDown" ? 1 : -1);
-        break;
-      }
-      case "Enter":
-        if (onControl || mail.cursorUid === null) return;
-        event.preventDefault();
-        void mail.open(mail.cursorUid);
-        break;
-      case "r":
-        if (mail.detail) mail.startCompose("reply");
-        break;
-      case "a":
-        if (mail.detail) mail.startCompose("replyAll");
-        break;
-      case "f":
-        if (mail.detail) mail.startCompose("forward");
-        break;
-      case "c":
-        event.preventDefault();
+    const modified = event.ctrlKey || event.metaKey || /^F\d+$/.test(event.key);
+    // Plain keys on menus and focused controls keep their own meaning
+    // (Enter on a button, arrows in a slider); j/k still move the list.
+    if (!modified) {
+      const onControl = !!target?.closest?.("button, a, summary, [role=slider]");
+      const activation = match.id === "open" || (onControl && event.key.startsWith("Arrow"));
+      if (target?.closest?.("[role=menu]") || (onControl && activation)) return;
+    }
+    // Never let the WebView act on Ctrl+R (reload), Ctrl+F (find), Ctrl+N (new window), F5, …
+    if (modified || match.run) event.preventDefault();
+    if (!match.run) return;
+
+    const cursor = mail.cursorUid ?? mail.openUid;
+    switch (match.id) {
+      case "newMessage":
         mail.startCompose("new");
         break;
-      case "Delete":
-      case "#":
-        if (cursor !== null) {
-          event.preventDefault();
-          void mail.deleteMessage(cursor);
-        }
+      case "reply":
+        mail.startCompose("reply");
         break;
-      case "/":
-        event.preventDefault();
+      case "replyAll":
+        mail.startCompose("replyAll");
+        break;
+      case "forward":
+        mail.startCompose("forward");
+        break;
+      case "search":
         searchInput?.focus();
         searchInput?.select();
         break;
-      case "Escape":
+      case "refresh":
+        if (mail.current) void mail.refresh();
+        break;
+      case "toggleRead":
+        if (cursor !== null) mail.toggleRead(cursor);
+        break;
+      case "toggleStar":
+        if (cursor !== null) void mail.toggleFlag(cursor);
+        break;
+      case "delete":
+        if (cursor !== null) void mail.deleteMessage(cursor);
+        break;
+      case "next":
+        mail.moveCursor(1);
+        break;
+      case "previous":
+        mail.moveCursor(-1);
+        break;
+      case "open":
+        if (mail.cursorUid !== null) void mail.open(mail.cursorUid);
+        break;
+      case "help":
+        ui.shortcutsOpen = true;
+        break;
+      case "closeDialog":
         if (mail.openUid !== null) mail.closeReader();
         break;
     }
@@ -173,6 +192,14 @@
 
 {#if mail.addAccountOpen}
   <AddAccountDialog onclose={() => (mail.addAccountOpen = false)} />
+{/if}
+
+{#if ui.settingsOpen}
+  <SettingsDialog onclose={() => (ui.settingsOpen = false)} />
+{/if}
+
+{#if ui.shortcutsOpen}
+  <ShortcutsDialog onclose={() => (ui.shortcutsOpen = false)} />
 {/if}
 
 {#if mail.compose}

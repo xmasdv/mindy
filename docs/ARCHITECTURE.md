@@ -23,8 +23,9 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | `smtp.rs` | SMTP sending and message building |
 | `oauth.rs` | Google OAuth 2.0 PKCE loopback flow, XOAUTH2 strings |
 | `keychain.rs` | OS credential store access |
-| `store.rs` | `accounts.json` settings persistence |
-| `sanitize.rs` | HTML sanitizing (ammonia allowlist, remote content removal) |
+| `store.rs` | `accounts.json` settings persistence; `write_atomic` shared by settings files |
+| `trusted.rs` | `trusted_senders.json`: senders whose remote images load without asking |
+| `sanitize.rs` | HTML sanitizing (ammonia allowlist, remote content removal; optional approved remote images) |
 | `paging.rs` | Newest-first paging over IMAP sequence numbers |
 | `model.rs` | Shared serde types (camelCase) |
 | `error.rs` | `AppError` and serialization to the UI |
@@ -36,7 +37,9 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | `api.ts` | Typed wrappers over Tauri `invoke` |
 | `store.svelte.ts` | Reactive app state (Svelte 5 runes) |
 | `types.ts`, `format.ts`, `toast.svelte.ts`, `mock.ts` | Types, formatting, notifications, browser-preview mock |
-| `components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `Composer`, `AddAccountDialog`, `Welcome`, dialogs and menus |
+| `shortcuts.ts` | Keyboard shortcut map and pure matcher (`shortcuts.test.ts`, run with `npm test`) |
+| `theme.svelte.ts`, `ui.svelte.ts` | Theme preference (light, dark, system; `localStorage`) and dialog open state |
+| `components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `Composer`, `AddAccountDialog`, `SettingsDialog` (theme, trusted senders), `ShortcutsDialog`, `Welcome`, dialogs and menus |
 
 ## Command contract
 
@@ -50,7 +53,10 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | `list_folders(accountId)` | `Folder[]` |
 | `list_messages(accountId, folder, page, pageSize)` | `MessagePage` (page 0 = newest) |
 | `search_messages(accountId, folder, query)` | `MessagePage` (server-side, newest 100) |
-| `get_message(accountId, folder, uid)` | `MessageDetail` (marks read; HTML already sanitized) |
+| `get_message(accountId, folder, uid, allowRemoteImages?)` | `MessageDetail` (marks read; HTML already sanitized). `remoteImages` is `none`, `blocked`, or `shown`; images load only when `allowRemoteImages` is true or the sender is trusted |
+| `list_trusted_senders` | `string[]` (lowercase emails, sorted) |
+| `trust_sender(email)` | adds the address (case-insensitive, deduplicated); invalid email is rejected and nothing changes |
+| `untrust_sender(email)` | removes the address |
 | `set_flag(accountId, folder, uids, flag, enabled)` | flag: `seen`, `flagged`, `answered` |
 | `move_messages(accountId, folder, uids, target)` | moves messages |
 | `delete_messages(accountId, folder, uids)` | to Trash; permanent when already in Trash |
@@ -62,7 +68,7 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 1. UI action calls a function in `api.ts`, which invokes a command.
 2. The command gets (or opens) the account's IMAP session from `state.rs`, using the credential from the keychain or a refreshed OAuth token.
 3. `imap.rs` performs the operation on the server; results map to `model.rs` types.
-4. `get_message` runs HTML through `sanitize.rs` before returning.
+4. `get_message` runs HTML through `sanitize.rs` before returning, with remote images blocked unless approved for that call or the sender is trusted.
 5. The UI updates `store.svelte.ts`; `MessageFrame` renders the sanitized HTML in a sandboxed iframe.
 
 ## What is persisted
@@ -70,6 +76,8 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | Data | Where |
 |---|---|
 | Account settings (server, port, display name) | `accounts.json` in the app config directory |
+| Trusted senders (email addresses) | `trusted_senders.json` in the app config directory |
+| Theme choice | `localStorage` in the webview (UI preference, no mail data) |
 | Passwords, OAuth refresh tokens | OS credential store |
 | Attachments | Only where the user chooses to save them |
 | Messages, headers, folder lists, sessions, access tokens | Memory only; gone on exit |
@@ -94,6 +102,7 @@ IMAP and SMTP use TLS through rustls with the `ring` crypto provider.
 
 - Rust unit tests: `cargo test --manifest-path src-tauri/Cargo.toml`.
 - UI type and Svelte checks: `npm run check`.
+- UI unit tests (shortcut matcher): `npm test`.
 - Frontend build: `npm run build`.
 - Live-server testing is still planned (see [ROADMAP.md](ROADMAP.md)).
 

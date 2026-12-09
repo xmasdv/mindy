@@ -11,10 +11,11 @@ use tokio_rustls::client::TlsStream;
 
 use crate::error::{AppError, AppResult};
 use crate::model::{
-    Account, Address, AttachmentInfo, Folder, MessageDetail, MessagePage, MessageSummary, Security,
+    Account, Address, AttachmentInfo, Folder, MessageDetail, MessagePage, MessageSummary,
+    RemoteImages, Security,
 };
 use crate::paging::page_sequence;
-use crate::sanitize::{sanitize_html, text_to_html};
+use crate::sanitize::{sanitize_html_with, text_to_html};
 
 pub type ImapSession = Session<TlsStream<TcpStream>>;
 
@@ -297,7 +298,16 @@ fn parsed_addresses(addr: Option<&mail_parser::Address<'_>>) -> Vec<Address> {
 }
 
 /// Builds the reader view of a raw RFC 5322 message.
-pub fn parse_message(raw: &[u8], folder: &str, uid: u32) -> AppResult<MessageDetail> {
+///
+/// Remote images load only when `allow_remote_images` is set or the sender's
+/// address is in `trusted_senders` (lowercase).
+pub fn parse_message(
+    raw: &[u8],
+    folder: &str,
+    uid: u32,
+    allow_remote_images: bool,
+    trusted_senders: &[String],
+) -> AppResult<MessageDetail> {
     use base64::Engine;
     use mail_parser::{MessageParser, MimeHeaders};
 
@@ -349,11 +359,24 @@ pub fn parse_message(raw: &[u8], folder: &str, uid: u32) -> AppResult<MessageDet
         });
     }
 
+    let from = parsed_addresses(message.from());
+    let trusted = from.first().is_some_and(|a| {
+        let email = a.email.trim().to_lowercase();
+        trusted_senders.iter().any(|t| *t == email)
+    });
+    let allow = allow_remote_images || trusted;
+    let sanitized = sanitize_html_with(&html, allow);
+    let remote_images = match (sanitized.remote_images, allow) {
+        (false, _) => RemoteImages::None,
+        (true, false) => RemoteImages::Blocked,
+        (true, true) => RemoteImages::Shown,
+    };
+
     Ok(MessageDetail {
         uid,
         folder: folder.to_string(),
         subject: message.subject().unwrap_or_default().to_string(),
-        from: parsed_addresses(message.from()),
+        from,
         to: parsed_addresses(message.to()),
         cc: parsed_addresses(message.cc()),
         reply_to: parsed_addresses(message.reply_to()),
@@ -364,17 +387,24 @@ pub fn parse_message(raw: &[u8], folder: &str, uid: u32) -> AppResult<MessageDet
             .as_text_list()
             .map(|l| l.into_iter().map(|s| s.to_string()).collect())
             .unwrap_or_default(),
-        html: sanitize_html(&html),
+        html: sanitized.html,
         text,
         attachments,
+        remote_images,
     })
 }
 
 /// Fetches and parses a message. Opening a message marks it as read, like
 /// every mail client does.
-pub async fn get_message(session: &mut ImapSession, folder: &str, uid: u32) -> AppResult<MessageDetail> {
+pub async fn get_message(
+    session: &mut ImapSession,
+    folder: &str,
+    uid: u32,
+    allow_remote_images: bool,
+    trusted_senders: &[String],
+) -> AppResult<MessageDetail> {
     let raw = fetch_raw(session, folder, uid, false).await?;
-    parse_message(&raw, folder, uid)
+    parse_message(&raw, folder, uid, allow_remote_images, trusted_senders)
 }
 
 /// Returns one attachment's bytes, fetched fresh from the server.
@@ -523,7 +553,7 @@ mod tests {
 
     #[test]
     fn parses_plain_text_message_safely() {
-        let m = parse_message(SIMPLE, "INBOX", 7).unwrap();
+        let m = parse_message(SIMPLE, "INBOX", 7, false, &[]).unwrap();
         assert_eq!(m.subject, "Hola");
         assert_eq!(m.from[0].email, "ana@example.com");
         assert_eq!(m.from[0].name.as_deref(), Some("Ana"));
@@ -537,10 +567,31 @@ mod tests {
 
     #[test]
     fn inlines_cid_images_and_sanitizes_html() {
-        let m = parse_message(HTML_WITH_CID, "INBOX", 1).unwrap();
+        let m = parse_message(HTML_WITH_CID, "INBOX", 1, false, &[]).unwrap();
         assert!(m.html.contains("data:image/png;base64,"));
         assert!(!m.html.contains("track.example"));
         assert!(!m.html.contains("bad()"));
         assert!(m.attachments.is_empty());
+    }
+
+    const REMOTE_IMG: &[u8] = b"From: Ana <Ana@Example.com>\r\nSubject: promo\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi</p><img src=\"https://img.example/p.png\">\r\n";
+
+    #[test]
+    fn remote_images_are_blocked_until_allowed_or_trusted() {
+        use crate::model::RemoteImages;
+        let blocked = parse_message(REMOTE_IMG, "INBOX", 1, false, &[]).unwrap();
+        assert_eq!(blocked.remote_images, RemoteImages::Blocked);
+        assert!(!blocked.html.contains("img.example"));
+        let shown = parse_message(REMOTE_IMG, "INBOX", 1, true, &[]).unwrap();
+        assert_eq!(shown.remote_images, RemoteImages::Shown);
+        assert!(shown.html.contains("https://img.example/p.png"));
+        let trusted =
+            parse_message(REMOTE_IMG, "INBOX", 1, false, &["ana@example.com".to_string()]).unwrap();
+        assert_eq!(trusted.remote_images, RemoteImages::Shown);
+        let other =
+            parse_message(REMOTE_IMG, "INBOX", 1, false, &["bob@example.com".to_string()]).unwrap();
+        assert_eq!(other.remote_images, RemoteImages::Blocked);
+        let none = parse_message(SIMPLE, "INBOX", 1, true, &[]).unwrap();
+        assert_eq!(none.remote_images, RemoteImages::None);
     }
 }

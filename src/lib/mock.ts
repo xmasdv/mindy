@@ -22,6 +22,8 @@ interface MockMessage extends MessageSummary {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const trusted: string[] = [];
+
 const accounts: Account[] = [
   {
     id: "demo-1",
@@ -203,10 +205,28 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const messages = list.slice(0, 100).map(summary);
       return { folder: str(args, "folder"), total: messages.length, page: 0, pageSize: 100, messages };
     }
+    case "list_trusted_senders":
+      return [...trusted];
+    case "trust_sender": {
+      const email = str(args, "email").trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw "Enter a valid email address";
+      if (!trusted.includes(email)) trusted.push(email);
+      trusted.sort();
+      return null;
+    }
+    case "untrust_sender": {
+      const email = str(args, "email").trim().toLowerCase();
+      const i = trusted.indexOf(email);
+      if (i >= 0) trusted.splice(i, 1);
+      return null;
+    }
     case "get_message": {
       const m = folderMessages(str(args, "accountId"), str(args, "folder")).find((x) => x.uid === args.uid);
       if (!m) throw "Message not found";
       m.seen = true;
+      const hasRemote = /<img\b[^>]*\bsrc="https?:/i.test(m.html);
+      const allow = args.allowRemoteImages === true || trusted.includes(m.from[0]?.email.toLowerCase() ?? "");
+      const html = hasRemote && !allow ? m.html.replace(/<img\b[^>]*\bsrc="https?:[^>]*>/gi, "") : m.html;
       return {
         uid: m.uid,
         folder: str(args, "folder"),
@@ -218,8 +238,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         date: m.date,
         messageId: m.messageId,
         references: [],
-        html: m.html,
+        html,
         text: m.text,
+        remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
         attachments:
           m.uid % 4 === 0
             ? [

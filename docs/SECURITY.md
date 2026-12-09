@@ -21,7 +21,7 @@ Mindy handles mailbox content and account credentials while rendering untrusted 
 | Threat | Control |
 |---|---|
 | Malicious HTML or script in mail | HTML is sanitized in Rust with an `ammonia` allowlist (`sanitize.rs`); rendered in an iframe sandboxed without `allow-scripts` |
-| Tracking pixels, remote content | Remote resources are stripped, and the app CSP allows only local sources (`img-src 'self' data: blob:`), so opening a message contacts no third party |
+| Tracking pixels, remote content | Remote resources are stripped by default, so opening a message contacts no third party. The only exception is remote images the user approves; see [Remote images](#remote-images) |
 | Credential theft from disk | Passwords and refresh tokens live in the OS credential store (`keychain.rs`); `accounts.json` holds only server settings |
 | Secrets in logs | Credential types redact secrets from `Debug` output |
 | OAuth code interception | PKCE (S256), loopback redirect bound to `127.0.0.1`, `state` checked before the code is accepted |
@@ -29,6 +29,15 @@ Mindy handles mailbox content and account credentials while rendering untrusted 
 | Arbitrary file writes | Attachments are saved only to a path the user picks in the native save dialog |
 | Wrong-account sending | Compose is bound to the selected account; send uses that account's SMTP settings |
 | Telemetry | None. Mindy makes no network calls except to the user's mail servers and Google sign-in |
+
+## Remote images
+
+- By default the sanitizer removes every `img` whose source is not an inline `data:` image, and the reader shows a banner ("Remote images are blocked to protect your privacy.") with **Show images** (this message only, one fetch) and **Always show from <sender>**.
+- When approved, or when the sender's email is in `trusted_senders.json`, the sanitizer keeps only absolute `http`/`https` `img src` values and adds `referrerpolicy="no-referrer"`. CSS `url()`/`image-set()`, `srcset`, `background` attributes, `poster`, `link`, frames, and every other remote resource are still removed.
+- The CSP therefore allows `img-src 'self' data: blob: https: http:`. The CSP can no longer block remote images by itself: **the sanitizer is the guard**, and any new content path must go through it. Scripts, frames, styles, fonts, and connections stay local-only.
+- Approval is per message and not remembered; trust is per sender address (case-insensitive) and stored as a settings file, not mail. Trusted senders are listed and removable in Settings > Privacy. If the file cannot be read, images stay blocked.
+- Images with no usable source (blocked) are rendered as nothing: the reader hides `img` elements without `src`, including their alt text, so blocked images leave no empty boxes.
+- Loading an approved image reveals the user's IP address and the fact the message was opened to the image host; that is why it needs approval.
 
 ## Invariants
 

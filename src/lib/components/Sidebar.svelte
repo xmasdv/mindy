@@ -1,6 +1,7 @@
 <script lang="ts">
   import { buildFolderTree } from "$lib/format";
   import { mail } from "$lib/store.svelte";
+  import { ui } from "$lib/ui.svelte";
   import type { Account } from "$lib/types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import FolderTree from "./FolderTree.svelte";
@@ -46,7 +47,7 @@
   <div class="brand">
     <span class="mark"><Logo size={22} /></span>
     <span class="word">Mindy</span>
-    <button class="compose btn primary" type="button" onclick={() => mail.startCompose("new")} title="New message (C)">
+    <button class="compose btn primary" type="button" onclick={() => mail.startCompose("new")} title="New message (Ctrl+N)">
       <Icon name="compose" size={15} /> Compose
     </button>
   </div>
@@ -121,6 +122,9 @@
   <div class="foot">
     <button type="button" class="add" onclick={() => (mail.addAccountOpen = true)}>
       <Icon name="plus" size={15} /> Add account
+    </button>
+    <button type="button" class="gear" aria-label="Settings" title="Settings" onclick={() => (ui.settingsOpen = true)}>
+      <Icon name="settings" size={16} />
     </button>
   </div>
 </nav>
@@ -301,14 +305,37 @@
     text-decoration: underline;
   }
   .foot {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
     padding: var(--space-2);
     border-top: 1px solid var(--nav-border);
   }
+  .gear {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--nav-text-secondary);
+  }
+  .gear:hover {
+    background: var(--nav-hover);
+    color: var(--nav-text);
+  }
+  .gear:focus-visible {
+    outline: 2px solid var(--nav-focus);
+    outline-offset: -2px;
+  }
   .add {
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    width: 100%;
     padding: 7px 10px;
     border: 0;
     border-radius: var(--radius-sm);

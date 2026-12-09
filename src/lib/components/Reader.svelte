@@ -8,7 +8,19 @@
 
   const detail = $derived(mail.detail);
   const summary = $derived(mail.find(mail.openUid));
-  const remoteImages = $derived(!!detail && /<img\b[^>]*\bsrc\s*=\s*["']?\s*(https?:)?\/\//i.test(detail.html));
+  const imagesBlocked = $derived(detail?.remoteImages === "blocked");
+  const senderEmail = $derived(detail?.from[0]?.email ?? "");
+  let loadingImages = $state(false);
+
+  async function loadImages(always: boolean) {
+    loadingImages = true;
+    try {
+      if (always && senderEmail) await mail.trustSender(senderEmail);
+      else await mail.showRemoteImages();
+    } finally {
+      loadingImages = false;
+    }
+  }
 
   let showAllRecipients = $state(false);
   let moveMenu = $state<{ x: number; y: number } | null>(null);
@@ -55,19 +67,19 @@
     <div class="empty">
       <Icon name="mail" size={28} />
       <p>Select a message to read it.</p>
-      <p class="keys"><kbd>J</kbd> <kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>C</kbd> compose · <kbd>/</kbd> search</p>
+      <p class="keys"><kbd>J</kbd> <kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>Ctrl</kbd>+<kbd>N</kbd> compose · <kbd>Ctrl</kbd>+<kbd>K</kbd> search · <kbd>?</kbd> all shortcuts</p>
     </div>
   {:else}
     <div class="toolbar" role="toolbar" aria-label="Message actions">
-      <button class="icon-btn" type="button" title="Reply (R)" aria-label="Reply" disabled={!detail} onclick={() => mail.startCompose("reply")}><Icon name="reply" /></button>
-      <button class="icon-btn" type="button" title="Reply all (A)" aria-label="Reply all" disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" /></button>
-      <button class="icon-btn" type="button" title="Forward (F)" aria-label="Forward" disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" /></button>
+      <button class="icon-btn" type="button" title="Reply (Ctrl+R)" aria-label="Reply" disabled={!detail} onclick={() => mail.startCompose("reply")}><Icon name="reply" /></button>
+      <button class="icon-btn" type="button" title="Reply all (Ctrl+Shift+R)" aria-label="Reply all" disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" /></button>
+      <button class="icon-btn" type="button" title="Forward (Ctrl+L)" aria-label="Forward" disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" /></button>
       <span class="sep" aria-hidden="true"></span>
-      <button class="icon-btn" type="button" title="Mark as unread" aria-label="Mark as unread" disabled={!summary} onclick={() => summary && mail.setSeen(summary.uid, false)}><Icon name="mail" /></button>
+      <button class="icon-btn" type="button" title="Mark as unread (M)" aria-label="Mark as unread" disabled={!summary} onclick={() => summary && mail.setSeen(summary.uid, false)}><Icon name="mail" /></button>
       <button
         class={["icon-btn", summary?.flagged && "active"]}
         type="button"
-        title={summary?.flagged ? "Unflag" : "Flag"}
+        title={summary?.flagged ? "Unflag (S)" : "Flag (S)"}
         aria-label={summary?.flagged ? "Unflag" : "Flag"}
         aria-pressed={!!summary?.flagged}
         disabled={!summary}
@@ -131,8 +143,15 @@
             </ul>
           {/if}
 
-          {#if remoteImages}
-            <p class="notice"><Icon name="imageOff" size={14} /> Remote images are blocked to protect your privacy.</p>
+          {#if imagesBlocked}
+            <div class="notice" role="status">
+              <Icon name="imageOff" size={14} />
+              <span class="notice-text">Remote images are blocked to protect your privacy.</span>
+              <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(false)}>Show images</button>
+              {#if senderEmail}
+                <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(true)}>Always show from {senderEmail}</button>
+              {/if}
+            </div>
           {/if}
 
           <div class="body">
@@ -302,6 +321,7 @@
   .notice {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
     margin: var(--space-3) 0 0;
     padding: 6px 10px;
@@ -310,17 +330,26 @@
     color: var(--status-warning);
     font-size: var(--text-sm);
   }
+  .notice-text {
+    flex: 1 1 auto;
+  }
+  .btn.small {
+    min-height: 26px;
+    padding: 2px 10px;
+    font-size: var(--text-sm);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
   .body {
     margin-top: var(--space-4);
     border-radius: var(--radius-md);
     overflow: hidden;
   }
-  @media (prefers-color-scheme: dark) {
-    /* Mail HTML is authored for light backgrounds; present it on its own light sheet. */
-    .body {
-      background: #ffffff;
-      padding: var(--space-3) var(--space-4);
-    }
+  /* Mail HTML is authored for light backgrounds; in the dark theme present it on its own light sheet. */
+  :global(:root[data-theme="dark"]) .body {
+    background: #ffffff;
+    padding: var(--space-3) var(--space-4);
   }
   .plain {
     margin: 0;
@@ -330,10 +359,8 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  @media (prefers-color-scheme: dark) {
-    .plain {
-      color: #172033;
-    }
+  :global(:root[data-theme="dark"]) .plain {
+    color: #172033;
   }
   .loading {
     display: flex;
