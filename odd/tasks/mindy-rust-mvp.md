@@ -17,6 +17,8 @@ Fork work is archived at tag `archive/thunderbird-fork` (commit `dcc38b5`).
 - S10: "Falta calendario, y agenda de contactos." — answer: "Google (Calendar + Contacts vía OAuth)".
 - S11: "todo lo que puedas agregar que consideres que pueda reemplazar mañana mismo emclient" — answer (imprescindibles): "Adjuntar archivos al redactar", "Bandeja unificada + notificaciones".
 - S12: "Tambien quiero algunos themes, minimamente uno claro ademas del actual dark." — light, dark, and follow-system.
+- S14: answer to "Que mas incluirias en esta version?" (esencial): "Borradores en servidor + deshacer envío", "Autocompletar destinatarios", "Selección múltiple, arrastrar, Archivar/Spam", "Identidades/alias + actualización automática".
+- S15: (calidad): "Newsletters bien renderizados", "Gestión de carpetas + imprimir/PDF".
 - S13: "Y que las imagenes de los correos se puedan descargar con mi aprobacion." — remote images blocked by default; per-message "show" and "always for this sender"; trusted senders stored in settings.
 
 ## Tasks
@@ -30,6 +32,9 @@ Fork work is archived at tag `archive/thunderbird-fork` (commit `dcc38b5`).
 - T7 [S8,S12,S13] Thunderbird shortcuts, light/dark/system themes, remote images with approval — worker (worktree) — Risk: item 2 (remote content guard) — commit: feat/t7-ux fast-forward into feat/rust-mvp
 - T8 [S9,S11] Rich-text composer, multiple HTML signatures, file attachments (compose and forward) — worker (worktree) — commit: a283c9b (merge)
 - T9 [S11] Unified inbox and desktop notifications via IMAP IDLE — worker (worktree) — Risk: item 4 (background sessions) — commit: 0ae6e49 (merge)
+- T11 [S14] Server drafts autosave, undo send, recipient autocomplete, identities/aliases — worker (worktree) — commit: pending
+- T12 [S14,S15] Multi-select, drag to folders, archive/spam/mark all read, folder create/rename/delete, print/PDF/.eml — worker (worktree) — commit: pending
+- T13 [S14,S15] Safe newsletter CSS rendering, auto-update — worker (worktree) — Risk: item 2 (sanitizer), item 5 (updater) — commit: pending
 - T10 [S10] Google Calendar and Contacts via OAuth — after T7-T9 — blocked on user Google OAuth client — commit: pending
 
 ## Log
