@@ -41,7 +41,7 @@ jobs:
 
       - name: Build installer and draft release
         if: ${{ !inputs.signed_updates }}
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Optional: enables "Sign in with Google" in the build. Without
@@ -73,7 +73,7 @@ jobs:
 
       - name: Build signed updater artifacts and draft release
         if: ${{ inputs.signed_updates }}
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
