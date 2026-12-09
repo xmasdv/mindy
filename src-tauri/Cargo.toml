@@ -27,7 +27,7 @@ tokio = { version = "1.54.1", features = ["full"] }
 async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
 webpki-roots = "1.0.12"
 futures = "0.3.34"
-mail-parser = "0.11.9"
+mail-parser = "1.0.4"
 ammonia = "4.2.6"
 dom_query = "0.30.0"
 cssparser = "0.38.0"
