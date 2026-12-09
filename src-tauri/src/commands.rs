@@ -1,0 +1,309 @@
+//! Tauri commands called by the interface. Every mailbox operation goes to
+//! the IMAP server; nothing fetched is written to disk except an attachment
+//! the user explicitly saves.
+
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::error::{AppError, AppResult};
+use crate::imap::{self, Credential};
+use crate::model::{
+    Account, AuthMethod, Folder, MessageDetail, MessagePage, NewPasswordAccount, OutgoingMessage,
+    Security, ServerConfig,
+};
+use crate::oauth::{self, GoogleClient};
+use crate::smtp;
+use crate::state::AppState;
+
+const GMAIL_IMAP_HOST: &str = "imap.gmail.com";
+const SEARCH_LIMIT: usize = 100;
+const MAX_PAGE_SIZE: u32 = 200;
+
+#[tauri::command]
+pub async fn list_accounts(state: State<'_, AppState>) -> AppResult<Vec<Account>> {
+    Ok(state.accounts().await)
+}
+
+#[tauri::command]
+pub fn google_sign_in_available() -> bool {
+    GoogleClient::from_env().is_ok()
+}
+
+fn trimmed_server(server: ServerConfig) -> ServerConfig {
+    ServerConfig { host: server.host.trim().to_string(), ..server }
+}
+
+#[tauri::command]
+pub async fn add_password_account(
+    state: State<'_, AppState>,
+    input: NewPasswordAccount,
+) -> AppResult<Account> {
+    let email = input.email.trim().to_string();
+    let account = Account {
+        id: uuid::Uuid::new_v4().to_string(),
+        display_name: input.display_name.trim().to_string(),
+        username: input
+            .username
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+            .unwrap_or(&email)
+            .to_string(),
+        email,
+        imap: trimmed_server(input.imap),
+        smtp: trimmed_server(input.smtp),
+        auth: AuthMethod::Password,
+    };
+    crate::store::validate_new(&state.accounts().await, &account)?;
+    if input.password.is_empty() {
+        return Err(AppError::Invalid("Password is required".into()));
+    }
+    // Sign in before saving anything, so only working accounts are kept.
+    let session = imap::connect(&account, &Credential::Password(input.password.clone())).await?;
+    state.add_account(account.clone(), &input.password).await?;
+    state.cache_session(&account.id, session).await;
+    Ok(account)
+}
+
+#[tauri::command]
+pub async fn add_google_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    login_hint: Option<String>,
+) -> AppResult<Account> {
+    let client = GoogleClient::from_env()?;
+    let hint = login_hint.as_deref().map(str::trim).filter(|h| !h.is_empty());
+    let signed_in = oauth::sign_in(&client, hint, |url| {
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| AppError::Auth(format!("Could not open the browser: {e}")))
+    })
+    .await?;
+
+    let account = Account {
+        id: uuid::Uuid::new_v4().to_string(),
+        display_name: signed_in
+            .name
+            .clone()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| signed_in.email.clone()),
+        email: signed_in.email.clone(),
+        username: signed_in.email.clone(),
+        imap: ServerConfig { host: GMAIL_IMAP_HOST.into(), port: 993, security: Security::Tls },
+        smtp: ServerConfig { host: "smtp.gmail.com".into(), port: 465, security: Security::Tls },
+        auth: AuthMethod::GoogleOauth,
+    };
+    crate::store::validate_new(&state.accounts().await, &account)?;
+    let session =
+        imap::connect(&account, &Credential::Bearer(signed_in.access.token.clone())).await?;
+    state.add_account(account.clone(), &signed_in.refresh_token).await?;
+    state.cache_token(&account.id, signed_in.access).await;
+    state.cache_session(&account.id, session).await;
+    Ok(account)
+}
+
+#[tauri::command]
+pub async fn remove_account(state: State<'_, AppState>, account_id: String) -> AppResult<()> {
+    state.remove_account(&account_id).await
+}
+
+#[tauri::command]
+pub async fn list_folders(state: State<'_, AppState>, account_id: String) -> AppResult<Vec<Folder>> {
+    state
+        .with_session(&account_id, |s| Box::pin(imap::list_folders(s)))
+        .await
+}
+
+#[tauri::command]
+pub async fn list_messages(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    page: u32,
+    page_size: u32,
+) -> AppResult<MessagePage> {
+    let page_size = page_size.clamp(1, MAX_PAGE_SIZE);
+    state
+        .with_session(&account_id, |s| {
+            let folder = folder.clone();
+            Box::pin(async move { imap::list_messages(s, &folder, page, page_size).await })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn search_messages(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    query: String,
+) -> AppResult<MessagePage> {
+    let query = query.trim().to_string();
+    state
+        .with_session(&account_id, |s| {
+            let folder = folder.clone();
+            let query = query.clone();
+            Box::pin(async move {
+                if query.is_empty() {
+                    imap::list_messages(s, &folder, 0, SEARCH_LIMIT as u32).await
+                } else {
+                    imap::search(s, &folder, &query, SEARCH_LIMIT).await
+                }
+            })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn get_message(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    uid: u32,
+) -> AppResult<MessageDetail> {
+    state
+        .with_session(&account_id, |s| {
+            let folder = folder.clone();
+            Box::pin(async move { imap::get_message(s, &folder, uid).await })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_flag(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    uids: Vec<u32>,
+    flag: String,
+    enabled: bool,
+) -> AppResult<()> {
+    state
+        .with_session(&account_id, |s| {
+            let (folder, uids, flag) = (folder.clone(), uids.clone(), flag.clone());
+            Box::pin(async move { imap::set_flag(s, &folder, &uids, &flag, enabled).await })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn move_messages(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    uids: Vec<u32>,
+    target: String,
+) -> AppResult<()> {
+    if target == folder {
+        return Ok(());
+    }
+    state
+        .with_session_once(&account_id, |s| {
+            let (folder, uids, target) = (folder.clone(), uids.clone(), target.clone());
+            Box::pin(async move { imap::move_messages(s, &folder, &uids, &target).await })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn delete_messages(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    uids: Vec<u32>,
+) -> AppResult<()> {
+    state
+        .with_session_once(&account_id, |s| {
+            let (folder, uids) = (folder.clone(), uids.clone());
+            Box::pin(async move { imap::delete_messages(s, &folder, &uids).await })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn send_message(state: State<'_, AppState>, message: OutgoingMessage) -> AppResult<()> {
+    let account = state.account(&message.account_id).await?;
+    let credential = state.credential(&account).await?;
+    let raw = smtp::send(&account, &credential, &message).await?;
+    // Gmail files sent mail itself; other servers need the copy appended.
+    if !account.imap.host.eq_ignore_ascii_case(GMAIL_IMAP_HOST) {
+        let appended = state
+            .with_session_once(&account.id, |s| {
+                let raw = raw.clone();
+                Box::pin(async move { imap::append_sent(s, &raw).await })
+            })
+            .await;
+        if let Err(e) = appended {
+            // The message is already sent; failing here would invite a
+            // duplicate send, so the missing Sent copy is only reported.
+            eprintln!("mindy: sent message not copied to Sent: {e}");
+        }
+    }
+    Ok(())
+}
+
+/// Keeps only the final path segment and removes characters Windows and
+/// other systems do not allow in file names.
+fn safe_file_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let cleaned: String = last
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.').to_string();
+    if cleaned.is_empty() { "attachment".into() } else { cleaned }
+}
+
+#[tauri::command]
+pub async fn save_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    uid: u32,
+    index: usize,
+) -> AppResult<Option<String>> {
+    let (name, bytes) = state
+        .with_session(&account_id, |s| {
+            let folder = folder.clone();
+            Box::pin(async move { imap::get_attachment(s, &folder, uid, index).await })
+        })
+        .await?;
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_file_name(safe_file_name(&name))
+        .save_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    let Some(picked) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| AppError::Invalid(format!("Cannot save to that location: {e}")))?;
+    tokio::fs::write(&path, &bytes)
+        .await
+        .map_err(|e| AppError::Storage(e.to_string()))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachment_names_cannot_escape_the_chosen_folder() {
+        assert_eq!(safe_file_name("../../etc/passwd"), "passwd");
+        assert_eq!(safe_file_name("..\\..\\boot.ini"), "boot.ini");
+        assert_eq!(safe_file_name("a:b?.pdf"), "a_b_.pdf");
+        assert_eq!(safe_file_name(".."), "attachment");
+        assert_eq!(safe_file_name("report.pdf"), "report.pdf");
+    }
+}
