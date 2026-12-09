@@ -1,147 +1,240 @@
 # Mindy Architecture
 
-Mindy is planned as a branded downstream of Thunderbird ESR/Gecko, with a small isolated patch set and rapid intake of upstream security updates. This document records design intent; it does not describe an implemented system.
-
-> **Design status:** Nearly complete, but the final phase gate has not passed. Unless marked **Decided**, every topology, component, file area, and release mechanism below is **Planned** and provisional.
-
-## System context
-
-| Boundary | Responsibility | Status |
-|---|---|---|
-| Thunderbird ESR/Gecko | Mail protocols, profiles, offline behavior, search, identities, security, calendar, contacts, and other mature services. | **Decided** dependency direction. |
-| Mindy downstream | Product shell, integration seams, migration entry point, local draft assistant broker/UI, and pilot instrumentation. | **Planned** custom scope. |
-| Mail and groupware providers | Remote account, message, calendar, and contact services. | External systems; provider behavior is not controlled by Mindy. |
-| Local AI runtime/model | Optional local inference downloaded separately from the application. | **Planned** and disabled by default. |
-| Release services | Signed application, runtime, model, and update distribution. | **Planned**; ownership and endpoints are **Unknown**. |
-
-## Upstream and downstream boundary
-
-**Decided**
-
-- Track Thunderbird ESR/Gecko rather than forking protocol and profile services into a new stack.
-- Keep Mindy changes small, isolated, and reviewable.
-- Prioritize rapid upstream security intake.
-- Treat inherited capability as an integration and regression surface, not as custom Mindy implementation.
-
-**Planned**
-
-- Maintain a superproject/overlay that records immutable upstream revisions and applies ordered downstream patches.
-- Prefer stable extension, theme, and composition seams before patching upstream internals.
-- Escalate unavoidable upstream changes as narrow patches with explicit rationale and tests.
-
-## Intended source and build topology
-
-The intended checkout uses the Firefox/Gecko source root with Thunderbird nested at `comm/`. Both revisions are to be pinned immutably, with compatibility recorded and checked through `.gecko_rev.yml`.
+Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 5 web UI renders the result.
 
 ```text
-Firefox/Gecko root                    Planned upstream checkout
-|-- comm/                             Planned Thunderbird checkout
-|-- .gecko_rev.yml                    Planned compatibility declaration/check
-`-- Mindy-owned overlay/patch areas   Planned; exact locations unknown
++---------------------------+   Tauri IPC (invoke / events)   +-------------------------------+
+| Webview: Svelte 5 UI      | <-----------------------------> | Rust core (src-tauri/)        |
+| src/  (no network access) |   camelCase args, string errors | IMAP, SMTP, OAuth, keychain,  |
+| sandboxed iframe for mail |                                 | sanitizer, watchers, settings |
++---------------------------+                                 +---------------+---------------+
+                                                                              | TLS (rustls)
+                                                                      your IMAP / SMTP servers,
+                                                                      Google sign-in (optional)
 ```
 
-Mozilla build and packaging surfaces are the intended foundation. A Windows release, signing, and update path is also planned. No checkout, scripts, or verified commands exist, so this document intentionally provides no runnable build instructions.
+This document is for contributors. For end-user behavior see the [user guide](USER_GUIDE.md); to contribute see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-Exact upstream pins, patch seams, application identifiers, domains, update endpoints, certificates, and signing infrastructure are **Unknown** until scaffold and ownership validation.
+## Design rules
 
-## Shell architecture
+- **Always online:** no message data on disk. State that outlives a request is in memory (`state.rs`) or a small settings file.
+- **Rust owns secrets and the network.** The webview CSP allows `connect-src` only to IPC; the UI cannot fetch anything itself.
+- **Untrusted mail is sanitized in Rust** before it reaches the UI, and the UI renders it in a sandboxed iframe without scripts.
+- **Fail closed:** a sanitizer, settings or connection error produces an error or the safest default (for example remote images stay blocked), never raw content.
 
-**Decided behavior**
+## Process model
 
-- Unified Inbox and unified special folders form the primary work surface.
-- The complete per-account folder tree remains equally accessible.
-- Account and sender identity context must remain visible across both modes.
-- Calendar and contacts remain reachable without an MVP redesign.
-
-**Planned structure**
-
-- A Mindy-owned shell composes navigation, work surfaces, commands, and status from inherited Thunderbird services.
-- Adaptation layers isolate shell components from unstable upstream implementation details.
-- Custom state remains minimal; mailbox, account, identity, calendar, and contact truth stays in inherited services.
-
-Visual treatment and component details remain downstream design work. Architecture must prevent the shell from becoming either a cosmetic Thunderbird skin or a parallel mail engine.
-
-## Inherited-service boundary
-
-| Inherited service | Mindy responsibility |
+| Part | Role |
 |---|---|
-| Account and protocol services | Expose setup and errors coherently; regression-test supported providers. |
-| Folder and message stores | Present unified and account views without duplicating authoritative data. |
-| Identities, aliases, and signatures | Preserve selection and send correctness across shell workflows. |
-| Search, filters, rules, and offline/profile behavior | Integrate existing surfaces and avoid unsupported replacement layers. |
-| Calendar and contacts | Keep accessible and account-backed; disclose provider gaps. |
-| OpenPGP and S/MIME | Preserve security behavior and avoid bypassing inherited checks. |
-| Import/export | Provide discovery and entry, while distinguishing available paths from unsupported migration promises. |
+| Rust core (`src-tauri/`) | IMAP, SMTP, OAuth, keychain, sanitizing; owns all secrets and network access |
+| Webview UI (`src/`) | Svelte 5 interface; no direct network access (CSP `connect-src` allows only IPC) |
+| IPC | The UI calls Rust through Tauri commands; arguments are camelCase, errors arrive as readable strings |
 
-## Local AI data flow
+## Module map
 
-The local assistant is an optional drafting subsystem, not a mailbox agent.
+### Rust (`src-tauri/src/`)
 
-```text
-Explicit user selection
-        |
-Deterministic context broker
-        |  allowed plaintext context only
-Sandboxed local inference process
-        |  generated plaintext only
-Draft preview
-        |  explicit user apply
-Compose editor
-```
+| File | Responsibility |
+|---|---|
+| `lib.rs` | App setup, plugin and command registration |
+| `commands.rs` | Tauri command handlers (the IPC surface) |
+| `state.rs` | In-memory state: accounts, cached IMAP sessions, access tokens |
+| `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append, STATUS, new-message envelopes |
+| `unified.rs` | Unified inbox: pure merge of per-account pages and the per-account cursor |
+| `watch.rs` | Background INBOX watchers (IMAP IDLE), backoff schedule, new-UID diff, `mail:*` events |
+| `notifications.rs` | Desktop notification text and grouping; the on/off setting (`notifications.json`) |
+| `smtp.rs` | SMTP sending and message building (MIME tree: mixed, alternative, related) |
+| `compose.rs` | Outgoing helpers: HTML to plain text, `data:` images to `cid:` parts, attachment loading and the 25 MB limit |
+| `signatures.rs` | `signatures.json` settings: signatures and default per account |
+| `oauth.rs` | Google OAuth 2.0 PKCE loopback flow, XOAUTH2 strings |
+| `keychain.rs` | OS credential store access |
+| `store.rs` | `accounts.json` settings persistence; `write_atomic` shared by settings files |
+| `trusted.rs` | `trusted_senders.json`: senders whose remote images load without asking |
+| `sanitize.rs` | HTML sanitizing (ammonia allowlist, remote content removal; optional approved remote images; a variant for user-written HTML that keeps `https` images) |
+| `paging.rs` | Newest-first paging over IMAP sequence numbers (by page or by offset) |
+| `css.rs` | Conservative CSS parsing and serialization (cssparser): inline declarations and `<style>` blocks reduced to a resource-free allowlist |
+| `folder_management.rs` | Validation and planning for create/rename/delete folder mutations against a fresh server LIST, including protected-role checks |
+| `identities.rs` | `identities.json`: sender aliases per account, validated on save and again at send time |
+| `language.rs` | `language.json`: UI locale (`en` or `es-419`) shared with native strings such as the export dialog filter and notifications |
+| `model.rs` | Shared serde types (camelCase) |
+| `error.rs` | `AppError` and serialization to the UI |
 
-**Decided invariants**
+### UI (`src/lib/`)
 
-- Context is limited to the current thread or selected message plus sent exemplars explicitly selected by the user.
-- The broker is deterministic, validates every request and response, and fails closed.
-- The inference process has no network, credentials, tools, attachments, mailbox write APIs, autonomous search, embeddings, knowledge graph, or continual training.
-- Output can only be previewed and explicitly applied as plaintext to a draft.
-- The assistant cannot send, save, schedule, move, delete, label, or administer mailbox data.
+| File | Responsibility |
+|---|---|
+| `api.ts` | Typed wrappers over Tauri `invoke` |
+| `store.svelte.ts` | Reactive app state (Svelte 5 runes) |
+| `types.ts`, `format.ts`, `toast.svelte.ts`, `mock.ts` | Types, formatting, notifications, browser-preview mock |
+| `shortcuts.ts` | Keyboard shortcut map and pure matcher (`shortcuts.test.ts`, run with `npm test`) |
+| `editor/extensions.ts` | TipTap helpers: signature and quote blocks, paste sanitizing, signature insertion |
+| `locale.svelte.ts` | `tr(en, es)` translation helper, current locale, persistence (native `set_language`/`read_language` or browser `localStorage`); see [TRANSLATING.md](TRANSLATING.md) |
+| `selection.ts`, `message-actions.ts`, `folder-actions.ts`, `identity-selection.ts`, `recipient-suggestions.ts`, `undo-send.ts` | Pure, unit-tested helpers: multi-select, print/export, folder rules, identity choice, recipient matching, the undo-send timer |
+| `update.ts`, `update-service.ts`, `update-client.ts` | Updater state machine, service and Tauri transport (fail closed when unconfigured) |
+| `theme.svelte.ts`, `ui.svelte.ts` | Theme preference (light, dark, system; `localStorage`) and dialog open state (`ui.settingsOpen`) |
+| `components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `Composer`, `RichTextEditor` (TipTap), `AddAccountDialog`, `SettingsDialog` (appearance, privacy/trusted senders, signatures), `SignaturesSettings`, `ShortcutsDialog`, `Welcome`, dialogs and menus |
 
-Process sandbox details are **Planned** and must be validated on Windows before AI reaches a pilot. See [SECURITY.md](SECURITY.md#ai-and-subprocess-invariants).
+## Command contract
 
-## Release and update trust
+Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.rs`, implemented in `commands.rs` (except `updater_configured`, defined in `lib.rs`) and wrapped in `src/lib/api.ts`. Arguments are camelCase; errors are `AppError` values serialized as readable strings.
 
-**Planned:** Application, AI runtime, and AI model artifacts use separate trust and update paths. Each artifact is signed, version-constrained, and protected against rollback. Compromise or approval of one artifact class must not grant authority over another.
+| Command | Returns |
+|---|---|
+| `updater_configured` | `bool`: true only when a valid minisign public key and HTTPS endpoint(s) are embedded (see [Updater trust](#updater-trust)) |
+| `create_folder(accountId, name)` | creates a mailbox after validating against a fresh LIST |
+| `rename_folder(accountId, folder, name)` | renames an ordinary mailbox |
+| `delete_folder(accountId, folder)` | deletes an ordinary mailbox (may permanently remove its contents) |
+| `read_language` / `set_language(locale)` | current locale string / persists `en` or `es-419` |
+| `get_print_message(accountId, folder, uid)` | `MessageDetail` with remote content blocked even for trusted senders; does not mark as read |
+| `export_message(accountId, folder, uid)` | saves the original RFC 822 bytes to a path chosen in a save dialog; `null` if cancelled |
+| `list_identities(accountId)` | `Identity[]` for that account |
+| `save_identity(accountId, identity)` | `Identity` (created when `id` is empty; validated) |
+| `delete_identity(accountId, id)` | removes the alias |
+| `list_accounts` | `Account[]` |
+| `google_sign_in_available` | `bool` |
+| `add_password_account(input)` | `Account` (logs in before saving) |
+| `add_google_account(loginHint?)` | `Account` (browser PKCE sign-in) |
+| `remove_account(accountId)` | settings and keychain secret removed |
+| `list_folders(accountId)` | `Folder[]` |
+| `list_messages(accountId, folder, page, pageSize)` | `MessagePage` (page 0 = newest) |
+| `search_messages(accountId, folder, query)` | `MessagePage` (server-side, newest 100) |
+| `get_message(accountId, folder, uid, allowRemoteImages?)` | `MessageDetail` (marks read; HTML already sanitized). `remoteImages` is `none`, `blocked`, or `shown`; images load only when `allowRemoteImages` is true or the sender is trusted |
+| `list_trusted_senders` | `string[]` (lowercase emails, sorted) |
+| `trust_sender(email)` | adds the address (case-insensitive, deduplicated); invalid email is rejected and nothing changes |
+| `untrust_sender(email)` | removes the address |
+| `set_flag(accountId, folder, uids, flag, enabled)` | flag: `seen`, `flagged`, `answered` |
+| `move_messages(accountId, folder, uids, target)` | moves messages |
+| `delete_messages(accountId, folder, uids)` | to Trash; permanent when already in Trash |
+| `send_message(message)` | SMTP send; copy appended to Sent except on Gmail |
+| `save_attachment(accountId, folder, uid, index)` | saved path, or null if cancelled |
+| `pick_attachments()` | `{path, name, size}[]` from the native file picker (empty if cancelled) |
+| `describe_attachments(paths)` | `{path, name, size}[]` for files dropped on the composer |
+| `list_signatures()` | `{signatures: Signature[], defaults: Record<accountId, signatureId>}` |
+| `save_signature(signature)` | `Signature`; created when `id` is empty; HTML sanitized on save |
+| `delete_signature(id)` | removes it and clears the defaults pointing at it |
+| `set_default_signature(accountId, signatureId \| null)` | sets or clears an account's default |
+| `folder_status(accountId, folders)` | `{path, unseen, total}[]` through IMAP STATUS; folders the server refuses are omitted |
+| `list_unified_inbox(pageSize, cursor?)` | `{messages, cursor, failures, total}`; messages carry `accountId` and `folder` |
+| `get_notifications_enabled()` | `bool` |
+| `set_notifications_enabled(enabled)` | saves the switch, then applies it |
 
-**Unknown:** Final ownership, identifiers, distribution domains, endpoints, certificates, key custody, rotation, recovery, and incident procedures.
+`OutgoingMessage` also carries `identityId?` (an alias owned by the same account; unknown or foreign ids are rejected before credentials are touched). Fields beyond the basics: `html?` (rich body), `attachments?: {path}[]` (files read at send time), `forwardAttachments?: {accountId, folder, uid, indexes}` (re-fetched from the server at send time). `Signature` is `{id, name, html}`.
 
-No production release pipeline or update service currently exists.
+## Message building
 
-## Planned file areas
+`send_message` builds the MIME tree in `smtp.rs`:
 
-Names beyond established upstream locations are deliberately descriptive, not promises of final paths.
+- Plain `body` only: a single `text/plain` part (previous behavior).
+- With `html`: the HTML is sanitized again, the text part is derived from it (`compose::html_to_text`), and the message is `multipart/alternative` (text, then HTML).
+- `data:` images in the HTML become `cid:` references; the HTML then sits in `multipart/related` with the images as inline parts (`Content-ID`).
+- Attachments wrap everything in `multipart/mixed`. File content types come from the extension (`mime_guess`); forwarded attachments keep the original's type.
+- Attachments from disk and from the forwarded message together may not exceed 25 MB; the check runs on file sizes before anything is read, and again when the message is built.
 
-| Area | Intended contents | Status |
+### Events (backend to UI)
+
+| Event | Payload | Sent when |
 |---|---|---|
-| Gecko root | Upstream Firefox/Gecko checkout. | **Planned** |
-| `comm/` | Upstream Thunderbird checkout. | **Planned** |
-| `.gecko_rev.yml` | Immutable compatibility declaration/check. | **Planned** |
-| Superproject metadata | Upstream pins and reproducibility inputs. | **Planned; path unknown** |
-| Ordered patch area | Minimal downstream patch series and rationale. | **Planned; path unknown** |
-| Mindy shell area | Navigation, visual shell, and integration adapters. | **Planned; seam and path unknown** |
-| AI broker/sandbox area | Protocol, policy enforcement, local process, and tests. | **Planned; path unknown** |
-| Packaging/update area | Windows branding, packaging, signing, and update configuration. | **Planned; ownership-dependent** |
+| `mail:new` | `{accountId, messages: [{uid, from, subject}]}` | New INBOX messages arrived (UID above the last one seen) |
+| `mail:changed` | `{accountId, folder}` | The INBOX changed (new mail, flags, expunge); the UI refreshes badges and the list when it shows that INBOX or the unified view |
+
+### Unified inbox
+
+`list_unified_inbox` reads the INBOX of every account in parallel (30 s limit each) and merges the pages newest first (date, then UID, then account id; undated last). The cursor maps each account id to how many of its messages were already delivered, so "Load more" continues each account from its own position; it is `null` when every reachable account is exhausted. An account that fails is listed in `failures` and keeps its previous offset. The offset is a message count, so mail arriving between two calls can repeat a message; the UI drops repeats. Opening, flagging, moving and deleting use each row's own `accountId` and `folder`. Search stays per folder.
+
+## Background watchers (IMAP IDLE)
+
+- One tokio task per account (`watch::Watchers`), started at app start and when an account is added, stopped when it is removed (a `watch` channel signals cancellation; an account missing from state also ends the task).
+- Each watcher opens its **own** IMAP connection (`AppState::connect`), never the shared command session, EXAMINEs INBOX and IDLEs. No lock is held while waiting.
+- IDLE is re-issued every 28 minutes (Gmail drops idle connections at about 30). A server without IDLE is polled every 2 minutes with NOOP and STATUS.
+- On a server notification the watcher fetches envelopes of UIDs above the last one seen, emits `mail:new` and `mail:changed`, and shows a desktop notification ("<sender>: <subject>", one summary when more than 3 arrive together) if notifications are on. Watchers keep running with notifications off so badges stay current.
+- Errors reconnect with exponential backoff: 2 s, 4 s, ... capped at 5 minutes; the schedule resets after a successful connection. Mail that arrived while disconnected is reported on reconnect.
+- Nothing is written to disk. Limits: a UIDVALIDITY change is not detected; clicking a notification is left to the operating system (the notification plugin offers no click callback on desktop).
+
+## Sanitizer
+
+All inbound HTML passes through `sanitize.rs` before leaving Rust.
+
+- **Allowlist (ammonia):** formatting, table and layout tags only. `script`, `style` (as an executable carrier), `iframe`, `object`, `embed`, `svg`, `math`, `form` and form controls are removed with their content. Event handlers and unknown attributes are dropped; links get a safe `rel`.
+- **Remote content:** `img` sources that are not inline `data:` images are removed, as are `srcset`, `background`, `poster`, `link`, CSS `url()`/`image-set()`/`src()` and obfuscated variants (escapes, comments). Approved or trusted-sender images keep only absolute `http(s)` `src` values with `referrerpolicy="no-referrer"`.
+- **Newsletter CSS (`css.rs`):** inline `style` attributes keep only a small set of declarations (box sizes, padding/margin, colors, borders, text alignment, simple fonts) whose values validate; `<style>` blocks are parsed with `cssparser`, selectors are restricted to single class, id or tag names (comma lists allowed; no combinators or attribute selectors), only `@media (min-width: Npx)` / `(max-width: Npx)` rules are kept, and `@import`, `@font-face`, `@namespace`, URLs, `position`, `behavior`, `-moz-binding` and `expression()` are discarded. This keeps newsletters readable without any way to fetch or execute.
+- **Signatures and compose:** `sanitize_signature_html` strips `<style>` blocks from user-saved signatures and keeps safe inline formatting; `send_message` sanitizes composer HTML again before building MIME.
+- **Render side:** `MessageFrame` uses an iframe with `sandbox="allow-same-origin"` (no `allow-scripts`) under a restrictive CSP. Print uses a separate view with `img-src data:` only.
+
+Any new content path must go through the sanitizer; the CSP alone cannot block remote images because approved images need `https:`/`http:`.
+
+## Data flow
+
+1. UI action calls a function in `api.ts`, which invokes a command.
+2. The command gets (or opens) the account's IMAP session from `state.rs`, using the credential from the keychain or a refreshed OAuth token.
+3. `imap.rs` performs the operation on the server; results map to `model.rs` types.
+4. `get_message` runs HTML through `sanitize.rs` before returning, with remote images blocked unless approved for that call or the sender is trusted.
+5. The UI updates `store.svelte.ts`; `MessageFrame` renders the sanitized HTML in a sandboxed iframe.
+
+## What is persisted
+
+| Data | Where |
+|---|---|
+| Account settings (server, port, display name) | `accounts.json` in the app config directory |
+| Trusted senders (email addresses) | `trusted_senders.json` in the app config directory |
+| Theme choice | `localStorage` in the webview (UI preference, no mail data) |
+| Signatures and the default signature per account | `signatures.json` in the app config directory (settings, not mail; written atomically) |
+| Notifications on/off | `notifications.json` in the app config directory (atomic write) |
+| Sender identities (display name, address, Reply-To) | `identities.json` in the app config directory (atomic write) |
+| UI language | `language.json` in the app config directory (desktop); `localStorage` in the browser preview |
+| Passwords, OAuth refresh tokens | OS credential store |
+| Attachments | Only where the user chooses to save them; files to send are read from their original location at send time, forwarded ones are fetched from the server and never cached |
+| Messages, headers, folder lists, sessions, access tokens | Memory only; gone on exit |
+
+## State and session model
+
+`AppState` (`state.rs`) is managed Tauri state holding the account list, one lazily opened IMAP session slot per account (a mutex-guarded `ImapSession`), cached OAuth access tokens, and the credential store behind a trait (`KeyringStore` in production, `MemoryStore` in tests). Everything in it is memory only and is rebuilt after a restart; only account settings persist (`accounts.json`), with secrets in the keychain. Commands never hold a global lock: they lock only the slot for the account they use. Other managed state: `TrustedSenders`, `SignatureStore`, `IdentityStore`, `NotificationSettings`, `Language` and `Watchers`.
+
+## Session reuse and reconnect
+
+- One IMAP session per account is kept and reused.
+- `with_session` runs reads and idempotent changes (list, fetch, search, set flags). Before using a cached session it is probed with `NOOP`; a connection failure drops the session, reconnects once, and retries the operation once.
+- `with_session_once` is the **replay policy for operations that must not happen twice**: `move_messages`, `delete_messages` and the append of the Sent copy after SMTP. A cached session that no longer answers is replaced *before* the operation starts; once the operation has begun, a connection failure is returned to the caller and the operation is never re-run, because the server may already have applied it. Folder create/rename/delete follow the same rule. When adding a command that changes server state non-idempotently, use `with_session_once`.
+- **Move, delete, and append never re-run** after a connection failure; a dead session is reconnected before they start, so they cannot happen twice.
+- Server refusals (NO/BAD) are returned to the user and do not drop the session.
+- Background watchers do not share this session; each has its own connection (see above), so a long IDLE never blocks a command.
+
+## Identities and sending
+
+An identity is `{id, displayName, email, replyTo?}` owned by one account in `identities.json`. It only changes the `From` and `Reply-To` headers; SMTP sign-in and server settings remain the selected account's. `IdentityStore::resolve(accountId, identityId)` is called first in `send_message` and rejects unknown or foreign ids; `validate` runs on save and again when building the message. The server must permit sending as the alias.
+
+## Language
+
+The UI calls `tr(en, es)` for every visible string; the locale (`en` or `es-419`, default `es-419`) is a Svelte rune so changes re-render live. On desktop the choice is written by `set_language` (writes are serialized so rapid changes persist in order) and read at startup by `read_language`; native-side strings (notifications, the export dialog filter) read the same `Language` state so they match the UI.
+
+## Undo send
+
+The composer hands the validated message to `createUndoSend` (`undo-send.ts`), which waits five seconds before invoking `send_message`. Cancelling during the delay (Undo send, or closing the composer) never reaches Rust. After dispatch starts there is no cancel. The pending message exists only in memory, so quitting during the delay discards it.
+
+## Folder management
+
+`folder_management::prepare` validates against a fresh LIST (consistent single-character hierarchy delimiter, no control characters or wildcards `*`/`%`, no empty path segments) and refuses any path that is, or contains, `INBOX` or a mailbox the server flags with a special-use role (sent, drafts, trash, junk, archive, all). Roles come from LIST special-use attributes in `imap.rs`. Archive and junk actions in the UI move messages to the account's role folder via `move_messages`.
+
+## Updater trust
+
+The updater plugin is registered at startup only if `updater_trusted` accepts the build's `plugins.updater` config: the `pubkey` must be base64 of a valid minisign public key, and `endpoints` must be a non-empty list of HTTPS URLs with a host and no credentials. The checked-in `tauri.conf.json` has neither, so default builds have no updater at all (`updater_configured` returns false and the UI shows that updates are unavailable). The release workflow overlays key and endpoint only for explicitly signed builds; see [RELEASING.md](RELEASING.md). The UI checks on startup only when configured, never downloads or installs without the user confirming, and Tauri verifies the artifact signature against the embedded key. Errors leave the installation unchanged. This is separate from Windows Authenticode code signing.
+
+## TLS
+
+IMAP and SMTP use TLS through rustls with the `ring` crypto provider.
+
+## Build toolchain
+
+- Rust stable, Node 20+, Tauri prerequisites.
+- On Windows, cargo needs the MSVC environment: Git Bash's coreutils `link` shadows the MSVC linker. Run commands through `build-env.cmd` (for example `build-env.cmd npm run tauri dev`) or from PowerShell.
 
 ## Testing layers
 
-| Layer | Intended proof |
-|---|---|
-| Policy and unit | Navigation state, identity decisions, AI broker allowlists, serialization, and fail-closed behavior. |
-| Upstream integration | Accounts, folders, messages, identities, search, offline state, calendar, contacts, and security surfaces still work through Mindy seams. |
-| Profile fixtures | Multi-account, alias, folder, migration-discovery, encrypted-message, and failure scenarios without production credentials or personal data. |
-| End to end | Windows account setup, dual navigation, compose/send identity, offline/restart, calendar/contact access, and AI preview/apply. |
-| Security | Malicious email content, context injection, sandbox escape attempts, unauthorized writes/network use, signature failure, and rollback rejection. |
-| Packaging and update | Reproducibility evidence, signed artifact verification, clean install, upgrade, rollback prevention, and separated trust paths. |
-| Pilot validation | Consent-safe content-free events supporting the gates in [PRODUCT.md](PRODUCT.md#provisional-validation-gates). |
-
-Exact frameworks and commands are **Unknown** until the scaffold exists.
-
-## Open task-level question
-
-**Unknown:** Can the initial upstream scaffold simultaneously validate compatible immutable Gecko/Thunderbird pins, identify maintainable shell patch seams, and establish ownership-dependent release identifiers and trust infrastructure without expanding the downstream patch budget?
-
-This question belongs to scaffold tasks and the final design gate; it must not be answered by invented identifiers or untested build instructions.
+- Rust unit tests: `cargo test --manifest-path src-tauri/Cargo.toml`.
+- UI type and Svelte checks: `npm run check`.
+- UI unit tests (shortcut matcher, selection, undo send, recipient suggestions, identities, locale, updater state): `npm test`.
+- Frontend build: `npm run build`.
+- Live-server testing is still planned (see [ROADMAP.md](ROADMAP.md)).
 
 ## Related documents
 
-[Overview](../README.md) | [Product](PRODUCT.md) | [Security](SECURITY.md) | [Roadmap](ROADMAP.md) | [Contributing](../CONTRIBUTING.md)
+[Overview](../README.md) | [User guide](USER_GUIDE.md) | [Translating](TRANSLATING.md) | [Product](PRODUCT.md) | [Security](SECURITY.md) | [Roadmap](ROADMAP.md) | [Releasing](RELEASING.md) | [Design](../DESIGN.md)

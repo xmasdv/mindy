@@ -1,146 +1,70 @@
 # Mindy Roadmap
 
-Mindy advances through evidence-based phase gates rather than date promises. Each phase must satisfy its exit criteria before the next phase can be treated as committed implementation work.
+Phases are ordered by dependency, not dates. Items in later phases are intentions, not commitments. Want to help with any of these? Comment on or open an issue first; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-**Current phase:** Documentation and design gate.
-
-## Phase path
-
-| Phase | Outcome | Status |
+| Phase | Status | Theme |
 |---|---|---|
-| 1. Documentation and design gate | Canonical scope, architecture, security invariants, and task-level design are coherent. | **In progress** |
-| 2. Upstream scaffold and reproducible Windows build | Compatible pinned upstream sources produce a repeatable Windows 11 x64 build. | **Planned** |
-| 3. Vertical shell slice | One end-to-end Mindy workflow proves the shell and upstream seams. | **Planned** |
-| 4. Inherited regression surface | Account, mail, identity, calendar, and contacts behavior is validated through Mindy. | **Planned** |
-| 5. Optional local AI | The constrained draft assistant works without mailbox authority. | **Planned** |
-| 6. Consented pilot | Real users generate content-free evidence against provisional gates. | **Planned** |
-| 7. Decision gate | Evidence determines whether to continue, revise, narrow, or stop. | **Planned** |
+| 1. MVP preview | Built | Usable always-online multi-account IMAP client |
+| 2. Hardening | Next | Trust, distribution and real-world testing |
+| 3. Next features | Planned | Google Calendar and Contacts (with contact photos), more providers |
+| 4. Later | Ideas | Unscheduled |
 
-## 1. Documentation and design gate
+## Phase 1: MVP preview (built)
 
-### Work
+Implemented and documented in the [user guide](USER_GUIDE.md):
 
-- Keep the canonical document set internally consistent.
-- Finish the technical design and resolve task-level scaffold questions.
-- Distinguish inherited behavior, Mindy custom work, provisional details, and unknown ownership-dependent infrastructure.
-- Define threat cases and pre-pilot validation thresholds.
+- Generic IMAP/SMTP password accounts and Gmail OAuth (PKCE loopback, XOAUTH2); credentials in the OS credential store.
+- Folder tree with unread badges, unified **All inboxes**, paged lists, server-side search, sanitized reader, newsletter-safe CSS.
+- Remote images blocked by default, per-message approval and trusted senders.
+- Rich-text composer with HTML and plain-text parts, attachments (25 MB), forwards with original attachments.
+- Multiple HTML signatures with per-account defaults; sender identities (aliases).
+- Undo send (five-second delay), in-memory recipient suggestions.
+- Multi-select, drag to folder, archive, junk, move, delete; folder create/rename/delete with protected roles.
+- Print / Save PDF and `.eml` export.
+- IMAP IDLE desktop notifications.
+- Light, dark and system themes; English and Español (Latinoamérica); Thunderbird-style shortcuts.
+- Opt-in signed updater (inactive unless a trusted key and HTTPS endpoint are embedded).
+- Unsigned Windows installer built by CI.
 
-### Exit criteria
+## Phase 2: Hardening
 
-- [ ] Product, architecture, security, roadmap, and contribution boundaries agree.
-- [ ] Final design phase gate passes.
-- [ ] Scaffold tasks specify how to validate pins, seams, patch ordering, and ownership-dependent identifiers.
-- [ ] No document claims runnable code, builds, domains, signing, or release infrastructure exists.
+- **Live-server testing** against Gmail, Fastmail, iCloud, Outlook IMAP and self-hosted servers (Dovecot, Cyrus) and fixes for protocol edge cases. Community help with unusual servers is especially valuable.
+- **Signed releases:** Windows Authenticode signing so SmartScreen stops warning, and a provisioned updater key and endpoint so the signed updater can ship ([RELEASING.md](RELEASING.md)).
+- **Google OAuth verification** to lift the 100-test-user and 7-day refresh-token limits.
+- **macOS and Linux builds** in CI and official bundles (today they can be built from source but the repository only configures the Windows NSIS target and CI runs on Windows).
+- Run `npm test` in CI (CI currently runs check, build and `cargo test`).
+- Native review of the security-sensitive modules before a stable release.
+- UIDVALIDITY handling in the background watchers.
+- Bring the main window to the front and open the message when a notification is clicked, where the platform allows it.
 
-## 2. Upstream scaffold and reproducible Windows build
+## Phase 3: Next
 
-### Work
+- **Server-side drafts:** autosave the composer to the account's Drafts folder over IMAP (APPEND/replace) and resume from there. *Implemented:* see the README section "Server drafts".
+- **Gmail OAuth polish** and account re-authentication prompts when a token expires.
+- **Google Calendar** (view and respond to invitations, basic agenda) via Google OAuth.
+- **Google Contacts**, including **contact photos**, feeding recipient suggestions and sender avatars. Contacts would be fetched on demand and held in memory, consistent with the always-online model.
+- **Microsoft OAuth** (Outlook, Microsoft 365).
+- Mark all as read, richer unified views (other folders), and conversation threading, subject to design review.
 
-- Establish the Firefox/Gecko root with Thunderbird at `comm/`.
-- Pin both upstream revisions immutably and check compatibility through `.gecko_rev.yml`.
-- Establish the superproject/overlay and ordered minimal patch flow.
-- Use Mozilla build and packaging surfaces for Windows 11 x64.
+All Google Calendar and Contacts work depends on a Google Cloud OAuth client and verification for sensitive scopes. See [Gmail testing-mode limits in PRODUCT.md](PRODUCT.md#known-limits).
 
-### Exit criteria
+## Phase 4: Later
 
-- [ ] A clean environment can reproduce the documented Windows build from pinned inputs.
-- [ ] Upstream compatibility and patch order fail clearly when invalid.
-- [ ] The downstream patch inventory is small, isolated, reviewed, and justified.
-- [ ] Provisional branding and release identifiers cannot be mistaken for owned production values.
-- [ ] Baseline upstream tests and packaging smoke checks are recorded.
+- Keyboard-first command palette.
+- Additional UI languages (requires a catalog design change, see [TRANSLATING.md](TRANSLATING.md#adding-a-new-language)).
+- Optional offline cache, **only** with an explicit privacy design and opt-in.
+- CalDAV/CardDAV for non-Google calendars and contacts, if there is demand.
 
-## 3. Vertical shell slice
+## Not planned
 
-### Work
+- Telemetry or analytics of any kind.
+- Local message storage by default.
+- AI features and Postbox import (out of scope, see [PRODUCT.md](PRODUCT.md)).
 
-- Implement a narrow Mindy shell path spanning account data, Unified Inbox, per-account tree, message reading, and compose entry.
-- Preserve visible account and identity context.
-- Prove adaptation seams without creating a parallel mailbox model.
+## How to influence the roadmap
 
-### Exit criteria
-
-- [ ] One real supported account can complete the vertical workflow on Windows 11 x64.
-- [ ] Unified and per-account navigation reach the same authoritative data safely.
-- [ ] Identity context remains visible and correct through compose entry.
-- [ ] The result is structurally Mindy, not a recolor or imitation.
-- [ ] Patch size and upstream coupling remain within the approved design boundary.
-
-## 4. Inherited account, calendar, and contact regression surface
-
-### Work
-
-- Exercise Gmail, Microsoft, and generic IMAP/SMTP paths.
-- Cover identities, aliases, signatures, filters, rules, search, offline/profile behavior, OpenPGP/S/MIME, and import/export discovery.
-- Keep calendar and contacts accessible and account-backed.
-- Represent inherited gaps honestly.
-
-### Exit criteria
-
-- [ ] Multi-account and alias scenarios pass identity and data-integrity tests.
-- [ ] Offline, restart, provider-failure, and profile fixtures produce no unresolved loss or corruption.
-- [ ] Calendar/contact access works for supported inherited cases.
-- [ ] Exchange calendar/contact incompleteness, Google Tasks, scheduled-send, undo-send, and Postbox-import caveats are visible where relevant.
-- [ ] Migration UI promises discovery and available paths, not a guaranteed importer.
-
-## 5. Optional local AI
-
-### Work
-
-- Implement the deterministic broker, sandboxed local process, separate runtime/model downloads, preview, and explicit apply flow.
-- Add adversarial context, output, sandbox, and update tests.
-- Keep ordinary mail workflows complete with AI disabled.
-
-### Exit criteria
-
-- [ ] No runtime or model is required for non-AI use.
-- [ ] Context is limited to explicit allowed sources.
-- [ ] Network, tools, credentials, attachments, search, write APIs, and autonomous actions are denied and tested.
-- [ ] Only plaintext preview and explicit apply can reach the compose editor.
-- [ ] Application, runtime, and model trust paths are signed, separate, compatible, and anti-rollback.
-- [ ] The [security invariants](SECURITY.md#ai-and-subprocess-invariants) pass review.
-
-## 6. Consented pilot
-
-### Work
-
-- Recruit participants matching the target-user definition.
-- Connect real accounts and observe multi-account weekly use over a four-week window.
-- Collect only approved content-free metrics and structured feedback.
-- Measure support burden, AI edit acceptance where enabled, and willingness to pay.
-
-### Exit criteria
-
-- [ ] Participants give informed consent and can withdraw instrumentation.
-- [ ] Pre-approved thresholds exist for every [validation gate](PRODUCT.md#provisional-validation-gates).
-- [ ] No unresolved identity, data-integrity, security, or update-trust blocker remains.
-- [ ] Evidence is interpretable without message, prompt, draft, or generated content.
-- [ ] Support incidents and participant attrition have documented causes.
-
-## 7. Decision gate
-
-The pilot does not imply launch. Review account success, multi-account behavior, identity/data integrity, four-week retention, AI edit acceptance, support burden, and willingness to pay together.
-
-### Exit criteria
-
-- [ ] Continue, revise, narrow, or stop is recorded with evidence and limitations.
-- [ ] Any next platform or feature phase receives its own design, security review, and validation plan.
-- [ ] Provisional gates are not presented as scientific market facts.
-
-## Deferred, not committed
-
-| Area | Position |
-|---|---|
-| macOS and Linux | **Deferred**, not rejected; revisit after the Windows pilot decision. |
-| Mobile and webmail/SaaS | **Deferred outside MVP**. |
-| Teams and enterprise administration | **Deferred outside MVP**. |
-| Full calendar/contact redesign | **Deferred**; inherited accessible surfaces remain in MVP. |
-| Managed AI service | **Deferred outside MVP**. |
-| Scheduled send and Gmail-style undo send | **Deferred custom work**; not native inherited features. |
-| Guaranteed Postbox importer | **Unknown**; MVP promises migration discovery, not importer completion. |
-| Personal memory, embeddings, knowledge graph, continual training | **Deferred outside MVP**. |
-
-There are no delivery dates or platform commitments beyond this gated sequence.
+Open a [feature request](https://github.com/xmasdv/mindy/issues/new/choose) that starts with the user problem, or upvote and add evidence to an existing one. Maintainers triage requests against [PRODUCT.md](PRODUCT.md).
 
 ## Related documents
 
-[Overview](../README.md) | [Product](PRODUCT.md) | [Architecture](ARCHITECTURE.md) | [Security](SECURITY.md) | [Contributing](../CONTRIBUTING.md)
+[Product](PRODUCT.md) | [Architecture](ARCHITECTURE.md) | [Security](SECURITY.md) | [Releasing](RELEASING.md) | [Contributing](../CONTRIBUTING.md)

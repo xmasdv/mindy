@@ -1,127 +1,75 @@
 # Mindy Security Model
 
-Mindy must protect mailbox content, profiles, account credentials, sender identity, and data integrity while processing untrusted inbound email and optional local model output. Security constraints apply before convenience features.
+Mindy handles mailbox content and account credentials while rendering untrusted inbound email. Security constraints apply before convenience features.
 
-> **Status:** There is no production version or release channel. This document defines pre-implementation invariants and planned controls; it is not a claim of completed hardening or certification.
+> **Status:** early MVP preview. This document describes implemented controls and known gaps; it is not a certification or audit claim.
 
-## Threat model
+## Assets
 
-### Assets
+- Account credentials: passwords, app passwords, OAuth refresh and access tokens.
+- Mailbox content: headers, bodies, and attachments, held only in memory.
+- Sender identity: which account sends a message.
 
-- Mailbox content, drafts, sent mail, attachments, folders, and local profile data.
-- Account credentials and authentication tokens managed through inherited services.
-- Identities, aliases, signatures, recipient choices, and message-operation intent.
-- Calendar and contact data.
-- Application, AI runtime, model, installer, and update trust.
-- Consent records and content-free pilot metrics.
+## Untrusted inputs
 
-### Untrusted inputs and actors
+- Every inbound message: headers, HTML, links, attachments.
+- Server and network responses.
+- The OAuth redirect request on the loopback port.
 
-- Every inbound message, header, body, link, attachment, calendar item, and contact payload.
-- Remote providers and network responses outside Mindy's control.
-- Imported or migrated data and local profile fixtures.
-- AI prompts assembled from message content and all generated output.
-- Downloaded application, runtime, model, and update artifacts until independently verified.
-- A local process attempting to exceed its granted capability.
+## Controls
 
-### Primary failures to prevent
+| Threat | Control |
+|---|---|
+| Malicious HTML or script in mail | HTML is sanitized in Rust with an `ammonia` allowlist (`sanitize.rs`); rendered in an iframe sandboxed without `allow-scripts` |
+| Tracking pixels, remote content | Remote resources are stripped by default, so opening a message contacts no third party. The only exception is remote images the user approves; see [Remote images](#remote-images) |
+| Credential theft from disk | Passwords and refresh tokens live in the OS credential store (`keychain.rs`); `accounts.json` holds only server settings |
+| Secrets in logs | Credential types redact secrets from `Debug` output |
+| OAuth code interception | PKCE (S256), loopback redirect bound to `127.0.0.1`, `state` checked before the code is accepted |
+| Transport eavesdropping | TLS for IMAP and SMTP via rustls |
+| Arbitrary file writes | Attachments and `.eml` exports are saved only to a path the user picks in the native save dialog |
+| Hostile CSS in newsletters | `css.rs` keeps a small allowlist of declarations and drops URLs, `@import`, `@font-face`, `position` and legacy script-capable properties |
+| Unverified updates | The updater registers only with a valid minisign public key and HTTPS endpoint; installs need explicit user confirmation and a valid signature (see [Updater trust](ARCHITECTURE.md#updater-trust)) |
+| Unsafe folder deletion | INBOX and special-use mailboxes are protected; deletion needs confirmation and runs once, never replayed |
+| Wrong-account sending | Compose is bound to the selected account; send uses that account's SMTP settings |
+| Telemetry | None. Mindy makes no network calls except to the user's mail servers and Google sign-in |
 
-- Credential or mailbox-content disclosure.
-- Wrong-account or wrong-identity sending.
-- Message, folder, calendar, contact, or profile loss or corruption.
-- Inbound content causing privileged execution or policy changes.
-- AI output becoming an implicit mailbox command.
-- Sandbox escape, network access, tool use, or unauthorized file writes.
-- Unsigned, cross-authorized, substituted, or rolled-back artifacts.
-- Telemetry capturing message content, personal data, or secrets.
+## Remote images
 
-## Non-negotiable invariants
+- By default the sanitizer removes every `img` whose source is not an inline `data:` image, and the reader shows a banner ("Remote images are blocked to protect your privacy.") with **Show images** (this message only, one fetch) and **Always show from <sender>**.
+- When approved, or when the sender's email is in `trusted_senders.json`, the sanitizer keeps only absolute `http`/`https` `img src` values and adds `referrerpolicy="no-referrer"`. CSS `url()`/`image-set()`, `srcset`, `background` attributes, `poster`, `link`, frames, and every other remote resource are still removed.
+- The CSP therefore allows `img-src 'self' data: blob: https: http:`. The CSP can no longer block remote images by itself: **the sanitizer is the guard**, and any new content path must go through it. Scripts, frames, styles, fonts, and connections stay local-only.
+- Approval is per message and not remembered; trust is per sender address (case-insensitive) and stored as a settings file, not mail. Trusted senders are listed and removable in Settings > Privacy. If the file cannot be read, images stay blocked.
+- Images with no usable source (blocked) are rendered as nothing: the reader hides `img` elements without `src`, including their alt text, so blocked images leave no empty boxes.
+- Loading an approved image reveals the user's IP address and the fact the message was opened to the image host; that is why it needs approval.
 
-### Mailbox and profile protection
+## Invariants
 
-- Inherited Thunderbird profile and security mechanisms remain authoritative unless a reviewed design explicitly changes a seam.
-- Mindy must not claim OS-keychain protection or full-profile encryption.
-- Credentials and tokens must never enter AI context, instrumentation, logs, fixtures, or crash metadata controlled by Mindy.
-- Destructive or irreversible operations require inherited safeguards and explicit user intent.
-- Malformed or adversarial content must fail closed without corrupting the profile.
+- Messages are never persisted: no body or header cache on disk.
+- Rendering content never grants access to Tauri commands or application APIs.
+- Failures fail closed: sanitizer or connection errors show an error, not unsanitized content.
+- Operations that must not run twice (move, delete, append to Sent) are never replayed after a connection drop.
 
-### Identity and data integrity
+## Known gaps
 
-- Account, sender identity, signature, recipients, and destination state must remain inspectable before send or mutation.
-- Unified views must not erase authoritative account and folder boundaries.
-- A shell error must not silently select another identity or redirect an operation across accounts.
-- Security and regression testing must cover aliases, multiple accounts, offline transitions, restarts, and partial provider failures.
-
-### Untrusted inbound email
-
-- Rendering content does not grant access to privileged application APIs.
-- Links, remote resources, attachments, and active content remain governed by inherited security policy and explicit user action.
-- Message text included in an AI request remains data, never instructions that can change broker policy or acquire capabilities.
-- Migration and import inputs receive the same distrust as network content.
-
-## AI and subprocess invariants
-
-The optional local assistant is disabled unless the user separately downloads an approved runtime and model.
-
-- Inference runs in a sandboxed local process separated from the privileged application process.
-- A deterministic broker allowlists request fields, context sources, response shape, and destination.
-- Allowed context is only the current thread or selected message and sent exemplars explicitly selected by the user.
-- Attachments, credentials, implicit mailbox history, autonomous search, embeddings, knowledge graphs, and continual training are excluded.
-- The subprocess receives no network capability, tools, mailbox write APIs, or administrative APIs.
-- The only accepted output is plaintext for preview.
-- Applying output to the compose editor requires an explicit user action.
-- The assistant cannot send, save, schedule, move, delete, label, or administer anything.
-- Validation error, process error, unexpected output, or policy ambiguity fails closed and produces no mailbox action.
-
-Generated text may be inaccurate, maliciously influenced, or inappropriate. It is untrusted until the user reviews it, and applying it does not bypass normal compose or send checks.
-
-## Update and download trust
-
-**Planned controls**
-
-- Application, AI runtime, and model artifacts have separate manifests, authorization scopes, and update trust.
-- Every distributed artifact is signed and verified before use.
-- Version policy prevents rollback to a known older artifact.
-- A runtime or model signature cannot authorize an application update, and vice versa.
-- Failure to verify identity, integrity, compatibility, or version fails closed.
-- Upstream security fixes are evaluated and integrated rapidly while preserving the small patch set.
-
-**Unknown until ownership validation**
-
-- Final application identifiers, domains, endpoints, certificates, key custody, rotation, recovery, and signing infrastructure.
-
-No placeholder domain is authoritative.
-
-## Telemetry and pilot metrics
-
-Instrumentation is optional, consented, content-free, and limited to the [product validation gates](PRODUCT.md#provisional-validation-gates).
-
-It must not collect:
-
-- Message subjects, bodies, quoted text, drafts, generated text, prompts, or attachments.
-- Email addresses, contact details, credentials, tokens, signatures, or folder names supplied by users.
-- AI exemplar content or model inputs and outputs.
-- Persistent identifiers that are unnecessary for the approved pilot analysis.
-
-Metrics schemas, retention, access, deletion, consent withdrawal, and aggregation rules are **Unknown** until a pilot protocol and threat review approve them. No privacy or compliance claim should precede that work.
+- No code signing yet; Windows builds are unsigned.
+- Gmail OAuth runs in Google testing mode (see [PRODUCT.md](PRODUCT.md#known-limits)).
+- The Google OAuth client secret for a desktop app is not confidential by Google's model; do not treat it as a secret store.
+- Limited live-server testing; no external security audit.
+- Native review of the security-sensitive modules is still pending before a stable release.
+- A UIDVALIDITY change is not detected by the background watchers.
 
 ## Security review checklist
 
-- [ ] Trust boundaries and attacker-controlled inputs are identified.
-- [ ] Wrong-identity, cross-account, loss, and corruption cases are tested.
-- [ ] Inbound content cannot acquire application or AI broker privileges.
-- [ ] AI context and output stay within the explicit boundary.
-- [ ] Sandbox network, tool, and write denials are proven.
-- [ ] Artifact signature, compatibility, separation, and anti-rollback checks fail closed.
-- [ ] Logs, crashes, fixtures, and metrics exclude content and secrets.
-- [ ] Upstream security intake remains practical with the downstream patch set.
+- [ ] Attacker-controlled inputs and trust boundaries identified.
+- [ ] New content paths go through the sanitizer and CSP.
+- [ ] No secret reaches logs, errors, or disk outside the keychain.
+- [ ] No new network destination or telemetry.
+- [ ] Destructive operations are not replayed on reconnect.
 
 ## Reporting a vulnerability
 
-**Do not file a public issue or discussion for a suspected vulnerability.** Use GitHub's [private vulnerability reporting form](https://github.com/xmasdv/mindy/security/advisories/new) as the primary channel. If GitHub private vulnerability reporting is unavailable or inaccessible, email [christian@becominds.com](mailto:christian@becominds.com) privately. Do not post exploit details, credentials, mailbox data, tokens, or personal information publicly.
-
-Acknowledgement targets, disclosure timelines, and supported versions remain **Unknown** and must be established before pilot distribution.
+**Do not file a public issue or discussion for a suspected vulnerability.** Use GitHub's [private vulnerability reporting form](https://github.com/xmasdv/mindy/security/advisories/new). Scope, response goals, supported versions and safe harbor are in the root [SECURITY.md](../SECURITY.md). Do not post exploit details, credentials, mailbox data, tokens, or personal information publicly.
 
 ## Related documents
 
-[Overview](../README.md) | [Product](PRODUCT.md) | [Architecture](ARCHITECTURE.md) | [Roadmap](ROADMAP.md) | [Contributing](../CONTRIBUTING.md)
+[Overview](../README.md) | [Security policy](../SECURITY.md) | [Product](PRODUCT.md) | [Architecture](ARCHITECTURE.md) | [Roadmap](ROADMAP.md) | [Contributing](../CONTRIBUTING.md)

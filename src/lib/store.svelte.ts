@@ -1,0 +1,1060 @@
+// In-memory application state. Mail data never leaves memory (S4).
+import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
+import { selectRow } from "./selection";
+import { resumedDraft } from "./drafts";
+import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
+import { toasts } from "./toast.svelte";
+import { tr } from "$lib/locale.svelte";
+import type {
+  Account,
+  Address,
+  Folder,
+  FolderStatus,
+  ForwardAttachments,
+  MessageDetail,
+  MessageSummary,
+  Signature,
+  UnifiedCursor,
+  UnifiedFailure,
+  DraftRef,
+} from "./types";
+
+interface Location {
+  accountId: string;
+  folder: string;
+}
+
+function byNewest(a: MessageSummary, b: MessageSummary): number {
+  const da = a.date ? Date.parse(a.date) : NaN;
+  const db = b.date ? Date.parse(b.date) : NaN;
+  if (!Number.isNaN(da) && !Number.isNaN(db) && da !== db) return db - da;
+  return b.uid - a.uid;
+}
+
+class MailStore {
+  accounts = $state<Account[]>([]);
+  accountsLoaded = $state(false);
+  accountsError = $state<string | null>(null);
+
+  folders = $state<Record<string, Folder[]>>({});
+  foldersLoading = $state<Record<string, boolean>>({});
+  foldersError = $state<Record<string, string | null>>({});
+  expanded = $state<Record<string, boolean>>({});
+
+  current = $state<Location | null>(null);
+
+  /** "All inboxes": the INBOX of every account merged newest first. */
+  unified = $state(false);
+  unifiedFailures = $state<UnifiedFailure[]>([]);
+  /** Where the open message lives (differs per row in the unified list). */
+  openLoc = $state<Location | null>(null);
+
+  /** Unread counts from IMAP STATUS: account id -> folder path -> status. */
+  status = $state<Record<string, Record<string, FolderStatus>>>({});
+  notificationsEnabled = $state(true);
+
+  /** Addresses learned from loaded messages only, scoped to the account and session. */
+  recipientMemory = $state<Record<string, Address[]>>({});
+
+  private rememberRecipients(accountId: string, messages: (MessageSummary | MessageDetail)[]) {
+    const addresses = this.recipientMemory[accountId] ?? [];
+    const known = new Set(addresses.map((a) => a.email.trim().toLowerCase()));
+    for (const message of messages) {
+      const all = [...message.from, ...message.to, ...("cc" in message ? [...message.cc, ...message.replyTo] : [])];
+      for (const address of all) {
+        const key = address.email.trim().toLowerCase();
+        if (key && !known.has(key)) {
+          known.add(key);
+          addresses.push({ ...address });
+        }
+      }
+    }
+    this.recipientMemory[accountId] = addresses;
+  }
+
+  messages = $state<MessageSummary[]>([]);
+  total = $state(0);
+  page = $state(0);
+  listLoading = $state(false);
+  loadingMore = $state(false);
+  listError = $state<string | null>(null);
+
+  searchActive = $state(false);
+  searchQuery = $state("");
+
+  selectedRows = $state<number[]>([]);
+  selectionAnchor = $state<number | null>(null);
+  batchBusy = $state(false);
+  specialBusy = $state(false);
+  dragRows = $state<number[]>([]);
+  private pointerMove: { row: number; pointerId: number; x: number; y: number; dragging: boolean } | null = null;
+
+  cursorUid = $state<number | null>(null);
+  openUid = $state<number | null>(null);
+  detail = $state<MessageDetail | null>(null);
+  detailLoading = $state(false);
+  detailError = $state<string | null>(null);
+
+  trustedSenders = $state<string[]>([]);
+
+  compose = $state<ComposeDraft | null>(null);
+  addAccountOpen = $state(false);
+  settingsOpen = $state(false);
+
+  /** Saved signatures and the default signature id per account id (settings, not mail). */
+  signatures = $state<Signature[]>([]);
+  signatureDefaults = $state<Record<string, string>>({});
+  private signaturesLoading: Promise<void> | null = null;
+
+  /** In-memory only; cleared when the app closes. */
+  private detailCache = new Map<string, MessageDetail>();
+  private listToken = 0;
+  private detailToken = 0;
+  private unifiedCursor: UnifiedCursor | null = null;
+  private rowIds = new Map<string, number>();
+  private nextRowId = 1;
+  private unlistenMail: (() => void) | null = null;
+  private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+  get hasMore() {
+    if (this.searchActive) return false;
+    return this.unified ? this.unifiedCursor !== null : this.messages.length < this.total;
+  }
+
+  /** The location messages are read from: the open message's in the unified list. */
+  get activeLocation(): Location | null {
+    return this.unified ? this.openLoc : this.current;
+  }
+
+  get activeAccount(): Account | null {
+    return this.accounts.find((a) => a.id === this.activeLocation?.accountId) ?? null;
+  }
+
+  /** Unread messages across every account's INBOX. */
+  get unifiedUnseen() {
+    return this.accounts.reduce((n, a) => n + this.unseenOf(a.id, "INBOX"), 0);
+  }
+
+  unseenOf(accountId: string, path: string) {
+    return this.status[accountId]?.[path]?.unseen ?? 0;
+  }
+
+  /** Row id of a list item: its UID, or a unique id in the unified list. */
+  rowId(m: MessageSummary) {
+    return m.rowId ?? m.uid;
+  }
+
+  /** Where a list item lives. */
+  private locationOf(m: MessageSummary | undefined): Location | null {
+    return m?.accountId && m.folder ? { accountId: m.accountId, folder: m.folder } : this.current;
+  }
+
+  /** Identifies the list on screen, to drop results that arrive after it changed. */
+  private viewKey() {
+    return this.unified ? "unified" : this.current ? `${this.current.accountId}\u0000${this.current.folder}` : "";
+  }
+
+  private tagRows(list: MessageSummary[]): MessageSummary[] {
+    return list.map((m) => {
+      const key = `${m.accountId}\u0000${m.folder}\u0000${m.uid}`;
+      let rowId = this.rowIds.get(key);
+      if (rowId === undefined) {
+        rowId = this.nextRowId++;
+        this.rowIds.set(key, rowId);
+      }
+      return { ...m, rowId };
+    });
+  }
+
+  get currentAccount(): Account | null {
+    return this.accounts.find((a) => a.id === this.current?.accountId) ?? null;
+  }
+
+  get currentFolder(): Folder | null {
+    const c = this.current;
+    if (!c) return null;
+    return this.folders[c.accountId]?.find((f) => f.path === c.folder) ?? null;
+  }
+
+  private cacheKey(accountId: string, folder: string, uid: number) {
+    return `${accountId}\u0000${folder}\u0000${uid}`;
+  }
+
+
+  // ---------- Accounts ----------
+
+  async init() {
+    await this.loadAccounts();
+    void this.ensureSignatures();
+    void this.startMailEvents();
+    void api.getNotificationsEnabled().then(
+      (enabled) => (this.notificationsEnabled = enabled),
+      () => {},
+    );
+    for (const account of this.accounts) void this.refreshStatus(account.id);
+    const first = this.accounts[0];
+    if (first) await this.expandAndOpenInbox(first.id);
+  }
+
+  // ---------- Unread counts, notifications, live updates ----------
+
+  /** Reads unread counts for folders; badges are best effort, errors are ignored. */
+  async refreshStatus(accountId: string, paths: string[] = ["INBOX"]) {
+    try {
+      const results = await api.folderStatus(accountId, paths);
+      if (!this.accounts.some((a) => a.id === accountId)) return;
+      const known = (this.status[accountId] ??= {});
+      for (const r of results) known[r.path] = r;
+    } catch {
+      /* the next event or refresh tries again */
+    }
+  }
+
+  async setNotifications(enabled: boolean) {
+    const before = this.notificationsEnabled;
+    this.notificationsEnabled = enabled;
+    try {
+      await api.setNotificationsEnabled(enabled);
+    } catch (e) {
+      this.notificationsEnabled = before;
+      toasts.error(tr(`Could not change notifications: ${errorMessage(e)}`, `No se pudieron cambiar las notificaciones: ${errorMessage(e)}`));
+    }
+  }
+
+  private async startMailEvents() {
+    if (this.unlistenMail) return;
+    this.unlistenMail = await onMailEvents({
+      changed: (e) => this.mailChanged(e.accountId, e.folder),
+      fresh: (e) => void this.refreshStatus(e.accountId),
+    });
+  }
+
+  /** A watcher saw a change: update badges and, when it is on screen, the list. */
+  private mailChanged(accountId: string, folder: string) {
+    void this.refreshStatus(accountId, [folder]);
+    const visible = this.unified
+      ? folder.toUpperCase() === "INBOX"
+      : this.current?.accountId === accountId && this.current.folder === folder;
+    if (!visible || this.searchActive) return;
+    clearTimeout(this.refreshTimer);
+    // Several events often arrive together (EXISTS, then flags).
+    this.refreshTimer = setTimeout(() => void this.loadList(), 300);
+  }
+
+  async loadAccounts() {
+    this.accountsError = null;
+    try {
+      this.accounts = await api.listAccounts();
+    } catch (e) {
+      this.accountsError = errorMessage(e);
+    } finally {
+      this.accountsLoaded = true;
+    }
+  }
+
+  async expandAndOpenInbox(accountId: string) {
+    this.expanded[accountId] = true;
+    const folders = await this.loadFolders(accountId);
+    const inbox = folders.find(isInbox) ?? folders.find((f) => f.selectable);
+    if (inbox) await this.selectFolder(accountId, inbox.path);
+  }
+
+  async loadFolders(accountId: string): Promise<Folder[]> {
+    this.foldersLoading[accountId] = true;
+    this.foldersError[accountId] = null;
+    try {
+      const list = await api.listFolders(accountId);
+      this.folders[accountId] = list;
+      void this.refreshStatus(
+        accountId,
+        list.filter((f) => f.selectable).map((f) => f.path).slice(0, 60),
+      );
+      return list;
+    } catch (e) {
+      this.foldersError[accountId] = errorMessage(e);
+      return [];
+    } finally {
+      this.foldersLoading[accountId] = false;
+    }
+  }
+
+  async createFolder(accountId: string, name: string) {
+    await api.createFolder(accountId, name);
+    await this.loadFolders(accountId);
+  }
+
+  private clearChangedFolder(accountId: string, folder: string, delimiter: string | null) {
+    const inTree = (path: string) => path === folder || (!!delimiter && path.startsWith(folder + delimiter));
+    for (const key of this.detailCache.keys()) {
+      const [id, path] = key.split("\u0000");
+      if (id === accountId && inTree(path)) this.detailCache.delete(key);
+    }
+    if (!this.unified && this.current?.accountId === accountId && inTree(this.current.folder)) {
+      this.current = null;
+      this.searchActive = false;
+      this.searchQuery = "";
+      this.resetList();
+    }
+  }
+
+  async renameFolder(accountId: string, folder: string, name: string) {
+    const delimiter = this.folders[accountId]?.find((f) => f.path === folder)?.delimiter ?? null;
+    await api.renameFolder(accountId, folder, name);
+    this.clearChangedFolder(accountId, folder, delimiter);
+    await this.loadFolders(accountId);
+  }
+
+  async deleteFolder(accountId: string, folder: string) {
+    const delimiter = this.folders[accountId]?.find((f) => f.path === folder)?.delimiter ?? null;
+    await api.deleteFolder(accountId, folder);
+    this.clearChangedFolder(accountId, folder, delimiter);
+    await this.loadFolders(accountId);
+  }
+
+  toggleAccount(accountId: string) {
+    const open = !this.expanded[accountId];
+    this.expanded[accountId] = open;
+    if (open && !this.folders[accountId] && !this.foldersLoading[accountId]) void this.loadFolders(accountId);
+  }
+
+  async accountAdded(account: Account) {
+    if (!this.accounts.some((a) => a.id === account.id)) this.accounts.push(account);
+    toasts.success(tr(`Added ${account.email}`, `Se agregó ${account.email}`));
+    await this.expandAndOpenInbox(account.id);
+  }
+
+  async removeAccount(accountId: string) {
+    const account = this.accounts.find((a) => a.id === accountId);
+    try {
+      await api.removeAccount(accountId);
+    } catch (e) {
+      toasts.error(tr(`Could not remove account: ${errorMessage(e)}`, `No se pudo eliminar la cuenta: ${errorMessage(e)}`));
+      return;
+    }
+    this.accounts = this.accounts.filter((a) => a.id !== accountId);
+    delete this.folders[accountId];
+    delete this.recipientMemory[accountId];
+    delete this.status[accountId];
+    delete this.expanded[accountId];
+    for (const key of [...this.detailCache.keys()]) {
+      if (key.startsWith(`${accountId}\u0000`)) this.detailCache.delete(key);
+    }
+    if (this.compose?.accountId === accountId) this.compose = null;
+    delete this.signatureDefaults[accountId];
+    if (this.unified) {
+      if (this.accounts.length >= 2) await this.selectUnified();
+      else {
+        const next = this.accounts[0];
+        if (next) await this.expandAndOpenInbox(next.id);
+        else {
+          this.unified = false;
+          this.resetList();
+        }
+      }
+    } else if (this.current?.accountId === accountId) {
+      this.current = null;
+      this.resetList();
+      const next = this.accounts[0];
+      if (next) await this.expandAndOpenInbox(next.id);
+    }
+    if (account) toasts.success(tr(`Removed ${account.email}`, `Se eliminó ${account.email}`));
+  }
+
+  // ---------- Message list ----------
+
+  private resetList() {
+    this.listToken++;
+    this.selectedRows = [];
+    this.selectionAnchor = null;
+    this.cancelPointerMove();
+    this.messages = [];
+    this.total = 0;
+    this.page = 0;
+    this.listError = null;
+    this.listLoading = false;
+    this.loadingMore = false;
+    this.closeReader();
+    this.cursorUid = null;
+    this.unifiedCursor = null;
+    this.unifiedFailures = [];
+  }
+
+  async selectUnified() {
+    this.unified = true;
+    this.current = null;
+    this.searchActive = false;
+    this.searchQuery = "";
+    this.resetList();
+    for (const account of this.accounts) void this.refreshStatus(account.id);
+    await this.loadList();
+  }
+
+  async selectFolder(accountId: string, folder: string) {
+    this.unified = false;
+    this.current = { accountId, folder };
+    this.searchActive = false;
+    this.searchQuery = "";
+    this.resetList();
+    await this.loadList();
+  }
+
+  private async loadUnified() {
+    const token = ++this.listToken;
+    this.listLoading = true;
+    this.loadingMore = false;
+    this.listError = null;
+    try {
+      const page = await api.listUnifiedInbox(null);
+      if (token !== this.listToken) return;
+      for (const message of page.messages) if (message.accountId) this.rememberRecipients(message.accountId, [message]);
+      this.messages = this.tagRows(page.messages);
+      this.total = page.total;
+      this.page = 0;
+      this.unifiedCursor = page.cursor;
+      this.unifiedFailures = page.failures;
+      this.keepCursorValid();
+    } catch (e) {
+      if (token !== this.listToken) return;
+      this.listError = errorMessage(e);
+    } finally {
+      if (token === this.listToken) this.listLoading = false;
+    }
+  }
+
+  private async loadMoreUnified() {
+    const cursor = this.unifiedCursor;
+    if (!cursor || this.loadingMore || this.listLoading) return;
+    const token = this.listToken;
+    this.loadingMore = true;
+    try {
+      const page = await api.listUnifiedInbox(cursor);
+      if (token !== this.listToken) return;
+      for (const message of page.messages) if (message.accountId) this.rememberRecipients(message.accountId, [message]);
+      const fresh = this.tagRows(page.messages);
+      const known = new Set(this.messages.map((m) => this.rowId(m)));
+      const added = fresh.filter((m) => !known.has(this.rowId(m)));
+      this.messages = [...this.messages, ...added];
+      this.total = page.total;
+      this.unifiedFailures = page.failures;
+      // Guard against an endless loop if nothing new came back.
+      this.unifiedCursor = added.length ? page.cursor : null;
+    } catch (e) {
+      if (token === this.listToken) toasts.error(tr(`Could not load more messages: ${errorMessage(e)}`, `No se pudieron cargar más mensajes: ${errorMessage(e)}`));
+    } finally {
+      if (token === this.listToken) this.loadingMore = false;
+    }
+  }
+
+  async loadList() {
+    if (this.unified) return this.loadUnified();
+    const loc = this.current;
+    if (!loc) return;
+    const token = ++this.listToken;
+    this.listLoading = true;
+    this.loadingMore = false;
+    this.listError = null;
+    try {
+      const page = await api.listMessages(loc.accountId, loc.folder, 0, PAGE_SIZE);
+      if (token !== this.listToken) return;
+      this.rememberRecipients(loc.accountId, page.messages);
+      this.messages = [...page.messages].sort(byNewest);
+      this.total = page.total;
+      this.page = 0;
+      this.searchActive = false;
+      this.keepCursorValid();
+    } catch (e) {
+      if (token !== this.listToken) return;
+      this.listError = errorMessage(e);
+    } finally {
+      if (token === this.listToken) this.listLoading = false;
+    }
+  }
+
+  async loadMore() {
+    if (this.unified) return this.loadMoreUnified();
+    const loc = this.current;
+    if (!loc || this.loadingMore || this.listLoading || !this.hasMore) return;
+    const token = this.listToken;
+    const next = this.page + 1;
+    this.loadingMore = true;
+    try {
+      const page = await api.listMessages(loc.accountId, loc.folder, next, PAGE_SIZE);
+      if (token !== this.listToken) return;
+      this.rememberRecipients(loc.accountId, page.messages);
+      const known = new Set(this.messages.map((m) => m.uid));
+      const fresh = page.messages.filter((m) => !known.has(m.uid));
+      this.messages = [...this.messages, ...fresh.sort(byNewest)];
+      this.total = page.total;
+      this.page = next;
+      // Guard against an endless loop if the server returns nothing new.
+      if (!page.messages.length) this.total = this.messages.length;
+    } catch (e) {
+      if (token === this.listToken) toasts.error(tr(`Could not load more messages: ${errorMessage(e)}`, `No se pudieron cargar más mensajes: ${errorMessage(e)}`));
+    } finally {
+      if (token === this.listToken) this.loadingMore = false;
+    }
+  }
+
+  async refresh() {
+    if (this.searchActive) await this.search(this.searchQuery);
+    else await this.loadList();
+  }
+
+  async search(query: string) {
+    const loc = this.current;
+    const q = query.trim();
+    if (!loc) return;
+    if (!q) return this.clearSearch();
+    const token = ++this.listToken;
+    this.selectedRows = [];
+    this.selectionAnchor = null;
+    this.searchQuery = q;
+    this.searchActive = true;
+    this.listLoading = true;
+    this.listError = null;
+    try {
+      const page = await api.searchMessages(loc.accountId, loc.folder, q);
+      if (token !== this.listToken) return;
+      this.rememberRecipients(loc.accountId, page.messages);
+      this.messages = [...page.messages].sort(byNewest);
+      this.total = page.total;
+      this.keepCursorValid();
+    } catch (e) {
+      if (token !== this.listToken) return;
+      this.listError = errorMessage(e);
+      this.messages = [];
+    } finally {
+      if (token === this.listToken) this.listLoading = false;
+    }
+  }
+
+  async clearSearch() {
+    if (!this.searchActive) {
+      this.searchQuery = "";
+      return;
+    }
+    this.searchActive = false;
+    this.searchQuery = "";
+    this.selectedRows = [];
+    this.selectionAnchor = null;
+    await this.loadList();
+  }
+
+  private keepCursorValid() {
+    if (this.cursorUid !== null && !this.messages.some((m) => this.rowId(m) === this.cursorUid)) this.cursorUid = null;
+    const visible = new Set(this.messages.map((m) => this.rowId(m)));
+    this.selectedRows = this.selectedRows.filter((id) => visible.has(id));
+    if (this.selectionAnchor !== null && !visible.has(this.selectionAnchor)) this.selectionAnchor = null;
+  }
+
+  selectRow(row: number, toggle: boolean, range: boolean) {
+    const next = selectRow(this.messages.map((m) => this.rowId(m)), this.selectedRows, this.selectionAnchor, row, toggle, range);
+    this.selectedRows = next.selected;
+    this.selectionAnchor = next.anchor;
+  }
+
+  clickRow(row: number, toggle: boolean, range: boolean) {
+    this.selectRow(row, toggle, range);
+    if (!toggle && !range) void this.open(row);
+  }
+
+  beginPointerMove(row: number, pointerId: number, x: number, y: number) {
+    if (this.batchBusy || !this.find(row)) return;
+    this.cancelPointerMove();
+    this.pointerMove = { row, pointerId, x, y, dragging: false };
+  }
+
+  updatePointerMove(pointerId: number, x: number, y: number): boolean {
+    const gesture = this.pointerMove;
+    if (!gesture || gesture.pointerId !== pointerId) return false;
+    if (!gesture.dragging && Math.hypot(x - gesture.x, y - gesture.y) >= 6) {
+      if (!this.selectedRows.includes(gesture.row)) this.selectRow(gesture.row, false, false);
+      this.dragRows = [...this.selectedRows];
+      gesture.dragging = true;
+    }
+    return gesture.dragging;
+  }
+
+  cancelPointerMove(pointerId?: number) {
+    if (pointerId !== undefined && this.pointerMove?.pointerId !== pointerId) return;
+    this.pointerMove = null;
+    this.dragRows = [];
+  }
+
+  async endPointerMove(pointerId: number, target: { accountId: string; folder: string } | null) {
+    const gesture = this.pointerMove;
+    if (!gesture || gesture.pointerId !== pointerId) return;
+    const rows = [...this.dragRows];
+    this.cancelPointerMove(pointerId);
+    if (!gesture.dragging || !target || this.batchBusy) return;
+    const groups = this.selectedGroups(rows);
+    if (!groups.length || groups.reduce((n, group) => n + group.rows.length, 0) !== rows.length ||
+        groups.some((group) => group.accountId !== target.accountId) ||
+        !this.folders[target.accountId]?.some((folder) => folder.selectable && folder.path === target.folder)) return;
+    await this.moveSelected(target.accountId, target.folder, rows);
+  }
+
+  private selectedGroups(rows = this.selectedRows) {
+    const groups: { accountId: string; folder: string; uids: number[]; rows: number[] }[] = [];
+    for (const row of rows) {
+      const message = this.find(row);
+      const loc = this.locationOf(message);
+      if (!message || !loc) continue;
+      let group = groups.find((g) => g.accountId === loc.accountId && g.folder === loc.folder);
+      if (!group) groups.push((group = { ...loc, uids: [], rows: [] }));
+      group.uids.push(message.uid);
+      group.rows.push(row);
+    }
+    return groups;
+  }
+
+  get selectionAccount(): string | null {
+    const groups = this.selectedGroups();
+    return groups.length && groups.every((g) => g.accountId === groups[0].accountId) ? groups[0].accountId : null;
+  }
+
+  async setSelectedSeen(seen: boolean) {
+    if (this.batchBusy) return;
+    const groups = this.selectedGroups();
+    const view = this.viewKey();
+    this.batchBusy = true;
+    try {
+      for (const g of groups) {
+        try {
+          await api.setFlag(g.accountId, g.folder, g.uids, "seen", seen);
+          if (this.viewKey() === view) for (const row of g.rows) {
+            const m = this.find(row);
+            if (m && this.locationOf(m)?.accountId === g.accountId && this.locationOf(m)?.folder === g.folder && g.uids.includes(m.uid)) m.seen = seen;
+          }
+          if (!seen && this.viewKey() === view && this.openUid !== null && g.rows.includes(this.openUid)) this.closeReader();
+          void this.refreshStatus(g.accountId, [g.folder]);
+        } catch (e) {
+          toasts.error(tr(`Could not mark messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron marcar los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
+        }
+      }
+    } finally { this.batchBusy = false; }
+  }
+
+  async moveToSpecial(role: "archive" | "junk", rows = this.selectedRows) {
+    if (this.batchBusy || this.specialBusy) return;
+    const view = this.viewKey();
+    const listToken = this.listToken;
+    const groups = this.selectedGroups([...rows]);
+    const accounts = [...new Set(groups.map((group) => group.accountId))];
+    this.specialBusy = true;
+    try {
+      for (const accountId of accounts) {
+        if (!this.folders[accountId]) await this.loadFolders(accountId);
+        if (this.viewKey() !== view || this.listToken !== listToken || this.batchBusy) return;
+        if (!this.folders[accountId] && this.foldersError[accountId]) {
+          toasts.error(tr(`Could not load folders for account ${accountId}: ${this.foldersError[accountId]}. Retry loading folders.`, `No se pudieron cargar las carpetas de la cuenta ${accountId}: ${this.foldersError[accountId]}. Intenta cargar las carpetas nuevamente.`));
+          continue;
+        }
+        const target = this.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);
+        if (!target) {
+          toasts.error(tr(`No ${role} folder advertised for account ${accountId}. Configure a ${role} folder on the server and refresh folders.`, `La cuenta ${accountId} no tiene una carpeta de ${role === "archive" ? "archivo" : "correo no deseado"} anunciada. Configúrala en el servidor y actualiza las carpetas.`));
+          continue;
+        }
+        const accountRows = groups.filter((group) => group.accountId === accountId).flatMap((group) => group.rows);
+        await this.moveSelected(accountId, target.path, accountRows);
+      }
+    } finally {
+      this.specialBusy = false;
+    }
+  }
+
+  async moveSelected(accountId: string, target: string, rows = this.selectedRows) {
+    if (this.batchBusy) return;
+    const groups = this.selectedGroups(rows);
+    if (!groups.length || groups.some((g) => g.accountId !== accountId) || !this.folders[accountId]?.some((f) => f.path === target && f.selectable)) {
+      toasts.error(tr("Select messages from the destination account and a valid folder.", "Selecciona mensajes de la cuenta de destino y una carpeta válida."));
+      return;
+    }
+    const view = this.viewKey();
+    this.batchBusy = true;
+    try {
+      for (const g of groups) {
+        if (g.folder === target) continue;
+        try {
+          await api.moveMessages(g.accountId, g.folder, g.uids, target);
+          for (let i = 0; i < g.rows.length; i++) {
+            this.detailCache.delete(this.cacheKey(g.accountId, g.folder, g.uids[i]));
+            if (this.viewKey() !== view) continue;
+            const m = this.find(g.rows[i]);
+            const loc = this.locationOf(m);
+            if (m && loc?.accountId === g.accountId && loc.folder === g.folder && m.uid === g.uids[i]) this.removeLocal(g.rows[i]);
+          }
+          if (this.viewKey() === view) this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
+          void this.refreshStatus(g.accountId, [g.folder, target]);
+        } catch (e) {
+          toasts.error(tr(`Could not move messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron mover los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
+        }
+      }
+    } finally { this.batchBusy = false; }
+  }
+
+  /** Finds a list item by row id (its UID outside the unified list). */
+  find(row: number | null) {
+    return row === null ? undefined : this.messages.find((m) => this.rowId(m) === row);
+  }
+
+  moveCursor(delta: number) {
+    if (!this.messages.length) return;
+    const i = this.messages.findIndex((m) => this.rowId(m) === this.cursorUid);
+    const next = i < 0 ? (delta > 0 ? 0 : this.messages.length - 1) : Math.min(this.messages.length - 1, Math.max(0, i + delta));
+    this.cursorUid = this.rowId(this.messages[next]);
+    if (next >= this.messages.length - 5) void this.loadMore();
+  }
+
+  // ---------- Reader ----------
+
+  closeReader() {
+    this.detailToken++;
+    this.openUid = null;
+    this.openLoc = null;
+    this.detail = null;
+    this.detailError = null;
+    this.detailLoading = false;
+  }
+
+  /** Opens a message; `row` is its row id (its UID outside the unified list). */
+  async open(row: number) {
+    const summary = this.find(row);
+    const loc = this.locationOf(summary);
+    if (!loc) return;
+    const uid = summary?.uid ?? row;
+    if (this.folders[loc.accountId]?.find((f) => f.path === loc.folder)?.role === "drafts") {
+      this.cursorUid = row;
+      await this.resumeDraft(loc.accountId, uid);
+      return;
+    }
+    const view = this.viewKey();
+    this.cursorUid = row;
+    this.openUid = row;
+    this.openLoc = loc;
+    if (!this.folders[loc.accountId] && !this.foldersLoading[loc.accountId]) void this.loadFolders(loc.accountId);
+    this.detailError = null;
+    const token = ++this.detailToken;
+    const wasUnread = summary ? !summary.seen : false;
+    if (summary) summary.seen = true; // optimistic: get_message marks read
+
+    const key = this.cacheKey(loc.accountId, loc.folder, uid);
+    const cached = this.detailCache.get(key);
+    if (cached) {
+      this.detail = cached;
+      this.detailLoading = false;
+      // Opening again must still mark it read on the server if it was marked unread meanwhile.
+      if (wasUnread) {
+        api.setFlag(loc.accountId, loc.folder, [uid], "seen", true).then(
+          () => void this.refreshStatus(loc.accountId, [loc.folder]),
+          (e) => {
+            const m = this.viewKey() === view ? this.find(row) : undefined;
+            if (m) m.seen = false;
+            toasts.error(tr(`Could not mark as read: ${errorMessage(e)}`, `No se pudo marcar como leído: ${errorMessage(e)}`));
+          },
+        );
+      }
+      return;
+    }
+
+    this.detail = null;
+    this.detailLoading = true;
+    try {
+      const detail = await api.getMessage(loc.accountId, loc.folder, uid);
+      this.rememberRecipients(loc.accountId, [detail]);
+      this.detailCache.set(key, detail);
+      if (token !== this.detailToken) return;
+      this.detail = detail;
+      if (wasUnread) void this.refreshStatus(loc.accountId, [loc.folder]);
+    } catch (e) {
+      const m = this.viewKey() === view ? this.find(row) : undefined;
+      if (m && wasUnread) m.seen = false;
+      if (token !== this.detailToken) return;
+      this.detailError = errorMessage(e);
+    } finally {
+      if (token === this.detailToken) this.detailLoading = false;
+    }
+  }
+
+  /** Re-fetches the open message with remote images shown (this message only). */
+  async showRemoteImages() {
+    const loc = this.activeLocation;
+    const uid = this.find(this.openUid)?.uid ?? this.detail?.uid ?? null;
+    if (!loc || uid === null) return;
+    const token = ++this.detailToken;
+    try {
+      const detail = await api.getMessage(loc.accountId, loc.folder, uid, true);
+      this.detailCache.set(this.cacheKey(loc.accountId, loc.folder, uid), detail);
+      if (token === this.detailToken) this.detail = detail;
+    } catch (e) {
+      toasts.error(tr(`Could not load images: ${errorMessage(e)}`, `No se pudieron cargar las imágenes: ${errorMessage(e)}`));
+    }
+  }
+
+  async loadTrustedSenders() {
+    try {
+      this.trustedSenders = await api.listTrustedSenders();
+    } catch (e) {
+      toasts.error(tr(`Could not load trusted senders: ${errorMessage(e)}`, `No se pudieron cargar los remitentes de confianza: ${errorMessage(e)}`));
+    }
+  }
+
+  /** Always show images from this sender, then reload the open message. */
+  async trustSender(email: string) {
+    try {
+      await api.trustSender(email);
+    } catch (e) {
+      toasts.error(tr(`Could not trust sender: ${errorMessage(e)}`, `No se pudo agregar el remitente de confianza: ${errorMessage(e)}`));
+      return;
+    }
+    this.detailCache.clear(); // cached messages from this sender were fetched with images blocked
+    await this.loadTrustedSenders();
+    await this.showRemoteImages();
+    toasts.success(tr(`Images from ${email} will be shown`, `Se mostrarán las imágenes de ${email}`));
+  }
+
+  async untrustSender(email: string) {
+    try {
+      await api.untrustSender(email);
+    } catch (e) {
+      toasts.error(tr(`Could not remove sender: ${errorMessage(e)}`, `No se pudo eliminar el remitente: ${errorMessage(e)}`));
+      return;
+    }
+    this.detailCache.clear();
+    await this.loadTrustedSenders();
+  }
+
+  /** Toggles read state of the cursor (or open) message. */
+  toggleRead(uid: number) {
+    const m = this.find(uid);
+    if (m) void this.setSeen(uid, !m.seen);
+  }
+
+  // ---------- Optimistic message actions ----------
+
+  async setSeen(row: number, seen: boolean) {
+    const m = this.find(row);
+    const loc = this.locationOf(m);
+    if (!loc || !m) return;
+    const view = this.viewKey();
+    const before = m.seen;
+    m.seen = seen;
+    try {
+      await api.setFlag(loc.accountId, loc.folder, [m.uid], "seen", seen);
+      void this.refreshStatus(loc.accountId, [loc.folder]);
+      if (!seen && this.openUid === row) this.closeReader();
+    } catch (e) {
+      const again = this.viewKey() === view ? this.find(row) : undefined;
+      if (again) again.seen = before;
+      toasts.error(tr(`Could not mark as ${seen ? "read" : "unread"}: ${errorMessage(e)}`, `No se pudo marcar como ${seen ? "leído" : "no leído"}: ${errorMessage(e)}`));
+    }
+  }
+
+  async toggleFlag(row: number) {
+    const m = this.find(row);
+    const loc = this.locationOf(m);
+    if (!loc || !m) return;
+    const view = this.viewKey();
+    const next = !m.flagged;
+    m.flagged = next;
+    try {
+      await api.setFlag(loc.accountId, loc.folder, [m.uid], "flagged", next);
+    } catch (e) {
+      const again = this.viewKey() === view ? this.find(row) : undefined;
+      if (again) again.flagged = !next;
+      toasts.error(tr(`Could not ${next ? "flag" : "unflag"} message: ${errorMessage(e)}`, `No se pudo ${next ? "destacar" : "quitar el destacado del"} mensaje: ${errorMessage(e)}`));
+    }
+  }
+
+  private removeLocal(row: number) {
+    const i = this.messages.findIndex((m) => this.rowId(m) === row);
+    if (i < 0) return null;
+    const message = this.messages[i];
+    this.messages.splice(i, 1);
+    this.total = Math.max(0, this.total - 1);
+    if (this.openUid === row) this.closeReader();
+    if (this.cursorUid === row) {
+      const next = this.messages[Math.min(i, this.messages.length - 1)];
+      this.cursorUid = next ? this.rowId(next) : null;
+    }
+    return { message: $state.snapshot(message) as MessageSummary, index: i };
+  }
+
+  private restoreLocal(view: string, removed: { message: MessageSummary; index: number }) {
+    if (this.viewKey() !== view || this.messages.some((m) => this.rowId(m) === this.rowId(removed.message))) return;
+    this.messages.splice(Math.min(removed.index, this.messages.length), 0, removed.message);
+    this.total += 1;
+  }
+
+  async deleteMessage(row: number) {
+    const m = this.find(row);
+    const loc = this.locationOf(m);
+    if (!loc || !m) return;
+    const view = this.viewKey();
+    const uid = m.uid;
+    const removed = this.removeLocal(row);
+    if (!removed) return;
+    try {
+      await api.deleteMessages(loc.accountId, loc.folder, [uid]);
+      this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
+      void this.refreshStatus(loc.accountId, [loc.folder]);
+      const inTrash = this.folders[loc.accountId]?.find((f) => f.path === loc.folder)?.role === "trash";
+      toasts.success(inTrash ? tr("Message deleted permanently", "Mensaje eliminado permanentemente") : tr("Moved to Trash", "Movido a la papelera"));
+    } catch (e) {
+      this.restoreLocal(view, removed);
+      toasts.error(tr(`Could not delete message: ${errorMessage(e)}`, `No se pudo eliminar el mensaje: ${errorMessage(e)}`));
+    }
+  }
+
+  async moveMessage(row: number, target: string) {
+    const m = this.find(row);
+    const loc = this.locationOf(m);
+    if (!loc || !m || target === loc.folder) return;
+    const view = this.viewKey();
+    const uid = m.uid;
+    const removed = this.removeLocal(row);
+    if (!removed) return;
+    try {
+      await api.moveMessages(loc.accountId, loc.folder, [uid], target);
+      this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
+      void this.refreshStatus(loc.accountId, [loc.folder, target]);
+      const name = this.folders[loc.accountId]?.find((f) => f.path === target);
+      toasts.success(tr(`Moved to ${name ? folderLabel(name) : target}`, `Movido a ${name ? folderLabel(name) : target}`));
+    } catch (e) {
+      this.restoreLocal(view, removed);
+      toasts.error(tr(`Could not move message: ${errorMessage(e)}`, `No se pudo mover el mensaje: ${errorMessage(e)}`));
+    }
+  }
+
+  async saveAttachment(uid: number, index: number) {
+    const loc = this.activeLocation;
+    if (!loc) return;
+    try {
+      const path = await api.saveAttachment(loc.accountId, loc.folder, uid, index);
+      if (path) toasts.success(tr(`Saved to ${path}`, `Guardado en ${path}`));
+    } catch (e) {
+      toasts.error(tr(`Could not save attachment: ${errorMessage(e)}`, `No se pudo guardar el archivo adjunto: ${errorMessage(e)}`));
+    }
+  }
+
+  // ---------- Compose ----------
+
+  startCompose(mode: "new" | "reply" | "replyAll" | "forward") {
+    if (this.compose) return;
+    const account = this.activeAccount ?? this.currentAccount ?? this.accounts[0];
+    if (!account) {
+      this.addAccountOpen = true;
+      return;
+    }
+    if (mode === "new") {
+      this.compose = emptyDraft(account.id);
+      return;
+    }
+    const detail = this.detail;
+    if (!detail) return;
+    this.compose =
+      mode === "forward" ? forwardDraft(account, detail) : replyDraft(account, detail, mode === "replyAll");
+  }
+
+  /** Opens a server draft in the composer (its recipients, subject, body, identity, attachments). */
+  async resumeDraft(accountId: string, uid: number) {
+    if (this.compose) {
+      toasts.info(tr("Close the message you are writing before opening a draft.", "Cierra el mensaje que estás redactando antes de abrir un borrador."));
+      return;
+    }
+    try {
+      // Remote images stay blocked until the user approves them, as in the reader.
+      const detail = await api.getDraft(accountId, uid, false);
+      if (this.compose) return;
+      this.compose = resumedDraft(accountId, detail);
+    } catch (e) {
+      toasts.error(tr(`Could not open the draft: ${errorMessage(e)}`, `No se pudo abrir el borrador: ${errorMessage(e)}`));
+    }
+  }
+
+  /** The Drafts folder changed on the server; refresh what is on screen. */
+  async draftsChanged(accountId: string) {
+    const drafts = this.folders[accountId]?.find((f) => f.role === "drafts");
+    if (!drafts) return;
+    void this.refreshStatus(accountId, [drafts.path]);
+    if (this.current?.accountId === accountId && this.current.folder === drafts.path) await this.refresh();
+  }
+
+  // ---------- Signatures ----------
+
+  /** Loads the saved signatures once; later calls reuse the result. */
+  ensureSignatures(): Promise<void> {
+    this.signaturesLoading ??= this.loadSignatures();
+    return this.signaturesLoading;
+  }
+
+  async loadSignatures() {
+    try {
+      const data = await api.listSignatures();
+      this.signatures = data.signatures;
+      this.signatureDefaults = data.defaults;
+    } catch (e) {
+      this.signaturesLoading = null;
+      toasts.error(tr(`Could not load signatures: ${errorMessage(e)}`, `No se pudieron cargar las firmas: ${errorMessage(e)}`));
+    }
+  }
+
+  defaultSignature(accountId: string): Signature | null {
+    const id = this.signatureDefaults[accountId];
+    return this.signatures.find((s) => s.id === id) ?? null;
+  }
+
+  async saveSignature(signature: Signature): Promise<Signature> {
+    const saved = await api.saveSignature(signature);
+    const i = this.signatures.findIndex((s) => s.id === saved.id);
+    if (i >= 0) this.signatures[i] = saved;
+    else this.signatures.push(saved);
+    return saved;
+  }
+
+  async deleteSignature(id: string) {
+    await api.deleteSignature(id);
+    this.signatures = this.signatures.filter((s) => s.id !== id);
+    for (const [accountId, signatureId] of Object.entries(this.signatureDefaults)) {
+      if (signatureId === id) delete this.signatureDefaults[accountId];
+    }
+  }
+
+  async setDefaultSignature(accountId: string, signatureId: string | null) {
+    await api.setDefaultSignature(accountId, signatureId);
+    if (signatureId) this.signatureDefaults[accountId] = signatureId;
+    else delete this.signatureDefaults[accountId];
+  }
+
+  async send(
+    draft: ComposeDraft,
+    recipients: { to: string[]; cc: string[]; bcc: string[] },
+    content: { html: string; text: string; attachments: { path: string }[]; forward: ForwardAttachments | null },
+    identityId: string | null = null,
+    saved: DraftRef | null = null,
+  ) {
+    await api.sendMessage({
+      accountId: draft.accountId,
+      identityId,
+      to: recipients.to,
+      cc: recipients.cc,
+      bcc: recipients.bcc,
+      subject: draft.subject,
+      body: content.text,
+      html: content.html,
+      inReplyTo: draft.inReplyTo,
+      references: draft.references,
+      attachments: content.attachments,
+      forwardAttachments: content.forward ?? undefined,
+      draft: saved,
+    });
+    toasts.success(tr("Message sent", "Mensaje enviado"));
+    if (saved !== null) void this.draftsChanged(draft.accountId);
+    if ((draft.mode === "reply" || draft.mode === "replyAll") && this.detail) {
+      const m = this.find(this.openUid);
+      if (m) m.answered = true;
+    }
+  }
+}
+
+export const mail = new MailStore();

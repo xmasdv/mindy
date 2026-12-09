@@ -1,0 +1,248 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { selectRow } from "./selection";
+import { api } from "./api";
+import { mail } from "./store.svelte";
+import { toasts } from "./toast.svelte";
+import type { MessageSummary } from "./types";
+
+const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
+vi.mock("$lib/locale.svelte", () => ({
+  tr: (en: string, es: string) => locale.value === "en" ? en : es,
+  currentLocale: () => locale.value,
+}));
+
+describe("message selection", () => {
+  const rows = [10, 20, 30, 40];
+  it("replaces the selection on an ordinary click", () => {
+    expect(selectRow(rows, [10, 20], 10, 30, false, false)).toEqual({ selected: [30], anchor: 30 });
+  });
+  it("toggles rows without changing the others", () => {
+    expect(selectRow(rows, [10], 10, 30, true, false)).toEqual({ selected: [10, 30], anchor: 30 });
+    expect(selectRow(rows, [10, 30], 30, 10, true, false)).toEqual({ selected: [30], anchor: 10 });
+  });
+  it("selects an inclusive range in either direction", () => {
+    expect(selectRow(rows, [20], 20, 40, false, true)).toEqual({ selected: [20, 30, 40], anchor: 20 });
+    expect(selectRow(rows, [40], 40, 20, false, true)).toEqual({ selected: [20, 30, 40], anchor: 40 });
+  });
+  it("does not select nonexistent rows and recovers from a missing anchor", () => {
+    expect(selectRow(rows, [10], 10, 99, false, false)).toEqual({ selected: [10], anchor: 10 });
+    expect(selectRow(rows, [], 99, 20, false, true)).toEqual({ selected: [20], anchor: 20 });
+  });
+});
+
+const row = (accountId: string, folder: string, uid: number, rowId: number): MessageSummary => ({
+  accountId, folder, uid, rowId, subject: `Message ${rowId}`, from: [], to: [], date: null,
+  seen: false, flagged: false, answered: false, size: 0,
+});
+
+describe("shared selection actions", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    locale.value = "en";
+    mail.unified = true;
+    mail.current = null;
+    mail.messages = [row("a", "INBOX", 1, 101), row("b", "INBOX", 1, 102), row("a", "Other", 2, 103), row("a", "INBOX", 3, 104)];
+    mail.total = 4;
+    mail.selectedRows = [];
+    mail.selectionAnchor = null;
+    mail.folders = { a: [{ path: "Target", name: "Target", delimiter: "/", role: null, selectable: true }] };
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+    vi.spyOn(toasts, "error").mockImplementation(() => 0);
+  });
+
+  it("reports notification failures in Spanish and restores the setting", async () => {
+    locale.value = "es-419";
+    mail.notificationsEnabled = true;
+    vi.spyOn(api, "setNotificationsEnabled").mockRejectedValue(new Error("offline"));
+    await mail.setNotifications(false);
+    expect(mail.notificationsEnabled).toBe(true);
+    expect(toasts.error).toHaveBeenCalledWith("No se pudieron cambiar las notificaciones: offline");
+  });
+
+  it("distinguishes clicks and drags and clears cancelled pointers", async () => {
+    const move = vi.spyOn(mail, "moveSelected").mockResolvedValue();
+    mail.beginPointerMove(101, 1, 0, 0);
+    expect(mail.updatePointerMove(1, 3, 0)).toBe(false);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
+    expect(move).not.toHaveBeenCalled();
+    mail.beginPointerMove(101, 2, 0, 0);
+    expect(mail.updatePointerMove(2, 10, 0)).toBe(true);
+    expect(mail.dragRows).toEqual([101]);
+    mail.cancelPointerMove(2);
+    expect(mail.dragRows).toEqual([]);
+    await mail.endPointerMove(2, { accountId: "a", folder: "Target" });
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  it("only moves a drag to a valid same-account folder", async () => {
+    const move = vi.spyOn(mail, "moveSelected").mockResolvedValue();
+    for (const target of [null, { accountId: "b", folder: "Target" }, { accountId: "a", folder: "Missing" }]) {
+      mail.beginPointerMove(101, 1, 0, 0);
+      mail.updatePointerMove(1, 10, 0);
+      await mail.endPointerMove(1, target);
+    }
+    expect(move).not.toHaveBeenCalled();
+    mail.selectedRows = [101, 102];
+    mail.beginPointerMove(101, 1, 0, 0);
+    mail.updatePointerMove(1, 10, 0);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
+    expect(move).not.toHaveBeenCalled();
+    mail.selectedRows = [101];
+    mail.beginPointerMove(101, 1, 0, 0);
+    mail.updatePointerMove(1, 10, 0);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
+    expect(move).toHaveBeenCalledExactlyOnceWith("a", "Target", [101]);
+    expect(mail.dragRows).toEqual([]);
+  });
+
+  it("ordinary click selects and opens the row", () => {
+    const open = vi.spyOn(mail, "open").mockResolvedValue();
+    mail.clickRow(101, false, false);
+    expect(mail.selectedRows).toEqual([101]);
+    expect(open).toHaveBeenCalledExactlyOnceWith(101);
+    mail.clickRow(102, true, false);
+    expect(mail.selectedRows).toEqual([101, 102]);
+    expect(open).toHaveBeenCalledTimes(1);
+    mail.clickRow(104, false, true);
+    expect(mail.selectedRows).toEqual([102, 103, 104]);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks grouped identities, reports failures and leaves unrelated rows unchanged", async () => {
+    const flag = vi.spyOn(api, "setFlag").mockImplementation(async (account) => {
+      if (account === "b") throw new Error("offline");
+      return null;
+    });
+    mail.selectedRows = [101, 102, 103];
+    await mail.setSelectedSeen(true);
+    expect(flag).toHaveBeenCalledWith("a", "INBOX", [1], "seen", true);
+    expect(flag).toHaveBeenCalledWith("b", "INBOX", [1], "seen", true);
+    expect(flag).toHaveBeenCalledWith("a", "Other", [2], "seen", true);
+    expect(mail.messages.map((m) => m.seen)).toEqual([true, false, true, false]);
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("offline"));
+    await mail.setSelectedSeen(false);
+    expect(flag).toHaveBeenCalledWith("a", "INBOX", [1], "seen", false);
+  });
+
+  it.each(["archive", "junk"] as const)("moves selected same-UID messages to each account's advertised %s folder", async (role) => {
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.folders = {
+      a: [{ path: "A special", name: "A", delimiter: null, role, selectable: true }],
+      b: [{ path: "B special", name: "B", delimiter: null, role, selectable: true }],
+    };
+    mail.selectedRows = [101, 102];
+    await mail.moveToSpecial(role);
+    expect(move).toHaveBeenCalledTimes(2);
+    expect(move).toHaveBeenCalledWith("a", "INBOX", [1], "A special");
+    expect(move).toHaveBeenCalledWith("b", "INBOX", [1], "B special");
+    expect(mail.messages.map((m) => m.rowId)).toEqual([103, 104]);
+    expect(mail.selectedRows).toEqual([]);
+    expect(mail.total).toBe(2);
+  });
+
+  it.each(["archive", "junk"] as const)("reports a missing %s folder without moving or changing that account's messages", async (role) => {
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.folders = {
+      a: [{ path: "A special", name: "A", delimiter: null, role, selectable: true }],
+      b: [{ path: "named like a target", name: "Archive", delimiter: null, role: null, selectable: true }],
+    };
+    mail.selectedRows = [101, 102];
+    await mail.moveToSpecial(role);
+    expect(move).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], "A special");
+    expect(mail.messages.map((m) => m.rowId)).toEqual([102, 103, 104]);
+    expect(mail.selectedRows).toEqual([102]);
+    expect(mail.total).toBe(3);
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("b"));
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("folder"));
+  });
+
+  it("reports folder discovery failure distinctly without moving or changing the selection", async () => {
+    vi.spyOn(api, "listFolders").mockRejectedValue(new Error("offline"));
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.selectedRows = [102];
+    await mail.moveToSpecial("archive");
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102, 103, 104]);
+    expect(mail.selectedRows).toEqual([102]);
+    expect(mail.total).toBe(4);
+    expect(toasts.error).toHaveBeenCalledWith("Could not load folders for account b: offline. Retry loading folders.");
+  });
+
+  it("reports folder discovery failure in Spanish without changing selection", async () => {
+    locale.value = "es-419";
+    vi.spyOn(api, "listFolders").mockRejectedValue(new Error("offline"));
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.selectedRows = [102];
+    await mail.moveToSpecial("archive");
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.selectedRows).toEqual([102]);
+    expect(toasts.error).toHaveBeenCalledWith("No se pudieron cargar las carpetas de la cuenta b: offline. Intenta cargar las carpetas nuevamente.");
+  });
+
+  it.each([false, true])("cancels deferred discovery after navigation (return to original: %s)", async (returnToOriginal) => {
+    let resolve!: (folders: Awaited<ReturnType<typeof api.listFolders>>) => void;
+    vi.spyOn(api, "listFolders").mockReturnValue(new Promise((done) => { resolve = done; }));
+    vi.spyOn(mail, "loadList").mockResolvedValue();
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.selectedRows = [102];
+    const pending = mail.moveToSpecial("archive");
+    await mail.selectFolder("b", "Other");
+    if (returnToOriginal) await mail.selectUnified();
+    mail.messages = [row("b", "INBOX", 1, 102)];
+    mail.selectedRows = [102];
+    mail.total = 1;
+    resolve([{ path: "Archive", name: "Archive", delimiter: null, role: "archive", selectable: true }]);
+    await pending;
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.messages.map((m) => m.rowId)).toEqual([102]);
+    expect(mail.selectedRows).toEqual([102]);
+    expect(mail.total).toBe(1);
+    expect(toasts.error).not.toHaveBeenCalled();
+  });
+
+  it("loads an uncached account's folders and uses only selectable advertised roles", async () => {
+    const list = vi.spyOn(api, "listFolders").mockResolvedValue([
+      { path: "Hidden", name: "Hidden", delimiter: null, role: "junk", selectable: false },
+      { path: "Spam", name: "Spam", delimiter: null, role: "junk", selectable: true },
+    ]);
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.selectedRows = [102];
+    await mail.moveToSpecial("junk");
+    expect(list).toHaveBeenCalledExactlyOnceWith("b");
+    expect(move).toHaveBeenCalledExactlyOnceWith("b", "INBOX", [1], "Spam");
+  });
+
+  it("moves only the opened row when one is explicitly supplied", async () => {
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.folders = { b: [{ path: "B archive", name: "B", delimiter: null, role: "archive", selectable: true }] };
+    mail.selectedRows = [101, 102];
+    await mail.moveToSpecial("archive", [102]);
+    expect(move).toHaveBeenCalledExactlyOnceWith("b", "INBOX", [1], "B archive");
+    expect(mail.selectedRows).toEqual([101]);
+    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 103, 104]);
+  });
+
+  it("rejects cross-account moves before transport", async () => {
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    mail.selectedRows = [101, 102];
+    await mail.moveSelected("a", "Target");
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.messages).toHaveLength(4);
+    expect(toasts.error).toHaveBeenCalled();
+  });
+
+  it("removes only successful move groups and keeps failed selections", async () => {
+    const move = vi.spyOn(api, "moveMessages").mockImplementation(async (_a, folder) => {
+      if (folder === "Other") throw new Error("refused");
+      return null;
+    });
+    mail.selectedRows = [101, 103];
+    await mail.moveSelected("a", "Target");
+    expect(move).toHaveBeenCalledWith("a", "INBOX", [1], "Target");
+    expect(move).toHaveBeenCalledWith("a", "Other", [2], "Target");
+    expect(mail.messages.map((m) => m.rowId)).toEqual([102, 103, 104]);
+    expect(mail.selectedRows).toEqual([103]);
+    expect(mail.total).toBe(3);
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("refused"));
+  });
+});

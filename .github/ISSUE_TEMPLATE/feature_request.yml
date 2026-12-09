@@ -7,26 +7,25 @@ body:
   - type: markdown
     attributes:
       value: |
-        Mindy is an early, pre-implementation project. Start with the user problem, not an implementation. Proposals are welcome; acceptance does not guarantee implementation.
+        Proposals are welcome. Start with the user problem, not the implementation, and check the [roadmap](https://github.com/xmasdv/mindy/blob/main/docs/ROADMAP.md) and [product scope](https://github.com/xmasdv/mindy/blob/main/docs/PRODUCT.md) first: Mindy is intentionally focused, always online and private, so some ideas (local mail storage, telemetry) will be declined.
   - type: textarea
     id: problem
     attributes:
       label: User problem or job
-      description: What is the user trying to accomplish, and what prevents it today?
+      description: What is the person trying to accomplish, and what prevents it today?
     validations:
       required: true
   - type: input
     id: target-user
     attributes:
-      label: Target user
-      description: Identify who has this problem and in what context.
+      label: Who has this problem
     validations:
       required: true
   - type: textarea
     id: workaround
     attributes:
       label: Current workaround
-      description: How is the problem handled today, and what does that cost?
+      description: How is it handled today, and what does that cost?
     validations:
       required: true
   - type: textarea
@@ -39,38 +38,38 @@ body:
   - type: dropdown
     id: scope
     attributes:
-      label: Scope impact
+      label: Area
       options:
-        - Core mail workflow
-        - Multi-account or account-tree workflow
-        - Calendar or contacts
-        - Migration or import discovery
-        - Local draft-only AI
-        - Accessibility
-        - Documentation or governance
-        - Build or upstream integration
-        - Deferred or non-goal area
+        - Accounts or providers
+        - Reading or search
+        - Composing or sending
+        - Triage or folders
+        - Calendar or contacts (planned)
+        - Server drafts (planned)
+        - Notifications
+        - Appearance, accessibility or localization
+        - Security or privacy
+        - Build, release or updates
+        - Documentation
         - Other
     validations:
       required: true
   - type: textarea
+    id: privacy
+    attributes:
+      label: Privacy and always-online impact
+      description: Would this store mail locally, contact a new server, or load remote content? Explain how it fits Mindy's model.
+  - type: textarea
     id: evidence
     attributes:
       label: Evidence
-      description: Share research, examples, frequency, or impact. Do not include sensitive mailbox or personal data.
-  - type: textarea
-    id: mvp
-    attributes:
-      label: MVP fit
-      description: Explain how this supports the focused desktop mail MVP or why it should wait.
-    validations:
-      required: true
+      description: Research, examples, or how many people are affected. Do not include private mailbox data.
   - type: checkboxes
     id: acknowledgement
     attributes:
-      label: Scope acknowledgement
+      label: Acknowledgements
       options:
-        - label: I understand Mindy actively resists feature bloat and that non-goals may be declined or deferred.
+        - label: I understand that accepting a proposal does not guarantee implementation, and that out-of-scope ideas may be declined.
           required: true
-        - label: I understand that discussion or acceptance does not guarantee implementation.
-          required: true
+        - label: I am interested in helping build this (optional).
+          required: false

@@ -1,0 +1,902 @@
+//! Always-online IMAP access. Nothing fetched here is written to disk.
+
+use std::sync::Arc;
+
+use async_imap::types::{Fetch, Flag, NameAttribute};
+use async_imap::{Authenticator, Client, Session};
+use futures::TryStreamExt;
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
+
+use crate::compose::FileAttachment;
+use crate::error::{AppError, AppResult};
+use crate::model::{
+    Account, Address, AttachmentInfo, Folder, FolderStatus, MessageDetail, MessagePage, MessageSummary,
+    RemoteImages, Security,
+};
+use crate::notifications::NewMessage;
+use crate::paging::{offset_sequence, page_sequence};
+use crate::sanitize::{sanitize_html_with, text_to_html};
+
+pub type ImapSession = Session<TlsStream<TcpStream>>;
+
+/// What an account signs in with, resolved from the credential store.
+pub enum Credential {
+    Password(String),
+    /// An OAuth 2.0 access token, used with SASL XOAUTH2.
+    Bearer(String),
+}
+
+
+struct XOAuth2(String);
+
+impl Authenticator for XOAuth2 {
+    type Response = String;
+    fn process(&mut self, _challenge: &[u8]) -> String {
+        self.0.clone()
+    }
+}
+
+fn tls_connector() -> TlsConnector {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    TlsConnector::from(Arc::new(config))
+}
+
+async fn tls_wrap(host: &str, tcp: TcpStream) -> AppResult<TlsStream<TcpStream>> {
+    let name = rustls::pki_types::ServerName::try_from(host.to_owned())
+        .map_err(|_| AppError::Invalid(format!("Invalid server name: {host}")))?;
+    tls_connector()
+        .connect(name, tcp)
+        .await
+        .map_err(|e| AppError::Network(format!("TLS with {host} failed: {e}")))
+}
+
+/// Opens an authenticated IMAP session for an account.
+pub async fn connect(account: &Account, credential: &Credential) -> AppResult<ImapSession> {
+    let host = account.imap.host.as_str();
+    let tcp = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        TcpStream::connect((host, account.imap.port)),
+    )
+    .await
+    .map_err(|_| AppError::Network(format!("{host} did not answer")))??;
+
+    let stream = match account.imap.security {
+        Security::Tls => tls_wrap(host, tcp).await?,
+        Security::StartTls => {
+            let mut plain = Client::new(tcp);
+            plain
+                .read_response()
+                .await?
+                .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
+            plain.run_command_and_check_ok("STARTTLS", None).await?;
+            tls_wrap(host, plain.into_inner()).await?
+        }
+    };
+
+    let mut client = Client::new(stream);
+    client
+        .read_response()
+        .await?
+        .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
+
+    let session = match credential {
+        Credential::Password(password) => client
+            .login(&account.username, password)
+            .await
+            .map_err(|(e, _)| AppError::Auth(error_text(e)))?,
+        Credential::Bearer(token) => client
+            .authenticate(
+                "XOAUTH2",
+                XOAuth2(crate::oauth::xoauth2_response(&account.username, token)),
+            )
+            .await
+            .map_err(|(e, _)| AppError::Auth(error_text(e)))?,
+    };
+    Ok(session)
+}
+
+fn error_text(err: async_imap::error::Error) -> String {
+    match err {
+        async_imap::error::Error::No(m) | async_imap::error::Error::Bad(m) => m,
+        other => other.to_string(),
+    }
+}
+
+/// Decodes a raw header value, including RFC 2047 encoded words.
+pub fn decode_header_value(raw: &[u8]) -> String {
+    // Line breaks would end the synthetic header early.
+    let value: Vec<u8> = raw
+        .iter()
+        .map(|&b| if b == b'\r' || b == b'\n' { b' ' } else { b })
+        .collect();
+    let mut header = Vec::with_capacity(value.len() + 16);
+    header.extend_from_slice(b"Subject: ");
+    header.extend_from_slice(&value);
+    header.extend_from_slice(b"\r\n\r\n");
+    mail_parser::MessageParser::default()
+        .parse(&header)
+        .and_then(|m| m.subject().map(str::to_owned))
+        .unwrap_or_else(|| String::from_utf8_lossy(&value).trim().to_string())
+}
+
+/// Quotes a string for an IMAP command argument.
+pub fn quote(value: &str) -> String {
+    let escaped = value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(['\r', '\n'], " ");
+    format!("\"{escaped}\"")
+}
+
+fn role_of(name: &str, attributes: &[NameAttribute<'_>]) -> Option<String> {
+    if name.eq_ignore_ascii_case("INBOX") {
+        return Some("inbox".into());
+    }
+    attributes.iter().find_map(|a| match a {
+        NameAttribute::Sent => Some("sent".into()),
+        NameAttribute::Drafts => Some("drafts".into()),
+        NameAttribute::Trash => Some("trash".into()),
+        NameAttribute::Junk => Some("junk".into()),
+        NameAttribute::Archive => Some("archive".into()),
+        NameAttribute::All => Some("all".into()),
+        NameAttribute::Flagged => Some("flagged".into()),
+        _ => None,
+    })
+}
+
+/// Fetch fresh mailbox metadata and validate before sending exactly one mutation.
+pub async fn mutate_folder(
+    session: &mut ImapSession,
+    mutation: crate::folder_management::Mutation<'_>,
+) -> AppResult<()> {
+    mutate_folder_on(session, mutation).await
+}
+
+async fn mutate_folder_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug>(
+    session: &mut Session<S>, mutation: crate::folder_management::Mutation<'_>,
+) -> AppResult<()> {
+    use async_imap::imap_proto::{MailboxDatum, Response, Status};
+    use crate::folder_management::{self, Mailbox, Mutation};
+
+    let destructive = !matches!(mutation, Mutation::Create(_));
+    if destructive && !session.capabilities().await?.has_str("SPECIAL-USE") {
+        return Err(AppError::Imap("Folder changes require server SPECIAL-USE support".into()));
+    }
+    // Read the tagged completion ourselves: async-imap's LIST stream discards
+    // its status, so it cannot distinguish an accepted request from NO/BAD.
+    let request = session.run_command(if destructive {
+        "LIST \"\" * RETURN (SPECIAL-USE)"
+    } else {
+        "LIST \"\" *"
+    }).await?;
+    let mut mailboxes = Vec::new();
+    loop {
+        let response = session.read_response().await?
+            .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
+        match response.parsed() {
+            Response::MailboxData(MailboxDatum::List(row)) => {
+                let protected = row.name_attributes.iter().any(|attribute| match attribute {
+                    NameAttribute::NoSelect | NameAttribute::NoInferiors | NameAttribute::Marked | NameAttribute::Unmarked => false,
+                    NameAttribute::Extension(value) if value.eq_ignore_ascii_case("\\HasChildren") || value.eq_ignore_ascii_case("\\HasNoChildren") => false,
+                    _ => true,
+                });
+                mailboxes.push(Mailbox { path: row.name.to_string(), delimiter: row.delimiter.as_deref().map(str::to_owned), protected });
+            }
+            Response::Done { tag, status, .. } if tag == &request => {
+                if *status != Status::Ok {
+                    return Err(AppError::Imap("Server refused folder metadata request".into()));
+                }
+                break;
+            }
+            Response::Data { status: Status::Bye, .. } => return Err(AppError::Network("server closed the connection".into())),
+            _ => {}
+        }
+    }
+    let command = folder_management::prepare(&mailboxes, mutation)?;
+    session.run_command_and_check_ok(command).await?;
+    Ok(())
+}
+
+pub async fn list_folders(session: &mut ImapSession) -> AppResult<Vec<Folder>> {
+    let names: Vec<_> = session.list(Some(""), Some("*")).await?.try_collect().await?;
+    let mut folders: Vec<Folder> = names
+        .iter()
+        .map(|n| {
+            let path = n.name().to_string();
+            let delimiter = n.delimiter().map(str::to_owned);
+            let name = match &delimiter {
+                Some(d) if !d.is_empty() => path.rsplit(d.as_str()).next().unwrap_or(&path).to_string(),
+                _ => path.clone(),
+            };
+            Folder {
+                role: role_of(&path, n.attributes()),
+                selectable: !n.attributes().iter().any(|a| matches!(a, NameAttribute::NoSelect)),
+                name,
+                path,
+                delimiter,
+            }
+        })
+        .collect();
+    folders.sort_by_key(|f| (f.role.as_deref() != Some("inbox"), f.role.is_none(), f.path.to_lowercase()));
+    Ok(folders)
+}
+
+fn addresses(list: Option<&Vec<async_imap::imap_proto::Address<'_>>>) -> Vec<Address> {
+    list.map(|items| {
+        items
+            .iter()
+            .filter_map(|a| {
+                let mailbox = a.mailbox.as_deref().map(|m| String::from_utf8_lossy(m).into_owned())?;
+                let email = match a.host.as_deref() {
+                    Some(host) => format!("{}@{}", mailbox, String::from_utf8_lossy(host)),
+                    None => mailbox,
+                };
+                let name = a
+                    .name
+                    .as_deref()
+                    .map(decode_header_value)
+                    .filter(|n| !n.trim().is_empty());
+                Some(Address { name, email })
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn summary(fetch: &Fetch) -> Option<MessageSummary> {
+    let uid = fetch.uid?;
+    let envelope = fetch.envelope();
+    let flags: Vec<Flag<'_>> = fetch.flags().collect();
+    Some(MessageSummary {
+        uid,
+        subject: envelope
+            .and_then(|e| e.subject.as_deref())
+            .map(decode_header_value)
+            .unwrap_or_default(),
+        from: addresses(envelope.and_then(|e| e.from.as_ref())),
+        to: addresses(envelope.and_then(|e| e.to.as_ref())),
+        date: fetch.internal_date().map(|d| d.to_rfc3339()),
+        seen: flags.contains(&Flag::Seen),
+        flagged: flags.contains(&Flag::Flagged),
+        answered: flags.contains(&Flag::Answered),
+        size: fetch.size.unwrap_or(0),
+    })
+}
+
+const SUMMARY_ITEMS: &str = "(UID FLAGS ENVELOPE INTERNALDATE RFC822.SIZE)";
+
+pub async fn list_messages(
+    session: &mut ImapSession,
+    folder: &str,
+    page: u32,
+    page_size: u32,
+) -> AppResult<MessagePage> {
+    let mailbox = session.examine(folder).await?;
+    let mut messages = Vec::new();
+    if let Some(seq) = page_sequence(mailbox.exists, page, page_size) {
+        let fetches: Vec<Fetch> = session.fetch(seq, SUMMARY_ITEMS).await?.try_collect().await?;
+        messages = fetches.iter().filter_map(summary).collect();
+        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+    }
+    Ok(MessagePage {
+        folder: folder.to_string(),
+        total: mailbox.exists,
+        page,
+        page_size,
+        messages,
+    })
+}
+
+//// Reads `count` messages newest first after skipping `skip`, returning the
+/// mailbox size and the messages. Used by the unified inbox, whose per-account
+/// cursor is a message offset rather than a page number.
+pub async fn list_offset(
+    session: &mut ImapSession,
+    folder: &str,
+    skip: u32,
+    count: u32,
+) -> AppResult<(u32, Vec<MessageSummary>)> {
+    let mailbox = session.examine(folder).await?;
+    let mut messages = Vec::new();
+    if let Some(seq) = offset_sequence(mailbox.exists, skip, count) {
+        let fetches: Vec<Fetch> = session.fetch(seq, SUMMARY_ITEMS).await?.try_collect().await?;
+        messages = fetches.iter().filter_map(summary).collect();
+        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+    }
+    Ok((mailbox.exists, messages))
+}
+
+/// Unread and total counts through STATUS, which does not select the
+/// folder. Folders the server refuses (for example non-selectable ones) are
+/// left out; a broken connection is an error.
+pub async fn folder_status(session: &mut ImapSession, folders: &[String]) -> AppResult<Vec<FolderStatus>> {
+    let mut out = Vec::with_capacity(folders.len());
+    for path in folders {
+        match session.status(path, "(MESSAGES UNSEEN)").await {
+            Ok(mailbox) => out.push(FolderStatus {
+                path: path.clone(),
+                unseen: mailbox.unseen.unwrap_or(0),
+                total: mailbox.exists,
+            }),
+            Err(e) => match AppError::from(e) {
+                err @ AppError::Network(_) => return Err(err),
+                _ => {}
+            },
+        }
+    }
+    Ok(out)
+}
+
+/// The sender as shown in notifications: the name when there is one.
+fn sender_label(from: &[Address]) -> String {
+    from.first()
+        .map(|a| a.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| a.email.clone()))
+        .unwrap_or_default()
+}
+
+/// The highest UID in the selected folder (0 when it is empty).
+pub async fn highest_uid(session: &mut ImapSession) -> AppResult<u32> {
+    let fetches: Vec<Fetch> = session.uid_fetch("*", "(UID)").await?.try_collect().await?;
+    Ok(fetches.iter().filter_map(|f| f.uid).max().unwrap_or(0))
+}
+
+/// Envelopes of the messages above `last_seen` in the selected folder.
+pub async fn fetch_new(session: &mut ImapSession, last_seen: u32) -> AppResult<Vec<NewMessage>> {
+    let set = format!("{}:*", last_seen.saturating_add(1));
+    let fetches: Vec<Fetch> = session.uid_fetch(set, "(UID ENVELOPE)").await?.try_collect().await?;
+    let mut found: std::collections::HashMap<u32, NewMessage> = fetches
+        .iter()
+        .filter_map(|f| {
+            let uid = f.uid?;
+            let envelope = f.envelope();
+            Some((
+                uid,
+                NewMessage {
+                    uid,
+                    from: sender_label(&addresses(envelope.and_then(|e| e.from.as_ref()))),
+                    subject: envelope
+                        .and_then(|e| e.subject.as_deref())
+                        .map(decode_header_value)
+                        .unwrap_or_default(),
+                },
+            ))
+        })
+        .collect();
+    let uids: Vec<u32> = found.keys().copied().collect();
+    let fresh: Vec<NewMessage> = crate::watch::new_uids(last_seen, &uids)
+        .into_iter()
+        .filter_map(|uid| found.remove(&uid))
+        .collect();
+    Ok(fresh)
+}
+
+/// Searches the folder on the server and returns the newest matches.
+pub async fn search(
+    session: &mut ImapSession,
+    folder: &str,
+    query: &str,
+    limit: usize,
+) -> AppResult<MessagePage> {
+    session.examine(folder).await?;
+    let mut uids: Vec<u32> = session
+        .uid_search(format!("CHARSET UTF-8 TEXT {}", quote(query)))
+        .await?
+        .into_iter()
+        .collect();
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    uids.truncate(limit);
+    let mut messages = Vec::new();
+    if !uids.is_empty() {
+        let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let fetches: Vec<Fetch> = session.uid_fetch(set, SUMMARY_ITEMS).await?.try_collect().await?;
+        messages = fetches.iter().filter_map(summary).collect();
+        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+    }
+    Ok(MessagePage {
+        folder: folder.to_string(),
+        total: messages.len() as u32,
+        page: 0,
+        page_size: limit as u32,
+        messages,
+    })
+}
+
+pub async fn fetch_raw(session: &mut ImapSession, folder: &str, uid: u32, peek: bool) -> AppResult<Vec<u8>> {
+    if peek {
+        session.examine(folder).await?;
+    } else {
+        session.select(folder).await?;
+    }
+    let item = if peek { "BODY.PEEK[]" } else { "BODY[]" };
+    let fetches: Vec<Fetch> = session.uid_fetch(uid.to_string(), item).await?.try_collect().await?;
+    fetches
+        .iter()
+        .find_map(|f| f.body().map(<[u8]>::to_vec))
+        .ok_or_else(|| AppError::Imap("Message no longer exists".into()))
+}
+
+pub(crate) fn parsed_addresses(addr: Option<&mail_parser::Address<'_>>) -> Vec<Address> {
+    addr.map(|a| {
+        a.iter()
+            .filter_map(|x| {
+                Some(Address {
+                    name: x.name().map(str::to_owned),
+                    email: x.address()?.to_string(),
+                })
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Builds the reader view of a raw RFC 5322 message.
+///
+/// Remote images load only when `allow_remote_images` is set or the sender's
+/// address is in `trusted_senders` (lowercase).
+pub fn parse_message(
+    raw: &[u8],
+    folder: &str,
+    uid: u32,
+    allow_remote_images: bool,
+    trusted_senders: &[String],
+) -> AppResult<MessageDetail> {
+    use base64::Engine;
+    use mail_parser::{MessageParser, MimeHeaders};
+
+    let message = MessageParser::default()
+        .parse(raw)
+        .ok_or_else(|| AppError::Imap("Could not read the message".into()))?;
+
+    let text = message.body_text(0).map(|t| t.into_owned()).unwrap_or_default();
+    // Use the HTML body only when the message has a real text/html part;
+    // mail-parser otherwise synthesizes HTML from the text body.
+    let has_html_part = message.html_body.iter().any(|&id| {
+        message
+            .parts
+            .get(id as usize)
+            .is_some_and(|p| matches!(p.body, mail_parser::PartType::Html(_)))
+    });
+    let mut html = match message.body_html(0) {
+        Some(h) if has_html_part => h.into_owned(),
+        _ => text_to_html(&text),
+    };
+
+    let mut attachments = Vec::new();
+    for (index, part) in message.attachments().enumerate() {
+        let content_type = part
+            .content_type()
+            .map(|c| match c.subtype() {
+                Some(sub) => format!("{}/{}", c.ctype(), sub),
+                None => c.ctype().to_string(),
+            })
+            .unwrap_or_else(|| "application/octet-stream".into());
+        // Inline images referenced by Content-ID become data URIs so they
+        // render without any network access.
+        if let Some(cid) = part.content_id() {
+            let reference = format!("cid:{}", cid.trim_matches(|c| c == '<' || c == '>'));
+            if content_type.starts_with("image/") && html.contains(&reference) {
+                let data = base64::engine::general_purpose::STANDARD.encode(part.contents());
+                html = html.replace(&reference, &format!("data:{content_type};base64,{data}"));
+                continue;
+            }
+        }
+        attachments.push(AttachmentInfo {
+            index,
+            filename: part
+                .attachment_name()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("attachment-{}", index + 1)),
+            content_type,
+            size: part.contents().len(),
+        });
+    }
+
+    let from = parsed_addresses(message.from());
+    let trusted = from.first().is_some_and(|a| {
+        let email = a.email.trim().to_lowercase();
+        trusted_senders.iter().any(|t| *t == email)
+    });
+    let allow = allow_remote_images || trusted;
+    let sanitized = sanitize_html_with(&html, allow);
+    let remote_images = match (sanitized.remote_images, allow) {
+        (false, _) => RemoteImages::None,
+        (true, false) => RemoteImages::Blocked,
+        (true, true) => RemoteImages::Shown,
+    };
+
+    Ok(MessageDetail {
+        uid,
+        folder: folder.to_string(),
+        subject: message.subject().unwrap_or_default().to_string(),
+        from,
+        to: parsed_addresses(message.to()),
+        cc: parsed_addresses(message.cc()),
+        reply_to: parsed_addresses(message.reply_to()),
+        date: message.date().map(|d| d.to_rfc3339()),
+        message_id: message.message_id().map(str::to_owned),
+        references: message
+            .references()
+            .as_text_list()
+            .map(|l| l.into_iter().map(|s| s.to_string()).collect())
+            .unwrap_or_default(),
+        html: sanitized.html,
+        text,
+        attachments,
+        remote_images,
+    })
+}
+
+/// Fetches and parses a message. Opening a message marks it as read, like
+/// every mail client does.
+pub async fn get_message(
+    session: &mut ImapSession,
+    folder: &str,
+    uid: u32,
+    allow_remote_images: bool,
+    trusted_senders: &[String],
+) -> AppResult<MessageDetail> {
+    let raw = fetch_raw(session, folder, uid, false).await?;
+    parse_message(&raw, folder, uid, allow_remote_images, trusted_senders)
+}
+
+/// Returns one attachment's bytes, fetched fresh from the server.
+pub async fn get_attachment(
+    session: &mut ImapSession,
+    folder: &str,
+    uid: u32,
+    index: usize,
+) -> AppResult<(String, Vec<u8>)> {
+    use mail_parser::{MessageParser, MimeHeaders};
+    let raw = fetch_raw(session, folder, uid, true).await?;
+    let message = MessageParser::default()
+        .parse(&raw)
+        .ok_or_else(|| AppError::Imap("Could not read the message".into()))?;
+    let part = message
+        .attachments()
+        .nth(index)
+        .ok_or_else(|| AppError::Invalid("Attachment not found".into()))?;
+    let name = part
+        .attachment_name()
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("attachment-{}", index + 1));
+    Ok((name, part.contents().to_vec()))
+}
+
+/// Returns several attachments of one message for forwarding, fetched fresh
+/// from the server in a single round trip. Indexes are the ones
+/// `get_message` reports.
+pub async fn get_attachments(
+    session: &mut ImapSession,
+    folder: &str,
+    uid: u32,
+    indexes: &[usize],
+) -> AppResult<Vec<FileAttachment>> {
+    use mail_parser::{MessageParser, MimeHeaders};
+    let raw = fetch_raw(session, folder, uid, true).await?;
+    let message = MessageParser::default()
+        .parse(&raw)
+        .ok_or_else(|| AppError::Imap("Could not read the message".into()))?;
+    let mut files = Vec::new();
+    for &index in indexes {
+        let part = message
+            .attachments()
+            .nth(index)
+            .ok_or_else(|| AppError::Invalid("Attachment not found".into()))?;
+        let name = part
+            .attachment_name()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("attachment-{}", index + 1));
+        let content_type = part
+            .content_type()
+            .map(|c| match c.subtype() {
+                Some(sub) => format!("{}/{}", c.ctype(), sub),
+                None => c.ctype().to_string(),
+            })
+            .unwrap_or_else(|| crate::compose::content_type_for(&name));
+        files.push(FileAttachment { name, content_type, bytes: part.contents().to_vec() });
+    }
+    Ok(files)
+}
+
+fn uid_set(uids: &[u32]) -> AppResult<String> {
+    if uids.is_empty() {
+        return Err(AppError::Invalid("No messages selected".into()));
+    }
+    Ok(uids.iter().map(u32::to_string).collect::<Vec<_>>().join(","))
+}
+
+/// Adds or removes a system flag (`\Seen`, `\Flagged`, ...) on messages.
+pub async fn set_flag(
+    session: &mut ImapSession,
+    folder: &str,
+    uids: &[u32],
+    flag: &str,
+    enabled: bool,
+) -> AppResult<()> {
+    let flag = match flag {
+        "seen" => "\\Seen",
+        "flagged" => "\\Flagged",
+        "answered" => "\\Answered",
+        other => return Err(AppError::Invalid(format!("Unknown flag: {other}"))),
+    };
+    session.select(folder).await?;
+    let op = if enabled { "+FLAGS.SILENT" } else { "-FLAGS.SILENT" };
+    let _: Vec<Fetch> = session
+        .uid_store(uid_set(uids)?, format!("{op} ({flag})"))
+        .await?
+        .try_collect()
+        .await?;
+    Ok(())
+}
+
+pub async fn move_messages(
+    session: &mut ImapSession,
+    folder: &str,
+    uids: &[u32],
+    target: &str,
+) -> AppResult<()> {
+    move_messages_on(session, folder, uids, target).await
+}
+
+async fn move_messages_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug>(
+    session: &mut Session<S>, folder: &str, uids: &[u32], target: &str,
+) -> AppResult<()> {
+    let set = uid_set(uids)?;
+    let caps = session.capabilities().await?;
+    // Never use a mailbox-wide EXPUNGE for moves: it could delete other clients'
+    // unrelated messages. Refuse before COPY if targeted expunge is unavailable.
+    if !caps.has_str("MOVE") && !caps.has_str("UIDPLUS") {
+        return Err(AppError::Imap("Moving messages requires server MOVE or UIDPLUS support".into()));
+    }
+    session.select(folder).await?;
+    if caps.has_str("MOVE") {
+        session.uid_mv(&set, target).await?;
+    } else {
+        session.uid_copy(&set, target).await?;
+        // uid_store's response stream does not propagate a tagged NO reliably.
+        // Check the completion before issuing the irreversible expunge.
+        session.run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)")).await?;
+        let _: Vec<_> = session.uid_expunge(&set).await?.try_collect().await?;
+    }
+    Ok(())
+}
+
+async fn expunge_uids(session: &mut ImapSession, set: &str, uidplus: bool) -> AppResult<()> {
+    let _: Vec<Fetch> = session
+        .uid_store(set, "+FLAGS.SILENT (\\Deleted)")
+        .await?
+        .try_collect()
+        .await?;
+    if uidplus {
+        let _: Vec<_> = session.uid_expunge(set).await?.try_collect().await?;
+    } else {
+        let _: Vec<_> = session.expunge().await?.try_collect().await?;
+    }
+    Ok(())
+}
+
+/// Moves messages to Trash, or deletes them for good when they already are
+/// in Trash or the account has no Trash folder.
+pub async fn delete_messages(
+    session: &mut ImapSession,
+    folder: &str,
+    uids: &[u32],
+) -> AppResult<()> {
+    let folders = list_folders(session).await?;
+    let trash = folders.iter().find(|f| f.role.as_deref() == Some("trash"));
+    match trash {
+        Some(t) if t.path != folder => move_messages(session, folder, uids, &t.path).await,
+        _ => {
+            let set = uid_set(uids)?;
+            let caps = session.capabilities().await?;
+            session.select(folder).await?;
+            expunge_uids(session, &set, caps.has_str("UIDPLUS")).await
+        }
+    }
+}
+
+/// Stores a sent message in the Sent folder. Gmail does this itself.
+pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> AppResult<()> {
+    let folders = list_folders(session).await?;
+    if let Some(sent) = folders.iter().find(|f| f.role.as_deref() == Some("sent")) {
+        session.append(&sent.path, Some("(\\Seen)"), None, raw).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn folder_transcript(caps: &str, list_status: &str, mutation: crate::folder_management::Mutation<'_>) -> (AppResult<()>, Vec<String>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (client, server) = tokio::io::duplex(4096);
+        let caps = caps.to_owned();
+        let list_status = list_status.to_owned();
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut read = BufReader::new(read);
+            let mut commands = Vec::new();
+            loop {
+                let mut line = String::new();
+                if read.read_line(&mut line).await.unwrap() == 0 { break; }
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                commands.push(command.to_owned());
+                let response = if command == "CAPABILITY" {
+                    format!("* CAPABILITY IMAP4rev1 {caps}\r\n{tag} OK capability\r\n")
+                } else if command.starts_with("LIST ") {
+                    format!("* LIST (\\HasChildren) \"/\" \"Work\"\r\n* LIST (\\HasNoChildren) \"/\" \"Work/Notes\"\r\n* LIST (\\Sent \\HasNoChildren) \"/\" \"Special\"\r\n{tag} {list_status} list\r\n")
+                } else { format!("{tag} OK done\r\n") };
+                write.write_all(response.as_bytes()).await.unwrap();
+            }
+            commands
+        });
+        let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let result = mutate_folder_on(&mut session, mutation).await;
+        drop(session);
+        let mut commands = server.await.unwrap();
+        assert!(commands.remove(0).starts_with("LOGIN "));
+        (result, commands)
+    }
+
+    #[tokio::test]
+    async fn folder_roles_use_parsed_list_and_request_special_use() {
+        use crate::folder_management::Mutation;
+        let (result, commands) = folder_transcript("SPECIAL-USE", "OK", Mutation::Rename("Work", "Projects")).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)", "RENAME \"Work\" \"Projects\""]);
+        let (result, commands) = folder_transcript("SPECIAL-USE", "OK", Mutation::Delete("Special")).await;
+        assert!(result.is_err());
+        assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
+    }
+
+    #[tokio::test]
+    async fn folder_refuses_untrusted_roles_but_allows_create() {
+        use crate::folder_management::Mutation;
+        let (result, commands) = folder_transcript("", "OK", Mutation::Delete("Work")).await;
+        assert!(result.is_err());
+        assert_eq!(commands, ["CAPABILITY"]);
+        let (result, commands) = folder_transcript("SPECIAL-USE", "NO", Mutation::Rename("Work", "Other")).await;
+        assert!(result.is_err());
+        assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
+        let (result, commands) = folder_transcript("", "OK", Mutation::Create("New")).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands, ["LIST \"\" *", "CREATE \"New\""]);
+    }
+
+    // The server records every command until the client closes the duplex stream.
+    async fn move_transcript(capabilities: &str, fail_store: bool) -> (AppResult<()>, Vec<String>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (client, server) = tokio::io::duplex(4096);
+        let capabilities = capabilities.to_owned();
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut read = BufReader::new(read);
+            let mut commands = Vec::new();
+            loop {
+                let mut line = String::new();
+                if read.read_line(&mut line).await.unwrap() == 0 { break; }
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                commands.push(command.to_owned());
+                let response = if command == "CAPABILITY" {
+                    format!("* CAPABILITY IMAP4rev1 {capabilities}\r\n{tag} OK capability\r\n")
+                } else if fail_store && command.starts_with("UID STORE ") {
+                    format!("{tag} NO store failed\r\n")
+                } else {
+                    format!("{tag} OK done\r\n")
+                };
+                write.write_all(response.as_bytes()).await.unwrap();
+            }
+            commands
+        });
+        let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let result = move_messages_on(&mut session, "INBOX", &[7, 9], "Archive").await;
+        drop(session);
+        let mut commands = server.await.unwrap();
+        assert!(commands.remove(0).starts_with("LOGIN "));
+        (result, commands)
+    }
+
+    #[tokio::test]
+    async fn move_uses_uid_move_when_available() {
+        let (result, commands) = move_transcript("MOVE UIDPLUS", false).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\"", "UID MOVE 7,9 \"Archive\""]);
+    }
+
+    #[tokio::test]
+    async fn move_uidplus_fallback_targets_only_selected_uids() {
+        let (result, commands) = move_transcript("UIDPLUS", false).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\"", "UID COPY 7,9 \"Archive\"", "UID STORE 7,9 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 7,9"]);
+    }
+
+    #[tokio::test]
+    async fn move_without_capabilities_refuses_before_select_or_copy() {
+        let (result, commands) = move_transcript("", false).await;
+        assert!(matches!(result, Err(AppError::Imap(ref message)) if message == "Moving messages requires server MOVE or UIDPLUS support"));
+        assert_eq!(commands, ["CAPABILITY"]);
+    }
+
+    #[tokio::test]
+    async fn move_copy_then_store_failure_does_not_replay_or_expunge() {
+        let (result, commands) = move_transcript("UIDPLUS", true).await;
+        assert!(result.is_err());
+        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\"", "UID COPY 7,9 \"Archive\"", "UID STORE 7,9 +FLAGS.SILENT (\\Deleted)"]);
+    }
+
+    #[test]
+    fn decodes_encoded_words() {
+        assert_eq!(decode_header_value(b"=?UTF-8?B?Q2Fmw6k=?="), "Café");
+        assert_eq!(decode_header_value(b"=?ISO-8859-1?Q?Se=F1or?="), "Señor");
+    }
+
+    #[test]
+    fn plain_header_values_pass_through() {
+        assert_eq!(decode_header_value(b"Weekly report"), "Weekly report");
+        assert_eq!(decode_header_value(b""), "");
+    }
+
+    #[test]
+    fn quote_escapes_quotes_and_backslashes() {
+        assert_eq!(quote("hello"), "\"hello\"");
+        assert_eq!(quote(r#"say "hi" \ bye"#), r#""say \"hi\" \\ bye""#);
+    }
+
+    #[test]
+    fn quote_strips_line_breaks() {
+        assert_eq!(quote("a\r\nb"), "\"a  b\"");
+    }
+
+    const SIMPLE: &[u8] = b"From: Ana <ana@example.com>\r\nTo: bob@example.com\r\nSubject: =?UTF-8?B?SG9sYQ==?=\r\nMessage-ID: <m1@example.com>\r\nDate: Tue, 1 Jul 2025 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nLine one\r\n<b>not html</b>\r\n";
+
+    #[test]
+    fn parses_plain_text_message_safely() {
+        let m = parse_message(SIMPLE, "INBOX", 7, false, &[]).unwrap();
+        assert_eq!(m.subject, "Hola");
+        assert_eq!(m.from[0].email, "ana@example.com");
+        assert_eq!(m.from[0].name.as_deref(), Some("Ana"));
+        assert_eq!(m.message_id.as_deref(), Some("m1@example.com"));
+        assert!(m.text.contains("Line one"));
+        assert!(m.html.contains("&lt;b&gt;not html&lt;/b&gt;"));
+        assert_eq!(m.uid, 7);
+    }
+
+    const HTML_WITH_CID: &[u8] = b"From: a@example.com\r\nSubject: pic\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi</p><img src=\"cid:logo1\"><img src=\"https://track.example/x.gif\"><script>bad()</script>\r\n--b\r\nContent-Type: image/png\r\nContent-ID: <logo1>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--b--\r\n";
+
+    #[test]
+    fn inlines_cid_images_and_sanitizes_html() {
+        let m = parse_message(HTML_WITH_CID, "INBOX", 1, false, &[]).unwrap();
+        assert!(m.html.contains("data:image/png;base64,"));
+        assert!(!m.html.contains("track.example"));
+        assert!(!m.html.contains("bad()"));
+        assert!(m.attachments.is_empty());
+    }
+
+    const REMOTE_IMG: &[u8] = b"From: Ana <Ana@Example.com>\r\nSubject: promo\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi</p><img src=\"https://img.example/p.png\">\r\n";
+
+    #[test]
+    fn remote_images_are_blocked_until_allowed_or_trusted() {
+        use crate::model::RemoteImages;
+        let blocked = parse_message(REMOTE_IMG, "INBOX", 1, false, &[]).unwrap();
+        assert_eq!(blocked.remote_images, RemoteImages::Blocked);
+        assert!(!blocked.html.contains("img.example"));
+        let shown = parse_message(REMOTE_IMG, "INBOX", 1, true, &[]).unwrap();
+        assert_eq!(shown.remote_images, RemoteImages::Shown);
+        assert!(shown.html.contains("https://img.example/p.png"));
+        let trusted =
+            parse_message(REMOTE_IMG, "INBOX", 1, false, &["ana@example.com".to_string()]).unwrap();
+        assert_eq!(trusted.remote_images, RemoteImages::Shown);
+        let other =
+            parse_message(REMOTE_IMG, "INBOX", 1, false, &["bob@example.com".to_string()]).unwrap();
+        assert_eq!(other.remote_images, RemoteImages::Blocked);
+        let none = parse_message(SIMPLE, "INBOX", 1, true, &[]).unwrap();
+        assert_eq!(none.remote_images, RemoteImages::None);
+    }
+}

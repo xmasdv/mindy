@@ -1,0 +1,248 @@
+<script lang="ts">
+  import { tr } from "$lib/locale.svelte";
+  import AddAccountDialog from "$lib/components/AddAccountDialog.svelte";
+  import Composer from "$lib/components/Composer.svelte";
+  import MessageList from "$lib/components/MessageList.svelte";
+  import Reader from "$lib/components/Reader.svelte";
+  import SettingsDialog from "$lib/components/SettingsDialog.svelte";
+  import Sidebar from "$lib/components/Sidebar.svelte";
+  import Toasts from "$lib/components/Toasts.svelte";
+  import Welcome from "$lib/components/Welcome.svelte";
+  import ShortcutsDialog from "$lib/components/ShortcutsDialog.svelte";
+  import { matchShortcut } from "$lib/shortcuts";
+  import { mail } from "$lib/store.svelte";
+  import { ui } from "$lib/ui.svelte";
+  import { onMount } from "svelte";
+
+  // UI preferences only (pane widths). Mail data is never written to storage (S4).
+  const PREFS_KEY = "mindy.ui.panes";
+  let sidebarWidth = $state(248);
+  let listWidth = $state(380);
+  let searchInput = $state<HTMLInputElement>();
+
+  onMount(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "null") as { sidebar?: number; list?: number } | null;
+      if (saved?.sidebar) sidebarWidth = clamp(saved.sidebar, 180, 420);
+      if (saved?.list) listWidth = clamp(saved.list, 280, 640);
+    } catch {
+      /* ignore malformed preferences */
+    }
+    void mail.init();
+  });
+
+  function clamp(v: number, min: number, max: number) {
+    return Math.min(max, Math.max(min, v));
+  }
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify({ sidebar: sidebarWidth, list: listWidth }));
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  function startResize(which: "sidebar" | "list", event: PointerEvent) {
+    event.preventDefault();
+    const handle = event.currentTarget as HTMLElement;
+    handle.setPointerCapture(event.pointerId);
+    const startX = event.clientX;
+    const startWidth = which === "sidebar" ? sidebarWidth : listWidth;
+    const move = (e: PointerEvent) => {
+      const w = startWidth + e.clientX - startX;
+      if (which === "sidebar") sidebarWidth = clamp(w, 180, 420);
+      else listWidth = clamp(w, 280, 640);
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      savePrefs();
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  }
+
+  function resizeByKey(which: "sidebar" | "list", event: KeyboardEvent) {
+    const step = event.shiftKey ? 40 : 10;
+    const delta = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+    if (!delta) return;
+    event.preventDefault();
+    if (which === "sidebar") sidebarWidth = clamp(sidebarWidth + delta, 180, 420);
+    else listWidth = clamp(listWidth + delta, 280, 640);
+    savePrefs();
+  }
+
+  function isEditable(target: EventTarget | null) {
+    const el = target as HTMLElement | null;
+    return !!el?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true']");
+  }
+
+  function onkeydown(event: KeyboardEvent) {
+    if (event.defaultPrevented) return;
+    const modalOpen =
+      !!mail.compose || mail.addAccountOpen || ui.settingsOpen || ui.shortcutsOpen || !!document.querySelector("dialog[open]");
+    const target = event.target as HTMLElement | null;
+    const typing = isEditable(target);
+    const match = matchShortcut(event, { typing, modalOpen });
+    if (!match) return;
+
+    const modified = event.ctrlKey || event.metaKey || /^F\d+$/.test(event.key);
+    // Plain keys on menus and focused controls keep their own meaning
+    // (Enter on a button, arrows in a slider); j/k still move the list.
+    if (!modified) {
+      const onControl = !!target?.closest?.("button, a, summary, [role=slider]");
+      const activation = match.id === "open" || (onControl && event.key.startsWith("Arrow"));
+      if (target?.closest?.("[role=menu]") || (onControl && activation)) return;
+    }
+    // Never let the WebView act on Ctrl+R (reload), Ctrl+F (find), Ctrl+N (new window), F5, …
+    if (modified || match.run) event.preventDefault();
+    if (!match.run) return;
+
+    const cursor = mail.cursorUid ?? mail.openUid;
+    switch (match.id) {
+      case "newMessage":
+        mail.startCompose("new");
+        break;
+      case "reply":
+        mail.startCompose("reply");
+        break;
+      case "replyAll":
+        mail.startCompose("replyAll");
+        break;
+      case "forward":
+        mail.startCompose("forward");
+        break;
+      case "search":
+        searchInput?.focus();
+        searchInput?.select();
+        break;
+      case "refresh":
+        if (mail.current) void mail.refresh();
+        break;
+      case "toggleRead":
+        if (cursor !== null) mail.toggleRead(cursor);
+        break;
+      case "toggleStar":
+        if (cursor !== null) void mail.toggleFlag(cursor);
+        break;
+      case "delete":
+        if (cursor !== null) void mail.deleteMessage(cursor);
+        break;
+      case "next":
+        mail.moveCursor(1);
+        break;
+      case "previous":
+        mail.moveCursor(-1);
+        break;
+      case "open":
+        if (mail.cursorUid !== null) void mail.open(mail.cursorUid);
+        break;
+      case "help":
+        ui.shortcutsOpen = true;
+        break;
+      case "closeDialog":
+        if (mail.openUid !== null) mail.closeReader();
+        break;
+    }
+  }
+</script>
+
+<svelte:window {onkeydown} />
+
+{#if !mail.accountsLoaded}
+  <div class="boot" aria-busy="true" aria-label={tr("Loading Mindy", "Cargando Mindy")}></div>
+{:else if !mail.accounts.length}
+  <Welcome />
+{:else}
+  <div class="shell" style:grid-template-columns="{sidebarWidth}px 0 {listWidth}px 0 minmax(320px, 1fr)">
+    <Sidebar />
+    <!-- Focusable window splitter (ARIA separator pattern). -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div
+      class="splitter"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={tr("Resize folder pane", "Cambiar el ancho del panel de carpetas")}
+      aria-valuenow={sidebarWidth}
+      aria-valuemin={180}
+      aria-valuemax={420}
+      tabindex="0"
+      onpointerdown={(e) => startResize("sidebar", e)}
+      onkeydown={(e) => resizeByKey("sidebar", e)}
+    ></div>
+    <MessageList bind:searchInput />
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div
+      class="splitter"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={tr("Resize message list", "Cambiar el ancho de la lista de mensajes")}
+      aria-valuenow={listWidth}
+      aria-valuemin={280}
+      aria-valuemax={640}
+      tabindex="0"
+      onpointerdown={(e) => startResize("list", e)}
+      onkeydown={(e) => resizeByKey("list", e)}
+    ></div>
+    <Reader />
+  </div>
+{/if}
+
+{#if mail.addAccountOpen}
+  <AddAccountDialog onclose={() => (mail.addAccountOpen = false)} />
+{/if}
+
+{#if ui.settingsOpen}
+  <SettingsDialog onclose={() => (ui.settingsOpen = false)} />
+{/if}
+
+{#if ui.shortcutsOpen}
+  <ShortcutsDialog onclose={() => (ui.shortcutsOpen = false)} />
+{/if}
+
+{#if mail.compose}
+  {#key mail.compose}
+    <Composer draft={mail.compose} />
+  {/key}
+{/if}
+
+<Toasts />
+
+<style>
+  .boot {
+    height: 100vh;
+    background: var(--canvas-content);
+  }
+  .shell {
+    display: grid;
+    height: 100vh;
+    overflow: hidden;
+  }
+  .shell > :global(*) {
+    min-height: 0;
+  }
+  .splitter {
+    position: relative;
+    z-index: 2;
+    width: 0;
+    border-inline-start: 1px solid var(--border-subtle);
+    outline: none;
+  }
+  .splitter::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -4px;
+    width: 8px;
+    cursor: col-resize;
+    transition: background-color var(--dur-fast) var(--ease);
+  }
+  .splitter:hover::after,
+  .splitter:focus-visible::after {
+    background: color-mix(in srgb, var(--selection-edge) 35%, transparent);
+  }
+</style>

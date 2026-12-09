@@ -1,0 +1,513 @@
+//! Google OAuth 2.0 for Gmail (installed-app flow with PKCE and a loopback
+//! redirect), plus the XOAUTH2 strings IMAP and SMTP use to sign in.
+
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+use crate::error::{AppError, AppResult};
+
+const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const USERINFO_URL: &str = "https://openidconnect.googleapis.com/v1/userinfo";
+const SCOPES: &str = "https://mail.google.com/ openid email profile";
+const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long one loopback connection may take to send its request.
+const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Writes `<redacted>` in place of a secret in `Debug` output.
+struct Redacted;
+
+impl std::fmt::Debug for Redacted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// Google OAuth client credentials. For installed apps Google does not treat
+/// the client secret as confidential, but it is still kept out of the source.
+#[derive(Clone)]
+pub struct GoogleClient {
+    pub client_id: String,
+    pub client_secret: String,
+}
+
+impl std::fmt::Debug for GoogleClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GoogleClient")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &Redacted)
+            .finish()
+    }
+}
+
+impl GoogleClient {
+    /// Reads credentials from the environment at run time, falling back to
+    /// values embedded at build time.
+    pub fn from_env() -> AppResult<Self> {
+        let read = |name: &str, built: Option<&'static str>| {
+            std::env::var(name)
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .or_else(|| built.map(str::to_owned).filter(|v| !v.trim().is_empty()))
+        };
+        let client_id = read("MINDY_GOOGLE_CLIENT_ID", option_env!("MINDY_GOOGLE_CLIENT_ID"));
+        let client_secret = read(
+            "MINDY_GOOGLE_CLIENT_SECRET",
+            option_env!("MINDY_GOOGLE_CLIENT_SECRET"),
+        );
+        match (client_id, client_secret) {
+            (Some(client_id), Some(client_secret)) => Ok(Self { client_id, client_secret }),
+            _ => Err(AppError::Auth(
+                "Google sign-in is not configured in this build".into(),
+            )),
+        }
+    }
+}
+
+/// A PKCE verifier and its S256 challenge.
+pub struct Pkce {
+    pub verifier: String,
+    pub challenge: String,
+}
+
+impl Pkce {
+    pub fn generate() -> Self {
+        // Two v4 UUIDs give 244 random bits from the OS generator, written as
+        // 64 unreserved characters (RFC 7636 allows 43 to 128).
+        let verifier = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let challenge = pkce_challenge(&verifier);
+        Self { verifier, challenge }
+    }
+}
+
+/// The S256 code challenge for a PKCE verifier (RFC 7636 section 4.2).
+pub fn pkce_challenge(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
+/// The unencoded SASL XOAUTH2 initial response. IMAP and SMTP clients
+/// base64-encode it on the wire.
+pub fn xoauth2_response(user: &str, access_token: &str) -> String {
+    format!("user={user}\x01auth=Bearer {access_token}\x01\x01")
+}
+
+/// The Google consent URL for the loopback flow.
+pub fn authorization_url(
+    client_id: &str,
+    redirect_uri: &str,
+    challenge: &str,
+    state: &str,
+    login_hint: Option<&str>,
+) -> String {
+    let mut params = vec![
+        ("client_id", client_id),
+        ("redirect_uri", redirect_uri),
+        ("response_type", "code"),
+        ("scope", SCOPES),
+        ("code_challenge", challenge),
+        ("code_challenge_method", "S256"),
+        ("state", state),
+        ("access_type", "offline"),
+        ("prompt", "consent"),
+    ];
+    if let Some(hint) = login_hint.filter(|h| !h.trim().is_empty()) {
+        params.push(("login_hint", hint));
+    }
+    url::Url::parse_with_params(AUTH_URL, &params)
+        .map(String::from)
+        .unwrap_or_else(|_| AUTH_URL.to_string())
+}
+
+/// Extracts the authorization code from the loopback request line
+/// (`GET /?code=...&state=... HTTP/1.1`) after checking `state`.
+pub fn parse_redirect(request_line: &str, expected_state: &str) -> AppResult<String> {
+    let target = request_line
+        .split_whitespace()
+        .nth(1)
+        .ok_or_else(|| AppError::Auth("malformed sign-in redirect".into()))?;
+    let url = url::Url::parse("http://127.0.0.1")
+        .and_then(|base| base.join(target))
+        .map_err(|_| AppError::Auth("malformed sign-in redirect".into()))?;
+    let mut code = None;
+    let mut state = None;
+    let mut error = None;
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "code" => code = Some(value.into_owned()),
+            "state" => state = Some(value.into_owned()),
+            "error" => error = Some(value.into_owned()),
+            _ => {}
+        }
+    }
+    if state.as_deref() != Some(expected_state) {
+        return Err(AppError::Auth("the sign-in response state did not match".into()));
+    }
+    if let Some(error) = error {
+        return Err(AppError::Auth(format!("Google returned {error}")));
+    }
+    code.filter(|c| !c.is_empty())
+        .ok_or_else(|| AppError::Auth("Google did not return an authorization code".into()))
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    expires_in: Option<u64>,
+    refresh_token: Option<String>,
+}
+
+impl std::fmt::Debug for TokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenResponse")
+            .field("access_token", &Redacted)
+            .field("expires_in", &self.expires_in)
+            .field("refresh_token", &self.refresh_token.as_ref().map(|_| Redacted))
+            .finish()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct UserInfo {
+    email: String,
+    name: Option<String>,
+}
+
+/// A short-lived access token.
+#[derive(Clone)]
+pub struct AccessToken {
+    pub token: String,
+    pub expires_at: Instant,
+}
+
+impl std::fmt::Debug for AccessToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccessToken")
+            .field("token", &Redacted)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+impl AccessToken {
+    fn from_response(resp: &TokenResponse) -> Self {
+        let lifetime = resp.expires_in.unwrap_or(3600);
+        Self {
+            token: resp.access_token.clone(),
+            // Refresh a minute early so a token never expires mid-command.
+            expires_at: Instant::now() + Duration::from_secs(lifetime.saturating_sub(60)),
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        Instant::now() < self.expires_at
+    }
+}
+
+/// The result of a completed Google sign-in.
+pub struct GoogleSignIn {
+    pub email: String,
+    pub name: Option<String>,
+    pub refresh_token: String,
+    pub access: AccessToken,
+}
+
+fn http() -> AppResult<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| AppError::Network(e.to_string()))
+}
+
+/// Runs the browser sign-in. `open_browser` opens the consent URL in the
+/// user's default browser; Mindy never sees the Google password.
+pub async fn sign_in(
+    client: &GoogleClient,
+    login_hint: Option<&str>,
+    open_browser: impl FnOnce(&str) -> AppResult<()>,
+) -> AppResult<GoogleSignIn> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let redirect_uri = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
+    let pkce = Pkce::generate();
+    let state = uuid::Uuid::new_v4().simple().to_string();
+    let url = authorization_url(
+        &client.client_id,
+        &redirect_uri,
+        &pkce.challenge,
+        &state,
+        login_hint,
+    );
+    open_browser(&url)?;
+
+    let code = tokio::time::timeout(SIGN_IN_TIMEOUT, receive_code(&listener, &state))
+        .await
+        .map_err(|_| AppError::Auth("Google sign-in timed out".into()))??;
+
+    let tokens: TokenResponse = post_token(&[
+        ("client_id", client.client_id.as_str()),
+        ("client_secret", client.client_secret.as_str()),
+        ("code", code.as_str()),
+        ("code_verifier", pkce.verifier.as_str()),
+        ("grant_type", "authorization_code"),
+        ("redirect_uri", redirect_uri.as_str()),
+    ])
+    .await?;
+    let refresh_token = tokens
+        .refresh_token
+        .clone()
+        .ok_or_else(|| AppError::Auth("Google did not return a refresh token".into()))?;
+
+    let info: UserInfo = http()?
+        .get(USERINFO_URL)
+        .bearer_auth(&tokens.access_token)
+        .send()
+        .await
+        .map_err(|e| AppError::Network(e.to_string()))?
+        .error_for_status()
+        .map_err(|e| AppError::Auth(e.to_string()))?
+        .json()
+        .await
+        .map_err(|e| AppError::Auth(e.to_string()))?;
+
+    Ok(GoogleSignIn {
+        email: info.email,
+        name: info.name,
+        refresh_token,
+        access: AccessToken::from_response(&tokens),
+    })
+}
+
+/// Exchanges a stored refresh token for a new access token.
+pub async fn refresh(client: &GoogleClient, refresh_token: &str) -> AppResult<AccessToken> {
+    let tokens: TokenResponse = post_token(&[
+        ("client_id", client.client_id.as_str()),
+        ("client_secret", client.client_secret.as_str()),
+        ("refresh_token", refresh_token),
+        ("grant_type", "refresh_token"),
+    ])
+    .await?;
+    Ok(AccessToken::from_response(&tokens))
+}
+
+async fn post_token(form: &[(&str, &str)]) -> AppResult<TokenResponse> {
+    let resp = http()?
+        .post(TOKEN_URL)
+        .form(form)
+        .send()
+        .await
+        .map_err(|e| AppError::Network(e.to_string()))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        let reason = if body.contains("invalid_grant") {
+            "Google sign-in expired; sign in again".to_string()
+        } else {
+            format!("token request failed ({status})")
+        };
+        return Err(AppError::Auth(reason));
+    }
+    resp.json().await.map_err(|e| AppError::Auth(e.to_string()))
+}
+
+/// The `state` query parameter of a loopback request line, if any.
+fn request_state(request_line: &str) -> Option<String> {
+    let target = request_line.split_whitespace().nth(1)?;
+    let url = url::Url::parse("http://127.0.0.1").ok()?.join(target).ok()?;
+    url.query_pairs()
+        .find(|(key, _)| key == "state")
+        .map(|(_, value)| value.into_owned())
+}
+
+/// Waits for the browser redirect carrying this sign-in's `state`. Stray
+/// requests (favicons, other states, idle or broken connections) are
+/// answered or dropped and the wait goes on.
+async fn receive_code(listener: &TcpListener, state: &str) -> AppResult<String> {
+    receive_code_within(listener, state, REQUEST_READ_TIMEOUT).await
+}
+
+async fn receive_code_within(
+    listener: &TcpListener,
+    state: &str,
+    read_timeout: Duration,
+) -> AppResult<String> {
+    loop {
+        let (mut stream, _) = listener.accept().await?;
+        let mut buf = vec![0u8; 8192];
+        let n = match tokio::time::timeout(read_timeout, stream.read(&mut buf)).await {
+            Ok(Ok(n)) => n,
+            // Idle or broken connection: never let it stall the sign-in.
+            Ok(Err(_)) | Err(_) => continue,
+        };
+        let request = String::from_utf8_lossy(&buf[..n]);
+        let line = request.lines().next().unwrap_or_default().to_string();
+        if !line.contains("code=") && !line.contains("error=") {
+            let _ = stream
+                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            continue;
+        }
+        if request_state(&line).as_deref() != Some(state) {
+            let _ = stream
+                .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            continue;
+        }
+        let result = parse_redirect(&line, state);
+        let page = match &result {
+            Ok(_) => "<h2>Mindy is signed in.</h2><p>You can close this window and return to Mindy.</p>",
+            Err(_) => "<h2>Sign-in failed.</h2><p>Return to Mindy and try again.</p>",
+        };
+        let body = format!(
+            "<!doctype html><meta charset=utf-8><title>Mindy</title><body style=\"font-family:system-ui;padding:40px\">{page}</body>"
+        );
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let _ = stream.write_all(response.as_bytes()).await;
+        return result;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkce_challenge_matches_rfc7636_example() {
+        assert_eq!(
+            pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
+    #[test]
+    fn generated_pkce_verifier_is_valid_and_unique() {
+        let a = Pkce::generate();
+        let b = Pkce::generate();
+        assert_eq!(a.verifier.len(), 64);
+        assert!(a.verifier.chars().all(|c| c.is_ascii_alphanumeric()));
+        assert_ne!(a.verifier, b.verifier);
+        assert_eq!(a.challenge, pkce_challenge(&a.verifier));
+    }
+
+    #[test]
+    fn xoauth2_response_uses_sasl_format() {
+        assert_eq!(
+            xoauth2_response("someuser@example.com", "ya29.vF9dft4qmTc2Nvb3RlckBhdHRhdmlzdGEuY29tCg"),
+            "user=someuser@example.com\x01auth=Bearer ya29.vF9dft4qmTc2Nvb3RlckBhdHRhdmlzdGEuY29tCg\x01\x01"
+        );
+    }
+
+    #[test]
+    fn authorization_url_carries_pkce_and_offline_access() {
+        let url = authorization_url("cid", "http://127.0.0.1:5000", "chal", "st", Some("a@gmail.com"));
+        let parsed = url::Url::parse(&url).unwrap();
+        let q: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
+        assert!(url.starts_with(AUTH_URL));
+        assert_eq!(q["client_id"], "cid");
+        assert_eq!(q["redirect_uri"], "http://127.0.0.1:5000");
+        assert_eq!(q["response_type"], "code");
+        assert_eq!(q["code_challenge"], "chal");
+        assert_eq!(q["code_challenge_method"], "S256");
+        assert_eq!(q["state"], "st");
+        assert_eq!(q["access_type"], "offline");
+        assert_eq!(q["prompt"], "consent");
+        assert_eq!(q["scope"], SCOPES);
+        assert_eq!(q["login_hint"], "a@gmail.com");
+    }
+
+    #[test]
+    fn redirect_with_matching_state_returns_code() {
+        let code = parse_redirect("GET /?state=abc&code=4%2F0Ab&scope=x HTTP/1.1", "abc").unwrap();
+        assert_eq!(code, "4/0Ab");
+    }
+
+    #[test]
+    fn redirect_with_wrong_state_is_rejected() {
+        let err = parse_redirect("GET /?state=evil&code=x HTTP/1.1", "abc").unwrap_err();
+        assert!(err.to_string().contains("state"));
+    }
+
+    #[test]
+    fn debug_output_hides_client_secret_and_tokens() {
+        let client = GoogleClient { client_id: "cid".into(), client_secret: "csecret-x".into() };
+        let access = AccessToken { token: "ya29.access-x".into(), expires_at: Instant::now() };
+        let resp = TokenResponse {
+            access_token: "ya29.access-x".into(),
+            expires_in: Some(3600),
+            refresh_token: Some("1//refresh-x".into()),
+        };
+        for out in [format!("{client:?}"), format!("{access:?}"), format!("{resp:?}")] {
+            assert!(!out.contains("csecret-x"), "{out}");
+            assert!(!out.contains("access-x"), "{out}");
+            assert!(!out.contains("refresh-x"), "{out}");
+            assert!(out.contains("<redacted>"), "{out}");
+        }
+        assert!(format!("{client:?}").contains("cid"));
+    }
+
+    async fn send(port: u16, request: &str) -> String {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        response
+    }
+
+    #[tokio::test]
+    async fn loopback_ignores_mismatched_state_and_finishes_on_the_real_redirect() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move { receive_code(&listener, "abc").await });
+
+        let forged = send(port, "GET /?state=evil&code=x HTTP/1.1\r\n\r\n").await;
+        assert!(forged.starts_with("HTTP/1.1 400"), "{forged}");
+        let real = send(port, "GET /?state=abc&code=good HTTP/1.1\r\n\r\n").await;
+        assert!(real.starts_with("HTTP/1.1 200"), "{real}");
+        assert_eq!(server.await.unwrap().unwrap(), "good");
+    }
+
+    #[tokio::test]
+    async fn idle_loopback_connection_does_not_stall_sign_in() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            receive_code_within(&listener, "abc", Duration::from_millis(200)).await
+        });
+
+        let _idle = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let real = send(port, "GET /?state=abc&code=good HTTP/1.1\r\n\r\n");
+        let real = tokio::time::timeout(Duration::from_secs(5), real).await.expect("sign-in stalled");
+        assert!(real.starts_with("HTTP/1.1 200"), "{real}");
+        assert_eq!(server.await.unwrap().unwrap(), "good");
+    }
+
+    #[tokio::test]
+    async fn loopback_finishes_on_a_matching_error_redirect() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move { receive_code(&listener, "abc").await });
+
+        let _ = send(port, "GET /?state=evil&error=access_denied HTTP/1.1\r\n\r\n").await;
+        let _ = send(port, "GET /?state=abc&error=access_denied HTTP/1.1\r\n\r\n").await;
+        let err = server.await.unwrap().unwrap_err();
+        assert!(err.to_string().contains("access_denied"), "{err}");
+    }
+
+    #[test]
+    fn redirect_with_error_is_rejected() {
+        let err = parse_redirect("GET /?error=access_denied&state=abc HTTP/1.1", "abc").unwrap_err();
+        assert!(err.to_string().contains("access_denied"));
+    }
+}

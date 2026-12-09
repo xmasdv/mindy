@@ -1,0 +1,177 @@
+# Mindy User Guide
+
+This guide explains every feature of Mindy as it exists today. Items that are planned but not built are listed at the end under [Not available yet](#not-available-yet). If something here does not match what you see, please [open an issue](https://github.com/xmasdv/mindy/issues/new/choose).
+
+Contents: [Concepts](#concepts) · [Accounts](#accounts) · [Navigating](#navigating-folders-and-the-unified-inbox) · [Notifications](#notifications) · [Reading](#reading-messages) · [Remote images](#remote-images) · [Searching](#searching) · [Writing](#writing-messages) · [Signatures](#signatures) · [Identities](#sender-identities) · [Undo send](#undo-send) · [Triage](#triage-select-move-archive-junk-delete) · [Folders](#managing-folders) · [Print and export](#print-save-as-pdf-and-export) · [Appearance](#appearance) · [Language](#language) · [Shortcuts](#keyboard-shortcuts) · [Updates](#updates) · [Troubleshooting](#troubleshooting)
+
+## Concepts
+
+- **Always online.** Mindy works directly on your mail server over IMAP. Nothing is downloaded to your computer: messages live in memory while the app runs and disappear when you quit. You need a network connection to read mail.
+- **What is saved locally** is only settings: your account server details, signatures, identities, trusted senders, language, and the notifications switch. Passwords and tokens go in your operating system's credential store. See the [privacy model](../README.md#privacy-model).
+- **Where to find things.** The left sidebar lists accounts and folders. The middle pane is the message list. The right pane is the reader. The gear icon in the sidebar opens Settings.
+
+## Accounts
+
+### Add an account with a password
+
+1. On the welcome screen, or from the sidebar, choose **Add account**.
+2. Enter your **name** (shown as the sender), **email address** and **password**. Mindy recognizes Gmail, iCloud, Yahoo and Fastmail addresses and fills in server settings for you; for anything else choose **Custom** and enter the **IMAP server**, **SMTP server**, **port** and **security** (TLS, or STARTTLS) for each. Open the advanced section if your login name differs from your email address (**Username**).
+3. Gmail, iCloud, Yahoo and Fastmail require an **app password** rather than your normal password; the dialog tells you where to create one.
+4. Select **Add account**. Mindy logs in to the IMAP server before saving anything; if the login fails, nothing is stored and you see the server's error.
+
+The password is saved in the system credential store (Windows Credential Manager, macOS Keychain, or the Linux Secret Service), never in a file.
+
+### Add a Gmail account with Google sign-in
+
+Available only in builds that include a Google OAuth client (see the [README](../README.md#enabling-google-sign-in-in-your-own-build)). Choose **Sign in with Google**; Mindy opens your default browser, and you return to the app when finished. A refresh token is stored in the credential store. While the app is in Google's testing mode only registered test users can sign in, and the sign-in expires after seven days.
+
+### Remove an account
+
+Open the account's **options** menu in the sidebar and choose **Remove account…**. Mindy forgets the account and deletes its saved password or token from the credential store. Your mail stays on the server.
+
+## Navigating folders and the unified inbox
+
+- Each account shows its folders with **unread counts** from the server. Select a folder to list its messages, newest first; choose **Load more** at the bottom for older messages.
+- With two or more accounts, **All inboxes** appears and merges every account's INBOX, newest first. If one account is unreachable, Mindy reports which one and still shows the others; use **Retry**. Search is available per folder, so open a folder to search.
+- **Refresh** (the refresh button, <kbd>F5</kbd> or <kbd>Ctrl</kbd>+<kbd>T</kbd>) re-reads the current folder. Use an account's **Refresh folders** option to reload its folder list.
+
+## Notifications
+
+While Mindy runs, it keeps one extra connection per account (IMAP IDLE) to learn about new INBOX mail right away. It shows a desktop notification such as "sender: subject", or a single summary when more than three messages arrive together. Toggle **Notifications on/off** in the sidebar; only that choice is saved. Even with notifications off, unread badges stay current. Mindy must be running (minimized is fine), and clicking a notification is handled by the operating system. If the connection drops, Mindy reconnects automatically with a growing delay (up to five minutes) and reports mail that arrived meanwhile.
+
+## Reading messages
+
+1. Select a message. It opens in the reader and is marked as read.
+2. The header shows the sender, recipients (use **Show all recipients** for long lists), date and Reply-To when set.
+3. HTML mail is sanitized and shown on a white sheet in both light and dark themes. Scripts never run. Newsletters keep their safe layout (spacing, colors, borders, tables) but cannot load anything remote or run code.
+4. Attachments are listed under the header. Choose **Save** next to one to pick a destination in the system save dialog; nothing is written until you choose a path.
+5. Toolbar actions: **Reply**, **Reply all**, **Forward**, **Mark as unread**, **Flag**, **Archive**, **Mark as junk**, **Move to folder**, **Delete**, **Print / Save PDF**, **Export .eml**, and **Close** (<kbd>Esc</kbd>).
+6. **Delete** moves a message to Trash; if you are already in Trash, deletion is permanent.
+
+## Remote images
+
+Remote images are blocked by default so that opening a message contacts no third party (tracking pixels reveal that you opened it and your IP address). When a message has blocked images the reader shows **Remote images are blocked to protect your privacy** with two choices:
+
+- **Show images**: load the images for this message, once. This is not remembered.
+- **Always show from <sender>**: add the sender's address to your trusted senders.
+
+Manage trusted senders in **Settings → Privacy**: the list shows every trusted address with a **Remove** button. If the list cannot be read, images stay blocked. Even then, Mindy only loads plain `http(s)` images; CSS backgrounds, frames, fonts and other remote content stay blocked. Printing never loads remote content.
+
+## Searching
+
+Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> or <kbd>/</kbd>, type a query, and press **Enter**. The search runs on the server in the current folder and shows the newest 100 matches. **Clear search** (the × button) returns to the folder. Open a specific folder first when you are in **All inboxes**.
+
+## Writing messages
+
+1. Choose **Compose** or press <kbd>Ctrl</kbd>+<kbd>N</kbd> (or <kbd>Ctrl</kbd>+<kbd>M</kbd>). Reply with <kbd>Ctrl</kbd>+<kbd>R</kbd>, reply all with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>, forward with <kbd>Ctrl</kbd>+<kbd>L</kbd>.
+2. Pick the sending **Account** (and optionally an **Identity**). Changing account resets the identity; the signature follows the new account's default unless you picked one by hand.
+3. Fill in **To**, optionally **Cc/Bcc**, and **Subject**. As you type, Mindy suggests addresses seen in messages loaded this session for the selected account: use <kbd>↑</kbd>/<kbd>↓</kbd> and <kbd>Enter</kbd> or click a suggestion; <kbd>Esc</kbd> dismisses the list. Typing comma-separated addresses also works. Invalid addresses are flagged ("Check these addresses") before sending. Suggestions come from memory only and are not stored.
+4. Write in the rich-text editor: bold, italic, underline, links, lists and quotes. The message is sent as HTML with an automatically derived plain-text alternative. Replies and forwards quote the original.
+5. **Attach** files with the picker or by dragging them onto the composer ("Drop files to attach"). The total of attachments (including forwarded ones) may not exceed **25 MB**. Forwarding includes the original attachments by default; they are fetched from the server at send time and never cached.
+6. Press **Send** or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>.
+
+Drafts are saved on the server, never on your computer. While you write, Mindy autosaves the message about four seconds after your last edit, and again when you close the composer, into the Drafts folder your server advertises (the IMAP `\Drafts` special-use role). Open a message in **Drafts** to resume it. **Discard** asks for confirmation and deletes the server copy. Sending a message removes its draft after the server accepts the message. If your server advertises no Drafts folder, Mindy shows an error instead of guessing a folder. Remote images in a resumed draft stay blocked until you choose **Show images** or **Remove images and continue**. See the README section "Server drafts" for the exact replacement and deletion rules.
+
+Mail is sent through your account's SMTP server. After sending, a copy is appended to your Sent folder, except on Gmail, which files sent mail itself.
+
+If sending reports an error, delivery may still have succeeded. Check your Sent folder first; Mindy asks you to confirm before it sends again, to avoid duplicates.
+
+## Signatures
+
+Open **Settings → Signatures**.
+
+1. Choose **New signature**, give it a **name** and compose its content in the rich-text editor, then **Save**. You can keep as many as you like and edit or delete them.
+2. Under **Default signature per account**, pick which signature each account adds to new messages and replies (or **No signature**).
+3. In the composer, use the **Signature** picker to switch or remove the signature for that message.
+
+Signatures are sanitized when saved and stored locally as settings. Deleting a signature clears any defaults pointing to it; messages already sent keep it.
+
+## Sender identities
+
+Open **Settings → Sender identities**, choose an account, and add an alias with a **display name**, **sender address** and optional **Reply-To**. Edit or delete aliases the same way. In the composer pick the alias under **Identity**; **Account default** uses the account's own address. Your provider must allow sending from the alias address; Mindy still signs in to SMTP with the selected account. Aliases are stored per account, and only the values you enter are saved.
+
+## Undo send
+
+When you press **Send**, Mindy waits **five seconds** before contacting the SMTP server ("Sending in 5 seconds"). Choose **Undo send**, or close the composer, to cancel and keep editing. Once the delay ends and sending begins, it cannot be undone. Quitting Mindy during the delay loses the unsent message, because it only exists in memory.
+
+## Triage: select, move, archive, junk, delete
+
+- **Select several messages** with the checkboxes, <kbd>Ctrl</kbd>-click or <kbd>Shift</kbd>-click. A toolbar appears with **Archive**, **Junk**, **Mark read**, **Mark unread** and **Move to…**.
+- **Drag** selected messages onto a folder in the sidebar to move them.
+- **Archive** and **Junk** move messages to the owning account's server-designated Archive or Junk folder. With a selection that spans accounts (possible in All inboxes) each account's messages go to its own folder. If an account's server does not designate that folder, Mindy shows an error for that account and leaves its messages in place.
+- **Move to…** and drag-and-drop are limited to **one account at a time** and need server support for MOVE or UIDPLUS. A selection that mixes accounts cannot be moved to a single folder.
+- Single-message shortcuts: <kbd>M</kbd> toggles read, <kbd>S</kbd> stars, <kbd>Delete</kbd> deletes.
+- Moves and deletes are never retried automatically after a connection loss, since the server may already have applied them; check the folder before trying again.
+
+## Managing folders
+
+- **Create:** open an account's **options** menu and choose **New folder…**. Enter the **full folder path**; for nested folders use the hierarchy delimiter your server uses (often `/` or `.`).
+- **Rename or delete:** use a folder's **options** button, then **Rename folder…** or **Delete folder…**. Deleting asks for confirmation and can permanently remove everything inside.
+- **Protected folders:** INBOX and any folder the server marks with a special role (Sent, Drafts, Trash, Junk, Archive, All Mail) cannot be renamed or deleted, nor can a folder that contains one.
+- If the connection drops mid-operation, check the server before retrying.
+
+## Print, save as PDF and export
+
+In an open message choose **Print / Save PDF**. The system print dialog opens, where you can choose a printer or a PDF destination. The print view is separate from the reader and always blocks remote content, even for trusted senders. Choose **Export .eml** to save the original message exactly as the server holds it; cancelling the save dialog saves nothing.
+
+## Appearance
+
+**Settings → Appearance** offers **Light**, **Dark** and **System** (follows your operating system, the default). The choice is stored in the app's local UI storage. Message HTML always renders on a white sheet to stay readable.
+
+## Language
+
+Mindy defaults to Español (Latinoamérica). Choose English or Español on the welcome screen or in **Settings → Language**; it applies immediately, including notification text. Want another language? See [TRANSLATING.md](TRANSLATING.md).
+
+## Keyboard shortcuts
+
+Press <kbd>?</kbd> or <kbd>Ctrl</kbd>+<kbd>/</kbd> in the app to see this list. On macOS, <kbd>Cmd</kbd> works wherever <kbd>Ctrl</kbd> is shown. Single-letter keys are disabled while you type or when a dialog is open.
+
+| Group | Action | Keys |
+|---|---|---|
+| Messages | New message | <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>M</kbd> |
+| Messages | Reply | <kbd>Ctrl</kbd>+<kbd>R</kbd> |
+| Messages | Reply all | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> |
+| Messages | Forward | <kbd>Ctrl</kbd>+<kbd>L</kbd> |
+| Messages | Mark as read / unread | <kbd>M</kbd> |
+| Messages | Star / unstar | <kbd>S</kbd> |
+| Messages | Delete | <kbd>Delete</kbd> |
+| Navigation | Next message | <kbd>↓</kbd>, <kbd>J</kbd> |
+| Navigation | Previous message | <kbd>↑</kbd>, <kbd>K</kbd> |
+| Navigation | Open message | <kbd>Enter</kbd> |
+| Navigation | Search | <kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd>, <kbd>/</kbd> |
+| Navigation | Get messages (refresh) | <kbd>F5</kbd>, <kbd>Ctrl</kbd>+<kbd>T</kbd> |
+| Composer | Send message | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> |
+| General | Close message, composer or dialog | <kbd>Esc</kbd> |
+| General | Keyboard shortcuts help | <kbd>Ctrl</kbd>+<kbd>/</kbd>, <kbd>?</kbd> |
+
+The source of truth is [`src/lib/shortcuts.ts`](../src/lib/shortcuts.ts). Mindy intercepts <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> and <kbd>Ctrl</kbd>+<kbd>N</kbd> so the embedded webview's reload, find and new-window defaults never run.
+
+## Updates
+
+**Settings → Updates** shows whether updates are available. Official preview builds contain **no update source**, so the section reports that updates are unavailable; install new versions from the [Releases page](https://github.com/xmasdv/mindy/releases). Builds produced with a trusted signing key and HTTPS endpoint (see [RELEASING.md](RELEASING.md)) check at startup, show the available version, and install only after you choose **Install update…** and confirm. Mindy verifies the update's signature before installing; any network or signature error leaves your current version untouched.
+
+## Troubleshooting
+
+| Problem | Try |
+|---|---|
+| Windows warns "Windows protected your PC" | Expected for the unsigned preview. Use **More info → Run anyway** only for files from this repository's Releases. |
+| "Sign in with Google" is missing | Your build has no Google OAuth client. Use IMAP with an app password instead. |
+| Google sign-in stops working after a week | Google testing mode limits refresh tokens to seven days. Sign in again. |
+| Login fails for Gmail/iCloud/Yahoo/Fastmail | Use an app password, and make sure IMAP is enabled for the account. |
+| Images missing in a newsletter | They are blocked by default. Choose **Show images** or trust the sender. |
+| A folder cannot be renamed or deleted | It is INBOX, a server special folder, or contains one. |
+| Archive/Junk reports an error | The server does not advertise that folder role. Create a folder and use **Move to…** instead. |
+| A move or delete reported a connection error | Refresh and check the folder before retrying; Mindy never replays these automatically. |
+| No notifications | Check the sidebar switch, your operating system's notification settings, and that Mindy is running. |
+| Linux: cannot save password | A Secret Service provider (GNOME Keyring, KWallet) must be running. |
+
+For bugs, [open an issue](https://github.com/xmasdv/mindy/issues/new/choose) and redact addresses, tokens and message content.
+
+## Not available yet
+
+These are on the [roadmap](ROADMAP.md) but **not implemented**:
+
+- Google Calendar and Google Contacts, including contact photos.
+- Microsoft OAuth (Outlook, Microsoft 365).
+- Signed Windows installers and a published automatic update channel.
+- Offline mode or any local mail cache (by design, not planned without a privacy design).

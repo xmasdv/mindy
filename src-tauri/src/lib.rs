@@ -1,0 +1,158 @@
+mod css;
+pub mod commands;
+pub mod compose;
+pub mod drafts;
+pub mod error;
+pub mod folder_management;
+pub mod imap;
+pub mod identities;
+pub mod keychain;
+pub mod language;
+pub mod model;
+pub mod notifications;
+pub mod oauth;
+pub mod paging;
+pub mod sanitize;
+pub mod signatures;
+pub mod smtp;
+pub mod state;
+pub mod store;
+pub mod trusted;
+pub mod unified;
+pub mod watch;
+
+use std::sync::Arc;
+
+use tauri::Manager;
+use base64::Engine;
+
+fn updater_trusted(config: Option<&serde_json::Value>) -> bool {
+    let Some(config) = config else { return false };
+    let key = config.get("pubkey").and_then(|v| v.as_str()).unwrap_or("");
+    let endpoints = config.get("endpoints").and_then(|v| v.as_array());
+    let key_valid = base64::engine::general_purpose::STANDARD.decode(key)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .is_some_and(|text| minisign_verify::PublicKey::decode(&text).is_ok());
+    key_valid && endpoints.is_some_and(|items| !items.is_empty() && items.iter().all(|item| {
+        item.as_str().and_then(|s| url::Url::parse(s).ok()).is_some_and(|url| url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty() && url.password().is_none())
+    }))
+}
+
+#[cfg(test)]
+mod updater_tests {
+    use super::updater_trusted;
+    use serde_json::json;
+    use base64::Engine;
+
+    #[test]
+    fn trust_requires_a_key_and_https_endpoints() {
+        // Public-only test vector from minisign-verify's published documentation.
+        let public = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+        let key = base64::engine::general_purpose::STANDARD.encode(public);
+        let endpoint = "https://example.test/latest.json";
+        assert!(!updater_trusted(None));
+        for invalid in ["", "fixture", "%%%%", "dW50cnVzdGVkIGNvbW1lbnQ6IG9ubHk=", "/w=="] {
+            assert!(!updater_trusted(Some(&json!({"pubkey": invalid, "endpoints": [endpoint]}))), "{invalid}");
+        }
+        assert!(!updater_trusted(Some(&json!({"pubkey": key, "endpoints": []}))));
+        assert!(!updater_trusted(Some(&json!({"pubkey": key, "endpoints": ["http://example.test/latest.json"]}))));
+        assert!(!updater_trusted(Some(&json!({"pubkey": key, "endpoints": ["https://user@example.test/latest.json"]}))));
+        assert!(updater_trusted(Some(&json!({"pubkey": key, "endpoints": [endpoint]}))));
+    }
+}
+
+#[tauri::command]
+fn updater_configured(app: tauri::AppHandle) -> bool {
+    updater_trusted(app.config().plugins.0.get("updater"))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // TLS uses ring only; reqwest and the IMAP client read the process
+    // default provider. An error means one is already installed. ring is a
+    // deliberate choice (no aws-lc-rs C build), so its deprecation for lacking
+    // post-quantum key exchange is accepted for now.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            #[cfg(desktop)]
+            if updater_trusted(app.config().plugins.0.get("updater")) {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+            let dir = app.path().app_config_dir()?;
+            let store = store::AccountStore::new(&dir);
+            let accounts = store.load().unwrap_or_else(|e| {
+                eprintln!("mindy: starting without accounts: {e}");
+                Vec::new()
+            });
+            app.manage(trusted::TrustedSenders::new(&dir));
+            app.manage(signatures::SignatureStore::new(&dir));
+            app.manage(identities::IdentityStore::new(&dir));
+            let account_ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
+            app.manage(state::AppState::new(
+                store,
+                accounts,
+                Arc::new(keychain::KeyringStore),
+            ));
+            app.manage(notifications::NotificationSettings::new(notifications::SettingsStore::new(&dir)));
+            app.manage(language::Language::new(&dir));
+            // One background INBOX watcher per account (IMAP IDLE).
+            let watchers = watch::Watchers::default();
+            for id in &account_ids {
+                watchers.start(app.handle(), id);
+            }
+            app.manage(watchers);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            updater_configured,
+            commands::list_accounts,
+            commands::google_sign_in_available,
+            commands::add_password_account,
+            commands::add_google_account,
+            commands::remove_account,
+            commands::list_folders,
+            commands::create_folder,
+            commands::rename_folder,
+            commands::delete_folder,
+            commands::list_messages,
+            commands::folder_status,
+            commands::list_unified_inbox,
+            commands::read_language,
+            commands::set_language,
+            commands::get_notifications_enabled,
+            commands::set_notifications_enabled,
+            commands::search_messages,
+            commands::get_message,
+            commands::get_print_message,
+            commands::export_message,
+            commands::list_trusted_senders,
+            commands::trust_sender,
+            commands::untrust_sender,
+            commands::set_flag,
+            commands::move_messages,
+            commands::delete_messages,
+            commands::send_message,
+            commands::save_attachment,
+            commands::pick_attachments,
+            commands::describe_attachments,
+            commands::save_draft,
+            commands::get_draft,
+            commands::delete_draft,
+            commands::list_identities,
+            commands::save_identity,
+            commands::delete_identity,
+            commands::list_signatures,
+            commands::save_signature,
+            commands::delete_signature,
+            commands::set_default_signature,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

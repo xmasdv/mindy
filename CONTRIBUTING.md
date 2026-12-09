@@ -1,83 +1,160 @@
 # Contributing to Mindy
 
-Mindy is currently a pre-code project. Community members are welcome to open issues, discuss evidence, and describe user problems. Contributions should reduce uncertainty in the product, architecture, security model, or delivery plan without implying that a source tree or runnable build already exists.
+Thank you for your interest! Mindy is an open-source (MPL-2.0) desktop email client built with Rust, Tauri 2 and Svelte 5, and **collaboration is genuinely welcome**: code, tests, translations, documentation, bug reports with good evidence, testing against real mail servers on macOS and Linux, and design feedback.
 
-## Issue-first governance
+By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Security vulnerabilities must be reported privately; see [SECURITY.md](SECURITY.md).
 
-- Start proposed work with a public issue unless it concerns a security vulnerability.
-- Code implementation requires a linked issue that a maintainer has labeled `approved-for-implementation`.
-- Follow the scope authorized in that issue and any maintainer-owned design or task artifact. Unsolicited or unscoped code pull requests may be closed.
-- Only maintainers merge changes into the canonical Mindy repository.
-- MPL-2.0 permits external forks subject to its terms, but changes in a fork do not alter canonical Mindy unless a maintainer merges them here.
-- Never report a security vulnerability in a public issue. Follow the private process in [SECURITY.md](docs/SECURITY.md#reporting-a-vulnerability).
+## Ways to contribute
 
-## Before proposing work
+| You want to... | Do this |
+|---|---|
+| Report a bug | [Open a bug report](https://github.com/xmasdv/mindy/issues/new/choose) with redacted evidence |
+| Suggest a feature | Open a feature request that starts from the user problem |
+| Fix a typo or improve docs | Send a pull request directly, no issue needed |
+| Add or fix a translation | See [docs/TRANSLATING.md](docs/TRANSLATING.md); a direct pull request is fine |
+| Fix a small, clear bug | Comment on or open an issue, then send a pull request |
+| Build something larger | Open an issue first so scope and design are agreed before you invest time |
+| Test on macOS or Linux | Build from source, try the [user guide](docs/USER_GUIDE.md) flows and report results |
 
-1. Read the [project overview](README.md), [product definition](docs/PRODUCT.md), [architecture](docs/ARCHITECTURE.md), [security model](docs/SECURITY.md), [roadmap](docs/ROADMAP.md), and [open-source model](docs/OPEN_SOURCE.md).
-2. Open or join an issue to discuss scope before producing broad designs, generated code, patch sets, or implementation plans.
-3. Identify whether the change belongs upstream, in a small downstream patch, or in an isolated Mindy-owned component.
-4. State what is decided, planned, deferred, and unknown. Do not present design intent as implemented behavior.
+## Good first contributions
 
-## Scope rules
+Look for issues labeled [`good first issue`](https://github.com/xmasdv/mindy/labels/good%20first%20issue) and [`help wanted`](https://github.com/xmasdv/mindy/labels/help%20wanted). Ideas that are always useful:
 
-- Protect the small, isolated downstream patch-set strategy.
-- Prefer inherited Thunderbird capability over a parallel Mindy implementation when the inherited behavior meets the product need.
-- Reject feature bloat that does not support the defined MVP jobs or pilot decisions.
-- Do not copy Postbox, eM Client, Thunderbird, Outlook, or other products' proprietary assets.
-- Do not introduce source code or broad patches without an accepted design and task-level artifact.
-- Do not add build instructions until a checkout and scripts exist and the commands have been verified.
-- Keep technical artifacts and issue titles or descriptions in professional English where practical.
-- Participate respectfully; critique ideas and evidence, not people.
+- Screenshots for the README (light and dark themes, composer, settings), made with a throwaway account. Never include real mail.
+- Wording fixes in either language of a `tr("English", "Español")` string.
+- Missing unit tests for pure helpers (for example in `src/lib/*.ts` or the Rust modules `paging.rs`, `compose.rs`, `css.rs`).
+- Documentation gaps: if something confused you while setting up, fix it for the next person.
+- Reproducing and narrowing a bug against a specific IMAP provider.
+- Accessibility: focus order, labels, contrast, reduced motion. See [DESIGN.md](DESIGN.md).
 
-## Contribution license
+Maintainers label an issue `good first issue` when the scope is small, the files involved are named, and the acceptance check is clear. If you maintain issues, write them that way: link the file, state the expected behavior and the command that proves it.
 
-The Mindy core is licensed under the [Mozilla Public License 2.0](LICENSE). Unless a path explicitly states another compatible license, contributions submitted to this repository are provided under MPL-2.0. Preserve all applicable upstream and third-party notices.
+## How decisions are made
 
-There is no Contributor License Agreement. The project does not promise future relicensing; relicensing third-party contributions would require adequate contributor rights and a separate governance decision. See the [open-source model](docs/OPEN_SOURCE.md). This project documentation is not legal advice.
+- Small, well-tested, in-scope changes are merged quickly.
+- Larger features and anything that changes the privacy model (local storage, new network destinations, telemetry) need an issue and maintainer agreement first. A pull request that skips this may be asked to wait or be closed, not because it is unwelcome but to avoid wasted work.
+- Maintainers merge into the canonical repository; [CODEOWNERS](.github/CODEOWNERS) requests review automatically.
+- Mindy is intentionally focused. Proposals are judged against [docs/PRODUCT.md](docs/PRODUCT.md): does it serve a person managing several mailboxes without adding bloat?
+
+## Project principles
+
+- **Always online.** Every mailbox operation goes to the IMAP server. No message bodies or headers are written to disk without an accepted design.
+- **Private.** No telemetry, remote content blocked unless approved, secrets only in the OS credential store.
+- **Fail closed.** Sanitizer or connection errors show an error, never unsanitized content.
+- **Simple and maintainable.** Prefer small pure functions with tests over clever abstractions.
+- Do not copy proprietary assets or code from other mail clients.
+
+## Development setup
+
+1. Fork and clone the repository.
+2. Install the prerequisites listed in the [README](README.md#build-from-source): Rust (stable), Node.js 20+, and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform.
+3. **Windows:** install Visual Studio 2022 Build Tools with the C++ (MSVC) workload. Git Bash's `link` shadows the MSVC linker, so run cargo and Tauri through `build-env.cmd` (for example `build-env.cmd npm run tauri dev`) or from PowerShell. If your Build Tools are installed elsewhere, edit the path in `build-env.cmd`.
+4. Install dependencies and start the app:
+
+```sh
+npm install
+npm run tauri dev
+```
+
+`npm run dev` serves only the Svelte UI in a browser with a mock backend (`src/lib/mock.ts`), which is handy for layout and translation work but cannot exercise IMAP, SMTP, the keychain or notifications.
+
+To test against a real server, use a **throwaway account**. For Gmail use an app password through the generic IMAP option, or provide your own OAuth client as described in the [README](README.md#enabling-google-sign-in-in-your-own-build). Never commit credentials, tokens, or mailbox content.
+
+### Commands
+
+| Command | Purpose |
+|---|---|
+| `npm install` | Install frontend dependencies |
+| `npm run tauri dev` | Run the desktop app with hot reload |
+| `npm run dev` | UI only in a browser (mock backend) |
+| `npm test` | Frontend unit tests (Vitest) |
+| `npm run check` | Svelte and TypeScript checks |
+| `npm run build` | Production frontend build |
+| `cargo test --manifest-path src-tauri/Cargo.toml` | Backend tests |
+| `npm run tauri build` | Build an installer |
+
+CI ([`ci.yml`](.github/workflows/ci.yml)) runs `npm ci`, `npm run check`, `npm run build` and `cargo test` on Windows. Run `npm test` locally as well.
+
+### Where things live
+
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. In short: `src-tauri/src/` is the Rust core (IMAP, SMTP, OAuth, keychain, sanitizer), `src/` is the Svelte 5 UI, and the two talk through Tauri commands declared in `src-tauri/src/lib.rs`, implemented in `commands.rs` and wrapped in `src/lib/api.ts`.
+
+## Branches and commits
+
+- Branch from `main` with a descriptive prefix: `feat/`, `fix/`, `docs/`, `test/`, `refactor/`, `chore/` (for example `fix/imap-idle-backoff`).
+- Use [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): subject` in the imperative mood, no trailing period. Types in use: `feat`, `fix`, `docs`, `test`, `refactor`, `build`, `ci`, `chore`. Example scopes: `compose`, `imap`, `reader`, `folders`, `updates`, `locale`, `ui`.
+- Real examples from this repository: `feat(compose): support per-account sender identities`, `fix(imap): require tagged store success before targeted expunge`, `ci(windows): exercise preview installer only on disposable runners`.
+- Keep commits reviewable: tests and docs live beside the behavior they cover. Mark breaking changes with `!` or a `BREAKING CHANGE:` footer.
+- Avoid unrelated formatting churn and generated files.
+- Do not add AI attribution or `Co-authored-by` trailers unless a human co-author actually contributed.
+
+## Test-first expectation
+
+For behavior changes, write the test first:
+
+1. **Red:** add a test that describes the rule and fails for the right reason.
+2. **Green:** make the smallest change that passes.
+3. **Refactor:** improve clarity while tests stay green.
+
+Guidelines:
+
+- Test at the lowest useful layer. Backend logic gets Rust unit tests in the same module (`#[cfg(test)]`); pure UI logic lives in plain `.ts` modules with sibling `*.test.ts` files (see `shortcuts.ts`, `selection.ts`, `undo-send.ts`).
+- Assert observable behavior through the public function, including error cases and that rejected input leaves stored data unchanged.
+- Settings files are written atomically through `store::write_atomic`; reuse it instead of writing files inline.
+- Tests must be deterministic: no real network, no real keychain (the backend has `MemoryStore` for tests), temp directories cleaned up afterward.
+- When documentation or tests cannot apply (pure docs, visual tweaks), say so in the pull request and describe how you verified the change.
+- Do not claim a check passed unless you ran it.
 
 ## Security-sensitive changes
 
-Changes involving mailbox content, profiles, identity selection, authentication, AI context, subprocesses, updates, downloads, signing, telemetry, or migration must include:
+Changes touching credentials, OAuth, HTML rendering, the sanitizer, mailbox content, file writes, the updater or network destinations must state in the pull request:
 
 - Assets and trust boundaries affected.
-- Abuse and failure cases, including malicious inbound email.
+- Abuse cases, including malicious inbound email.
 - Fail-closed behavior.
-- Data read, written, retained, or transmitted.
-- Tests that prove the relevant invariants in [SECURITY.md](docs/SECURITY.md).
+- Data read, written or transmitted.
+- Tests proving the invariants in [docs/SECURITY.md](docs/SECURITY.md).
 
-Security constraints are acceptance criteria, not cleanup work.
+Operations that must not run twice (move, delete, append to Sent) use `with_session_once`; do not route them through the retrying `with_session`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#session-reuse-and-reconnect).
 
-Do not disclose vulnerabilities or sensitive details in public issues. Use the private process in [SECURITY.md](docs/SECURITY.md#reporting-a-vulnerability).
+## Translations
 
-## Testing expectations
+All user-visible text goes through `tr("English", "Español")` from `src/lib/locale.svelte.ts`. See [docs/TRANSLATING.md](docs/TRANSLATING.md) for the exact workflow, including adding a new language.
 
-**Current:** Documentation changes must be checked for internal consistency, accurate status labels, valid relative links, and unsupported claims.
+## Pull request checklist
 
-**Planned after the scaffold exists:** Every behavior change must have coverage at the lowest useful layer, plus integration or end-to-end coverage where an upstream boundary, mailbox state, identity, installer, update, or AI sandbox is involved. The intended layers are described in [ARCHITECTURE.md](docs/ARCHITECTURE.md#testing-layers).
+Before requesting review, confirm:
 
-No contributor should claim tests, builds, or automation ran unless they exist and were actually executed.
+- [ ] The change is focused and linked to an issue (or is a docs, typo or translation fix).
+- [ ] Tests were added or updated first, or the PR explains why none apply.
+- [ ] `npm test`, `npm run check`, `npm run build` and `cargo test --manifest-path src-tauri/Cargo.toml` pass (paste the results).
+- [ ] New user-visible strings use `tr(en, es)` in both languages.
+- [ ] Docs are updated: README, [USER_GUIDE](docs/USER_GUIDE.md), [ARCHITECTURE](docs/ARCHITECTURE.md), [CHANGELOG](CHANGELOG.md) under **Unreleased**.
+- [ ] No secrets, personal addresses or mailbox content appear in code, fixtures, logs or screenshots.
+- [ ] New or changed Tauri commands are registered in `lib.rs`, wrapped in `api.ts`, mocked in `mock.ts`, and listed in the architecture doc.
+- [ ] Security-sensitive changes include the statement above.
 
-## Commits and pull requests
+The [pull request template](.github/PULL_REQUEST_TEMPLATE.md) mirrors this list.
 
-These conventions describe the intended review discipline; no repository automation is currently claimed.
+## Review process
 
-- Keep commits as reviewable work units with tests and documentation beside the behavior they explain.
-- Use concise conventional commit subjects, such as `docs: define pilot gates`.
-- Keep pull requests focused on one decision or implementation slice.
-- Link the approved issue and any applicable maintainer-owned design or task artifact.
-- Explain intent, scope, security impact, verification, inherited-versus-custom boundaries, and known follow-up work.
-- Avoid generated churn and unrelated formatting changes.
-- Do not add AI attribution or `Co-authored-by` trailers.
+A maintainer aims to respond within a few days. Expect questions rather than demands; push follow-up commits to the same branch. We squash or rebase at merge time, so do not worry about a messy intermediate history, but do keep commit messages meaningful. Be patient and kind: this is a small project.
 
 ## Documentation ownership
 
-Update the document that owns the changed decision instead of duplicating long explanations:
-
 | Change | Canonical document |
 |---|---|
-| User, workflow, MVP, or validation | [PRODUCT.md](docs/PRODUCT.md) |
-| Components, boundaries, topology, or tests | [ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Threats, invariants, trust, or disclosure | [SECURITY.md](docs/SECURITY.md) |
-| Sequence, phase gate, or deferral | [ROADMAP.md](docs/ROADMAP.md) |
-| Project summary or document map | [README.md](README.md) |
-| Contribution and review practice | This file |
+| Users, scope, limits | [docs/PRODUCT.md](docs/PRODUCT.md) |
+| Using the app | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) |
+| Modules, commands, data flow | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Threats, invariants, disclosure | [docs/SECURITY.md](docs/SECURITY.md), [SECURITY.md](SECURITY.md) |
+| Sequence and deferrals | [docs/ROADMAP.md](docs/ROADMAP.md) |
+| Translations | [docs/TRANSLATING.md](docs/TRANSLATING.md) |
+| Releases | [docs/RELEASING.md](docs/RELEASING.md), [docs/INSTALLER-TESTING.md](docs/INSTALLER-TESTING.md) |
+| Notable changes | [CHANGELOG.md](CHANGELOG.md) |
+| Project summary | [README.md](README.md) |
+| Visual identity and accessibility | [DESIGN.md](DESIGN.md) |
+
+## Contribution license
+
+Contributions are provided under [MPL-2.0](LICENSE) unless a path states another compatible license. There is no CLA. See the [open-source model](docs/OPEN_SOURCE.md). This is not legal advice.

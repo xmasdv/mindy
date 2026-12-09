@@ -1,141 +1,73 @@
 # Mindy Product Definition
 
-<!-- impeccable:product-schema 1 -->
+Mindy is an open-source (MPL-2.0), always-online desktop email client built with Rust, Tauri 2, and Svelte 5. It is simple, beautiful, fast, and reliable, without feature bloat.
 
-Mindy gives multi-account independent professionals a focused desktop email workspace without removing access to the full account structure they depend on.
-
-**Status:** Product direction is **Decided** for design work. MVP details remain subject to the final design phase gate and pilot evidence. See the [roadmap](ROADMAP.md).
-
-## Project state
-
-Mindy is a greenfield, pre-implementation project. There is no product source checkout, runnable build, package, or supported installation yet. The initial pilot target is Windows 11 x64.
-
-Visual design is intentionally not yet defined. No visual system, brand assets, or product-specific accessibility or inclusion requirements have been established; future work must not infer them from this baseline product record.
-
-## Problem
-
-People working independently across several email accounts need to process messages quickly while preserving correct sender identity, account boundaries, folders, offline access, and mature mail security. Existing clients can expose the required power but often make the daily workflow visually dense or force users to choose between a unified view and account-level control.
-
-Mindy addresses that workflow problem. It is not an attempt to rebuild every groupware feature or create a new mail service.
+> **Status:** early MVP preview. Unsigned Windows builds only.
 
 ## Users
 
-### Target users
-
-- Independent professionals who actively use multiple email accounts.
-- People who value a native, installable desktop workflow and full folder access.
-- Reachable former Postbox users seeking a sustainable desktop client direction.
-
-### Non-target users for MVP
-
-- Teams requiring shared workspaces or collaboration features.
-- Enterprises requiring centralized administration or policy management.
-- Users seeking webmail, SaaS, or mobile clients.
-- Users whose primary need is a redesigned calendar, contacts suite, or task manager.
-- Users seeking autonomous or cloud-managed AI.
+| User | Situation |
+|---|---|
+| Multi-account independent professional | Handles several mailboxes (work, clients, personal) and wants one fast, calm window. |
+| Former Postbox user | Misses a focused, quick desktop client and wants an actively maintained, open alternative. |
 
 ## Jobs to be done
 
-1. See and process important mail across accounts in one coherent work surface.
-2. Move immediately from the unified view to any account and folder without losing orientation.
-3. Reply from the correct identity with the expected signature and account behavior.
-4. Search, filter, work offline, and use established encryption and certificate features.
-5. Access account-backed calendars and contacts without making them the MVP design focus.
-6. Discover available migration paths when moving from an existing client.
-7. Optionally draft or revise text locally while retaining complete control over the result.
+- Sign in to several accounts quickly and see which one I am working in.
+- Scan a folder, find a message, and read it without delay.
+- Reply, forward, or write a new message from the correct account.
+- Triage: flag, mark read, move, delete.
+- Trust that mail is private: no telemetry, no tracking pixels, no local copy of my mail.
 
-## Product principles
+## Principles
 
-| Principle | Product consequence |
-|---|---|
-| Simple | Prioritize the recurring mail workflow; disclose advanced capability progressively. |
-| Beautiful | Build a structurally original Mindy shell rather than recoloring Thunderbird or imitating Outlook. |
-| Fast | Keep interaction paths short and validate responsiveness; do not claim performance before measurement. |
-| Reliable | Preserve identity, folder, message, profile, and offline correctness ahead of novelty. |
-| Focused | Inherit mature services and resist parallel features or broad redesigns. |
-
-## Core workflow: two equal navigation modes
-
-**Decided:** Neither mode is a fallback.
-
-### Unified work surface
-
-The default daily view centers Unified Inbox and unified special folders. It supports triage and processing across accounts while keeping account and identity context visible.
-
-### Full account tree
-
-The complete per-account folder tree is equally accessible. Users can inspect provider-specific and custom folders, understand where data lives, and perform account-scoped work without fighting the unified view.
-
-### Shell constraint
-
-The shell must be structurally Mindy's own information architecture and interaction design. It must not copy Postbox or eM Client assets, reduce the work to a Thunderbird recolor, or imitate Outlook.
+- **Always online:** every mailbox operation goes to the IMAP server; messages are never written to disk.
+- **Simple:** a small feature set done well.
+- **Private:** credentials in the OS keychain, remote content blocked, no telemetry.
+- **Open:** MPL-2.0, public repository.
 
 ## MVP scope
 
-### Inherited capability to expose and validate
-
-- Gmail, Microsoft, and generic IMAP/SMTP account support.
-- Identities and aliases, signatures, filters and rules, search, offline/profile behavior, and mail security.
-- Calendar and contacts, OpenPGP and S/MIME, and import/export surfaces.
-
-These are Thunderbird capabilities, not Mindy custom-feature claims. Mindy still owns shell integration, regression testing, and an honest presentation of inherited limitations.
-
-### Custom Mindy work
-
-- The dual-navigation Mindy shell.
-- A migration discovery and entry point, without promising a completed Postbox importer.
-- An optional local draft assistant within the boundary below.
-- Consent-safe, content-free instrumentation for pilot validation.
-
-### Out of scope
-
-- Webmail/SaaS, mobile, teams, and enterprise administration.
-- Full calendar or contacts redesign.
-- A managed AI service.
-- Full personal memory, embeddings, a knowledge graph, or continual training.
-- Autonomous mailbox operations.
-
-## AI interaction boundary
-
-**Decided:** The assistant drafts text; the user remains the only actor.
-
-| Allowed | Prohibited in MVP |
+| Area | Included |
 |---|---|
-| Optional use, disabled until a runtime and model are separately downloaded. | Cloud inference or network access. |
-| Current thread or selected message as explicit context. | Credentials, attachments, tools, or autonomous search. |
-| Sent-message exemplars selected explicitly by the user. | Embeddings, knowledge graphs, continual training, or implicit personal memory. |
-| Plaintext draft preview and user-controlled apply. | Sending, saving, scheduling, moving, deleting, labeling, or administering anything. |
+| Accounts | Generic IMAP/SMTP with password (or app password); Gmail via OAuth 2.0 (PKCE) |
+| Navigation | Folder tree per account with unread badges; "All inboxes" unified view (shown with two or more accounts) |
+| Notifications | Desktop notifications for new INBOX mail through IMAP IDLE; switch on or off in the sidebar |
+| Reading | Paged message list (newest first), server-side search, sanitized HTML reader |
+| Writing | Rich-text composer (bold, italic, underline, links, lists, quotes) sent as HTML with a plain-text alternative; reply, forward (SMTP) |
+| Signatures | Several named HTML signatures, a default per account, a picker in the composer |
+| Triage | Flags (read, starred, answered), move, delete (to Trash; permanent when already in Trash) |
+| Attachments | Save to a user-chosen path; attach files when composing (25 MB total); forwards carry the original's attachments |
+| Productivity | Sender identities, undo send (five seconds), in-memory recipient suggestions, multi-select with move, archive and junk, folder create/rename/delete, print/PDF and `.eml` export |
+| Appearance and language | Light, dark and system themes; English and Español (Latinoamérica) |
+| Updates | Opt-in signed updater, inactive unless a trusted key and HTTPS endpoint are embedded |
 
-Generated text is untrusted output. It enters the compose editor only after preview and an explicit user action; normal compose and send safeguards still apply. Technical enforcement is defined in [SECURITY.md](SECURITY.md) and [ARCHITECTURE.md](ARCHITECTURE.md#local-ai-data-flow).
+## Non-goals for the MVP
 
-## Calendar and contacts
+| Not in MVP | Note |
+|---|---|
+| Offline mode | Requires the network; no sync engine |
+| Local storage or indexing | Search is server-side |
+| Calendar and contacts | Not in the MVP; Google Calendar and Contacts are planned, see [ROADMAP.md](ROADMAP.md) |
+| Microsoft OAuth | Planned, see [ROADMAP.md](ROADMAP.md) |
+| Postbox import | Out of scope |
+| AI features | Out of scope |
 
-**Decided:** Calendar and contacts remain accessible and account-backed in MVP.
+## Known limits
 
-**Planned:** Mindy's shell will preserve access and validate inherited behavior without redesigning these areas.
+- **Gmail OAuth is in Google testing mode:** at most 100 test users, and users must sign in again every 7 days until Google verification completes.
+- **Remote images are blocked** by default; approve them per message or per trusted sender.
+- **Server-side drafts are not implemented:** the composer does not autosave anywhere.
+- **Windows preview is unsigned,** so SmartScreen warns on install.
+- Live-server coverage is still limited; expect rough edges with unusual IMAP servers.
 
-**Known caveat:** Microsoft Exchange calendar and contacts are not complete in Thunderbird 153 ESR. Google Tasks also has an inherited gap. These limitations must be represented honestly during account setup, migration discovery, and pilot support.
+- **Notifications need the app running,** and a minimized app is still connected. Clicking a desktop notification is handled by the operating system; Mindy does not yet bring itself to the front or open the message.
+- **The unified inbox covers INBOX only;** other folders stay per account, and search works inside one folder.
 
-## Other inherited caveats
+## History
 
-- Scheduled send and Gmail-style undo send are not native inherited capabilities.
-- No official Postbox importer is guaranteed.
-- OS-keychain storage and full-profile encryption must not be claimed.
-
-## Provisional validation gates
-
-These are pilot decision gates, not scientific market facts. Numeric thresholds are **Unknown** until the pilot protocol is approved; they must be set before participant data is evaluated, not retrofitted afterward.
-
-| Gate | Evidence to collect | Provisional pass condition |
-|---|---|---|
-| Account connection | Real supported-provider setup attempts and failures. | Target accounts connect without unresolved data-integrity or security failures. |
-| Multi-account use | Repeated unified and per-account workflows. | Participants can use both navigation modes without losing account context. |
-| Identity and data integrity | Sender identity, signatures, folders, offline state, and message operations. | No unresolved wrong-identity, loss, corruption, or cross-account defects. |
-| Retention | Weekly activity over a four-week pilot window. | The approved retention threshold is met with interpretable reasons for attrition. |
-| AI edit acceptance | Preview, apply, edit, reject, and disable events without content capture. | The approved acceptance threshold is met without safety-boundary violations. |
-| Support burden | Setup and recurring support incidents. | Burden remains within the approved capacity threshold. |
-| Willingness to pay | Structured participant feedback after meaningful use. | The approved threshold supports continued product investment. |
+An earlier Thunderbird-based prototype is archived at the `archive/thunderbird-fork` tag. It is not part of the current product.
 
 ## Related documents
 
-[Overview](../README.md) | [Architecture](ARCHITECTURE.md) | [Security](SECURITY.md) | [Roadmap](ROADMAP.md) | [Contributing](../CONTRIBUTING.md)
+[Overview](../README.md) | [User guide](USER_GUIDE.md) | [Architecture](ARCHITECTURE.md) | [Security](SECURITY.md) | [Roadmap](ROADMAP.md) | [Design](../DESIGN.md)
