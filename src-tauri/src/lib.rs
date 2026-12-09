@@ -4,6 +4,7 @@ pub mod compose;
 pub mod error;
 pub mod folder_management;
 pub mod imap;
+pub mod identities;
 pub mod keychain;
 pub mod model;
 pub mod notifications;
@@ -90,6 +91,7 @@ pub fn run() {
             });
             app.manage(trusted::TrustedSenders::new(&dir));
             app.manage(signatures::SignatureStore::new(&dir));
+            app.manage(identities::IdentityStore::new(&dir));
             let account_ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
             app.manage(state::AppState::new(
                 store,
@@ -135,6 +137,9 @@ pub fn run() {
             commands::save_attachment,
             commands::pick_attachments,
             commands::describe_attachments,
+            commands::list_identities,
+            commands::save_identity,
+            commands::delete_identity,
             commands::list_signatures,
             commands::save_signature,
             commands::delete_signature,

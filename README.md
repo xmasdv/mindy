@@ -13,7 +13,7 @@ Mindy is **always online**. It talks to your mail server over IMAP for every ope
 - Sending uses your provider's SMTP server. The composer is rich text (HTML plus a plain-text alternative), supports several saved HTML signatures with a default per account, and attaches files (up to 25 MB per message); forwards include the original attachments.
 - Send waits five seconds before contacting SMTP. Choose **Undo send** or close the composer during that delay to cancel and keep editing; closing the app during the delay loses the memory-only message. Once dispatch begins it cannot be undone. If sending reports an error, delivery may still have succeeded: check Sent before explicitly choosing to send again, to avoid duplicates.
 - Passwords and OAuth tokens live in the operating system's credential store (Windows Credential Manager, macOS Keychain, Secret Service on Linux), never in plain files.
-- Account settings (server names, ports, display names) and signatures are saved locally. Attachments and original messages are written only when you choose a destination.
+- Account settings, user-configured sender identities, and signatures are saved locally. Recipient suggestions and messages are not cached on disk; attachments and original messages are written only when you choose a destination.
 
 ## Supported accounts
 
@@ -35,6 +35,10 @@ Gmail OAuth currently runs in Google's testing mode: access is limited to regist
 ## Print and export
 
 In an open message, choose **Print / Save PDF** to open the system print dialog, where you can select a printer or a PDF destination. Printing uses a separate message view with remote content blocked, even for trusted senders. Choose **Export .eml** and a destination to save the original server bytes; cancelling saves nothing.
+
+## Sender identities
+
+In **Settings → Sender identities**, choose an account and add, edit, or delete an alias with a display name, sender address, and optional Reply-To address. Only values you enter are saved. Your provider must permit sending from the alias. In the composer, select the identity under **Identity**; **Account default** uses the account's original sender. Changing accounts resets the identity selection. Replies and forwards can also use an alias, while SMTP sign-in and server settings remain those of the selected account.
 
 ## Privacy and safety
 

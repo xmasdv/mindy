@@ -22,6 +22,13 @@ export interface Account {
   auth: AuthMethod;
 }
 
+export interface Identity {
+  id: string;
+  displayName: string;
+  email: string;
+  replyTo: string | null;
+}
+
 export interface NewPasswordAccount {
   displayName: string;
   email: string;
@@ -138,6 +145,7 @@ export interface MessageDetail {
 
 export interface OutgoingMessage {
   accountId: string;
+  identityId?: string | null;
   to: string[];
   cc: string[];
   bcc: string[];

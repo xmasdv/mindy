@@ -168,6 +168,9 @@ pub struct MessageDetail {
 #[serde(rename_all = "camelCase")]
 pub struct OutgoingMessage {
     pub account_id: String,
+    /// A configured identity belonging to account_id; absent uses the account sender.
+    #[serde(default)]
+    pub identity_id: Option<String>,
     pub to: Vec<String>,
     #[serde(default)]
     pub cc: Vec<String>,

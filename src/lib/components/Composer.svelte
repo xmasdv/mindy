@@ -5,6 +5,7 @@
   import { formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "$lib/format";
   import { mail } from "$lib/store.svelte";
   import { createUndoSend } from "$lib/undo-send";
+  import { IdentitySelection, type IdentitySelectionState } from "$lib/identity-selection";
   import type { AttachmentFile } from "$lib/types";
   import { onMount, untrack } from "svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
@@ -33,6 +34,8 @@
   let error = $state<string | null>(null);
   let confirmDiscard = $state(false);
   let toEl = $state<HTMLInputElement>();
+  let identityState = $state<IdentitySelectionState>({ accountId: "", selectedId: "", identities: [], error: null, loading: false });
+  const identities = new IdentitySelection(api.listIdentities, (state) => { identityState = state; });
 
   // Rich-text body. The editor is created once the saved signatures are known,
   // so the default signature is part of its first content.
@@ -68,6 +71,7 @@
 
   onMount(() => {
     let alive = true;
+    void identities.switchAccount(start.accountId);
     void mail.ensureSignatures().then(() => {
       if (!alive) return;
       const signature = mail.defaultSignature(start.accountId);
@@ -133,6 +137,7 @@
 
   function chooseAccount(accountId: string) {
     draft.accountId = accountId;
+    void identities.switchAccount(accountId);
     // A signature picked by hand stays; otherwise follow the new sender's default.
     if (!signatureTouched && editor) {
       const signature = mail.defaultSignature(accountId);
@@ -207,7 +212,8 @@
     sending = true;
     pending = true;
     try {
-      const result = await delayedSend.start(() => mail.send(snapshot, { to, cc, bcc }, content));
+      const identityId = identityState.selectedId || null;
+      const result = await delayedSend.start(() => mail.send(snapshot, { to, cc, bcc }, content, identityId));
       if (result === "sent") close();
     } catch (e) {
       uncertain = true;
@@ -252,6 +258,16 @@
           </select>
         </label>
       {/if}
+      <label class="row">
+        <span>Identity</span>
+        <select class="bare" aria-label="Sender identity" value={identityState.selectedId} onchange={(e) => identities.select(e.currentTarget.value)} disabled={sending || identityState.loading}>
+          <option value="">Account default</option>
+          {#each identityState.identities as identity (identity.id)}
+            <option value={identity.id}>{identity.displayName ? `${identity.displayName} <${identity.email}>` : identity.email}</option>
+          {/each}
+        </select>
+      </label>
+      {#if identityState.error}<div class="alert" role="alert">Could not load identities: {identityState.error}</div>{/if}
       <div class="row">
         <span>To</span>
         <RecipientInput label="To" bind:input={toEl} bind:value={draft.to} memory={mail.recipientMemory} accountId={draft.accountId} placeholder="name@example.com, …" disabled={sending} />

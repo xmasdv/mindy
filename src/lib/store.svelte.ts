@@ -998,9 +998,11 @@ class MailStore {
     draft: ComposeDraft,
     recipients: { to: string[]; cc: string[]; bcc: string[] },
     content: { html: string; text: string; attachments: { path: string }[]; forward: ForwardAttachments | null },
+    identityId: string | null = null,
   ) {
     await api.sendMessage({
       accountId: draft.accountId,
+      identityId,
       to: recipients.to,
       cc: recipients.cc,
       bcc: recipients.bcc,
