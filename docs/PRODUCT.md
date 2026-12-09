@@ -31,7 +31,8 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 | Area | Included |
 |---|---|
 | Accounts | Generic IMAP/SMTP with password (or app password); Gmail via OAuth 2.0 (PKCE) |
-| Navigation | Folder tree per account |
+| Navigation | Folder tree per account with unread badges; "All inboxes" unified view (shown with two or more accounts) |
+| Notifications | Desktop notifications for new INBOX mail through IMAP IDLE; switch on or off in the sidebar |
 | Reading | Paged message list (newest first), server-side search, sanitized HTML reader |
 | Writing | Rich-text composer (bold, italic, underline, links, lists, quotes) sent as HTML with a plain-text alternative; reply, forward (SMTP) |
 | Signatures | Several named HTML signatures, a default per account, a picker in the composer |
@@ -44,7 +45,6 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 |---|---|
 | Offline mode | Requires the network; no sync engine |
 | Local storage or indexing | Search is server-side |
-| Unified inbox | Accounts are separate |
 | Calendar and contacts | Out of scope |
 | Microsoft OAuth | Planned, see [ROADMAP.md](ROADMAP.md) |
 | Postbox import | Out of scope |
@@ -56,6 +56,9 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 - **Remote images are blocked** in every message; there is no opt-in yet.
 - **Windows preview is unsigned,** so SmartScreen warns on install.
 - Live-server coverage is still limited; expect rough edges with unusual IMAP servers.
+
+- **Notifications need the app running,** and a minimized app is still connected. Clicking a desktop notification is handled by the operating system; Mindy does not yet bring itself to the front or open the message.
+- **The unified inbox covers INBOX only;** other folders stay per account, and search works inside one folder.
 
 ## History
 

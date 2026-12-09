@@ -19,7 +19,10 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | `lib.rs` | App setup, plugin and command registration |
 | `commands.rs` | Tauri command handlers (the IPC surface) |
 | `state.rs` | In-memory state: accounts, cached IMAP sessions, access tokens |
-| `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append |
+| `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append, STATUS, new-message envelopes |
+| `unified.rs` | Unified inbox: pure merge of per-account pages and the per-account cursor |
+| `watch.rs` | Background INBOX watchers (IMAP IDLE), backoff schedule, new-UID diff, `mail:*` events |
+| `notifications.rs` | Desktop notification text and grouping; the on/off setting (`notifications.json`) |
 | `smtp.rs` | SMTP sending and message building (MIME tree: mixed, alternative, related) |
 | `compose.rs` | Outgoing helpers: HTML to plain text, `data:` images to `cid:` parts, attachment loading and the 25 MB limit |
 | `signatures.rs` | `signatures.json` settings: signatures and default per account |
@@ -28,7 +31,7 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | `store.rs` | `accounts.json` settings persistence; `write_atomic` shared by settings files |
 | `trusted.rs` | `trusted_senders.json`: senders whose remote images load without asking |
 | `sanitize.rs` | HTML sanitizing (ammonia allowlist, remote content removal; optional approved remote images; a variant for user-written HTML that keeps `https` images) |
-| `paging.rs` | Newest-first paging over IMAP sequence numbers |
+| `paging.rs` | Newest-first paging over IMAP sequence numbers (by page or by offset) |
 | `model.rs` | Shared serde types (camelCase) |
 | `error.rs` | `AppError` and serialization to the UI |
 
@@ -71,6 +74,10 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | `save_signature(signature)` | `Signature`; created when `id` is empty; HTML sanitized on save |
 | `delete_signature(id)` | removes it and clears the defaults pointing at it |
 | `set_default_signature(accountId, signatureId \| null)` | sets or clears an account's default |
+| `folder_status(accountId, folders)` | `{path, unseen, total}[]` through IMAP STATUS; folders the server refuses are omitted |
+| `list_unified_inbox(pageSize, cursor?)` | `{messages, cursor, failures, total}`; messages carry `accountId` and `folder` |
+| `get_notifications_enabled()` | `bool` |
+| `set_notifications_enabled(enabled)` | saves the switch, then applies it |
 
 `OutgoingMessage` fields beyond the basics: `html?` (rich body), `attachments?: {path}[]` (files read at send time), `forwardAttachments?: {accountId, folder, uid, indexes}` (re-fetched from the server at send time). `Signature` is `{id, name, html}`.
 
@@ -83,6 +90,26 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 - `data:` images in the HTML become `cid:` references; the HTML then sits in `multipart/related` with the images as inline parts (`Content-ID`).
 - Attachments wrap everything in `multipart/mixed`. File content types come from the extension (`mime_guess`); forwarded attachments keep the original's type.
 - Attachments from disk and from the forwarded message together may not exceed 25 MB; the check runs on file sizes before anything is read, and again when the message is built.
+
+### Events (backend to UI)
+
+| Event | Payload | Sent when |
+|---|---|---|
+| `mail:new` | `{accountId, messages: [{uid, from, subject}]}` | New INBOX messages arrived (UID above the last one seen) |
+| `mail:changed` | `{accountId, folder}` | The INBOX changed (new mail, flags, expunge); the UI refreshes badges and the list when it shows that INBOX or the unified view |
+
+### Unified inbox
+
+`list_unified_inbox` reads the INBOX of every account in parallel (30 s limit each) and merges the pages newest first (date, then UID, then account id; undated last). The cursor maps each account id to how many of its messages were already delivered, so "Load more" continues each account from its own position; it is `null` when every reachable account is exhausted. An account that fails is listed in `failures` and keeps its previous offset. The offset is a message count, so mail arriving between two calls can repeat a message; the UI drops repeats. Opening, flagging, moving and deleting use each row's own `accountId` and `folder`. Search stays per folder.
+
+## Background watchers (IMAP IDLE)
+
+- One tokio task per account (`watch::Watchers`), started at app start and when an account is added, stopped when it is removed (a `watch` channel signals cancellation; an account missing from state also ends the task).
+- Each watcher opens its **own** IMAP connection (`AppState::connect`), never the shared command session, EXAMINEs INBOX and IDLEs. No lock is held while waiting.
+- IDLE is re-issued every 28 minutes (Gmail drops idle connections at about 30). A server without IDLE is polled every 2 minutes with NOOP and STATUS.
+- On a server notification the watcher fetches envelopes of UIDs above the last one seen, emits `mail:new` and `mail:changed`, and shows a desktop notification ("<sender>: <subject>", one summary when more than 3 arrive together) if notifications are on. Watchers keep running with notifications off so badges stay current.
+- Errors reconnect with exponential backoff: 2 s, 4 s, ... capped at 5 minutes; the schedule resets after a successful connection. Mail that arrived while disconnected is reported on reconnect.
+- Nothing is written to disk. Limits: a UIDVALIDITY change is not detected; clicking a notification is left to the operating system (the notification plugin offers no click callback on desktop).
 
 ## Data flow
 
@@ -100,6 +127,7 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | Trusted senders (email addresses) | `trusted_senders.json` in the app config directory |
 | Theme choice | `localStorage` in the webview (UI preference, no mail data) |
 | Signatures and the default signature per account | `signatures.json` in the app config directory (settings, not mail; written atomically) |
+| Notifications on/off | `notifications.json` in the app config directory (atomic write) |
 | Passwords, OAuth refresh tokens | OS credential store |
 | Attachments | Only where the user chooses to save them; files to send are read from their original location at send time, forwarded ones are fetched from the server and never cached |
 | Messages, headers, folder lists, sessions, access tokens | Memory only; gone on exit |
@@ -110,6 +138,7 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 - **Reads and idempotent changes** that fail with a connection error are retried once on a fresh session.
 - **Move, delete, and append never re-run** after a connection failure; a dead session is reconnected before they start, so they cannot happen twice.
 - Server refusals (NO/BAD) are returned to the user and do not drop the session.
+- Background watchers do not share this session; each has its own connection (see above), so a long IDLE never blocks a command.
 
 ## TLS
 

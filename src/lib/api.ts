@@ -1,17 +1,23 @@
 // Typed wrappers for the Tauri command contract (odd/tasks/mindy-rust-mvp.md, Log L6).
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   Account,
   FlagName,
   Folder,
+  FolderStatus,
+  MailChangedEvent,
   MessageDetail,
   MessagePage,
+  NewMailEvent,
   NewPasswordAccount,
   OutgoingMessage,
   AttachmentFile,
   Signature,
   SignaturesData,
+  UnifiedCursor,
+  UnifiedPage,
 } from "./types";
 
 export const PAGE_SIZE = 50;
@@ -59,6 +65,12 @@ export const api = {
   listFolders: (accountId: string) => call<Folder[]>("list_folders", { accountId }),
   listMessages: (accountId: string, folder: string, page: number, pageSize = PAGE_SIZE) =>
     call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
+  folderStatus: (accountId: string, folders: string[]) =>
+    call<FolderStatus[]>("folder_status", { accountId, folders }),
+  listUnifiedInbox: (cursor: UnifiedCursor | null, pageSize = PAGE_SIZE) =>
+    call<UnifiedPage>("list_unified_inbox", { pageSize, cursor }),
+  getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
+  setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
   searchMessages: (accountId: string, folder: string, query: string) =>
     call<MessagePage>("search_messages", { accountId, folder, query }),
   getMessage: (accountId: string, folder: string, uid: number, allowRemoteImages = false) =>
@@ -83,6 +95,19 @@ export const api = {
   setDefaultSignature: (accountId: string, signatureId: string | null) =>
     call<null>("set_default_signature", { accountId, signatureId }),
 };
+
+/** Subscribes to backend mail events (IDLE watchers). A no-op outside Tauri. */
+export async function onMailEvents(handlers: {
+  changed: (event: MailChangedEvent) => void;
+  fresh: (event: NewMailEvent) => void;
+}): Promise<() => void> {
+  if (!isTauri) return () => {};
+  const offs = await Promise.all([
+    listen<MailChangedEvent>("mail:changed", (e) => handlers.changed(e.payload)),
+    listen<NewMailEvent>("mail:new", (e) => handlers.fresh(e.payload)),
+  ]);
+  return () => offs.forEach((off) => off());
+}
 
 const EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 

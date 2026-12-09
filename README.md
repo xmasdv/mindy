@@ -22,6 +22,12 @@ Mindy is **always online**. It talks to your mail server over IMAP for every ope
 
 Gmail OAuth currently runs in Google's testing mode: access is limited to registered test users and sign-ins expire after seven days until the app completes Google verification.
 
+## Unified inbox and notifications
+
+- **All inboxes** (shown with two or more accounts) merges every account's INBOX, newest first. An account that is offline is reported without hiding the others.
+- Unread counts come straight from the server (IMAP STATUS) and show next to each folder.
+- While Mindy runs, each account keeps one extra connection open (IMAP IDLE) to learn about new mail immediately and show a desktop notification. Notifications can be switched off in the sidebar; the only thing saved is that on/off choice.
+
 ## Privacy and safety
 
 - HTML email is sanitized and displayed without scripts.

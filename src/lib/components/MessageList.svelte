@@ -11,6 +11,10 @@
   let query = $state("");
 
   const folder = $derived(mail.currentFolder);
+  const accountLabel = (id: string | undefined) => {
+    const a = mail.accounts.find((x) => x.id === id);
+    return a ? a.email : "";
+  };
   const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
   const unreadLoaded = $derived(mail.messages.reduce((n, m) => n + (m.seen ? 0 : 1), 0));
 
@@ -36,7 +40,7 @@
   $effect(() => {
     const uid = mail.cursorUid;
     if (uid === null || !listEl) return;
-    listEl.querySelector(`[data-uid="${uid}"]`)?.scrollIntoView({ block: "nearest" });
+    listEl.querySelector(`[data-row="${uid}"]`)?.scrollIntoView({ block: "nearest" });
   });
 
   function sender(m: MessageSummary) {
@@ -80,15 +84,19 @@
 <section class="pane" aria-label="Messages">
   <header class="toolbar">
     <div class="title">
-      <h1>{folder ? folderLabel(folder) : "Mail"}</h1>
-      {#if mail.currentAccount}<span class="sub">{mail.currentAccount.email}</span>{/if}
+      <h1>{mail.unified ? "All inboxes" : folder ? folderLabel(folder) : "Mail"}</h1>
+      {#if mail.unified}
+        <span class="sub">{mail.accounts.length} accounts</span>
+      {:else if mail.currentAccount}
+        <span class="sub">{mail.currentAccount.email}</span>
+      {/if}
     </div>
     <button
       class="icon-btn"
       type="button"
       aria-label="Refresh"
       title="Refresh"
-      disabled={!mail.current || mail.listLoading}
+      disabled={(!mail.current && !mail.unified) || mail.listLoading}
       onclick={() => mail.refresh()}
     >
       <span class={["spin-wrap", mail.listLoading && "spinning"]}><Icon name="refresh" /></span>
@@ -101,7 +109,7 @@
       bind:this={searchInput}
       bind:value={query}
       type="search"
-      placeholder="Search this folder"
+      placeholder={mail.unified ? "Open a folder to search" : "Search this folder"}
       aria-label="Search this folder (press Enter)"
       spellcheck="false"
       disabled={!mail.current}
@@ -113,6 +121,15 @@
       <kbd aria-hidden="true">/</kbd>
     {/if}
   </div>
+
+  {#if mail.unified && mail.unifiedFailures.length}
+    <div class="banner warn" role="alert">
+      Couldn’t reach {mail.unifiedFailures
+        .map((f) => accountLabel(f.accountId) || f.accountId)
+        .join(", ")}: {mail.unifiedFailures[0].error}
+      <button class="link" type="button" onclick={() => mail.refresh()}>Retry</button>
+    </div>
+  {/if}
 
   {#if mail.searchActive && !mail.listLoading && !mail.listError}
     <div class="banner num" role="status">
@@ -150,7 +167,7 @@
         <p class="state-detail">{mail.listError}</p>
         <button class="btn" type="button" onclick={() => mail.refresh()}>Try again</button>
       </div>
-    {:else if !mail.current}
+    {:else if !mail.current && !mail.unified}
       <div class="state"><p class="state-detail">Select a folder.</p></div>
     {:else if !mail.messages.length}
       <div class="state">
@@ -161,22 +178,24 @@
         {/if}
       </div>
     {:else}
-      {#each mail.messages as m (m.uid)}
+      {#each mail.messages as m (mail.rowId(m))}
+        {@const row = mail.rowId(m)}
         <!-- Keyboard is handled by the listbox (aria-activedescendant). -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div
-          id="msg-{m.uid}"
-          data-uid={m.uid}
+          id="msg-{row}"
+          data-row={row}
           role="option"
           tabindex="-1"
-          aria-selected={mail.openUid === m.uid}
-          class={["row", !m.seen && "unread", mail.cursorUid === m.uid && "cursor", mail.openUid === m.uid && "open"]}
-          onclick={() => mail.open(m.uid)}
+          aria-selected={mail.openUid === row}
+          class={["row", !m.seen && "unread", mail.cursorUid === row && "cursor", mail.openUid === row && "open"]}
+          onclick={() => mail.open(row)}
         >
           <span class="dot" aria-hidden="true"></span>
           <div class="line1">
             <span class="from">{sender(m)}</span>
             {#if m.answered}<span class="answered" title="Replied"><Icon name="reply" size={12} label="Replied" /></span>{/if}
+            {#if m.accountId}<span class="acct" title={accountLabel(m.accountId)}>{accountLabel(m.accountId)}</span>{/if}
             <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
           </div>
           <div class="line2">
@@ -189,7 +208,7 @@
               aria-pressed={m.flagged}
               onclick={(e) => {
                 e.stopPropagation();
-                void mail.toggleFlag(m.uid);
+                void mail.toggleFlag(row);
               }}
             >
               <Icon name="star" size={14} filled={m.flagged} />
@@ -305,6 +324,29 @@
     font-size: var(--text-sm);
     color: var(--text-secondary);
     border-bottom: 1px solid var(--border-subtle);
+  }
+  .banner.warn {
+    color: var(--status-danger);
+    overflow-wrap: anywhere;
+  }
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-decoration: underline;
+  }
+  .acct {
+    flex: none;
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background: var(--selection-hover);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
   }
   .list {
     flex: 1;

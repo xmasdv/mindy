@@ -12,10 +12,11 @@ use tokio_rustls::client::TlsStream;
 use crate::compose::FileAttachment;
 use crate::error::{AppError, AppResult};
 use crate::model::{
-    Account, Address, AttachmentInfo, Folder, MessageDetail, MessagePage, MessageSummary,
+    Account, Address, AttachmentInfo, Folder, FolderStatus, MessageDetail, MessagePage, MessageSummary,
     RemoteImages, Security,
 };
-use crate::paging::page_sequence;
+use crate::notifications::NewMessage;
+use crate::paging::{offset_sequence, page_sequence};
 use crate::sanitize::{sanitize_html_with, text_to_html};
 
 pub type ImapSession = Session<TlsStream<TcpStream>>;
@@ -237,6 +238,89 @@ pub async fn list_messages(
         page_size,
         messages,
     })
+}
+
+//// Reads `count` messages newest first after skipping `skip`, returning the
+/// mailbox size and the messages. Used by the unified inbox, whose per-account
+/// cursor is a message offset rather than a page number.
+pub async fn list_offset(
+    session: &mut ImapSession,
+    folder: &str,
+    skip: u32,
+    count: u32,
+) -> AppResult<(u32, Vec<MessageSummary>)> {
+    let mailbox = session.examine(folder).await?;
+    let mut messages = Vec::new();
+    if let Some(seq) = offset_sequence(mailbox.exists, skip, count) {
+        let fetches: Vec<Fetch> = session.fetch(seq, SUMMARY_ITEMS).await?.try_collect().await?;
+        messages = fetches.iter().filter_map(summary).collect();
+        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+    }
+    Ok((mailbox.exists, messages))
+}
+
+/// Unread and total counts through STATUS, which does not select the
+/// folder. Folders the server refuses (for example non-selectable ones) are
+/// left out; a broken connection is an error.
+pub async fn folder_status(session: &mut ImapSession, folders: &[String]) -> AppResult<Vec<FolderStatus>> {
+    let mut out = Vec::with_capacity(folders.len());
+    for path in folders {
+        match session.status(path, "(MESSAGES UNSEEN)").await {
+            Ok(mailbox) => out.push(FolderStatus {
+                path: path.clone(),
+                unseen: mailbox.unseen.unwrap_or(0),
+                total: mailbox.exists,
+            }),
+            Err(e) => match AppError::from(e) {
+                err @ AppError::Network(_) => return Err(err),
+                _ => {}
+            },
+        }
+    }
+    Ok(out)
+}
+
+/// The sender as shown in notifications: the name when there is one.
+fn sender_label(from: &[Address]) -> String {
+    from.first()
+        .map(|a| a.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| a.email.clone()))
+        .unwrap_or_default()
+}
+
+/// The highest UID in the selected folder (0 when it is empty).
+pub async fn highest_uid(session: &mut ImapSession) -> AppResult<u32> {
+    let fetches: Vec<Fetch> = session.uid_fetch("*", "(UID)").await?.try_collect().await?;
+    Ok(fetches.iter().filter_map(|f| f.uid).max().unwrap_or(0))
+}
+
+/// Envelopes of the messages above `last_seen` in the selected folder.
+pub async fn fetch_new(session: &mut ImapSession, last_seen: u32) -> AppResult<Vec<NewMessage>> {
+    let set = format!("{}:*", last_seen.saturating_add(1));
+    let fetches: Vec<Fetch> = session.uid_fetch(set, "(UID ENVELOPE)").await?.try_collect().await?;
+    let mut found: std::collections::HashMap<u32, NewMessage> = fetches
+        .iter()
+        .filter_map(|f| {
+            let uid = f.uid?;
+            let envelope = f.envelope();
+            Some((
+                uid,
+                NewMessage {
+                    uid,
+                    from: sender_label(&addresses(envelope.and_then(|e| e.from.as_ref()))),
+                    subject: envelope
+                        .and_then(|e| e.subject.as_deref())
+                        .map(decode_header_value)
+                        .unwrap_or_default(),
+                },
+            ))
+        })
+        .collect();
+    let uids: Vec<u32> = found.keys().copied().collect();
+    let fresh: Vec<NewMessage> = crate::watch::new_uids(last_seen, &uids)
+        .into_iter()
+        .filter_map(|uid| found.remove(&uid))
+        .collect();
+    Ok(fresh)
 }
 
 /// Searches the folder on the server and returns the newest matches.

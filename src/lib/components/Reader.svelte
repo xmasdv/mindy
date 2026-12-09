@@ -33,7 +33,7 @@
   });
 
   const moveTargets = $derived.by((): MenuItem[] => {
-    const loc = mail.current;
+    const loc = mail.activeLocation;
     const uid = mail.openUid;
     if (!loc || uid === null) return [];
     return (mail.folders[loc.accountId] ?? [])
@@ -75,7 +75,7 @@
       <button class="icon-btn" type="button" title="Reply all (Ctrl+Shift+R)" aria-label="Reply all" disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" /></button>
       <button class="icon-btn" type="button" title="Forward (Ctrl+L)" aria-label="Forward" disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" /></button>
       <span class="sep" aria-hidden="true"></span>
-      <button class="icon-btn" type="button" title="Mark as unread (M)" aria-label="Mark as unread" disabled={!summary} onclick={() => summary && mail.setSeen(summary.uid, false)}><Icon name="mail" /></button>
+      <button class="icon-btn" type="button" title="Mark as unread" aria-label="Mark as unread" disabled={!summary} onclick={() => mail.openUid !== null && mail.setSeen(mail.openUid, false)}><Icon name="mail" /></button>
       <button
         class={["icon-btn", summary?.flagged && "active"]}
         type="button"
@@ -83,10 +83,10 @@
         aria-label={summary?.flagged ? "Unflag" : "Flag"}
         aria-pressed={!!summary?.flagged}
         disabled={!summary}
-        onclick={() => summary && mail.toggleFlag(summary.uid)}><Icon name="star" filled={!!summary?.flagged} /></button
+        onclick={() => mail.openUid !== null && mail.toggleFlag(mail.openUid)}><Icon name="star" filled={!!summary?.flagged} /></button
       >
       <button class="icon-btn" type="button" title="Move to folder" aria-label="Move to folder" aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMove}><Icon name="move" /></button>
-      <button class="icon-btn danger" type="button" title="Delete (Del)" aria-label="Delete" disabled={!summary} onclick={() => summary && mail.deleteMessage(summary.uid)}><Icon name="trash" /></button>
+      <button class="icon-btn danger" type="button" title="Delete (Del)" aria-label="Delete" disabled={!summary} onclick={() => mail.openUid !== null && mail.deleteMessage(mail.openUid)}><Icon name="trash" /></button>
       <span class="grow"></span>
       <button class="icon-btn" type="button" title="Close (Esc)" aria-label="Close message" onclick={() => mail.closeReader()}><Icon name="x" /></button>
     </div>

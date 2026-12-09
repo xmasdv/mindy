@@ -10,18 +10,24 @@ use crate::compose;
 use crate::error::{AppError, AppResult};
 use crate::imap::{self, Credential};
 use crate::model::{
-    Account, AttachmentFile, AuthMethod, Folder, MessageDetail, MessagePage, NewPasswordAccount,
+    Account, AttachmentFile, AuthMethod, Folder, FolderStatus, MessageDetail, MessagePage,
+    NewPasswordAccount,
     OutgoingMessage, Security, ServerConfig,
 };
+use crate::notifications::NotificationSettings;
 use crate::oauth::{self, GoogleClient};
 use crate::signatures::{Signature, SignatureStore, Signatures};
 use crate::smtp;
 use crate::state::AppState;
 use crate::trusted::TrustedSenders;
+use crate::unified::{self, AccountPage, Cursor, UnifiedFailure, UnifiedPage};
+use crate::watch::Watchers;
 
 const GMAIL_IMAP_HOST: &str = "imap.gmail.com";
 const SEARCH_LIMIT: usize = 100;
 const MAX_PAGE_SIZE: u32 = 200;
+/// One unreachable account must not stall the whole unified inbox.
+const UNIFIED_ACCOUNT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[tauri::command]
 pub async fn list_accounts(state: State<'_, AppState>) -> AppResult<Vec<Account>> {
@@ -39,7 +45,9 @@ fn trimmed_server(server: ServerConfig) -> ServerConfig {
 
 #[tauri::command]
 pub async fn add_password_account(
+    app: AppHandle,
     state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
     input: NewPasswordAccount,
 ) -> AppResult<Account> {
     let email = input.email.trim().to_string();
@@ -66,6 +74,7 @@ pub async fn add_password_account(
     let session = imap::connect(&account, &Credential::Password(input.password.clone())).await?;
     state.add_account(account.clone(), &input.password).await?;
     state.cache_session(&account.id, session).await;
+    watchers.start(&app, &account.id);
     Ok(account)
 }
 
@@ -73,6 +82,7 @@ pub async fn add_password_account(
 pub async fn add_google_account(
     app: AppHandle,
     state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
     login_hint: Option<String>,
 ) -> AppResult<Account> {
     let client = GoogleClient::from_env()?;
@@ -103,6 +113,7 @@ pub async fn add_google_account(
     state.add_account(account.clone(), &signed_in.refresh_token).await?;
     state.cache_token(&account.id, signed_in.access).await;
     state.cache_session(&account.id, session).await;
+    watchers.start(&app, &account.id);
     Ok(account)
 }
 
@@ -110,9 +121,11 @@ pub async fn add_google_account(
 pub async fn remove_account(
     state: State<'_, AppState>,
     signatures: State<'_, SignatureStore>,
+    watchers: State<'_, Watchers>,
     account_id: String,
 ) -> AppResult<()> {
     state.remove_account(&account_id).await?;
+    watchers.stop(&account_id);
     if let Err(e) = signatures.forget_account(&account_id) {
         // The account is already gone; a stale default is harmless.
         eprintln!("mindy: could not clear the signature default: {e}");
@@ -142,6 +155,80 @@ pub async fn list_messages(
             Box::pin(async move { imap::list_messages(s, &folder, page, page_size).await })
         })
         .await
+}
+
+/// Unread and total counts for folders, through IMAP STATUS.
+#[tauri::command]
+pub async fn folder_status(
+    state: State<'_, AppState>,
+    account_id: String,
+    folders: Vec<String>,
+) -> AppResult<Vec<FolderStatus>> {
+    state
+        .with_session(&account_id, |s| {
+            let folders = folders.clone();
+            Box::pin(async move { imap::folder_status(s, &folders).await })
+        })
+        .await
+}
+
+/// The INBOX of every account merged newest first. Accounts that cannot be
+/// read are reported in `failures` instead of failing the call.
+#[tauri::command]
+pub async fn list_unified_inbox(
+    state: State<'_, AppState>,
+    page_size: u32,
+    cursor: Option<Cursor>,
+) -> AppResult<UnifiedPage> {
+    let page_size = page_size.clamp(1, MAX_PAGE_SIZE);
+    let cursor = cursor.unwrap_or_default();
+    let state = &*state;
+    let accounts = state.accounts().await;
+    let results = futures::future::join_all(accounts.iter().map(|account| {
+        let id = account.id.clone();
+        let offset = cursor.get(&id).copied().unwrap_or(0);
+        async move {
+            let fetched = tokio::time::timeout(
+                UNIFIED_ACCOUNT_TIMEOUT,
+                state.with_session(&id, |s| {
+                    Box::pin(async move { imap::list_offset(s, unified::INBOX, offset, page_size).await })
+                }),
+            )
+            .await
+            .unwrap_or_else(|_| Err(AppError::Network("the server did not answer in time".into())));
+            (id, offset, fetched)
+        }
+    }))
+    .await;
+
+    let mut pages = Vec::new();
+    let mut failures = Vec::new();
+    let mut total = 0u32;
+    for (account_id, offset, fetched) in results {
+        match fetched {
+            Ok((exists, messages)) => {
+                total = total.saturating_add(exists);
+                pages.push(AccountPage { account_id, offset, total: exists, messages });
+            }
+            Err(e) => failures.push(UnifiedFailure { account_id, error: e.to_string() }),
+        }
+    }
+    let merged = unified::merge(pages, page_size as usize);
+    let cursor = unified::next_cursor(&cursor, &merged);
+    Ok(UnifiedPage { messages: merged.messages, cursor, failures, total })
+}
+
+#[tauri::command]
+pub fn get_notifications_enabled(settings: State<'_, NotificationSettings>) -> bool {
+    settings.enabled()
+}
+
+#[tauri::command]
+pub fn set_notifications_enabled(
+    settings: State<'_, NotificationSettings>,
+    enabled: bool,
+) -> AppResult<()> {
+    settings.set_enabled(enabled)
 }
 
 #[tauri::command]

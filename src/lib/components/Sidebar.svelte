@@ -53,6 +53,19 @@
   </div>
 
   <div class="accounts">
+    {#if mail.accounts.length >= 2}
+      <!-- Shown with two or more accounts; with one it would duplicate its Inbox. -->
+      <button
+        type="button"
+        class={["unified", mail.unified && "selected"]}
+        aria-current={mail.unified ? "true" : undefined}
+        onclick={() => mail.selectUnified()}
+      >
+        <Icon name="inbox" size={15} />
+        <span class="name">All inboxes</span>
+        {#if mail.unifiedUnseen}<span class="badge num" aria-label="{mail.unifiedUnseen} unread">{mail.unifiedUnseen}</span>{/if}
+      </button>
+    {/if}
     {#each mail.accounts as account (account.id)}
       {@const open = !!mail.expanded[account.id]}
       {@const folders = mail.folders[account.id]}
@@ -80,6 +93,9 @@
                 <span class="email">{account.email}</span>
               {/if}
             </span>
+            {#if !open && mail.unseenOf(account.id, "INBOX")}
+              <span class="badge num" aria-label="{mail.unseenOf(account.id, 'INBOX')} unread">{mail.unseenOf(account.id, "INBOX")}</span>
+            {/if}
           </button>
           <button
             type="button"
@@ -111,6 +127,7 @@
                 nodes={buildFolderTree(folders)}
                 selectedPath={mail.current?.accountId === account.id ? mail.current.folder : null}
                 onselect={(path) => mail.selectFolder(account.id, path)}
+                unseen={(path) => mail.unseenOf(account.id, path)}
               />
             {/if}
           </div>
@@ -120,6 +137,16 @@
   </div>
 
   <div class="foot">
+    <button
+      type="button"
+      class="add"
+      aria-pressed={mail.notificationsEnabled}
+      title={mail.notificationsEnabled ? "Desktop notifications are on" : "Desktop notifications are off"}
+      onclick={() => mail.setNotifications(!mail.notificationsEnabled)}
+    >
+      <Icon name={mail.notificationsEnabled ? "bell" : "bellOff"} size={15} />
+      Notifications {mail.notificationsEnabled ? "on" : "off"}
+    </button>
     <button type="button" class="add" onclick={() => (mail.addAccountOpen = true)}>
       <Icon name="plus" size={15} /> Add account
     </button>
@@ -186,6 +213,46 @@
     overflow-y: auto;
     padding: var(--space-1) var(--space-2) var(--space-3);
     scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  }
+  .unified {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    margin-bottom: var(--space-2);
+    padding: 7px 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--nav-text);
+    text-align: start;
+  }
+  .unified:hover {
+    background: var(--nav-hover);
+  }
+  .unified.selected {
+    background: var(--nav-selected);
+  }
+  .unified:focus-visible {
+    outline: 2px solid var(--nav-focus);
+    outline-offset: -2px;
+  }
+  .unified .name {
+    flex: 1;
+    min-width: 0;
+    font-weight: 600;
+  }
+  .badge {
+    flex: none;
+    min-width: 18px;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background: rgba(14, 165, 164, 0.28);
+    color: var(--nav-text);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    text-align: center;
+    line-height: 18px;
   }
   .account + .account {
     margin-top: var(--space-2);
@@ -270,6 +337,7 @@
   }
   .account-toggle:focus-visible,
   .more:focus-visible,
+  .unified:focus-visible,
   .add:focus-visible {
     outline: 2px solid var(--nav-focus);
     outline-offset: -2px;
