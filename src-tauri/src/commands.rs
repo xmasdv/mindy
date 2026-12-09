@@ -7,11 +7,12 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::compose;
+use crate::drafts::{self, DraftDetail, DraftSaved};
 use crate::error::{AppError, AppResult};
 use crate::imap::{self, Credential};
 use crate::identities::{Identity, IdentityStore};
 use crate::model::{
-    Account, AttachmentFile, AuthMethod, Folder, FolderStatus, MessageDetail, MessagePage,
+    Account, AttachmentFile, AuthMethod, DraftRef, Folder, FolderStatus, MessageDetail, MessagePage,
     NewPasswordAccount,
     OutgoingMessage, Security, ServerConfig,
 };
@@ -419,6 +420,19 @@ pub async fn send_message(
         files.extend(fetched);
     }
     let raw = smtp::send(&account, &credential, &message, &files, identity.as_ref()).await?;
+    // The draft is only removed once the server accepted the message. A failure
+    // here is reported, never turned into a send error that invites a duplicate.
+    if let Some(draft) = message.draft.clone() {
+        let removed = state
+            .with_session_once(&account.id, |s| {
+                let (account_id, draft) = (account.id.clone(), draft.clone());
+                Box::pin(async move { drafts::delete_draft(s, &account_id, &draft).await })
+            })
+            .await;
+        if let Err(e) = removed {
+            eprintln!("mindy: sent draft not removed from Drafts: {e}");
+        }
+    }
     // Gmail files sent mail itself; other servers need the copy appended.
     if !account.imap.host.eq_ignore_ascii_case(GMAIL_IMAP_HOST) {
         let appended = state
@@ -434,6 +448,76 @@ pub async fn send_message(
         }
     }
     Ok(())
+}
+
+/// Replaces the account's server draft. The previous draft (if any) is removed
+/// only after the new one was appended.
+#[tauri::command]
+pub async fn save_draft(
+    state: State<'_, AppState>,
+    identities: State<'_, IdentityStore>,
+    message: OutgoingMessage,
+    previous: Option<DraftRef>,
+) -> AppResult<DraftSaved> {
+    let account = state.account(&message.account_id).await?;
+    let identity = identities.resolve(&account.id, message.identity_id.as_deref())?;
+    let mut files = compose::load_attachments(&message.attachments).await?;
+    if let Some(forward) = message.forward_attachments.as_ref().filter(|f| !f.indexes.is_empty()) {
+        let fetched = state
+            .with_session(&forward.account_id, |s| {
+                let (folder, indexes) = (forward.folder.clone(), forward.indexes.clone());
+                let uid = forward.uid;
+                Box::pin(async move { imap::get_attachments(s, &folder, uid, &indexes).await })
+            })
+            .await?;
+        files.extend(fetched);
+    }
+    let raw = smtp::build_draft(&account, &message, &files, identity.as_ref())?;
+    let message_id = mail_parser::MessageParser::default()
+        .parse(&raw)
+        .and_then(|m| m.message_id().map(str::to_owned))
+        .ok_or_else(|| AppError::Invalid("Could not build the draft".into()))?;
+    // APPEND is not idempotent: never replayed.
+    state
+        .with_session_once(&account.id, |s| {
+            let (raw, message_id, previous, account_id) = (raw.clone(), message_id.clone(), previous.clone(), account.id.clone());
+            Box::pin(async move { drafts::save_draft(s, &account_id, &raw, &message_id, previous.as_ref()).await })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn get_draft(
+    state: State<'_, AppState>,
+    trusted: State<'_, TrustedSenders>,
+    account_id: String,
+    uid: u32,
+    allow_remote_images: Option<bool>,
+) -> AppResult<DraftDetail> {
+    // Same consent rules as the reader; unreadable settings fail closed.
+    let trusted = trusted.list().unwrap_or_else(|e| {
+        eprintln!("mindy: trusted senders unavailable: {e}");
+        Vec::new()
+    });
+    let allow = allow_remote_images.unwrap_or(false);
+    state
+        .with_session(&account_id, |s| {
+            let (account_id, trusted) = (account_id.clone(), trusted.clone());
+            Box::pin(async move { drafts::read_draft(s, &account_id, uid, allow, &trusted).await })
+        })
+        .await
+}
+
+/// Deletes a draft; false when it was kept (no UIDPLUS, or the folder changed).
+/// A draft that belongs to another account is refused.
+#[tauri::command]
+pub async fn delete_draft(state: State<'_, AppState>, account_id: String, draft: DraftRef) -> AppResult<bool> {
+    state
+        .with_session_once(&account_id, |s| {
+            let (account_id, draft) = (account_id.clone(), draft.clone());
+            Box::pin(async move { drafts::delete_draft(s, &account_id, &draft).await })
+        })
+        .await
 }
 
 #[tauri::command]

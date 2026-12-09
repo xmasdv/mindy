@@ -193,6 +193,20 @@ pub struct OutgoingMessage {
     /// Attachments of the message being forwarded, fetched from the server.
     #[serde(default)]
     pub forward_attachments: Option<ForwardAttachments>,
+    /// Server draft to remove after a successful send; ignored unless it belongs to `account_id`.
+    #[serde(default)]
+    pub draft: Option<DraftRef>,
+}
+
+/// A draft on the server. The UID alone is meaningless: it only identifies a
+/// message within one account's folder while UIDVALIDITY is unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftRef {
+    pub account_id: String,
+    pub folder: String,
+    pub uid: u32,
+    pub uid_validity: u32,
 }
 
 /// A file on disk to attach.

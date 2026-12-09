@@ -6,8 +6,10 @@
   import { formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "$lib/format";
   import { mail } from "$lib/store.svelte";
   import { createUndoSend } from "$lib/undo-send";
+  import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, saveBeforeClose, validRecipients } from "$lib/drafts";
+  import { toasts } from "$lib/toast.svelte";
   import { IdentitySelection, type IdentitySelectionState } from "$lib/identity-selection";
-  import type { AttachmentFile } from "$lib/types";
+  import type { AttachmentFile, OutgoingMessage } from "$lib/types";
   import { onMount, untrack } from "svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
@@ -33,7 +35,6 @@
     await dispatch();
   }, 5000);
   let error = $state<string | null>(null);
-  let confirmDiscard = $state(false);
   let toEl = $state<HTMLInputElement>();
   let identityState = $state<IdentitySelectionState>({ accountId: "", selectedId: "", identities: [], error: null, loading: false });
   const identities = new IdentitySelection(api.listIdentities, (state) => { identityState = state; });
@@ -53,17 +54,45 @@
   let forwarded = $state<ForwardChip[]>(start.forward ? start.forward.attachments.map((a) => ({ ...a })) : []);
   let dragging = $state(false);
 
+  // Server draft: its UID in the Drafts folder, and what the last save contained.
+  // It belongs to one account: switching the sender starts a new draft.
+  const binding = createDraftBinding();
+  if (start.resume) binding.adopt(start.resume.draft, binding.epoch);
+  let hasDraft = $state(binding.ref !== null);
+  const syncDraft = () => (hasDraft = binding.forAccount(draft.accountId) !== null);
+  // Remote images of a resumed draft stay blocked until approved; saving while
+  // blocked would silently strip them from the draft, so it waits for a choice.
+  let imagesBlocked = $state(start.resume?.remoteImages === "blocked");
+  let imagesBusy = $state(false);
+  let draftStatus = $state<"idle" | "saving" | "saved" | "error">("idle");
+  let draftError = $state("");
+  let savedKey = $state<string | null>(null);
+  let attachmentsStale = false;
+  let closing = $state(false);
+  let confirm = $state<"discard" | "unsaved" | null>(null);
+  let oldCopyNoted = false;
+  /** Set once the message was sent: nothing may recreate its draft. */
+  let done = false;
+
   const titles = $derived({ new: tr("New message", "Nuevo mensaje"), reply: tr("Reply", "Responder"), replyAll: tr("Reply all", "Responder a todos"), forward: tr("Forward", "Reenviar") });
 
-  const dirty = $derived(
-    draft.to !== start.to ||
-      draft.cc !== start.cc ||
-      draft.bcc !== start.bcc ||
-      draft.subject !== start.subject ||
-      (editorReady && editorHtml !== initialHtml) ||
-      files.length > 0 ||
-      forwarded.length !== (start.forward?.attachments.length ?? 0),
-  );
+  /** Everything that ends up in the draft; a different key means unsaved edits. */
+  function stateKey(): string {
+    return JSON.stringify([
+      draft.accountId, draft.to, draft.cc, draft.bcc, draft.subject, editorHtml, identityState.selectedId,
+      files.map((f) => f.path), forwarded.map((f) => f.index),
+    ]);
+  }
+
+  const autosave = createAutosave(saveDraft, AUTOSAVE_DELAY_MS, () => {});
+
+  // Edits schedule a debounced save to the server's Drafts folder.
+  $effect(() => {
+    const key = stateKey();
+    untrack(() => {
+      if (savedKey !== null && key !== savedKey && !sending && !closing) autosave.touch();
+    });
+  });
 
   const attachmentBytes = $derived(
     files.reduce((sum, f) => sum + f.size, 0) + forwarded.reduce((sum, f) => sum + f.size, 0),
@@ -72,12 +101,20 @@
 
   onMount(() => {
     let alive = true;
-    void identities.switchAccount(start.accountId);
+    void identities.switchAccount(start.accountId).then(() => {
+      const wanted = start.resume?.identityId;
+      if (!alive || !wanted) return;
+      // Restoring the draft's identity is not an edit.
+      const unchanged = savedKey !== null && stateKey() === savedKey;
+      identities.select(wanted);
+      if (unchanged) savedKey = stateKey();
+    });
     void mail.ensureSignatures().then(() => {
       if (!alive) return;
-      const signature = mail.defaultSignature(start.accountId);
+      // A resumed draft already contains its signature and quote.
+      const signature = start.resume ? null : mail.defaultSignature(start.accountId);
       signatureId = signature?.id ?? "";
-      initialContent = composeHtml(signature, start.quote);
+      initialContent = start.resume ? start.resume.html : composeHtml(signature, start.quote);
       editorReady = true;
     });
 
@@ -100,6 +137,7 @@
     }
     return () => {
       alive = false;
+      autosave.stop();
       delayedSend.cancel();
       unlisten?.();
     };
@@ -109,6 +147,7 @@
     editor = ed;
     initialHtml = ed.getHTML();
     editorHtml = initialHtml;
+    savedKey = stateKey();
     // Replies start in the body (before the quote); others in To.
     requestAnimationFrame(() => {
       if (start.mode === "reply" || start.mode === "replyAll") ed.commands.focus("start");
@@ -120,14 +159,169 @@
     mail.compose = null;
   }
 
-  function requestClose() {
+  function outgoing(): OutgoingMessage {
+    const forward = draft.forward;
+    return {
+      accountId: draft.accountId,
+      identityId: identityState.selectedId || null,
+      to: validRecipients(draft.to),
+      cc: validRecipients(draft.cc),
+      bcc: validRecipients(draft.bcc),
+      subject: draft.subject,
+      body: editor?.getText() ?? "",
+      html: editor?.getHTML() ?? "",
+      inReplyTo: draft.inReplyTo,
+      references: [...draft.references],
+      attachments: files.map((f) => ({ path: f.path })),
+      forwardAttachments: forward && forwarded.length
+        ? { accountId: forward.accountId, folder: forward.folder, uid: forward.uid, indexes: forwarded.map((f) => f.index) }
+        : undefined,
+    };
+  }
+
+  /**
+   * Once saved, every attachment lives in the server draft: the chips are read
+   * back from it (the same mechanism as forwarded attachments) and later saves
+   * copy them from there. Files added meanwhile are kept as files.
+   */
+  async function adoptDraftAttachments(uid: number, savedPaths: Set<string>) {
+    const detail = await api.getDraft(draft.accountId, uid);
+    const attachments = detail.message.attachments;
+    draft.forward = attachments.length
+      ? { accountId: draft.accountId, folder: detail.message.folder, uid, attachments: [] }
+      : null;
+    forwarded = attachments.map((a) => ({ index: a.index, filename: a.filename, size: a.size }));
+    files = files.filter((f) => !savedPaths.has(f.path));
+    attachmentsStale = false;
+  }
+
+  async function saveDraft() {
+    if (done || sending || !editor || !editorReady) return;
+    if (imagesBlocked) {
+      const reason = tr(
+        "Remote images in this draft are hidden. Show them or remove them to save.",
+        "Las imágenes remotas de este borrador están ocultas. Muéstralas o quítalas para guardar.",
+      );
+      draftStatus = "error";
+      draftError = reason;
+      throw new Error(reason);
+    }
+    const current = binding.forAccount(draft.accountId);
+    if (attachmentsStale && current) {
+      try {
+        await adoptDraftAttachments(current.uid, new Set(files.map((f) => f.path)));
+      } catch (e) {
+        draftStatus = "error";
+        draftError = errorMessage(e);
+        throw e;
+      }
+    }
+    const key = stateKey();
+    if (key === savedKey) return;
+    const message = outgoing();
+    const savedPaths = new Set(files.map((f) => f.path));
+    const hadAttachments = savedPaths.size > 0 || forwarded.length > 0;
+    const previous = binding.forAccount(draft.accountId);
+    const epoch = binding.epoch;
+    draftStatus = "saving";
+    try {
+      // The backend appends first and removes the previous draft only afterwards.
+      const saved = await api.saveDraft(message, previous);
+      if (epoch !== binding.epoch) {
+        // The sender changed meanwhile: that draft stays with its own account
+        // and this composer starts over for the new one.
+        void mail.draftsChanged(message.accountId);
+        return;
+      }
+      binding.adopt(saved.draft, epoch);
+      syncDraft();
+      savedKey = key;
+      draftStatus = "saved";
+      draftError = "";
+      if (previous !== null && saved.draft !== null && !saved.previousRemoved && !oldCopyNoted) {
+        oldCopyNoted = true;
+        toasts.info(tr(
+          "This server does not support UIDPLUS, so earlier copies of the draft are kept in Drafts.",
+          "Este servidor no admite UIDPLUS, así que las copias anteriores del borrador se conservan en Borradores.",
+        ));
+      }
+      void mail.draftsChanged(draft.accountId);
+      if (hadAttachments && saved.draft !== null) {
+        attachmentsStale = true;
+        await adoptDraftAttachments(saved.draft.uid, savedPaths);
+      }
+      // Edits (or a change that reverted to an older text) made during the save.
+      if (stateKey() !== savedKey) autosave.touch();
+    } catch (e) {
+      draftStatus = "error";
+      draftError = errorMessage(e);
+      throw e;
+    }
+  }
+
+  /** Closing keeps the work: the draft is saved to the server first. */
+  async function requestClose() {
     if (pending) {
       delayedSend.cancel();
       return;
     }
-    if (sending) return;
-    if (dirty) confirmDiscard = true;
-    else close();
+    if (sending || closing) return;
+    if (savedKey === null) {
+      close();
+      return;
+    }
+    closing = true;
+    // Waits for any save in flight, then saves again if what is on screen differs from it.
+    const ok = await saveBeforeClose(autosave, stateKey, () => savedKey);
+    closing = false;
+    if (ok) close();
+    else confirm = "unsaved";
+  }
+
+  async function discard() {
+    confirm = null;
+    autosave.stop();
+    await autosave.settle();
+    const accountId = draft.accountId;
+    try {
+      // Only this account's own draft is ever deleted.
+      const outcome = await discardDraft(binding, accountId, (saved) => api.deleteDraft(accountId, saved));
+      if (outcome === "kept") {
+        toasts.info(tr(
+          "The saved draft was kept in Drafts: the server lacks UIDPLUS or the folder changed.",
+          "El borrador guardado se conservó en Borradores: el servidor no admite UIDPLUS o la carpeta cambió.",
+        ));
+      }
+      if (outcome !== "none") void mail.draftsChanged(accountId);
+    } catch (e) {
+      error = tr(`Could not delete the draft: ${errorMessage(e)}`, `No se pudo eliminar el borrador: ${errorMessage(e)}`);
+      autosave.start();
+      return;
+    }
+    close();
+  }
+
+  async function showImages() {
+    const current = binding.forAccount(draft.accountId);
+    if (!current || !editor || imagesBusy || stateKey() !== savedKey) return;
+    imagesBusy = true;
+    error = null;
+    try {
+      const detail = await api.getDraft(draft.accountId, current.uid, true);
+      editor.commands.setContent(detail.message.html);
+      editorHtml = editor.getHTML();
+      savedKey = stateKey();
+      imagesBlocked = false;
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      imagesBusy = false;
+    }
+  }
+
+  function removeImages() {
+    imagesBlocked = false;
+    if (savedKey !== null && stateKey() !== savedKey) autosave.touch();
   }
 
   function chooseSignature(id: string) {
@@ -137,7 +331,10 @@
   }
 
   function chooseAccount(accountId: string) {
+    // A saved draft stays with its own account; this composer starts a new one.
+    binding.switchAccount(accountId);
     draft.accountId = accountId;
+    syncDraft();
     void identities.switchAccount(accountId);
     // A signature picked by hand stays; otherwise follow the new sender's default.
     if (!signatureTouched && editor) {
@@ -152,10 +349,23 @@
     files.push(...picked.filter((f) => !known.has(f.path)));
   }
 
+  // Attachment changes wait for a save in flight, which re-reads the chips.
+  async function removeForwarded(index: number) {
+    await autosave.settle();
+    forwarded = forwarded.filter((f) => f.index !== index);
+  }
+
+  async function removeFile(path: string) {
+    await autosave.settle();
+    files = files.filter((f) => f.path !== path);
+  }
+
   async function attach() {
     error = null;
     try {
-      addFiles(await api.pickAttachments());
+      const picked = await api.pickAttachments();
+      await autosave.settle();
+      addFiles(picked);
     } catch (e) {
       error = errorMessage(e);
     }
@@ -164,7 +374,9 @@
   async function addDropped(paths: string[]) {
     error = null;
     try {
-      addFiles(await api.describeAttachments(paths));
+      const described = await api.describeAttachments(paths);
+      await autosave.settle();
+      addFiles(described);
     } catch (e) {
       error = errorMessage(e);
     }
@@ -200,6 +412,10 @@
       error = tr(`Attachments total ${formatSize(attachmentBytes)}; the limit is 25 MB.`, `Los archivos adjuntos suman ${formatSize(attachmentBytes)}; el límite es 25 MB.`);
       return;
     }
+    // No autosave may rewrite the draft while the message is on its way.
+    sending = true;
+    autosave.stop();
+    await autosave.settle();
     const forward = draft.forward;
     const snapshot = $state.snapshot(draft) as ComposeDraft;
     const content = {
@@ -210,18 +426,25 @@
         ? { accountId: forward.accountId, folder: forward.folder, uid: forward.uid, indexes: forwarded.map((f) => f.index) }
         : null,
     };
-    sending = true;
     pending = true;
     try {
       const identityId = identityState.selectedId || null;
-      const result = await delayedSend.start(() => mail.send(snapshot, { to, cc, bcc }, content, identityId));
-      if (result === "sent") close();
+      // The backend removes the server draft once the message has been accepted.
+      const result = await delayedSend.start(() => mail.send(snapshot, { to, cc, bcc }, content, identityId, binding.forAccount(snapshot.accountId)));
+      if (result === "sent") {
+        done = true;
+        close();
+      }
     } catch (e) {
       uncertain = true;
       error = `${tr("Delivery may have succeeded. Check Sent before retrying.", "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.")} ${errorMessage(e)}`;
     } finally {
       pending = false;
       sending = false;
+      if (!done) {
+        autosave.start();
+        if (savedKey !== null && stateKey() !== savedKey) autosave.touch();
+      }
     }
   }
 
@@ -245,7 +468,7 @@
   >
     <header>
       <h2>{titles[draft.mode]}</h2>
-      <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={requestClose} disabled={sending && !pending}><Icon name="x" /></button>
+      <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={requestClose} disabled={(sending && !pending) || closing}><Icon name="x" /></button>
     </header>
 
     <div class="fields">
@@ -316,7 +539,7 @@
             <Icon name="paperclip" size={13} />
             <span class="chip-name" title={chip.filename}>{chip.filename}</span>
             <span class="chip-size">{formatSize(chip.size)}</span>
-            <button type="button" class="chip-x" aria-label={`${tr("Remove", "Quitar")} ${chip.filename}`} disabled={sending} onclick={() => (forwarded = forwarded.filter((f) => f.index !== chip.index))}><Icon name="x" size={12} /></button>
+            <button type="button" class="chip-x" aria-label={`${tr("Remove", "Quitar")} ${chip.filename}`} disabled={sending} onclick={() => void removeForwarded(chip.index)}><Icon name="x" size={12} /></button>
           </li>
         {/each}
         {#each files as file (file.path)}
@@ -324,13 +547,21 @@
             <Icon name="paperclip" size={13} />
             <span class="chip-name" title={file.path}>{file.name}</span>
             <span class="chip-size">{formatSize(file.size)}</span>
-            <button type="button" class="chip-x" aria-label={`${tr("Remove", "Quitar")} ${file.name}`} disabled={sending} onclick={() => (files = files.filter((f) => f.path !== file.path))}><Icon name="x" size={12} /></button>
+            <button type="button" class="chip-x" aria-label={`${tr("Remove", "Quitar")} ${file.name}`} disabled={sending} onclick={() => void removeFile(file.path)}><Icon name="x" size={12} /></button>
           </li>
         {/each}
       </ul>
     {/if}
     {#if overLimit}
       <p class="note warn"><Icon name="alert" size={14} /> {tr(`Attachments total ${formatSize(attachmentBytes)}; the limit is 25 MB. Remove some files to send.`, `Los archivos adjuntos suman ${formatSize(attachmentBytes)}; el límite es 25 MB. Quita algunos archivos para enviar.`)}</p>
+    {/if}
+    {#if imagesBlocked}
+      <div class="note" role="status">
+        <Icon name="alert" size={14} />
+        <span>{tr("Remote images in this draft are hidden. Saving is paused until you choose.", "Las imágenes remotas de este borrador están ocultas. El guardado queda en pausa hasta que elijas.")}</span>
+        <button class="btn small" type="button" onclick={showImages} disabled={imagesBusy || stateKey() !== savedKey}>{tr("Show images", "Mostrar imágenes")}</button>
+        <button class="btn small" type="button" onclick={removeImages}>{tr("Remove images and continue", "Quitar imágenes y continuar")}</button>
+      </div>
     {/if}
     {#if error}
       <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
@@ -347,7 +578,12 @@
       <span class="hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
       <button class="btn quiet" type="button" onclick={attach} disabled={sending} title={tr("Attach files", "Adjuntar archivos")}><Icon name="paperclip" size={15} /> {tr("Attach", "Adjuntar")}</button>
       <span class="grow"></span>
-      <button class="btn quiet" type="button" onclick={requestClose} disabled={sending}>{tr("Discard", "Descartar")}</button>
+      <span class="draft-status" role="status" aria-live="polite">
+        {#if draftStatus === "saving"}{tr("Saving draft…", "Guardando borrador…")}
+        {:else if draftStatus === "saved"}{tr("Draft saved", "Borrador guardado")}
+        {:else if draftStatus === "error"}<span class="warn">{tr("Draft not saved:", "No se guardó el borrador:")} {draftError}</span>{/if}
+      </span>
+      <button class="btn quiet" type="button" onclick={() => (confirm = "discard")} disabled={sending || closing}>{tr("Discard", "Descartar")}</button>
     </footer>
 
     {#if dragging}
@@ -356,17 +592,25 @@
   </form>
 </Modal>
 
-{#if confirmDiscard}
+{#if confirm === "discard"}
   <ConfirmDialog
-    title={tr("Discard this message?", "¿Descartar este mensaje?")}
-    message={tr("Your changes will be lost. Mindy does not save drafts locally.", "Se perderán tus cambios. Mindy no guarda borradores localmente.")}
+    title={hasDraft ? tr("Discard this draft?", "¿Descartar este borrador?") : tr("Discard this message?", "¿Descartar este mensaje?")}
+    message={hasDraft
+      ? tr("The draft saved on the server will be deleted.", "Se eliminará el borrador guardado en el servidor.")
+      : tr("Your changes will be lost. Nothing was saved to the server.", "Se perderán tus cambios. No se guardó nada en el servidor.")}
     confirmLabel={tr("Discard", "Descartar")}
     danger
-    onconfirm={() => {
-      confirmDiscard = false;
-      close();
-    }}
-    oncancel={() => (confirmDiscard = false)}
+    onconfirm={() => void discard()}
+    oncancel={() => (confirm = null)}
+  />
+{:else if confirm === "unsaved"}
+  <ConfirmDialog
+    title={tr("Draft could not be saved", "No se pudo guardar el borrador")}
+    message={tr(`${draftError} Keep editing, or discard your latest changes.`, `${draftError} Sigue editando o descarta tus últimos cambios.`)}
+    confirmLabel={tr("Discard changes", "Descartar cambios")}
+    danger
+    onconfirm={() => { confirm = null; autosave.stop(); close(); }}
+    oncancel={() => (confirm = null)}
   />
 {/if}
 
@@ -535,5 +779,14 @@
   }
   .grow {
     flex: 1;
+  }
+  .draft-status {
+    min-width: 0;
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
   }
 </style>

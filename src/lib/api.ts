@@ -15,6 +15,9 @@ import type {
   NewPasswordAccount,
   OutgoingMessage,
   AttachmentFile,
+  DraftDetail,
+  DraftRef,
+  DraftSaved,
   Signature,
   SignaturesData,
   UnifiedCursor,
@@ -95,6 +98,11 @@ export const api = {
   sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
   saveAttachment: (accountId: string, folder: string, uid: number, index: number) =>
     call<string | null>("save_attachment", { accountId, folder, uid, index }),
+  saveDraft: (message: OutgoingMessage, previous: DraftRef | null) =>
+    call<DraftSaved>("save_draft", { message, previous }),
+  getDraft: (accountId: string, uid: number, allowRemoteImages = false) =>
+    call<DraftDetail>("get_draft", { accountId, uid, allowRemoteImages }),
+  deleteDraft: (accountId: string, draft: DraftRef) => call<boolean>("delete_draft", { accountId, draft }),
   pickAttachments: () => call<AttachmentFile[]>("pick_attachments"),
   describeAttachments: (paths: string[]) => call<AttachmentFile[]>("describe_attachments", { paths }),
   listIdentities: (accountId: string) => call<Identity[]>("list_identities", { accountId }),

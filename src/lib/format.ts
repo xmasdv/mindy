@@ -1,5 +1,5 @@
 import { tr, currentLocale } from "$lib/locale.svelte";
-import type { Account, Address, Folder, MessageDetail } from "./types";
+import type { Account, Address, DraftRef, Folder, MessageDetail, RemoteImages } from "./types";
 
 // ---------- Dates ----------
 
@@ -205,6 +205,8 @@ export interface ComposeDraft {
   references: string[];
   /** The forwarded message and its attachments; null unless forwarding. */
   forward: { accountId: string; folder: string; uid: number; attachments: ForwardChip[] } | null;
+  /** Set when the composer resumes a server draft: where it lives, its HTML body, identity and image state. */
+  resume?: { draft: DraftRef; html: string; identityId: string | null; remoteImages: RemoteImages } | null;
 }
 
 export function escapeHtml(text: string): string {

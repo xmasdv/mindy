@@ -28,7 +28,7 @@ pub struct AppState {
 
 /// Errors after which a cached session is broken. Server refusals (NO/BAD)
 /// arrive on a working connection and are not among them.
-fn is_connection_error(err: &AppError) -> bool {
+pub(crate) fn is_connection_error(err: &AppError) -> bool {
     matches!(err, AppError::Network(_))
 }
 
