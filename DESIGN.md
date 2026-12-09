@@ -1,6 +1,6 @@
 ---
 name: Mindy
-description: Precision Workspace visual system for an independent Thunderbird downstream
+description: Precision Workspace visual system for Mindy, a Rust + Tauri 2 + Svelte 5 desktop email client
 colors:
   brand-navy-950: "#051B40"
   brand-navy-900: "#061830"
@@ -49,11 +49,11 @@ components:
 
 **Creative North Star: "Precision Workspace"**
 
-Mindy is an independent Thunderbird downstream, not a theme. It preserves Thunderbird's mature behavior while replacing inherited visual composition with a focused, capable, distinctly Mindy workspace. Density belongs where users scan; space belongs where they read, compose, and make consequential decisions.
+Mindy is a Tauri 2 desktop email client whose interface is a Svelte 5 web UI. Its visual system is a focused, capable, distinctly Mindy workspace. Density belongs where users scan; space belongs where they read, compose, and make consequential decisions.
 
-The approved direction combines a deep structural shell, warm content surfaces, restrained teal interaction, and rare electric-blue energy. The interface is calm at rest, keyboard-first, direct about trust boundaries, and expressive only when an event deserves attention. Familiar three-pane concepts may remain, but their hierarchy, components, spacing, states, and adaptive behavior must be Mindy-owned.
+The approved direction combines a deep structural shell, warm content surfaces, restrained teal interaction, and rare electric-blue energy. The interface is calm at rest, keyboard-first, direct about trust boundaries, and expressive only when an event deserves attention. Familiar three-pane concepts may remain, but their hierarchy, components, spacing, states, and adaptive behavior are Mindy-owned Svelte components.
 
-The provisional identity remains **logo option 01**, represented for production use by [`assets/brand-production/mindy-mark.svg`](assets/brand-production/mindy-mark.svg). The mark may be refined or replaced without invalidating the wider system. Local AI is explicitly deferred and out of scope.
+The provisional identity remains **logo option 01**, represented for production use by [`assets/brand-production/mindy-mark.svg`](assets/brand-production/mindy-mark.svg). The mark may be refined or replaced without invalidating the wider system.
 
 ### Authority
 
@@ -62,11 +62,8 @@ The provisional identity remains **logo option 01**, represented for production 
 | [`assets/design-concepts/mindy-inbox-mockup-v2-navy-teal.png`](assets/design-concepts/mindy-inbox-mockup-v2-navy-teal.png) | Approved visual direction for hierarchy, density, shell character, and palette balance |
 | [`assets/brand-production/mindy-mark.svg`](assets/brand-production/mindy-mark.svg) | Production rendition of provisional logo option 01 |
 | This document | Normative visual roles and component principles |
-| [`docs/VISUAL-AUDIT.md`](docs/VISUAL-AUDIT.md) | Surface inventory, evidence, ownership state, and risk |
-| [`docs/VISUAL-OWNERSHIP.md`](docs/VISUAL-OWNERSHIP.md) | Additive package architecture, update safety, and migration rules |
-| [`docs/VISUAL-RECONSTRUCTION-PLAN.md`](docs/VISUAL-RECONSTRUCTION-PLAN.md) | Dependency order, implementation work units, and acceptance evidence |
 
-Patches `0002` and `0007`-`0013`, applied Gecko source, and runtime captures are evidence of the rejected partial approach and current behavior. They do not override this document or the approved visual assets.
+The UI lives in `src/` (Svelte components in `src/lib/components/`). Tokens are implemented as CSS custom properties; this document wins over any local value.
 
 **Key characteristics:**
 
@@ -74,7 +71,7 @@ Patches `0002` and `0007`-`0013`, applied Gecko source, and runtime captures are
 - Compact, legible scanning surfaces and spacious reading surfaces.
 - Restrained interaction color with state meaning reinforced by text, icon, shape, or position.
 - Crisp pane relationships instead of floating-card sprawl.
-- Owned component composition over inherited recoloring.
+- Shared Svelte components over per-screen styling.
 - Honest native and provider boundaries.
 
 ## Colors
@@ -118,7 +115,7 @@ Additional dark and status primitives must be derived and measured during implem
 - **Dark:** use near-navy neutral canvases with independently measured text, border, selection, and status roles. Do not invert light values mechanically.
 - **System:** resolve to the current operating-system preference and update without leaving mixed-theme regions.
 - **High contrast:** allow system colors and forced-color adjustments to replace decorative assignments. Preserve borders, focus, selection, status icons, and text meaning.
-- **Provider/extension content:** receive only a restricted theme bridge. They cannot redefine core focus, danger, warning, or selection roles.
+- **Message content:** sanitized email HTML renders in a sandboxed frame and does not inherit app roles. It cannot redefine core focus, danger, warning, or selection roles.
 
 **The Rarity Rule.** Electric blue signals focus or energy; scarcity prevents a generic corporate-blue interface.
 
@@ -137,7 +134,7 @@ Mindy requires a contemporary, highly legible UI sans with platform-appropriate 
 5. Measure layout shifts and startup/package cost against the system stack.
 6. Have an independent visual and accessibility reviewer approve the result before adding typography tokens to frontmatter.
 
-Until then, use the platform UI sans stack and inherit user-selected message fonts only inside content contexts where Thunderbird behavior already supports them.
+Until then, use the platform UI sans stack and let message content keep its own fonts inside the sandboxed reader frame.
 
 ### Role Scale
 
@@ -161,13 +158,13 @@ Until then, use the platform UI sans stack and inherit user-selected message fon
 
 ## Layout
 
-Mindy's desktop workspace uses cooperating structural regions: global rail, account/folder navigation, compact message list, and spacious reading pane. Persistent search belongs to the shell. Unified views and the account tree are equal navigation modes, with account and sender identity retained.
+Mindy's desktop workspace uses cooperating structural regions: global rail, account/folder navigation, compact message list, and spacious reading pane. Persistent search belongs to the shell. Account and sender identity stay visible. A unified view is a future option; for now the account tree is the navigation model.
 
 ### Spacing and Density
 
 - Use the 4px base spacing scale in frontmatter. Prefer `2`, `3`, `4`, `5`, `6`, and `8` for component rhythm; use `1` for tightly related icon/text corrections, not arbitrary nudges.
-- **Compact density** serves folders, message rows, agenda, contact tables, and menus while preserving visible focus and comprehensible targets.
-- **Comfortable density** serves forms, settings, event/contact editing, and dialogs.
+- **Compact density** serves folders, message rows, and menus while preserving visible focus and comprehensible targets.
+- **Comfortable density** serves forms, account setup, and dialogs.
 - **Reading density** serves message bodies, long explanations, and composition with wider measure and line-height.
 - User density settings change approved token assignments; they do not apply a global scale transform.
 
@@ -215,11 +212,11 @@ The form language is crisp, compact, and restrained. Major panes remain rectilin
 - Splitters, dividers, selected edges, and progress tracks remain straight and precise.
 - The M-envelope silhouette is brand geometry, not a motif to repeat across ordinary controls.
 
-Icons use one coherent optical family, consistent stroke/fill logic, and platform-tested alignment. Prefer symbols over labels only when meaning is established and an accessible name remains. Destructive, security, provider, and offline icons cannot differ by color alone. Do not reuse Thunderbird brand artwork or Microsoft-like ribbon icon grammar.
+Icons use one coherent optical family, consistent stroke/fill logic, and platform-tested alignment. Prefer symbols over labels only when meaning is established and an accessible name remains. Destructive, security, provider, and offline icons cannot differ by color alone. Do not reuse other mail clients' brand artwork or Microsoft-like ribbon icon grammar.
 
 ## Components
 
-Components are assembled from semantic tokens and shared primitives, then connected to Thunderbird behavior through Mindy adapters. Surface-specific CSS is not a component system.
+Components are Svelte components assembled from semantic tokens and shared primitives, connected to the Rust backend through `src/lib/api.ts`. Surface-specific CSS is not a component system.
 
 ### State Contract
 
@@ -270,22 +267,18 @@ Every interactive component defines relevant default, hover, active, selected, f
 
 ### Do
 
-- **Do** reconstruct composition through Mindy-owned adapters, components, primitives, and semantic tokens.
+- **Do** build composition from shared components, primitives, and semantic tokens.
 - **Do** use navy for structure, teal for primary interaction, and electric blue sparingly.
 - **Do** keep scanning surfaces compact and reading or composition surfaces spacious.
-- **Do** retain Thunderbird's mature behavior and semantics where they are sound.
-- **Do** treat native, toolkit, extension, and provider surfaces as explicit inherited or wrapped boundaries.
+- **Do** treat native dialogs and sanitized message content as explicit boundaries.
 - **Do** validate themes, high contrast, localization, RTL, zoom, display scaling, keyboard use, and screen readers with runtime evidence.
-- **Do** fail closed when an upstream change produces an unexplained visual or contract delta.
 
 ### Don't
 
 - **Don't** resemble Outlook: no dominant corporate blue, blue title bar, ribbon grammar, broad flat-blue fields, or Microsoft-like selection treatment.
-- **Don't** look like stock Thunderbird with a navy/teal recolor. Reusing inherited hierarchy, spacing, controls, and default states without an ownership decision is not reconstruction.
 - **Don't** copy proprietary assets or interaction chrome from another mail client.
 - **Don't** scatter surface-local palettes, type scales, radii, focus rules, or motion values.
 - **Don't** turn every pane into a rounded floating card.
-- **Don't** hide inherited behavior without an owned, accessible route to the same job.
-- **Don't** style remote or native content as though Mindy controls it.
+- **Don't** style message content or native dialogs as though Mindy controls them.
 - **Don't** animate the mark continuously or require motion to understand state.
 - **Don't** treat provisional logo option 01 as immune to refinement.
