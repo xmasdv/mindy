@@ -85,6 +85,8 @@
         disabled={!summary}
         onclick={() => mail.openUid !== null && mail.toggleFlag(mail.openUid)}><Icon name="star" filled={!!summary?.flagged} /></button
       >
+      <button class="icon-btn" type="button" title="Archive" aria-label="Archive" disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("archive", [mail.openUid])}><Icon name="archive" /></button>
+      <button class="icon-btn" type="button" title="Mark as junk" aria-label="Mark as junk" disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("junk", [mail.openUid])}><Icon name="junk" /></button>
       <button class="icon-btn" type="button" title="Move to folder" aria-label="Move to folder" aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMove}><Icon name="move" /></button>
       <button class="icon-btn danger" type="button" title="Delete (Del)" aria-label="Delete" disabled={!summary} onclick={() => mail.openUid !== null && mail.deleteMessage(mail.openUid)}><Icon name="trash" /></button>
       <span class="grow"></span>

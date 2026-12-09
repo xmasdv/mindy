@@ -141,6 +141,8 @@
   {#if mail.selectedRows.length}
     <div class="batch" role="toolbar" aria-label="Selected message actions">
       <span>{mail.selectedRows.length} selected</span>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} onclick={() => mail.moveToSpecial("archive")}>Archive</button>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} onclick={() => mail.moveToSpecial("junk")}>Mark as junk</button>
       <button class="btn quiet" type="button" disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(true)}>Mark read</button>
       <button class="btn quiet" type="button" disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(false)}>Mark unread</button>
       <select aria-label="Move selected to folder" bind:value={moveTarget} disabled={mail.batchBusy || !mail.selectionAccount}>
