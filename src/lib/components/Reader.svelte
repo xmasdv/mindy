@@ -1,0 +1,376 @@
+<script lang="ts">
+  import { addressLabel, folderLabel, formatAddress, formatFullDate, formatSize, isInbox } from "$lib/format";
+  import { mail } from "$lib/store.svelte";
+  import type { Address } from "$lib/types";
+  import Icon from "./Icon.svelte";
+  import Menu, { type MenuItem } from "./Menu.svelte";
+  import MessageFrame from "./MessageFrame.svelte";
+
+  const detail = $derived(mail.detail);
+  const summary = $derived(mail.find(mail.openUid));
+  const remoteImages = $derived(!!detail && /<img\b[^>]*\bsrc\s*=\s*["']?\s*(https?:)?\/\//i.test(detail.html));
+
+  let showAllRecipients = $state(false);
+  let moveMenu = $state<{ x: number; y: number } | null>(null);
+  let saving = $state<number | null>(null);
+
+  $effect(() => {
+    void mail.openUid;
+    showAllRecipients = false;
+    moveMenu = null;
+  });
+
+  const moveTargets = $derived.by((): MenuItem[] => {
+    const loc = mail.current;
+    const uid = mail.openUid;
+    if (!loc || uid === null) return [];
+    return (mail.folders[loc.accountId] ?? [])
+      .filter((f) => f.selectable && f.path !== loc.folder)
+      .map((f) => ({
+        label: isInbox(f) ? "Inbox" : f.delimiter ? f.path.split(f.delimiter).join(" / ") : folderLabel(f),
+        icon: "folder",
+        run: () => void mail.moveMessage(uid, f.path),
+      }));
+  });
+
+  function openMove(event: MouseEvent) {
+    const r = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    moveMenu = { x: r.left, y: r.bottom + 4 };
+  }
+
+  async function save(index: number) {
+    if (!detail) return;
+    saving = index;
+    await mail.saveAttachment(detail.uid, index);
+    saving = null;
+  }
+
+  function people(list: Address[]) {
+    return list.map(formatAddress).join(", ");
+  }
+</script>
+
+<section class="reader" aria-label="Message">
+  {#if mail.openUid === null}
+    <div class="empty">
+      <Icon name="mail" size={28} />
+      <p>Select a message to read it.</p>
+      <p class="keys"><kbd>J</kbd> <kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>C</kbd> compose · <kbd>/</kbd> search</p>
+    </div>
+  {:else}
+    <div class="toolbar" role="toolbar" aria-label="Message actions">
+      <button class="icon-btn" type="button" title="Reply (R)" aria-label="Reply" disabled={!detail} onclick={() => mail.startCompose("reply")}><Icon name="reply" /></button>
+      <button class="icon-btn" type="button" title="Reply all (A)" aria-label="Reply all" disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" /></button>
+      <button class="icon-btn" type="button" title="Forward (F)" aria-label="Forward" disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" /></button>
+      <span class="sep" aria-hidden="true"></span>
+      <button class="icon-btn" type="button" title="Mark as unread" aria-label="Mark as unread" disabled={!summary} onclick={() => summary && mail.setSeen(summary.uid, false)}><Icon name="mail" /></button>
+      <button
+        class={["icon-btn", summary?.flagged && "active"]}
+        type="button"
+        title={summary?.flagged ? "Unflag" : "Flag"}
+        aria-label={summary?.flagged ? "Unflag" : "Flag"}
+        aria-pressed={!!summary?.flagged}
+        disabled={!summary}
+        onclick={() => summary && mail.toggleFlag(summary.uid)}><Icon name="star" filled={!!summary?.flagged} /></button
+      >
+      <button class="icon-btn" type="button" title="Move to folder" aria-label="Move to folder" aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMove}><Icon name="move" /></button>
+      <button class="icon-btn danger" type="button" title="Delete (Del)" aria-label="Delete" disabled={!summary} onclick={() => summary && mail.deleteMessage(summary.uid)}><Icon name="trash" /></button>
+      <span class="grow"></span>
+      <button class="icon-btn" type="button" title="Close (Esc)" aria-label="Close message" onclick={() => mail.closeReader()}><Icon name="x" /></button>
+    </div>
+
+    <div class="scroll">
+      {#if mail.detailLoading}
+        <div class="loading" aria-busy="true" aria-label="Loading message">
+          <span class="skeleton" style:width="60%" style:height="20px"></span>
+          <span class="skeleton" style:width="35%"></span>
+          <span class="skeleton" style:width="25%"></span>
+          <div class="gap"></div>
+          {#each [92, 85, 96, 70, 40] as w, i (i)}<span class="skeleton" style:width="{w}%"></span>{/each}
+        </div>
+      {:else if mail.detailError}
+        <div class="error" role="alert">
+          <Icon name="alert" size={22} />
+          <p class="title">Couldn’t open this message</p>
+          <p class="detail">{mail.detailError}</p>
+          <button class="btn" type="button" onclick={() => mail.openUid !== null && mail.open(mail.openUid)}>Try again</button>
+        </div>
+      {:else if detail}
+        <article>
+          <h2 class="subject">{detail.subject || "(no subject)"}</h2>
+          <div class="meta">
+            <div class="from-line">
+              <span class="from-name">{addressLabel(detail.from[0]) || "(unknown sender)"}</span>
+              {#if detail.from[0]?.name}<span class="from-email">&lt;{detail.from[0].email}&gt;</span>{/if}
+              <time class="date num" datetime={detail.date ?? undefined}>{formatFullDate(detail.date)}</time>
+            </div>
+            <dl class={["recipients", showAllRecipients && "all"]}>
+              {#if detail.to.length}<dt>To</dt><dd>{people(detail.to)}</dd>{/if}
+              {#if detail.cc.length}<dt>Cc</dt><dd>{people(detail.cc)}</dd>{/if}
+              {#if detail.replyTo.length}<dt>Reply-To</dt><dd>{people(detail.replyTo)}</dd>{/if}
+            </dl>
+            {#if detail.to.length + detail.cc.length > 2}
+              <button class="toggle" type="button" onclick={() => (showAllRecipients = !showAllRecipients)}>
+                {showAllRecipients ? "Show less" : "Show all recipients"}
+              </button>
+            {/if}
+          </div>
+
+          {#if detail.attachments.length}
+            <ul class="attachments" aria-label="Attachments">
+              {#each detail.attachments as a (a.index)}
+                <li>
+                  <Icon name="paperclip" size={14} />
+                  <span class="att-name" title={a.filename}>{a.filename || "attachment"}</span>
+                  <span class="att-size num">{formatSize(a.size)}</span>
+                  <button class="icon-btn small" type="button" aria-label="Save {a.filename}" title="Save…" disabled={saving === a.index} onclick={() => save(a.index)}>
+                    {#if saving === a.index}<span class="spinner"></span>{:else}<Icon name="download" size={14} />{/if}
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+
+          {#if remoteImages}
+            <p class="notice"><Icon name="imageOff" size={14} /> Remote images are blocked to protect your privacy.</p>
+          {/if}
+
+          <div class="body">
+            {#if detail.html.trim()}
+              <MessageFrame html={detail.html} title="Message body: {detail.subject}" />
+            {:else}
+              <pre class="plain">{detail.text}</pre>
+            {/if}
+          </div>
+        </article>
+      {/if}
+    </div>
+  {/if}
+</section>
+
+{#if moveMenu}
+  <Menu x={moveMenu.x} y={moveMenu.y} label="Move to folder" items={moveTargets} onclose={() => (moveMenu = null)} />
+{/if}
+
+<style>
+  .reader {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+    background: var(--canvas-content);
+  }
+  .empty {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    color: var(--text-secondary);
+  }
+  .empty p {
+    margin: 0;
+  }
+  .keys {
+    font-size: var(--text-sm);
+    color: var(--text-disabled);
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
+    min-height: 52px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 6px;
+    background: var(--border-default);
+  }
+  .grow {
+    flex: 1;
+  }
+  .icon-btn.danger:hover:not(:disabled) {
+    color: var(--status-danger);
+  }
+  .scroll {
+    flex: 1;
+    overflow-y: auto;
+  }
+  article {
+    max-width: 860px;
+    margin: 0 auto;
+    padding: var(--space-5) var(--space-8) var(--space-8);
+  }
+  .subject {
+    margin: 0 0 var(--space-3);
+    font-family: var(--font-display);
+    font-size: var(--text-xl);
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+  .meta {
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .from-line {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .from-name {
+    font-weight: 600;
+  }
+  .from-email {
+    color: var(--text-secondary);
+    unicode-bidi: isolate;
+  }
+  .date {
+    margin-inline-start: auto;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+  .recipients {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px var(--space-2);
+    margin: 6px 0 0;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+  .recipients dt {
+    color: var(--text-disabled);
+  }
+  .recipients dd {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    unicode-bidi: isolate;
+  }
+  .recipients.all dd {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .toggle {
+    margin-top: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: var(--text-sm);
+    color: var(--text-link);
+  }
+  .toggle:hover {
+    text-decoration: underline;
+  }
+  .attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .attachments li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 280px;
+    padding: 3px 3px 3px 10px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+  .att-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-primary);
+  }
+  .icon-btn.small {
+    width: 24px;
+    height: 24px;
+  }
+  .notice {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: var(--space-3) 0 0;
+    padding: 6px 10px;
+    border-radius: var(--radius-md);
+    background: var(--status-warning-bg);
+    color: var(--status-warning);
+    font-size: var(--text-sm);
+  }
+  .body {
+    margin-top: var(--space-4);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  @media (prefers-color-scheme: dark) {
+    /* Mail HTML is authored for light backgrounds; present it on its own light sheet. */
+    .body {
+      background: #ffffff;
+      padding: var(--space-3) var(--space-4);
+    }
+  }
+  .plain {
+    margin: 0;
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  @media (prefers-color-scheme: dark) {
+    .plain {
+      color: #172033;
+    }
+  }
+  .loading {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-width: 860px;
+    margin: 0 auto;
+    padding: var(--space-6) var(--space-8);
+  }
+  .loading .skeleton {
+    display: block;
+    height: 11px;
+  }
+  .gap {
+    height: var(--space-4);
+  }
+  .error {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-8);
+    text-align: center;
+    color: var(--text-secondary);
+  }
+  .error :global(svg) {
+    color: var(--status-danger);
+  }
+  .error p {
+    margin: 0;
+  }
+  .error .title {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .error .detail {
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+</style>

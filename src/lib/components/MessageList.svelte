@@ -1,0 +1,483 @@
+<script lang="ts">
+  import { addressListLabel, folderLabel, formatFullDate, formatListDate } from "$lib/format";
+  import { mail } from "$lib/store.svelte";
+  import type { MessageSummary } from "$lib/types";
+  import Icon from "./Icon.svelte";
+
+  let { searchInput = $bindable() }: { searchInput?: HTMLInputElement } = $props();
+
+  let listEl = $state<HTMLDivElement>();
+  let sentinel = $state<HTMLDivElement>();
+  let query = $state("");
+
+  const folder = $derived(mail.currentFolder);
+  const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
+  const unreadLoaded = $derived(mail.messages.reduce((n, m) => n + (m.seen ? 0 : 1), 0));
+
+  // Keep the search box in sync when the store clears the query (folder change).
+  $effect(() => {
+    if (!mail.searchActive && !mail.searchQuery) query = "";
+  });
+
+  // Infinite scroll: load the next page when the sentinel scrolls into view.
+  $effect(() => {
+    if (!sentinel || !listEl) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void mail.loadMore();
+      },
+      { root: listEl, rootMargin: "400px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  });
+
+  // Keep the keyboard cursor row visible.
+  $effect(() => {
+    const uid = mail.cursorUid;
+    if (uid === null || !listEl) return;
+    listEl.querySelector(`[data-uid="${uid}"]`)?.scrollIntoView({ block: "nearest" });
+  });
+
+  function sender(m: MessageSummary) {
+    if (showRecipients) return m.to.length ? `To: ${addressListLabel(m.to)}` : "(no recipients)";
+    return addressListLabel(m.from) || "(unknown sender)";
+  }
+
+  function onSearchKey(event: KeyboardEvent) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void mail.search(query);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (query || mail.searchActive) clear();
+      else (event.currentTarget as HTMLInputElement).blur();
+    }
+  }
+
+  function clear() {
+    query = "";
+    void mail.clearSearch();
+    searchInput?.focus();
+  }
+
+  function onListKey(event: KeyboardEvent) {
+    // Arrow keys/Enter when the list itself has focus (global j/k are handled by the page).
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      mail.moveCursor(1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      mail.moveCursor(-1);
+    } else if (event.key === "Enter" && mail.cursorUid !== null) {
+      event.preventDefault();
+      void mail.open(mail.cursorUid);
+    }
+  }
+</script>
+
+<section class="pane" aria-label="Messages">
+  <header class="toolbar">
+    <div class="title">
+      <h1>{folder ? folderLabel(folder) : "Mail"}</h1>
+      {#if mail.currentAccount}<span class="sub">{mail.currentAccount.email}</span>{/if}
+    </div>
+    <button
+      class="icon-btn"
+      type="button"
+      aria-label="Refresh"
+      title="Refresh"
+      disabled={!mail.current || mail.listLoading}
+      onclick={() => mail.refresh()}
+    >
+      <span class={["spin-wrap", mail.listLoading && "spinning"]}><Icon name="refresh" /></span>
+    </button>
+  </header>
+
+  <div class="search">
+    <Icon name="search" size={15} />
+    <input
+      bind:this={searchInput}
+      bind:value={query}
+      type="search"
+      placeholder="Search this folder"
+      aria-label="Search this folder (press Enter)"
+      spellcheck="false"
+      disabled={!mail.current}
+      onkeydown={onSearchKey}
+    />
+    {#if query || mail.searchActive}
+      <button class="clear" type="button" aria-label="Clear search" onclick={clear}><Icon name="x" size={14} /></button>
+    {:else}
+      <kbd aria-hidden="true">/</kbd>
+    {/if}
+  </div>
+
+  {#if mail.searchActive && !mail.listLoading && !mail.listError}
+    <div class="banner num" role="status">
+      {mail.messages.length}
+      {mail.messages.length === 1 ? "result" : "results"} for “{mail.searchQuery}”{mail.messages.length >= 100 ? " (newest 100)" : ""}
+    </div>
+  {:else if !mail.searchActive && mail.total > 0 && !mail.listLoading}
+    <div class="banner num" aria-live="polite">
+      {mail.total.toLocaleString()} messages{unreadLoaded ? ` · ${unreadLoaded} unread loaded` : ""}
+    </div>
+  {/if}
+
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    class="list"
+    bind:this={listEl}
+    role="listbox"
+    aria-label="Message list"
+    tabindex="0"
+    aria-activedescendant={mail.cursorUid !== null ? `msg-${mail.cursorUid}` : undefined}
+    aria-busy={mail.listLoading}
+    onkeydown={onListKey}
+  >
+    {#if mail.listLoading && !mail.messages.length}
+      {#each Array.from({ length: 9 }, (_, i) => i) as i (i)}
+        <div class="skel-row" aria-hidden="true">
+          <div class="skel-line"><span class="skeleton" style:width="{38 + ((i * 17) % 30)}%"></span><span class="skeleton" style:width="44px"></span></div>
+          <span class="skeleton" style:width="{55 + ((i * 23) % 35)}%"></span>
+        </div>
+      {/each}
+    {:else if mail.listError}
+      <div class="state error" role="alert">
+        <Icon name="alert" size={22} />
+        <p class="state-title">Couldn’t load messages</p>
+        <p class="state-detail">{mail.listError}</p>
+        <button class="btn" type="button" onclick={() => mail.refresh()}>Try again</button>
+      </div>
+    {:else if !mail.current}
+      <div class="state"><p class="state-detail">Select a folder.</p></div>
+    {:else if !mail.messages.length}
+      <div class="state">
+        <Icon name={mail.searchActive ? "search" : "inbox"} size={22} />
+        <p class="state-title">{mail.searchActive ? "No matches" : "This folder is empty"}</p>
+        {#if mail.searchActive}
+          <button class="btn" type="button" onclick={clear}>Clear search</button>
+        {/if}
+      </div>
+    {:else}
+      {#each mail.messages as m (m.uid)}
+        <!-- Keyboard is handled by the listbox (aria-activedescendant). -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div
+          id="msg-{m.uid}"
+          data-uid={m.uid}
+          role="option"
+          tabindex="-1"
+          aria-selected={mail.openUid === m.uid}
+          class={["row", !m.seen && "unread", mail.cursorUid === m.uid && "cursor", mail.openUid === m.uid && "open"]}
+          onclick={() => mail.open(m.uid)}
+        >
+          <span class="dot" aria-hidden="true"></span>
+          <div class="line1">
+            <span class="from">{sender(m)}</span>
+            {#if m.answered}<span class="answered" title="Replied"><Icon name="reply" size={12} label="Replied" /></span>{/if}
+            <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
+          </div>
+          <div class="line2">
+            <span class="subject">{m.subject || "(no subject)"}</span>
+            <button
+              type="button"
+              tabindex="-1"
+              class={["star", m.flagged && "on"]}
+              aria-label={m.flagged ? "Unflag" : "Flag"}
+              aria-pressed={m.flagged}
+              onclick={(e) => {
+                e.stopPropagation();
+                void mail.toggleFlag(m.uid);
+              }}
+            >
+              <Icon name="star" size={14} filled={m.flagged} />
+            </button>
+          </div>
+          {#if !m.seen}<span class="sr-only">Unread</span>{/if}
+        </div>
+      {/each}
+      <div bind:this={sentinel} class="sentinel"></div>
+      {#if mail.hasMore}
+        <div class="more">
+          <button class="btn quiet" type="button" disabled={mail.loadingMore} onclick={() => mail.loadMore()}>
+            {#if mail.loadingMore}<span class="spinner"></span> Loading…{:else}Load more{/if}
+          </button>
+        </div>
+      {/if}
+    {/if}
+  </div>
+</section>
+
+<style>
+  .pane {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+    background: var(--surface-subtle);
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
+    min-height: 52px;
+  }
+  .title {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+  }
+  h1 {
+    margin: 0;
+    font-size: var(--text-lg);
+    font-weight: 600;
+    font-family: var(--font-display);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sub {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .spin-wrap {
+    display: grid;
+  }
+  .spinning {
+    animation: spin 0.9s linear infinite;
+  }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0 var(--space-3) var(--space-2);
+    padding: 0 6px 0 10px;
+    height: 32px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-base);
+    color: var(--text-secondary);
+    transition: border-color var(--dur-fast) var(--ease);
+  }
+  .search:focus-within {
+    border-color: var(--border-focus);
+    box-shadow: 0 0 0 1px var(--border-focus);
+  }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--text-primary);
+  }
+  .search input::-webkit-search-cancel-button {
+    display: none;
+  }
+  .search input::placeholder {
+    color: var(--text-disabled);
+  }
+  .clear {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+  }
+  .clear:hover {
+    background: var(--action-quiet-hover);
+    color: var(--text-primary);
+  }
+  .banner {
+    padding: 2px var(--space-4) 6px;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .list {
+    flex: 1;
+    overflow-y: auto;
+    outline: none;
+    padding: var(--space-1) 0;
+  }
+  .list:focus-visible .row.cursor {
+    box-shadow: inset 0 0 0 2px var(--border-focus);
+  }
+  .row {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0 var(--space-2);
+    padding: 8px 10px 8px 22px;
+    border-radius: var(--radius-md);
+    cursor: default;
+    transition: background-color var(--dur-fast) var(--ease);
+  }
+  .row:hover {
+    background: var(--selection-hover);
+  }
+  .row.cursor {
+    background: var(--selection-hover);
+    box-shadow: inset 0 0 0 1px var(--border-default);
+  }
+  .row.open {
+    background: var(--selection-active);
+    box-shadow: none;
+  }
+  .row.open::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--selection-edge);
+  }
+  .dot {
+    position: absolute;
+    inset-inline-start: 9px;
+    top: 15px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: transparent;
+  }
+  .unread .dot {
+    background: var(--data-unread);
+  }
+  .line1,
+  .line2 {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .from {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-primary);
+  }
+  .answered {
+    color: var(--text-secondary);
+    display: grid;
+  }
+  .date {
+    flex: none;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+  .subject {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+  }
+  /* Unread uses weight without changing row geometry. */
+  .unread .from,
+  .unread .subject {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .unread .date {
+    color: var(--data-unread);
+    font-weight: 600;
+  }
+  .star {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    margin: -2px -4px -2px 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-disabled);
+    opacity: 0;
+    transition:
+      opacity var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  .row:hover .star,
+  .row.cursor .star,
+  .row.open .star,
+  .star.on {
+    opacity: 1;
+  }
+  .star:hover {
+    color: var(--data-flagged);
+  }
+  .star.on {
+    color: var(--data-flagged);
+  }
+  .skel-row {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0 var(--space-2);
+    padding: 11px 10px 11px 22px;
+  }
+  .skel-line {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-4);
+  }
+  .skel-row .skeleton {
+    display: block;
+    height: 10px;
+  }
+  .state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-8) var(--space-6);
+    text-align: center;
+    color: var(--text-secondary);
+  }
+  .state p {
+    margin: 0;
+  }
+  .state-title {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .state-detail {
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+  .state.error :global(svg) {
+    color: var(--status-danger);
+  }
+  .state .btn {
+    margin-top: var(--space-2);
+  }
+  .sentinel {
+    height: 1px;
+  }
+  .more {
+    display: flex;
+    justify-content: center;
+    padding: var(--space-2) 0 var(--space-3);
+  }
+</style>

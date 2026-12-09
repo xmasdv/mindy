@@ -1,0 +1,481 @@
+<script lang="ts">
+  import { api, errorMessage } from "$lib/api";
+  import { isValidEmail } from "$lib/format";
+  import { mail } from "$lib/store.svelte";
+  import type { Account, Security } from "$lib/types";
+  import Icon from "./Icon.svelte";
+  import Modal from "./Modal.svelte";
+
+  type PresetId = "gmail" | "icloud" | "yahoo" | "fastmail" | "custom";
+  interface Preset {
+    id: PresetId;
+    label: string;
+    imap: [string, number, Security];
+    smtp: [string, number, Security];
+    appPassword?: string;
+  }
+
+  const PRESETS: Preset[] = [
+    {
+      id: "gmail",
+      label: "Gmail",
+      imap: ["imap.gmail.com", 993, "tls"],
+      smtp: ["smtp.gmail.com", 465, "tls"],
+      appPassword: "Gmail requires an app password (Google Account → Security → App passwords) when 2-Step Verification is on.",
+    },
+    {
+      id: "icloud",
+      label: "iCloud",
+      imap: ["imap.mail.me.com", 993, "tls"],
+      smtp: ["smtp.mail.me.com", 587, "starttls"],
+      appPassword: "iCloud requires an app-specific password from account.apple.com.",
+    },
+    {
+      id: "yahoo",
+      label: "Yahoo",
+      imap: ["imap.mail.yahoo.com", 993, "tls"],
+      smtp: ["smtp.mail.yahoo.com", 465, "tls"],
+      appPassword: "Yahoo requires an app password from Account security settings.",
+    },
+    {
+      id: "fastmail",
+      label: "Fastmail",
+      imap: ["imap.fastmail.com", 993, "tls"],
+      smtp: ["smtp.fastmail.com", 465, "tls"],
+      appPassword: "Fastmail requires an app password from Settings → Privacy & Security.",
+    },
+    { id: "custom", label: "Custom", imap: ["", 993, "tls"], smtp: ["", 465, "tls"] },
+  ];
+
+  const DOMAIN_PRESETS: Record<string, PresetId> = {
+    "gmail.com": "gmail",
+    "googlemail.com": "gmail",
+    "icloud.com": "icloud",
+    "me.com": "icloud",
+    "mac.com": "icloud",
+    "yahoo.com": "yahoo",
+    "ymail.com": "yahoo",
+    "fastmail.com": "fastmail",
+    "fastmail.fm": "fastmail",
+  };
+
+  let { onclose }: { onclose: () => void } = $props();
+
+  let googleAvailable = $state(false);
+  let googleWaiting = $state(false);
+  let googleError = $state<string | null>(null);
+
+  let displayName = $state("");
+  let email = $state("");
+  let password = $state("");
+  let username = $state("");
+  let presetId = $state<PresetId>("custom");
+  let presetTouched = $state(false);
+  let advanced = $state(false);
+  let imapHost = $state("");
+  let imapPort = $state(993);
+  let imapSecurity = $state<Security>("tls");
+  let smtpHost = $state("");
+  let smtpPort = $state(465);
+  let smtpSecurity = $state<Security>("tls");
+
+  let submitting = $state(false);
+  let submitError = $state<string | null>(null);
+  let attempted = $state(false);
+
+  const preset = $derived(PRESETS.find((p) => p.id === presetId) ?? PRESETS[4]);
+  const busy = $derived(submitting || googleWaiting);
+
+  $effect(() => {
+    api
+      .googleSignInAvailable()
+      .then((available) => (googleAvailable = available))
+      .catch(() => (googleAvailable = false));
+  });
+
+  function applyPreset(id: PresetId) {
+    presetId = id;
+    const p = PRESETS.find((x) => x.id === id);
+    if (!p) return;
+    if (id !== "custom") {
+      [imapHost, imapPort, imapSecurity] = p.imap;
+      [smtpHost, smtpPort, smtpSecurity] = p.smtp;
+    } else {
+      advanced = true;
+    }
+  }
+
+  function choosePreset(id: PresetId) {
+    presetTouched = true;
+    applyPreset(id);
+  }
+
+  function onEmailInput() {
+    if (presetTouched) return;
+    const domain = email.split("@")[1]?.trim().toLowerCase() ?? "";
+    const detected = DOMAIN_PRESETS[domain] ?? (domain.startsWith("yahoo.") ? "yahoo" : null);
+    if (detected && detected !== presetId) applyPreset(detected);
+  }
+
+  const errors = $derived.by(() => {
+    const e: Record<string, string> = {};
+    if (!email.trim()) e.email = "Enter your email address.";
+    else if (!isValidEmail(email)) e.email = "Enter a valid email address.";
+    if (!password) e.password = "Enter your password.";
+    if (!imapHost.trim()) e.imapHost = "Enter the IMAP server.";
+    if (!smtpHost.trim()) e.smtpHost = "Enter the SMTP server.";
+    if (!Number.isInteger(imapPort) || imapPort < 1 || imapPort > 65535) e.imapPort = "Port must be 1–65535.";
+    if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) e.smtpPort = "Port must be 1–65535.";
+    return e;
+  });
+
+  async function submit(event: SubmitEvent) {
+    event.preventDefault();
+    attempted = true;
+    submitError = null;
+    if (Object.keys(errors).length) {
+      if (errors.imapHost || errors.smtpHost || errors.imapPort || errors.smtpPort) advanced = true;
+      return;
+    }
+    submitting = true;
+    try {
+      const trimmedEmail = email.trim();
+      const account = await api.addPasswordAccount({
+        displayName: displayName.trim() || trimmedEmail,
+        email: trimmedEmail,
+        username: username.trim() || null,
+        password,
+        imap: { host: imapHost.trim(), port: imapPort, security: imapSecurity },
+        smtp: { host: smtpHost.trim(), port: smtpPort, security: smtpSecurity },
+      });
+      password = "";
+      await finish(account);
+    } catch (e) {
+      submitError = errorMessage(e);
+    } finally {
+      submitting = false;
+    }
+  }
+
+  async function signInWithGoogle() {
+    googleError = null;
+    googleWaiting = true;
+    try {
+      const hint = isValidEmail(email) ? email.trim() : undefined;
+      const account = await api.addGoogleAccount(hint);
+      await finish(account);
+    } catch (e) {
+      googleError = errorMessage(e);
+    } finally {
+      googleWaiting = false;
+    }
+  }
+
+  async function finish(account: Account) {
+    onclose();
+    await mail.accountAdded(account);
+  }
+
+  function requestClose() {
+    // The password form may be cancelled; an in-flight sign-in keeps running and still adds the account.
+    if (submitting) return;
+    onclose();
+  }
+</script>
+
+<Modal label="Add account" width="520px" onrequestclose={requestClose}>
+  <div class="dialog">
+    <header>
+      <h2>Add account</h2>
+      <button class="icon-btn" type="button" aria-label="Close" onclick={requestClose} disabled={submitting}>
+        <Icon name="x" />
+      </button>
+    </header>
+
+    <div class="body">
+      {#if googleAvailable}
+        <section class="google" aria-live="polite">
+          {#if googleWaiting}
+            <div class="waiting">
+              <span class="spinner"></span>
+              <div>
+                <strong>Complete sign-in in your browser…</strong>
+                <p class="hint">Mindy opened Google sign-in in your default browser. Return here when you are done.</p>
+              </div>
+            </div>
+          {:else}
+            <button class="btn block google-btn" type="button" onclick={signInWithGoogle} disabled={busy}>
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M22.6 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h6a5.1 5.1 0 0 1-2.2 3.4v2.8h3.6c2-1.9 3.2-4.7 3.2-8.2z" />
+                <path fill="#34A853" d="M12 23c3 0 5.5-1 7.4-2.7l-3.6-2.8c-1 .7-2.3 1.1-3.8 1.1-2.9 0-5.4-2-6.3-4.6H2v2.9A11 11 0 0 0 12 23z" />
+                <path fill="#FBBC05" d="M5.7 14c-.2-.7-.4-1.3-.4-2s.1-1.4.4-2V7.1H2A11 11 0 0 0 1 12c0 1.8.4 3.4 1.2 4.9z" />
+                <path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0 0 2 7.1L5.7 10c.9-2.6 3.4-4.6 6.3-4.6z" />
+              </svg>
+              Sign in with Google
+            </button>
+          {/if}
+          {#if googleError}
+            <div class="alert" role="alert"><Icon name="alert" /> <span>{googleError}</span></div>
+          {/if}
+        </section>
+        <div class="divider"><span>or use IMAP with a password</span></div>
+      {/if}
+
+      <form novalidate onsubmit={submit}>
+        <div class="presets" role="radiogroup" aria-label="Provider">
+          {#each PRESETS as p (p.id)}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={presetId === p.id}
+              class={["chip", presetId === p.id && "on"]}
+              disabled={busy}
+              onclick={() => choosePreset(p.id)}>{p.label}</button
+            >
+          {/each}
+        </div>
+
+        <div class="field">
+          <label for="acc-name">Display name</label>
+          <input id="acc-name" class="input" bind:value={displayName} placeholder="Ada Lovelace" autocomplete="name" disabled={busy} />
+        </div>
+
+        <div class="field">
+          <label for="acc-email">Email</label>
+          <input
+            id="acc-email"
+            class="input"
+            type="email"
+            bind:value={email}
+            oninput={onEmailInput}
+            placeholder="you@example.com"
+            autocomplete="email"
+            spellcheck="false"
+            aria-invalid={attempted && !!errors.email}
+            aria-describedby={attempted && errors.email ? "acc-email-err" : undefined}
+            disabled={busy}
+          />
+          {#if attempted && errors.email}<span id="acc-email-err" class="field-error"><Icon name="alert" size={14} />{errors.email}</span>{/if}
+        </div>
+
+        <div class="field">
+          <label for="acc-password">Password</label>
+          <input
+            id="acc-password"
+            class="input"
+            type="password"
+            bind:value={password}
+            autocomplete="current-password"
+            aria-invalid={attempted && !!errors.password}
+            aria-describedby="acc-password-hint"
+            disabled={busy}
+          />
+          {#if attempted && errors.password}<span class="field-error"><Icon name="alert" size={14} />{errors.password}</span>{/if}
+          <span id="acc-password-hint" class="hint">
+            {preset.appPassword ?? "Gmail, iCloud and Yahoo need an app password instead of your normal password."}
+            Stored in your system keychain.
+          </span>
+        </div>
+
+        <details class="advanced" bind:open={advanced}>
+          <summary>Server settings</summary>
+          <div class="grid">
+            <div class="field span2">
+              <label for="acc-user">Username</label>
+              <input id="acc-user" class="input" bind:value={username} placeholder="Same as email" spellcheck="false" disabled={busy} />
+            </div>
+
+            <div class="field">
+              <label for="imap-host">IMAP server</label>
+              <input id="imap-host" class="input" bind:value={imapHost} placeholder="imap.example.com" spellcheck="false" aria-invalid={attempted && !!errors.imapHost} disabled={busy} />
+              {#if attempted && errors.imapHost}<span class="field-error">{errors.imapHost}</span>{/if}
+            </div>
+            <div class="pair">
+              <div class="field">
+                <label for="imap-port">Port</label>
+                <input id="imap-port" class="input num" type="number" min="1" max="65535" bind:value={imapPort} aria-invalid={attempted && !!errors.imapPort} disabled={busy} />
+              </div>
+              <div class="field">
+                <label for="imap-sec">Security</label>
+                <select id="imap-sec" class="select" bind:value={imapSecurity} disabled={busy}>
+                  <option value="tls">TLS</option>
+                  <option value="starttls">STARTTLS</option>
+                </select>
+              </div>
+            </div>
+            {#if attempted && errors.imapPort}<span class="field-error span2">{errors.imapPort}</span>{/if}
+
+            <div class="field">
+              <label for="smtp-host">SMTP server</label>
+              <input id="smtp-host" class="input" bind:value={smtpHost} placeholder="smtp.example.com" spellcheck="false" aria-invalid={attempted && !!errors.smtpHost} disabled={busy} />
+              {#if attempted && errors.smtpHost}<span class="field-error">{errors.smtpHost}</span>{/if}
+            </div>
+            <div class="pair">
+              <div class="field">
+                <label for="smtp-port">Port</label>
+                <input id="smtp-port" class="input num" type="number" min="1" max="65535" bind:value={smtpPort} aria-invalid={attempted && !!errors.smtpPort} disabled={busy} />
+              </div>
+              <div class="field">
+                <label for="smtp-sec">Security</label>
+                <select id="smtp-sec" class="select" bind:value={smtpSecurity} disabled={busy}>
+                  <option value="tls">TLS</option>
+                  <option value="starttls">STARTTLS</option>
+                </select>
+              </div>
+            </div>
+            {#if attempted && errors.smtpPort}<span class="field-error span2">{errors.smtpPort}</span>{/if}
+          </div>
+        </details>
+
+        {#if submitError}
+          <div class="alert" role="alert"><Icon name="alert" /> <span>{submitError}</span></div>
+        {/if}
+
+        <footer>
+          <span class="hint lock"><Icon name="lock" size={14} /> Mail stays on the server; nothing is downloaded.</span>
+          <button class="btn" type="button" onclick={requestClose} disabled={submitting}>Cancel</button>
+          <button class="btn primary" type="submit" disabled={busy}>
+            {#if submitting}<span class="spinner"></span> Connecting…{:else}Add account{/if}
+          </button>
+        </footer>
+      </form>
+    </div>
+  </div>
+</Modal>
+
+<style>
+  .dialog {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 48px);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--space-4) var(--space-4) var(--space-2) var(--space-6);
+  }
+  h2 {
+    margin: 0;
+    font-size: var(--text-xl);
+    font-weight: 600;
+    font-family: var(--font-display);
+  }
+  .body {
+    padding: var(--space-2) var(--space-6) var(--space-5);
+    overflow: auto;
+  }
+  .google {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .google-btn {
+    min-height: 38px;
+  }
+  .waiting {
+    display: flex;
+    gap: var(--space-3);
+    align-items: flex-start;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    color: var(--action-primary);
+  }
+  .waiting strong {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  .waiting p {
+    margin: 2px 0 0;
+  }
+  .waiting .spinner {
+    margin-top: 3px;
+  }
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin: var(--space-5) 0 var(--space-4);
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+  }
+  .divider::before,
+  .divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border-subtle);
+  }
+  form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+  .presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .chip {
+    padding: 4px 12px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-default);
+    background: var(--surface-base);
+    color: var(--text-primary);
+    font-size: var(--text-md);
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease);
+  }
+  .chip:hover:not(:disabled) {
+    border-color: var(--border-strong);
+  }
+  .chip.on {
+    background: var(--selection-active);
+    border-color: var(--selection-edge);
+    font-weight: 500;
+  }
+  .advanced {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+  }
+  .advanced summary {
+    padding: var(--space-2) var(--space-3);
+    font-weight: 500;
+    cursor: default;
+    user-select: none;
+    border-radius: var(--radius-md);
+  }
+  .advanced summary:hover {
+    background: var(--action-quiet-hover);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3) var(--space-3);
+  }
+  .span2 {
+    grid-column: span 2;
+  }
+  .pair {
+    display: grid;
+    grid-template-columns: 80px 1fr;
+    gap: var(--space-2);
+  }
+  footer {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding-top: var(--space-1);
+  }
+  .lock {
+    flex: 1;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+</style>

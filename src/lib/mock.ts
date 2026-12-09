@@ -1,0 +1,272 @@
+// Dev-only in-memory backend used when the UI runs in a plain browser (no Tauri).
+// Loaded lazily by api.ts only when `window.__TAURI_INTERNALS__` is absent and in dev mode.
+import type {
+  Account,
+  Address,
+  Folder,
+  MessageDetail,
+  MessagePage,
+  MessageSummary,
+  NewPasswordAccount,
+  OutgoingMessage,
+} from "./types";
+
+type Args = Record<string, unknown>;
+
+interface MockMessage extends MessageSummary {
+  cc: Address[];
+  messageId: string;
+  html: string;
+  text: string;
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const accounts: Account[] = [
+  {
+    id: "demo-1",
+    displayName: "Ada Lovelace",
+    email: "ada@example.com",
+    username: "ada@example.com",
+    imap: { host: "imap.example.com", port: 993, security: "tls" },
+    smtp: { host: "smtp.example.com", port: 465, security: "tls" },
+    auth: "password",
+  },
+];
+
+function foldersFor(): Folder[] {
+  const f = (path: string, role: string | null = null, selectable = true): Folder => ({
+    path,
+    name: path.split("/").pop() ?? path,
+    delimiter: "/",
+    role,
+    selectable,
+  });
+  return [
+    f("INBOX", "inbox"),
+    f("Drafts", "drafts"),
+    f("Sent", "sent"),
+    f("Archive", "archive"),
+    f("Junk", "junk"),
+    f("Trash", "trash"),
+    f("Projects", null, false),
+    f("Projects/Mindy"),
+    f("Projects/Website"),
+    f("Receipts"),
+  ];
+}
+
+const people: Address[] = [
+  { name: "Grace Hopper", email: "grace@navy.example" },
+  { name: "Alan Turing", email: "alan@bletchley.example" },
+  { name: "Katherine Johnson", email: "katherine@nasa.example" },
+  { name: null, email: "notifications@github.example" },
+  { name: "Linus T.", email: "linus@kernel.example" },
+  { name: "Margaret Hamilton", email: "margaret@apollo.example" },
+];
+
+const subjects = [
+  "Quarterly planning notes",
+  "Re: Compiler meeting moved to Thursday",
+  "Your invoice #4821 is ready",
+  "Lunch on Friday?",
+  "[mindy] New issue: folder tree collapses on refresh",
+  "Draft: launch announcement",
+  "Trip photos 🌄",
+  "Security alert: new sign-in",
+  "Fwd: Contract for review",
+  "Weekly digest",
+];
+
+const store = new Map<string, MockMessage[]>();
+let nextUid = 5000;
+
+function makeMessages(folder: string, count: number): MockMessage[] {
+  const now = Date.now();
+  const list: MockMessage[] = [];
+  for (let i = 0; i < count; i++) {
+    const from = people[i % people.length];
+    const subject = subjects[i % subjects.length];
+    const uid = count - i + 100;
+    const date = new Date(now - i * 1000 * 60 * 47 * (1 + (i % 3))).toISOString();
+    const text = `Hi Ada,\n\nThis is sample message ${uid} in ${folder}.\nIt only exists in the browser preview.\n\nBest,\n${from.name ?? from.email}`;
+    list.push({
+      uid,
+      subject,
+      from: [from],
+      to: [{ name: "Ada Lovelace", email: "ada@example.com" }],
+      cc: i % 4 === 0 ? [{ name: "Charles Babbage", email: "charles@engine.example" }] : [],
+      date,
+      seen: i > 6 && i % 5 !== 0,
+      flagged: i % 9 === 2,
+      answered: i % 11 === 3,
+      size: 2048 + i * 13,
+      messageId: `<mock-${uid}@example.com>`,
+      text,
+      html:
+        `<h2 style="margin-top:0">${subject}</h2>` +
+        `<p>Hi Ada,</p><p>This is sample message <b>${uid}</b> in <i>${folder}</i>. ` +
+        `It only exists in the browser preview. Here is <a href="https://example.com/docs">a link</a> ` +
+        `and an <a href="mailto:grace@navy.example">email link</a>.</p>` +
+        `<blockquote>Quoted text from an earlier message, rendered in the sandboxed frame.</blockquote>` +
+        `<table style="border-collapse:collapse;margin:12px 0"><tr><td style="border:1px solid #ccc;padding:6px">Cell A</td>` +
+        `<td style="border:1px solid #ccc;padding:6px">Cell B</td></tr></table>` +
+        (i % 3 === 0 ? `<p><img src="https://example.com/tracker.png" alt="remote image"></p>` : "") +
+        `<p>Best,<br>${from.name ?? from.email}</p>`,
+    });
+  }
+  return list;
+}
+
+function folderMessages(accountId: string, folder: string): MockMessage[] {
+  const key = `${accountId}|${folder}`;
+  let list = store.get(key);
+  if (!list) {
+    const counts: Record<string, number> = { INBOX: 137, Sent: 24, Drafts: 2, Junk: 6, Trash: 0 };
+    list = makeMessages(folder, counts[folder] ?? 12);
+    store.set(key, list);
+  }
+  return list;
+}
+
+function summary(m: MockMessage): MessageSummary {
+  const { uid, subject, from, to, date, seen, flagged, answered, size } = m;
+  return { uid, subject, from, to, date, seen, flagged, answered, size };
+}
+
+function sorted(list: MockMessage[]) {
+  return [...list].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+}
+
+function str(args: Args, key: string): string {
+  return String(args[key] ?? "");
+}
+
+export async function mockInvoke(command: string, args: Args): Promise<unknown> {
+  await wait(command === "add_google_account" ? 2500 : 180 + Math.random() * 220);
+  switch (command) {
+    case "list_accounts":
+      return accounts;
+    case "google_sign_in_available":
+      return true;
+    case "add_password_account": {
+      const input = args.input as NewPasswordAccount;
+      if (input.password === "wrong") throw "IMAP login failed: authentication failed";
+      const account: Account = {
+        id: `demo-${accounts.length + 1}-${Date.now()}`,
+        displayName: input.displayName,
+        email: input.email,
+        username: input.username ?? input.email,
+        imap: input.imap,
+        smtp: input.smtp,
+        auth: "password",
+      };
+      accounts.push(account);
+      return account;
+    }
+    case "add_google_account": {
+      const email = (args.loginHint as string | null) ?? "someone@gmail.com";
+      const account: Account = {
+        id: `google-${Date.now()}`,
+        displayName: email.split("@")[0],
+        email,
+        username: email,
+        imap: { host: "imap.gmail.com", port: 993, security: "tls" },
+        smtp: { host: "smtp.gmail.com", port: 465, security: "tls" },
+        auth: "google-oauth",
+      };
+      accounts.push(account);
+      return account;
+    }
+    case "remove_account": {
+      const i = accounts.findIndex((a) => a.id === args.accountId);
+      if (i >= 0) accounts.splice(i, 1);
+      return null;
+    }
+    case "list_folders":
+      return foldersFor();
+    case "list_messages": {
+      const list = sorted(folderMessages(str(args, "accountId"), str(args, "folder")));
+      const page = Number(args.page);
+      const pageSize = Number(args.pageSize);
+      const slice = list.slice(page * pageSize, page * pageSize + pageSize).map(summary);
+      return { folder: str(args, "folder"), total: list.length, page, pageSize, messages: slice } satisfies MessagePage;
+    }
+    case "search_messages": {
+      const q = str(args, "query").toLowerCase();
+      const list = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).filter(
+        (m) =>
+          m.subject.toLowerCase().includes(q) ||
+          m.from.some((a) => (a.name ?? "").toLowerCase().includes(q) || a.email.includes(q)) ||
+          m.text.toLowerCase().includes(q),
+      );
+      const messages = list.slice(0, 100).map(summary);
+      return { folder: str(args, "folder"), total: messages.length, page: 0, pageSize: 100, messages };
+    }
+    case "get_message": {
+      const m = folderMessages(str(args, "accountId"), str(args, "folder")).find((x) => x.uid === args.uid);
+      if (!m) throw "Message not found";
+      m.seen = true;
+      return {
+        uid: m.uid,
+        folder: str(args, "folder"),
+        subject: m.subject,
+        from: m.from,
+        to: m.to,
+        cc: m.cc,
+        replyTo: [],
+        date: m.date,
+        messageId: m.messageId,
+        references: [],
+        html: m.html,
+        text: m.text,
+        attachments:
+          m.uid % 4 === 0
+            ? [
+                { index: 0, filename: "report-q3.pdf", contentType: "application/pdf", size: 248_113 },
+                { index: 1, filename: "chart.png", contentType: "image/png", size: 51_200 },
+              ]
+            : [],
+      } satisfies MessageDetail;
+    }
+    case "set_flag": {
+      const list = folderMessages(str(args, "accountId"), str(args, "folder"));
+      const uids = args.uids as number[];
+      for (const m of list) {
+        if (!uids.includes(m.uid)) continue;
+        if (args.flag === "seen") m.seen = Boolean(args.enabled);
+        if (args.flag === "flagged") m.flagged = Boolean(args.enabled);
+        if (args.flag === "answered") m.answered = Boolean(args.enabled);
+      }
+      return null;
+    }
+    case "move_messages":
+    case "delete_messages": {
+      const accountId = str(args, "accountId");
+      const folder = str(args, "folder");
+      const target = command === "delete_messages" ? "Trash" : str(args, "target");
+      const list = folderMessages(accountId, folder);
+      const uids = args.uids as number[];
+      const moved = list.filter((m) => uids.includes(m.uid));
+      store.set(
+        `${accountId}|${folder}`,
+        list.filter((m) => !uids.includes(m.uid)),
+      );
+      if (folder !== target || command === "move_messages") {
+        if (folder !== "Trash" || command === "move_messages") {
+          folderMessages(accountId, target).push(...moved.map((m) => ({ ...m, uid: nextUid++ })));
+        }
+      }
+      return null;
+    }
+    case "send_message": {
+      const message = args.message as OutgoingMessage;
+      if (!message.to.length) throw "At least one recipient is required";
+      return null;
+    }
+    case "save_attachment":
+      return `C:\\Users\\demo\\Downloads\\attachment-${String(args.index)}`;
+    default:
+      throw `Unknown command: ${command}`;
+  }
+}

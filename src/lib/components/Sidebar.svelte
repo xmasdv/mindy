@@ -1,0 +1,325 @@
+<script lang="ts">
+  import { buildFolderTree } from "$lib/format";
+  import { mail } from "$lib/store.svelte";
+  import type { Account } from "$lib/types";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
+  import FolderTree from "./FolderTree.svelte";
+  import Icon from "./Icon.svelte";
+  import Logo from "./Logo.svelte";
+  import Menu, { type MenuItem } from "./Menu.svelte";
+
+  let menu = $state<{ x: number; y: number; account: Account } | null>(null);
+  let confirmRemove = $state<Account | null>(null);
+  let removing = $state(false);
+
+  function openMenu(account: Account, x: number, y: number) {
+    menu = { account, x, y };
+  }
+
+  function menuItems(account: Account): MenuItem[] {
+    return [
+      { label: "Refresh folders", icon: "refresh", run: () => void mail.loadFolders(account.id) },
+      { label: "Remove account…", icon: "trash", danger: true, run: () => (confirmRemove = account) },
+    ];
+  }
+
+  async function remove() {
+    if (!confirmRemove) return;
+    removing = true;
+    await mail.removeAccount(confirmRemove.id);
+    removing = false;
+    confirmRemove = null;
+  }
+
+  function initials(a: Account) {
+    const source = a.displayName.trim() || a.email;
+    return source
+      .split(/[\s@.]+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((s) => s[0]?.toUpperCase())
+      .join("");
+  }
+</script>
+
+<nav class="sidebar" aria-label="Accounts and folders">
+  <div class="brand">
+    <span class="mark"><Logo size={22} /></span>
+    <span class="word">Mindy</span>
+    <button class="compose btn primary" type="button" onclick={() => mail.startCompose("new")} title="New message (C)">
+      <Icon name="compose" size={15} /> Compose
+    </button>
+  </div>
+
+  <div class="accounts">
+    {#each mail.accounts as account (account.id)}
+      {@const open = !!mail.expanded[account.id]}
+      {@const folders = mail.folders[account.id]}
+      <section class="account">
+        <div
+          class="account-head"
+          role="presentation"
+          oncontextmenu={(e) => {
+            e.preventDefault();
+            openMenu(account, e.clientX, e.clientY);
+          }}
+        >
+          <button
+            type="button"
+            class="account-toggle"
+            aria-expanded={open}
+            onclick={() => mail.toggleAccount(account.id)}
+            title={account.email}
+          >
+            <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
+            <span class="avatar" aria-hidden="true">{initials(account)}</span>
+            <span class="who">
+              <span class="name">{account.displayName || account.email}</span>
+              {#if account.displayName && account.displayName !== account.email}
+                <span class="email">{account.email}</span>
+              {/if}
+            </span>
+          </button>
+          <button
+            type="button"
+            class="more"
+            aria-label="Account options for {account.email}"
+            aria-haspopup="menu"
+            onclick={(e) => {
+              const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+              openMenu(account, r.left, r.bottom + 4);
+            }}
+          >
+            <Icon name="more" size={16} />
+          </button>
+        </div>
+
+        {#if open}
+          <div class="folders">
+            {#if mail.foldersLoading[account.id] && !folders}
+              {#each [0, 1, 2, 3] as i (i)}
+                <div class="folder-skel"><span class="skeleton nav-skel" style:width="{60 + i * 12}%"></span></div>
+              {/each}
+            {:else if mail.foldersError[account.id]}
+              <div class="folder-error">
+                <span>{mail.foldersError[account.id]}</span>
+                <button type="button" class="link" onclick={() => mail.loadFolders(account.id)}>Retry</button>
+              </div>
+            {:else if folders}
+              <FolderTree
+                nodes={buildFolderTree(folders)}
+                selectedPath={mail.current?.accountId === account.id ? mail.current.folder : null}
+                onselect={(path) => mail.selectFolder(account.id, path)}
+              />
+            {/if}
+          </div>
+        {/if}
+      </section>
+    {/each}
+  </div>
+
+  <div class="foot">
+    <button type="button" class="add" onclick={() => (mail.addAccountOpen = true)}>
+      <Icon name="plus" size={15} /> Add account
+    </button>
+  </div>
+</nav>
+
+{#if menu}
+  <Menu x={menu.x} y={menu.y} label="Account options" items={menuItems(menu.account)} onclose={() => (menu = null)} />
+{/if}
+
+{#if confirmRemove}
+  <ConfirmDialog
+    title="Remove {confirmRemove.email}?"
+    message="Mindy will forget this account and delete its saved password or sign-in token from your system keychain. Your mail stays on the server."
+    confirmLabel="Remove account"
+    danger
+    busy={removing}
+    onconfirm={remove}
+    oncancel={() => !removing && (confirmRemove = null)}
+  />
+{/if}
+
+<style>
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+    background: var(--nav-bg);
+    color: var(--nav-text);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+    min-height: 52px;
+  }
+  .mark {
+    color: var(--nav-text);
+    display: grid;
+  }
+  .word {
+    flex: 1;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: var(--text-lg);
+    letter-spacing: 0.01em;
+  }
+  .compose {
+    min-height: 28px;
+    padding: 4px 10px;
+    gap: 6px;
+    font-size: var(--text-md);
+  }
+  .compose:focus-visible {
+    outline-color: var(--nav-focus);
+  }
+  .accounts {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--space-1) var(--space-2) var(--space-3);
+    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  }
+  .account + .account {
+    margin-top: var(--space-2);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--nav-border);
+  }
+  .account-head {
+    display: flex;
+    align-items: center;
+    border-radius: var(--radius-sm);
+  }
+  .account-head:hover {
+    background: var(--nav-hover);
+  }
+  .account-toggle {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 6px 4px 6px 6px;
+    border: 0;
+    background: transparent;
+    color: var(--nav-text);
+    text-align: start;
+  }
+  .account-toggle > :global(svg) {
+    color: var(--nav-text-secondary);
+  }
+  .avatar {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-pill);
+    background: rgba(14, 165, 164, 0.22);
+    color: var(--nav-text);
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
+  .who {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.25;
+  }
+  .who .name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .who .email {
+    font-size: var(--text-sm);
+    color: var(--nav-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .more {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    margin-inline-end: 2px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--nav-text-secondary);
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease);
+  }
+  .account-head:hover .more,
+  .more:focus-visible {
+    opacity: 1;
+  }
+  .more:hover {
+    color: var(--nav-text);
+    background: var(--nav-hover);
+  }
+  .account-toggle:focus-visible,
+  .more:focus-visible,
+  .add:focus-visible {
+    outline: 2px solid var(--nav-focus);
+    outline-offset: -2px;
+    border-radius: var(--radius-sm);
+  }
+  .folders {
+    padding: 2px 0 0 10px;
+  }
+  .folder-skel {
+    padding: 7px 10px 7px 26px;
+  }
+  .nav-skel {
+    display: block;
+    height: 10px;
+    background: rgba(255, 255, 255, 0.08);
+    background-image: none;
+  }
+  .folder-error {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 10px 6px 26px;
+    font-size: var(--text-sm);
+    color: #ffb4ab;
+    overflow-wrap: anywhere;
+  }
+  .link {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--nav-edge);
+    text-decoration: underline;
+  }
+  .foot {
+    padding: var(--space-2);
+    border-top: 1px solid var(--nav-border);
+  }
+  .add {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--nav-text-secondary);
+    transition:
+      background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  .add:hover {
+    background: var(--nav-hover);
+    color: var(--nav-text);
+  }
+</style>

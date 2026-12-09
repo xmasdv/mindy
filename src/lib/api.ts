@@ -1,0 +1,91 @@
+// Typed wrappers for the Tauri command contract (odd/tasks/mindy-rust-mvp.md, Log L6).
+import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import type {
+  Account,
+  FlagName,
+  Folder,
+  MessageDetail,
+  MessagePage,
+  NewPasswordAccount,
+  OutgoingMessage,
+} from "./types";
+
+export const PAGE_SIZE = 50;
+
+/** True inside the Tauri webview. */
+export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/** Backend errors serialize to a readable string; normalize anything else. */
+export function errorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object" && "message" in error) {
+    return String((error as { message: unknown }).message);
+  }
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  // Strip Svelte state proxies so the IPC layer receives plain data.
+  const plain = args ? (JSON.parse(JSON.stringify(args)) as Record<string, unknown>) : undefined;
+  try {
+    if (isTauri) return await invoke<T>(command, plain);
+    if (import.meta.env.DEV) {
+      // Browser-only preview with sample data (`npm run dev` outside Tauri).
+      const { mockInvoke } = await import("./mock");
+      return (await mockInvoke(command, plain ?? {})) as T;
+    }
+  } catch (error) {
+    throw new Error(errorMessage(error));
+  }
+  throw new Error("Mindy must run inside its desktop app.");
+}
+
+export const api = {
+  listAccounts: () => call<Account[]>("list_accounts"),
+  googleSignInAvailable: () => call<boolean>("google_sign_in_available"),
+  addPasswordAccount: (input: NewPasswordAccount) => call<Account>("add_password_account", { input }),
+  addGoogleAccount: (loginHint?: string) =>
+    call<Account>("add_google_account", { loginHint: loginHint || null }),
+  removeAccount: (accountId: string) => call<null>("remove_account", { accountId }),
+  listFolders: (accountId: string) => call<Folder[]>("list_folders", { accountId }),
+  listMessages: (accountId: string, folder: string, page: number, pageSize = PAGE_SIZE) =>
+    call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
+  searchMessages: (accountId: string, folder: string, query: string) =>
+    call<MessagePage>("search_messages", { accountId, folder, query }),
+  getMessage: (accountId: string, folder: string, uid: number) =>
+    call<MessageDetail>("get_message", { accountId, folder, uid }),
+  setFlag: (accountId: string, folder: string, uids: number[], flag: FlagName, enabled: boolean) =>
+    call<null>("set_flag", { accountId, folder, uids, flag, enabled }),
+  moveMessages: (accountId: string, folder: string, uids: number[], target: string) =>
+    call<null>("move_messages", { accountId, folder, uids, target }),
+  deleteMessages: (accountId: string, folder: string, uids: number[]) =>
+    call<null>("delete_messages", { accountId, folder, uids }),
+  sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
+  saveAttachment: (accountId: string, folder: string, uid: number, index: number) =>
+    call<string | null>("save_attachment", { accountId, folder, uid, index }),
+};
+
+const EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+/** Open an http(s)/mailto link in the system handler. Other schemes are ignored. */
+export async function openExternal(href: string): Promise<boolean> {
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return false;
+  }
+  if (!EXTERNAL_PROTOCOLS.has(url.protocol)) return false;
+  if (isTauri) {
+    await openUrl(url.href);
+  } else {
+    window.open(url.href, "_blank", "noopener,noreferrer");
+  }
+  return true;
+}

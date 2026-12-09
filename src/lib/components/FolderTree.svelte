@@ -1,0 +1,150 @@
+<script lang="ts">
+  import { folderRole, type FolderNode } from "$lib/format";
+  import Icon from "./Icon.svelte";
+  import FolderTree from "./FolderTree.svelte";
+
+  interface Props {
+    nodes: FolderNode[];
+    depth?: number;
+    selectedPath: string | null;
+    onselect: (path: string) => void;
+  }
+  let { nodes, depth = 0, selectedPath, onselect }: Props = $props();
+
+  let collapsed = $state<Record<string, boolean>>({});
+
+  const ROLE_ICONS: Record<string, string> = {
+    inbox: "inbox",
+    sent: "sent",
+    drafts: "drafts",
+    trash: "trash",
+    junk: "junk",
+    archive: "archive",
+    all: "all",
+  };
+</script>
+
+<ul role={depth === 0 ? "tree" : "group"} class="tree" aria-label={depth === 0 ? "Folders" : undefined}>
+  {#each nodes as node (node.key)}
+    {@const role = node.folder ? folderRole(node.folder) : null}
+    {@const selectable = !!node.folder?.selectable}
+    {@const hasChildren = node.children.length > 0}
+    {@const isOpen = !collapsed[node.key]}
+    <li
+      role="treeitem"
+      aria-selected={selectedPath === node.folder?.path}
+      aria-expanded={hasChildren ? isOpen : undefined}
+    >
+      <div class={["row", selectedPath === node.folder?.path && selectable && "selected"]} style:padding-inline-start="{8 + depth * 14}px">
+        {#if hasChildren}
+          <button
+            type="button"
+            class="twisty"
+            aria-label={isOpen ? `Collapse ${node.name}` : `Expand ${node.name}`}
+            onclick={() => (collapsed[node.key] = isOpen)}
+          >
+            <Icon name={isOpen ? "chevronDown" : "chevronRight"} size={12} />
+          </button>
+        {:else}
+          <span class="twisty-space"></span>
+        {/if}
+        <button
+          type="button"
+          class="label"
+          disabled={!selectable}
+          title={node.folder?.path ?? node.key}
+          onclick={() => node.folder && onselect(node.folder.path)}
+        >
+          <Icon name={(role && ROLE_ICONS[role]) || "folder"} size={15} />
+          <span class="name">{node.name}</span>
+        </button>
+      </div>
+      {#if hasChildren && isOpen}
+        <FolderTree nodes={node.children} depth={depth + 1} {selectedPath} {onselect} />
+      {/if}
+    </li>
+  {/each}
+</ul>
+
+<style>
+  .tree {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin: 1px 0;
+    border-radius: var(--radius-sm);
+    transition: background-color var(--dur-fast) var(--ease);
+  }
+  .row:hover {
+    background: var(--nav-hover);
+  }
+  .row.selected {
+    background: var(--nav-selected);
+  }
+  .row.selected::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--nav-edge);
+  }
+  .twisty,
+  .twisty-space {
+    flex: none;
+    width: 16px;
+    height: 16px;
+  }
+  .twisty {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--nav-text-secondary);
+  }
+  .twisty:hover {
+    color: var(--nav-text);
+  }
+  .label {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 5px 8px 5px 2px;
+    border: 0;
+    background: transparent;
+    color: var(--nav-text);
+    text-align: start;
+  }
+  .label :global(svg) {
+    color: var(--nav-text-secondary);
+  }
+  .selected .label :global(svg) {
+    color: var(--nav-edge);
+  }
+  .label:disabled {
+    color: var(--nav-text-secondary);
+  }
+  .label:focus-visible,
+  .twisty:focus-visible {
+    outline: 2px solid var(--nav-focus);
+    outline-offset: -2px;
+    border-radius: var(--radius-sm);
+  }
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+</style>
