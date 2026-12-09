@@ -1,5 +1,6 @@
 <script lang="ts">
   import { folderRole, type FolderNode } from "$lib/format";
+  import type { Folder } from "$lib/types";
   import Icon from "./Icon.svelte";
   import FolderTree from "./FolderTree.svelte";
 
@@ -11,8 +12,9 @@
     onselect: (path: string) => void;
     /** Unread count for a folder path; 0 hides the badge. */
     unseen?: (path: string) => number;
+    onoptions?: (folder: Folder, x: number, y: number) => void;
   }
-  let { nodes, accountId, depth = 0, selectedPath, onselect, unseen }: Props = $props();
+  let { nodes, accountId, depth = 0, selectedPath, onselect, unseen, onoptions }: Props = $props();
 
   let collapsed = $state<Record<string, boolean>>({});
 
@@ -66,9 +68,15 @@
             <span class="badge num" aria-label="{unseen(node.folder.path)} unread">{unseen(node.folder.path)}</span>
           {/if}
         </button>
+        {#if node.folder && onoptions}
+          <button type="button" class="options" aria-label="Folder options for {node.folder.path}" aria-haspopup="menu" onclick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            if (node.folder) onoptions?.(node.folder, rect.left, rect.bottom + 4);
+          }}><Icon name="more" size={15} /></button>
+        {/if}
       </div>
       {#if hasChildren && isOpen}
-        <FolderTree nodes={node.children} {accountId} depth={depth + 1} {selectedPath} {onselect} {unseen} />
+        <FolderTree nodes={node.children} {accountId} depth={depth + 1} {selectedPath} {onselect} {unseen} {onoptions} />
       {/if}
     </li>
   {/each}
@@ -150,6 +158,19 @@
     outline-offset: -2px;
     border-radius: var(--radius-sm);
   }
+  .options {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--nav-text-secondary);
+  }
+  .options:hover { background: var(--nav-hover); color: var(--nav-text); }
+  .options:focus-visible { outline: 2px solid var(--nav-focus); outline-offset: -2px; }
   .name {
     flex: 1;
     min-width: 0;

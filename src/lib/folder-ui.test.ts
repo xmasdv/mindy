@@ -1,0 +1,50 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "./api";
+import { mail } from "./store.svelte";
+import { canManageFolder, deletionMessage, deleteIfConfirmed } from "./folder-actions";
+import type { Folder } from "./types";
+
+const folder = (path: string, role: string | null = null): Folder => ({ path, name: path, role, delimiter: "/", selectable: true });
+
+describe("folder controls", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    mail.current = { accountId: "a", folder: "Work/Child" };
+    mail.unified = false;
+    mail.folders = { a: [folder("Work"), folder("Work/Child")] };
+  });
+  it("only offers management for ordinary folders without protected descendants", () => {
+    expect(canManageFolder(folder("Work"), [folder("Work")])).toBe(true);
+    expect(canManageFolder(folder("inbox"), [folder("inbox")])).toBe(false);
+    expect(canManageFolder(folder("Sent", "sent"), [folder("Sent", "sent")])).toBe(false);
+    expect(canManageFolder(folder("Work"), [folder("Work"), folder("Work/Sent", "sent")])).toBe(false);
+  });
+  it("names account and folder, warns of contents, and cancellation invokes nothing", async () => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    expect(deletionMessage("ana@example.test", "Work")).toContain("ana@example.test");
+    expect(deletionMessage("ana@example.test", "Work")).toContain("Work");
+    expect(deletionMessage("ana@example.test", "Work")).toMatch(/contents/i);
+    await deleteIfConfirmed(false, "a", "Work", remove);
+    expect(remove).not.toHaveBeenCalled();
+    await deleteIfConfirmed(true, "a", "Work", remove);
+    expect(remove).toHaveBeenCalledExactlyOnceWith("a", "Work");
+  });
+  it("clears the affected current subtree only after successful rename or delete", async () => {
+    vi.spyOn(mail, "loadFolders").mockResolvedValue([]);
+    const rename = vi.spyOn(api, "renameFolder").mockResolvedValue(null);
+    const del = vi.spyOn(api, "deleteFolder").mockResolvedValue(null);
+    await mail.renameFolder("a", "Work", "Projects");
+    expect(rename).toHaveBeenCalledExactlyOnceWith("a", "Work", "Projects");
+    expect(mail.current).toBeNull();
+    mail.current = { accountId: "b", folder: "Work" };
+    await mail.deleteFolder("a", "Work");
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Work");
+    expect(mail.current).toEqual({ accountId: "b", folder: "Work" });
+    mail.current = { accountId: "a", folder: "Work" };
+    del.mockRejectedValueOnce(new Error("offline"));
+    await expect(mail.deleteFolder("a", "Work")).rejects.toThrow("offline");
+    expect(mail.current).toEqual({ accountId: "a", folder: "Work" });
+    await mail.deleteFolder("a", "Work");
+    expect(mail.current).toBeNull();
+  });
+});

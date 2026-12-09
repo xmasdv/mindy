@@ -63,6 +63,9 @@ export const api = {
     call<Account>("add_google_account", { loginHint: loginHint || null }),
   removeAccount: (accountId: string) => call<null>("remove_account", { accountId }),
   listFolders: (accountId: string) => call<Folder[]>("list_folders", { accountId }),
+  createFolder: (accountId: string, name: string) => call<null>("create_folder", { accountId, name }),
+  renameFolder: (accountId: string, folder: string, name: string) => call<null>("rename_folder", { accountId, folder, name }),
+  deleteFolder: (accountId: string, folder: string) => call<null>("delete_folder", { accountId, folder }),
   listMessages: (accountId: string, folder: string, page: number, pageSize = PAGE_SIZE) =>
     call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
   folderStatus: (accountId: string, folders: string[]) =>

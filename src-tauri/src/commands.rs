@@ -141,6 +141,30 @@ pub async fn list_folders(state: State<'_, AppState>, account_id: String) -> App
 }
 
 #[tauri::command]
+pub async fn create_folder(state: State<'_, AppState>, account_id: String, name: String) -> AppResult<()> {
+    state.with_session_once(&account_id, |s| {
+        let name = name.clone();
+        Box::pin(async move { imap::mutate_folder(s, crate::folder_management::Mutation::Create(&name)).await })
+    }).await
+}
+
+#[tauri::command]
+pub async fn rename_folder(state: State<'_, AppState>, account_id: String, folder: String, name: String) -> AppResult<()> {
+    state.with_session_once(&account_id, |s| {
+        let (folder, name) = (folder.clone(), name.clone());
+        Box::pin(async move { imap::mutate_folder(s, crate::folder_management::Mutation::Rename(&folder, &name)).await })
+    }).await
+}
+
+#[tauri::command]
+pub async fn delete_folder(state: State<'_, AppState>, account_id: String, folder: String) -> AppResult<()> {
+    state.with_session_once(&account_id, |s| {
+        let folder = folder.clone();
+        Box::pin(async move { imap::mutate_folder(s, crate::folder_management::Mutation::Delete(&folder)).await })
+    }).await
+}
+
+#[tauri::command]
 pub async fn list_messages(
     state: State<'_, AppState>,
     account_id: String,
