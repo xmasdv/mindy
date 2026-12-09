@@ -12,6 +12,12 @@ Fork work is archived at tag `archive/thunderbird-fork` (commit `dcc38b5`).
 - S5: "IMAP + gmail oauth" — generic IMAP/SMTP with password, plus Gmail via OAuth2 (PKCE loopback, XOAUTH2).
 - S6: "La que sea mas rapida, mas fluida, moderna y sencilla de mantener." — decision: Tauri 2 + Svelte 5, Rust backend; HTML mail sanitized, scripts disabled, remote content blocked by default.
 - S7: "Reemplazar el contenido de este repo" — remove fork tooling (patches, overlay, tools, config, branding, sources.lock) on branch `feat/rust-mvp`.
+- S8: "hay que corregir los accesos rapidos de teclas como los tiene thundirbird ctrl R, ctrl N etc" — Thunderbird shortcuts: Ctrl+N/Ctrl+M new message, Ctrl+R reply, Ctrl+Shift+R reply all, Ctrl+L forward, Ctrl+K/Ctrl+F search, Ctrl+Enter send, M toggle read, S toggle star, Delete delete, F5 refresh.
+- S9: "Faltan firmas en html (que se puedan guardar varias.)" — multiple saved HTML signatures, a default per account, rich-text composer sending HTML + plain-text alternative.
+- S10: "Falta calendario, y agenda de contactos." — answer: "Google (Calendar + Contacts vía OAuth)".
+- S11: "todo lo que puedas agregar que consideres que pueda reemplazar mañana mismo emclient" — answer (imprescindibles): "Adjuntar archivos al redactar", "Bandeja unificada + notificaciones".
+- S12: "Tambien quiero algunos themes, minimamente uno claro ademas del actual dark." — light, dark, and follow-system.
+- S13: "Y que las imagenes de los correos se puedan descargar con mi aprobacion." — remote images blocked by default; per-message "show" and "always for this sender"; trusted senders stored in settings.
 
 ## Tasks
 
@@ -20,7 +26,11 @@ Fork work is archived at tag `archive/thunderbird-fork` (commit `dcc38b5`).
 - T3 [S5] Gmail OAuth2 PKCE loopback + XOAUTH2 for IMAP/SMTP — inline — Risk: item 2 — commit: pending
 - T4 [S4] SMTP send/reply, flags, move, delete, server-side search — inline — commit: pending
 - T5 [S2,S6] Svelte UI: account setup, folder tree, list, reader, composer — inline — commit: pending
-- T6 [S1,S2] Windows CI build + preview release workflow, docs refresh — inline — Risk: item 5 — commit: pending
+- T6 [S1,S2] Windows CI build + preview release workflow, docs refresh — inline — Risk: item 5 — commit: 0b37777 (docs), 5b44864 (ci), 81a270e (icons); release waits for user push + tag
+- T7 [S8,S12,S13] Thunderbird shortcuts, light/dark/system themes, remote images with approval — worker (worktree) — Risk: item 2 (remote content guard) — commit: pending
+- T8 [S9,S11] Rich-text composer, multiple HTML signatures, file attachments (compose and forward) — worker (worktree) — commit: pending
+- T9 [S11] Unified inbox and desktop notifications via IMAP IDLE — worker (worktree) — Risk: item 4 (background sessions) — commit: pending
+- T10 [S10] Google Calendar and Contacts via OAuth — after T7-T9 — blocked on user Google OAuth client — commit: pending
 
 ## Log
 
@@ -46,4 +56,6 @@ Fork work is archived at tag `archive/thunderbird-fork` (commit `dcc38b5`).
 - L7: Local toolchain: Git Bash `/usr/bin/link` shadowed MSVC; VS 2022 Build Tools lacked the VC workload, added via VS installer `modify` with user approval. Run cargo through the MSVC environment (vcvars64) or from PowerShell.
 - L8: Independent verifier (gentle-ai-verify) on the backend found: `secrets.rs` ignored by `.gitignore` (blocker), IMAP NO/BAD treated as connection loss with unsafe retries of move/delete/append, removal order, Debug leaks, CSS `src(`, loopback stall. All fixed (renamed to `keychain.rs`; 54 tests). Backend history split into commits a56a8ee (build), b19f9d7 (core), 0501b03 (auth), 5facb04 (mail), 89efc8c (backend), then 113289c (ui), 0b37777 (docs); pre-split backup branch `backup/rust-mvp-unsplit`.
 - L9: Native review: single backend commit exceeded the lens context budget; after splitting, the user declined consent for b19f9d7 and chose "Saltear la review nativa en todos" for the MVP. Native review is pending before a stable release.
+- L10: User test with real Gmail (app password): folders, list, HTML reader OK. Then: "buscar funciona despues de dar enter / responder funciona (hay que corregir los accesos rapidos de teclas como los tiene thundirbird ctrl R, ctrl N etc) / compose ok. Faltan firmas en html (que se puedan guardar varias.) / ya me he enviado correo ok. / Falta calendario, y agenda de contactos. Y todo lo que puedas agregar que consideres que pueda reemplazar mañana mismo emclient que no lo soporto. Tambien quiero algunos themes, minimamente uno claro ademas del actual dark. Y que las imagenes de los correos se puedan descargar con mi aprobacion."
+- L11: Answers: calendar/contacts "Google (Calendar + Contacts vía OAuth)"; must-haves "Adjuntar archivos al redactar", "Bandeja unificada + notificaciones"; order "Correo primero, después calendario/contactos".
 - L5: Constraint: Gmail OAuth in Google "testing" mode allows max 100 test users and 7-day refresh tokens until Google verification; the user must create the Google Cloud OAuth client.
