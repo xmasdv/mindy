@@ -27,9 +27,9 @@ Fork work is archived at tag `archive/thunderbird-fork` (commit `dcc38b5`).
 - T4 [S4] SMTP send/reply, flags, move, delete, server-side search — inline — commit: pending
 - T5 [S2,S6] Svelte UI: account setup, folder tree, list, reader, composer — inline — commit: pending
 - T6 [S1,S2] Windows CI build + preview release workflow, docs refresh — inline — Risk: item 5 — commit: 0b37777 (docs), 5b44864 (ci), 81a270e (icons); release waits for user push + tag
-- T7 [S8,S12,S13] Thunderbird shortcuts, light/dark/system themes, remote images with approval — worker (worktree) — Risk: item 2 (remote content guard) — commit: pending
-- T8 [S9,S11] Rich-text composer, multiple HTML signatures, file attachments (compose and forward) — worker (worktree) — commit: pending
-- T9 [S11] Unified inbox and desktop notifications via IMAP IDLE — worker (worktree) — Risk: item 4 (background sessions) — commit: pending
+- T7 [S8,S12,S13] Thunderbird shortcuts, light/dark/system themes, remote images with approval — worker (worktree) — Risk: item 2 (remote content guard) — commit: feat/t7-ux fast-forward into feat/rust-mvp
+- T8 [S9,S11] Rich-text composer, multiple HTML signatures, file attachments (compose and forward) — worker (worktree) — commit: a283c9b (merge)
+- T9 [S11] Unified inbox and desktop notifications via IMAP IDLE — worker (worktree) — Risk: item 4 (background sessions) — commit: 0ae6e49 (merge)
 - T10 [S10] Google Calendar and Contacts via OAuth — after T7-T9 — blocked on user Google OAuth client — commit: pending
 
 ## Log

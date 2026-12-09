@@ -100,16 +100,20 @@
   --overlay-shadow: 0 1px 2px rgba(5, 27, 64, 0.06), 0 8px 24px rgba(5, 27, 64, 0.12);
   --overlay-shadow-modal: 0 2px 6px rgba(5, 27, 64, 0.08), 0 24px 64px rgba(5, 27, 64, 0.22);
 
-  /* Structural sidebar (navy) */
-  --nav-bg: var(--brand-navy-950);
-  --nav-bg-rail: var(--brand-navy-900);
-  --nav-text: #e8edf4;
-  --nav-text-secondary: #9fb0c6;
-  --nav-hover: rgba(255, 255, 255, 0.06);
-  --nav-selected: rgba(14, 165, 164, 0.2);
-  --nav-edge: var(--brand-teal-500);
-  --nav-border: rgba(255, 255, 255, 0.08);
-  --nav-focus: #7aa7ff;
+  /* Sidebar (light: warm surface with ink text; dark theme overrides) */
+  --nav-bg: var(--warm-surface);
+  --nav-bg-rail: #efebe2;
+  --nav-text: var(--ink-900);
+  --nav-text-secondary: var(--ink-600);
+  --nav-hover: rgba(23, 32, 51, 0.05);
+  --nav-selected: rgba(10, 127, 125, 0.12);
+  --nav-edge: var(--brand-teal-600);
+  --nav-border: var(--warm-line);
+  --nav-focus: #2563eb;
+  --nav-badge: rgba(10, 127, 125, 0.16);
+  --nav-chip: rgba(23, 32, 51, 0.06);
+  --nav-scrollbar: rgba(23, 32, 51, 0.22);
+  --nav-danger: #b42318;
 
   /* Skeleton */
   --skeleton: rgba(23, 32, 51, 0.07);
@@ -179,6 +183,12 @@
     --nav-hover: rgba(255, 255, 255, 0.05);
     --nav-selected: rgba(14, 165, 164, 0.18);
     --nav-border: rgba(255, 255, 255, 0.07);
+    --nav-edge: var(--brand-teal-500);
+    --nav-focus: #7aa7ff;
+    --nav-badge: rgba(14, 165, 164, 0.28);
+    --nav-chip: rgba(255, 255, 255, 0.08);
+    --nav-scrollbar: rgba(255, 255, 255, 0.18);
+    --nav-danger: #ffb4ab;
 
     --skeleton: rgba(230, 235, 242, 0.07);
     --skeleton-shine: rgba(230, 235, 242, 0.03);

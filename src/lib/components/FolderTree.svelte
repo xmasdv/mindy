@@ -159,7 +159,7 @@
     min-width: 18px;
     padding: 0 6px;
     border-radius: var(--radius-pill);
-    background: rgba(14, 165, 164, 0.28);
+    background: var(--nav-badge);
     color: var(--nav-text);
     font-size: var(--text-xs);
     font-weight: 600;

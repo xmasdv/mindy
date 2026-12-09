@@ -212,7 +212,7 @@
     flex: 1;
     overflow-y: auto;
     padding: var(--space-1) var(--space-2) var(--space-3);
-    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+    scrollbar-color: var(--nav-scrollbar) transparent;
   }
   .unified {
     display: flex;
@@ -247,7 +247,7 @@
     min-width: 18px;
     padding: 0 6px;
     border-radius: var(--radius-pill);
-    background: rgba(14, 165, 164, 0.28);
+    background: var(--nav-badge);
     color: var(--nav-text);
     font-size: var(--text-xs);
     font-weight: 600;
@@ -289,7 +289,7 @@
     width: 24px;
     height: 24px;
     border-radius: var(--radius-pill);
-    background: rgba(14, 165, 164, 0.22);
+    background: var(--nav-badge);
     color: var(--nav-text);
     font-size: var(--text-xs);
     font-weight: 600;
@@ -352,7 +352,7 @@
   .nav-skel {
     display: block;
     height: 10px;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--nav-chip);
     background-image: none;
   }
   .folder-error {
@@ -361,7 +361,7 @@
     gap: 4px;
     padding: 6px 10px 6px 26px;
     font-size: var(--text-sm);
-    color: #ffb4ab;
+    color: var(--nav-danger);
     overflow-wrap: anywhere;
   }
   .link {
