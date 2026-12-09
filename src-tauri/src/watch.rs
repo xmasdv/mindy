@@ -206,7 +206,8 @@ async fn watch_inbox(
 /// watcher keeps running with notifications off so badges stay current.
 fn announce_new(app: &AppHandle, account: &Account, messages: Vec<NewMessage>) {
     if app.state::<NotificationSettings>().enabled() {
-        for notice in notifications::plan(&account.email, &messages) {
+        let locale = app.state::<crate::language::Language>().read();
+        for notice in notifications::plan(&account.email, &messages, locale) {
             if let Err(e) = app.notification().builder().title(notice.title).body(notice.body).show() {
                 eprintln!("mindy: could not show a notification: {e}");
             }

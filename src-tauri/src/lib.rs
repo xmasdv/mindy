@@ -6,6 +6,7 @@ pub mod folder_management;
 pub mod imap;
 pub mod identities;
 pub mod keychain;
+pub mod language;
 pub mod model;
 pub mod notifications;
 pub mod oauth;
@@ -99,6 +100,7 @@ pub fn run() {
                 Arc::new(keychain::KeyringStore),
             ));
             app.manage(notifications::NotificationSettings::new(notifications::SettingsStore::new(&dir)));
+            app.manage(language::Language::new(&dir));
             // One background INBOX watcher per account (IMAP IDLE).
             let watchers = watch::Watchers::default();
             for id in &account_ids {
@@ -121,6 +123,8 @@ pub fn run() {
             commands::list_messages,
             commands::folder_status,
             commands::list_unified_inbox,
+            commands::read_language,
+            commands::set_language,
             commands::get_notifications_enabled,
             commands::set_notifications_enabled,
             commands::search_messages,

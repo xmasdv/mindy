@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
+use crate::language::Locale;
 
 const FILE_NAME: &str = "notifications.json";
 
@@ -31,14 +32,17 @@ pub struct Notice {
 
 /// The desktop notifications for a batch of new messages: one
 /// "<sender>: <subject>" each, or a single summary above [`GROUP_AFTER`].
-pub fn plan(account_label: &str, messages: &[NewMessage]) -> Vec<Notice> {
+pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale) -> Vec<Notice> {
     if messages.is_empty() {
         return Vec::new();
     }
     if messages.len() > GROUP_AFTER {
         return vec![Notice {
             title: account_label.to_string(),
-            body: format!("{} new messages", messages.len()),
+            body: match locale {
+                Locale::En => format!("{} new messages", messages.len()),
+                Locale::Es419 => format!("{} mensajes nuevos", messages.len()),
+            },
         }];
     }
     messages
@@ -50,8 +54,8 @@ pub fn plan(account_label: &str, messages: &[NewMessage]) -> Vec<Notice> {
                 title: account_label.to_string(),
                 body: format!(
                     "{}: {}",
-                    if from.is_empty() { "Unknown sender" } else { from },
-                    if subject.is_empty() { "(no subject)" } else { subject },
+                    if from.is_empty() { match locale { Locale::En => "Unknown sender", Locale::Es419 => "Remitente desconocido" } } else { from },
+                    if subject.is_empty() { match locale { Locale::En => "(no subject)", Locale::Es419 => "(sin asunto)" } } else { subject },
                 ),
             }
         })
@@ -153,7 +157,7 @@ mod tests {
     #[test]
     fn up_to_three_messages_get_one_notification_each() {
         let batch = vec![new_message(1, "Ana", "Lunch?"), new_message(2, "Bob", "Invoice")];
-        let notices = plan("me@example.com", &batch);
+        let notices = plan("me@example.com", &batch, Locale::En);
         assert_eq!(
             notices,
             vec![
@@ -161,25 +165,35 @@ mod tests {
                 Notice { title: "me@example.com".into(), body: "Bob: Invoice".into() },
             ]
         );
-        assert_eq!(plan("x", &[new_message(1, "A", "s"), new_message(2, "B", "s"), new_message(3, "C", "s")]).len(), 3);
+        assert_eq!(plan("x", &[new_message(1, "A", "s"), new_message(2, "B", "s"), new_message(3, "C", "s")], Locale::En).len(), 3);
     }
 
     #[test]
     fn more_than_three_messages_are_grouped() {
         let batch: Vec<_> = (1..=4).map(|i| new_message(i, "Ana", "Hi")).collect();
-        let notices = plan("me@example.com", &batch);
+        let notices = plan("me@example.com", &batch, Locale::En);
         assert_eq!(notices, vec![Notice { title: "me@example.com".into(), body: "4 new messages".into() }]);
     }
 
     #[test]
     fn blank_sender_and_subject_get_readable_fallbacks() {
-        let notices = plan("me@example.com", &[new_message(1, "  ", "")]);
+        let notices = plan("me@example.com", &[new_message(1, "  ", "")], Locale::En);
         assert_eq!(notices[0].body, "Unknown sender: (no subject)");
     }
 
     #[test]
     fn no_messages_means_no_notifications() {
-        assert!(plan("me@example.com", &[]).is_empty());
+        assert!(plan("me@example.com", &[], Locale::En).is_empty());
+    }
+
+    #[test]
+    fn spanish_notices_translate_only_authored_text() {
+        let notice = plan("cuenta", &[new_message(1, "", "")], Locale::Es419);
+        assert_eq!(notice[0].body, "Remitente desconocido: (sin asunto)");
+        let notice = plan("cuenta", &[new_message(1, "Alice", "Subject")], Locale::Es419);
+        assert_eq!(notice[0].body, "Alice: Subject");
+        let batch: Vec<_> = (1..=4).map(|i| new_message(i, "Alice", "Subject")).collect();
+        assert_eq!(plan("cuenta", &batch, Locale::Es419)[0].body, "4 mensajes nuevos");
     }
 
     #[test]

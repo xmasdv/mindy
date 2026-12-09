@@ -2,7 +2,7 @@
 //! the IMAP server; nothing fetched is written to disk except an attachment
 //! the user explicitly saves.
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -16,6 +16,7 @@ use crate::model::{
     OutgoingMessage, Security, ServerConfig,
 };
 use crate::notifications::NotificationSettings;
+use crate::language::Language;
 use crate::oauth::{self, GoogleClient};
 use crate::signatures::{Signature, SignatureStore, Signatures};
 use crate::smtp;
@@ -245,6 +246,16 @@ pub async fn list_unified_inbox(
     let merged = unified::merge(pages, page_size as usize);
     let cursor = unified::next_cursor(&cursor, &merged);
     Ok(UnifiedPage { messages: merged.messages, cursor, failures, total })
+}
+
+#[tauri::command]
+pub fn read_language(language: State<'_, Language>) -> &'static str {
+    language.read().as_str()
+}
+
+#[tauri::command]
+pub fn set_language(language: State<'_, Language>, locale: String) -> AppResult<()> {
+    language.set(&locale)
 }
 
 #[tauri::command]
@@ -550,7 +561,8 @@ pub async fn save_attachment(
 #[tauri::command]
 pub async fn export_message(app: AppHandle, state: State<'_, AppState>, account_id: String, folder: String, uid: u32) -> AppResult<Option<String>> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog().file().set_file_name("message.eml").add_filter("Email message", &["eml"]).save_file(move |picked| { let _ = tx.send(picked); });
+    let filter = app.state::<Language>().read().export_filter();
+    app.dialog().file().set_file_name("message.eml").add_filter(filter, &["eml"]).save_file(move |picked| { let _ = tx.send(picked); });
     let path = rx.await.ok().flatten().map(|picked| picked.into_path()
         .map_err(|e| AppError::Invalid(format!("Cannot save to that location: {e}")))).transpose()?;
     export_selected(path, || async {
