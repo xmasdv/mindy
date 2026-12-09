@@ -4,6 +4,7 @@
   import { applySignature, composeHtml } from "$lib/editor/extensions";
   import { formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "$lib/format";
   import { mail } from "$lib/store.svelte";
+  import { createUndoSend } from "$lib/undo-send";
   import type { AttachmentFile } from "$lib/types";
   import { onMount, untrack } from "svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
@@ -22,6 +23,13 @@
   let draft = $state<ComposeDraft>({ ...start, references: [...start.references] });
   let showCcBcc = $state(!!(start.cc || start.bcc));
   let sending = $state(false);
+  let pending = $state(false);
+  let uncertain = $state(false);
+  let confirmRetry = $state(false);
+  const delayedSend = createUndoSend(async (dispatch: () => Promise<void>) => {
+    pending = false;
+    await dispatch();
+  }, 5000);
   let error = $state<string | null>(null);
   let confirmDiscard = $state(false);
   let toEl = $state<HTMLInputElement>();
@@ -87,6 +95,7 @@
     }
     return () => {
       alive = false;
+      delayedSend.cancel();
       unlisten?.();
     };
   });
@@ -107,6 +116,10 @@
   }
 
   function requestClose() {
+    if (pending) {
+      delayedSend.cancel();
+      return;
+    }
     if (sending) return;
     if (dirty) confirmDiscard = true;
     else close();
@@ -151,8 +164,12 @@
     }
   }
 
-  async function send() {
+  async function send(retryConfirmed = false) {
     if (sending) return;
+    if (uncertain && !retryConfirmed) {
+      confirmRetry = true;
+      return;
+    }
     error = null;
     const to = parseAddressList(draft.to);
     const cc = parseAddressList(draft.cc);
@@ -177,26 +194,26 @@
       error = `Attachments total ${formatSize(attachmentBytes)}; the limit is 25 MB.`;
       return;
     }
+    const forward = draft.forward;
+    const snapshot = $state.snapshot(draft) as ComposeDraft;
+    const content = {
+      html: editor.getHTML(),
+      text: editor.getText(),
+      attachments: files.map((f) => ({ path: f.path })),
+      forward: forward && forwarded.length
+        ? { accountId: forward.accountId, folder: forward.folder, uid: forward.uid, indexes: forwarded.map((f) => f.index) }
+        : null,
+    };
     sending = true;
+    pending = true;
     try {
-      const forward = draft.forward;
-      await mail.send(
-        $state.snapshot(draft) as ComposeDraft,
-        { to, cc, bcc },
-        {
-          html: editor.getHTML(),
-          text: editor.getText(),
-          attachments: files.map((f) => ({ path: f.path })),
-          forward:
-            forward && forwarded.length
-              ? { accountId: forward.accountId, folder: forward.folder, uid: forward.uid, indexes: forwarded.map((f) => f.index) }
-              : null,
-        },
-      );
-      close();
+      const result = await delayedSend.start(() => mail.send(snapshot, { to, cc, bcc }, content));
+      if (result === "sent") close();
     } catch (e) {
-      error = errorMessage(e);
+      uncertain = true;
+      error = `Delivery may have succeeded. Check Sent before retrying. ${errorMessage(e)}`;
     } finally {
+      pending = false;
       sending = false;
     }
   }
@@ -221,7 +238,7 @@
   >
     <header>
       <h2>{TITLES[draft.mode]}</h2>
-      <button class="icon-btn" type="button" aria-label="Close" onclick={requestClose} disabled={sending}><Icon name="x" /></button>
+      <button class="icon-btn" type="button" aria-label="Close" onclick={requestClose} disabled={sending && !pending}><Icon name="x" /></button>
     </header>
 
     <div class="fields">
@@ -302,9 +319,13 @@
       <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
     {/if}
 
+    {#if pending}
+      <p class="note" role="status">Sending in 5 seconds. Undo or close to cancel and keep editing.</p>
+    {/if}
     <footer>
+      {#if pending}<button class="btn" type="button" onclick={() => delayedSend.cancel()}>Undo send</button>{/if}
       <button class="btn primary" type="submit" disabled={sending || !editorReady || overLimit}>
-        {#if sending}<span class="spinner"></span> Sending…{:else}<Icon name="sent" size={15} /> Send{/if}
+        {#if pending}Waiting…{:else if sending}<span class="spinner"></span> Sending…{:else}<Icon name="sent" size={15} /> Send{/if}
       </button>
       <span class="hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
       <button class="btn quiet" type="button" onclick={attach} disabled={sending} title="Attach files"><Icon name="paperclip" size={15} /> Attach</button>
@@ -329,6 +350,17 @@
       close();
     }}
     oncancel={() => (confirmDiscard = false)}
+  />
+{/if}
+
+{#if confirmRetry}
+  <ConfirmDialog
+    title="Send again?"
+    message="The previous delivery may have succeeded. Check Sent first to avoid sending a duplicate."
+    confirmLabel="Send again"
+    danger
+    onconfirm={() => { confirmRetry = false; void send(true); }}
+    oncancel={() => (confirmRetry = false)}
   />
 {/if}
 

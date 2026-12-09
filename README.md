@@ -11,6 +11,7 @@ Mindy is **always online**. It talks to your mail server over IMAP for every ope
 - Folders, message lists, and messages are fetched from the server on demand and kept only in memory while the app runs.
 - Recipient suggestions in To, Cc and Bcc use addresses from messages loaded for the selected account during this session only. Type a name or address, use the arrow keys and Enter or click a suggestion; Escape dismisses it. Manual comma-separated addresses still work.
 - Sending uses your provider's SMTP server. The composer is rich text (HTML plus a plain-text alternative), supports several saved HTML signatures with a default per account, and attaches files (up to 25 MB per message); forwards include the original attachments.
+- Send waits five seconds before contacting SMTP. Choose **Undo send** or close the composer during that delay to cancel and keep editing; closing the app during the delay loses the memory-only message. Once dispatch begins it cannot be undone. If sending reports an error, delivery may still have succeeded: check Sent before explicitly choosing to send again, to avoid duplicates.
 - Passwords and OAuth tokens live in the operating system's credential store (Windows Credential Manager, macOS Keychain, Secret Service on Linux), never in plain files.
 - Account settings (server names, ports, display names) and signatures are the only data Mindy writes to disk.
 
