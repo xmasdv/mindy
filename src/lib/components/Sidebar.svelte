@@ -125,6 +125,7 @@
             {:else if folders}
               <FolderTree
                 nodes={buildFolderTree(folders)}
+                accountId={account.id}
                 selectedPath={mail.current?.accountId === account.id ? mail.current.folder : null}
                 onselect={(path) => mail.selectFolder(account.id, path)}
                 unseen={(path) => mail.unseenOf(account.id, path)}

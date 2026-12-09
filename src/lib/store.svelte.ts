@@ -1,5 +1,6 @@
 // In-memory application state. Mail data never leaves memory (S4).
 import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
+import { selectRow } from "./selection";
 import { emptyDraft, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { toasts } from "./toast.svelte";
 import type {
@@ -77,6 +78,12 @@ class MailStore {
 
   searchActive = $state(false);
   searchQuery = $state("");
+
+  selectedRows = $state<number[]>([]);
+  selectionAnchor = $state<number | null>(null);
+  batchBusy = $state(false);
+  dragRows = $state<number[]>([]);
+  private pointerMove: { row: number; pointerId: number; x: number; y: number; dragging: boolean } | null = null;
 
   cursorUid = $state<number | null>(null);
   openUid = $state<number | null>(null);
@@ -320,6 +327,9 @@ class MailStore {
 
   private resetList() {
     this.listToken++;
+    this.selectedRows = [];
+    this.selectionAnchor = null;
+    this.cancelPointerMove();
     this.messages = [];
     this.total = 0;
     this.page = 0;
@@ -459,6 +469,8 @@ class MailStore {
     if (!loc) return;
     if (!q) return this.clearSearch();
     const token = ++this.listToken;
+    this.selectedRows = [];
+    this.selectionAnchor = null;
     this.searchQuery = q;
     this.searchActive = true;
     this.listLoading = true;
@@ -486,11 +498,134 @@ class MailStore {
     }
     this.searchActive = false;
     this.searchQuery = "";
+    this.selectedRows = [];
+    this.selectionAnchor = null;
     await this.loadList();
   }
 
   private keepCursorValid() {
     if (this.cursorUid !== null && !this.messages.some((m) => this.rowId(m) === this.cursorUid)) this.cursorUid = null;
+    const visible = new Set(this.messages.map((m) => this.rowId(m)));
+    this.selectedRows = this.selectedRows.filter((id) => visible.has(id));
+    if (this.selectionAnchor !== null && !visible.has(this.selectionAnchor)) this.selectionAnchor = null;
+  }
+
+  selectRow(row: number, toggle: boolean, range: boolean) {
+    const next = selectRow(this.messages.map((m) => this.rowId(m)), this.selectedRows, this.selectionAnchor, row, toggle, range);
+    this.selectedRows = next.selected;
+    this.selectionAnchor = next.anchor;
+  }
+
+  clickRow(row: number, toggle: boolean, range: boolean) {
+    this.selectRow(row, toggle, range);
+    if (!toggle && !range) void this.open(row);
+  }
+
+  beginPointerMove(row: number, pointerId: number, x: number, y: number) {
+    if (this.batchBusy || !this.find(row)) return;
+    this.cancelPointerMove();
+    this.pointerMove = { row, pointerId, x, y, dragging: false };
+  }
+
+  updatePointerMove(pointerId: number, x: number, y: number): boolean {
+    const gesture = this.pointerMove;
+    if (!gesture || gesture.pointerId !== pointerId) return false;
+    if (!gesture.dragging && Math.hypot(x - gesture.x, y - gesture.y) >= 6) {
+      if (!this.selectedRows.includes(gesture.row)) this.selectRow(gesture.row, false, false);
+      this.dragRows = [...this.selectedRows];
+      gesture.dragging = true;
+    }
+    return gesture.dragging;
+  }
+
+  cancelPointerMove(pointerId?: number) {
+    if (pointerId !== undefined && this.pointerMove?.pointerId !== pointerId) return;
+    this.pointerMove = null;
+    this.dragRows = [];
+  }
+
+  async endPointerMove(pointerId: number, target: { accountId: string; folder: string } | null) {
+    const gesture = this.pointerMove;
+    if (!gesture || gesture.pointerId !== pointerId) return;
+    const rows = [...this.dragRows];
+    this.cancelPointerMove(pointerId);
+    if (!gesture.dragging || !target || this.batchBusy) return;
+    const groups = this.selectedGroups(rows);
+    if (!groups.length || groups.reduce((n, group) => n + group.rows.length, 0) !== rows.length ||
+        groups.some((group) => group.accountId !== target.accountId) ||
+        !this.folders[target.accountId]?.some((folder) => folder.selectable && folder.path === target.folder)) return;
+    await this.moveSelected(target.accountId, target.folder, rows);
+  }
+
+  private selectedGroups(rows = this.selectedRows) {
+    const groups: { accountId: string; folder: string; uids: number[]; rows: number[] }[] = [];
+    for (const row of rows) {
+      const message = this.find(row);
+      const loc = this.locationOf(message);
+      if (!message || !loc) continue;
+      let group = groups.find((g) => g.accountId === loc.accountId && g.folder === loc.folder);
+      if (!group) groups.push((group = { ...loc, uids: [], rows: [] }));
+      group.uids.push(message.uid);
+      group.rows.push(row);
+    }
+    return groups;
+  }
+
+  get selectionAccount(): string | null {
+    const groups = this.selectedGroups();
+    return groups.length && groups.every((g) => g.accountId === groups[0].accountId) ? groups[0].accountId : null;
+  }
+
+  async setSelectedSeen(seen: boolean) {
+    if (this.batchBusy) return;
+    const groups = this.selectedGroups();
+    const view = this.viewKey();
+    this.batchBusy = true;
+    try {
+      for (const g of groups) {
+        try {
+          await api.setFlag(g.accountId, g.folder, g.uids, "seen", seen);
+          if (this.viewKey() === view) for (const row of g.rows) {
+            const m = this.find(row);
+            if (m && this.locationOf(m)?.accountId === g.accountId && this.locationOf(m)?.folder === g.folder && g.uids.includes(m.uid)) m.seen = seen;
+          }
+          if (!seen && this.viewKey() === view && this.openUid !== null && g.rows.includes(this.openUid)) this.closeReader();
+          void this.refreshStatus(g.accountId, [g.folder]);
+        } catch (e) {
+          toasts.error(`Could not mark messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`);
+        }
+      }
+    } finally { this.batchBusy = false; }
+  }
+
+  async moveSelected(accountId: string, target: string, rows = this.selectedRows) {
+    if (this.batchBusy) return;
+    const groups = this.selectedGroups(rows);
+    if (!groups.length || groups.some((g) => g.accountId !== accountId) || !this.folders[accountId]?.some((f) => f.path === target && f.selectable)) {
+      toasts.error("Select messages from the destination account and a valid folder.");
+      return;
+    }
+    const view = this.viewKey();
+    this.batchBusy = true;
+    try {
+      for (const g of groups) {
+        if (g.folder === target) continue;
+        try {
+          await api.moveMessages(g.accountId, g.folder, g.uids, target);
+          for (let i = 0; i < g.rows.length; i++) {
+            this.detailCache.delete(this.cacheKey(g.accountId, g.folder, g.uids[i]));
+            if (this.viewKey() !== view) continue;
+            const m = this.find(g.rows[i]);
+            const loc = this.locationOf(m);
+            if (m && loc?.accountId === g.accountId && loc.folder === g.folder && m.uid === g.uids[i]) this.removeLocal(g.rows[i]);
+          }
+          if (this.viewKey() === view) this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
+          void this.refreshStatus(g.accountId, [g.folder, target]);
+        } catch (e) {
+          toasts.error(`Could not move messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`);
+        }
+      }
+    } finally { this.batchBusy = false; }
   }
 
   /** Finds a list item by row id (its UID outside the unified list). */
