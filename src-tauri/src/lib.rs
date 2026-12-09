@@ -119,6 +119,8 @@ pub fn run() {
             commands::set_notifications_enabled,
             commands::search_messages,
             commands::get_message,
+            commands::get_print_message,
+            commands::export_message,
             commands::list_trusted_senders,
             commands::trust_sender,
             commands::untrust_sender,

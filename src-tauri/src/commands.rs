@@ -278,6 +278,18 @@ pub async fn get_message(
         .await
 }
 
+/// Fetch a separate print view with remote content blocked even for trusted senders.
+#[tauri::command]
+pub async fn get_print_message(state: State<'_, AppState>, account_id: String, folder: String, uid: u32) -> AppResult<MessageDetail> {
+    state.with_session(&account_id, |s| {
+        let folder = folder.clone();
+        Box::pin(async move {
+            let raw = imap::fetch_raw(s, &folder, uid, true).await?;
+            imap::parse_message(&raw, &folder, uid, false, &[])
+        })
+    }).await
+}
+
 #[tauri::command]
 pub fn list_trusted_senders(trusted: State<'_, TrustedSenders>) -> AppResult<Vec<String>> {
     trusted.list()
@@ -481,9 +493,77 @@ pub async fn save_attachment(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
+/// Save the server's original bytes only after the user chooses a destination.
+#[tauri::command]
+pub async fn export_message(app: AppHandle, state: State<'_, AppState>, account_id: String, folder: String, uid: u32) -> AppResult<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_file_name("message.eml").add_filter("Email message", &["eml"]).save_file(move |picked| { let _ = tx.send(picked); });
+    let path = rx.await.ok().flatten().map(|picked| picked.into_path()
+        .map_err(|e| AppError::Invalid(format!("Cannot save to that location: {e}")))).transpose()?;
+    export_selected(path, || async {
+        state.with_session(&account_id, |s| {
+            let folder = folder.clone();
+            Box::pin(async move { imap::fetch_raw(s, &folder, uid, true).await })
+        }).await
+    }).await
+}
+
+async fn export_selected<F, Fut>(path: Option<std::path::PathBuf>, fetch: F) -> AppResult<Option<String>>
+where F: FnOnce() -> Fut, Fut: std::future::Future<Output = AppResult<Vec<u8>>> {
+    let Some(path) = path else { return Ok(None) };
+    let bytes = fetch().await?;
+    tokio::fs::write(&path, &bytes).await.map_err(|e| AppError::Storage(e.to_string()))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn print_view_blocks_remote_images() {
+        let raw = b"From: test@example.test\r\nSubject: fixture\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<img src=\"https://example.test/tracker\"><p>hello</p>";
+        let detail = imap::parse_message(raw, "INBOX", 7, false, &[]).unwrap();
+        assert!(!detail.html.contains("https://example.test/tracker"));
+        assert!(detail.html.contains("hello"));
+    }
+
+    #[tokio::test]
+    async fn export_cancel_does_not_fetch_or_write() {
+        let result = export_selected(None, || async { panic!("cancel must not fetch") }).await.unwrap();
+        assert_eq!(result, None);
+    }
+
+    #[tokio::test]
+    async fn export_writes_exact_original_bytes() {
+        let dir = std::env::temp_dir().join(format!("mindy-export-test-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let path = dir.join("original.eml");
+        let original = b"Subject: synthetic\r\nX-Test: \xff\r\n\r\nbody\x00\r\n".to_vec();
+        let expected = original.clone();
+        let saved = export_selected(Some(path.clone()), || async move { Ok(original) }).await.unwrap();
+        assert_eq!(saved, Some(path.to_string_lossy().into_owned()));
+        assert_eq!(tokio::fs::read(&path).await.unwrap(), expected);
+        tokio::fs::remove_file(path).await.unwrap();
+        tokio::fs::remove_dir(dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn export_failed_fetch_preserves_existing_destination() {
+        let dir = std::env::temp_dir().join(format!("mindy-export-failure-test-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let path = dir.join("existing.eml");
+        let original = b"synthetic existing bytes\x00\xff\r\n";
+        tokio::fs::write(&path, original).await.unwrap();
+        let result = export_selected(Some(path.clone()), || async {
+            Err(AppError::Network("synthetic fetch failure".into()))
+        }).await;
+        let retained = tokio::fs::read(&path).await.unwrap();
+        tokio::fs::remove_file(path).await.unwrap();
+        tokio::fs::remove_dir(dir).await.unwrap();
+        assert!(matches!(result, Err(AppError::Network(ref message)) if message == "synthetic fetch failure"));
+        assert_eq!(retained, original);
+    }
 
     #[test]
     fn attachment_names_cannot_escape_the_chosen_folder() {

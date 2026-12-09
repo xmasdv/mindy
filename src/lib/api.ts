@@ -75,6 +75,10 @@ export const api = {
     call<MessagePage>("search_messages", { accountId, folder, query }),
   getMessage: (accountId: string, folder: string, uid: number, allowRemoteImages = false) =>
     call<MessageDetail>("get_message", { accountId, folder, uid, allowRemoteImages }),
+  getPrintMessage: (accountId: string, folder: string, uid: number) =>
+    call<MessageDetail>("get_print_message", { accountId, folder, uid }),
+  exportMessage: (accountId: string, folder: string, uid: number) =>
+    call<string | null>("export_message", { accountId, folder, uid }),
   listTrustedSenders: () => call<string[]>("list_trusted_senders"),
   trustSender: (email: string) => call<null>("trust_sender", { email }),
   untrustSender: (email: string) => call<null>("untrust_sender", { email }),
