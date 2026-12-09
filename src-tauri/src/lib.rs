@@ -19,6 +19,48 @@ pub mod watch;
 use std::sync::Arc;
 
 use tauri::Manager;
+use base64::Engine;
+
+fn updater_trusted(config: Option<&serde_json::Value>) -> bool {
+    let Some(config) = config else { return false };
+    let key = config.get("pubkey").and_then(|v| v.as_str()).unwrap_or("");
+    let endpoints = config.get("endpoints").and_then(|v| v.as_array());
+    let key_valid = base64::engine::general_purpose::STANDARD.decode(key)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .is_some_and(|text| minisign_verify::PublicKey::decode(&text).is_ok());
+    key_valid && endpoints.is_some_and(|items| !items.is_empty() && items.iter().all(|item| {
+        item.as_str().and_then(|s| url::Url::parse(s).ok()).is_some_and(|url| url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty() && url.password().is_none())
+    }))
+}
+
+#[cfg(test)]
+mod updater_tests {
+    use super::updater_trusted;
+    use serde_json::json;
+    use base64::Engine;
+
+    #[test]
+    fn trust_requires_a_key_and_https_endpoints() {
+        // Public-only test vector from minisign-verify's published documentation.
+        let public = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+        let key = base64::engine::general_purpose::STANDARD.encode(public);
+        let endpoint = "https://example.test/latest.json";
+        assert!(!updater_trusted(None));
+        for invalid in ["", "fixture", "%%%%", "dW50cnVzdGVkIGNvbW1lbnQ6IG9ubHk=", "/w=="] {
+            assert!(!updater_trusted(Some(&json!({"pubkey": invalid, "endpoints": [endpoint]}))), "{invalid}");
+        }
+        assert!(!updater_trusted(Some(&json!({"pubkey": key, "endpoints": []}))));
+        assert!(!updater_trusted(Some(&json!({"pubkey": key, "endpoints": ["http://example.test/latest.json"]}))));
+        assert!(!updater_trusted(Some(&json!({"pubkey": key, "endpoints": ["https://user@example.test/latest.json"]}))));
+        assert!(updater_trusted(Some(&json!({"pubkey": key, "endpoints": [endpoint]}))));
+    }
+}
+
+#[tauri::command]
+fn updater_configured(app: tauri::AppHandle) -> bool {
+    updater_trusted(app.config().plugins.0.get("updater"))
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -34,6 +76,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            #[cfg(desktop)]
+            if updater_trusted(app.config().plugins.0.get("updater")) {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let dir = app.path().app_config_dir()?;
             let store = store::AccountStore::new(&dir);
             let accounts = store.load().unwrap_or_else(|e| {
@@ -58,6 +104,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            updater_configured,
             commands::list_accounts,
             commands::google_sign_in_available,
             commands::add_password_account,

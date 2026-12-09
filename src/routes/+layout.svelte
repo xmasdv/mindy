@@ -1,6 +1,9 @@
 <script lang="ts">
   import "../app.css";
   import "$lib/theme.svelte"; // applies the saved theme before the first paint
+  import { onMount } from "svelte";
+  import { updates } from "$lib/update-client";
+  onMount(() => { void updates.start(); });
   let { children } = $props();
 </script>
 
