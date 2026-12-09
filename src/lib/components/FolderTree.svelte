@@ -5,13 +5,14 @@
 
   interface Props {
     nodes: FolderNode[];
+    accountId: string;
     depth?: number;
     selectedPath: string | null;
     onselect: (path: string) => void;
     /** Unread count for a folder path; 0 hides the badge. */
     unseen?: (path: string) => number;
   }
-  let { nodes, depth = 0, selectedPath, onselect, unseen }: Props = $props();
+  let { nodes, accountId, depth = 0, selectedPath, onselect, unseen }: Props = $props();
 
   let collapsed = $state<Record<string, boolean>>({});
 
@@ -56,6 +57,8 @@
           disabled={!selectable}
           title={node.folder?.path ?? node.key}
           onclick={() => node.folder && onselect(node.folder.path)}
+          data-move-account={selectable ? accountId : undefined}
+          data-move-folder={selectable ? node.folder?.path : undefined}
         >
           <Icon name={(role && ROLE_ICONS[role]) || "folder"} size={15} />
           <span class="name">{node.name}</span>
@@ -65,7 +68,7 @@
         </button>
       </div>
       {#if hasChildren && isOpen}
-        <FolderTree nodes={node.children} depth={depth + 1} {selectedPath} {onselect} {unseen} />
+        <FolderTree nodes={node.children} {accountId} depth={depth + 1} {selectedPath} {onselect} {unseen} />
       {/if}
     </li>
   {/each}

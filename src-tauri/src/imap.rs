@@ -590,12 +590,17 @@ pub async fn move_messages(
 ) -> AppResult<()> {
     let set = uid_set(uids)?;
     let caps = session.capabilities().await?;
+    // Never use a mailbox-wide EXPUNGE for moves: it could delete other clients'
+    // unrelated messages. Refuse before COPY if targeted expunge is unavailable.
+    if !caps.has_str("MOVE") && !caps.has_str("UIDPLUS") {
+        return Err(AppError::Imap("Moving messages requires server MOVE or UIDPLUS support".into()));
+    }
     session.select(folder).await?;
     if caps.has_str("MOVE") {
         session.uid_mv(&set, target).await?;
     } else {
         session.uid_copy(&set, target).await?;
-        expunge_uids(session, &set, caps.has_str("UIDPLUS")).await?;
+        expunge_uids(session, &set, true).await?;
     }
     Ok(())
 }

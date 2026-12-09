@@ -9,6 +9,20 @@
   let listEl = $state<HTMLDivElement>();
   let sentinel = $state<HTMLDivElement>();
   let query = $state("");
+  let moveTarget = $state("");
+  let suppressClick = false;
+
+  function pointerMove(event: PointerEvent) {
+    if (mail.updatePointerMove(event.pointerId, event.clientX, event.clientY)) suppressClick = true;
+  }
+
+  function pointerUp(event: PointerEvent) {
+    const element = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-move-account][data-move-folder]");
+    const accountId = element?.dataset.moveAccount;
+    const folder = element?.dataset.moveFolder;
+    void mail.endPointerMove(event.pointerId, accountId !== undefined && folder !== undefined ? { accountId, folder } : null);
+  }
+  const moveFolders = $derived(mail.selectionAccount ? (mail.folders[mail.selectionAccount] ?? []).filter((f) => f.selectable) : []);
 
   const folder = $derived(mail.currentFolder);
   const accountLabel = (id: string | undefined) => {
@@ -81,6 +95,8 @@
   }
 </script>
 
+<svelte:window onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={(event) => mail.cancelPointerMove(event.pointerId)} onblur={() => mail.cancelPointerMove()} />
+
 <section class="pane" aria-label="Messages">
   <header class="toolbar">
     <div class="title">
@@ -122,6 +138,19 @@
     {/if}
   </div>
 
+  {#if mail.selectedRows.length}
+    <div class="batch" role="toolbar" aria-label="Selected message actions">
+      <span>{mail.selectedRows.length} selected</span>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(true)}>Mark read</button>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(false)}>Mark unread</button>
+      <select aria-label="Move selected to folder" bind:value={moveTarget} disabled={mail.batchBusy || !mail.selectionAccount}>
+        <option value="">Move to…</option>
+        {#each moveFolders as target (target.path)}<option value={target.path}>{target.path}</option>{/each}
+      </select>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy || !mail.selectionAccount || !moveFolders.some((f) => f.path === moveTarget)} onclick={() => { if (mail.selectionAccount) void mail.moveSelected(mail.selectionAccount, moveTarget); }}>Move</button>
+    </div>
+  {/if}
+
   {#if mail.unified && mail.unifiedFailures.length}
     <div class="banner warn" role="alert">
       Couldn’t reach {mail.unifiedFailures
@@ -148,6 +177,7 @@
     bind:this={listEl}
     role="listbox"
     aria-label="Message list"
+    aria-multiselectable="true"
     tabindex="0"
     aria-activedescendant={mail.cursorUid !== null ? `msg-${mail.cursorUid}` : undefined}
     aria-busy={mail.listLoading}
@@ -187,10 +217,19 @@
           data-row={row}
           role="option"
           tabindex="-1"
-          aria-selected={mail.openUid === row}
-          class={["row", !m.seen && "unread", mail.cursorUid === row && "cursor", mail.openUid === row && "open"]}
-          onclick={() => mail.open(row)}
+          aria-selected={mail.selectedRows.includes(row)}
+          class={["row", !m.seen && "unread", mail.cursorUid === row && "cursor", (mail.openUid === row || mail.selectedRows.includes(row)) && "open"]}
+          onpointerdown={(event) => {
+            if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
+            suppressClick = false;
+            mail.beginPointerMove(row, event.pointerId, event.clientX, event.clientY);
+          }}
+          onclick={(event) => {
+            if (suppressClick) { suppressClick = false; return; }
+            mail.clickRow(row, event.ctrlKey || event.metaKey, event.shiftKey);
+          }}
         >
+          <input type="checkbox" class="select" aria-label="Select {m.subject || '(no subject)'}" checked={mail.selectedRows.includes(row)} onclick={(event) => { event.stopPropagation(); mail.selectRow(row, true, event.shiftKey); }} />
           <span class="dot" aria-hidden="true"></span>
           <div class="line1">
             <span class="from">{sender(m)}</span>
@@ -319,6 +358,15 @@
     background: var(--action-quiet-hover);
     color: var(--text-primary);
   }
+  .batch {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    font-size: var(--text-sm);
+  }
+  .batch select { min-width: 0; max-width: 150px; }
   .banner {
     padding: 2px var(--space-4) 6px;
     font-size: var(--text-sm);
@@ -363,9 +411,10 @@
     flex-direction: column;
     gap: 2px;
     margin: 0 var(--space-2);
-    padding: 8px 10px 8px 22px;
+    padding: 8px 10px 8px 42px;
     border-radius: var(--radius-md);
     cursor: default;
+    user-select: none;
     transition: background-color var(--dur-fast) var(--ease);
   }
   .row:hover {
@@ -389,9 +438,14 @@
     border-radius: 2px;
     background: var(--selection-edge);
   }
+  .select {
+    position: absolute;
+    inset-inline-start: 8px;
+    top: 12px;
+  }
   .dot {
     position: absolute;
-    inset-inline-start: 9px;
+    inset-inline-start: 29px;
     top: 15px;
     width: 7px;
     height: 7px;

@@ -25,6 +25,7 @@ Gmail OAuth currently runs in Google's testing mode: access is limited to regist
 ## Unified inbox and notifications
 
 - **All inboxes** (shown with two or more accounts) merges every account's INBOX, newest first. An account that is offline is reported without hiding the others.
+- Select messages with the checkboxes, Ctrl-click, or Shift-click; use the selection toolbar to mark them read or unread, or move them to a folder. Dragging selected messages to a folder also moves them. Moves are limited to one account and require server MOVE or UIDPLUS support.
 - Unread counts come straight from the server (IMAP STATUS) and show next to each folder.
 - While Mindy runs, each account keeps one extra connection open (IMAP IDLE) to learn about new mail immediately and show a desktop notification. Notifications can be switched off in the sidebar; the only thing saved is that on/off choice.
 
