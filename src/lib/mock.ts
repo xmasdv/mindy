@@ -263,12 +263,13 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       if (i >= 0) trusted.splice(i, 1);
       return null;
     }
-    case "get_message": {
+    case "get_message":
+    case "get_print_message": {
       const m = folderMessages(str(args, "accountId"), str(args, "folder")).find((x) => x.uid === args.uid);
       if (!m) throw "Message not found";
-      m.seen = true;
+      if (command === "get_message") m.seen = true;
       const hasRemote = /<img\b[^>]*\bsrc="https?:/i.test(m.html);
-      const allow = args.allowRemoteImages === true || trusted.includes(m.from[0]?.email.toLowerCase() ?? "");
+      const allow = command === "get_message" && (args.allowRemoteImages === true || trusted.includes(m.from[0]?.email.toLowerCase() ?? ""));
       const html = hasRemote && !allow ? m.html.replace(/<img\b[^>]*\bsrc="https?:[^>]*>/gi, "") : m.html;
       return {
         uid: m.uid,
@@ -364,6 +365,10 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       else delete signatureData.defaults[accountId];
       return null;
     }
+    case "export_message":
+      // A browser preview has no native save dialog or original server bytes.
+      // Treat the unavailable dialog like cancellation rather than claiming a save.
+      return null;
     case "save_attachment":
       return `C:\\Users\\demo\\Downloads\\attachment-${String(args.index)}`;
     default:

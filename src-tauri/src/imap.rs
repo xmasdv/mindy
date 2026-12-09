@@ -354,7 +354,7 @@ pub async fn search(
     })
 }
 
-async fn fetch_raw(session: &mut ImapSession, folder: &str, uid: u32, peek: bool) -> AppResult<Vec<u8>> {
+pub async fn fetch_raw(session: &mut ImapSession, folder: &str, uid: u32, peek: bool) -> AppResult<Vec<u8>> {
     if peek {
         session.examine(folder).await?;
     } else {

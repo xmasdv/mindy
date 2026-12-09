@@ -1,6 +1,9 @@
 <script lang="ts">
   import { addressLabel, folderLabel, formatAddress, formatFullDate, formatSize, isInbox } from "$lib/format";
   import { mail } from "$lib/store.svelte";
+  import { api, errorMessage } from "$lib/api";
+  import { printDocument, printMessage } from "$lib/message-actions";
+  import { toasts } from "$lib/toast.svelte";
   import type { Address } from "$lib/types";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
@@ -57,6 +60,25 @@
     saving = null;
   }
 
+  let actionBusy = $state(false);
+
+  async function messageAction(action: "print" | "export") {
+    const loc = mail.activeLocation;
+    const message = detail;
+    if (!loc || !message || actionBusy) return;
+    const location = { accountId: loc.accountId, folder: loc.folder, uid: message.uid };
+    actionBusy = true;
+    try {
+      if (action === "print") await printMessage(location, api.getPrintMessage, printDocument);
+      else {
+        const path = await api.exportMessage(location.accountId, location.folder, location.uid);
+        if (path) toasts.success(`Saved to ${path}`);
+      }
+    } catch (e) {
+      toasts.error(`Could not ${action === "print" ? "print" : "export"} message: ${errorMessage(e)}`);
+    } finally { actionBusy = false; }
+  }
+
   function people(list: Address[]) {
     return list.map(formatAddress).join(", ");
   }
@@ -87,6 +109,8 @@
       >
       <button class="icon-btn" type="button" title="Move to folder" aria-label="Move to folder" aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMove}><Icon name="move" /></button>
       <button class="icon-btn danger" type="button" title="Delete (Del)" aria-label="Delete" disabled={!summary} onclick={() => mail.openUid !== null && mail.deleteMessage(mail.openUid)}><Icon name="trash" /></button>
+      <button class="btn small" type="button" disabled={!detail || actionBusy} onclick={() => messageAction("print")}>Print / Save PDF</button>
+      <button class="btn small" type="button" disabled={!detail || actionBusy} onclick={() => messageAction("export")}>Export .eml</button>
       <span class="grow"></span>
       <button class="icon-btn" type="button" title="Close (Esc)" aria-label="Close message" onclick={() => mail.closeReader()}><Icon name="x" /></button>
     </div>

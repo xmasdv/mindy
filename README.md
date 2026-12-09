@@ -12,7 +12,7 @@ Mindy is **always online**. It talks to your mail server over IMAP for every ope
 - Recipient suggestions in To, Cc and Bcc use addresses from messages loaded for the selected account during this session only. Type a name or address, use the arrow keys and Enter or click a suggestion; Escape dismisses it. Manual comma-separated addresses still work.
 - Sending uses your provider's SMTP server. The composer is rich text (HTML plus a plain-text alternative), supports several saved HTML signatures with a default per account, and attaches files (up to 25 MB per message); forwards include the original attachments.
 - Passwords and OAuth tokens live in the operating system's credential store (Windows Credential Manager, macOS Keychain, Secret Service on Linux), never in plain files.
-- Account settings (server names, ports, display names) and signatures are the only data Mindy writes to disk.
+- Account settings (server names, ports, display names) and signatures are saved locally. Attachments and original messages are written only when you choose a destination.
 
 ## Supported accounts
 
@@ -29,6 +29,10 @@ Gmail OAuth currently runs in Google's testing mode: access is limited to regist
 - Select messages with the checkboxes, Ctrl-click, or Shift-click; use the selection toolbar to mark them read or unread, or move them to a folder. Dragging selected messages to a folder also moves them. Moves are limited to one account and require server MOVE or UIDPLUS support.
 - Unread counts come straight from the server (IMAP STATUS) and show next to each folder.
 - While Mindy runs, each account keeps one extra connection open (IMAP IDLE) to learn about new mail immediately and show a desktop notification. Notifications can be switched off in the sidebar; the only thing saved is that on/off choice.
+
+## Print and export
+
+In an open message, choose **Print / Save PDF** to open the system print dialog, where you can select a printer or a PDF destination. Printing uses a separate message view with remote content blocked, even for trusted senders. Choose **Export .eml** and a destination to save the original server bytes; cancelling saves nothing.
 
 ## Privacy and safety
 
