@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   Account,
+  Identity,
   FlagName,
   Folder,
   FolderStatus,
@@ -89,6 +90,9 @@ export const api = {
     call<string | null>("save_attachment", { accountId, folder, uid, index }),
   pickAttachments: () => call<AttachmentFile[]>("pick_attachments"),
   describeAttachments: (paths: string[]) => call<AttachmentFile[]>("describe_attachments", { paths }),
+  listIdentities: (accountId: string) => call<Identity[]>("list_identities", { accountId }),
+  saveIdentity: (accountId: string, identity: Identity) => call<Identity>("save_identity", { accountId, identity }),
+  deleteIdentity: (accountId: string, id: string) => call<null>("delete_identity", { accountId, id }),
   listSignatures: () => call<SignaturesData>("list_signatures"),
   saveSignature: (signature: Signature) => call<Signature>("save_signature", { signature }),
   deleteSignature: (id: string) => call<null>("delete_signature", { id }),

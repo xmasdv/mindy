@@ -4,6 +4,7 @@ import type {
   Account,
   Address,
   Folder,
+  Identity,
   MessageDetail,
   MessagePage,
   MessageSummary,
@@ -37,7 +38,23 @@ const accounts: Account[] = [
     smtp: { host: "smtp.example.com", port: 465, security: "tls" },
     auth: "password",
   },
+  {
+    id: "demo-2", displayName: "Grace Hopper", email: "grace@example.test", username: "grace@example.test",
+    imap: { host: "imap.example.test", port: 993, security: "tls" },
+    smtp: { host: "smtp.example.test", port: 465, security: "tls" }, auth: "password",
+  },
 ];
+
+// Browser preview only: synthetic settings in memory, never mail-derived.
+const identities = new Map<string, Identity[]>([
+  ["demo-1", [{ id: "demo-alias-1", displayName: "Ada Work", email: "ada-work@example.test", replyTo: "team@example.test" }]],
+  ["demo-2", [{ id: "demo-alias-2", displayName: "Grace Work", email: "grace-work@example.test", replyTo: null }]],
+]);
+let nextIdentity = 0;
+function identityAccount(id: string): Identity[] {
+  if (!accounts.some((a) => a.id === id)) throw "Account not found";
+  return identities.get(id) ?? [];
+}
 
 function foldersFor(): Folder[] {
   const f = (path: string, role: string | null = null, selectable = true): Folder => ({
@@ -195,6 +212,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "remove_account": {
       const i = accounts.findIndex((a) => a.id === args.accountId);
       if (i >= 0) accounts.splice(i, 1);
+      identities.delete(str(args, "accountId"));
       return null;
     }
     case "list_folders":
@@ -325,6 +343,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "send_message": {
       const message = args.message as OutgoingMessage;
+      const available = identityAccount(message.accountId);
+      if (message.identityId && !available.some((identity) => identity.id === message.identityId)) throw "Identity not found";
       if (!message.to.length) throw "At least one recipient is required";
       return null;
     }
@@ -336,6 +356,36 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         name: path.split(/[\\/]/).pop() ?? path,
         size: 2_048,
       }));
+    case "list_identities":
+      return structuredClone(identityAccount(str(args, "accountId")));
+    case "save_identity": {
+      const accountId = str(args, "accountId");
+      const list = identityAccount(accountId);
+      const input = args.identity as Identity;
+      const displayName = input.displayName.trim();
+      const email = input.email.trim();
+      const replyTo = input.replyTo?.trim() || null;
+      const valid = (value: string) => /^[^@\s<>]+@[^@\s<>]+$/.test(value) && !/[\x00-\x1f\x7f]/.test(value);
+      if (/[\x00-\x1f\x7f]/.test(displayName) || displayName.length > 320) throw "Invalid identity display name";
+      if (!valid(email)) throw "Invalid identity sender address";
+      if (replyTo && !valid(replyTo)) throw "Invalid identity reply-to address";
+      const saved = { id: input.id || `mock-identity-${++nextIdentity}`, displayName, email, replyTo };
+      if (input.id) {
+        const index = list.findIndex((i) => i.id === input.id);
+        if (index < 0) throw "Identity not found";
+        list[index] = saved;
+      } else list.push(saved);
+      identities.set(accountId, list);
+      return { ...saved };
+    }
+    case "delete_identity": {
+      const accountId = str(args, "accountId");
+      const list = identityAccount(accountId);
+      const index = list.findIndex((i) => i.id === args.id);
+      if (index < 0) throw "Identity not found";
+      list.splice(index, 1);
+      return null;
+    }
     case "list_signatures":
       return structuredClone(signatureData);
     case "save_signature": {

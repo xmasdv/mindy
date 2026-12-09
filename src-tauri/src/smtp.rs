@@ -10,6 +10,7 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use crate::compose::{FileAttachment, enforce_size_limit, extract_inline_images, html_to_text};
 use crate::error::{AppError, AppResult};
 use crate::imap::Credential;
+use crate::identities::{self, Identity};
 use crate::model::{Account, OutgoingMessage, Security};
 use crate::sanitize::sanitize_signature_html;
 
@@ -35,14 +36,32 @@ pub fn build_message(
     outgoing: &OutgoingMessage,
     files: &[FileAttachment],
 ) -> AppResult<Message> {
+    build_message_with_identity(account, outgoing, files, None)
+}
+
+/// The identity must already have been resolved from the sending account's settings.
+pub fn build_message_with_identity(
+    account: &Account,
+    outgoing: &OutgoingMessage,
+    files: &[FileAttachment],
+    identity: Option<&Identity>,
+) -> AppResult<Message> {
+    if outgoing.account_id != account.id || outgoing.identity_id.as_deref() != identity.map(|i| i.id.as_str()) {
+        return Err(AppError::Invalid("Identity not found".into()));
+    }
+    if let Some(identity) = identity { identities::validate(identity)?; }
     enforce_size_limit(files.iter().map(|f| f.bytes.len()).sum())?;
     let from_address: lettre::Address = account
         .email
         .trim()
         .parse()
         .map_err(|_| AppError::Invalid(format!("Invalid sender address: {}", account.email)))?;
-    let name = account.display_name.trim();
-    let from = Mailbox::new((!name.is_empty()).then(|| name.to_string()), from_address.clone());
+    let (name, sender) = match identity {
+        Some(identity) => (identity.display_name.trim(), identity.email.parse::<lettre::Address>()
+            .map_err(|_| AppError::Invalid("Invalid identity sender address".into()))?),
+        None => (account.display_name.trim(), from_address.clone()),
+    };
+    let from = Mailbox::new((!name.is_empty()).then(|| name.to_string()), sender);
 
     let to = parse_recipients(&outgoing.to)?;
     let cc = parse_recipients(&outgoing.cc)?;
@@ -60,6 +79,18 @@ pub fn build_message(
             uuid::Uuid::new_v4().simple(),
             from_address.domain()
         )));
+    // The account remains the SMTP envelope sender, even when From is an alias.
+    if identity.is_some() {
+        let recipients = to.iter().chain(&cc).chain(&bcc).map(|mailbox| mailbox.email.clone()).collect();
+        let envelope = lettre::address::Envelope::new(Some(from_address.clone()), recipients)
+            .map_err(|e| AppError::Invalid(e.to_string()))?;
+        builder = builder.envelope(envelope);
+    }
+    if let Some(reply) = identity.and_then(|i| i.reply_to.as_deref()) {
+        let address = reply.parse::<lettre::Address>()
+            .map_err(|_| AppError::Invalid("Invalid identity reply-to address".into()))?;
+        builder = builder.reply_to(Mailbox::new(None, address));
+    }
     for mailbox in to {
         builder = builder.to(mailbox);
     }
@@ -149,8 +180,9 @@ pub async fn send(
     credential: &Credential,
     outgoing: &OutgoingMessage,
     files: &[FileAttachment],
+    identity: Option<&Identity>,
 ) -> AppResult<Vec<u8>> {
-    let message = build_message(account, outgoing, files)?;
+    let message = build_message_with_identity(account, outgoing, files, identity)?;
     let formatted = message.formatted();
 
     let host = account.smtp.host.trim();
@@ -197,6 +229,7 @@ mod tests {
     fn outgoing() -> OutgoingMessage {
         OutgoingMessage {
             account_id: "a1".into(),
+            identity_id: None,
             to: vec!["bob@example.com".into(), "\"Carol, C.\" <carol@example.com>".into()],
             cc: vec!["Dan <dan@example.com>".into()],
             bcc: vec!["eve@example.com".into()],
@@ -232,6 +265,7 @@ mod tests {
         assert!(raw.contains("Message-ID: <"));
         assert!(raw.contains("@example.com>"));
         assert!(!raw.contains("In-Reply-To"));
+        assert!(!raw.contains("Reply-To:"));
 
         let envelope: Vec<String> = message.envelope().to().iter().map(|a| a.to_string()).collect();
         assert_eq!(
@@ -239,6 +273,37 @@ mod tests {
             ["bob@example.com", "carol@example.com", "dan@example.com", "eve@example.com"]
         );
         assert_eq!(message.envelope().from().unwrap().to_string(), "ana@example.com");
+    }
+
+    #[test]
+    fn alias_changes_headers_but_not_account_envelope_or_message_domain() {
+        let account = account();
+        let mut outgoing = outgoing();
+        outgoing.identity_id = Some("alias".into());
+        let identity = Identity { id: "alias".into(), display_name: "Work".into(),
+            email: "alias@other.test".into(), reply_to: Some("reply@other.test".into()) };
+        let message = build_message_with_identity(&account, &outgoing, &[], Some(&identity)).unwrap();
+        let raw = formatted(&message);
+        assert!(raw.contains("From: Work <alias@other.test>"), "{raw}");
+        assert!(raw.contains("Reply-To: reply@other.test"), "{raw}");
+        assert!(raw.contains("@example.com>"), "{raw}");
+        assert!(!raw.contains("eve@example.com"));
+        assert_eq!(message.envelope().from().unwrap().to_string(), account.email);
+        let recipients: Vec<_> = message.envelope().to().iter().map(ToString::to_string).collect();
+        assert_eq!(recipients, ["bob@example.com", "carol@example.com", "dan@example.com", "eve@example.com"]);
+        assert_eq!(account.smtp.host, "smtp.example.com");
+        assert_eq!(account.username, "ana@example.com");
+        let mut without_reply = identity.clone();
+        without_reply.reply_to = None;
+        let raw = formatted(&build_message_with_identity(&account, &outgoing, &[], Some(&without_reply)).unwrap());
+        assert!(!raw.contains("Reply-To:"), "{raw}");
+
+        let mut invalid = identity.clone();
+        invalid.reply_to = Some("reply@other.test\r\nX-Evil: yes".into());
+        assert!(build_message_with_identity(&account, &outgoing, &[], Some(&invalid)).is_err());
+        assert!(build_message_with_identity(&account, &outgoing, &[], None).is_err());
+        outgoing.account_id = "other".into();
+        assert!(build_message_with_identity(&account, &outgoing, &[], Some(&identity)).is_err());
     }
 
     #[test]

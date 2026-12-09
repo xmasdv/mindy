@@ -9,6 +9,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::compose;
 use crate::error::{AppError, AppResult};
 use crate::imap::{self, Credential};
+use crate::identities::{Identity, IdentityStore};
 use crate::model::{
     Account, AttachmentFile, AuthMethod, Folder, FolderStatus, MessageDetail, MessagePage,
     NewPasswordAccount,
@@ -121,6 +122,7 @@ pub async fn add_google_account(
 pub async fn remove_account(
     state: State<'_, AppState>,
     signatures: State<'_, SignatureStore>,
+    identities: State<'_, IdentityStore>,
     watchers: State<'_, Watchers>,
     account_id: String,
 ) -> AppResult<()> {
@@ -129,6 +131,9 @@ pub async fn remove_account(
     if let Err(e) = signatures.forget_account(&account_id) {
         // The account is already gone; a stale default is harmless.
         eprintln!("mindy: could not clear the signature default: {e}");
+    }
+    if let Err(e) = identities.forget_account(&account_id) {
+        eprintln!("mindy: could not clear account identities: {e}");
     }
     Ok(())
 }
@@ -345,8 +350,14 @@ pub async fn delete_messages(
 }
 
 #[tauri::command]
-pub async fn send_message(state: State<'_, AppState>, message: OutgoingMessage) -> AppResult<()> {
+pub async fn send_message(
+    state: State<'_, AppState>,
+    identities: State<'_, IdentityStore>,
+    message: OutgoingMessage,
+) -> AppResult<()> {
     let account = state.account(&message.account_id).await?;
+    // Reject unknown or foreign identity ids before accessing credentials or mail.
+    let identity = identities.resolve(&account.id, message.identity_id.as_deref())?;
     let credential = state.credential(&account).await?;
     let mut files = compose::load_attachments(&message.attachments).await?;
     if let Some(forward) = message.forward_attachments.as_ref().filter(|f| !f.indexes.is_empty()) {
@@ -360,7 +371,7 @@ pub async fn send_message(state: State<'_, AppState>, message: OutgoingMessage) 
             .await?;
         files.extend(fetched);
     }
-    let raw = smtp::send(&account, &credential, &message, &files).await?;
+    let raw = smtp::send(&account, &credential, &message, &files, identity.as_ref()).await?;
     // Gmail files sent mail itself; other servers need the copy appended.
     if !account.imap.host.eq_ignore_ascii_case(GMAIL_IMAP_HOST) {
         let appended = state
@@ -402,6 +413,24 @@ pub async fn pick_attachments(app: AppHandle) -> AppResult<Vec<AttachmentFile>> 
 #[tauri::command]
 pub fn describe_attachments(paths: Vec<String>) -> AppResult<Vec<AttachmentFile>> {
     paths.iter().map(|p| compose::attachment_file(std::path::Path::new(p))).collect()
+}
+
+#[tauri::command]
+pub async fn list_identities(state: State<'_, AppState>, store: State<'_, IdentityStore>, account_id: String) -> AppResult<Vec<Identity>> {
+    state.account(&account_id).await?;
+    store.list(&account_id)
+}
+
+#[tauri::command]
+pub async fn save_identity(state: State<'_, AppState>, store: State<'_, IdentityStore>, account_id: String, identity: Identity) -> AppResult<Identity> {
+    state.account(&account_id).await?;
+    store.save(&account_id, identity)
+}
+
+#[tauri::command]
+pub async fn delete_identity(state: State<'_, AppState>, store: State<'_, IdentityStore>, account_id: String, id: String) -> AppResult<()> {
+    state.account(&account_id).await?;
+    store.delete(&account_id, &id)
 }
 
 #[tauri::command]

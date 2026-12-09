@@ -5,6 +5,7 @@
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import SignaturesSettings from "./SignaturesSettings.svelte";
+  import IdentitiesSettings from "./IdentitiesSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -63,6 +64,7 @@
         {/if}
       </section>
 
+      <IdentitiesSettings />
       <SignaturesSettings />
       <UpdateSettings />
     </div>
