@@ -588,14 +588,28 @@ pub async fn move_messages(
     uids: &[u32],
     target: &str,
 ) -> AppResult<()> {
+    move_messages_on(session, folder, uids, target).await
+}
+
+async fn move_messages_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug>(
+    session: &mut Session<S>, folder: &str, uids: &[u32], target: &str,
+) -> AppResult<()> {
     let set = uid_set(uids)?;
     let caps = session.capabilities().await?;
+    // Never use a mailbox-wide EXPUNGE for moves: it could delete other clients'
+    // unrelated messages. Refuse before COPY if targeted expunge is unavailable.
+    if !caps.has_str("MOVE") && !caps.has_str("UIDPLUS") {
+        return Err(AppError::Imap("Moving messages requires server MOVE or UIDPLUS support".into()));
+    }
     session.select(folder).await?;
     if caps.has_str("MOVE") {
         session.uid_mv(&set, target).await?;
     } else {
         session.uid_copy(&set, target).await?;
-        expunge_uids(session, &set, caps.has_str("UIDPLUS")).await?;
+        // uid_store's response stream does not propagate a tagged NO reliably.
+        // Check the completion before issuing the irreversible expunge.
+        session.run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)")).await?;
+        let _: Vec<_> = session.uid_expunge(&set).await?.try_collect().await?;
     }
     Ok(())
 }
@@ -646,6 +660,67 @@ pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> AppResult<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The server records every command until the client closes the duplex stream.
+    async fn move_transcript(capabilities: &str, fail_store: bool) -> (AppResult<()>, Vec<String>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (client, server) = tokio::io::duplex(4096);
+        let capabilities = capabilities.to_owned();
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut read = BufReader::new(read);
+            let mut commands = Vec::new();
+            loop {
+                let mut line = String::new();
+                if read.read_line(&mut line).await.unwrap() == 0 { break; }
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                commands.push(command.to_owned());
+                let response = if command == "CAPABILITY" {
+                    format!("* CAPABILITY IMAP4rev1 {capabilities}\r\n{tag} OK capability\r\n")
+                } else if fail_store && command.starts_with("UID STORE ") {
+                    format!("{tag} NO store failed\r\n")
+                } else {
+                    format!("{tag} OK done\r\n")
+                };
+                write.write_all(response.as_bytes()).await.unwrap();
+            }
+            commands
+        });
+        let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let result = move_messages_on(&mut session, "INBOX", &[7, 9], "Archive").await;
+        drop(session);
+        let mut commands = server.await.unwrap();
+        assert!(commands.remove(0).starts_with("LOGIN "));
+        (result, commands)
+    }
+
+    #[tokio::test]
+    async fn move_uses_uid_move_when_available() {
+        let (result, commands) = move_transcript("MOVE UIDPLUS", false).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\"", "UID MOVE 7,9 \"Archive\""]);
+    }
+
+    #[tokio::test]
+    async fn move_uidplus_fallback_targets_only_selected_uids() {
+        let (result, commands) = move_transcript("UIDPLUS", false).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\"", "UID COPY 7,9 \"Archive\"", "UID STORE 7,9 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 7,9"]);
+    }
+
+    #[tokio::test]
+    async fn move_without_capabilities_refuses_before_select_or_copy() {
+        let (result, commands) = move_transcript("", false).await;
+        assert!(matches!(result, Err(AppError::Imap(ref message)) if message == "Moving messages requires server MOVE or UIDPLUS support"));
+        assert_eq!(commands, ["CAPABILITY"]);
+    }
+
+    #[tokio::test]
+    async fn move_copy_then_store_failure_does_not_replay_or_expunge() {
+        let (result, commands) = move_transcript("UIDPLUS", true).await;
+        assert!(result.is_err());
+        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\"", "UID COPY 7,9 \"Archive\"", "UID STORE 7,9 +FLAGS.SILENT (\\Deleted)"]);
+    }
 
     #[test]
     fn decodes_encoded_words() {
