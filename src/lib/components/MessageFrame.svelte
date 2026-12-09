@@ -12,6 +12,7 @@
   const BASE_STYLE = `
     :root { color-scheme: light; }
     html, body { margin: 0; padding: 0; background: #ffffff; }
+    html { overflow-x: auto; }
     body {
       padding: 4px 2px 16px;
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
@@ -39,7 +40,8 @@
     const doc = frame?.contentDocument;
     if (!doc?.documentElement) return;
     // The root box height tracks content (and can shrink); body.scrollHeight catches overflow.
-    const next = Math.ceil(Math.max(doc.documentElement.getBoundingClientRect().height, doc.body?.scrollHeight ?? 0));
+    const scrollbar = doc.documentElement.offsetHeight - doc.documentElement.clientHeight;
+    const next = Math.ceil(Math.max(doc.documentElement.getBoundingClientRect().height, (doc.body?.scrollHeight ?? 0) + scrollbar));
     if (next && Math.abs(next - height) > 1) height = next;
   }
 
