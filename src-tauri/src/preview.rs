@@ -6,8 +6,12 @@
 /// Longest preview, in characters.
 pub const MAX_PREVIEW_CHARS: usize = 200;
 
-/// IMAP items that fetch the headers and the first bytes of the body.
-pub const PREVIEW_ITEMS: &str = "(UID BODY.PEEK[HEADER]<0.4096> BODY.PEEK[TEXT]<0.4096>)";
+/// IMAP items that fetch only the MIME header fields (never a partial range,
+/// so a long DKIM/ARC/Received block cannot cut off the multipart boundary)
+/// and the first bytes of the body. The server answers
+/// `BODY[HEADER.FIELDS (...)]`, which async-imap exposes via `Fetch::header()`.
+pub const PREVIEW_ITEMS: &str =
+    "(UID BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)] BODY.PEEK[TEXT]<0.4096>)";
 
 /// Builds a preview from a partial header block and a partial body.
 ///
@@ -45,6 +49,10 @@ pub fn preview_from_raw(raw: &[u8]) -> String {
 /// at most [`MAX_PREVIEW_CHARS`] characters.
 pub fn clean_preview(input: &str) -> String {
     let stripped = if input.contains('<') { strip_html(input) } else { input.to_string() };
+    let stripped = strip_mime_noise(&stripped);
+    if stripped.split_whitespace().any(looks_like_base64) {
+        return String::new();
+    }
     let mut out = String::new();
     for word in stripped.split_whitespace() {
         if !out.is_empty() {
@@ -59,6 +67,31 @@ pub fn clean_preview(input: &str) -> String {
         out = out.chars().take(MAX_PREVIEW_CHARS).collect();
     }
     out
+}
+
+/// Safety net: drops MIME preamble, boundary lines and part header lines that
+/// leak into a preview when a message was parsed without its multipart header.
+fn strip_mime_noise(input: &str) -> String {
+    input
+        .lines()
+        .filter(|line| {
+            let t = line.trim();
+            let lower = t.to_ascii_lowercase();
+            let is_boundary = t.len() > 2 && t.starts_with("--") && !t.contains(char::is_whitespace);
+            let is_preamble = lower.starts_with("this is a multi-part message in mime format")
+                || lower.starts_with("this is a multipart message in mime format");
+            let is_part_header = ["content-type:", "content-transfer-encoding:", "content-disposition:"]
+                .iter()
+                .any(|h| lower.starts_with(h));
+            !(is_boundary || is_preamble || is_part_header)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A long run of base64 characters with no spaces is not readable text.
+fn looks_like_base64(word: &str) -> bool {
+    word.len() >= 60 && word.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
 }
 
 fn strip_html(input: &str) -> String {
@@ -173,5 +206,36 @@ mod tests {
     fn base64_body_is_decoded() {
         let header = b"Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n";
         assert_eq!(preview_from_parts(header, b"SGVsbG8gd29ybGQ="), "Hello world");
+    }
+
+    #[test]
+    fn long_header_block_still_yields_text_part() {
+        // Content-Type sits past 4096 bytes: full header block parses fine.
+        let mut header = String::new();
+        while header.len() < 5000 {
+            header.push_str("Received: from mail.example.com (mail.example.com [192.0.2.1]) by mx.example.org with ESMTPS id abc123\r\n");
+        }
+        header.push_str("Content-Type: multipart/alternative; boundary=\"b1_44Gx\"\r\n");
+        let text = b"This is a multi-part message in MIME format.\r\n--b1_44Gx\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello plain\r\n--b1_44Gx\r\nContent-Type: text/html\r\n\r\n<p>Hello html</p>\r\n--b1_44Gx--";
+        assert_eq!(preview_from_parts(header.as_bytes(), text), "Hello plain");
+        // Fields-only block, as returned by BODY[HEADER.FIELDS (...)].
+        let fields = b"Content-Type: multipart/alternative; boundary=\"b1_44Gx\"\r\nMIME-Version: 1.0\r\n\r\n";
+        assert_eq!(preview_from_parts(fields, text), "Hello plain");
+        assert!(PREVIEW_ITEMS.contains("HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)"));
+        assert!(!PREVIEW_ITEMS.contains("<0.4096> BODY"));
+    }
+
+    #[test]
+    fn safety_net_strips_preamble_boundaries_and_part_headers() {
+        let leaked = "This is a multi-part message in MIME format.\r\n--b1_44GxfOfSOXSjmikBjly70W7zc7FWqDnTvdcKMC18\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\nContent-Disposition: inline\r\n\r\nHello Ada\r\n--b1_44GxfOfSOXSjmikBjly70W7zc7FWqDnTvdcKMC18--";
+        assert_eq!(clean_preview(leaked), "Hello Ada");
+        assert_eq!(clean_preview("Thanks\n-- \nBob"), "Thanks -- Bob");
+    }
+
+    #[test]
+    fn base64_looking_content_is_empty() {
+        let blob = "SGVsbG8gd29ybGQgdGhpcyBpcyBhIGxvbmcgYmFzZTY0IGJsb2Igd2l0aG91dCBhbnkgc3BhY2VzIGF0IGFsbA==";
+        assert_eq!(clean_preview(blob), "");
+        assert_eq!(clean_preview(&format!("Content-Type: text/plain\r\n\r\n{blob}")), "");
     }
 }
