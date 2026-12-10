@@ -7,7 +7,7 @@ Contents: [Concepts](#concepts) · [Accounts](#accounts) · [Navigating](#naviga
 ## Concepts
 
 - **Always online.** Mindy works directly on your mail server over IMAP. Nothing is downloaded to your computer: messages live in memory while the app runs and disappear when you quit. You need a network connection to read mail.
-- **What is saved locally** is settings (your account server details, signatures, identities, trusted senders, language, and the notifications switch) and, unless you turn it off, an encrypted index of message headers (sender, subject, date, flags and a short preview; never bodies or attachments) that makes folders open instantly. Manage it in **Settings → Privacy**. Passwords and tokens go in your operating system's credential store. See the [privacy model](../README.md#privacy-model).
+- **What is saved locally** is settings (your account server details, signatures, identities, trusted senders, language, and the notifications switch) and, unless you turn it off, an encrypted index of message headers (sender, subject, date, read/starred/answered flags and a short preview; never recipients, sizes, bodies or attachments) that makes folders open instantly. Manage it in **Settings → Privacy**. Passwords and tokens go in your operating system's credential store. See the [privacy model](../README.md#privacy-model).
 - **Where to find things.** The left sidebar lists accounts and folders. The middle pane is the message list. The right pane is the reader. The gear icon in the sidebar opens Settings.
 
 ## Accounts
@@ -139,7 +139,7 @@ In **Settings → General**: **Keep Mindy in the tray when closed** (on by defau
 
 ## Local header index
 
-Mindy keeps an **encrypted index of headers** on your computer so that a folder shows its messages immediately, with "Sincronizando…" while it checks the server. It holds only sender, recipients, subject, date, read/starred flags, size and the short preview for the newest 2,000 messages per folder. Bodies and attachments are never stored, and the server stays the source of truth: new, changed and deleted messages are synced every time you open a folder. In **Settings → Privacy** you can switch it off (**Guardar índice local cifrado de cabeceras**, on by default), which also erases it, or erase it at any time with **Borrar índice local**. Removing an account deletes its index. If the server cannot be reached, the cached list stays on screen with an error message.
+Mindy keeps an **encrypted index of headers** on your computer so that a folder shows its messages immediately, with "Sincronizando…" while it checks the server. It holds only sender, subject, date, read/starred/answered flags and the short preview for the newest 2,000 messages per folder. Until the server answers, these rows are read-only. Bodies and attachments are never stored, and the server stays the source of truth: new, changed and deleted messages are synced every time you open a folder. In **Settings → Privacy** you can switch it off (**Guardar índice local cifrado de cabeceras**, on by default), which also erases it, or erase it at any time with **Borrar índice local**. Removing an account deletes its index. If the server cannot be reached, the cached list stays on screen with an error message.
 
 ## Language
 

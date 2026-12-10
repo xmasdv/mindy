@@ -49,7 +49,7 @@
   <label class="row">
     <span class="text">
       <span class="name">{tr("Keep an encrypted local index of headers", "Guardar índice local cifrado de cabeceras")}</span>
-      <span class="hint">{tr("Stores only sender, subject, date, flags and a short preview of each message, encrypted on this computer, so lists open instantly and then sync with the server. Message bodies and attachments are never stored.", "Guarda solo remitente, asunto, fecha, indicadores y una vista previa breve de cada mensaje, cifrados en este equipo, para que las listas abran al instante y luego se sincronicen con el servidor. Los cuerpos de los mensajes y los adjuntos nunca se guardan.")}</span>
+      <span class="hint">{tr("Stores only the sender, subject, date, read/starred/answered flags and a short preview of each message, encrypted on this computer, so lists open instantly and then sync with the server. Recipients, sizes, message bodies and attachments are never stored.", "Guarda solo el remitente, el asunto, la fecha, los indicadores de leído/destacado/respondido y una vista previa breve de cada mensaje, cifrados en este equipo, para que las listas abran al instante y luego se sincronicen con el servidor. Los destinatarios, los tamaños, los cuerpos de los mensajes y los adjuntos nunca se guardan.")}</span>
     </span>
     <input
       class="switch"

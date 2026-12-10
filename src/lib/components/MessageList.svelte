@@ -47,6 +47,7 @@
 
   function openMenu(x: number, y: number, row: number) {
     mail.cursorUid = row;
+    if (mail.find(row)?.cached) return; // display-only until the server list replaces it
     const rows = actionRows(row, mail.selectedRows);
     const account = mail.rowsAccount(rows);
     if (account && !mail.folders[account] && !mail.foldersLoading[account]) void mail.loadFolders(account);
@@ -235,7 +236,12 @@
     </div>
   {/if}
 
-  {#if mail.syncing && !mail.listError}
+  {#if mail.syncError}
+    <div class="banner" role="alert">
+      {tr("Could not sync with the server; showing saved headers, read-only.", "No se pudo sincronizar con el servidor; se muestran cabeceras guardadas, solo lectura.")} {mail.syncError}
+      <button class="link" type="button" onclick={() => mail.refresh()}>{tr("Retry", "Reintentar")}</button>
+    </div>
+  {:else if mail.syncing && !mail.listError}
     <div class="banner num" role="status" aria-live="polite">
       <span class="spinner"></span> {tr("Syncing…", "Sincronizando…")}
     </div>

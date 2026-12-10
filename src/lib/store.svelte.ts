@@ -19,6 +19,7 @@ import type {
   Signature,
   UnifiedCursor,
   UnifiedFailure,
+  CachedPage,
   DraftRef,
 } from "./types";
 
@@ -133,8 +134,10 @@ class MailStore {
   /** In-memory only; cleared when the app closes. */
   private detailCache = new Map<string, MessageDetail>();
   private listToken = 0;
-  /** True while the list on screen came from the local header index, not the server. */
-  private cachedShown = false;
+  /** UIDVALIDITY of the folder list on screen, sent back when opening a message. */
+  private listValidity: number | null = null;
+  /** Why the server list could not replace the cached rows on screen (shown with a Retry). */
+  syncError = $state<string | null>(null);
   private detailToken = 0;
   private unifiedCursor: UnifiedCursor | null = null;
   private rowIds = new Map<string, number>();
@@ -147,8 +150,14 @@ class MailStore {
     return this.listLoading && this.messages.length > 0 && !this.searchActive;
   }
 
+  /** Rows from the local index that the server list has not replaced yet: display-only. */
+  get displayOnly() {
+    return this.messages.some((m) => m.cached);
+  }
+
   get hasMore() {
     if (this.searchActive) return false;
+    if (!this.unified && this.displayOnly) return false;
     return this.unified ? this.unifiedCursor !== null : this.messages.length < this.total;
   }
 
@@ -400,8 +409,13 @@ class MailStore {
     try {
       await api.removeAccount(accountId);
     } catch (e) {
-      toasts.error(tr(`Could not remove account: ${errorMessage(e)}`, `No se pudo eliminar la cuenta: ${errorMessage(e)}`));
-      return;
+      // The account may be gone even though its local index file could not be deleted.
+      await this.loadAccounts();
+      if (this.accounts.some((a) => a.id === accountId)) {
+        toasts.error(tr(`Could not remove account: ${errorMessage(e)}`, `No se pudo eliminar la cuenta: ${errorMessage(e)}`));
+        return;
+      }
+      toasts.error(tr(`${errorMessage(e)}`, `La cuenta se eliminó, pero no se pudo borrar su índice local de cabeceras; se reintentará al iniciar. (${errorMessage(e)})`));
     }
     this.accounts = this.accounts.filter((a) => a.id !== accountId);
     delete this.folders[accountId];
@@ -446,7 +460,8 @@ class MailStore {
     this.listError = null;
     this.listLoading = false;
     this.loadingMore = false;
-    this.cachedShown = false;
+    this.syncError = null;
+    this.listValidity = null;
     this.closeReader();
     this.cursorUid = null;
     this.unifiedCursor = null;
@@ -473,41 +488,58 @@ class MailStore {
     await this.loadList(true);
   }
 
-  /** Shows a folder's locally cached headers while the server answers; ignored once it has. */
+  /** Cached rows as display-only list rows (the index keeps no recipients or size). */
+  private cachedRows(page: CachedPage | null, extra: Partial<MessageSummary> = {}): MessageSummary[] {
+    return (page?.messages ?? []).map((r): MessageSummary => ({ to: [], size: 0, ...r, ...extra, cached: true }));
+  }
+
+  /** Whether cached rows may replace an empty list: the server has not answered, or it failed first. */
+  private cacheMayShow(token: number) {
+    return token === this.listToken && !this.messages.length && (this.listLoading || this.listError !== null);
+  }
+
+  private adoptCached(rows: MessageSummary[]) {
+    this.messages = rows;
+    this.total = rows.length;
+    this.page = 0;
+    if (this.listError !== null) {
+      // The server failed before the cache arrived: keep the rows and show the error with them.
+      this.syncError = this.listError;
+      this.listError = null;
+    }
+  }
+
+  /** Shows a folder's locally cached headers while the server answers (or after it failed first). */
   private async showCachedFolder(token: number, loc: Location) {
     try {
-      const rows = await api.cachedMessages(loc.accountId, loc.folder);
-      if (token !== this.listToken || !this.listLoading || this.messages.length || !rows.length) return;
-      this.messages = rows.slice(0, PAGE_SIZE).sort(byNewest);
-      this.total = rows.length;
-      this.page = 0;
-      this.cachedShown = true;
+      const rows = this.cachedRows(await api.cachedMessages(loc.accountId, loc.folder));
+      if (!rows.length || !this.cacheMayShow(token)) return;
+      this.adoptCached(rows.slice(0, PAGE_SIZE).sort(byNewest));
     } catch {
       /* the index is only a head start */
     }
   }
 
-  /** The unified list from every account's cached INBOX, filtered like the open view. */
-  private async showCachedUnified(token: number) {
-    const view = this.unifiedView;
+  /** Cached INBOX rows of the given accounts, filtered like the open unified view. */
+  private async cachedInboxes(accountIds: string[], view: UnifiedView): Promise<MessageSummary[]> {
     const lists = await Promise.all(
-      this.accounts.map((a) =>
-        api.cachedMessages(a.id, "INBOX").then(
-          (rows) => rows.map((m): MessageSummary => ({ ...m, accountId: a.id, folder: "INBOX" })),
+      accountIds.map((id) =>
+        api.cachedMessages(id, "INBOX").then(
+          (page) => this.cachedRows(page, { accountId: id, folder: "INBOX" }),
           () => [] as MessageSummary[],
         ),
       ),
     );
-    if (token !== this.listToken || !this.listLoading || this.messages.length) return;
-    let rows = lists.flat();
-    if (view === "unseen") rows = rows.filter((m) => !m.seen);
-    else if (view === "flagged") rows = rows.filter((m) => m.flagged);
-    if (!rows.length) return;
-    rows.sort(byNewest);
-    this.messages = this.tagRows(rows.slice(0, PAGE_SIZE));
-    this.total = rows.length;
-    this.page = 0;
-    this.cachedShown = true;
+    const rows = lists.flat();
+    if (view === "unseen") return rows.filter((m) => !m.seen);
+    if (view === "flagged") return rows.filter((m) => m.flagged);
+    return rows;
+  }
+
+  private async showCachedUnified(token: number) {
+    const rows = await this.cachedInboxes(this.accounts.map((a) => a.id), this.unifiedView);
+    if (!rows.length || !this.cacheMayShow(token)) return;
+    this.adoptCached(this.tagRows(rows.sort(byNewest).slice(0, PAGE_SIZE)));
   }
 
   private async loadUnified(showCached = false) {
@@ -515,14 +547,18 @@ class MailStore {
     this.listLoading = true;
     this.loadingMore = false;
     this.listError = null;
-    this.cachedShown = false;
+    this.syncError = null;
     if (showCached) void this.showCachedUnified(token);
     try {
       const page = this.unifiedView === "all" ? await api.listUnifiedInbox(null) : await api.searchUnified(this.unifiedView);
       if (token !== this.listToken) return;
-      this.cachedShown = false;
       for (const message of page.messages) if (message.accountId) this.rememberRecipients(message.accountId, [message]);
-      this.messages = this.tagRows(page.messages);
+      // An account that failed keeps its cached rows (display-only) instead of vanishing from the list.
+      const failed = page.failures.map((f) => f.accountId);
+      const stale = failed.length ? await this.cachedInboxes(failed, this.unifiedView) : [];
+      if (token !== this.listToken) return;
+      this.messages = this.tagRows([...page.messages, ...stale].sort(byNewest));
+      this.syncError = null;
       this.total = page.total;
       this.page = 0;
       this.unifiedCursor = page.cursor;
@@ -538,9 +574,8 @@ class MailStore {
 
   /** A failed refresh keeps the cached list on screen (offline); otherwise it shows the error state. */
   private reportListError(e: unknown) {
-    if (this.cachedShown && this.messages.length) {
-      this.cachedShown = false;
-      toasts.error(tr(`Could not sync with the server: ${errorMessage(e)}`, `No se pudo sincronizar con el servidor: ${errorMessage(e)}`));
+    if (this.displayOnly) {
+      this.syncError = errorMessage(e);
     } else {
       this.listError = errorMessage(e);
     }
@@ -578,12 +613,13 @@ class MailStore {
     this.listLoading = true;
     this.loadingMore = false;
     this.listError = null;
-    this.cachedShown = false;
+    this.syncError = null;
     if (showCached) void this.showCachedFolder(token, loc);
     try {
       const page = await api.listMessages(loc.accountId, loc.folder, 0, PAGE_SIZE);
       if (token !== this.listToken) return;
-      this.cachedShown = false;
+      this.syncError = null;
+      this.listValidity = page.uidValidity ?? null;
       this.rememberRecipients(loc.accountId, page.messages);
       this.messages = [...page.messages].sort(byNewest);
       this.total = page.total;
@@ -601,7 +637,7 @@ class MailStore {
   async loadMore() {
     if (this.unified) return this.loadMoreUnified();
     const loc = this.current;
-    if (!loc || this.loadingMore || this.listLoading || !this.hasMore) return;
+    if (!loc || this.loadingMore || this.listLoading || !this.hasMore || this.displayOnly) return;
     const token = this.listToken;
     const next = this.page + 1;
     this.loadingMore = true;
@@ -640,9 +676,11 @@ class MailStore {
     this.searchActive = true;
     this.listLoading = true;
     this.listError = null;
+    this.syncError = null;
     try {
       const page = await api.searchMessages(loc.accountId, loc.folder, q);
       if (token !== this.listToken) return;
+      this.listValidity = page.uidValidity ?? this.listValidity;
       this.rememberRecipients(loc.accountId, page.messages);
       this.messages = [...page.messages].sort(byNewest);
       this.total = page.total;
@@ -696,7 +734,7 @@ class MailStore {
   }
 
   beginPointerMove(row: number, pointerId: number, x: number, y: number) {
-    if (this.batchBusy || !this.find(row)) return;
+    if (this.batchBusy || !this.find(row) || this.find(row)?.cached) return;
     this.cancelPointerMove();
     this.pointerMove = { row, pointerId, x, y, dragging: false };
   }
@@ -736,7 +774,7 @@ class MailStore {
     for (const row of rows) {
       const message = this.find(row);
       const loc = this.locationOf(message);
-      if (!message || !loc) continue;
+      if (!message || message.cached || !loc) continue;
       let group = groups.find((g) => g.accountId === loc.accountId && g.folder === loc.folder);
       if (!group) groups.push((group = { ...loc, uids: [], rows: [] }));
       group.uids.push(message.uid);
@@ -921,6 +959,7 @@ class MailStore {
   /** Opens a message; `row` is its row id (its UID outside the unified list). */
   async open(row: number) {
     const summary = this.find(row);
+    if (summary?.cached) return; // display-only until the server list replaces it
     const loc = this.locationOf(summary);
     if (!loc) return;
     const uid = summary?.uid ?? row;
@@ -965,7 +1004,9 @@ class MailStore {
     this.detail = null;
     this.detailLoading = true;
     try {
-      const detail = await api.getMessage(loc.accountId, loc.folder, uid);
+      // Rows of the unified list carry no UIDVALIDITY; folder lists have the server check theirs.
+      const validity = summary?.accountId ? null : this.listValidity;
+      const detail = await api.getMessage(loc.accountId, loc.folder, uid, false, validity);
       this.rememberRecipients(loc.accountId, [detail]);
       this.detailCache.set(key, detail);
       const listed = this.viewKey() === view ? this.find(row) : undefined;
@@ -1069,7 +1110,7 @@ class MailStore {
   async setSeen(row: number, seen: boolean) {
     const m = this.find(row);
     const loc = this.locationOf(m);
-    if (!loc || !m) return;
+    if (!loc || !m || m.cached) return;
     const view = this.viewKey();
     const before = m.seen;
     m.seen = seen;
@@ -1087,7 +1128,7 @@ class MailStore {
   async toggleFlag(row: number) {
     const m = this.find(row);
     const loc = this.locationOf(m);
-    if (!loc || !m) return;
+    if (!loc || !m || m.cached) return;
     const view = this.viewKey();
     const next = !m.flagged;
     m.flagged = next;
@@ -1135,7 +1176,7 @@ class MailStore {
   async deleteMessage(row: number) {
     const m = this.find(row);
     const loc = this.locationOf(m);
-    if (!loc || !m) return;
+    if (!loc || !m || m.cached) return;
     const view = this.viewKey();
     const uid = m.uid;
     const removed = this.removeLocal(row, true);
@@ -1155,7 +1196,7 @@ class MailStore {
   async moveMessage(row: number, target: string) {
     const m = this.find(row);
     const loc = this.locationOf(m);
-    if (!loc || !m || target === loc.folder) return;
+    if (!loc || !m || m.cached || target === loc.folder) return;
     const view = this.viewKey();
     const uid = m.uid;
     const removed = this.removeLocal(row);

@@ -7,7 +7,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::cache::{CacheStore, CachedMessage};
+use crate::cache::{CacheStore, CachedPage};
 use crate::compose;
 use crate::drafts::{self, DraftDetail, DraftSaved};
 use crate::error::{AppError, AppResult};
@@ -133,9 +133,6 @@ pub async fn remove_account(
 ) -> AppResult<()> {
     state.remove_account(&account_id).await?;
     watchers.stop(&account_id);
-    if let Err(e) = cache.remove_account(&account_id) {
-        eprintln!("mindy: could not delete the header index of the removed account: {e}");
-    }
     if let Err(e) = signatures.forget_account(&account_id) {
         // The account is already gone; a stale default is harmless.
         eprintln!("mindy: could not clear the signature default: {e}");
@@ -143,7 +140,11 @@ pub async fn remove_account(
     if let Err(e) = identities.forget_account(&account_id) {
         eprintln!("mindy: could not clear account identities: {e}");
     }
-    Ok(())
+    // The account is already gone; only the leftover index file is reported.
+    cache.remove_account(&account_id).map_err(|e| {
+        eprintln!("mindy: {e}");
+        AppError::Storage(format!("The account was removed, but {e}"))
+    })
 }
 
 #[tauri::command]
@@ -177,14 +178,16 @@ pub async fn delete_folder(state: State<'_, AppState>, account_id: String, folde
     }).await
 }
 
-/// The locally cached headers of a folder, newest first, without touching the
-/// server. Empty when the index is off or the folder was never opened.
+/// The locally cached headers of a folder (sender, subject, date, flags,
+/// preview) with the UIDVALIDITY they belong to, newest first, without touching
+/// the server. `None` when the index is off or the folder was never opened.
+/// The interface shows these rows display-only until the server list replaces them.
 #[tauri::command]
 pub async fn cached_messages(
     cache: State<'_, CacheStore>,
     account_id: String,
     folder: String,
-) -> AppResult<Vec<CachedMessage>> {
+) -> AppResult<Option<CachedPage>> {
     Ok(cache.snapshot(&account_id, &folder))
 }
 
@@ -395,6 +398,7 @@ pub async fn get_message(
     folder: String,
     uid: u32,
     allow_remote_images: Option<bool>,
+    expected_uid_validity: Option<u32>,
 ) -> AppResult<MessageDetail> {
     // A settings file that cannot be read fails closed: images stay blocked.
     let trusted = trusted.list().unwrap_or_else(|e| {
@@ -406,11 +410,17 @@ pub async fn get_message(
         .with_session(&account_id, |s| {
             let folder = folder.clone();
             let trusted = trusted.clone();
-            Box::pin(async move { imap::get_message(s, &folder, uid, allow, &trusted).await })
+            Box::pin(async move {
+                // UIDs only mean something within one generation of the folder.
+                if let Some(expected) = expected_uid_validity {
+                    imap::ensure_validity(s, &folder, expected).await?;
+                }
+                imap::get_message(s, &folder, uid, allow, &trusted).await
+            })
         })
         .await?;
     // Reading marks the message seen on the server; the index mirrors that.
-    if let Err(e) = cache.opened(&account_id, &folder, uid, !detail.attachments.is_empty()) {
+    if let Err(e) = cache.opened(&account_id, &folder, uid) {
         eprintln!("mindy: could not update the header index: {e}");
     }
     Ok(detail)

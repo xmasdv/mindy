@@ -71,8 +71,19 @@ export interface MessageSummary {
   size: number;
   /** Plain-text body snippet (≤ 200 chars); absent when it could not be fetched. */
   preview?: string;
-  /** Known only for cached rows of messages that were opened. */
+  /** Known only after the message was opened (never stored in the local index). */
   hasAttachments?: boolean;
+  /** Client-side: a row from the local header index, display-only until the server list replaces it. */
+  cached?: boolean;
+}
+
+/** A row of the local header index: only what is persisted (no recipients, no size). */
+export type CachedRow = Omit<MessageSummary, "to" | "size" | "accountId" | "folder" | "rowId" | "hasAttachments" | "cached">;
+
+/** Result of `cached_messages`: the rows plus the UIDVALIDITY they were stored under. */
+export interface CachedPage {
+  uidValidity: number;
+  messages: CachedRow[];
 }
 
 /** Per-account offsets for "Load more" in the unified inbox (Rust `Cursor`). */
@@ -128,6 +139,8 @@ export interface MessagePage {
   total: number;
   page: number;
   pageSize: number;
+  /** UIDVALIDITY of the folder, when the server reported it. */
+  uidValidity?: number | null;
   messages: MessageSummary[];
 }
 

@@ -12,7 +12,7 @@ import type {
   MailChangedEvent,
   MessageDetail,
   MessagePage,
-  MessageSummary,
+  CachedPage,
   NewMailEvent,
   NewPasswordAccount,
   OpenMessageTarget,
@@ -77,7 +77,7 @@ export const api = {
     call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
   /** Headers kept in the encrypted local index; empty when it is off or the folder was never opened. */
   cachedMessages: (accountId: string, folder: string) =>
-    call<MessageSummary[]>("cached_messages", { accountId, folder }),
+    call<CachedPage | null>("cached_messages", { accountId, folder }),
   getHeaderCacheEnabled: () => call<boolean>("get_header_cache_enabled"),
   setHeaderCacheEnabled: (enabled: boolean) => call<null>("set_header_cache_enabled", { enabled }),
   clearHeaderCache: () => call<null>("clear_header_cache"),
@@ -96,8 +96,9 @@ export const api = {
   setTrayUnread: (count: number) => call<null>("set_tray_unread", { count }),
   searchMessages: (accountId: string, folder: string, query: string) =>
     call<MessagePage>("search_messages", { accountId, folder, query }),
-  getMessage: (accountId: string, folder: string, uid: number, allowRemoteImages = false) =>
-    call<MessageDetail>("get_message", { accountId, folder, uid, allowRemoteImages }),
+  /** `expectedUidValidity`: the server refuses when the folder was recreated since the list was read. */
+  getMessage: (accountId: string, folder: string, uid: number, allowRemoteImages = false, expectedUidValidity: number | null = null) =>
+    call<MessageDetail>("get_message", { accountId, folder, uid, allowRemoteImages, expectedUidValidity }),
   getPrintMessage: (accountId: string, folder: string, uid: number) =>
     call<MessageDetail>("get_print_message", { accountId, folder, uid }),
   exportMessage: (accountId: string, folder: string, uid: number) =>

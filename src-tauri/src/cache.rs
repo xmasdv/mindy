@@ -1,8 +1,11 @@
 //! Local, encrypted index of message headers.
 //!
-//! This is the only mail data Mindy keeps on disk, and only headers: per
-//! message the sender, recipients, subject, date, flags, size and a short
-//! plain-text preview. No bodies and no attachments are ever stored.
+//! This is the only mail data Mindy keeps on disk, and it is deliberately
+//! tiny. Per message only these fields are persisted (see [`StoredRow`]): UID,
+//! sender, subject, date, the read/starred/answered flags and a short plain-text
+//! preview. Recipients, sizes, bodies and attachments are never stored. Per
+//! folder the index also keeps UIDVALIDITY and the highest UID and MODSEQ seen,
+//! which the incremental sync needs.
 //!
 //! One file per account lives in `<app data dir>/cache/<account id>.bin`. The
 //! file is `MAGIC | nonce (12 bytes) | AES-256-GCM ciphertext`. The key is 32
@@ -13,8 +16,10 @@
 //! with, or encrypted with another key is discarded and rebuilt from the
 //! server; so is a folder whose UIDVALIDITY changed.
 //!
-//! The index can be switched off and erased from Settings; switching it off
-//! deletes every file and stops all writing.
+//! The index can be switched off and erased from Settings. Every read and
+//! write checks the persisted setting while holding the store lock, so no write
+//! can follow a successful disable or erase, even from a second running
+//! instance of the app.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -28,11 +33,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::keychain::SecretStore;
-use crate::model::MessageSummary;
+use crate::model::{Address, MessageSummary};
 use crate::store::write_atomic;
 
 /// Newest messages kept per folder.
 pub const FOLDER_CAP: usize = 2_000;
+/// Most messages fetched above the watermark in one sync; a bigger gap rebuilds
+/// the index from the newest ones and older rows load on demand through paging.
+pub const MAX_NEW_FETCH: usize = 200;
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
@@ -41,6 +49,7 @@ const MAGIC: &[u8] = b"MDYC1";
 pub const KEY_ENTRY: &str = "cache-key";
 const DIR_NAME: &str = "cache";
 const SETTINGS_FILE: &str = "cache-settings.json";
+const PENDING_FILE: &str = "cache-pending-removal.json";
 
 // ---------- Key ----------
 
@@ -127,15 +136,44 @@ fn open(key: &[u8; KEY_LEN], account_id: &str, file: &[u8]) -> Option<Vec<u8>> {
 
 // ---------- Index data ----------
 
-/// A cached header row. `has_attachments` is only known once the message was
-/// opened, so it is absent until then.
+/// The only per-message data that reaches the disk. Anything not listed here
+/// (recipients, size, attachments, bodies) is never persisted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CachedMessage {
-    #[serde(flatten)]
-    pub summary: MessageSummary,
+pub struct StoredRow {
+    pub uid: u32,
+    pub from: Vec<Address>,
+    pub subject: String,
+    pub date: Option<String>,
+    pub seen: bool,
+    pub flagged: bool,
+    pub answered: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub has_attachments: Option<bool>,
+    pub preview: Option<String>,
+}
+
+impl StoredRow {
+    pub fn from_summary(summary: &MessageSummary) -> Self {
+        Self {
+            uid: summary.uid,
+            from: summary.from.clone(),
+            subject: summary.subject.clone(),
+            date: summary.date.clone(),
+            seen: summary.seen,
+            flagged: summary.flagged,
+            answered: summary.answered,
+            preview: summary.preview.clone(),
+        }
+    }
+}
+
+/// What the interface gets for a folder: rows plus the UIDVALIDITY they were
+/// stored under. UIDs mean nothing without it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CachedPage {
+    pub uid_validity: u32,
+    pub messages: Vec<StoredRow>,
 }
 
 /// New flag values of a message the server reported.
@@ -165,6 +203,17 @@ pub struct Delta {
     pub highest_modseq: Option<u64>,
 }
 
+/// The newest `limit` UIDs above `highest` (newest first), and whether there
+/// were more than that: then the cached rows no longer reach the newest ones.
+pub fn newest_new_uids(found: impl IntoIterator<Item = u32>, highest: u32, limit: usize) -> (Vec<u32>, bool) {
+    let mut uids: Vec<u32> = found.into_iter().filter(|&u| u > highest).collect();
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    uids.dedup();
+    let overflow = uids.len() > limit;
+    uids.truncate(limit);
+    (uids, overflow)
+}
+
 /// The cached headers of one folder, newest (highest UID) first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,7 +223,7 @@ pub struct FolderIndex {
     pub highest_uid: u32,
     #[serde(default)]
     pub highest_modseq: Option<u64>,
-    pub messages: Vec<CachedMessage>,
+    pub messages: Vec<StoredRow>,
 }
 
 impl FolderIndex {
@@ -184,26 +233,26 @@ impl FolderIndex {
 
     /// Newest first, one row per UID, at most `cap` rows.
     pub fn trim(&mut self, cap: usize) {
-        self.messages.sort_by(|a, b| b.summary.uid.cmp(&a.summary.uid));
-        self.messages.dedup_by_key(|m| m.summary.uid);
+        self.messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+        self.messages.dedup_by_key(|m| m.uid);
         self.messages.truncate(cap);
         if let Some(first) = self.messages.first() {
-            self.highest_uid = self.highest_uid.max(first.summary.uid);
+            self.highest_uid = self.highest_uid.max(first.uid);
         }
     }
 
-    /// Adds messages, replacing rows with the same UID (their attachment
-    /// knowledge is kept), then trims to `cap`.
+    /// Adds messages, replacing rows with the same UID, then trims to `cap`.
     pub fn upsert(&mut self, fresh: Vec<MessageSummary>, cap: usize) {
         let mut at: HashMap<u32, usize> =
-            self.messages.iter().enumerate().map(|(i, m)| (m.summary.uid, i)).collect();
+            self.messages.iter().enumerate().map(|(i, m)| (m.uid, i)).collect();
         for summary in fresh {
             self.highest_uid = self.highest_uid.max(summary.uid);
+            let row = StoredRow::from_summary(&summary);
             match at.get(&summary.uid) {
-                Some(&i) => self.messages[i].summary = summary,
+                Some(&i) => self.messages[i] = row,
                 None => {
                     at.insert(summary.uid, self.messages.len());
-                    self.messages.push(CachedMessage { summary, has_attachments: None });
+                    self.messages.push(row);
                 }
             }
         }
@@ -214,16 +263,15 @@ impl FolderIndex {
     /// then the new messages are added.
     pub fn apply_delta(&mut self, delta: Delta, cap: usize) {
         if let Some(presence) = &delta.presence {
-            self.messages
-                .retain(|m| m.summary.uid < presence.from || presence.uids.contains(&m.summary.uid));
+            self.messages.retain(|m| m.uid < presence.from || presence.uids.contains(&m.uid));
         }
         let flags: HashMap<u32, &FlagUpdate> = delta.flags.iter().map(|f| (f.uid, f)).collect();
         if !flags.is_empty() {
             for m in &mut self.messages {
-                if let Some(f) = flags.get(&m.summary.uid) {
-                    m.summary.seen = f.seen;
-                    m.summary.flagged = f.flagged;
-                    m.summary.answered = f.answered;
+                if let Some(f) = flags.get(&m.uid) {
+                    m.seen = f.seen;
+                    m.flagged = f.flagged;
+                    m.answered = f.answered;
                 }
             }
         }
@@ -234,32 +282,27 @@ impl FolderIndex {
     }
 
     pub fn remove(&mut self, uids: &[u32]) {
-        self.messages.retain(|m| !uids.contains(&m.summary.uid));
+        self.messages.retain(|m| !uids.contains(&m.uid));
     }
 
     /// Mirrors a flag change made on the server (`seen`, `flagged`, `answered`).
     pub fn set_flag(&mut self, uids: &[u32], flag: &str, enabled: bool) {
         for m in &mut self.messages {
-            if !uids.contains(&m.summary.uid) {
+            if !uids.contains(&m.uid) {
                 continue;
             }
             match flag {
-                "seen" => m.summary.seen = enabled,
-                "flagged" => m.summary.flagged = enabled,
-                "answered" => m.summary.answered = enabled,
+                "seen" => m.seen = enabled,
+                "flagged" => m.flagged = enabled,
+                "answered" => m.answered = enabled,
                 _ => {}
             }
         }
     }
 
-    /// A message was opened: it is now read and its attachments are known.
-    pub fn opened(&mut self, uid: u32, has_attachments: bool) {
-        for m in &mut self.messages {
-            if m.summary.uid == uid {
-                m.summary.seen = true;
-                m.has_attachments = Some(has_attachments);
-            }
-        }
+    /// A message was opened, so the server now has it as read.
+    pub fn opened(&mut self, uid: u32) {
+        self.set_flag(&[uid], "seen", true);
     }
 }
 
@@ -271,6 +314,11 @@ struct AccountData {
 #[derive(Serialize, Deserialize)]
 struct Settings {
     enabled: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Pending {
+    accounts: Vec<String>,
 }
 
 /// An account's view of the store, handed to IMAP code while syncing.
@@ -287,6 +335,8 @@ struct Inner {
     enabled: AtomicBool,
     cap: usize,
     lock: Mutex<()>,
+    /// Accounts removed in this run: a sync still in flight must not recreate their file.
+    removed: Mutex<HashSet<String>>,
 }
 
 /// The encrypted header index on disk. Cheap to clone; clones share state.
@@ -326,10 +376,12 @@ impl CacheStore {
                 enabled: AtomicBool::new(enabled),
                 cap,
                 lock: Mutex::new(()),
+                removed: Mutex::new(HashSet::new()),
             }),
         }
     }
 
+    /// Last known state, for cheap checks. Operations re-check under the lock.
     pub fn enabled(&self) -> bool {
         self.inner.enabled.load(Ordering::SeqCst)
     }
@@ -347,6 +399,18 @@ impl CacheStore {
         self.inner.lock.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// Whether the index is on, read from the persisted setting so a switch
+    /// made by another running instance counts. Call with the guard held.
+    fn active(&self) -> bool {
+        let on = read_enabled(&self.inner.root.join(SETTINGS_FILE));
+        self.inner.enabled.store(on, Ordering::SeqCst);
+        on
+    }
+
+    fn is_removed(&self, account_id: &str) -> bool {
+        self.inner.removed.lock().unwrap_or_else(|p| p.into_inner()).contains(account_id)
+    }
+
     fn dir(&self) -> PathBuf {
         self.inner.root.join(DIR_NAME)
     }
@@ -360,7 +424,9 @@ impl CacheStore {
         Ok(self.dir().join(format!("{account_id}.bin")))
     }
 
-    /// Turns the index on or off. Turning it off erases every file.
+    /// Turns the index on or off. Turning it off erases every file; because the
+    /// setting is persisted and every write re-checks it under the lock, no
+    /// write can follow a successful return.
     pub fn set_enabled(&self, enabled: bool) -> AppResult<()> {
         let _guard = self.guard();
         let json = serde_json::to_vec(&Settings { enabled })
@@ -380,29 +446,87 @@ impl CacheStore {
         ignore_missing(std::fs::remove_dir_all(self.dir()))
     }
 
-    /// Deletes an account's file (the account was removed).
+    fn read_pending(&self) -> Pending {
+        std::fs::read(self.inner.root.join(PENDING_FILE))
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    fn write_pending(&self, pending: &Pending) -> AppResult<()> {
+        let path = self.inner.root.join(PENDING_FILE);
+        if pending.accounts.is_empty() {
+            return ignore_missing(std::fs::remove_file(path));
+        }
+        let json = serde_json::to_vec(pending).map_err(|e| AppError::Storage(e.to_string()))?;
+        write_atomic(&path, &json)
+    }
+
+    /// Deletes an account's file (the account was removed). When it cannot be
+    /// deleted the account is recorded for a retry at the next start and the
+    /// error is returned so the interface can say so.
     pub fn remove_account(&self, account_id: &str) -> AppResult<()> {
         let path = self.file_for(account_id)?;
         let _guard = self.guard();
-        ignore_missing(std::fs::remove_file(path))
-    }
-
-    /// Deletes files of accounts that no longer exist, and stray temporary files.
-    pub fn retain_accounts(&self, keep: &[String]) -> AppResult<()> {
-        let _guard = self.guard();
-        let entries = match std::fs::read_dir(self.dir()) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(AppError::Storage(e.to_string())),
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let kept = name.strip_suffix(".bin").is_some_and(|id| keep.iter().any(|k| k == id));
-            if !kept {
-                let _ = std::fs::remove_file(entry.path());
+        self.inner
+            .removed
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(account_id.to_string());
+        match ignore_missing(std::fs::remove_file(path)) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let mut pending = self.read_pending();
+                if !pending.accounts.iter().any(|a| a == account_id) {
+                    pending.accounts.push(account_id.to_string());
+                }
+                let _ = self.write_pending(&pending);
+                Err(AppError::Storage(format!(
+                    "the local header index of the removed account could not be deleted ({e}); it will be retried at the next start"
+                )))
             }
         }
-        Ok(())
+    }
+
+    /// Deletes files of accounts that no longer exist, stray temporary files and
+    /// files recorded for retry. Every failure is collected and reported; what
+    /// could not be deleted stays recorded for the next start.
+    pub fn retain_accounts(&self, keep: &[String]) -> AppResult<()> {
+        let _guard = self.guard();
+        let mut failures = Vec::new();
+        match std::fs::read_dir(self.dir()) {
+            Ok(entries) => {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let kept = name.strip_suffix(".bin").is_some_and(|id| keep.iter().any(|k| k == id));
+                    if kept {
+                        continue;
+                    }
+                    if let Err(e) = ignore_missing(std::fs::remove_file(entry.path())) {
+                        failures.push(format!("{name}: {e}"));
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => failures.push(format!("{DIR_NAME}: {e}")),
+        }
+        let pending = self.read_pending();
+        let remaining: Vec<String> = pending
+            .accounts
+            .into_iter()
+            .filter(|id| self.file_for(id).map(|p| p.exists()).unwrap_or(false))
+            .collect();
+        if let Err(e) = self.write_pending(&Pending { accounts: remaining }) {
+            failures.push(format!("{PENDING_FILE}: {e}"));
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(AppError::Storage(format!(
+                "some local header index files could not be deleted: {}",
+                failures.join("; ")
+            )))
+        }
     }
 
     /// Reads and decrypts an account's file. A missing file is empty; one that
@@ -437,10 +561,10 @@ impl CacheStore {
     /// The folder's index when its UIDVALIDITY still matches. A mismatch
     /// discards the stale rows (they are rebuilt from the server).
     pub fn folder(&self, account_id: &str, folder: &str, uid_validity: u32) -> Option<FolderIndex> {
-        if !self.enabled() {
+        let _guard = self.guard();
+        if !self.active() {
             return None;
         }
-        let _guard = self.guard();
         let mut data = self.read(account_id).ok()?;
         let matches = data.folders.get(folder).map(|i| i.uid_validity == uid_validity);
         match matches {
@@ -454,25 +578,26 @@ impl CacheStore {
         }
     }
 
-    /// The cached rows of a folder, newest first; empty when off or unknown.
-    pub fn snapshot(&self, account_id: &str, folder: &str) -> Vec<CachedMessage> {
-        if !self.enabled() {
-            return Vec::new();
-        }
+    /// The cached rows of a folder with their UIDVALIDITY, newest first; `None`
+    /// when the index is off or the folder was never cached.
+    pub fn snapshot(&self, account_id: &str, folder: &str) -> Option<CachedPage> {
         let _guard = self.guard();
-        self.read(account_id)
-            .ok()
-            .and_then(|data| data.folders.get(folder).map(|i| i.messages.clone()))
-            .unwrap_or_default()
+        if !self.active() {
+            return None;
+        }
+        let data = self.read(account_id).ok()?;
+        data.folders
+            .get(folder)
+            .map(|i| CachedPage { uid_validity: i.uid_validity, messages: i.messages.clone() })
     }
 
     /// Saves a folder's index (trimmed to the cap). Does nothing while off.
     pub fn store_folder(&self, account_id: &str, folder: &str, mut index: FolderIndex) -> AppResult<()> {
-        if !self.enabled() {
-            return Ok(());
-        }
         index.trim(self.cap());
         let _guard = self.guard();
+        if !self.active() || self.is_removed(account_id) {
+            return Ok(());
+        }
         let mut data = self.read(account_id)?;
         data.folders.insert(folder.to_string(), index);
         self.write(account_id, &data)
@@ -481,10 +606,10 @@ impl CacheStore {
     /// Changes an existing folder index in place. Does nothing while off or
     /// when the folder is not cached.
     fn update_folder(&self, account_id: &str, folder: &str, change: impl FnOnce(&mut FolderIndex)) -> AppResult<()> {
-        if !self.enabled() {
+        let _guard = self.guard();
+        if !self.active() || self.is_removed(account_id) {
             return Ok(());
         }
-        let _guard = self.guard();
         let mut data = self.read(account_id)?;
         match data.folders.get_mut(folder) {
             Some(index) => change(index),
@@ -502,8 +627,8 @@ impl CacheStore {
         self.update_folder(account_id, folder, |i| i.set_flag(uids, flag, enabled))
     }
 
-    pub fn opened(&self, account_id: &str, folder: &str, uid: u32, has_attachments: bool) -> AppResult<()> {
-        self.update_folder(account_id, folder, |i| i.opened(uid, has_attachments))
+    pub fn opened(&self, account_id: &str, folder: &str, uid: u32) -> AppResult<()> {
+        self.update_folder(account_id, folder, |i| i.opened(uid))
     }
 }
 
@@ -545,13 +670,13 @@ mod tests {
         MessageSummary {
             uid,
             subject: format!("Secret subject {uid}"),
-            from: vec![crate::model::Address { name: Some("Ana".into()), email: "ana@example.com".into() }],
-            to: vec![],
+            from: vec![Address { name: Some("Ana".into()), email: "ana@example.com".into() }],
+            to: vec![Address { name: None, email: "recipient@example.org".into() }],
             date: Some("2025-07-01T10:00:00+00:00".into()),
             seen: false,
             flagged: false,
             answered: false,
-            size: 100,
+            size: 123_456,
             preview: Some("preview text".into()),
         }
     }
@@ -563,11 +688,44 @@ mod tests {
     }
 
     fn uids(index: &FolderIndex) -> Vec<u32> {
-        index.messages.iter().map(|m| m.summary.uid).collect()
+        index.messages.iter().map(|m| m.uid).collect()
     }
 
     fn file(dir: &TempDir, account: &str) -> PathBuf {
         dir.0.join(DIR_NAME).join(format!("{account}.bin"))
+    }
+
+    #[test]
+    fn persisted_row_contains_only_authorized_metadata_and_sync_uid() {
+        let dir = TempDir::new();
+        let key = [7u8; KEY_LEN];
+        let store = CacheStore::new(&dir.0, keys(7));
+        store.store_folder("acc-1", "INBOX", index(11, &[3, 4])).unwrap();
+
+        let raw = std::fs::read(file(&dir, "acc-1")).unwrap();
+        let plain = open(&key, "acc-1", &raw).expect("decrypts with the right key");
+        let text = String::from_utf8(plain.clone()).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        let folder = &json["folders"]["INBOX"];
+
+        let mut folder_keys: Vec<_> = folder.as_object().unwrap().keys().cloned().collect();
+        folder_keys.sort();
+        assert_eq!(folder_keys, vec!["highestModseq", "highestUid", "messages", "uidValidity"]);
+        assert_eq!(folder["highestUid"], 4);
+
+        let rows = folder["messages"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            let mut row_keys: Vec<_> = row.as_object().unwrap().keys().cloned().collect();
+            row_keys.sort();
+            assert_eq!(
+                row_keys,
+                vec!["answered", "date", "flagged", "from", "preview", "seen", "subject", "uid"]
+            );
+        }
+        for forbidden in ["recipient@example.org", "\"to\"", "\"size\"", "123456", "hasAttachments", "attachment"] {
+            assert!(!text.contains(forbidden), "{forbidden} must not be persisted");
+        }
     }
 
     #[test]
@@ -580,9 +738,12 @@ mod tests {
 
         let reopened = CacheStore::new(&dir.0, keys(7));
         assert_eq!(reopened.folder("acc-1", "INBOX", 11), Some(saved.clone()));
-        assert_eq!(reopened.snapshot("acc-1", "INBOX"), saved.messages);
+        let page = reopened.snapshot("acc-1", "INBOX").unwrap();
+        assert_eq!(page.uid_validity, 11, "rows carry their UIDVALIDITY");
+        assert_eq!(page.messages, saved.messages);
         assert_eq!(uids(&saved), vec![3, 2, 1]);
         assert_eq!(reopened.folder("acc-1", "Other", 11), None);
+        assert_eq!(reopened.snapshot("acc-1", "Other"), None);
     }
 
     #[test]
@@ -600,7 +761,6 @@ mod tests {
         store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
         let second = std::fs::read(file(&dir, "acc-1")).unwrap();
         assert_ne!(first[MAGIC.len()..MAGIC.len() + NONCE_LEN], second[MAGIC.len()..MAGIC.len() + NONCE_LEN]);
-        // No temporary file is left behind.
         let names: Vec<_> = std::fs::read_dir(dir.0.join(DIR_NAME))
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -620,9 +780,8 @@ mod tests {
         std::fs::write(&path, &raw).unwrap();
 
         assert_eq!(store.folder("acc-1", "INBOX", 1), None);
-        assert!(store.snapshot("acc-1", "INBOX").is_empty());
+        assert_eq!(store.snapshot("acc-1", "INBOX"), None);
         assert!(!path.exists(), "the unreadable file is deleted");
-        // It rebuilds normally afterwards.
         store.store_folder("acc-1", "INBOX", index(1, &[5])).unwrap();
         assert_eq!(uids(&store.folder("acc-1", "INBOX", 1).unwrap()), vec![5]);
     }
@@ -635,7 +794,7 @@ mod tests {
         for bad in [b"not an index".to_vec(), MAGIC.to_vec(), Vec::new()] {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &bad).unwrap();
-            assert!(store.snapshot("acc-1", "INBOX").is_empty());
+            assert_eq!(store.snapshot("acc-1", "INBOX"), None);
             assert!(!path.exists());
         }
         store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
@@ -650,7 +809,7 @@ mod tests {
         let store = CacheStore::new(&dir.0, keys(7));
         store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
         std::fs::copy(file(&dir, "acc-1"), file(&dir, "acc-2")).unwrap();
-        assert!(store.snapshot("acc-2", "INBOX").is_empty());
+        assert_eq!(store.snapshot("acc-2", "INBOX"), None);
         assert_eq!(uids(&store.folder("acc-1", "INBOX", 1).unwrap()), vec![1]);
     }
 
@@ -662,10 +821,9 @@ mod tests {
         store.store_folder("acc-1", "Sent", index(5, &[9])).unwrap();
 
         assert_eq!(store.folder("acc-1", "INBOX", 2), None);
-        assert!(store.snapshot("acc-1", "INBOX").is_empty(), "stale rows are gone");
+        assert_eq!(store.snapshot("acc-1", "INBOX"), None, "stale rows are gone");
         assert_eq!(uids(&store.folder("acc-1", "Sent", 5).unwrap()), vec![9]);
 
-        // The folder is rebuilt under the new validity.
         store.store_folder("acc-1", "INBOX", index(2, &[7])).unwrap();
         assert_eq!(uids(&store.folder("acc-1", "INBOX", 2).unwrap()), vec![7]);
     }
@@ -692,7 +850,6 @@ mod tests {
         let mut index = index(1, &[1, 2, 3, 4]);
         let mut changed = msg(2);
         changed.subject = "Edited".into();
-        index.opened(3, true);
         let delta = Delta {
             fresh: vec![msg(5), changed, msg(6)],
             flags: vec![
@@ -708,11 +865,10 @@ mod tests {
         assert_eq!(uids(&index), vec![6, 5, 3, 2, 1]);
         assert_eq!(index.highest_uid, 6);
         assert_eq!(index.highest_modseq, Some(77));
-        let row = |uid: u32| index.messages.iter().find(|m| m.summary.uid == uid).unwrap();
-        assert!(row(1).summary.seen && row(1).summary.flagged);
-        assert_eq!(row(2).summary.subject, "Edited");
-        assert_eq!(row(3).has_attachments, Some(true), "attachment knowledge survives a sync");
-        assert!(!row(5).summary.seen);
+        let row = |uid: u32| index.messages.iter().find(|m| m.uid == uid).unwrap();
+        assert!(row(1).seen && row(1).flagged);
+        assert_eq!(row(2).subject, "Edited");
+        assert!(!row(5).seen);
     }
 
     #[test]
@@ -725,6 +881,22 @@ mod tests {
     }
 
     #[test]
+    fn new_messages_above_the_watermark_are_bounded() {
+        let (few, overflow) = newest_new_uids([5, 9, 7, 3, 9], 4, 10);
+        assert_eq!(few, vec![9, 7, 5]);
+        assert!(!overflow, "UID 3 is not above the watermark");
+
+        let (newest, overflow) = newest_new_uids(1..=500u32, 100, MAX_NEW_FETCH);
+        assert_eq!(newest.len(), MAX_NEW_FETCH);
+        assert_eq!(newest.first(), Some(&500));
+        assert_eq!(newest.last(), Some(&301));
+        assert!(overflow, "a bigger gap is reported so older rows are not trusted");
+
+        let (none, overflow) = newest_new_uids(Vec::<u32>::new(), 0, 10);
+        assert!(none.is_empty() && !overflow);
+    }
+
+    #[test]
     fn local_changes_update_the_cached_rows() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
@@ -734,15 +906,13 @@ mod tests {
         store.set_flag("acc-1", "INBOX", &[3], "answered", true).unwrap();
         store.set_flag("acc-1", "INBOX", &[3], "bogus", true).unwrap();
         store.forget_messages("acc-1", "INBOX", &[1]).unwrap();
-        store.opened("acc-1", "INBOX", 3, false).unwrap();
-        // A folder that is not cached is left alone.
+        store.opened("acc-1", "INBOX", 3).unwrap();
         store.forget_messages("acc-1", "Nowhere", &[1]).unwrap();
 
-        let rows = store.snapshot("acc-1", "INBOX");
-        assert_eq!(rows.iter().map(|m| m.summary.uid).collect::<Vec<_>>(), vec![3, 2]);
-        assert!(rows[0].summary.answered && rows[0].summary.seen);
-        assert_eq!(rows[0].has_attachments, Some(false));
-        assert!(rows[1].summary.seen && rows[1].summary.flagged && !rows[1].summary.answered);
+        let rows = store.snapshot("acc-1", "INBOX").unwrap().messages;
+        assert_eq!(rows.iter().map(|m| m.uid).collect::<Vec<_>>(), vec![3, 2]);
+        assert!(rows[0].answered && rows[0].seen);
+        assert!(rows[1].seen && rows[1].flagged && !rows[1].answered);
     }
 
     #[test]
@@ -756,6 +926,46 @@ mod tests {
         assert!(file(&dir, "acc-2").exists());
         store.remove_account("acc-1").unwrap();
         assert!(store.remove_account("../escape").is_err());
+    }
+
+    #[test]
+    fn a_sync_in_flight_cannot_recreate_a_removed_accounts_file() {
+        let dir = TempDir::new();
+        let store = CacheStore::new(&dir.0, keys(7));
+        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        store.remove_account("acc-1").unwrap();
+        store.store_folder("acc-1", "INBOX", index(1, &[1, 2])).unwrap();
+        store.set_flag("acc-1", "INBOX", &[1], "seen", true).unwrap();
+        assert!(!file(&dir, "acc-1").exists());
+    }
+
+    #[test]
+    fn failed_account_deletion_is_reported_recorded_and_retried_at_startup() {
+        let dir = TempDir::new();
+        let store = CacheStore::new(&dir.0, keys(7));
+        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        // A directory in place of the file makes the deletion fail.
+        let path = file(&dir, "acc-1");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir_all(path.join("blocker")).unwrap();
+
+        let err = store.remove_account("acc-1").unwrap_err();
+        assert!(err.to_string().contains("could not be deleted"), "{err}");
+        assert!(err.to_string().contains("retried at the next start"), "{err}");
+        let pending = std::fs::read_to_string(dir.0.join(PENDING_FILE)).unwrap();
+        assert!(pending.contains("acc-1"));
+
+        // The retry at startup still fails while the obstacle remains, and says so.
+        let restarted = CacheStore::new(&dir.0, keys(7));
+        let err = restarted.retain_accounts(&[]).unwrap_err();
+        assert!(err.to_string().contains("acc-1.bin"), "{err}");
+        assert!(dir.0.join(PENDING_FILE).exists(), "still recorded for the next start");
+
+        // Once the obstacle is gone the retry succeeds and clears the record.
+        std::fs::remove_dir_all(&path).unwrap();
+        restarted.retain_accounts(&[]).unwrap();
+        assert!(!path.exists());
+        assert!(!dir.0.join(PENDING_FILE).exists());
     }
 
     #[test]
@@ -787,10 +997,9 @@ mod tests {
         store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
         store.set_flag("acc-1", "INBOX", &[1], "seen", true).unwrap();
         assert!(!dir.0.join(DIR_NAME).exists(), "nothing is written while off");
-        assert!(store.snapshot("acc-1", "INBOX").is_empty());
+        assert_eq!(store.snapshot("acc-1", "INBOX"), None);
         assert_eq!(store.folder("acc-1", "INBOX", 1), None);
 
-        // The choice survives a restart.
         assert!(!CacheStore::new(&dir.0, keys(7)).enabled());
 
         store.set_enabled(true).unwrap();
@@ -798,6 +1007,55 @@ mod tests {
         store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
         assert!(file(&dir, "acc-1").exists());
         assert!(CacheStore::new(&dir.0, keys(7)).enabled());
+    }
+
+    #[test]
+    fn a_second_instance_stops_writing_once_the_setting_is_turned_off() {
+        let dir = TempDir::new();
+        let first = CacheStore::new(&dir.0, keys(7));
+        let second = CacheStore::new(&dir.0, keys(7));
+        first.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+
+        // The setting is switched off through the other instance.
+        second.set_enabled(false).unwrap();
+        assert!(first.enabled(), "the first instance has not noticed yet");
+
+        first.store_folder("acc-1", "INBOX", index(1, &[1, 2])).unwrap();
+        first.set_flag("acc-1", "INBOX", &[1], "seen", true).unwrap();
+        assert!(!dir.0.join(DIR_NAME).exists(), "its write was refused");
+        assert!(!first.enabled(), "and it now knows the index is off");
+    }
+
+    #[test]
+    fn no_write_succeeds_after_a_disable_returns_even_with_concurrent_writers() {
+        let dir = TempDir::new();
+        let store = CacheStore::new(&dir.0, keys(7));
+        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let writers: Vec<_> = (0..4)
+            .map(|n| {
+                let (store, stop) = (store.clone(), stop.clone());
+                std::thread::spawn(move || {
+                    let mut round = 0u32;
+                    while !stop.load(Ordering::SeqCst) {
+                        round += 1;
+                        let _ = store.store_folder(&format!("acc-{n}"), "INBOX", index(1, &[round]));
+                        let _ = store.set_flag(&format!("acc-{n}"), "INBOX", &[round], "seen", true);
+                    }
+                })
+            })
+            .collect();
+
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        store.set_enabled(false).unwrap();
+        // Writers keep trying after the disable returned.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        stop.store(true, Ordering::SeqCst);
+        for w in writers {
+            w.join().unwrap();
+        }
+        assert!(!dir.0.join(DIR_NAME).exists(), "nothing was written after the disable");
     }
 
     #[test]
@@ -829,10 +1087,8 @@ mod tests {
         assert_eq!(decode_key(&stored), Some(key));
         assert_ne!(key, [0u8; KEY_LEN]);
 
-        // A second provider (an app restart) reads the same key.
         assert_eq!(KeychainKey::new(secrets.clone()).key().unwrap(), key);
 
-        // A damaged entry is replaced by a new key.
         secrets.set(KEY_ENTRY, "not base64!").unwrap();
         let fresh = KeychainKey::new(secrets.clone()).key().unwrap();
         assert_ne!(fresh, key);
