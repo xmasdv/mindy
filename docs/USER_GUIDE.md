@@ -225,6 +225,10 @@ The source of truth is [`src/lib/shortcuts.ts`](../src/lib/shortcuts.ts). Mindy 
 
 **Settings → Updates** shows whether updates are available. Official releases since 0.1.1 include a trusted signing key and HTTPS update endpoint (see [RELEASING.md](RELEASING.md)): they check at startup, show the available version, and install only after you choose **Install update…** and confirm. Mindy verifies the update's signature before installing; any network or signature error leaves your current version untouched. Builds from source without that configuration have no update source and report that updates are unavailable; install new versions from the [Releases page](https://github.com/xmasdv/mindy/releases).
 
+## About
+
+**Settings → About** shows the Mindy logo, the installed version, a **Check for updates** button, the license (MIT) and links to the repository, the release notes for your version, the issue tracker and this guide. **Copy support information** puts the version and your operating system on the clipboard, with nothing personal, so you can paste it into a bug report. In the browser preview the version comes from `package.json`.
+
 ## Troubleshooting
 
 | Problem | Try |

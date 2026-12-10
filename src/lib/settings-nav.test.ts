@@ -22,11 +22,12 @@ describe("settings navigation", () => {
 
   it("moves with arrow keys, wrapping at the ends", () => {
     expect(moveCategory("general", "ArrowDown")).toBe("appearance");
-    expect(moveCategory("general", "ArrowUp")).toBe("updates");
-    expect(moveCategory("updates", "ArrowDown")).toBe("general");
+    expect(moveCategory("general", "ArrowUp")).toBe("about");
+    expect(moveCategory("about", "ArrowDown")).toBe("general");
     expect(moveCategory("reading", "Home")).toBe("general");
-    expect(moveCategory("reading", "End")).toBe("updates");
+    expect(moveCategory("reading", "End")).toBe("about");
     expect(moveCategory("reading", "Enter")).toBeNull();
-    expect(SETTINGS_CATEGORIES).toHaveLength(7);
+    expect(SETTINGS_CATEGORIES).toHaveLength(8);
+    expect(isSettingsCategory("about")).toBe(true);
   });
 });
