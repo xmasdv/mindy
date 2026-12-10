@@ -600,8 +600,11 @@
     box-shadow: inset 0 0 0 1px var(--border-default);
   }
   .row.open {
-    background: var(--selection-active);
+    background: var(--selection-open);
     box-shadow: none;
+  }
+  .row.open:hover {
+    background: var(--selection-open-hover);
   }
   .row.open::before {
     content: "";
@@ -638,7 +641,10 @@
     background: var(--unread-surface-hover);
   }
   .row.unread.open {
-    background: var(--selection-active);
+    background: var(--selection-open);
+  }
+  .row.unread.open:hover {
+    background: var(--selection-open-hover);
   }
   .line1,
   .line2 {
