@@ -6,6 +6,7 @@ import { selectRow } from "./selection";
 import { actionRows, clampSeconds, deleteNeedsConfirm, deleteSummary, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
 import { resumedDraft } from "./drafts";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
+import { crossMoveProgress, crossMoveSummary, tallyResults, targetLabel, type CrossMoveTally } from "./move-targets";
 import { toasts } from "./toast.svelte";
 import { tr } from "#lib/locale.svelte";
 import type {
@@ -16,6 +17,7 @@ import type {
   ForwardAttachments,
   MessageDetail,
   MessageSummary,
+  MoveResult,
   Signature,
   UnifiedCursor,
   UnifiedFailure,
@@ -824,7 +826,6 @@ class MailStore {
     if (!gesture.dragging || !target || this.batchBusy) return;
     const groups = this.selectedGroups(rows);
     if (!groups.length || groups.reduce((n, group) => n + group.rows.length, 0) !== rows.length ||
-        groups.some((group) => group.accountId !== target.accountId) ||
         !this.folders[target.accountId]?.some((folder) => folder.selectable && folder.path === target.folder)) return;
     await this.moveSelected(target.accountId, target.folder, rows);
   }
@@ -989,16 +990,48 @@ class MailStore {
   async moveSelected(accountId: string, target: string, rows = this.selectedRows) {
     if (this.batchBusy) return;
     const groups = this.selectedGroups(rows);
-    if (!groups.length || groups.some((g) => g.accountId !== accountId) || !this.folders[accountId]?.some((f) => f.path === target && f.selectable)) {
-      toasts.error(tr("Select messages from the destination account and a valid folder.", "Selecciona mensajes de la cuenta de destino y una carpeta válida."));
+    const targetFolder = this.folders[accountId]?.find((f) => f.path === target && f.selectable);
+    if (!groups.length || !targetFolder) {
+      toasts.error(tr("Select messages and a valid destination folder.", "Selecciona mensajes y una carpeta de destino válida."));
       return;
     }
     const view = this.viewKey();
     const wasOpen = this.openUid;
     const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
+    const tally: CrossMoveTally = { moved: 0, copiedOnly: 0, failed: 0 };
+    const crossTotal = groups.filter((g) => g.accountId !== accountId).reduce((n, g) => n + g.uids.length, 0);
+    let crossDone = 0;
+    let progress: number | null = null;
     this.batchBusy = true;
     try {
       for (const g of groups) {
+        if (g.accountId !== accountId) {
+          // Another account's folder: copy then remove, one message at a time.
+          for (let i = 0; i < g.uids.length; i++) {
+            if (crossTotal > 1) {
+              const text = crossMoveProgress(++crossDone, crossTotal);
+              if (progress === null) progress = toasts.show("info", tr(text.en, text.es), 120_000);
+              else toasts.update(progress, tr(text.en, text.es));
+            }
+            let results: MoveResult[];
+            try {
+              results = await api.moveAcrossAccounts(g.accountId, g.folder, [g.uids[i]], accountId, target);
+            } catch (e) {
+              results = [{ uid: g.uids[i], status: "failed", reason: errorMessage(e) }];
+            }
+            tallyResults(results, tally);
+            if (results[0]?.status !== "moved") continue;
+            this.detailCache.delete(this.cacheKey(g.accountId, g.folder, g.uids[i]));
+            if (this.viewKey() !== view) continue;
+            const m = this.find(g.rows[i]);
+            const loc = this.locationOf(m);
+            if (m && loc?.accountId === g.accountId && loc.folder === g.folder && m.uid === g.uids[i]) this.removeLocal(g.rows[i]);
+            this.selectedRows = this.selectedRows.filter((row) => row !== g.rows[i]);
+          }
+          void this.refreshStatus(g.accountId, [g.folder]);
+          void this.refreshStatus(accountId, [target]);
+          continue;
+        }
         if (g.folder === target) continue;
         try {
           await api.moveMessages(g.accountId, g.folder, g.uids, target);
@@ -1017,7 +1050,22 @@ class MailStore {
       }
       // The open message was moved away: show the one that took its place, like after a delete.
       if (this.viewKey() === view && wasOpen !== null && this.openUid === null && !this.find(wasOpen)) this.openNeighbour(openIndex);
-    } finally { this.batchBusy = false; }
+    } finally {
+      this.batchBusy = false;
+      if (progress !== null) toasts.dismiss(progress);
+    }
+    if (tally.moved + tally.copiedOnly + tally.failed) {
+      const email = this.accounts.find((a) => a.id === accountId)?.email ?? accountId;
+      const summary = crossMoveSummary(tally, `${targetLabel(targetFolder)} (${email})`);
+      toasts[summary.kind](tr(summary.en, summary.es));
+    }
+  }
+
+  /** Loads the folders of every account that has none yet (the Move menus list all accounts). */
+  loadMissingFolders() {
+    for (const account of this.accounts) {
+      if (!this.folders[account.id] && !this.foldersLoading[account.id]) void this.loadFolders(account.id);
+    }
   }
 
   /** Finds a list item by row id (its UID outside the unified list). */
@@ -1285,10 +1333,13 @@ class MailStore {
     }
   }
 
-  async moveMessage(row: number, target: string) {
+  /** Moves one message to `target`, a folder of `accountId` (its own account by default). */
+  async moveMessage(row: number, target: string, accountId?: string) {
     const m = this.find(row);
     const loc = this.locationOf(m);
-    if (!loc || !m || m.cached || target === loc.folder) return;
+    if (!loc || !m || m.cached) return;
+    if (accountId !== undefined && accountId !== loc.accountId) return this.moveSelected(accountId, target, [row]);
+    if (target === loc.folder) return;
     const view = this.viewKey();
     const uid = m.uid;
     const removed = this.removeLocal(row);

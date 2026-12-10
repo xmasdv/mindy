@@ -202,6 +202,13 @@ export interface DraftRef {
   uidValidity: number;
 }
 
+/** Outcome of moving one message to another account. */
+export interface MoveResult {
+  uid: number;
+  status: "moved" | "copiedOnly" | "failed";
+  reason: string | null;
+}
+
 /** Outcome of replacing the server draft. */
 export interface DraftSaved {
   /** The new draft; null when the server did not let the backend identify it with certainty. */

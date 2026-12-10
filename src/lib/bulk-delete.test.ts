@@ -125,8 +125,8 @@ describe("selection toolbar and reader toolbar", () => {
     expect(toolbar).toContain("seleccionados");
     expect(toolbar).toContain("flex-wrap: nowrap");
     expect(toolbar).toContain("mail.requestDelete()");
-    expect(toolbar).toContain("disabled={mail.batchBusy || !account}");
-    expect(toolbar).toContain("Selected messages are from different accounts");
+    expect(toolbar).toContain("disabled={mail.batchBusy}");
+    expect(toolbar).not.toContain("Selected messages are from different accounts");
     expect(toolbar).not.toContain("<select");
     expect(list).not.toContain("<select");
     expect(list).toContain("<SelectionToolbar />");

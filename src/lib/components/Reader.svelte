@@ -8,6 +8,7 @@
   import type { Address } from "#lib/types";
   import { view } from "#lib/view.svelte";
   import { showBackToList } from "#lib/list-actions";
+  import { moveGroups } from "#lib/move-targets";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
@@ -30,7 +31,7 @@
   }
 
   let showAllRecipients = $state(false);
-  let menu = $state<{ x: number; y: number; label: string; items: MenuItem[] } | null>(null);
+  let menu = $state<{ x: number; y: number; label: string; items: MenuItem[]; live?: boolean } | null>(null);
   let showOriginal = $state(false);
   let saving = $state<number | null>(null);
 
@@ -45,14 +46,20 @@
     const loc = mail.activeLocation;
     const uid = mail.openUid;
     if (!loc || uid === null) return [];
-    return (mail.folders[loc.accountId] ?? [])
-      .filter((f) => f.selectable && f.path !== loc.folder)
-      .map((f) => ({
-        label: f.role ? folderLabel(f) : f.delimiter ? f.path.split(f.delimiter).join(" / ") : folderLabel(f),
-        icon: "folder",
-        run: () => void mail.moveMessage(uid, f.path),
-      }));
+    // Folders of every account, grouped by account (a heading only when there are several).
+    const groups = moveGroups(mail.accounts, mail.folders, { accountId: loc.accountId, folder: loc.folder });
+    if (!groups.length) return [{ label: tr("Loading folders…", "Cargando carpetas…"), disabled: true, run: () => {} }];
+    return groups.flatMap((g): MenuItem[] => [
+      ...(groups.length > 1 ? [{ label: g.account, heading: true, run: () => {} }] : []),
+      ...g.targets.map((t) => ({ label: t.label, icon: "folder", run: () => void mail.moveMessage(uid, t.path, t.accountId) })),
+    ]);
   });
+
+  function openMoveMenu(event: MouseEvent) {
+    mail.loadMissingFolders();
+    const r = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = { x: r.left, y: r.bottom + 4, label: tr("Move to folder", "Mover a carpeta"), items: [], live: true };
+  }
 
   const folderName = $derived.by(() => {
     const loc = mail.activeLocation;
@@ -132,7 +139,7 @@
       <span class="sep" aria-hidden="true"></span>
       <button type="button" title={tr("Mark", "Marcar")} class={["tb", summary?.flagged && "active"]} aria-haspopup="menu" disabled={!summary} onclick={(e) => openMenu(e, tr("Mark", "Marcar"), markItems)}><Icon name="star" size={17} filled={!!summary?.flagged} /><span class="lbl">{tr("Mark", "Marcar")}</span></button>
       <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("archive", [mail.openUid])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
-      <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={(e) => openMenu(e, tr("Move to folder", "Mover a carpeta"), moveTargets)}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
+      <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
       <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openUid !== null && mail.deleteMessage(mail.openUid)}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
       <button class="tb" type="button" title={tr("More actions", "Más acciones")} aria-label={tr("More actions", "Más acciones")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, tr("More actions", "Más acciones"), moreItems)}><Icon name="more" size={17} /></button>
       <span class="grow" data-tauri-drag-region></span>
@@ -223,7 +230,7 @@
 </section>
 
 {#if menu}
-  <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.items} onclose={() => (menu = null)} />
+  <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.live ? moveTargets : menu.items} onclose={() => (menu = null)} />
 {/if}
 
 <style>

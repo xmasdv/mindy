@@ -9,6 +9,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::cache::{CacheStore, CachedPage};
 use crate::compose;
+use crate::cross_move::{self, MoveResult};
 use crate::drafts::{self, DraftDetail, DraftSaved};
 use crate::error::{AppError, AppResult};
 use crate::imap::{self, Credential};
@@ -528,6 +529,84 @@ pub async fn move_messages(
         eprintln!("mindy: could not update the header index: {e}");
     }
     Ok(())
+}
+
+/// Moves messages to a folder of another account, one at a time: copy to the
+/// target, then remove the original by UID. Each step runs once (an APPEND
+/// is never replayed); the result lists the outcome of every message.
+#[tauri::command]
+pub async fn move_across_accounts(
+    state: State<'_, AppState>,
+    cache: State<'_, CacheStore>,
+    source_account_id: String,
+    source_folder: String,
+    uids: Vec<u32>,
+    target_account_id: String,
+    target_folder: String,
+) -> AppResult<Vec<MoveResult>> {
+    if uids.is_empty() {
+        return Err(AppError::Invalid("No messages selected".into()));
+    }
+    if source_account_id == target_account_id && source_folder == target_folder {
+        return Err(AppError::Invalid("Choose a different folder".into()));
+    }
+    let mut results: Vec<MoveResult> = Vec::with_capacity(uids.len());
+    for (index, &uid) in uids.iter().enumerate() {
+        let read = state
+            .with_session(&source_account_id, |s| {
+                let folder = source_folder.clone();
+                Box::pin(async move { cross_move::read_source(s, &folder, uid).await })
+            })
+            .await;
+        let message = match read {
+            Ok(message) => message,
+            Err(e) => {
+                let broken = matches!(e, AppError::Network(_));
+                results.push(cross_move::failed(uid, &e));
+                if broken {
+                    break;
+                }
+                continue;
+            }
+        };
+        let stored = state
+            .with_session_once(&target_account_id, |s| {
+                let (folder, message) = (target_folder.clone(), message.clone());
+                Box::pin(async move { cross_move::store_copy(s, &folder, &message).await })
+            })
+            .await;
+        if let Err(e) = stored {
+            let broken = matches!(e, AppError::Network(_));
+            results.push(cross_move::failed(uid, &e));
+            if broken {
+                break;
+            }
+            continue;
+        }
+        let removal = state
+            .with_session_once(&source_account_id, |s| {
+                let folder = source_folder.clone();
+                let validity = message.uid_validity;
+                Box::pin(async move { cross_move::remove_source(s, &folder, uid, validity).await })
+            })
+            .await;
+        let result = cross_move::after_removal(uid, removal);
+        if result.status == cross_move::MoveStatus::Moved {
+            if let Err(e) = cache.forget_messages(&source_account_id, &source_folder, &[uid]) {
+                eprintln!("mindy: could not update the header index: {e}");
+            }
+        }
+        results.push(result);
+    }
+    // A broken connection stops the batch; the rest were not attempted.
+    for &uid in &uids[results.len()..] {
+        results.push(MoveResult {
+            uid,
+            status: cross_move::MoveStatus::Failed,
+            reason: Some("not attempted because the connection was lost".into()),
+        });
+    }
+    Ok(results)
 }
 
 #[tauri::command]

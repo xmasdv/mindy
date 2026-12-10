@@ -405,6 +405,18 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       }
       return null;
     }
+    case "move_across_accounts": {
+      const sourceAccount = str(args, "sourceAccountId");
+      const sourceFolder = str(args, "sourceFolder");
+      const targetAccount = str(args, "targetAccountId");
+      const targetFolder = str(args, "targetFolder");
+      const list = folderMessages(sourceAccount, sourceFolder);
+      const uids = args.uids as number[];
+      const moved = list.filter((m) => uids.includes(m.uid));
+      store.set(`${sourceAccount}|${sourceFolder}`, list.filter((m) => !uids.includes(m.uid)));
+      folderMessages(targetAccount, targetFolder).push(...moved.map((m) => ({ ...m, accountId: targetAccount, folder: targetFolder, uid: nextUid++ })));
+      return uids.map((uid) => ({ uid, status: "moved", reason: null }));
+    }
     case "move_messages":
     case "delete_messages": {
       const accountId = str(args, "accountId");

@@ -94,9 +94,10 @@ describe("shared selection actions", () => {
     expect(move).not.toHaveBeenCalled();
   });
 
-  it("only moves a drag to a valid same-account folder", async () => {
+  it("only moves a drag to a selectable folder of a known account", async () => {
     const move = vi.spyOn(mail, "moveSelected").mockResolvedValue();
-    for (const target of [null, { accountId: "b", folder: "Target" }, { accountId: "a", folder: "Missing" }]) {
+    mail.folders = { ...mail.folders, b: [{ path: "NoSelect", name: "NoSelect", delimiter: "/", role: null, selectable: false }] };
+    for (const target of [null, { accountId: "b", folder: "NoSelect" }, { accountId: "c", folder: "Target" }, { accountId: "a", folder: "Missing" }]) {
       mail.beginPointerMove(101, 1, 0, 0);
       mail.updatePointerMove(1, 10, 0);
       await mail.endPointerMove(1, target);
@@ -106,7 +107,8 @@ describe("shared selection actions", () => {
     mail.beginPointerMove(101, 1, 0, 0);
     mail.updatePointerMove(1, 10, 0);
     await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
-    expect(move).not.toHaveBeenCalled();
+    expect(move).toHaveBeenCalledExactlyOnceWith("a", "Target", [101, 102]);
+    move.mockClear();
     mail.selectedRows = [101];
     mail.beginPointerMove(101, 1, 0, 0);
     mail.updatePointerMove(1, 10, 0);
@@ -242,11 +244,13 @@ describe("shared selection actions", () => {
     expect(mail.messages.map((m) => m.rowId)).toEqual([101, 103, 104]);
   });
 
-  it("rejects cross-account moves before transport", async () => {
+  it("rejects a move to an unknown or unselectable folder before transport", async () => {
     const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
     mail.selectedRows = [101, 102];
-    await mail.moveSelected("a", "Target");
+    await mail.moveSelected("a", "Missing");
     expect(move).not.toHaveBeenCalled();
+    expect(across).not.toHaveBeenCalled();
     expect(mail.messages).toHaveLength(4);
     expect(toasts.error).toHaveBeenCalled();
   });

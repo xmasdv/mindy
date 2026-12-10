@@ -4,6 +4,8 @@
     icon?: string;
     danger?: boolean;
     disabled?: boolean;
+    /** A non-interactive group title (e.g. an account) above the items that follow. */
+    heading?: boolean;
     run: () => void;
   }
 </script>
@@ -64,7 +66,10 @@
 </script>
 
 <div bind:this={el} class="menu" role="menu" aria-label={label} tabindex="-1" style:left="{left}px" style:top="{top}px" {onkeydown}>
-  {#each items as item (item.label)}
+  {#each items as item, index (index)}
+    {#if item.heading}
+      <div class="heading" role="presentation">{item.label}</div>
+    {:else}
     <button
       type="button"
       role="menuitem"
@@ -78,6 +83,7 @@
       {#if item.icon}<Icon name={item.icon} size={15} />{/if}
       {item.label}
     </button>
+    {/if}
   {/each}
 </div>
 
@@ -118,6 +124,13 @@
   .item:focus-visible {
     background: var(--selection-rest);
     outline: none;
+  }
+  .heading {
+    padding: 6px 10px 2px;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
   }
   .item:disabled {
     color: var(--text-disabled);
