@@ -7,7 +7,7 @@ Contents: [Concepts](#concepts) · [Accounts](#accounts) · [Navigating](#naviga
 ## Concepts
 
 - **Always online.** Mindy works directly on your mail server over IMAP. Nothing is downloaded to your computer: messages live in memory while the app runs and disappear when you quit. You need a network connection to read mail.
-- **What is saved locally** is only settings: your account server details, signatures, identities, trusted senders, language, and the notifications switch. Passwords and tokens go in your operating system's credential store. See the [privacy model](../README.md#privacy-model).
+- **What is saved locally** is settings (your account server details, signatures, identities, trusted senders, language, and the notifications switch) and, unless you turn it off, an encrypted index of message headers (sender, subject, date, read/starred/answered flags and a short preview; never recipients, sizes, bodies or attachments) that makes folders open instantly. Manage it in **Settings → Privacy**. Passwords and tokens go in your operating system's credential store. See the [privacy model](../README.md#privacy-model).
 - **Where to find things.** The left sidebar lists accounts and folders. The middle pane is the message list. The right pane is the reader. The gear icon in the sidebar opens Settings.
 
 ## Accounts
@@ -33,7 +33,7 @@ Open the account's **options** menu in the sidebar and choose **Remove account�
 
 - Each account shows its folders with **unread counts** from the server. Select a folder to list its messages, newest first; choose **Load more** at the bottom for older messages.
 - The sidebar starts with **Inboxes** (one row per account with its address, a Gmail, Outlook or generic icon chosen from its mail server, and its unread count), then **Favorites**, then each account's collapsible folder tree.
-- **Favorites** holds virtual views across all accounts' INBOX: **Unread** and **Flagged** are searched on the server each time you open them (newest 100 per account, never stored), and **All inboxes** (below).
+- **Favorites** holds virtual views across all accounts' INBOX: **Unread** and **Flagged** are searched on the server each time you open them (newest 100 per account; the cached headers are shown first while it runs), and **All inboxes** (below).
 - With two or more accounts, **All inboxes** appears and merges every account's INBOX, newest first. If one account is unreachable, Mindy reports which one and still shows the others; use **Retry**. Search is available per folder, so open a folder to search.
 - **Refresh** (the refresh button, <kbd>F5</kbd> or <kbd>Ctrl</kbd>+<kbd>T</kbd>) re-reads the current folder. Use an account's **Refresh folders** option to reload its folder list.
 
@@ -135,7 +135,11 @@ In **Settings → General**: **Keep Mindy in the tray when closed** (on by defau
 - Messages are grouped under date headers (Today, Yesterday, This week, This month, then by month and year) that stay visible while you scroll.
 - In **All inboxes** a small colored dot marks each message's account; hover it to see the account.
 - The reading pane can be on the **Right**, **Bottom**, or **Hidden** (the message then opens in place of the list; close it with <kbd>Esc</kbd>).
-- Previews are read from the first few KB of each message without marking it as read, and are never stored. If one can't be fetched the row simply shows no preview.
+- Previews are read from the first few KB of each message without marking it as read, and are only kept in the encrypted header index (see below). If one can't be fetched the row simply shows no preview.
+
+## Local header index
+
+Mindy keeps an **encrypted index of headers** on your computer so that a folder shows its messages immediately, with "Sincronizando…" while it checks the server. It holds only sender, subject, date, read/starred/answered flags and the short preview for the newest 2,000 messages per folder. Until the server answers, these rows are read-only. Bodies and attachments are never stored, and the server stays the source of truth: new, changed and deleted messages are synced every time you open a folder. In **Settings → Privacy** you can switch it off (**Guardar índice local cifrado de cabeceras**, on by default), which also erases it, or erase it at any time with **Borrar índice local**. Removing an account deletes its index. If the server cannot be reached, the cached list stays on screen with an error message.
 
 ## Language
 
@@ -193,4 +197,4 @@ These are on the [roadmap](ROADMAP.md) but **not implemented**:
 - Google Calendar and Google Contacts, including contact photos.
 - Microsoft OAuth (Outlook, Microsoft 365).
 - Signed Windows installers and a published automatic update channel.
-- Offline mode or any local mail cache (by design, not planned without a privacy design).
+- Offline reading of message bodies or attachments (only the encrypted header index is stored locally, by design).

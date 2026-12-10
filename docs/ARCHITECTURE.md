@@ -17,7 +17,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 
 ## Design rules
 
-- **Always online:** no message data on disk. State that outlives a request is in memory (`state.rs`) or a small settings file.
+- **Always online:** no message bodies or attachments on disk. State that outlives a request is in memory (`state.rs`), a small settings file, or the optional encrypted header index (`cache.rs`, see [Local header index](#local-header-index)).
 - **Rust owns secrets and the network.** The webview CSP allows `connect-src` only to IPC; the UI cannot fetch anything itself.
 - **Untrusted mail is sanitized in Rust** before it reaches the UI, and the UI renders it in a sandboxed iframe without scripts.
 - **Fail closed:** a sanitizer, settings or connection error produces an error or the safest default (for example remote images stay blocked), never raw content.
@@ -39,7 +39,8 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `lib.rs` | App setup, plugin and command registration |
 | `commands.rs` | Tauri command handlers (the IPC surface) |
 | `state.rs` | In-memory state: accounts, cached IMAP sessions, access tokens |
-| `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append, STATUS, new-message envelopes |
+| `cache.rs` | Encrypted local header index: AES-256-GCM files, key provider, per-folder merge/cap, on/off setting |
+| `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append, STATUS, new-message envelopes, incremental sync into the header index |
 | `unified.rs` | Unified inbox: pure merge of per-account pages and the per-account cursor |
 | `watch.rs` | Background INBOX watchers (IMAP IDLE), backoff schedule, new-UID diff, `mail:*` events |
 | `notifications.rs` | Desktop notification text and grouping; the on/off setting (`notifications.json`) |
@@ -183,11 +184,27 @@ Any new content path must go through the sanitizer; the CSP alone cannot block r
 | UI language | `language.json` in the app config directory (desktop); `localStorage` in the browser preview |
 | Passwords, OAuth refresh tokens | OS credential store |
 | Attachments | Only where the user chooses to save them; files to send are read from their original location at send time, forwarded ones are fetched from the server and never cached |
-| Messages, headers, folder lists, sessions, access tokens | Memory only; gone on exit |
+| Message headers (sender, recipients, subject, date, flags, size, preview) | Encrypted index `cache/<account id>.bin` in the app data directory; on by default, erasable in Settings → Privacy |
+| Header index on/off | `cache-settings.json` in the app data directory |
+| Index encryption key | OS credential store, entry `cache-key` of service `app.mindy.mail` |
+| Message bodies, attachments, folder lists, sessions, access tokens | Memory only; gone on exit |
+
+## Local header index
+
+Supersedes the earlier "nothing stored locally" rule **for headers only**; bodies and attachments are still never written.
+
+- **Format** (`cache.rs`): `MDYC1` magic, a 12-byte random nonce, then the AES-256-GCM ciphertext of a JSON document `{folders: {path: {uidValidity, highestUid, highestModseq, messages: [...]}}}`. A message row (`StoredRow`) holds **only** `uid`, `from`, `subject`, `date`, `seen`, `flagged`, `answered` and `preview`; recipients, size and attachment information are never persisted (a regression test decrypts a file and checks the exact key set). The account id is bound as associated data, so a file moved to another account fails authentication. Writes go through `store::write_atomic` (temporary file, then rename).
+- **Key:** 32 random bytes from the OS, base64 in the credential store under `cache-key` (created on first use through the `SecretStore` abstraction, like passwords). Tests inject a fixed `KeyProvider` and never touch the real keychain.
+- **Discard and rebuild:** an unreadable, tampered, wrong-key or mismatched file is deleted and treated as empty; a folder whose UIDVALIDITY differs from the server's is dropped and rebuilt.
+- **Cap and bounds:** newest 2,000 messages per folder. A sync fetches envelopes of at most the newest 200 UIDs above the watermark (found with `UID SEARCH`, which returns every new UID as plain integers before the 200-envelope cap is applied; only envelopes are limited); a bigger gap rebuilds the index from the newest rows and older rows are added on demand as pages are read adjacent to what the index holds.
+- **One writer:** the app is single-instance (`tauri-plugin-single-instance`, registered first in `lib.rs`): a second launch focuses/shows the existing window and exits, except the `--minimized` autostart launch, which stays hidden. This guarantees one process writes the cache files, so erase/disable and account removal cannot race another instance's sync.
+- **Concurrency:** every read/write takes the store lock and re-reads the persisted on/off setting inside it, so no write follows a successful disable or erase (also from a second app instance). Accounts removed in this run are tombstoned so an in-flight sync cannot recreate their file. If deleting an account's file fails, the error reaches the UI, the id is recorded in `cache-pending-removal.json` and retried (failures logged) by `retain_accounts` at startup.
+- **Commands:** `cached_messages(accountId, folder)` returns the cached rows and their UIDVALIDITY (`CachedPage`) without any network access. `list_messages` and `list_unified_inbox` stay server truth: with the index on they run `imap::list_slice`, which EXAMINEs the folder, fetches only UIDs above the highest cached one (with previews), refreshes flags for the cached UID range (`UID FETCH lo:hi (UID FLAGS) (CHANGEDSINCE m)` when the server advertises CONDSTORE and a MODSEQ is known, otherwise all flags in the range), removes UIDs missing from `UID SEARCH UID lo:*`, reads the requested page from the server (reusing cached previews so only new messages need a body-prefix fetch), saves the index and returns the folder's UIDVALIDITY with the page. `set_flag`, `move_messages`, `delete_messages` and `get_message` mirror their effect into the index. `get_header_cache_enabled`, `set_header_cache_enabled` (off erases) and `clear_header_cache` serve Settings → Privacy; `remove_account` deletes the account's file and startup removes files of unknown accounts.
+- **Frontend:** opening a folder (or the unified views) first shows `cachedMessages` as display-only rows (`cached: true`: opening, flagging, moving, deleting and the context menu are refused), marked "Sincronizando…", and replaces them with the server result. If the server fails first or the cache arrives late, the cached rows are still shown with an error banner and Retry. In the unified list, accounts that failed keep their cached rows. `get_message` receives the list's UIDVALIDITY (`expectedUidValidity`) and the server refuses on mismatch. Unread and flagged unified views filter the cached inboxes until the server search returns.
 
 ## State and session model
 
-`AppState` (`state.rs`) is managed Tauri state holding the account list, one lazily opened IMAP session slot per account (a mutex-guarded `ImapSession`), cached OAuth access tokens, and the credential store behind a trait (`KeyringStore` in production, `MemoryStore` in tests). Everything in it is memory only and is rebuilt after a restart; only account settings persist (`accounts.json`), with secrets in the keychain. Commands never hold a global lock: they lock only the slot for the account they use. Other managed state: `TrustedSenders`, `SignatureStore`, `IdentityStore`, `NotificationSettings`, `Language` and `Watchers`.
+`AppState` (`state.rs`) is managed Tauri state holding the account list, one lazily opened IMAP session slot per account (a mutex-guarded `ImapSession`), cached OAuth access tokens, and the credential store behind a trait (`KeyringStore` in production, `MemoryStore` in tests). Everything in it is memory only and is rebuilt after a restart; only account settings persist (`accounts.json`), with secrets in the keychain. The header index is separate managed state (`CacheStore`). Commands never hold a global lock: they lock only the slot for the account they use. Other managed state: `TrustedSenders`, `SignatureStore`, `IdentityStore`, `NotificationSettings`, `Language` and `Watchers`.
 
 ## Session reuse and reconnect
 

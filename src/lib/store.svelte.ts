@@ -1,4 +1,6 @@
-// In-memory application state. Mail data never leaves memory (S4).
+// Application state, held in memory. The only mail data on disk is the backend's
+// encrypted header index (sender, subject, date, flags, preview), shown first
+// while the server answers; it can be switched off and erased in Settings.
 import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
 import { selectRow } from "./selection";
 import { clampSeconds, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
@@ -17,6 +19,7 @@ import type {
   Signature,
   UnifiedCursor,
   UnifiedFailure,
+  CachedPage,
   DraftRef,
   WatcherStatusEvent,
 } from "./types";
@@ -135,6 +138,10 @@ class MailStore {
   /** In-memory only; cleared when the app closes. */
   private detailCache = new Map<string, MessageDetail>();
   private listToken = 0;
+  /** UIDVALIDITY of the folder list on screen, sent back when opening a message. */
+  private listValidity: number | null = null;
+  /** Why the server list could not replace the cached rows on screen (shown with a Retry). */
+  syncError = $state<string | null>(null);
   private detailToken = 0;
   private unifiedCursor: UnifiedCursor | null = null;
   private rowIds = new Map<string, number>();
@@ -142,8 +149,36 @@ class MailStore {
   private unlistenMail: (() => void) | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** The list is on screen but the server has not confirmed it yet ("Sincronizando…"). */
+  get syncing() {
+    return this.listLoading && this.messages.length > 0 && !this.searchActive;
+  }
+
+  /** Rows from the local index that the server list has not replaced yet: display-only. */
+  get displayOnly() {
+    return this.messages.some((m) => m.cached);
+  }
+
+  /** The open message's row is a cached (display-only) one: reader actions must refuse. */
+  private get openIsCached() {
+    return !!this.find(this.openUid)?.cached;
+  }
+
+  /**
+   * Drops selection and drag state that points at rows which were display-only
+   * (or at a folder generation that is gone), so it never transfers to live rows.
+   */
+  private dropStaleSelection(rows: Set<number> | "all") {
+    const stale = (id: number) => rows === "all" || rows.has(id);
+    this.selectedRows = this.selectedRows.filter((id) => !stale(id));
+    if (this.selectionAnchor !== null && stale(this.selectionAnchor)) this.selectionAnchor = null;
+    if (this.cursorUid !== null && stale(this.cursorUid)) this.cursorUid = null;
+    this.cancelPointerMove();
+  }
+
   get hasMore() {
     if (this.searchActive) return false;
+    if (!this.unified && this.displayOnly) return false;
     return this.unified ? this.unifiedCursor !== null : this.messages.length < this.total;
   }
 
@@ -401,8 +436,13 @@ class MailStore {
     try {
       await api.removeAccount(accountId);
     } catch (e) {
-      toasts.error(tr(`Could not remove account: ${errorMessage(e)}`, `No se pudo eliminar la cuenta: ${errorMessage(e)}`));
-      return;
+      // The account may be gone even though its local index file could not be deleted.
+      await this.loadAccounts();
+      if (this.accounts.some((a) => a.id === accountId)) {
+        toasts.error(tr(`Could not remove account: ${errorMessage(e)}`, `No se pudo eliminar la cuenta: ${errorMessage(e)}`));
+        return;
+      }
+      toasts.error(tr(`${errorMessage(e)}`, `La cuenta se eliminó, pero no se pudo borrar su índice local de cabeceras; se reintentará al iniciar. (${errorMessage(e)})`));
     }
     this.accounts = this.accounts.filter((a) => a.id !== accountId);
     delete this.folders[accountId];
@@ -447,6 +487,8 @@ class MailStore {
     this.listError = null;
     this.listLoading = false;
     this.loadingMore = false;
+    this.syncError = null;
+    this.listValidity = null;
     this.closeReader();
     this.cursorUid = null;
     this.unifiedCursor = null;
@@ -461,7 +503,7 @@ class MailStore {
     this.searchQuery = "";
     this.resetList();
     for (const account of this.accounts) void this.refreshStatus(account.id);
-    await this.loadList();
+    await this.loadList(true);
   }
 
   async selectFolder(accountId: string, folder: string) {
@@ -470,19 +512,84 @@ class MailStore {
     this.searchActive = false;
     this.searchQuery = "";
     this.resetList();
-    await this.loadList();
+    await this.loadList(true);
   }
 
-  private async loadUnified() {
+  /** Cached rows as display-only list rows (the index keeps no recipients or size). */
+  private cachedRows(page: CachedPage | null, extra: Partial<MessageSummary> = {}): MessageSummary[] {
+    return (page?.messages ?? []).map((r): MessageSummary => ({ to: [], size: 0, ...r, ...extra, cached: true }));
+  }
+
+  /** Whether cached rows may replace an empty list: the server has not answered, or it failed first. */
+  private cacheMayShow(token: number) {
+    return token === this.listToken && !this.messages.length && (this.listLoading || this.listError !== null);
+  }
+
+  private adoptCached(rows: MessageSummary[]) {
+    this.messages = rows;
+    this.total = rows.length;
+    this.page = 0;
+    if (this.listError !== null) {
+      // The server failed before the cache arrived: keep the rows and show the error with them.
+      this.syncError = this.listError;
+      this.listError = null;
+    }
+  }
+
+  /** Shows a folder's locally cached headers while the server answers (or after it failed first). */
+  private async showCachedFolder(token: number, loc: Location) {
+    try {
+      const rows = this.cachedRows(await api.cachedMessages(loc.accountId, loc.folder));
+      if (!rows.length || !this.cacheMayShow(token)) return;
+      this.adoptCached(rows.slice(0, PAGE_SIZE).sort(byNewest));
+    } catch {
+      /* the index is only a head start */
+    }
+  }
+
+  /** Cached INBOX rows of the given accounts, filtered like the open unified view. */
+  private async cachedInboxes(accountIds: string[], view: UnifiedView): Promise<MessageSummary[]> {
+    const lists = await Promise.all(
+      accountIds.map((id) =>
+        api.cachedMessages(id, "INBOX").then(
+          (page) => this.cachedRows(page, { accountId: id, folder: "INBOX" }),
+          () => [] as MessageSummary[],
+        ),
+      ),
+    );
+    const rows = lists.flat();
+    if (view === "unseen") return rows.filter((m) => !m.seen);
+    if (view === "flagged") return rows.filter((m) => m.flagged);
+    return rows;
+  }
+
+  private async showCachedUnified(token: number) {
+    const rows = await this.cachedInboxes(this.accounts.map((a) => a.id), this.unifiedView);
+    if (!rows.length || !this.cacheMayShow(token)) return;
+    this.adoptCached(this.tagRows(rows.sort(byNewest).slice(0, PAGE_SIZE)));
+  }
+
+  private async loadUnified(showCached = false) {
     const token = ++this.listToken;
     this.listLoading = true;
     this.loadingMore = false;
     this.listError = null;
+    this.syncError = null;
+    if (showCached) void this.showCachedUnified(token);
     try {
       const page = this.unifiedView === "all" ? await api.listUnifiedInbox(null) : await api.searchUnified(this.unifiedView);
       if (token !== this.listToken) return;
       for (const message of page.messages) if (message.accountId) this.rememberRecipients(message.accountId, [message]);
-      this.messages = this.tagRows(page.messages);
+      // An account that failed keeps its cached rows (display-only) instead of vanishing from the list.
+      const failed = page.failures.map((f) => f.accountId);
+      const stale = failed.length ? await this.cachedInboxes(failed, this.unifiedView) : [];
+      if (token !== this.listToken) return;
+      const wasCached = new Set(this.messages.filter((m) => m.cached).map((m) => this.rowId(m)));
+      this.messages = this.tagRows([...page.messages, ...stale].sort(byNewest));
+      if (wasCached.size) this.dropStaleSelection(wasCached);
+      // A message that was open live but is only cached now (its account failed) must not stay readable.
+      if (this.openUid !== null && this.openIsCached) this.closeReader();
+      this.syncError = null;
       this.total = page.total;
       this.page = 0;
       this.unifiedCursor = page.cursor;
@@ -490,9 +597,18 @@ class MailStore {
       this.keepCursorValid();
     } catch (e) {
       if (token !== this.listToken) return;
-      this.listError = errorMessage(e);
+      this.reportListError(e);
     } finally {
       if (token === this.listToken) this.listLoading = false;
+    }
+  }
+
+  /** A failed refresh keeps the cached list on screen (offline); otherwise it shows the error state. */
+  private reportListError(e: unknown) {
+    if (this.displayOnly) {
+      this.syncError = errorMessage(e);
+    } else {
+      this.listError = errorMessage(e);
     }
   }
 
@@ -506,13 +622,16 @@ class MailStore {
       if (token !== this.listToken) return;
       for (const message of page.messages) if (message.accountId) this.rememberRecipients(message.accountId, [message]);
       const fresh = this.tagRows(page.messages);
-      const known = new Set(this.messages.map((m) => this.rowId(m)));
+      const known = new Map(this.messages.map((m) => [this.rowId(m), m]));
+      // An account that recovered returns live rows for UIDs shown from the cache: swap them in place.
+      const live = new Map(fresh.filter((m) => known.get(this.rowId(m))?.cached).map((m) => [this.rowId(m), m]));
       const added = fresh.filter((m) => !known.has(this.rowId(m)));
-      this.messages = [...this.messages, ...added];
+      this.messages = [...this.messages.map((m) => live.get(this.rowId(m)) ?? m), ...added];
+      if (live.size) this.dropStaleSelection(new Set(live.keys()));
       this.total = page.total;
       this.unifiedFailures = page.failures;
       // Guard against an endless loop if nothing new came back.
-      this.unifiedCursor = added.length ? page.cursor : null;
+      this.unifiedCursor = added.length || live.size ? page.cursor : null;
     } catch (e) {
       if (token === this.listToken) toasts.error(tr(`Could not load more messages: ${errorMessage(e)}`, `No se pudieron cargar más mensajes: ${errorMessage(e)}`));
     } finally {
@@ -520,26 +639,40 @@ class MailStore {
     }
   }
 
-  async loadList() {
-    if (this.unified) return this.loadUnified();
+  async loadList(showCached = false) {
+    if (this.unified) return this.loadUnified(showCached);
     const loc = this.current;
     if (!loc) return;
     const token = ++this.listToken;
     this.listLoading = true;
     this.loadingMore = false;
     this.listError = null;
+    this.syncError = null;
+    if (showCached) void this.showCachedFolder(token, loc);
     try {
       const page = await api.listMessages(loc.accountId, loc.folder, 0, PAGE_SIZE);
       if (token !== this.listToken) return;
+      this.syncError = null;
+      const newValidity = page.uidValidity ?? null;
+      const generationChanged = this.listValidity !== null && newValidity !== this.listValidity;
+      const wasCached = new Set(this.messages.filter((m) => m.cached).map((m) => this.rowId(m)));
+      this.listValidity = newValidity;
       this.rememberRecipients(loc.accountId, page.messages);
       this.messages = [...page.messages].sort(byNewest);
+      // UIDs of another folder generation (or of cached rows) mean other messages: nothing carries over.
+      if (generationChanged) {
+        this.dropStaleSelection("all");
+        this.closeReader();
+      } else if (wasCached.size) {
+        this.dropStaleSelection(wasCached);
+      }
       this.total = page.total;
       this.page = 0;
       this.searchActive = false;
       this.keepCursorValid();
     } catch (e) {
       if (token !== this.listToken) return;
-      this.listError = errorMessage(e);
+      this.reportListError(e);
     } finally {
       if (token === this.listToken) this.listLoading = false;
     }
@@ -548,7 +681,7 @@ class MailStore {
   async loadMore() {
     if (this.unified) return this.loadMoreUnified();
     const loc = this.current;
-    if (!loc || this.loadingMore || this.listLoading || !this.hasMore) return;
+    if (!loc || this.loadingMore || this.listLoading || !this.hasMore || this.displayOnly) return;
     const token = this.listToken;
     const next = this.page + 1;
     this.loadingMore = true;
@@ -587,9 +720,11 @@ class MailStore {
     this.searchActive = true;
     this.listLoading = true;
     this.listError = null;
+    this.syncError = null;
     try {
       const page = await api.searchMessages(loc.accountId, loc.folder, q);
       if (token !== this.listToken) return;
+      this.listValidity = page.uidValidity ?? this.listValidity;
       this.rememberRecipients(loc.accountId, page.messages);
       this.messages = [...page.messages].sort(byNewest);
       this.total = page.total;
@@ -643,7 +778,7 @@ class MailStore {
   }
 
   beginPointerMove(row: number, pointerId: number, x: number, y: number) {
-    if (this.batchBusy || !this.find(row)) return;
+    if (this.batchBusy || !this.find(row) || this.find(row)?.cached) return;
     this.cancelPointerMove();
     this.pointerMove = { row, pointerId, x, y, dragging: false };
   }
@@ -683,7 +818,7 @@ class MailStore {
     for (const row of rows) {
       const message = this.find(row);
       const loc = this.locationOf(message);
-      if (!message || !loc) continue;
+      if (!message || message.cached || !loc) continue;
       let group = groups.find((g) => g.accountId === loc.accountId && g.folder === loc.folder);
       if (!group) groups.push((group = { ...loc, uids: [], rows: [] }));
       group.uids.push(message.uid);
@@ -868,6 +1003,7 @@ class MailStore {
   /** Opens a message; `row` is its row id (its UID outside the unified list). */
   async open(row: number) {
     const summary = this.find(row);
+    if (summary?.cached) return; // display-only until the server list replaces it
     const loc = this.locationOf(summary);
     if (!loc) return;
     const uid = summary?.uid ?? row;
@@ -912,7 +1048,9 @@ class MailStore {
     this.detail = null;
     this.detailLoading = true;
     try {
-      const detail = await api.getMessage(loc.accountId, loc.folder, uid);
+      // Rows of the unified list carry no UIDVALIDITY; folder lists have the server check theirs.
+      const validity = summary?.accountId ? null : this.listValidity;
+      const detail = await api.getMessage(loc.accountId, loc.folder, uid, false, validity);
       this.rememberRecipients(loc.accountId, [detail]);
       this.detailCache.set(key, detail);
       const listed = this.viewKey() === view ? this.find(row) : undefined;
@@ -959,6 +1097,7 @@ class MailStore {
 
   /** Re-fetches the open message with remote images shown (this message only). */
   async showRemoteImages() {
+    if (this.openIsCached) return;
     const loc = this.activeLocation;
     const uid = this.find(this.openUid)?.uid ?? this.detail?.uid ?? null;
     if (!loc || uid === null) return;
@@ -982,6 +1121,7 @@ class MailStore {
 
   /** Always show images from this sender, then reload the open message. */
   async trustSender(email: string) {
+    if (this.openIsCached) return;
     try {
       await api.trustSender(email);
     } catch (e) {
@@ -1016,7 +1156,7 @@ class MailStore {
   async setSeen(row: number, seen: boolean) {
     const m = this.find(row);
     const loc = this.locationOf(m);
-    if (!loc || !m) return;
+    if (!loc || !m || m.cached) return;
     const view = this.viewKey();
     const before = m.seen;
     m.seen = seen;
@@ -1034,7 +1174,7 @@ class MailStore {
   async toggleFlag(row: number) {
     const m = this.find(row);
     const loc = this.locationOf(m);
-    if (!loc || !m) return;
+    if (!loc || !m || m.cached) return;
     const view = this.viewKey();
     const next = !m.flagged;
     m.flagged = next;
@@ -1082,7 +1222,7 @@ class MailStore {
   async deleteMessage(row: number) {
     const m = this.find(row);
     const loc = this.locationOf(m);
-    if (!loc || !m) return;
+    if (!loc || !m || m.cached) return;
     const view = this.viewKey();
     const uid = m.uid;
     const removed = this.removeLocal(row, true);
@@ -1102,7 +1242,7 @@ class MailStore {
   async moveMessage(row: number, target: string) {
     const m = this.find(row);
     const loc = this.locationOf(m);
-    if (!loc || !m || target === loc.folder) return;
+    if (!loc || !m || m.cached || target === loc.folder) return;
     const view = this.viewKey();
     const uid = m.uid;
     const removed = this.removeLocal(row);
@@ -1121,7 +1261,7 @@ class MailStore {
 
   async saveAttachment(uid: number, index: number) {
     const loc = this.activeLocation;
-    if (!loc) return;
+    if (!loc || this.openIsCached) return;
     try {
       const path = await api.saveAttachment(loc.accountId, loc.folder, uid, index);
       if (path) toasts.success(tr(`Saved to ${path}`, `Guardado en ${path}`));
@@ -1134,6 +1274,7 @@ class MailStore {
 
   startCompose(mode: "new" | "reply" | "replyAll" | "forward") {
     if (this.compose) return;
+    if (mode !== "new" && this.openIsCached) return;
     const account = this.activeAccount ?? this.currentAccount ?? this.accounts[0];
     if (!account) {
       this.addAccountOpen = true;

@@ -195,6 +195,8 @@ function mockAddresses(list: string[]): Address[] {
 
 const MOCK_UID_VALIDITY = 1;
 
+let headerCacheEnabled = true;
+
 /** Removes the draft only when it is exactly this account's message in this folder generation. */
 function removeDraft(accountId: string, ref: DraftRef | null | undefined): boolean {
   if (!ref || ref.accountId !== accountId || ref.folder !== "Drafts" || ref.uidValidity !== MOCK_UID_VALIDITY) return false;
@@ -256,6 +258,21 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const slice = list.slice(page * pageSize, page * pageSize + pageSize).map(summary);
       return { folder: str(args, "folder"), total: list.length, page, pageSize, messages: slice } satisfies MessagePage;
     }
+    case "cached_messages": {
+      const rows = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).map(summary);
+      // Like the real index: no recipients and no size.
+      return {
+        uidValidity: MOCK_UID_VALIDITY,
+        messages: rows.map(({ to: _to, size: _size, ...row }) => row),
+      };
+    }
+    case "get_header_cache_enabled":
+      return headerCacheEnabled;
+    case "set_header_cache_enabled":
+      headerCacheEnabled = Boolean(args.enabled);
+      return null;
+    case "clear_header_cache":
+      return null;
     case "folder_status": {
       const accountId = str(args, "accountId");
       return (args.folders as string[]).map((path) => {

@@ -87,7 +87,7 @@ pub struct Address {
     pub email: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageSummary {
     pub uid: u32,
@@ -121,6 +121,8 @@ pub struct MessagePage {
     pub total: u32,
     pub page: u32,
     pub page_size: u32,
+    /// UIDVALIDITY of the folder the UIDs belong to, when the server reported it.
+    pub uid_validity: Option<u32>,
     pub messages: Vec<MessageSummary>,
 }
 
