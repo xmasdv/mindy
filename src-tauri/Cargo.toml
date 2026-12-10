@@ -3,7 +3,7 @@ name = "mindy"
 version = "0.1.2"
 description = "Mindy, an always-online open-source email client"
 authors = ["Mindy contributors"]
-license = "MPL-2.0"
+license = "MIT"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

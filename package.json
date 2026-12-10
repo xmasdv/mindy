@@ -17,7 +17,7 @@
     "test": "vitest run",
     "tauri": "tauri"
   },
-  "license": "MPL-2.0",
+  "license": "MIT",
   "dependencies": {
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2",

@@ -4,10 +4,10 @@
 
 **A fast, private, always-online desktop email client for people who juggle several accounts.**
 
-Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev). Open source under MPL-2.0.
+Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev). Open source under the MIT License.
 
 [![CI](https://github.com/xmasdv/mindy/actions/workflows/ci.yml/badge.svg)](https://github.com/xmasdv/mindy/actions/workflows/ci.yml)
-[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: preview](https://img.shields.io/badge/status-early%20preview-orange.svg)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-stable-b7410e.svg?logo=rust)](https://www.rust-lang.org)
 [![Tauri 2](https://img.shields.io/badge/tauri-2-24c8db.svg?logo=tauri)](https://tauri.app)
@@ -26,7 +26,7 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 - **Private by default.** Mail HTML is sanitized in Rust and rendered without scripts. Remote images and other remote content are blocked until you approve them. No telemetry.
 - **Several accounts, one window.** Per-account folder trees, a unified "All inboxes" view, unread badges and desktop notifications.
 - **Familiar and fast.** Keyboard shortcuts for every common action, light/dark/system themes, English and Latin American Spanish.
-- **Open.** MPL-2.0, small codebase, a documented architecture and a welcoming contribution process.
+- **Open.** MIT-licensed, small codebase, a documented architecture and a welcoming contribution process.
 
 ## Screenshots
 
@@ -196,4 +196,4 @@ Collaboration is very welcome, from typo fixes and translations to protocol edge
 
 ## License
 
-Mindy is licensed under the [Mozilla Public License 2.0](LICENSE).
+Mindy is licensed under the [MIT License](LICENSE). Mindy is an independent project written from scratch. The Mindy name and logo are not covered by the license: forks are welcome under their own name.

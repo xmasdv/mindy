@@ -1,6 +1,6 @@
 # Mindy Product Definition
 
-Mindy is a fast, private, always-online, open-source (MPL-2.0) desktop email client for people who juggle several accounts, built with Rust, Tauri 2, and Svelte 5. It stays simple, fast, and reliable, without feature bloat.
+Mindy is a fast, private, always-online, open-source (MIT) desktop email client for people who juggle several accounts, built with Rust, Tauri 2, and Svelte 5. It stays simple, fast, and reliable, without feature bloat.
 
 > **Status:** early preview. Official builds are unsigned Windows installers.
 
@@ -23,7 +23,7 @@ Mindy is a fast, private, always-online, open-source (MPL-2.0) desktop email cli
 - **Always online:** every mailbox operation goes to the IMAP server; full message bodies and attachments are never written to disk. The only local mail data is an optional encrypted header index with sender, subject, date, flags and a preview of at most 200 characters (on by default, erasable in Settings → Privacy and security).
 - **Simple:** a small feature set done well.
 - **Private:** credentials in the OS keychain, remote content blocked, no telemetry.
-- **Open:** MPL-2.0, public repository.
+- **Open:** MIT License, public repository.
 
 ## MVP scope
 

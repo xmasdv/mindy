@@ -1,6 +1,6 @@
 # Contributing to Mindy
 
-Thank you for your interest! Mindy is an open-source (MPL-2.0) desktop email client built with Rust, Tauri 2 and Svelte 5, and **collaboration is genuinely welcome**: code, tests, translations, documentation, bug reports with good evidence, testing against real mail servers on macOS and Linux, and design feedback.
+Thank you for your interest! Mindy is an open-source (MIT) desktop email client built with Rust, Tauri 2 and Svelte 5, and **collaboration is genuinely welcome**: code, tests, translations, documentation, bug reports with good evidence, testing against real mail servers on macOS and Linux, and design feedback.
 
 By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Security vulnerabilities must be reported privately; see [SECURITY.md](SECURITY.md).
 
@@ -180,4 +180,4 @@ A maintainer aims to respond within a few days. Expect questions rather than dem
 
 ## Contribution license
 
-Contributions are provided under [MPL-2.0](LICENSE) unless a path states another compatible license. There is no CLA. See the [open-source model](docs/OPEN_SOURCE.md). This is not legal advice.
+Contributions are provided under the [MIT License](LICENSE). There is no CLA. See the [open-source model](docs/OPEN_SOURCE.md). This is not legal advice.
