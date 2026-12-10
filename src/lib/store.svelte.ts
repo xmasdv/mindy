@@ -1,6 +1,7 @@
 // In-memory application state. Mail data never leaves memory (S4).
 import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
 import { selectRow } from "./selection";
+import { clampSeconds, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
 import { resumedDraft } from "./drafts";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { toasts } from "./toast.svelte";
@@ -29,6 +30,16 @@ function byNewest(a: MessageSummary, b: MessageSummary): number {
   const db = b.date ? Date.parse(b.date) : NaN;
   if (!Number.isNaN(da) && !Number.isNaN(db) && da !== db) return db - da;
   return b.uid - a.uid;
+}
+
+const READING_KEY = "mindy.ui.reading";
+
+function loadReading(): ReadingSettings {
+  try {
+    return parseReading(localStorage.getItem(READING_KEY));
+  } catch {
+    return parseReading(null);
+  }
 }
 
 class MailStore {
@@ -82,6 +93,13 @@ class MailStore {
   searchActive = $state(false);
   searchQuery = $state("");
 
+  /** Quick filter over the loaded list only (client-side); reset whenever the folder changes. */
+  quickFilter = $state<QuickFilter>("all");
+
+  /** "Mark as read" preference (a UI setting, kept in localStorage like the theme). */
+  reading = $state<ReadingSettings>(loadReading());
+  private readTimer: ReturnType<typeof setTimeout> | undefined;
+
   selectedRows = $state<number[]>([]);
   selectionAnchor = $state<number | null>(null);
   batchBusy = $state(false);
@@ -119,6 +137,40 @@ class MailStore {
   get hasMore() {
     if (this.searchActive) return false;
     return this.unified ? this.unifiedCursor !== null : this.messages.length < this.total;
+  }
+
+  /** The loaded messages after the quick filter; the open message stays so it does not vanish when read. */
+  get visibleMessages(): MessageSummary[] {
+    return filterMessages(this.messages, this.quickFilter, (m) => this.openUid !== null && this.rowId(m) === this.openUid);
+  }
+
+  setQuickFilter(filter: QuickFilter) {
+    this.quickFilter = filter;
+    const visible = new Set(this.visibleMessages.map((m) => this.rowId(m)));
+    this.selectedRows = this.selectedRows.filter((id) => visible.has(id));
+    if (this.selectionAnchor !== null && !visible.has(this.selectionAnchor)) this.selectionAnchor = null;
+    if (this.cursorUid !== null && !visible.has(this.cursorUid)) this.cursorUid = null;
+  }
+
+  selectAllVisible() {
+    const rows = this.visibleMessages.map((m) => this.rowId(m));
+    this.selectedRows = rows;
+    this.selectionAnchor = rows[0] ?? null;
+  }
+
+  clearSelection() {
+    this.selectedRows = [];
+    this.selectionAnchor = null;
+  }
+
+  setReading(next: Partial<ReadingSettings>) {
+    this.reading = { mode: next.mode ?? this.reading.mode, seconds: clampSeconds(next.seconds ?? this.reading.seconds) };
+    try {
+      localStorage.setItem(READING_KEY, JSON.stringify(this.reading));
+    } catch {
+      /* storage unavailable */
+    }
+    if (this.reading.mode !== "delay") clearTimeout(this.readTimer);
   }
 
   /** The location messages are read from: the open message's in the unified list. */
@@ -366,6 +418,7 @@ class MailStore {
     this.listToken++;
     this.selectedRows = [];
     this.selectionAnchor = null;
+    this.quickFilter = "all";
     this.cancelPointerMove();
     this.messages = [];
     this.total = 0;
@@ -548,7 +601,7 @@ class MailStore {
   }
 
   selectRow(row: number, toggle: boolean, range: boolean) {
-    const next = selectRow(this.messages.map((m) => this.rowId(m)), this.selectedRows, this.selectionAnchor, row, toggle, range);
+    const next = selectRow(this.visibleMessages.map((m) => this.rowId(m)), this.selectedRows, this.selectionAnchor, row, toggle, range);
     this.selectedRows = next.selected;
     this.selectionAnchor = next.anchor;
   }
@@ -618,13 +671,18 @@ class MailStore {
   }
 
   get selectionAccount(): string | null {
-    const groups = this.selectedGroups();
+    return this.rowsAccount(this.selectedRows);
+  }
+
+  /** The single account all given rows belong to, or null. */
+  rowsAccount(rows: number[]): string | null {
+    const groups = this.selectedGroups(rows);
     return groups.length && groups.every((g) => g.accountId === groups[0].accountId) ? groups[0].accountId : null;
   }
 
-  async setSelectedSeen(seen: boolean) {
+  async setSelectedSeen(seen: boolean, rows = this.selectedRows) {
     if (this.batchBusy) return;
-    const groups = this.selectedGroups();
+    const groups = this.selectedGroups(rows);
     const view = this.viewKey();
     this.batchBusy = true;
     try {
@@ -642,6 +700,59 @@ class MailStore {
         }
       }
     } finally { this.batchBusy = false; }
+  }
+
+  /** Stars or unstars the given rows (context menu on one row or the selection). */
+  async setRowsFlagged(rows: number[], flagged: boolean) {
+    const view = this.viewKey();
+    for (const g of this.selectedGroups(rows)) {
+      const before = g.rows.map((row) => this.find(row)?.flagged ?? false);
+      for (const row of g.rows) {
+        const m = this.find(row);
+        if (m) m.flagged = flagged;
+      }
+      try {
+        await api.setFlag(g.accountId, g.folder, g.uids, "flagged", flagged);
+      } catch (e) {
+        if (this.viewKey() === view) g.rows.forEach((row, i) => { const again = this.find(row); if (again) again.flagged = before[i]; });
+        toasts.error(tr(`Could not ${flagged ? "flag" : "unflag"} messages: ${errorMessage(e)}`, `No se pudo ${flagged ? "destacar" : "quitar el destacado de los"} mensajes: ${errorMessage(e)}`));
+      }
+    }
+  }
+
+  /** Deletes the given rows (moves to Trash, or deletes for good inside Trash). */
+  async deleteRows(rows: number[]) {
+    const view = this.viewKey();
+    const wasOpen = this.openUid;
+    const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
+    let deleted = 0;
+    let permanent = false;
+    for (const g of this.selectedGroups(rows)) {
+      const removed = g.rows.map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
+      this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
+      try {
+        await api.deleteMessages(g.accountId, g.folder, g.uids);
+        g.uids.forEach((uid) => this.detailCache.delete(this.cacheKey(g.accountId, g.folder, uid)));
+        void this.refreshStatus(g.accountId, [g.folder]);
+        deleted += g.uids.length;
+        permanent ||= this.folders[g.accountId]?.find((f) => f.path === g.folder)?.role === "trash";
+      } catch (e) {
+        for (const r of [...removed].reverse()) this.restoreLocal(view, r);
+        toasts.error(tr(`Could not delete messages: ${errorMessage(e)}`, `No se pudieron eliminar los mensajes: ${errorMessage(e)}`));
+      }
+    }
+    if (this.viewKey() === view && wasOpen !== null && this.openUid === null && !this.find(wasOpen)) this.openNeighbour(openIndex);
+    if (deleted) {
+      toasts.success(permanent
+        ? tr(`${deleted} messages deleted permanently`, `${deleted} mensajes eliminados permanentemente`)
+        : tr(`${deleted} messages moved to Trash`, `${deleted} mensajes movidos a la papelera`));
+    }
+  }
+
+  /** Opens a row if needed, then starts a reply/forward on it (context menu on a row that is not open). */
+  async composeFor(row: number, mode: "reply" | "replyAll" | "forward") {
+    if (this.openUid !== row || !this.detail) await this.open(row);
+    if (this.openUid === row && this.detail) this.startCompose(mode);
   }
 
   async moveToSpecial(role: "archive" | "junk", rows = this.selectedRows) {
@@ -712,16 +823,18 @@ class MailStore {
   }
 
   moveCursor(delta: number) {
-    if (!this.messages.length) return;
-    const i = this.messages.findIndex((m) => this.rowId(m) === this.cursorUid);
-    const next = i < 0 ? (delta > 0 ? 0 : this.messages.length - 1) : Math.min(this.messages.length - 1, Math.max(0, i + delta));
-    this.cursorUid = this.rowId(this.messages[next]);
-    if (next >= this.messages.length - 5) void this.loadMore();
+    const visible = this.visibleMessages;
+    if (!visible.length) return;
+    const i = visible.findIndex((m) => this.rowId(m) === this.cursorUid);
+    const next = i < 0 ? (delta > 0 ? 0 : visible.length - 1) : Math.min(visible.length - 1, Math.max(0, i + delta));
+    this.cursorUid = this.rowId(visible[next]);
+    if (next >= visible.length - 5) void this.loadMore();
   }
 
   // ---------- Reader ----------
 
   closeReader() {
+    clearTimeout(this.readTimer);
     this.detailToken++;
     this.openUid = null;
     this.openLoc = null;
@@ -748,8 +861,11 @@ class MailStore {
     if (!this.folders[loc.accountId] && !this.foldersLoading[loc.accountId]) void this.loadFolders(loc.accountId);
     this.detailError = null;
     const token = ++this.detailToken;
+    clearTimeout(this.readTimer); // another message opened: its pending "mark as read" is cancelled
     const wasUnread = summary ? !summary.seen : false;
-    if (summary) summary.seen = true; // optimistic: get_message marks read
+    // With "after N seconds" or "manually" the message stays unread for now.
+    const defer = wasUnread && this.reading.mode !== "open";
+    if (summary && !defer) summary.seen = true; // optimistic: get_message marks read
 
     const key = this.cacheKey(loc.accountId, loc.folder, uid);
     const cached = this.detailCache.get(key);
@@ -757,7 +873,8 @@ class MailStore {
       this.detail = cached;
       this.detailLoading = false;
       // Opening again must still mark it read on the server if it was marked unread meanwhile.
-      if (wasUnread) {
+      if (defer) this.scheduleRead(row);
+      else if (wasUnread) {
         api.setFlag(loc.accountId, loc.folder, [uid], "seen", true).then(
           () => void this.refreshStatus(loc.accountId, [loc.folder]),
           (e) => {
@@ -776,9 +893,14 @@ class MailStore {
       const detail = await api.getMessage(loc.accountId, loc.folder, uid);
       this.rememberRecipients(loc.accountId, [detail]);
       this.detailCache.set(key, detail);
+      const listed = this.viewKey() === view ? this.find(row) : undefined;
+      if (listed) (listed as FilterableMessage).hasAttachments = detail.attachments.length > 0;
+      // get_message reads with BODY[] and so marks the message seen on the server: undo that when deferring.
+      const reverted = defer ? this.keepUnread(loc, uid, row, view) : null;
       if (token !== this.detailToken) return;
       this.detail = detail;
-      if (wasUnread) void this.refreshStatus(loc.accountId, [loc.folder]);
+      if (reverted) void reverted.then((ok) => { if (ok && this.openUid === row && token === this.detailToken) this.scheduleRead(row); });
+      else if (wasUnread) void this.refreshStatus(loc.accountId, [loc.folder]);
     } catch (e) {
       const m = this.viewKey() === view ? this.find(row) : undefined;
       if (m && wasUnread) m.seen = false;
@@ -787,6 +909,30 @@ class MailStore {
     } finally {
       if (token === this.detailToken) this.detailLoading = false;
     }
+  }
+
+  /** Puts the unread flag back after get_message read the message; false when the server refused. */
+  private async keepUnread(loc: Location, uid: number, row: number, view: string): Promise<boolean> {
+    try {
+      await api.setFlag(loc.accountId, loc.folder, [uid], "seen", false);
+      void this.refreshStatus(loc.accountId, [loc.folder]);
+      return true;
+    } catch (e) {
+      const m = this.viewKey() === view ? this.find(row) : undefined;
+      if (m) m.seen = true; // the server did mark it read
+      toasts.error(tr(`Could not keep the message unread: ${errorMessage(e)}`, `No se pudo mantener el mensaje como no leído: ${errorMessage(e)}`));
+      return false;
+    }
+  }
+
+  /** In "after N seconds" mode, marks the open message read once it has stayed open. */
+  private scheduleRead(row: number) {
+    clearTimeout(this.readTimer);
+    if (this.reading.mode !== "delay") return;
+    this.readTimer = setTimeout(() => {
+      const m = this.find(row);
+      if (this.openUid === row && m && !m.seen) void this.setSeen(row, true);
+    }, this.reading.seconds * 1000);
   }
 
   /** Re-fetches the open message with remote images shown (this message only). */

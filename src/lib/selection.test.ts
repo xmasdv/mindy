@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { selectRow } from "./selection";
 import { api } from "./api";
 import { mail } from "./store.svelte";
@@ -275,5 +275,166 @@ describe("open the next message after removing the open one", () => {
     vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
     await mail.deleteMessage(2);
     expect(open).toHaveBeenCalledExactlyOnceWith(1);
+  });
+});
+
+describe("quick filters and list keys", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    mail.unified = false;
+    mail.current = { accountId: "a", folder: "INBOX" };
+    mail.messages = [
+      { uid: 1, seen: false, flagged: false }, { uid: 2, seen: true, flagged: true },
+      { uid: 3, seen: false, flagged: true, hasAttachments: true }, { uid: 4, seen: true, flagged: false },
+    ].map((m) => ({ ...m, subject: "s", from: [], to: [], date: null, answered: false, size: 0 }) as never);
+    mail.total = 4;
+    mail.selectedRows = [];
+    mail.selectionAnchor = null;
+    mail.openUid = null;
+    mail.quickFilter = "all";
+  });
+
+  it("filters the loaded list client-side without touching the loaded messages", () => {
+    mail.setQuickFilter("unread");
+    expect(mail.visibleMessages.map((m) => m.uid)).toEqual([1, 3]);
+    mail.setQuickFilter("flagged");
+    expect(mail.visibleMessages.map((m) => m.uid)).toEqual([2, 3]);
+    mail.setQuickFilter("attachments");
+    expect(mail.visibleMessages.map((m) => m.uid)).toEqual([3]);
+    expect(mail.messages).toHaveLength(4);
+    expect(mail.total).toBe(4);
+  });
+
+  it("keeps the open message visible under the unread filter", () => {
+    mail.setQuickFilter("unread");
+    mail.openUid = 4;
+    expect(mail.visibleMessages.map((m) => m.uid)).toEqual([1, 3, 4]);
+  });
+
+  it("resets when changing folder or view and drops hidden selections when filtering", async () => {
+    vi.spyOn(mail, "loadList").mockResolvedValue();
+    mail.selectedRows = [1, 2];
+    mail.setQuickFilter("unread");
+    expect(mail.selectedRows).toEqual([1]);
+    await mail.selectFolder("a", "Sent");
+    expect(mail.quickFilter).toBe("all");
+    mail.setQuickFilter("flagged");
+    await mail.selectUnified();
+    expect(mail.quickFilter).toBe("all");
+  });
+
+  it("selects all visible rows only, and clears the selection", () => {
+    mail.setQuickFilter("flagged");
+    mail.selectAllVisible();
+    expect(mail.selectedRows).toEqual([2, 3]);
+    mail.clearSelection();
+    expect(mail.selectedRows).toEqual([]);
+    expect(mail.selectionAnchor).toBeNull();
+  });
+
+  it("ranges and cursor movement use the visible rows", () => {
+    mail.setQuickFilter("flagged");
+    mail.selectRow(2, false, false);
+    mail.selectRow(3, false, true);
+    expect(mail.selectedRows).toEqual([2, 3]);
+    mail.cursorUid = 2;
+    mail.moveCursor(1);
+    expect(mail.cursorUid).toBe(3);
+  });
+
+  it("applies bulk flag and delete to the given rows only", async () => {
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+    const flag = vi.spyOn(api, "setFlag").mockResolvedValue(null);
+    await mail.setRowsFlagged([1, 4], true);
+    expect(flag).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 4], "flagged", true);
+    expect(mail.messages.map((m) => m.flagged)).toEqual([true, true, true, true]);
+    const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
+    await mail.deleteRows([1, 2]);
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 2]);
+    expect(mail.messages.map((m) => m.uid)).toEqual([3, 4]);
+    expect(mail.total).toBe(2);
+  });
+
+  it("marks only the given rows read or unread", async () => {
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+    const flag = vi.spyOn(api, "setFlag").mockResolvedValue(null);
+    mail.selectedRows = [1, 3];
+    await mail.setSelectedSeen(true, [4]);
+    expect(flag).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [4], "seen", true);
+  });
+});
+
+describe("mark as read setting in open()", () => {
+  const detail = { uid: 1, folder: "INBOX", subject: "s", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null, references: [], html: "", text: "", attachments: [{ name: "a.txt" }], remoteImages: {} } as never;
+  const seed = () => {
+    mail.unified = false;
+    mail.current = { accountId: "a", folder: "INBOX" };
+    mail.folders = { a: [{ path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true }] };
+    mail.messages = [1, 2].map((uid) => ({ uid, seen: false, flagged: false, subject: "s", from: [], to: [], date: null, answered: false, size: 0 }) as never);
+    mail.openUid = null;
+    mail.detail = null;
+    (mail as unknown as { detailCache: Map<string, unknown> }).detailCache.clear();
+    mail.quickFilter = "all";
+  };
+  let flag: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.useFakeTimers();
+    seed();
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+    vi.spyOn(api, "getMessage").mockImplementation(async (_a, _f, uid) => ({ ...(detail as object), uid }) as never);
+    flag = vi.spyOn(api, "setFlag").mockResolvedValue(null) as never;
+  });
+  afterEach(() => { vi.useRealTimers(); mail.closeReader(); mail.reading = { mode: "open", seconds: 2 }; });
+
+  it("marks read immediately when set to open (previous behaviour)", async () => {
+    mail.reading = { mode: "open", seconds: 2 };
+    await mail.open(1);
+    expect(mail.messages[0].seen).toBe(true);
+    expect(flag).not.toHaveBeenCalled();
+  });
+
+  it("marks read after N seconds and cancels when another message opens", async () => {
+    mail.reading = { mode: "delay", seconds: 2 };
+    await mail.open(1);
+    expect(mail.messages[0].seen).toBe(false);
+    expect(flag).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], "seen", false); // undoes the server-side read of get_message
+    await vi.advanceTimersByTimeAsync(1500);
+    await mail.open(2);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(mail.messages[0].seen).toBe(false);
+    expect(mail.messages[1].seen).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mail.messages[1].seen).toBe(true);
+    expect(mail.messages[0].seen).toBe(false);
+    expect(flag).toHaveBeenLastCalledWith("a", "INBOX", [2], "seen", true);
+  });
+
+  it("does not mark read when the reader closes before the delay", async () => {
+    mail.reading = { mode: "delay", seconds: 2 };
+    await mail.open(1);
+    mail.closeReader();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(mail.messages[0].seen).toBe(false);
+    expect(flag).toHaveBeenCalledTimes(1);
+  });
+
+  it("never marks read when manual", async () => {
+    mail.reading = { mode: "manual", seconds: 2 };
+    await mail.open(1);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(mail.messages[0].seen).toBe(false);
+    expect(flag).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], "seen", false);
+  });
+
+  it("records that the opened message has attachments", async () => {
+
+    await mail.open(1);
+    expect((mail.messages[0] as { hasAttachments?: boolean }).hasAttachments).toBe(true);
+  });
+
+  it("persists reading changes through setReading", () => {
+    mail.setReading({ mode: "delay", seconds: 500 });
+    expect(mail.reading).toEqual({ mode: "delay", seconds: 60 });
   });
 });

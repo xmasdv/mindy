@@ -3,7 +3,10 @@
   import { mail } from "#lib/store.svelte";
   import { tr, currentLocale } from "#lib/locale.svelte";
   import type { MessageSummary } from "#lib/types";
+  import { actionRows, listKeyAction } from "#lib/list-actions";
   import Icon from "./Icon.svelte";
+  import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
+  import QuickFilters from "./QuickFilters.svelte";
 
   let { searchInput = $bindable() }: { searchInput?: HTMLInputElement } = $props();
 
@@ -32,6 +35,48 @@
   };
   const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
   const unreadLoaded = $derived(mail.messages.reduce((n, m) => n + (m.seen ? 0 : 1), 0));
+  const filtered = $derived(mail.quickFilter !== "all");
+
+  // ---- Context menu: acts on the selection when the clicked row is in it, else on that row ----
+  let menu = $state<{ x: number; y: number; rows: number[] } | null>(null);
+
+  function openMenu(x: number, y: number, row: number) {
+    mail.cursorUid = row;
+    const rows = actionRows(row, mail.selectedRows);
+    const account = mail.rowsAccount(rows);
+    if (account && !mail.folders[account] && !mail.foldersLoading[account]) void mail.loadFolders(account);
+    menu = { x, y, rows };
+  }
+
+  function menuItems(rows: number[]): ContextItem[] {
+    const messages = rows.map((r) => mail.find(r)).filter((m): m is MessageSummary => !!m);
+    const one = rows.length === 1;
+    const allSeen = messages.every((m) => m.seen);
+    const allFlagged = messages.every((m) => m.flagged);
+    const busy = mail.batchBusy || mail.specialBusy;
+    const account = mail.rowsAccount(rows);
+    const targets = account ? (mail.folders[account] ?? []).filter((f) => f.selectable) : [];
+    const [row] = rows;
+    return [
+      { label: tr("Reply", "Responder"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "reply") },
+      { label: tr("Reply all", "Responder a todos"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "replyAll") },
+      { label: tr("Forward", "Reenviar"), icon: "forward", disabled: !one, run: () => void mail.composeFor(row, "forward") },
+      allSeen
+        ? { label: tr("Mark as unread", "Marcar como no leído"), icon: "mail", separator: true, disabled: busy, run: () => void mail.setSelectedSeen(false, rows) }
+        : { label: tr("Mark as read", "Marcar como leído"), icon: "check", separator: true, disabled: busy, run: () => void mail.setSelectedSeen(true, rows) },
+      { label: allFlagged ? tr("Remove flag", "Quitar destacado") : tr("Flag", "Destacar"), icon: "star", run: () => void mail.setRowsFlagged(rows, !allFlagged) },
+      { label: tr("Archive", "Archivar"), icon: "archive", separator: true, disabled: busy, run: () => void mail.moveToSpecial("archive", rows) },
+      { label: tr("Mark as junk", "Marcar como correo no deseado"), icon: "junk", disabled: busy, run: () => void mail.moveToSpecial("junk", rows) },
+      {
+        label: tr("Move to…", "Mover a…"),
+        icon: "move",
+        disabled: busy || !account,
+        submenu: targets.map((f) => ({ label: f.role ? folderLabel(f) : f.path, icon: f.role ?? "folder", run: () => void (account && mail.moveSelected(account, f.path, rows)) })),
+        emptyLabel: tr("No folders", "Sin carpetas"),
+      },
+      { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, separator: true, run: () => void (one ? mail.deleteMessage(row) : mail.deleteRows(rows)) },
+    ];
+  }
 
   // Keep the search box in sync when the store clears the query (folder change).
   $effect(() => {
@@ -82,6 +127,20 @@
   }
 
   function onListKey(event: KeyboardEvent) {
+    const typing = !!(event.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]");
+    const action = listKeyAction(event, typing, mail.selectedRows.length);
+    if (action) {
+      event.preventDefault();
+      if (action === "selectAll") mail.selectAllVisible();
+      else mail.clearSelection();
+      return;
+    }
+    if (!typing && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mail.cursorUid !== null) {
+      event.preventDefault();
+      const rect = listEl?.querySelector(`[data-row="${mail.cursorUid}"]`)?.getBoundingClientRect();
+      openMenu((rect?.left ?? 0) + 24, (rect?.bottom ?? 0) - 4, mail.cursorUid);
+      return;
+    }
     // Arrow keys/Enter when the list itself has focus (global j/k are handled by the page).
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -155,6 +214,8 @@
     </div>
   {/if}
 
+  <QuickFilters />
+
   {#if mail.unified && mail.unifiedFailures.length}
     <div class="banner warn" role="alert">
       {tr("Couldn’t reach", "No se pudo conectar con")} {mail.unifiedFailures
@@ -164,7 +225,11 @@
     </div>
   {/if}
 
-  {#if mail.searchActive && !mail.listLoading && !mail.listError}
+  {#if filtered && !mail.listLoading && !mail.listError && mail.messages.length}
+    <div class="banner num" aria-live="polite">
+      {tr(`Showing ${mail.visibleMessages.length} of ${mail.messages.length} loaded · the filter only applies to loaded messages`, `Mostrando ${mail.visibleMessages.length} de ${mail.messages.length} cargados · el filtro solo aplica a los mensajes cargados`)}
+    </div>
+  {:else if mail.searchActive && !mail.listLoading && !mail.listError}
     <div class="banner num" role="status">
       {tr(`${mail.messages.length} ${mail.messages.length === 1 ? "result" : "results"} for “${mail.searchQuery}”`, `${mail.messages.length} ${mail.messages.length === 1 ? "resultado" : "resultados"} para “${mail.searchQuery}”`)}{mail.messages.length >= 100 ? tr(" (newest 100)", " (los 100 más recientes)") : ""}
     </div>
@@ -210,8 +275,17 @@
           <button class="btn" type="button" onclick={clear}>{tr("Clear search", "Borrar búsqueda")}</button>
         {/if}
       </div>
+    {:else if !mail.visibleMessages.length}
+      <div class="state">
+        <Icon name="search" size={22} />
+        <p class="state-title">{tr("No loaded messages match this filter", "Ningún mensaje cargado coincide con este filtro")}</p>
+        {#if mail.hasMore}
+          <button class="btn" type="button" disabled={mail.loadingMore} onclick={() => mail.loadMore()}>{tr("Load more", "Cargar más")}</button>
+        {/if}
+        <button class="btn quiet" type="button" onclick={() => mail.setQuickFilter("all")}>{tr("Show all", "Mostrar todos")}</button>
+      </div>
     {:else}
-      {#each mail.messages as m (mail.rowId(m))}
+      {#each mail.visibleMessages as m (mail.rowId(m))}
         {@const row = mail.rowId(m)}
         <!-- Keyboard is handled by the listbox (aria-activedescendant). -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -226,6 +300,10 @@
             if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
             suppressClick = false;
             mail.beginPointerMove(row, event.pointerId, event.clientX, event.clientY);
+          }}
+          oncontextmenu={(event) => {
+            event.preventDefault();
+            openMenu(event.clientX, event.clientY, row);
           }}
           onclick={(event) => {
             if (suppressClick) { suppressClick = false; return; }
@@ -269,6 +347,10 @@
     {/if}
   </div>
 </section>
+
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.rows)} label={tr("Message actions", "Acciones del mensaje")} onclose={() => (menu = null)} />
+{/if}
 
 <style>
   .pane {
