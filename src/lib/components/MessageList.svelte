@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { addressListLabel, folderLabel, formatFullDate, formatListDate } from "$lib/format";
-  import { mail } from "$lib/store.svelte";
-  import { tr, currentLocale } from "$lib/locale.svelte";
-  import type { MessageSummary } from "$lib/types";
+  import { addressListLabel, folderLabel, formatFullDate, formatListDate } from "#lib/format";
+  import { mail } from "#lib/store.svelte";
+  import { tr, currentLocale } from "#lib/locale.svelte";
+  import type { MessageSummary } from "#lib/types";
   import Icon from "./Icon.svelte";
 
   let { searchInput = $bindable() }: { searchInput?: HTMLInputElement } = $props();

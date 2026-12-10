@@ -1,5 +1,5 @@
 import { isInbox } from "./format";
-import { tr } from "$lib/locale.svelte";
+import { tr } from "#lib/locale.svelte";
 import type { Folder } from "./types";
 
 export function canManageFolder(folder: Folder, folders: Folder[]): boolean {

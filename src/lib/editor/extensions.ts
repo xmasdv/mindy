@@ -1,8 +1,8 @@
 // TipTap building blocks shared by the composer and the signature editor.
 import { mergeAttributes, Node } from "@tiptap/core";
 import type { Editor } from "@tiptap/core";
-import { escapeHtml } from "$lib/format";
-import type { Signature } from "$lib/types";
+import { escapeHtml } from "#lib/format";
+import type { Signature } from "#lib/types";
 
 /** Wraps the signature in the message so switching signatures can replace it. */
 export const SignatureBlock = Node.create({

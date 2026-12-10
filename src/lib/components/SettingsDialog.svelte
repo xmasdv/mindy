@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { mail } from "$lib/store.svelte";
-  import { tr, currentLocale, setLocale } from "$lib/locale.svelte";
-  import { theme, type ThemePref } from "$lib/theme.svelte";
+  import { mail } from "#lib/store.svelte";
+  import { tr, currentLocale, setLocale } from "#lib/locale.svelte";
+  import { theme, type ThemePref } from "#lib/theme.svelte";
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";

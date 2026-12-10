@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { SHORTCUTS, type Shortcut, type ShortcutGroup, type ShortcutId } from "$lib/shortcuts";
-  import { tr } from "$lib/locale.svelte";
+  import { SHORTCUTS, type Shortcut, type ShortcutGroup, type ShortcutId } from "#lib/shortcuts";
+  import { tr } from "#lib/locale.svelte";
   const labels: Record<ShortcutId, string> = {
     newMessage: "Nuevo mensaje", reply: "Responder", replyAll: "Responder a todos", forward: "Reenviar",
     search: "Buscar", send: "Enviar mensaje", closeDialog: "Cerrar mensaje, redactor o diálogo",

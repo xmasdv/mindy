@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { buildFolderTree } from "$lib/format";
-  import { tr } from "$lib/locale.svelte";
-  import { canManageFolder, deletionMessage, deleteIfConfirmed } from "$lib/folder-actions";
-  import { errorMessage } from "$lib/api";
-  import { toasts } from "$lib/toast.svelte";
-  import { mail } from "$lib/store.svelte";
-  import { ui } from "$lib/ui.svelte";
-  import type { Account, Folder } from "$lib/types";
+  import { buildFolderTree } from "#lib/format";
+  import { tr } from "#lib/locale.svelte";
+  import { canManageFolder, deletionMessage, deleteIfConfirmed } from "#lib/folder-actions";
+  import { errorMessage } from "#lib/api";
+  import { toasts } from "#lib/toast.svelte";
+  import { mail } from "#lib/store.svelte";
+  import { ui } from "#lib/ui.svelte";
+  import type { Account, Folder } from "#lib/types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import FolderTree from "./FolderTree.svelte";
   import Icon from "./Icon.svelte";

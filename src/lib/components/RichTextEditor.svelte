@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { tr } from "$lib/locale.svelte";
+  import { tr } from "#lib/locale.svelte";
   import { Editor } from "@tiptap/core";
   import Image from "@tiptap/extension-image";
   import StarterKit from "@tiptap/starter-kit";
   import { onMount, untrack } from "svelte";
-  import { QuotedOriginal, SignatureBlock, sanitizePastedHtml } from "$lib/editor/extensions";
+  import { QuotedOriginal, SignatureBlock, sanitizePastedHtml } from "#lib/editor/extensions";
 
   interface Props {
     /** Initial HTML. Later changes are not pushed into the editor. */

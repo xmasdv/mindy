@@ -1,4 +1,4 @@
-import { tr, currentLocale } from "$lib/locale.svelte";
+import { tr, currentLocale } from "#lib/locale.svelte";
 import type { Account, Address, DraftRef, Folder, MessageDetail, RemoteImages } from "./types";
 
 // ---------- Dates ----------

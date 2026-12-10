@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { tr } from "$lib/locale.svelte";
+  import { tr } from "#lib/locale.svelte";
   import { tick } from "svelte";
-  import { suggestionsForAccount, insertSuggestion, recipientRange } from "$lib/recipient-suggestions";
-  import type { Address } from "$lib/types";
+  import { suggestionsForAccount, insertSuggestion, recipientRange } from "#lib/recipient-suggestions";
+  import type { Address } from "#lib/types";
 
   let { label, id, value = $bindable(), input = $bindable(), memory, accountId, disabled = false, placeholder = "" }: {
     label: string; id: string; value: string; input?: HTMLInputElement; memory: Record<string, Address[]>; accountId: string; disabled?: boolean; placeholder?: string;

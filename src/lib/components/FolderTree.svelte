@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { folderLabel, folderRole, type FolderNode } from "$lib/format";
-  import { tr } from "$lib/locale.svelte";
-  import type { Folder } from "$lib/types";
+  import { folderLabel, folderRole, type FolderNode } from "#lib/format";
+  import { tr } from "#lib/locale.svelte";
+  import type { Folder } from "#lib/types";
   import Icon from "./Icon.svelte";
   import FolderTree from "./FolderTree.svelte";
 

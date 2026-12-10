@@ -7,7 +7,7 @@ Mindy ships in **English (`en`)** and **Spanish, Latin America (`es-419`)**. The
 Everything the user can read in the Svelte UI goes through one helper in [`src/lib/locale.svelte.ts`](../src/lib/locale.svelte.ts):
 
 ```ts
-import { tr } from "$lib/locale.svelte";
+import { tr } from "#lib/locale.svelte";
 
 tr("Reply all", "Responder a todos")
 ```

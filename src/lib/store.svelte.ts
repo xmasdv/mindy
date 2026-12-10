@@ -4,7 +4,7 @@ import { selectRow } from "./selection";
 import { resumedDraft } from "./drafts";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { toasts } from "./toast.svelte";
-import { tr } from "$lib/locale.svelte";
+import { tr } from "#lib/locale.svelte";
 import type {
   Account,
   Address,

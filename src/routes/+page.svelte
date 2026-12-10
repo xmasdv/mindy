@@ -1,17 +1,17 @@
 <script lang="ts">
-  import { tr } from "$lib/locale.svelte";
-  import AddAccountDialog from "$lib/components/AddAccountDialog.svelte";
-  import Composer from "$lib/components/Composer.svelte";
-  import MessageList from "$lib/components/MessageList.svelte";
-  import Reader from "$lib/components/Reader.svelte";
-  import SettingsDialog from "$lib/components/SettingsDialog.svelte";
-  import Sidebar from "$lib/components/Sidebar.svelte";
-  import Toasts from "$lib/components/Toasts.svelte";
-  import Welcome from "$lib/components/Welcome.svelte";
-  import ShortcutsDialog from "$lib/components/ShortcutsDialog.svelte";
-  import { matchShortcut } from "$lib/shortcuts";
-  import { mail } from "$lib/store.svelte";
-  import { ui } from "$lib/ui.svelte";
+  import { tr } from "#lib/locale.svelte";
+  import AddAccountDialog from "#lib/components/AddAccountDialog.svelte";
+  import Composer from "#lib/components/Composer.svelte";
+  import MessageList from "#lib/components/MessageList.svelte";
+  import Reader from "#lib/components/Reader.svelte";
+  import SettingsDialog from "#lib/components/SettingsDialog.svelte";
+  import Sidebar from "#lib/components/Sidebar.svelte";
+  import Toasts from "#lib/components/Toasts.svelte";
+  import Welcome from "#lib/components/Welcome.svelte";
+  import ShortcutsDialog from "#lib/components/ShortcutsDialog.svelte";
+  import { matchShortcut } from "#lib/shortcuts";
+  import { mail } from "#lib/store.svelte";
+  import { ui } from "#lib/ui.svelte";
   import { onMount } from "svelte";
 
   // UI preferences only (pane widths). Mail data is never written to storage (S4).

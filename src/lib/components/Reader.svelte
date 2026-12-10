@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { addressLabel, folderLabel, formatAddress, formatFullDate, formatSize } from "$lib/format";
-  import { mail } from "$lib/store.svelte";
-  import { tr } from "$lib/locale.svelte";
-  import { api, errorMessage } from "$lib/api";
-  import { printDocument, printMessage } from "$lib/message-actions";
-  import { toasts } from "$lib/toast.svelte";
-  import type { Address } from "$lib/types";
+  import { addressLabel, folderLabel, formatAddress, formatFullDate, formatSize } from "#lib/format";
+  import { mail } from "#lib/store.svelte";
+  import { tr } from "#lib/locale.svelte";
+  import { api, errorMessage } from "#lib/api";
+  import { printDocument, printMessage } from "#lib/message-actions";
+  import { toasts } from "#lib/toast.svelte";
+  import type { Address } from "#lib/types";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";

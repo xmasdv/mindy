@@ -1,5 +1,5 @@
 import type { MessageDetail } from "./types";
-import { tr } from "$lib/locale.svelte";
+import { tr } from "#lib/locale.svelte";
 
 export type MessageLocation = { accountId: string; folder: string; uid: number };
 type FetchPrintMessage = (accountId: string, folder: string, uid: number) => Promise<MessageDetail>;
