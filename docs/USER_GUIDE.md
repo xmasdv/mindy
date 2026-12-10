@@ -41,7 +41,7 @@ While Mindy runs, it keeps one extra connection per account (IMAP IDLE) to learn
 
 ## Reading messages
 
-1. Select a message. It opens in the reader and is marked as read.
+1. Select a message. It opens in the reader. When it is marked as read depends on **Settings → Reading**: when opened (default), after a number of seconds (default 2; opening another message cancels it), or manually only.
 2. The header shows the sender, recipients (use **Show all recipients** for long lists), date and Reply-To when set.
 3. HTML mail is sanitized and shown on a white sheet in both light and dark themes. Scripts never run. Newsletters keep their safe layout (spacing, colors, borders, tables) but cannot load anything remote or run code.
 4. Attachments are listed under the header. Choose **Save** next to one to pick a destination in the system save dialog; nothing is written until you choose a path.
@@ -100,6 +100,9 @@ When you press **Send**, Mindy waits **five seconds** before contacting the SMTP
 - **Drag** selected messages onto a folder in the sidebar to move them.
 - **Archive** and **Junk** move messages to the owning account's server-designated Archive or Junk folder. With a selection that spans accounts (possible in All inboxes) each account's messages go to its own folder. If an account's server does not designate that folder, Mindy shows an error for that account and leaves its messages in place.
 - **Move to…** and drag-and-drop are limited to **one account at a time** and need server support for MOVE or UIDPLUS. A selection that mixes accounts cannot be moved to a single folder.
+- **Right-click** a message (or press <kbd>Shift</kbd>+<kbd>F10</kbd> / the Menu key on the list) for **Reply**, **Reply all**, **Forward**, **Mark as read/unread**, **Flag**, **Archive**, **Mark as junk**, **Move to…** (submenu with the account's folders) and **Delete**. If the message is part of the selection the action applies to the whole selection; otherwise only to that message. Reply and Forward need a single message. <kbd>Esc</kbd> or a click elsewhere closes the menu.
+- **Quick filters** above the list (**All**, **Unread**, **Flagged**, **With attachments**) filter only the messages already loaded; the count line says so. They reset when you change folder. Attachment information is only known for messages you have opened.
+- <kbd>Ctrl</kbd>+<kbd>A</kbd> selects all visible messages and <kbd>Esc</kbd> clears the selection, only while the list has focus (never while typing in a field).
 - Single-message shortcuts: <kbd>M</kbd> toggles read, <kbd>S</kbd> stars, <kbd>Delete</kbd> deletes.
 - Moves and deletes are never retried automatically after a connection loss, since the server may already have applied them; check the folder before trying again.
 

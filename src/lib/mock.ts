@@ -167,7 +167,8 @@ function folderMessages(accountId: string, folder: string): MockMessage[] {
 
 function summary(m: MockMessage): MessageSummary {
   const { uid, subject, from, to, date, seen, flagged, answered, size } = m;
-  return { uid, subject, from, to, date, seen, flagged, answered, size };
+  // Preview only: the list knows which messages carry attachments (see the detail below).
+  return { uid, subject, from, to, date, seen, flagged, answered, size, hasAttachments: uid % 4 === 0 } as MessageSummary;
 }
 
 function sorted(list: MockMessage[]) {
