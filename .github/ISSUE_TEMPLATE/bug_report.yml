@@ -3,6 +3,7 @@ description: Report something in Mindy that does not work as documented
 title: "[Bug]: "
 labels:
   - bug
+  - needs-triage
 body:
   - type: markdown
     attributes:
@@ -12,6 +13,8 @@ body:
         **Do not report security vulnerabilities here.** Use the [private advisory form](https://github.com/xmasdv/mindy/security/advisories/new) (see [SECURITY.md](https://github.com/xmasdv/mindy/blob/main/SECURITY.md)).
 
         Want to fix it yourself? Say so below; pull requests are welcome.
+
+        Put everything in this form. Comments are not a discussion channel: to add information later, edit your issue. Off-topic or "+1" comments are hidden.
   - type: dropdown
     id: area
     attributes:

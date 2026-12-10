@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **License changed to MIT.** Mindy is an independent project written from scratch; the name and logo are not covered by the license.
+- **Documentation aligned with the current app:** server drafts, the encrypted header index, notification clicks and the signed updater are described as shipped; issue and pull request templates explain that comments are not a discussion channel; references to Discussions and the Wiki removed.
+
 ## [0.1.3] - 2026-12-10
 
 ### Added

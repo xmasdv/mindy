@@ -1,8 +1,31 @@
 # Contributing to Mindy
 
-Thank you for your interest! Mindy is an open-source (MPL-2.0) desktop email client built with Rust, Tauri 2 and Svelte 5, and **collaboration is genuinely welcome**: code, tests, translations, documentation, bug reports with good evidence, testing against real mail servers on macOS and Linux, and design feedback.
+Thank you for your interest! Mindy is an open-source (MIT) desktop email client built with Rust, Tauri 2 and Svelte 5, and **collaboration is genuinely welcome**: code, tests, translations, documentation, bug reports with good evidence, testing against real mail servers on macOS and Linux, and design feedback.
 
 By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Security vulnerabilities must be reported privately; see [SECURITY.md](SECURITY.md).
+
+## How we communicate
+
+Mindy is open source and welcomes issues and pull requests, but they follow a format:
+
+- **Issues** are opened only through the [bug report and feature request forms](https://github.com/xmasdv/mindy/issues/new/choose). Blank issues are disabled.
+- **Pull requests** follow the [pull request template](.github/PULL_REQUEST_TEMPLATE.md) and need maintainer review before merging.
+- **Comments are not a discussion forum.** Put everything a maintainer needs in the issue or pull request itself; to add information, edit your own issue or push commits to your pull request. Do not post "+1", "any update?", promotions, links to unrelated downloads or off-topic remarks.
+- Maintainers hide or delete comments that are off-topic, spam, abusive or potentially malicious (for example links to binaries or requests for credentials), lock conversations when needed, and block repeat offenders, as described in the [Code of Conduct](CODE_OF_CONDUCT.md).
+- There are no Discussions or Wiki. Documentation lives in [`docs/`](docs/).
+
+Maintainers answer through labels instead of conversation threads:
+
+| Label | Meaning |
+|---|---|
+| `needs-triage` | New, not reviewed yet |
+| `needs-info` | The form is incomplete: edit the issue to add the missing details |
+| `needs-research` | Needs more evidence or investigation |
+| `accepted` | In scope; may be scheduled |
+| `approved-for-implementation` | Scope agreed; a pull request is welcome |
+| `good first issue`, `help wanted` | Approved work open to contributors |
+| `duplicate` | Closed into an existing issue |
+| `declined` | Outside Mindy's scope (see [docs/PRODUCT.md](docs/PRODUCT.md)) |
 
 ## Ways to contribute
 
@@ -12,7 +35,7 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). 
 | Suggest a feature | Open a feature request that starts from the user problem |
 | Fix a typo or improve docs | Send a pull request directly, no issue needed |
 | Add or fix a translation | See [docs/TRANSLATING.md](docs/TRANSLATING.md); a direct pull request is fine |
-| Fix a small, clear bug | Comment on or open an issue, then send a pull request |
+| Fix a small, clear bug | Open a bug report (or link the existing one), then send a pull request |
 | Build something larger | Open an issue first so scope and design are agreed before you invest time |
 | Test on macOS or Linux | Build from source, try the [user guide](docs/USER_GUIDE.md) flows and report results |
 
@@ -38,7 +61,7 @@ Maintainers label an issue `good first issue` when the scope is small, the files
 
 ## Project principles
 
-- **Always online.** Every mailbox operation goes to the IMAP server. No message bodies or headers are written to disk without an accepted design.
+- **Always online.** Every mailbox operation goes to the IMAP server. Full message bodies and attachments are never written to disk; only headers and a short preview in the optional encrypted header index. Any other on-disk mail data needs an accepted design.
 - **Private.** No telemetry, remote content blocked unless approved, secrets only in the OS credential store.
 - **Fail closed.** Sanitizer or connection errors show an error, never unsanitized content.
 - **Simple and maintainable.** Prefer small pure functions with tests over clever abstractions.
@@ -157,4 +180,4 @@ A maintainer aims to respond within a few days. Expect questions rather than dem
 
 ## Contribution license
 
-Contributions are provided under [MPL-2.0](LICENSE) unless a path states another compatible license. There is no CLA. See the [open-source model](docs/OPEN_SOURCE.md). This is not legal advice.
+Contributions are provided under the [MIT License](LICENSE). There is no CLA. See the [open-source model](docs/OPEN_SOURCE.md). This is not legal advice.

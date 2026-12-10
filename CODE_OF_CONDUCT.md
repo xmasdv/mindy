@@ -44,7 +44,7 @@ response to any behavior that they deem inappropriate, threatening, offensive,
 or harmful.
 
 Community leaders have the right and responsibility to remove, edit, or reject
-comments, commits, code, wiki edits, issues, and other contributions that are
+comments, commits, code, issues, and other contributions that are
 not aligned to this Code of Conduct, and will communicate reasons for moderation
 decisions when appropriate.
 
@@ -64,7 +64,7 @@ reported to the community leaders responsible for enforcement, the maintainer
 [private reporting form](https://github.com/xmasdv/mindy/security/advisories/new)
 (choose it even for conduct reports so the report stays private), or by
 contacting the maintainer through the contact options on their GitHub profile.
-Please do not post conduct reports in public issues or discussions.
+Please do not post conduct reports in public issues or pull requests.
 
 All complaints will be reviewed and investigated promptly and fairly.
 

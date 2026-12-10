@@ -1,8 +1,8 @@
 # Mindy Product Definition
 
-Mindy is an open-source (MPL-2.0), always-online desktop email client built with Rust, Tauri 2, and Svelte 5. It is simple, beautiful, fast, and reliable, without feature bloat.
+Mindy is a fast, private, always-online, open-source (MIT) desktop email client for people who juggle several accounts, built with Rust, Tauri 2, and Svelte 5. It stays simple, fast, and reliable, without feature bloat.
 
-> **Status:** early MVP preview. Unsigned Windows builds only.
+> **Status:** early preview. Official builds are unsigned Windows installers.
 
 ## Users
 
@@ -16,14 +16,14 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 - Scan a folder, find a message, and read it without delay.
 - Reply, forward, or write a new message from the correct account.
 - Triage: flag, mark read, move, delete.
-- Trust that mail is private: no telemetry, no tracking pixels, no local copy of my mail.
+- Trust that mail is private: no telemetry, no tracking pixels, no copy of message bodies or attachments on my disk (only a short preview in an encrypted, erasable header index).
 
 ## Principles
 
-- **Always online:** every mailbox operation goes to the IMAP server; messages are never written to disk.
+- **Always online:** every mailbox operation goes to the IMAP server; full message bodies and attachments are never written to disk. The only local mail data is an optional encrypted header index with sender, subject, date, flags and a preview of at most 200 characters (on by default, erasable in Settings → Privacy and security).
 - **Simple:** a small feature set done well.
 - **Private:** credentials in the OS keychain, remote content blocked, no telemetry.
-- **Open:** MPL-2.0, public repository.
+- **Open:** MIT License, public repository.
 
 ## MVP scope
 
@@ -31,9 +31,10 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 |---|---|
 | Accounts | Generic IMAP/SMTP with password (or app password); Gmail via OAuth 2.0 (PKCE) |
 | Navigation | Folder tree per account with unread badges; "All inboxes" unified view (shown with two or more accounts) |
-| Notifications | Desktop notifications for new INBOX mail through IMAP IDLE; switch on or off in the sidebar |
+| Notifications | Desktop notifications for new INBOX mail through IMAP IDLE; clicking one opens the message; switch on or off in the sidebar or Settings → Notifications |
 | Reading | Paged message list (newest first), server-side search, sanitized HTML reader |
 | Writing | Rich-text composer (bold, italic, underline, links, lists, quotes) sent as HTML with a plain-text alternative; reply, forward (SMTP) |
+| Drafts | Server drafts: the composer autosaves to the account's IMAP Drafts folder and drafts resume from there |
 | Signatures | Several named HTML signatures, a default per account, a picker in the composer |
 | Triage | Flags (read, starred, answered), move, delete (to Trash; permanent when already in Trash) |
 | Attachments | Save to a user-chosen path; attach files when composing (25 MB total); forwards carry the original's attachments |
@@ -46,7 +47,7 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 | Not in MVP | Note |
 |---|---|
 | Offline mode | Requires the network; no sync engine |
-| Local storage or indexing | Search is server-side |
+| Local mail store | Message bodies and attachments stay on the server; search is server-side. Only the optional encrypted header index is kept locally (see the [README](../README.md#local-header-index)) |
 | Calendar and contacts | Not in the MVP; Google Calendar and Contacts are planned, see [ROADMAP.md](ROADMAP.md) |
 | Microsoft OAuth | Planned, see [ROADMAP.md](ROADMAP.md) |
 | AI features | Out of scope |
@@ -55,11 +56,10 @@ Mindy is an open-source (MPL-2.0), always-online desktop email client built with
 
 - **Gmail OAuth is in Google testing mode:** at most 100 test users, and users must sign in again every 7 days until Google verification completes.
 - **Remote images are blocked** by default; approve them per message or per trusted sender.
-- **Server-side drafts are not implemented:** the composer does not autosave anywhere.
 - **Windows preview is unsigned,** so SmartScreen warns on install.
 - Live-server coverage is still limited; expect rough edges with unusual IMAP servers.
 
-- **Notifications need the app running,** and a minimized app is still connected. Clicking a desktop notification is handled by the operating system; Mindy does not yet bring itself to the front or open the message.
+- **Notifications need the app running;** a minimized app is still connected.
 - **The unified inbox covers INBOX only;** other folders stay per account, and search works inside one folder.
 
 ## Related documents
