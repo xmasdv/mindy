@@ -1,6 +1,6 @@
 {
   "name": "mindy",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Fast, private, always-online open-source desktop email client for people who juggle several accounts.",
   "type": "module",
   "imports": {

@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-10
+
+### Added
+
+- **Settings → About:** version, update check, license, links to the repository, release notes, user guide and issue reporting, and a button that copies version and system for support.
+
+### Fixed
+
+- Mindy is gentler with mail servers and home network equipment: accounts on the same server share their reconnect waits, a server that does not answer is retried after 1, 5, 15 and up to 30 minutes, and at most 30 new connections per hour are opened to each server. After three attempts without an answer the account explains that a network device or the hosting firewall may be blocking the connection.
+
 ## [0.1.4] - 2026-12-10
 
 ### Added
