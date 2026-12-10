@@ -12,6 +12,7 @@ import type {
   MailChangedEvent,
   MessageDetail,
   MessagePage,
+  MessageSummary,
   NewMailEvent,
   NewPasswordAccount,
   OpenMessageTarget,
@@ -74,6 +75,12 @@ export const api = {
   deleteFolder: (accountId: string, folder: string) => call<null>("delete_folder", { accountId, folder }),
   listMessages: (accountId: string, folder: string, page: number, pageSize = PAGE_SIZE) =>
     call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
+  /** Headers kept in the encrypted local index; empty when it is off or the folder was never opened. */
+  cachedMessages: (accountId: string, folder: string) =>
+    call<MessageSummary[]>("cached_messages", { accountId, folder }),
+  getHeaderCacheEnabled: () => call<boolean>("get_header_cache_enabled"),
+  setHeaderCacheEnabled: (enabled: boolean) => call<null>("set_header_cache_enabled", { enabled }),
+  clearHeaderCache: () => call<null>("clear_header_cache"),
   folderStatus: (accountId: string, folders: string[]) =>
     call<FolderStatus[]>("folder_status", { accountId, folders }),
   listUnifiedInbox: (cursor: UnifiedCursor | null, pageSize = PAGE_SIZE) =>

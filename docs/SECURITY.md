@@ -23,6 +23,7 @@ Mindy handles mailbox content and account credentials while rendering untrusted 
 | Malicious HTML or script in mail | HTML is sanitized in Rust with an `ammonia` allowlist (`sanitize.rs`); rendered in an iframe sandboxed without `allow-scripts` |
 | Tracking pixels, remote content | Remote resources are stripped by default, so opening a message contacts no third party. The only exception is remote images the user approves; see [Remote images](#remote-images) |
 | Credential theft from disk | Passwords and refresh tokens live in the OS credential store (`keychain.rs`); `accounts.json` holds only server settings |
+| Reading mail metadata from disk | The only mail data on disk is the optional header index: AES-256-GCM, random 32-byte key in the OS credential store (`cache-key`), random nonce per write, account id authenticated; tampered or undecryptable files are discarded. It holds sender, recipients, subject, date, flags, size and a short preview, never bodies or attachments. Switch it off or erase it in Settings → Privacy; removing an account deletes its file. It does not defend against malware running as your user (which can also read the credential store) — use full-disk encryption on lost-device risk |
 | Secrets in logs | Credential types redact secrets from `Debug` output |
 | OAuth code interception | PKCE (S256), loopback redirect bound to `127.0.0.1`, `state` checked before the code is accepted |
 | Transport eavesdropping | TLS for IMAP and SMTP via rustls |
@@ -44,7 +45,7 @@ Mindy handles mailbox content and account credentials while rendering untrusted 
 
 ## Invariants
 
-- Messages are never persisted: no body or header cache on disk.
+- Message bodies and attachments are never persisted. Headers are persisted only in the encrypted, erasable local index described above (this supersedes the earlier "no header cache" rule); with the index off nothing is written.
 - Rendering content never grants access to Tauri commands or application APIs.
 - Failures fail closed: sanitizer or connection errors show an error, not unsanitized content.
 - Operations that must not run twice (move, delete, append to Sent) are never replayed after a connection drop.

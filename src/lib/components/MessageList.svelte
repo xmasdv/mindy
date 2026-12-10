@@ -235,6 +235,12 @@
     </div>
   {/if}
 
+  {#if mail.syncing && !mail.listError}
+    <div class="banner num" role="status" aria-live="polite">
+      <span class="spinner"></span> {tr("Syncing…", "Sincronizando…")}
+    </div>
+  {/if}
+
   {#if filtered && !mail.listLoading && !mail.listError && mail.messages.length}
     <div class="banner num" aria-live="polite">
       {tr(`Showing ${mail.visibleMessages.length} of ${mail.messages.length} loaded · the filter only applies to loaded messages`, `Mostrando ${mail.visibleMessages.length} de ${mail.messages.length} cargados · el filtro solo aplica a los mensajes cargados`)}

@@ -1,14 +1,17 @@
-//! Always-online IMAP access. Nothing fetched here is written to disk.
+//! Always-online IMAP access. Nothing fetched here is written to disk, except
+//! message headers into the encrypted local index (see `cache.rs`) when that
+//! is switched on.
 
 use std::sync::Arc;
 
-use async_imap::types::{Fetch, Flag, NameAttribute};
+use async_imap::types::{Fetch, Flag, Mailbox, NameAttribute};
 use async_imap::{Authenticator, Client, Session};
 use futures::TryStreamExt;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
+use crate::cache::{CacheSync, Delta, FlagUpdate, FolderIndex, Presence};
 use crate::compose::FileAttachment;
 use crate::error::{AppError, AppResult};
 use crate::model::{
@@ -337,6 +340,204 @@ pub async fn list_offset(
         attach_previews(session, &mut messages).await;
     }
     Ok((mailbox.exists, messages))
+}
+
+/// New messages whose previews are read during an incremental sync.
+const PREVIEW_BATCH: usize = 100;
+
+/// Newest-first messages `skip..skip + count` read from the server, with previews.
+async fn fetch_slice(session: &mut ImapSession, exists: u32, skip: u32, count: u32) -> AppResult<Vec<MessageSummary>> {
+    let mut messages = Vec::new();
+    if let Some(seq) = offset_sequence(exists, skip, count) {
+        let fetches: Vec<Fetch> = session.fetch(seq, SUMMARY_ITEMS).await?.try_collect().await?;
+        messages = fetches.iter().filter_map(summary).collect();
+        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+        attach_previews(session, &mut messages).await;
+    }
+    Ok(messages)
+}
+
+async fn uid_fetch_all(session: &mut ImapSession, set: &str, query: &str) -> AppResult<Vec<Fetch>> {
+    let fetches: Vec<Fetch> = session.uid_fetch(set, query).await?.try_collect().await?;
+    Ok(fetches)
+}
+
+/// Flags of the cached UID range `lo:hi`, and the highest mod-sequence seen.
+/// With CONDSTORE and a known mod-sequence only the changes since then come
+/// back (CHANGEDSINCE); otherwise every flag in the range is read.
+async fn fetch_flag_updates(
+    session: &mut ImapSession,
+    lo: u32,
+    hi: u32,
+    prior_modseq: Option<u64>,
+) -> AppResult<(Vec<FlagUpdate>, Option<u64>)> {
+    let set = format!("{lo}:{hi}");
+    let condstore = session.capabilities().await?.has_str("CONDSTORE");
+    let fetches = if condstore {
+        let query = match prior_modseq {
+            Some(modseq) => format!("(UID FLAGS) (CHANGEDSINCE {modseq})"),
+            None => "(UID FLAGS MODSEQ)".to_string(),
+        };
+        match uid_fetch_all(session, &set, &query).await {
+            Ok(fetches) => fetches,
+            Err(e @ AppError::Network(_)) => return Err(e),
+            // The folder may not keep mod-sequences: read every flag instead.
+            Err(_) => uid_fetch_all(session, &set, "(UID FLAGS)").await?,
+        }
+    } else {
+        uid_fetch_all(session, &set, "(UID FLAGS)").await?
+    };
+    let mut modseq: Option<u64> = None;
+    let mut updates = Vec::new();
+    for fetch in &fetches {
+        let Some(uid) = fetch.uid else { continue };
+        modseq = modseq.max(fetch.modseq);
+        let flags: Vec<Flag<'_>> = fetch.flags().collect();
+        updates.push(FlagUpdate {
+            uid,
+            seen: flags.contains(&Flag::Seen),
+            flagged: flags.contains(&Flag::Flagged),
+            answered: flags.contains(&Flag::Answered),
+        });
+    }
+    Ok((updates, modseq))
+}
+
+/// A new, empty index for a folder generation.
+fn empty_index(uid_validity: u32, mailbox: &Mailbox) -> FolderIndex {
+    let mut index = FolderIndex::new(uid_validity);
+    index.highest_modseq = mailbox.highest_modseq;
+    index
+}
+
+/// Brings a cached folder index up to date on the selected folder: fetches
+/// only UIDs above the highest cached one, refreshes the flags of the cached
+/// range, and drops UIDs the server no longer has.
+async fn sync_index(
+    session: &mut ImapSession,
+    mailbox: &Mailbox,
+    mut index: FolderIndex,
+    cap: usize,
+) -> AppResult<FolderIndex> {
+    let mut delta = Delta::default();
+
+    let nothing_new = mailbox.uid_next.is_some_and(|next| next <= index.highest_uid.saturating_add(1));
+    if !nothing_new && mailbox.exists > 0 {
+        let set = format!("{}:*", index.highest_uid.saturating_add(1));
+        let fetches = uid_fetch_all(session, &set, SUMMARY_ITEMS).await?;
+        // `N:*` always includes the last message, even below N.
+        let mut fresh: Vec<MessageSummary> =
+            fetches.iter().filter_map(summary).filter(|m| m.uid > index.highest_uid).collect();
+        fresh.sort_by(|a, b| b.uid.cmp(&a.uid));
+        if fresh.len() > cap {
+            // So much arrived that the cached rows no longer reach the newest ones.
+            index.messages.clear();
+            index.highest_modseq = mailbox.highest_modseq;
+            fresh.truncate(cap);
+        }
+        let previews = fresh.len().min(PREVIEW_BATCH);
+        attach_previews(session, &mut fresh[..previews]).await;
+        delta.fresh = fresh;
+    }
+
+    let range = match (index.messages.first(), index.messages.last()) {
+        (Some(newest), Some(oldest)) => Some((oldest.summary.uid, newest.summary.uid)),
+        _ => None,
+    };
+    if let Some((lo, hi)) = range {
+        let unchanged = mailbox.highest_modseq.is_some() && mailbox.highest_modseq == index.highest_modseq;
+        if !unchanged {
+            let (flags, seen_modseq) = fetch_flag_updates(session, lo, hi, index.highest_modseq).await?;
+            delta.flags = flags;
+            // The EXAMINE value predates the fetch, so a concurrent change is seen again next time.
+            delta.highest_modseq = mailbox.highest_modseq.or(seen_modseq.max(index.highest_modseq));
+        }
+        let present = session.uid_search(format!("UID {lo}:*")).await?;
+        delta.presence = Some(Presence { from: lo, uids: present.into_iter().collect() });
+    }
+
+    index.apply_delta(delta, cap);
+    Ok(index)
+}
+
+/// Newest-first `skip..skip + count` of a folder, served from the local
+/// header index after an incremental sync. Only what the index lacks is read
+/// from the server, and the updated index is saved.
+async fn list_slice(
+    session: &mut ImapSession,
+    folder: &str,
+    skip: u32,
+    count: u32,
+    cache: &CacheSync,
+) -> AppResult<(u32, Vec<MessageSummary>)> {
+    let mailbox = session.examine(folder).await?;
+    let exists = mailbox.exists;
+    let cap = cache.store.cap();
+    let Some(validity) = mailbox.uid_validity else {
+        // No UIDs to key the index on: read from the server only.
+        return Ok((exists, fetch_slice(session, exists, skip, count).await?));
+    };
+    let mut index = match cache.store.folder(&cache.account_id, folder, validity) {
+        Some(prior) => match sync_index(session, &mailbox, prior, cap).await {
+            Ok(index) => index,
+            Err(e @ AppError::Network(_)) => return Err(e),
+            // The server refused part of the sync: rebuild from its answer.
+            Err(_) => empty_index(validity, &mailbox),
+        },
+        None => empty_index(validity, &mailbox),
+    };
+
+    let wanted = (skip as usize).saturating_add(count as usize).min(exists as usize);
+    if wanted <= cap && index.messages.len() < wanted {
+        // The index does not reach this far yet: read the missing newest rows.
+        let have = index.messages.len();
+        let missing = fetch_slice(session, exists, have as u32, (wanted - have) as u32).await?;
+        index.upsert(missing, cap);
+    }
+    if let Err(e) = cache.store.store_folder(&cache.account_id, folder, index.clone()) {
+        eprintln!("mindy: could not update the header index: {e}");
+    }
+    if wanted > cap {
+        // Deeper than the index goes: the server answers directly.
+        return Ok((exists, fetch_slice(session, exists, skip, count).await?));
+    }
+    let messages = index
+        .messages
+        .iter()
+        .skip(skip as usize)
+        .take(count as usize)
+        .map(|m| m.summary.clone())
+        .collect();
+    Ok((exists, messages))
+}
+
+/// `list_messages`, served from the local header index when `cache` is given.
+pub async fn list_messages_synced(
+    session: &mut ImapSession,
+    folder: &str,
+    page: u32,
+    page_size: u32,
+    cache: Option<CacheSync>,
+) -> AppResult<MessagePage> {
+    let Some(cache) = cache else {
+        return list_messages(session, folder, page, page_size).await;
+    };
+    let (total, messages) = list_slice(session, folder, page.saturating_mul(page_size), page_size, &cache).await?;
+    Ok(MessagePage { folder: folder.to_string(), total, page, page_size, messages })
+}
+
+/// `list_offset`, served from the local header index when `cache` is given.
+pub async fn list_offset_synced(
+    session: &mut ImapSession,
+    folder: &str,
+    skip: u32,
+    count: u32,
+    cache: Option<CacheSync>,
+) -> AppResult<(u32, Vec<MessageSummary>)> {
+    match cache {
+        Some(cache) => list_slice(session, folder, skip, count, &cache).await,
+        None => list_offset(session, folder, skip, count).await,
+    }
 }
 
 /// Unread and total counts through STATUS, which does not select the

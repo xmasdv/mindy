@@ -1,4 +1,6 @@
-// In-memory application state. Mail data never leaves memory (S4).
+// Application state, held in memory. The only mail data on disk is the backend's
+// encrypted header index (sender, subject, date, flags, preview), shown first
+// while the server answers; it can be switched off and erased in Settings.
 import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
 import { selectRow } from "./selection";
 import { clampSeconds, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
@@ -131,12 +133,19 @@ class MailStore {
   /** In-memory only; cleared when the app closes. */
   private detailCache = new Map<string, MessageDetail>();
   private listToken = 0;
+  /** True while the list on screen came from the local header index, not the server. */
+  private cachedShown = false;
   private detailToken = 0;
   private unifiedCursor: UnifiedCursor | null = null;
   private rowIds = new Map<string, number>();
   private nextRowId = 1;
   private unlistenMail: (() => void) | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** The list is on screen but the server has not confirmed it yet ("Sincronizando…"). */
+  get syncing() {
+    return this.listLoading && this.messages.length > 0 && !this.searchActive;
+  }
 
   get hasMore() {
     if (this.searchActive) return false;
@@ -437,6 +446,7 @@ class MailStore {
     this.listError = null;
     this.listLoading = false;
     this.loadingMore = false;
+    this.cachedShown = false;
     this.closeReader();
     this.cursorUid = null;
     this.unifiedCursor = null;
@@ -451,7 +461,7 @@ class MailStore {
     this.searchQuery = "";
     this.resetList();
     for (const account of this.accounts) void this.refreshStatus(account.id);
-    await this.loadList();
+    await this.loadList(true);
   }
 
   async selectFolder(accountId: string, folder: string) {
@@ -460,17 +470,57 @@ class MailStore {
     this.searchActive = false;
     this.searchQuery = "";
     this.resetList();
-    await this.loadList();
+    await this.loadList(true);
   }
 
-  private async loadUnified() {
+  /** Shows a folder's locally cached headers while the server answers; ignored once it has. */
+  private async showCachedFolder(token: number, loc: Location) {
+    try {
+      const rows = await api.cachedMessages(loc.accountId, loc.folder);
+      if (token !== this.listToken || !this.listLoading || this.messages.length || !rows.length) return;
+      this.messages = rows.slice(0, PAGE_SIZE).sort(byNewest);
+      this.total = rows.length;
+      this.page = 0;
+      this.cachedShown = true;
+    } catch {
+      /* the index is only a head start */
+    }
+  }
+
+  /** The unified list from every account's cached INBOX, filtered like the open view. */
+  private async showCachedUnified(token: number) {
+    const view = this.unifiedView;
+    const lists = await Promise.all(
+      this.accounts.map((a) =>
+        api.cachedMessages(a.id, "INBOX").then(
+          (rows) => rows.map((m): MessageSummary => ({ ...m, accountId: a.id, folder: "INBOX" })),
+          () => [] as MessageSummary[],
+        ),
+      ),
+    );
+    if (token !== this.listToken || !this.listLoading || this.messages.length) return;
+    let rows = lists.flat();
+    if (view === "unseen") rows = rows.filter((m) => !m.seen);
+    else if (view === "flagged") rows = rows.filter((m) => m.flagged);
+    if (!rows.length) return;
+    rows.sort(byNewest);
+    this.messages = this.tagRows(rows.slice(0, PAGE_SIZE));
+    this.total = rows.length;
+    this.page = 0;
+    this.cachedShown = true;
+  }
+
+  private async loadUnified(showCached = false) {
     const token = ++this.listToken;
     this.listLoading = true;
     this.loadingMore = false;
     this.listError = null;
+    this.cachedShown = false;
+    if (showCached) void this.showCachedUnified(token);
     try {
       const page = this.unifiedView === "all" ? await api.listUnifiedInbox(null) : await api.searchUnified(this.unifiedView);
       if (token !== this.listToken) return;
+      this.cachedShown = false;
       for (const message of page.messages) if (message.accountId) this.rememberRecipients(message.accountId, [message]);
       this.messages = this.tagRows(page.messages);
       this.total = page.total;
@@ -480,9 +530,19 @@ class MailStore {
       this.keepCursorValid();
     } catch (e) {
       if (token !== this.listToken) return;
-      this.listError = errorMessage(e);
+      this.reportListError(e);
     } finally {
       if (token === this.listToken) this.listLoading = false;
+    }
+  }
+
+  /** A failed refresh keeps the cached list on screen (offline); otherwise it shows the error state. */
+  private reportListError(e: unknown) {
+    if (this.cachedShown && this.messages.length) {
+      this.cachedShown = false;
+      toasts.error(tr(`Could not sync with the server: ${errorMessage(e)}`, `No se pudo sincronizar con el servidor: ${errorMessage(e)}`));
+    } else {
+      this.listError = errorMessage(e);
     }
   }
 
@@ -510,17 +570,20 @@ class MailStore {
     }
   }
 
-  async loadList() {
-    if (this.unified) return this.loadUnified();
+  async loadList(showCached = false) {
+    if (this.unified) return this.loadUnified(showCached);
     const loc = this.current;
     if (!loc) return;
     const token = ++this.listToken;
     this.listLoading = true;
     this.loadingMore = false;
     this.listError = null;
+    this.cachedShown = false;
+    if (showCached) void this.showCachedFolder(token, loc);
     try {
       const page = await api.listMessages(loc.accountId, loc.folder, 0, PAGE_SIZE);
       if (token !== this.listToken) return;
+      this.cachedShown = false;
       this.rememberRecipients(loc.accountId, page.messages);
       this.messages = [...page.messages].sort(byNewest);
       this.total = page.total;
@@ -529,7 +592,7 @@ class MailStore {
       this.keepCursorValid();
     } catch (e) {
       if (token !== this.listToken) return;
-      this.listError = errorMessage(e);
+      this.reportListError(e);
     } finally {
       if (token === this.listToken) this.listLoading = false;
     }

@@ -1,4 +1,5 @@
 mod css;
+pub mod cache;
 pub mod commands;
 pub mod compose;
 pub mod drafts;
@@ -113,11 +114,17 @@ pub fn run() {
             app.manage(signatures::SignatureStore::new(&dir));
             app.manage(identities::IdentityStore::new(&dir));
             let account_ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
-            app.manage(state::AppState::new(
-                store,
-                accounts,
-                Arc::new(keychain::KeyringStore),
-            ));
+            let secrets: Arc<dyn keychain::SecretStore> = Arc::new(keychain::KeyringStore);
+            // Encrypted header index; its key lives in the OS credential store.
+            let header_cache = cache::CacheStore::new(
+                &app.path().app_data_dir()?,
+                Arc::new(cache::KeychainKey::new(secrets.clone())),
+            );
+            if let Err(e) = header_cache.retain_accounts(&account_ids) {
+                eprintln!("mindy: could not tidy the header index: {e}");
+            }
+            app.manage(header_cache);
+            app.manage(state::AppState::new(store, accounts, secrets));
             app.manage(notifications::NotificationSettings::new(notifications::SettingsStore::new(&dir)));
             app.manage(language::Language::new(&dir));
             app.manage(shell::GeneralSettings::new(&dir));
@@ -163,6 +170,10 @@ pub fn run() {
             commands::rename_folder,
             commands::delete_folder,
             commands::list_messages,
+            commands::cached_messages,
+            commands::get_header_cache_enabled,
+            commands::set_header_cache_enabled,
+            commands::clear_header_cache,
             commands::folder_status,
             commands::list_unified_inbox,
             commands::search_unified,

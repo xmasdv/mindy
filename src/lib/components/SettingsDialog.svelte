@@ -11,6 +11,7 @@
   import GeneralSettings from "./GeneralSettings.svelte";
   import ReadingSettings from "./ReadingSettings.svelte";
   import ViewSettings from "./ViewSettings.svelte";
+  import PrivacySettings from "./PrivacySettings.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -77,6 +78,7 @@
         {:else}
           <p class="empty">{tr("No trusted senders yet.", "Todavía no hay remitentes de confianza.")}</p>
         {/if}
+        <PrivacySettings />
       </section>
 
       <IdentitiesSettings />

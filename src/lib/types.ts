@@ -71,6 +71,8 @@ export interface MessageSummary {
   size: number;
   /** Plain-text body snippet (≤ 200 chars); absent when it could not be fetched. */
   preview?: string;
+  /** Known only for cached rows of messages that were opened. */
+  hasAttachments?: boolean;
 }
 
 /** Per-account offsets for "Load more" in the unified inbox (Rust `Cursor`). */

@@ -1,11 +1,13 @@
 //! Tauri commands called by the interface. Every mailbox operation goes to
 //! the IMAP server; nothing fetched is written to disk except an attachment
-//! the user explicitly saves.
+//! the user explicitly saves and the message headers kept in the encrypted
+//! local index (`cache.rs`), which can be switched off and erased.
 
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::cache::{CacheStore, CachedMessage};
 use crate::compose;
 use crate::drafts::{self, DraftDetail, DraftSaved};
 use crate::error::{AppError, AppResult};
@@ -126,10 +128,14 @@ pub async fn remove_account(
     signatures: State<'_, SignatureStore>,
     identities: State<'_, IdentityStore>,
     watchers: State<'_, Watchers>,
+    cache: State<'_, CacheStore>,
     account_id: String,
 ) -> AppResult<()> {
     state.remove_account(&account_id).await?;
     watchers.stop(&account_id);
+    if let Err(e) = cache.remove_account(&account_id) {
+        eprintln!("mindy: could not delete the header index of the removed account: {e}");
+    }
     if let Err(e) = signatures.forget_account(&account_id) {
         // The account is already gone; a stale default is harmless.
         eprintln!("mindy: could not clear the signature default: {e}");
@@ -171,19 +177,51 @@ pub async fn delete_folder(state: State<'_, AppState>, account_id: String, folde
     }).await
 }
 
+/// The locally cached headers of a folder, newest first, without touching the
+/// server. Empty when the index is off or the folder was never opened.
+#[tauri::command]
+pub async fn cached_messages(
+    cache: State<'_, CacheStore>,
+    account_id: String,
+    folder: String,
+) -> AppResult<Vec<CachedMessage>> {
+    Ok(cache.snapshot(&account_id, &folder))
+}
+
+#[tauri::command]
+pub fn get_header_cache_enabled(cache: State<'_, CacheStore>) -> bool {
+    cache.enabled()
+}
+
+/// Turning the index off also erases it.
+#[tauri::command]
+pub fn set_header_cache_enabled(cache: State<'_, CacheStore>, enabled: bool) -> AppResult<()> {
+    cache.set_enabled(enabled)
+}
+
+#[tauri::command]
+pub fn clear_header_cache(cache: State<'_, CacheStore>) -> AppResult<()> {
+    cache.clear_all()
+}
+
+/// Server truth for a page of a folder. With the local index on, only what
+/// changed since the last visit is read from the server and the index is updated.
 #[tauri::command]
 pub async fn list_messages(
     state: State<'_, AppState>,
+    cache: State<'_, CacheStore>,
     account_id: String,
     folder: String,
     page: u32,
     page_size: u32,
 ) -> AppResult<MessagePage> {
     let page_size = page_size.clamp(1, MAX_PAGE_SIZE);
+    let cache = &*cache;
     state
         .with_session(&account_id, |s| {
             let folder = folder.clone();
-            Box::pin(async move { imap::list_messages(s, &folder, page, page_size).await })
+            let sync = cache.handle(&account_id);
+            Box::pin(async move { imap::list_messages_synced(s, &folder, page, page_size, sync).await })
         })
         .await
 }
@@ -208,12 +246,14 @@ pub async fn folder_status(
 #[tauri::command]
 pub async fn list_unified_inbox(
     state: State<'_, AppState>,
+    cache: State<'_, CacheStore>,
     page_size: u32,
     cursor: Option<Cursor>,
 ) -> AppResult<UnifiedPage> {
     let page_size = page_size.clamp(1, MAX_PAGE_SIZE);
     let cursor = cursor.unwrap_or_default();
     let state = &*state;
+    let cache = &*cache;
     let accounts = state.accounts().await;
     let results = futures::future::join_all(accounts.iter().map(|account| {
         let id = account.id.clone();
@@ -222,7 +262,10 @@ pub async fn list_unified_inbox(
             let fetched = tokio::time::timeout(
                 UNIFIED_ACCOUNT_TIMEOUT,
                 state.with_session(&id, |s| {
-                    Box::pin(async move { imap::list_offset(s, unified::INBOX, offset, page_size).await })
+                    let sync = cache.handle(&id);
+                    Box::pin(async move {
+                        imap::list_offset_synced(s, unified::INBOX, offset, page_size, sync).await
+                    })
                 }),
             )
             .await
@@ -347,6 +390,7 @@ pub async fn search_messages(
 pub async fn get_message(
     state: State<'_, AppState>,
     trusted: State<'_, TrustedSenders>,
+    cache: State<'_, CacheStore>,
     account_id: String,
     folder: String,
     uid: u32,
@@ -358,13 +402,18 @@ pub async fn get_message(
         Vec::new()
     });
     let allow = allow_remote_images.unwrap_or(false);
-    state
+    let detail = state
         .with_session(&account_id, |s| {
             let folder = folder.clone();
             let trusted = trusted.clone();
             Box::pin(async move { imap::get_message(s, &folder, uid, allow, &trusted).await })
         })
-        .await
+        .await?;
+    // Reading marks the message seen on the server; the index mirrors that.
+    if let Err(e) = cache.opened(&account_id, &folder, uid, !detail.attachments.is_empty()) {
+        eprintln!("mindy: could not update the header index: {e}");
+    }
+    Ok(detail)
 }
 
 /// Fetch a separate print view with remote content blocked even for trusted senders.
@@ -397,6 +446,7 @@ pub fn untrust_sender(trusted: State<'_, TrustedSenders>, email: String) -> AppR
 #[tauri::command]
 pub async fn set_flag(
     state: State<'_, AppState>,
+    cache: State<'_, CacheStore>,
     account_id: String,
     folder: String,
     uids: Vec<u32>,
@@ -408,12 +458,17 @@ pub async fn set_flag(
             let (folder, uids, flag) = (folder.clone(), uids.clone(), flag.clone());
             Box::pin(async move { imap::set_flag(s, &folder, &uids, &flag, enabled).await })
         })
-        .await
+        .await?;
+    if let Err(e) = cache.set_flag(&account_id, &folder, &uids, &flag, enabled) {
+        eprintln!("mindy: could not update the header index: {e}");
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn move_messages(
     state: State<'_, AppState>,
+    cache: State<'_, CacheStore>,
     account_id: String,
     folder: String,
     uids: Vec<u32>,
@@ -427,12 +482,17 @@ pub async fn move_messages(
             let (folder, uids, target) = (folder.clone(), uids.clone(), target.clone());
             Box::pin(async move { imap::move_messages(s, &folder, &uids, &target).await })
         })
-        .await
+        .await?;
+    if let Err(e) = cache.forget_messages(&account_id, &folder, &uids) {
+        eprintln!("mindy: could not update the header index: {e}");
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn delete_messages(
     state: State<'_, AppState>,
+    cache: State<'_, CacheStore>,
     account_id: String,
     folder: String,
     uids: Vec<u32>,
@@ -442,7 +502,11 @@ pub async fn delete_messages(
             let (folder, uids) = (folder.clone(), uids.clone());
             Box::pin(async move { imap::delete_messages(s, &folder, &uids).await })
         })
-        .await
+        .await?;
+    if let Err(e) = cache.forget_messages(&account_id, &folder, &uids) {
+        eprintln!("mindy: could not update the header index: {e}");
+    }
+    Ok(())
 }
 
 #[tauri::command]
