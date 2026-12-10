@@ -59,6 +59,26 @@ describe("shared selection actions", () => {
     expect(toasts.error).toHaveBeenCalledWith("No se pudieron cambiar las notificaciones: offline");
   });
 
+  it("reports sound failures in Spanish and restores the setting", async () => {
+    locale.value = "es-419";
+    mail.notificationSound = true;
+    vi.spyOn(api, "setNotificationSound").mockRejectedValue(new Error("offline"));
+    await mail.setNotificationSound(false);
+    expect(mail.notificationSound).toBe(true);
+    expect(toasts.error).toHaveBeenCalledWith("No se pudo cambiar el sonido de las notificaciones: offline");
+  });
+
+  it("saves the sound setting and defaults to on", async () => {
+    locale.value = "en";
+    expect(mail.notificationSound).toBe(true);
+    const save = vi.spyOn(api, "setNotificationSound").mockResolvedValue(null);
+    await mail.setNotificationSound(false);
+    expect(save).toHaveBeenCalledWith(false);
+    expect(mail.notificationSound).toBe(false);
+    expect(toasts.error).not.toHaveBeenCalled();
+    mail.notificationSound = true;
+  });
+
   it("distinguishes clicks and drags and clears cancelled pointers", async () => {
     const move = vi.spyOn(mail, "moveSelected").mockResolvedValue();
     mail.beginPointerMove(101, 1, 0, 0);

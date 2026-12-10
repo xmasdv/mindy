@@ -115,6 +115,7 @@ const store = new Map<string, MockMessage[]>();
 // Browser preview only: what a server draft holds beyond a normal message.
 const draftExtras = new Map<number, { bcc: Address[]; identityId: string | null; inReplyTo: string | null }>();
 let notificationsEnabled = true;
+let notificationSound = true;
 const general = { keepInTray: true, autostart: false };
 let nextUid = 5000;
 
@@ -316,6 +317,11 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return notificationsEnabled;
     case "set_notifications_enabled":
       notificationsEnabled = Boolean(args.enabled);
+      return null;
+    case "get_notification_sound":
+      return notificationSound;
+    case "set_notification_sound":
+      notificationSound = Boolean(args.enabled);
       return null;
     case "send_test_notification":
       return null;

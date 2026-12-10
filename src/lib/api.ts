@@ -91,6 +91,8 @@ export const api = {
     call<UnifiedPage>("search_unified", { criterion, limit: limit ?? null }),
   getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
   setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
+  getNotificationSound: () => call<boolean>("get_notification_sound"),
+  setNotificationSound: (enabled: boolean) => call<null>("set_notification_sound", { enabled }),
   sendTestNotification: () => call<null>("send_test_notification"),
   getGeneralSettings: () => call<GeneralSettings>("get_general_settings"),
   setKeepInTray: (enabled: boolean) => call<null>("set_keep_in_tray", { enabled }),
