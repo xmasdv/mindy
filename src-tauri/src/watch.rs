@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use async_imap::extensions::idle::IdleResponse;
 use async_imap::Session;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -70,7 +71,12 @@ async fn bounded<T, E: Into<AppError>>(
     fut: impl std::future::Future<Output = Result<T, E>>,
 ) -> AppResult<T> {
     match tokio::time::timeout(limit, fut).await {
-        Ok(result) => result.map_err(Into::into),
+        Ok(result) => Err(match result.map_err(Into::into) {
+            Ok(value) => return Ok(value),
+            // Say where the connection failed: the log is the only evidence.
+            Err(AppError::Network(text)) => AppError::Network(format!("{text} ({stage})")),
+            Err(other) => other,
+        }),
         Err(_) => Err(AppError::Network(format!("the server stopped answering ({stage})"))),
     }
 }
@@ -269,7 +275,12 @@ where
                 }
                 return Ok(());
             };
-            response?;
+            // The wait ends with a manual interrupt only when the stream ended:
+            // we never interrupt it before this point. That is a closed
+            // connection, not a quiet mailbox.
+            if matches!(response?, IdleResponse::ManualInterrupt) {
+                return Err(AppError::Network("the server closed the connection (idle)".into()));
+            }
             session = bounded(timing.op, "idle done", handle.done()).await?;
         } else {
             tokio::select! {
@@ -293,9 +304,7 @@ fn announce_new(app: &AppHandle, account: &Account, messages: Vec<NewMessage>) {
         for notice in notifications::plan(&account.email, &messages, locale, sound) {
             // The id lets a click find its message (see shell::notification_clicked).
             let id = app.state::<crate::shell::NotificationTargets>().register(&account.id, notice.uid);
-            if let Err(e) = notifications::show(app, id, &notice) {
-                crate::logging::log(&account.id, "notification", &e.to_string());
-            }
+            let _ = notifications::show_logged(app, &account.id, id, &notice);
         }
     }
     let _ = app.emit("mail:new", NewMailEvent { account_id: account.id.clone(), messages });
@@ -322,12 +331,13 @@ mod tests {
         uid_next: u32,
         exists_before_plus: bool,
         hang: &'static str,
+        close_on_idle: bool,
         fetches: Vec<Vec<u32>>,
     }
 
     impl Script {
         fn new(fetches: Vec<Vec<u32>>) -> Self {
-            Script { idle: true, validity: 1, uid_next: 5, exists_before_plus: false, hang: "", fetches }
+            Script { idle: true, validity: 1, uid_next: 5, exists_before_plus: false, hang: "", close_on_idle: false, fetches }
         }
     }
 
@@ -379,6 +389,9 @@ mod tests {
                 format!("{tag} OK done\r\n")
             };
             let _ = write.write_all(response.as_bytes()).await;
+            if script.close_on_idle && command == "IDLE" {
+                break;
+            }
         }
         commands
     }
@@ -439,6 +452,66 @@ mod tests {
         let out = run_script(Script { hang: "DONE", ..Script::new(vec![]) }, None, None).await;
         assert!(matches!(out.result, Err(AppError::Network(_))), "{:?}", out.result);
         assert!(out.commands.contains(&"DONE".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_closes_the_connection_during_idle_ends_in_a_connection_error() {
+        let out = run_script(Script { close_on_idle: true, ..Script::new(vec![]) }, None, None).await;
+        match out.result {
+            Err(AppError::Network(text)) => assert!(text.contains("closed the connection") || text.contains("connection lost"), "{text}"),
+            other => panic!("expected a connection error, got {other:?}"),
+        }
+    }
+
+    /// Watches with the real time limits on a paused clock, cancelling after
+    /// `cancel_after` of simulated time. The server stays quiet throughout.
+    async fn run_quiet(script: Script, cancel_after: Duration) -> (AppResult<()>, Vec<String>) {
+        let (client, server) = tokio::io::duplex(65536);
+        let server = tokio::spawn(serve(server, script));
+        let session = Client::new(client).login("user", "password").await.unwrap();
+        let (stop, mut cancel) = watch::channel(false);
+        let canceller = tokio::spawn(async move {
+            tokio::time::sleep(cancel_after).await;
+            let _ = stop.send(true);
+        });
+        let (mut last_seen, mut validity, mut attempt) = (None, None, 0u32);
+        let mut on_new = |_: Vec<NewMessage>| {};
+        let mut on_state = |_: WatchState| {};
+        let result =
+            watch_session(session, &mut last_seen, &mut validity, &mut attempt, &mut cancel, TIMING, &mut on_new, &mut on_state).await;
+        canceller.abort();
+        (result, server.await.unwrap())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_idle_session_outlives_the_operation_timeout() {
+        // Far longer than OP_TIMEOUT (60 s), shorter than IDLE_REISSUE.
+        let (result, commands) = run_quiet(Script::new(vec![]), Duration::from_secs(300)).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands.iter().filter(|c| *c == "IDLE").count(), 1, "{commands:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_idle_session_is_renewed_every_ten_minutes_without_error() {
+        // 25 minutes: IDLE at 0, 10 and 20 minutes, each ended with DONE.
+        let (result, commands) = run_quiet(Script::new(vec![]), Duration::from_secs(25 * 60)).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands.iter().filter(|c| *c == "IDLE").count(), 3, "{commands:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_server_without_idle_is_polled_each_minute_without_error() {
+        let (result, commands) = run_quiet(Script { idle: false, ..Script::new(vec![]) }, Duration::from_secs(5 * 60 + 30)).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands.iter().filter(|c| *c == "NOOP").count(), 5, "{commands:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_stops_answering_still_errors_after_the_operation_timeout() {
+        let started = tokio::time::Instant::now();
+        let (result, _) = run_quiet(Script { hang: "UID FETCH", ..Script::new(vec![]) }, Duration::from_secs(3600)).await;
+        assert!(matches!(&result, Err(AppError::Network(t)) if t.contains("stopped answering")), "{result:?}");
+        assert_eq!(started.elapsed(), OP_TIMEOUT);
     }
 
     #[tokio::test]

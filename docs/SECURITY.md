@@ -27,6 +27,7 @@ Mindy handles mailbox content and account credentials while rendering untrusted 
 | Secrets in logs | Credential types redact secrets from `Debug` output |
 | OAuth code interception | PKCE (S256), loopback redirect bound to `127.0.0.1`, `state` checked before the code is accepted |
 | Transport eavesdropping | TLS for IMAP and SMTP via rustls |
+| Temp files from opening attachments | **Abrir** writes the attachment to `%TEMP%\Mindy\open\<random-id>\<sanitized name>` (fresh directory per open, path parts and reserved Windows characters/device names removed) and opens it with the default app from the Rust side (no extra JS opener permission). Executable and script extensions (`.exe .msi .bat .cmd .com .scr .ps1 .vbs .js .jar .lnk .hta` and more) are refused. The folder is deleted at startup and exit, best effort: a crash or an app still holding the file can leave plaintext copies until the next start |
 | Arbitrary file writes | Attachments and `.eml` exports are saved only to a path the user picks in the native save dialog |
 | Hostile CSS in newsletters | `css.rs` keeps a small allowlist of declarations and drops URLs, `@import`, `@font-face`, `position` and legacy script-capable properties |
 | Unverified updates | The updater registers only with a valid minisign public key and HTTPS endpoint; installs need explicit user confirmation and a valid signature (see [Updater trust](ARCHITECTURE.md#updater-trust)) |

@@ -11,6 +11,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **License changed to MIT.** Mindy is an independent project written from scratch; the name and logo are not covered by the license.
 - **Documentation aligned with the current app:** server drafts, the encrypted header index, notification clicks and the signed updater are described as shipped; issue and pull request templates explain that comments are not a discussion channel; references to Discussions and the Wiki removed.
 
+## [0.1.3] - 2026-12-10
+
+### Added
+
+- **Move between accounts:** drag messages onto a folder of any account, or pick it from the Move menus, which list every account's folders. Mindy copies the original (date and read/flagged/answered state kept) to the target and removes the source only after the target confirms, and only when the source server can remove that one message safely; otherwise the original is kept and the summary says so.
+- **Bulk delete:** the selection toolbar, the Delete key and the right-click menu delete every selected message (with a confirmation in Trash).
+- **Notifications from the clock:** new mail shows as a native Windows notification with the sender, subject and a short preview; optional sound in Settings → Notifications.
+
+### Changed
+
+- The selection toolbar is one compact row with a folder menu for Move.
+- The reader no longer has a close button next to the window controls; press Esc, or use Back when the reading pane is hidden.
+- The app icon has a white circle so it stays visible on dark taskbars.
+
+### Fixed
+
+- The reader no longer flickers on wide newsletters.
+- List previews no longer show MIME boundaries or encoded text for multipart messages with long headers.
+
 ## [0.1.2] - 2026-12-10
 
 ### Fixed

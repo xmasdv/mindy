@@ -10,6 +10,7 @@ import type {
   FolderStatus,
   GeneralSettings,
   MailChangedEvent,
+  MoveResult,
   MessageDetail,
   MessagePage,
   CachedPage,
@@ -26,6 +27,8 @@ import type {
   SignaturesData,
   UnifiedCursor,
   UnifiedPage,
+  SearchFilters,
+  SearchScope,
 } from "./types";
 
 export const PAGE_SIZE = 50;
@@ -89,6 +92,9 @@ export const api = {
   /** Unread or flagged messages across every account's INBOX (server search, never stored). */
   searchUnified: (criterion: "unseen" | "flagged", limit?: number) =>
     call<UnifiedPage>("search_unified", { criterion, limit: limit ?? null }),
+  /** Searches every account at once (newest first, at most 200). Server-side each time; failures are per account. */
+  searchAll: (query: string, filters: SearchFilters, scope: SearchScope) =>
+    call<UnifiedPage>("search_all", { query, filters, scope }),
   getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
   setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
   getNotificationSound: () => call<boolean>("get_notification_sound"),
@@ -114,11 +120,17 @@ export const api = {
     call<null>("set_flag", { accountId, folder, uids, flag, enabled }),
   moveMessages: (accountId: string, folder: string, uids: number[], target: string) =>
     call<null>("move_messages", { accountId, folder, uids, target }),
+  /** Copies each message to a folder of another account, then removes the original. One result per UID. */
+  /** `expectedUidValidity`: the generation of the source list; the server refuses another one. */
+  moveAcrossAccounts: (sourceAccountId: string, sourceFolder: string, uids: number[], expectedUidValidity: number, targetAccountId: string, targetFolder: string) =>
+    call<MoveResult[]>("move_across_accounts", { sourceAccountId, sourceFolder, uids, expectedUidValidity, targetAccountId, targetFolder }),
   deleteMessages: (accountId: string, folder: string, uids: number[]) =>
     call<null>("delete_messages", { accountId, folder, uids }),
   sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
   saveAttachment: (accountId: string, folder: string, uid: number, index: number) =>
     call<string | null>("save_attachment", { accountId, folder, uid, index }),
+  openAttachment: (accountId: string, folder: string, uid: number, index: number, expectedUidValidity: number | null) =>
+    call<null>("open_attachment", { accountId, folder, uid, index, expectedUidValidity }),
   saveDraft: (message: OutgoingMessage, previous: DraftRef | null) =>
     call<DraftSaved>("save_draft", { message, previous }),
   getDraft: (accountId: string, uid: number, allowRemoteImages = false) =>

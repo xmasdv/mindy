@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { SHORTCUTS, type Shortcut, type ShortcutGroup, type ShortcutId } from "#lib/shortcuts";
+  import { shortcutsFor, type Shortcut, type ShortcutGroup, type ShortcutId } from "#lib/shortcuts";
+  import { keyboard } from "#lib/keyboard.svelte";
   import { tr } from "#lib/locale.svelte";
   const labels: Record<ShortcutId, string> = {
     newMessage: "Nuevo mensaje", reply: "Responder", replyAll: "Responder a todos", forward: "Reenviar",
     search: "Buscar", send: "Enviar mensaje", closeDialog: "Cerrar mensaje, redactor o diálogo",
-    toggleRead: "Marcar como leído / no leído", toggleStar: "Destacar / quitar destacado", delete: "Eliminar",
+    toggleRead: "Marcar como leído / no leído", markRead: "Marcar como leído", markUnread: "Marcar como no leído",
+    archive: "Archivar", move: "Mover a…", toggleSelect: "Seleccionar / quitar selección del mensaje", toggleStar: "Destacar / quitar destacado", delete: "Eliminar",
     refresh: "Recibir mensajes", next: "Mensaje siguiente", previous: "Mensaje anterior", open: "Abrir mensaje", help: "Atajos de teclado",
   };
   const groups: Record<ShortcutGroup, string> = { Messages: "Mensajes", Navigation: "Navegación", Composer: "Redactor", General: "General" };
@@ -14,7 +16,10 @@
   let { onclose }: { onclose: () => void } = $props();
 
   const GROUPS: ShortcutGroup[] = ["Messages", "Navigation", "Composer", "General"];
-  const byGroup = (group: ShortcutGroup): Shortcut[] => SHORTCUTS.filter((s) => s.group === group);
+  const byGroup = (group: ShortcutGroup): Shortcut[] => shortcutsFor(keyboard.preset).filter((s) => s.group === group);
+  const presetName = $derived(
+    keyboard.preset === "outlook" ? "Outlook" : keyboard.preset === "gmail" ? "Gmail" : "Mindy",
+  );
 </script>
 
 <Modal label={tr("Keyboard shortcuts", "Atajos de teclado")} width="560px" onrequestclose={onclose}>
@@ -24,6 +29,9 @@
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={onclose}><Icon name="x" /></button>
     </header>
     <div class="body">
+      <p class="preset">
+        {tr(`Active preset: ${presetName}. Change it in Settings → General → Keyboard.`, `Estilo activo: ${presetName}. Cámbialo en Configuración → General → Teclado.`)}
+      </p>
       {#each GROUPS as group (group)}
         <section>
           <h3>{tr(group, groups[group])}</h3>
@@ -93,6 +101,11 @@
   }
   .or {
     font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+  .preset {
+    margin: 0 0 var(--space-2);
+    font-size: var(--text-sm);
     color: var(--text-secondary);
   }
   .hint {

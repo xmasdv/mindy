@@ -106,13 +106,63 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound:
 /// Shows a notice as a native toast (on Windows: bottom right, kept in the
 /// Action Center). `id` lets a click find its message. Without sound the toast
 /// is silent: the Windows backend plays only a sound it is told to.
-pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice) -> tauri_plugin_notification::Result<()> {
+///
+/// On Windows the toast is shown synchronously through WinRT, so a failure is
+/// returned (the notification plugin shows on a background thread and drops
+/// every error). Elsewhere the notification plugin is used.
+#[cfg(windows)]
+pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice) -> Result<(), String> {
+    use tauri_winrt_notification::{Sound, Toast};
+    let (line1, line2) = split_body(&notice.body);
+    let mut toast = Toast::new(&app.config().identifier).title(&notice.title).text1(line1);
+    if let Some(line2) = line2 {
+        toast = toast.text2(line2);
+    }
+    let handle = app.clone();
+    toast
+        .sound(if notice.sound { Some(Sound::Default) } else { None })
+        .on_activated(move |_| {
+            crate::shell::notification_clicked(&handle, Some(id));
+            Ok(())
+        })
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
     let mut toast = app.notification().builder().id(id).title(notice.title.clone()).body(notice.body.clone());
     if notice.sound {
-        toast = toast.sound(if cfg!(windows) { "Default" } else { "default" });
+        toast = toast.sound("default");
     }
-    toast.show()
+    toast.show().map_err(|e| e.to_string())
+}
+
+/// Splits a notice body into the toast's first line and an optional second line.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn split_body(body: &str) -> (&str, Option<&str>) {
+    match body.split_once('\n') {
+        Some((first, rest)) if !rest.trim().is_empty() => (first, Some(rest)),
+        Some((first, _)) => (first, None),
+        None => (body, None),
+    }
+}
+
+/// Shows a notice and records the outcome in the diagnostics log (account id
+/// and ok/error only, never the notification text).
+pub fn show_logged(app: &tauri::AppHandle, account_id: &str, id: i32, notice: &Notice) -> Result<(), String> {
+    let result = show(app, id, notice);
+    crate::logging::log(account_id, "notification", &outcome_text(&result));
+    result
+}
+
+/// The log text of a notification attempt: `ok` or `error: ...`.
+pub fn outcome_text(result: &Result<(), String>) -> String {
+    match result {
+        Ok(()) => "ok".to_string(),
+        Err(e) => format!("error: {e}"),
+    }
 }
 
 /// Registers Mindy's AppUserModelID (the bundle identifier) for the current
@@ -318,6 +368,19 @@ mod tests {
         let notices = plan("me@example.com", &[new_message(1, "  ", "")], Locale::En, true);
         assert_eq!(notices[0].title, "Unknown sender");
         assert_eq!(notices[0].body, "(no subject)");
+    }
+
+    #[test]
+    fn a_body_splits_into_two_toast_lines() {
+        assert_eq!(split_body("Subject"), ("Subject", None));
+        assert_eq!(split_body("Subject\nPreview"), ("Subject", Some("Preview")));
+        assert_eq!(split_body("Subject\n  "), ("Subject", None));
+    }
+
+    #[test]
+    fn the_log_text_of_an_attempt_is_ok_or_the_error() {
+        assert_eq!(outcome_text(&Ok(())), "ok");
+        assert_eq!(outcome_text(&Err("boom".into())), "error: boom");
     }
 
     #[test]

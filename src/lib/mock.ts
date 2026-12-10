@@ -290,7 +290,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const pageSize = Number(args.pageSize);
       const all = accounts
         .flatMap((a) =>
-          folderMessages(a.id, "INBOX").map((m) => ({ ...summary(m), accountId: a.id, folder: "INBOX", date: m.date })),
+          folderMessages(a.id, "INBOX").map((m) => ({ ...summary(m), accountId: a.id, folder: "INBOX", uidValidity: MOCK_UID_VALIDITY, date: m.date })),
         )
         .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
       const messages = all.slice(offset, offset + pageSize);
@@ -310,10 +310,38 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         .flatMap((a) =>
           folderMessages(a.id, "INBOX")
             .filter((m) => (criterion === "unseen" ? !m.seen : m.flagged))
-            .map((m) => ({ ...summary(m), accountId: a.id, folder: "INBOX" })),
+            .map((m) => ({ ...summary(m), accountId: a.id, folder: "INBOX", uidValidity: MOCK_UID_VALIDITY })),
         )
         .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
       return { messages: all.slice(0, limit), cursor: null, failures: [], total: all.length } satisfies UnifiedPage;
+    }
+    case "search_all": {
+      const filters = (args.filters ?? {}) as { from?: string | null; since?: string | null; hasAttachments?: boolean; unread?: boolean };
+      const scope = str(args, "scope");
+      const q = str(args, "query").trim().toLowerCase();
+      const from = (filters.from ?? "").trim().toLowerCase();
+      const since = filters.since ? new Date(`${filters.since}T00:00:00`).getTime() : null;
+      if (!q && !from && since === null && !filters.hasAttachments && !filters.unread) throw "Type something to search for or choose a filter.";
+      if (since !== null && Number.isNaN(since)) throw "The date filter must look like 2025-07-01.";
+      const folders = scope === "all"
+        ? foldersFor().filter((f) => f.selectable && f.role !== "trash" && f.role !== "junk").map((f) => f.path)
+        : ["INBOX"];
+      // Simulated: attachments are approximated like the real server search (here: the preview's rule).
+      const found = accounts.flatMap((a) =>
+        folders.flatMap((folder) =>
+          folderMessages(a.id, folder)
+            .filter((m) => {
+              const s = summary(m);
+              if (filters.unread && m.seen) return false;
+              if (filters.hasAttachments && !s.hasAttachments) return false;
+              if (since !== null && Date.parse(m.date ?? "") < since) return false;
+              if (from && !m.from.some((p) => `${p.name ?? ""} ${p.email}`.toLowerCase().includes(from))) return false;
+              return !q || m.subject.toLowerCase().includes(q) || m.text.toLowerCase().includes(q) || m.from.some((p) => `${p.name ?? ""} ${p.email}`.toLowerCase().includes(q));
+            })
+            .map((m) => ({ ...summary(m), accountId: a.id, folder, uidValidity: MOCK_UID_VALIDITY })),
+        ),
+      ).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+      return { messages: found.slice(0, 200), cursor: null, failures: [], total: found.length } satisfies UnifiedPage;
     }
     case "get_notifications_enabled":
       return notificationsEnabled;
@@ -404,6 +432,18 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         if (args.flag === "answered") m.answered = Boolean(args.enabled);
       }
       return null;
+    }
+    case "move_across_accounts": {
+      const sourceAccount = str(args, "sourceAccountId");
+      const sourceFolder = str(args, "sourceFolder");
+      const targetAccount = str(args, "targetAccountId");
+      const targetFolder = str(args, "targetFolder");
+      const list = folderMessages(sourceAccount, sourceFolder);
+      const uids = args.uids as number[];
+      const moved = list.filter((m) => uids.includes(m.uid));
+      store.set(`${sourceAccount}|${sourceFolder}`, list.filter((m) => !uids.includes(m.uid)));
+      folderMessages(targetAccount, targetFolder).push(...moved.map((m) => ({ ...m, accountId: targetAccount, folder: targetFolder, uid: nextUid++ })));
+      return uids.map((uid) => ({ uid, status: "moved", reason: null }));
     }
     case "move_messages":
     case "delete_messages": {
@@ -558,6 +598,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "export_message":
       // A browser preview has no native save dialog or original server bytes.
       // Treat the unavailable dialog like cancellation rather than claiming a save.
+      return null;
+    case "open_attachment":
       return null;
     case "save_attachment":
       return `C:\\Users\\demo\\Downloads\\attachment-${String(args.index)}`;

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { addressListLabel, folderLabel, formatFullDate, formatListDate } from "#lib/format";
+  import { moveGroups } from "#lib/move-targets";
   import { mail } from "#lib/store.svelte";
   import { tr, currentLocale } from "#lib/locale.svelte";
   import type { MessageSummary } from "#lib/types";
@@ -12,6 +13,9 @@
   import { accountColor, avatarColor, initials } from "#lib/avatar";
   import { groupByDate } from "#lib/date-groups";
   import { view } from "#lib/view.svelte";
+  import { activeFilterCount, defaultOptions, hasCriteria, loadScope, MAX_SEARCH_RESULTS, saveScope, toFilters } from "#lib/search-all";
+  import type { SearchScope } from "#lib/types";
+  import SearchFilters from "./SearchFilters.svelte";
 
   let { searchInput = $bindable() }: { searchInput?: HTMLInputElement } = $props();
 
@@ -19,6 +23,49 @@
   let sentinel = $state<HTMLDivElement>();
   let query = $state("");
   let suppressClick = false;
+
+  // ---- Search across all accounts (when a unified view is open) ----
+  let options = $state({ ...defaultOptions(), scope: loadScope() });
+  let filtersOpen = $state(false);
+  let searchBox = $state<HTMLDivElement>();
+  const filterCount = $derived(activeFilterCount(options));
+
+  function runSearch() {
+    if (!mail.unified) return void mail.search(query);
+    const filters = toFilters(options);
+    if (!hasCriteria(query, filters)) {
+      // Nothing to search for: leave the search results if they are open.
+      if (mail.searchActive) void mail.clearSearch();
+      return;
+    }
+    filtersOpen = false;
+    void mail.searchAll(query, filters, options.scope);
+  }
+
+  function setScope(scope: SearchScope) {
+    options.scope = scope;
+    saveScope(scope);
+  }
+
+  function resetFilters() {
+    options = { ...defaultOptions(), scope: options.scope };
+  }
+
+  function onWindowPointerDown(event: PointerEvent) {
+    if (filtersOpen && !searchBox?.contains(event.target as Node)) filtersOpen = false;
+  }
+
+  // Outlook's Ctrl+Shift+V: open the "Move to…" menu on the cursor row.
+  $effect(() => {
+    const open = () => {
+      const row = mail.cursorUid;
+      if (row === null) return;
+      const rect = listEl?.querySelector(`[data-row="${row}"]`)?.getBoundingClientRect();
+      openMenu((rect?.left ?? 0) + 24, (rect?.bottom ?? 0) - 4, row);
+    };
+    window.addEventListener("mindy:move", open);
+    return () => window.removeEventListener("mindy:move", open);
+  });
 
   function pointerMove(event: PointerEvent) {
     if (mail.updatePointerMove(event.pointerId, event.clientX, event.clientY)) suppressClick = true;
@@ -49,8 +96,7 @@
     mail.cursorUid = row;
     if (mail.find(row)?.cached) return; // display-only until the server list replaces it
     const rows = actionRows(row, mail.selectedRows);
-    const account = mail.rowsAccount(rows);
-    if (account && !mail.folders[account] && !mail.foldersLoading[account]) void mail.loadFolders(account);
+    mail.loadMissingFolders();
     menu = { x, y, rows };
   }
 
@@ -60,8 +106,12 @@
     const allSeen = messages.every((m) => m.seen);
     const allFlagged = messages.every((m) => m.flagged);
     const busy = mail.batchBusy || mail.specialBusy;
-    const account = mail.rowsAccount(rows);
-    const targets = account ? (mail.folders[account] ?? []).filter((f) => f.selectable) : [];
+    // Folders of every account, grouped by account (a heading only when there are several).
+    const groups = moveGroups(mail.accounts, mail.folders);
+    const targets: ContextItem[] = groups.flatMap((g): ContextItem[] => [
+      ...(groups.length > 1 ? [{ label: g.account, heading: true, disabled: true }] : []),
+      ...g.targets.map((t) => ({ label: t.label, icon: t.icon, run: () => void mail.moveSelected(t.accountId, t.path, rows) })),
+    ]);
     const [row] = rows;
     return [
       { label: tr("Reply", "Responder"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "reply") },
@@ -76,8 +126,8 @@
       {
         label: tr("Move to…", "Mover a…"),
         icon: "move",
-        disabled: busy || !account,
-        submenu: targets.map((f) => ({ label: f.role ? folderLabel(f) : f.path, icon: f.role ?? "folder", run: () => void (account && mail.moveSelected(account, f.path, rows)) })),
+        disabled: busy,
+        submenu: targets,
         emptyLabel: tr("No folders", "Sin carpetas"),
       },
       { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, separator: true, run: () => mail.requestDelete(row) },
@@ -122,7 +172,7 @@
   function onSearchKey(event: KeyboardEvent) {
     if (event.key === "Enter") {
       event.preventDefault();
-      void mail.search(query);
+      runSearch();
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -133,6 +183,7 @@
 
   function clear() {
     query = "";
+    resetFilters();
     void mail.clearSearch();
     searchInput?.focus();
   }
@@ -166,7 +217,7 @@
   }
 </script>
 
-<svelte:window onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={(event) => mail.cancelPointerMove(event.pointerId)} onblur={() => mail.cancelPointerMove()} />
+<svelte:window onpointerdown={onWindowPointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={(event) => mail.cancelPointerMove(event.pointerId)} onblur={() => mail.cancelPointerMove()} />
 
 <section class="pane" aria-label={tr("Messages", "Mensajes")}>
   <header class="toolbar" data-tauri-drag-region>
@@ -190,22 +241,41 @@
     </button>
   </header>
 
-  <div class="search">
-    <Icon name="search" size={15} />
-    <input
-      bind:this={searchInput}
-      bind:value={query}
-      type="search"
-      placeholder={mail.unified ? tr("Open a folder to search", "Abre una carpeta para buscar") : tr("Search this folder", "Buscar en esta carpeta")}
-      aria-label={tr("Search this folder (press Enter)", "Buscar en esta carpeta (presiona Enter)")}
-      spellcheck="false"
-      disabled={!mail.current}
-      onkeydown={onSearchKey}
-    />
-    {#if query || mail.searchActive}
-      <button class="clear" type="button" aria-label={tr("Clear search", "Borrar búsqueda")} onclick={clear}><Icon name="x" size={14} /></button>
-    {:else}
-      <kbd aria-hidden="true">/</kbd>
+  <div class="searchbox" bind:this={searchBox}>
+    <div class="search">
+      <Icon name="search" size={15} />
+      <input
+        bind:this={searchInput}
+        bind:value={query}
+        type="search"
+        placeholder={mail.unified ? tr("Search all accounts", "Buscar en todas las cuentas") : tr("Search this folder", "Buscar en esta carpeta")}
+        aria-label={mail.unified ? tr("Search all accounts (press Enter)", "Buscar en todas las cuentas (presiona Enter)") : tr("Search this folder (press Enter)", "Buscar en esta carpeta (presiona Enter)")}
+        spellcheck="false"
+        disabled={!mail.current && !mail.unified}
+        onkeydown={onSearchKey}
+      />
+      {#if mail.unified}
+        <button
+          class={["filters-btn", filterCount > 0 && "on"]}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={filtersOpen}
+          aria-controls="search-filters"
+          title={tr("Search filters", "Filtros de búsqueda")}
+          onclick={() => (filtersOpen = !filtersOpen)}
+        >
+          {tr("Filters", "Filtros")}{filterCount ? ` (${filterCount})` : ""}
+          <Icon name="chevronDown" size={12} />
+        </button>
+      {/if}
+      {#if query || mail.searchActive}
+        <button class="clear" type="button" aria-label={tr("Clear search", "Borrar búsqueda")} onclick={clear}><Icon name="x" size={14} /></button>
+      {:else}
+        <kbd aria-hidden="true">/</kbd>
+      {/if}
+    </div>
+    {#if mail.unified && filtersOpen}
+      <SearchFilters bind:options onsearch={runSearch} onreset={resetFilters} onscope={setScope} onclose={() => (filtersOpen = false)} />
     {/if}
   </div>
 
@@ -241,7 +311,15 @@
     </div>
   {:else if mail.searchActive && !mail.listLoading && !mail.listError}
     <div class="banner num" role="status">
-      {tr(`${mail.messages.length} ${mail.messages.length === 1 ? "result" : "results"} for “${mail.searchQuery}”`, `${mail.messages.length} ${mail.messages.length === 1 ? "resultado" : "resultados"} para “${mail.searchQuery}”`)}{mail.messages.length >= 100 ? tr(" (newest 100)", " (los 100 más recientes)") : ""}
+      {#if mail.searchQuery}
+        {tr(`${mail.messages.length} ${mail.messages.length === 1 ? "result" : "results"} for “${mail.searchQuery}”`, `${mail.messages.length} ${mail.messages.length === 1 ? "resultado" : "resultados"} para “${mail.searchQuery}”`)}
+      {:else}
+        {tr(`${mail.messages.length} ${mail.messages.length === 1 ? "result" : "results"}`, `${mail.messages.length} ${mail.messages.length === 1 ? "resultado" : "resultados"}`)}
+      {/if}
+      {mail.messages.length >= (mail.unified ? MAX_SEARCH_RESULTS : 100) ? tr(` (newest ${mail.unified ? MAX_SEARCH_RESULTS : 100})`, ` (los ${mail.unified ? MAX_SEARCH_RESULTS : 100} más recientes)`) : ""}
+      {#if mail.unified && mail.allSearch?.filters.hasAttachments}
+        · {tr("attachment filter is approximate", "el filtro de adjuntos es aproximado")}
+      {/if}
     </div>
   {:else if !mail.searchActive && mail.total > 0 && !mail.listLoading}
     <div class="banner num" aria-live="polite">
@@ -432,6 +510,28 @@
   .spinning {
     animation: spin 0.9s linear infinite;
   }
+  .searchbox {
+    position: relative;
+  }
+  .filters-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    height: 22px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+  .filters-btn:hover,
+  .filters-btn.on {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--selection-edge) 18%, transparent);
+  }
   .search {
     display: flex;
     align-items: center;
@@ -596,8 +696,11 @@
     box-shadow: inset 0 0 0 1px var(--border-default);
   }
   .row.open {
-    background: var(--selection-active);
+    background: var(--selection-open);
     box-shadow: none;
+  }
+  .row.open:hover {
+    background: var(--selection-open-hover);
   }
   .row.open::before {
     content: "";
@@ -634,7 +737,10 @@
     background: var(--unread-surface-hover);
   }
   .row.unread.open {
-    background: var(--selection-active);
+    background: var(--selection-open);
+  }
+  .row.unread.open:hover {
+    background: var(--selection-open-hover);
   }
   .line1,
   .line2 {

@@ -2518,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "mindy"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "ammonia",
  "async-imap",
@@ -2545,6 +2545,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-updater",
+ "tauri-winrt-notification",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",

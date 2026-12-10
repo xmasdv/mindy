@@ -1,7 +1,9 @@
+mod attachment_open;
 mod css;
 pub mod cache;
 pub mod commands;
 pub mod compose;
+pub mod cross_move;
 pub mod drafts;
 pub mod error;
 pub mod folder_management;
@@ -16,6 +18,7 @@ pub mod oauth;
 pub mod paging;
 pub mod preview;
 pub mod sanitize;
+pub mod search;
 pub mod signatures;
 pub mod smtp;
 pub mod shell;
@@ -131,6 +134,8 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            // Attachments opened in earlier runs are no longer needed.
+            attachment_open::clean(&attachment_open::open_root());
             #[cfg(desktop)]
             if updater_trusted(app.config().plugins.0.get("updater")) {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
@@ -213,6 +218,7 @@ pub fn run() {
             commands::folder_status,
             commands::list_unified_inbox,
             commands::search_unified,
+            commands::search_all,
             commands::read_language,
             commands::set_language,
             commands::get_notifications_enabled,
@@ -229,9 +235,11 @@ pub fn run() {
             commands::untrust_sender,
             commands::set_flag,
             commands::move_messages,
+            commands::move_across_accounts,
             commands::delete_messages,
             commands::send_message,
             commands::save_attachment,
+            commands::open_attachment,
             commands::pick_attachments,
             commands::describe_attachments,
             commands::save_draft,
@@ -245,6 +253,11 @@ pub fn run() {
             commands::delete_signature,
             commands::set_default_signature,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                attachment_open::clean(&attachment_open::open_root());
+            }
+        });
 }

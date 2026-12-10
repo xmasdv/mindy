@@ -4,6 +4,8 @@
   import { applyGeneralSetting } from "#lib/app-shell";
   import { tr } from "#lib/locale.svelte";
   import { toasts } from "#lib/toast.svelte";
+  import { keyboard } from "#lib/keyboard.svelte";
+  import { parsePreset } from "#lib/shortcuts";
   import type { GeneralSettings } from "#lib/types";
   import Card from "./settings/Card.svelte";
   import Row from "./settings/Row.svelte";
@@ -38,5 +40,12 @@
   </Row>
   <Row interactive label={tr("Keep Mindy in the tray when closed", "Mantener Mindy en la bandeja al cerrar")} hint={tr("Closing the window keeps Mindy running in the notification area so you still get new-mail alerts. Use Quit in the tray menu to exit.", "Al cerrar la ventana, Mindy sigue ejecutándose en el área de notificaciones para que sigas recibiendo avisos de correo nuevo. Usa Salir en el menú de la bandeja para cerrarlo.")}>
     <Switch checked={settings?.keepInTray ?? true} disabled={!settings || busy} onchange={(v) => change("keepInTray", v, api.setKeepInTray)} />
+  </Row>
+  <Row label={tr("Keyboard", "Teclado")} hint={tr("Shortcut style: Mindy, Outlook or Gmail. Single-key shortcuts never fire while you type. Press ? to see the active list.", "Estilo de atajos: Mindy, Outlook o Gmail. Los atajos de una sola tecla nunca se activan mientras escribes. Presiona ? para ver la lista activa.")}>
+    <select class="select" aria-label={tr("Keyboard shortcuts", "Atajos de teclado")} value={keyboard.preset} onchange={(e) => keyboard.set(parsePreset(e.currentTarget.value))}>
+      <option value="mindy">Mindy</option>
+      <option value="outlook">Outlook</option>
+      <option value="gmail">Gmail</option>
+    </select>
   </Row>
 </Card>

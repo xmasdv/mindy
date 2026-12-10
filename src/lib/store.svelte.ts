@@ -5,8 +5,11 @@ import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
 import { selectRow } from "./selection";
 import { actionRows, clampSeconds, deleteNeedsConfirm, deleteSummary, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
 import { resumedDraft } from "./drafts";
+import { hasCriteria } from "./search-all";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
+import { crossMoveProgress, crossMoveSummary, tallyResults, targetLabel, emptyTally } from "./move-targets";
 import { toasts } from "./toast.svelte";
+import { OPEN_PROGRESS_BYTES } from "./attachment-open";
 import { tr } from "#lib/locale.svelte";
 import type {
   Account,
@@ -16,16 +19,19 @@ import type {
   ForwardAttachments,
   MessageDetail,
   MessageSummary,
+  MoveResult,
   Signature,
   UnifiedCursor,
   UnifiedFailure,
+  SearchFilters,
+  SearchScope,
   CachedPage,
   DraftRef,
   WatcherStatusEvent,
 } from "./types";
 import { applyWatcherStatus } from "./types";
 
-export type UnifiedView = "all" | "unseen" | "flagged";
+export type UnifiedView = "all" | "unseen" | "flagged" | "search";
 
 interface Location {
   accountId: string;
@@ -66,6 +72,8 @@ class MailStore {
   /** Which unified view is open: all inboxes, unread, or flagged (INBOX of every account). */
   unifiedView = $state<UnifiedView>("all");
   unifiedFailures = $state<UnifiedFailure[]>([]);
+  /** The running "search all accounts" (view "search"); kept so Refresh and Retry repeat it. */
+  allSearch = $state<{ query: string; filters: SearchFilters; scope: SearchScope } | null>(null);
   /** Where the open message lives (differs per row in the unified list). */
   openLoc = $state<Location | null>(null);
 
@@ -230,6 +238,7 @@ class MailStore {
   get unifiedTitle() {
     if (this.unifiedView === "unseen") return tr("Unread", "No leídos");
     if (this.unifiedView === "flagged") return tr("Flagged", "Destacados");
+    if (this.unifiedView === "search") return tr("Search results", "Resultados de búsqueda");
     return tr("All inboxes", "Todas las bandejas de entrada");
   }
 
@@ -511,7 +520,27 @@ class MailStore {
     this.unifiedFailures = [];
   }
 
-  async selectUnified(view: UnifiedView = "all") {
+  /** Searches every account at once and shows the hits as the virtual "Search results" view. */
+  async searchAll(query: string, filters: SearchFilters, scope: SearchScope): Promise<void> {
+    const q = query.trim();
+    if (!hasCriteria(q, filters)) return this.selectUnified("all");
+    this.unified = true;
+    this.unifiedView = "search";
+    this.allSearch = { query: q, filters: { ...filters }, scope };
+    this.current = null;
+    this.resetList();
+    this.searchActive = true;
+    this.searchQuery = q;
+    await this.loadList();
+  }
+
+  async selectUnified(view: UnifiedView = "all"): Promise<void> {
+    if (view === "search") {
+      const again = this.allSearch;
+      if (again) return this.searchAll(again.query, again.filters, again.scope);
+      view = "all";
+    }
+    this.allSearch = null;
     this.unified = true;
     this.unifiedView = view;
     this.current = null;
@@ -591,14 +620,21 @@ class MailStore {
     this.loadingMore = false;
     this.listError = null;
     this.syncError = null;
-    if (showCached) void this.showCachedUnified(token);
+    const searching = this.unifiedView === "search" ? this.allSearch : null;
+    if (showCached && !searching) void this.showCachedUnified(token);
     try {
-      const page = this.unifiedView === "all" ? await api.listUnifiedInbox(null) : await api.searchUnified(this.unifiedView);
+      const view = this.unifiedView;
+      // Search results are never mixed with cached headers: they only show what the server just matched.
+      const page = searching
+        ? await api.searchAll(searching.query, searching.filters, searching.scope)
+        : view === "unseen" || view === "flagged"
+          ? await api.searchUnified(view)
+          : await api.listUnifiedInbox(null);
       if (token !== this.listToken) return;
       for (const message of page.messages) if (message.accountId) this.rememberRecipients(message.accountId, [message]);
       // An account that failed keeps its cached rows (display-only) instead of vanishing from the list.
       const failed = page.failures.map((f) => f.accountId);
-      const stale = failed.length ? await this.cachedInboxes(failed, this.unifiedView) : [];
+      const stale = failed.length && !searching ? await this.cachedInboxes(failed, this.unifiedView) : [];
       if (token !== this.listToken) return;
       const wasCached = new Set(this.messages.filter((m) => m.cached).map((m) => this.rowId(m)));
       this.messages = this.tagRows([...page.messages, ...stale].sort(byNewest));
@@ -720,7 +756,7 @@ class MailStore {
   }
 
   async refresh() {
-    if (this.searchActive) await this.search(this.searchQuery);
+    if (this.searchActive && !this.unified) await this.search(this.searchQuery);
     else await this.loadList();
   }
 
@@ -755,6 +791,12 @@ class MailStore {
   }
 
   async clearSearch() {
+    if (this.unified && this.unifiedView === "search") {
+      this.selectedRows = [];
+      this.selectionAnchor = null;
+      await this.selectUnified("all");
+      return;
+    }
     if (!this.searchActive) {
       this.searchQuery = "";
       return;
@@ -824,19 +866,19 @@ class MailStore {
     if (!gesture.dragging || !target || this.batchBusy) return;
     const groups = this.selectedGroups(rows);
     if (!groups.length || groups.reduce((n, group) => n + group.rows.length, 0) !== rows.length ||
-        groups.some((group) => group.accountId !== target.accountId) ||
         !this.folders[target.accountId]?.some((folder) => folder.selectable && folder.path === target.folder)) return;
     await this.moveSelected(target.accountId, target.folder, rows);
   }
 
   private selectedGroups(rows = this.selectedRows) {
-    const groups: { accountId: string; folder: string; uids: number[]; rows: number[] }[] = [];
+    const groups: { accountId: string; folder: string; uids: number[]; rows: number[]; validity: number | null }[] = [];
     for (const row of rows) {
       const message = this.find(row);
       const loc = this.locationOf(message);
       if (!message || message.cached || !loc) continue;
       let group = groups.find((g) => g.accountId === loc.accountId && g.folder === loc.folder);
-      if (!group) groups.push((group = { ...loc, uids: [], rows: [] }));
+      // The generation of the list the row came from (unified rows carry their own).
+      if (!group) groups.push((group = { ...loc, uids: [], rows: [], validity: message.uidValidity ?? (message.accountId ? null : this.listValidity) }));
       group.uids.push(message.uid);
       group.rows.push(row);
     }
@@ -989,16 +1031,50 @@ class MailStore {
   async moveSelected(accountId: string, target: string, rows = this.selectedRows) {
     if (this.batchBusy) return;
     const groups = this.selectedGroups(rows);
-    if (!groups.length || groups.some((g) => g.accountId !== accountId) || !this.folders[accountId]?.some((f) => f.path === target && f.selectable)) {
-      toasts.error(tr("Select messages from the destination account and a valid folder.", "Selecciona mensajes de la cuenta de destino y una carpeta válida."));
+    const targetFolder = this.folders[accountId]?.find((f) => f.path === target && f.selectable);
+    if (!groups.length || !targetFolder) {
+      toasts.error(tr("Select messages and a valid destination folder.", "Selecciona mensajes y una carpeta de destino válida."));
       return;
     }
     const view = this.viewKey();
     const wasOpen = this.openUid;
     const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
+    const tally = emptyTally();
+    const crossTotal = groups.filter((g) => g.accountId !== accountId).reduce((n, g) => n + g.uids.length, 0);
+    let crossDone = 0;
+    let progress: number | null = null;
     this.batchBusy = true;
     try {
       for (const g of groups) {
+        if (g.accountId !== accountId) {
+          // Another account's folder: copy then remove, one message at a time.
+          for (let i = 0; i < g.uids.length; i++) {
+            if (crossTotal > 1) {
+              const text = crossMoveProgress(++crossDone, crossTotal);
+              if (progress === null) progress = toasts.show("info", tr(text.en, text.es), 120_000);
+              else toasts.update(progress, tr(text.en, text.es));
+            }
+            let results: MoveResult[];
+            try {
+              // Without the listed generation the UIDs cannot be trusted: refresh instead of guessing.
+              if (g.validity === null) throw new Error(tr("The folder list is out of date. Refresh it and try again.", "La lista de la carpeta está desactualizada. Actualízala e inténtalo de nuevo."));
+              results = await api.moveAcrossAccounts(g.accountId, g.folder, [g.uids[i]], g.validity, accountId, target);
+            } catch (e) {
+              results = [{ uid: g.uids[i], status: "failed", reason: errorMessage(e) }];
+            }
+            tallyResults(results, tally);
+            if (results[0]?.status !== "moved") continue;
+            this.detailCache.delete(this.cacheKey(g.accountId, g.folder, g.uids[i]));
+            if (this.viewKey() !== view) continue;
+            const m = this.find(g.rows[i]);
+            const loc = this.locationOf(m);
+            if (m && loc?.accountId === g.accountId && loc.folder === g.folder && m.uid === g.uids[i]) this.removeLocal(g.rows[i]);
+            this.selectedRows = this.selectedRows.filter((row) => row !== g.rows[i]);
+          }
+          void this.refreshStatus(g.accountId, [g.folder]);
+          void this.refreshStatus(accountId, [target]);
+          continue;
+        }
         if (g.folder === target) continue;
         try {
           await api.moveMessages(g.accountId, g.folder, g.uids, target);
@@ -1017,7 +1093,22 @@ class MailStore {
       }
       // The open message was moved away: show the one that took its place, like after a delete.
       if (this.viewKey() === view && wasOpen !== null && this.openUid === null && !this.find(wasOpen)) this.openNeighbour(openIndex);
-    } finally { this.batchBusy = false; }
+    } finally {
+      this.batchBusy = false;
+      if (progress !== null) toasts.dismiss(progress);
+    }
+    if (tally.moved + tally.copiedOnly + tally.markedDeleted + tally.removalUnconfirmed + tally.failed) {
+      const email = this.accounts.find((a) => a.id === accountId)?.email ?? accountId;
+      const summary = crossMoveSummary(tally, `${targetLabel(targetFolder)} (${email})`);
+      toasts[summary.kind](tr(summary.en, summary.es));
+    }
+  }
+
+  /** Loads the folders of every account that has none yet (the Move menus list all accounts). */
+  loadMissingFolders() {
+    for (const account of this.accounts) {
+      if (!this.folders[account.id] && !this.foldersLoading[account.id]) void this.loadFolders(account.id);
+    }
   }
 
   /** Finds a list item by row id (its UID outside the unified list). */
@@ -1285,10 +1376,13 @@ class MailStore {
     }
   }
 
-  async moveMessage(row: number, target: string) {
+  /** Moves one message to `target`, a folder of `accountId` (its own account by default). */
+  async moveMessage(row: number, target: string, accountId?: string) {
     const m = this.find(row);
     const loc = this.locationOf(m);
-    if (!loc || !m || m.cached || target === loc.folder) return;
+    if (!loc || !m || m.cached) return;
+    if (accountId !== undefined && accountId !== loc.accountId) return this.moveSelected(accountId, target, [row]);
+    if (target === loc.folder) return;
     const view = this.viewKey();
     const uid = m.uid;
     const removed = this.removeLocal(row);
@@ -1313,6 +1407,22 @@ class MailStore {
       if (path) toasts.success(tr(`Saved to ${path}`, `Guardado en ${path}`));
     } catch (e) {
       toasts.error(tr(`Could not save attachment: ${errorMessage(e)}`, `No se pudo guardar el archivo adjunto: ${errorMessage(e)}`));
+    }
+  }
+
+  /** Opens an attachment with the system default app (via a Mindy temp file). */
+  async openAttachment(uid: number, index: number, size = 0) {
+    const loc = this.activeLocation;
+    if (!loc || this.openIsCached) return;
+    const summary = this.find(this.openUid);
+    const validity = summary?.accountId ? null : this.listValidity;
+    const progress = size >= OPEN_PROGRESS_BYTES ? toasts.show("info", tr("Preparing attachment…", "Preparando el archivo adjunto…"), 60000) : null;
+    try {
+      await api.openAttachment(loc.accountId, loc.folder, uid, index, validity);
+    } catch (e) {
+      toasts.error(tr(`Could not open attachment: ${errorMessage(e)}`, `No se pudo abrir el archivo adjunto: ${errorMessage(e)}`));
+    } finally {
+      if (progress !== null) toasts.dismiss(progress);
     }
   }
 

@@ -43,6 +43,8 @@ pub type Cursor = BTreeMap<String, u32>;
 pub struct UnifiedMessage {
     pub account_id: String,
     pub folder: String,
+    /// UIDVALIDITY of the folder the list was read from; moves are bound to it.
+    pub uid_validity: Option<u32>,
     #[serde(flatten)]
     pub summary: MessageSummary,
 }
@@ -72,6 +74,7 @@ pub struct AccountPage {
     pub account_id: String,
     pub offset: u32,
     pub total: u32,
+    pub uid_validity: Option<u32>,
     pub messages: Vec<MessageSummary>,
 }
 
@@ -90,7 +93,7 @@ fn timestamp(summary: &MessageSummary) -> Option<DateTime<FixedOffset>> {
 
 /// Newest first: later date, then higher UID, then account id for a stable
 /// order. Messages without a date count as the oldest.
-fn newest_first(a: &MessageSummary, a_account: &str, b: &MessageSummary, b_account: &str) -> Ordering {
+pub(crate) fn newest_first(a: &MessageSummary, a_account: &str, b: &MessageSummary, b_account: &str) -> Ordering {
     timestamp(b)
         .cmp(&timestamp(a))
         .then_with(|| b.uid.cmp(&a.uid))
@@ -116,6 +119,7 @@ pub fn merge(pages: Vec<AccountPage>, limit: usize) -> Merged {
         messages.push(UnifiedMessage {
             account_id: page.account_id.clone(),
             folder: INBOX.to_string(),
+            uid_validity: page.uid_validity,
             summary: page.messages[heads[i]].clone(),
         });
         heads[i] += 1;
@@ -178,7 +182,18 @@ mod tests {
     }
 
     fn page(id: &str, offset: u32, total: u32, messages: Vec<MessageSummary>) -> AccountPage {
-        AccountPage { account_id: id.into(), offset, total, messages }
+        AccountPage { account_id: id.into(), offset, total, uid_validity: Some(7), messages }
+    }
+
+    #[test]
+    fn every_unified_message_carries_its_folders_uidvalidity() {
+        let a = page("a", 0, 1, vec![msg(1, Some("2025-07-01T00:00:00Z"))]);
+        let b = AccountPage { uid_validity: Some(42), ..page("b", 0, 1, vec![msg(2, Some("2025-07-02T00:00:00Z"))]) };
+        let merged = merge(vec![a, b], 10);
+        let validity: Vec<_> = merged.messages.iter().map(|m| (m.account_id.as_str(), m.uid_validity)).collect();
+        assert_eq!(validity, [("b", Some(42)), ("a", Some(7))]);
+        let json = serde_json::to_value(&merged.messages[0]).unwrap();
+        assert_eq!(json["uidValidity"], 42);
     }
 
     fn ids(m: &Merged) -> Vec<String> {

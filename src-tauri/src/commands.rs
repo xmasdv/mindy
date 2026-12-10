@@ -9,6 +9,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::cache::{CacheStore, CachedPage};
 use crate::compose;
+use crate::cross_move::{self, MoveResult};
 use crate::drafts::{self, DraftDetail, DraftSaved};
 use crate::error::{AppError, AppResult};
 use crate::imap::{self, Credential};
@@ -25,12 +26,15 @@ use crate::signatures::{Signature, SignatureStore, Signatures};
 use crate::smtp;
 use crate::state::AppState;
 use crate::trusted::TrustedSenders;
+use crate::search::{build_criteria, merge_hits, SearchFilters, SearchScope, MAX_RESULTS};
 use crate::unified::{self, AccountPage, Criterion, Cursor, UnifiedFailure, UnifiedPage};
 use crate::watch::Watchers;
 
 const GMAIL_IMAP_HOST: &str = "imap.gmail.com";
 const SEARCH_LIMIT: usize = 100;
 const MAX_PAGE_SIZE: u32 = 200;
+/// Searching every folder of an account takes longer than reading one INBOX page.
+const SEARCH_ALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 /// One unreachable account must not stall the whole unified inbox.
 const UNIFIED_ACCOUNT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -283,9 +287,9 @@ pub async fn list_unified_inbox(
     let mut total = 0u32;
     for (account_id, offset, fetched) in results {
         match fetched {
-            Ok((exists, messages)) => {
+            Ok((exists, uid_validity, messages)) => {
                 total = total.saturating_add(exists);
-                pages.push(AccountPage { account_id, offset, total: exists, messages });
+                pages.push(AccountPage { account_id, offset, total: exists, uid_validity, messages });
             }
             Err(e) => failures.push(UnifiedFailure { account_id, error: e.to_string() }),
         }
@@ -330,15 +334,71 @@ pub async fn search_unified(
     let mut total = 0u32;
     for (account_id, fetched) in results {
         match fetched {
-            Ok((found, messages)) => {
+            Ok((found, uid_validity, messages)) => {
                 total = total.saturating_add(found);
-                pages.push(AccountPage { account_id, offset: 0, total: found, messages });
+                pages.push(AccountPage { account_id, offset: 0, total: found, uid_validity, messages });
             }
             Err(e) => failures.push(UnifiedFailure { account_id, error: e.to_string() }),
         }
     }
     let merged = unified::merge(pages, limit);
     Ok(UnifiedPage { messages: merged.messages, cursor: None, failures, total })
+}
+
+/// Searches every account at once (INBOX only, or every folder), newest first,
+/// at most `search::MAX_RESULTS` in total. Accounts that fail are reported in
+/// `failures`; results are searched on the server and never stored.
+#[tauri::command]
+pub async fn search_all(
+    state: State<'_, AppState>,
+    query: String,
+    filters: SearchFilters,
+    scope: SearchScope,
+) -> AppResult<UnifiedPage> {
+    let criteria = build_criteria(&query, &filters)?;
+    let state = &*state;
+    let accounts = state.accounts().await;
+    let results = futures::future::join_all(accounts.iter().map(|account| {
+        let id = account.id.clone();
+        let criteria = criteria.clone();
+        async move {
+            let searched = tokio::time::timeout(
+                SEARCH_ALL_TIMEOUT,
+                state.with_session(&id, {
+                    let account_id = id.clone();
+                    move |s| {
+                    let id = account_id.clone();
+                    let criteria = criteria.clone();
+                    Box::pin(async move {
+                        imap::search_account(s, &id, scope, &criteria, MAX_RESULTS).await
+                    })
+                    }
+                }),
+            )
+            .await
+            .unwrap_or_else(|_| Err(AppError::Network("the server did not answer in time".into())));
+            (id, searched)
+        }
+    }))
+    .await;
+
+    let mut all_hits = Vec::new();
+    let mut failures = Vec::new();
+    let mut total = 0u32;
+    for (account_id, searched) in results {
+        match searched {
+            Ok((hits, errors)) => {
+                total = hits.iter().fold(total, |t, h| t.saturating_add(h.found));
+                all_hits.extend(hits);
+                if !errors.is_empty() {
+                    failures.push(UnifiedFailure { account_id, error: errors.join("; ") });
+                }
+            }
+            Err(e) => failures.push(UnifiedFailure { account_id, error: e.to_string() }),
+        }
+    }
+    let messages = merge_hits(all_hits, MAX_RESULTS);
+    Ok(UnifiedPage { messages, cursor: None, failures, total })
 }
 
 #[tauri::command]
@@ -391,10 +451,8 @@ pub fn send_test_notification(
         Locale::Es419 => ("Mindy", "Notificación de prueba: las notificaciones funcionan."),
     };
     let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound() };
-    crate::notifications::show(&app, 0, &notice).map_err(|e| {
-        crate::logging::log("-", "test-notification", &e.to_string());
-        AppError::Invalid(format!("Could not show the notification: {e}"))
-    })
+    crate::notifications::show_logged(&app, "-", 0, &notice)
+        .map_err(|e| AppError::Invalid(format!("Could not show the notification: {e}")))
 }
 
 #[tauri::command]
@@ -528,6 +586,98 @@ pub async fn move_messages(
         eprintln!("mindy: could not update the header index: {e}");
     }
     Ok(())
+}
+
+/// Moves messages to a folder of another account, one at a time: copy to the
+/// target, then remove the original by UID. Each step runs once (an APPEND
+/// is never replayed); the result lists the outcome of every message.
+/// `expected_uid_validity` is the UIDVALIDITY of the source list the UIDs came
+/// from; a different generation is refused before anything is fetched.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn move_across_accounts(
+    state: State<'_, AppState>,
+    cache: State<'_, CacheStore>,
+    source_account_id: String,
+    source_folder: String,
+    uids: Vec<u32>,
+    expected_uid_validity: u32,
+    target_account_id: String,
+    target_folder: String,
+) -> AppResult<Vec<MoveResult>> {
+    use cross_move::MoveStatus;
+    const LOST: &str = "not attempted because the connection was lost";
+    if uids.is_empty() {
+        return Err(AppError::Invalid("No messages selected".into()));
+    }
+    if source_account_id == target_account_id && source_folder == target_folder {
+        return Err(AppError::Invalid("Choose a different folder".into()));
+    }
+    let mut results: Vec<MoveResult> = Vec::with_capacity(uids.len());
+    // Why the rest of the batch was not attempted, once something stops it.
+    let mut stopped: Option<&str> = None;
+    for &uid in &uids {
+        let read = state
+            .with_session(&source_account_id, |s| {
+                let folder = source_folder.clone();
+                Box::pin(async move { cross_move::read_source(s, &folder, uid, expected_uid_validity).await })
+            })
+            .await;
+        let message = match read {
+            Ok(message) => message,
+            Err(e) => {
+                results.push(cross_move::failed_read(uid, &e));
+                match e {
+                    AppError::Network(_) => stopped = Some(LOST),
+                    AppError::Invalid(ref m) if m == cross_move::STALE_FOLDER => stopped = Some(cross_move::STALE_FOLDER),
+                    _ => {}
+                }
+                if stopped.is_some() {
+                    break;
+                }
+                continue;
+            }
+        };
+        let stored = state
+            .with_session_once(&target_account_id, |s| {
+                let (folder, message) = (target_folder.clone(), message.clone());
+                Box::pin(async move { cross_move::store_copy(s, &folder, &message).await })
+            })
+            .await;
+        if let Err(e) = stored {
+            results.push(cross_move::failed(uid, &e));
+            if matches!(e, AppError::Network(_)) {
+                stopped = Some(LOST);
+                break;
+            }
+            continue;
+        }
+        let removal = state
+            .with_session_once(&source_account_id, |s| {
+                let folder = source_folder.clone();
+                let validity = message.uid_validity;
+                Box::pin(async move { cross_move::remove_source(s, &folder, uid, validity).await })
+            })
+            .await;
+        let broken = matches!(removal, Err(AppError::Network(_)));
+        let result = cross_move::after_removal(uid, removal);
+        if result.status == MoveStatus::Moved {
+            if let Err(e) = cache.forget_messages(&source_account_id, &source_folder, &[uid]) {
+                eprintln!("mindy: could not update the header index: {e}");
+            }
+        }
+        results.push(result);
+        if broken {
+            stopped = Some(LOST);
+            break;
+        }
+    }
+    if let Some(why) = stopped {
+        for &uid in &uids[results.len()..] {
+            results.push(MoveResult { uid, status: MoveStatus::Failed, reason: Some(why.into()) });
+        }
+    }
+    Ok(results)
 }
 
 #[tauri::command]
@@ -792,6 +942,39 @@ pub async fn save_attachment(
         .await
         .map_err(|e| AppError::Storage(e.to_string()))?;
     Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// Opens an attachment with the default app. The bytes go to a fresh file in
+/// Mindy's own temp folder (never a user location); executables are refused.
+#[tauri::command]
+pub async fn open_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    uid: u32,
+    index: usize,
+    expected_uid_validity: Option<u32>,
+) -> AppResult<()> {
+    let (name, bytes) = state
+        .with_session(&account_id, |s| {
+            let folder = folder.clone();
+            Box::pin(async move {
+                if let Some(expected) = expected_uid_validity {
+                    imap::ensure_validity(s, &folder, expected).await?;
+                }
+                imap::get_attachment(s, &folder, uid, index).await
+            })
+        })
+        .await?;
+    let path = tokio::task::spawn_blocking(move || {
+        crate::attachment_open::stage(&crate::attachment_open::open_root(), &name, &bytes)
+    })
+    .await
+    .map_err(|e| AppError::Storage(e.to_string()))??;
+    app.opener()
+        .open_path(path.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|e| AppError::Invalid(format!("Could not open the file: {e}")))
 }
 
 /// Save the server's original bytes only after the user chooses a destination.

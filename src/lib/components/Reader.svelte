@@ -8,7 +8,11 @@
   import type { Address } from "#lib/types";
   import { view } from "#lib/view.svelte";
   import { showBackToList } from "#lib/list-actions";
+  import { moveGroups } from "#lib/move-targets";
   import Icon from "./Icon.svelte";
+  import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
+  import { chipKeyOpens } from "#lib/attachment-open";
+  import type { AttachmentInfo } from "#lib/types";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
   import { avatarHue, initials } from "#lib/reader-avatar";
@@ -30,7 +34,7 @@
   }
 
   let showAllRecipients = $state(false);
-  let menu = $state<{ x: number; y: number; label: string; items: MenuItem[] } | null>(null);
+  let menu = $state<{ x: number; y: number; label: string; items: MenuItem[]; live?: boolean } | null>(null);
   let showOriginal = $state(false);
   let saving = $state<number | null>(null);
 
@@ -45,14 +49,20 @@
     const loc = mail.activeLocation;
     const uid = mail.openUid;
     if (!loc || uid === null) return [];
-    return (mail.folders[loc.accountId] ?? [])
-      .filter((f) => f.selectable && f.path !== loc.folder)
-      .map((f) => ({
-        label: f.role ? folderLabel(f) : f.delimiter ? f.path.split(f.delimiter).join(" / ") : folderLabel(f),
-        icon: "folder",
-        run: () => void mail.moveMessage(uid, f.path),
-      }));
+    // Folders of every account, grouped by account (a heading only when there are several).
+    const groups = moveGroups(mail.accounts, mail.folders, { accountId: loc.accountId, folder: loc.folder });
+    if (!groups.length) return [{ label: tr("Loading folders…", "Cargando carpetas…"), disabled: true, run: () => {} }];
+    return groups.flatMap((g): MenuItem[] => [
+      ...(groups.length > 1 ? [{ label: g.account, heading: true, run: () => {} }] : []),
+      ...g.targets.map((t) => ({ label: t.label, icon: "folder", run: () => void mail.moveMessage(uid, t.path, t.accountId) })),
+    ]);
   });
+
+  function openMoveMenu(event: MouseEvent) {
+    mail.loadMissingFolders();
+    const r = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = { x: r.left, y: r.bottom + 4, label: tr("Move to folder", "Mover a carpeta"), items: [], live: true };
+  }
 
   const folderName = $derived.by(() => {
     const loc = mail.activeLocation;
@@ -81,6 +91,25 @@
     { label: tr("Export .eml", "Exportar .eml"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("export") },
     { label: showOriginal ? tr("Show formatted", "Mostrar con formato") : tr("Show original", "Mostrar original"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
   ]);
+
+  let chipMenu = $state<{ x: number; y: number; items: ContextItem[] } | null>(null);
+
+  async function openAtt(a: AttachmentInfo) {
+    if (!detail) return;
+    await mail.openAttachment(detail.uid, a.index, a.size);
+  }
+
+  function showChipMenu(event: MouseEvent, a: AttachmentInfo) {
+    event.preventDefault();
+    chipMenu = {
+      x: event.clientX,
+      y: event.clientY,
+      items: [
+        { label: tr("Open", "Abrir"), icon: "paperclip", run: () => void openAtt(a) },
+        { label: tr("Save…", "Guardar…"), icon: "download", run: () => void save(a.index) },
+      ],
+    };
+  }
 
   async function save(index: number) {
     if (!detail) return;
@@ -132,7 +161,7 @@
       <span class="sep" aria-hidden="true"></span>
       <button type="button" title={tr("Mark", "Marcar")} class={["tb", summary?.flagged && "active"]} aria-haspopup="menu" disabled={!summary} onclick={(e) => openMenu(e, tr("Mark", "Marcar"), markItems)}><Icon name="star" size={17} filled={!!summary?.flagged} /><span class="lbl">{tr("Mark", "Marcar")}</span></button>
       <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("archive", [mail.openUid])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
-      <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={(e) => openMenu(e, tr("Move to folder", "Mover a carpeta"), moveTargets)}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
+      <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
       <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openUid !== null && mail.deleteMessage(mail.openUid)}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
       <button class="tb" type="button" title={tr("More actions", "Más acciones")} aria-label={tr("More actions", "Más acciones")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, tr("More actions", "Más acciones"), moreItems)}><Icon name="more" size={17} /></button>
       <span class="grow" data-tauri-drag-region></span>
@@ -186,7 +215,16 @@
           {#if detail.attachments.length}
             <ul class="attachments" aria-label={tr("Attachments", "Archivos adjuntos")}>
               {#each detail.attachments as a (a.index)}
-                <li>
+                <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+                <li
+                  role="group"
+                  aria-label={a.filename}
+                  tabindex="0"
+                  title={tr("Double-click to open", "Doble clic para abrir")}
+                  ondblclick={() => void openAtt(a)}
+                  onkeydown={(e) => { if (chipKeyOpens(e)) { e.preventDefault(); void openAtt(a); } }}
+                  oncontextmenu={(e) => showChipMenu(e, a)}
+                >
                   <Icon name="paperclip" size={14} />
                   <span class="att-name" title={a.filename}>{a.filename || tr("attachment", "archivo adjunto")}</span>
                   <span class="att-size num">{formatSize(a.size)}</span>
@@ -196,6 +234,10 @@
                 </li>
               {/each}
             </ul>
+          {/if}
+
+          {#if chipMenu}
+            <ContextMenu x={chipMenu.x} y={chipMenu.y} items={chipMenu.items} label={tr("Attachment actions", "Acciones del adjunto")} onclose={() => (chipMenu = null)} />
           {/if}
 
           {#if imagesBlocked}
@@ -223,7 +265,7 @@
 </section>
 
 {#if menu}
-  <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.items} onclose={() => (menu = null)} />
+  <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.live ? moveTargets : menu.items} onclose={() => (menu = null)} />
 {/if}
 
 <style>
@@ -437,6 +479,10 @@
     background: var(--surface-subtle);
     font-size: var(--text-sm);
     color: var(--text-secondary);
+  }
+  .attachments li:focus-visible {
+    outline: 2px solid var(--accent, currentColor);
+    outline-offset: 1px;
   }
   .att-name {
     min-width: 0;
