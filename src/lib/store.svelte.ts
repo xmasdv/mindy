@@ -5,6 +5,7 @@ import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
 import { selectRow } from "./selection";
 import { actionRows, clampSeconds, deleteNeedsConfirm, deleteSummary, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
 import { resumedDraft } from "./drafts";
+import { hasCriteria } from "./search-all";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { crossMoveProgress, crossMoveSummary, tallyResults, targetLabel, emptyTally } from "./move-targets";
 import { toasts } from "./toast.svelte";
@@ -22,13 +23,15 @@ import type {
   Signature,
   UnifiedCursor,
   UnifiedFailure,
+  SearchFilters,
+  SearchScope,
   CachedPage,
   DraftRef,
   WatcherStatusEvent,
 } from "./types";
 import { applyWatcherStatus } from "./types";
 
-export type UnifiedView = "all" | "unseen" | "flagged";
+export type UnifiedView = "all" | "unseen" | "flagged" | "search";
 
 interface Location {
   accountId: string;
@@ -69,6 +72,8 @@ class MailStore {
   /** Which unified view is open: all inboxes, unread, or flagged (INBOX of every account). */
   unifiedView = $state<UnifiedView>("all");
   unifiedFailures = $state<UnifiedFailure[]>([]);
+  /** The running "search all accounts" (view "search"); kept so Refresh and Retry repeat it. */
+  allSearch = $state<{ query: string; filters: SearchFilters; scope: SearchScope } | null>(null);
   /** Where the open message lives (differs per row in the unified list). */
   openLoc = $state<Location | null>(null);
 
@@ -233,6 +238,7 @@ class MailStore {
   get unifiedTitle() {
     if (this.unifiedView === "unseen") return tr("Unread", "No leídos");
     if (this.unifiedView === "flagged") return tr("Flagged", "Destacados");
+    if (this.unifiedView === "search") return tr("Search results", "Resultados de búsqueda");
     return tr("All inboxes", "Todas las bandejas de entrada");
   }
 
@@ -528,7 +534,27 @@ class MailStore {
     this.unifiedFailures = [];
   }
 
-  async selectUnified(view: UnifiedView = "all") {
+  /** Searches every account at once and shows the hits as the virtual "Search results" view. */
+  async searchAll(query: string, filters: SearchFilters, scope: SearchScope): Promise<void> {
+    const q = query.trim();
+    if (!hasCriteria(q, filters)) return this.selectUnified("all");
+    this.unified = true;
+    this.unifiedView = "search";
+    this.allSearch = { query: q, filters: { ...filters }, scope };
+    this.current = null;
+    this.resetList();
+    this.searchActive = true;
+    this.searchQuery = q;
+    await this.loadList();
+  }
+
+  async selectUnified(view: UnifiedView = "all"): Promise<void> {
+    if (view === "search") {
+      const again = this.allSearch;
+      if (again) return this.searchAll(again.query, again.filters, again.scope);
+      view = "all";
+    }
+    this.allSearch = null;
     this.unified = true;
     this.unifiedView = view;
     this.current = null;
@@ -608,14 +634,21 @@ class MailStore {
     this.loadingMore = false;
     this.listError = null;
     this.syncError = null;
-    if (showCached) void this.showCachedUnified(token);
+    const searching = this.unifiedView === "search" ? this.allSearch : null;
+    if (showCached && !searching) void this.showCachedUnified(token);
     try {
-      const page = this.unifiedView === "all" ? await api.listUnifiedInbox(null) : await api.searchUnified(this.unifiedView);
+      const view = this.unifiedView;
+      // Search results are never mixed with cached headers: they only show what the server just matched.
+      const page = searching
+        ? await api.searchAll(searching.query, searching.filters, searching.scope)
+        : view === "unseen" || view === "flagged"
+          ? await api.searchUnified(view)
+          : await api.listUnifiedInbox(null);
       if (token !== this.listToken) return;
       for (const message of page.messages) if (message.accountId) this.rememberRecipients(message.accountId, [message]);
       // An account that failed keeps its cached rows (display-only) instead of vanishing from the list.
       const failed = page.failures.map((f) => f.accountId);
-      const stale = failed.length ? await this.cachedInboxes(failed, this.unifiedView) : [];
+      const stale = failed.length && !searching ? await this.cachedInboxes(failed, this.unifiedView) : [];
       if (token !== this.listToken) return;
       const wasCached = new Set(this.messages.filter((m) => m.cached).map((m) => this.rowId(m)));
       this.messages = this.tagRows([...page.messages, ...stale].sort(byNewest));
@@ -737,7 +770,7 @@ class MailStore {
   }
 
   async refresh() {
-    if (this.searchActive) await this.search(this.searchQuery);
+    if (this.searchActive && !this.unified) await this.search(this.searchQuery);
     else await this.loadList();
   }
 
@@ -772,6 +805,12 @@ class MailStore {
   }
 
   async clearSearch() {
+    if (this.unified && this.unifiedView === "search") {
+      this.selectedRows = [];
+      this.selectionAnchor = null;
+      await this.selectUnified("all");
+      return;
+    }
     if (!this.searchActive) {
       this.searchQuery = "";
       return;

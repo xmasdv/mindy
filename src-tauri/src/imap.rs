@@ -655,8 +655,19 @@ pub async fn search_flag(
     keyword: &str,
     limit: usize,
 ) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
+    search_criteria(session, folder, keyword, limit).await
+}
+
+/// Server-side search with a complete SEARCH program (built by `search::build_criteria`).
+/// Returns the number of matches, the folder's UIDVALIDITY and the newest `limit` matches.
+pub async fn search_criteria(
+    session: &mut ImapSession,
+    folder: &str,
+    criteria: &str,
+    limit: usize,
+) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
     let mailbox = session.examine(folder).await?;
-    let mut uids: Vec<u32> = session.uid_search(keyword).await?.into_iter().collect();
+    let mut uids: Vec<u32> = session.uid_search(criteria).await?.into_iter().collect();
     let found = uids.len() as u32;
     uids.sort_unstable_by(|a, b| b.cmp(a));
     uids.truncate(limit);
@@ -668,6 +679,38 @@ pub async fn search_flag(
         messages.sort_by(|a, b| b.uid.cmp(&a.uid));
     }
     Ok((found, mailbox.uid_validity, messages))
+}
+
+/// Runs one search over the folders chosen by `scope` in a single account.
+/// A failing INBOX fails the call; another folder failing is reported in the
+/// second element so the other folders still count.
+pub async fn search_account(
+    session: &mut ImapSession,
+    account_id: &str,
+    scope: crate::search::SearchScope,
+    criteria: &str,
+    limit: usize,
+) -> AppResult<(Vec<crate::search::FolderHits>, Vec<String>)> {
+    let folders = match scope {
+        crate::search::SearchScope::Inboxes => Vec::new(),
+        crate::search::SearchScope::All => list_folders(session).await?,
+    };
+    let mut hits = Vec::new();
+    let mut errors = Vec::new();
+    for path in crate::search::folders_to_search(&folders, scope) {
+        match search_criteria(session, &path, criteria, limit).await {
+            Ok((found, uid_validity, messages)) => hits.push(crate::search::FolderHits {
+                account_id: account_id.to_string(),
+                folder: path,
+                uid_validity,
+                found,
+                messages,
+            }),
+            Err(e) if path == crate::unified::INBOX || matches!(e, AppError::Network(_)) => return Err(e),
+            Err(e) => errors.push(format!("{path}: {e}")),
+        }
+    }
+    Ok((hits, errors))
 }
 
 /// Searches the folder on the server and returns the newest matches.

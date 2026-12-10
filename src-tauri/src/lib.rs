@@ -18,6 +18,7 @@ pub mod oauth;
 pub mod paging;
 pub mod preview;
 pub mod sanitize;
+pub mod search;
 pub mod signatures;
 pub mod smtp;
 pub mod shell;
@@ -219,6 +220,7 @@ pub fn run() {
             commands::folder_status,
             commands::list_unified_inbox,
             commands::search_unified,
+            commands::search_all,
             commands::read_language,
             commands::set_language,
             commands::get_notifications_enabled,

@@ -1,6 +1,6 @@
 // Run with `npm test` (vitest). Covers the pure matcher in shortcuts.ts.
 import { describe, expect, it } from "vitest";
-import { matchShortcut, SHORTCUTS, type KeyLike, type ShortcutContext } from "./shortcuts";
+import { blocksWebViewDefault, matchShortcut, parsePreset, PRESETS, shortcutsFor, SHORTCUTS, type KeyLike, type ShortcutContext, type ShortcutPreset } from "./shortcuts";
 
 const idle: ShortcutContext = { typing: false, modalOpen: false };
 const key = (k: string, mods: Partial<KeyLike> = {}): KeyLike => ({
@@ -87,5 +87,121 @@ describe("matchShortcut", () => {
       }
       expect(s.display.length).toBe(s.combos.length);
     }
+  });
+});
+
+describe("shortcut presets", () => {
+  const ctrl = { ctrlKey: true };
+  const typing = { typing: true, modalOpen: false };
+  const modal = { typing: false, modalOpen: true };
+  const id = (preset: ShortcutPreset, event: KeyLike, ctx = idle) => matchShortcut(event, ctx, preset)?.id ?? null;
+
+  it("parses stored values and falls back to Mindy", () => {
+    expect(parsePreset("outlook")).toBe("outlook");
+    expect(parsePreset("gmail")).toBe("gmail");
+    expect(parsePreset("mindy")).toBe("mindy");
+    for (const bad of [null, undefined, "", "vim", 3]) expect(parsePreset(bad)).toBe("mindy");
+  });
+
+  it("uses the Mindy map by default", () => {
+    expect(matchShortcut(key("m"), idle)?.id).toBe("toggleRead");
+    expect(shortcutsFor("mindy")).toBe(SHORTCUTS);
+  });
+
+  it("maps the Outlook preset", () => {
+    const cases: [KeyLike, string][] = [
+      [key("r", ctrl), "reply"],
+      [key("R", { ...ctrl, shiftKey: true }), "replyAll"],
+      [key("f", ctrl), "forward"],
+      [key("q", ctrl), "markRead"],
+      [key("u", ctrl), "markUnread"],
+      [key("Delete"), "delete"],
+      [key("Backspace"), "archive"],
+      [key("V", { ...ctrl, shiftKey: true }), "move"],
+      [key("e", ctrl), "search"],
+      [key("n", ctrl), "newMessage"],
+      [key("Enter", ctrl), "send"],
+      [key("ArrowDown"), "next"],
+    ];
+    for (const [event, expected] of cases) expect(id("outlook", event), event.key).toBe(expected);
+    // Mindy-only keys are free in this preset.
+    expect(id("outlook", key("m"))).toBeNull();
+    expect(id("outlook", key("l", ctrl))).toBeNull();
+  });
+
+  it("maps the Gmail preset", () => {
+    const cases: [KeyLike, string][] = [
+      [key("c"), "newMessage"],
+      [key("r"), "reply"],
+      [key("a"), "replyAll"],
+      [key("f"), "forward"],
+      [key("e"), "archive"],
+      [key("#", { shiftKey: true }), "delete"],
+      [key("#"), "delete"],
+      [key("j"), "next"],
+      [key("k"), "previous"],
+      [key("o"), "open"],
+      [key("Enter"), "open"],
+      [key("s"), "toggleStar"],
+      [key("I", { shiftKey: true }), "markRead"],
+      [key("U", { shiftKey: true }), "markUnread"],
+      [key("/"), "search"],
+      [key("x"), "toggleSelect"],
+      [key("?", { shiftKey: true }), "help"],
+    ];
+    for (const [event, expected] of cases) expect(id("gmail", event), event.key).toBe(expected);
+    expect(id("gmail", key("i"))).toBeNull();
+    expect(id("gmail", key("m"))).toBeNull();
+    expect(id("gmail", key("r", ctrl))).toBeNull();
+  });
+
+  it("never runs single-key shortcuts while typing, in any preset", () => {
+    const singles: Record<ShortcutPreset, KeyLike[]> = {
+      mindy: [key("m"), key("s"), key("j"), key("Delete"), key("/")],
+      outlook: [key("Delete"), key("Backspace"), key("Insert"), key("Enter")],
+      gmail: [key("c"), key("r"), key("a"), key("f"), key("e"), key("#"), key("j"), key("k"), key("o"), key("s"), key("x"), key("/"), key("I", { shiftKey: true }), key("U", { shiftKey: true })],
+    };
+    for (const preset of PRESETS) {
+      for (const event of singles[preset]) {
+        const m = matchShortcut(event, typing, preset);
+        expect(m, `${preset} ${event.key}`).not.toBeNull();
+        expect(m?.run, `${preset} ${event.key}`).toBe(false);
+        expect(matchShortcut(event, modal, preset)?.run, `modal ${preset} ${event.key}`).toBe(false);
+      }
+    }
+  });
+
+  it("runs single-key shortcuts when idle", () => {
+    expect(matchShortcut(key("c"), idle, "gmail")?.run).toBe(true);
+    expect(matchShortcut(key("Backspace"), idle, "outlook")?.run).toBe(true);
+  });
+
+  it("still runs Ctrl shortcuts while typing in the Outlook preset", () => {
+    expect(matchShortcut(key("e", ctrl), typing, "outlook")).toEqual({ id: "search", preventDefault: true, run: true });
+  });
+
+  it("has no duplicate combos in any preset and one display per combo", () => {
+    for (const preset of PRESETS) {
+      const seen = new Set<string>();
+      for (const s of shortcutsFor(preset)) {
+        expect(s.display.length, s.id).toBe(s.combos.length);
+        for (const combo of s.combos) {
+          const k = `${combo.ctrl ? "C" : ""}${combo.shift ? "S" : ""}:${combo.key.toLowerCase()}`;
+          expect(seen.has(k), `${preset} ${k}`).toBe(false);
+          seen.add(k);
+        }
+      }
+    }
+  });
+
+  it("keeps WebView defaults blocked for unmapped reserved keys", () => {
+    expect(matchShortcut(key("r", ctrl), idle, "gmail")).toBeNull();
+    expect(blocksWebViewDefault(key("r", ctrl))).toBe(true);
+    expect(blocksWebViewDefault(key("R", { ...ctrl, shiftKey: true }))).toBe(true);
+    expect(blocksWebViewDefault(key("f", { metaKey: true }))).toBe(true);
+    expect(blocksWebViewDefault(key("F5"))).toBe(true);
+    expect(blocksWebViewDefault(key("r"))).toBe(false);
+    expect(blocksWebViewDefault(key("c", ctrl))).toBe(false);
+    expect(blocksWebViewDefault(key("r", { ...ctrl, altKey: true }))).toBe(false);
   });
 });
