@@ -8,6 +8,7 @@ import { resumedDraft } from "./drafts";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { crossMoveProgress, crossMoveSummary, tallyResults, targetLabel, emptyTally } from "./move-targets";
 import { toasts } from "./toast.svelte";
+import { OPEN_PROGRESS_BYTES } from "./attachment-open";
 import { tr } from "#lib/locale.svelte";
 import type {
   Account,
@@ -1367,6 +1368,22 @@ class MailStore {
       if (path) toasts.success(tr(`Saved to ${path}`, `Guardado en ${path}`));
     } catch (e) {
       toasts.error(tr(`Could not save attachment: ${errorMessage(e)}`, `No se pudo guardar el archivo adjunto: ${errorMessage(e)}`));
+    }
+  }
+
+  /** Opens an attachment with the system default app (via a Mindy temp file). */
+  async openAttachment(uid: number, index: number, size = 0) {
+    const loc = this.activeLocation;
+    if (!loc || this.openIsCached) return;
+    const summary = this.find(this.openUid);
+    const validity = summary?.accountId ? null : this.listValidity;
+    const progress = size >= OPEN_PROGRESS_BYTES ? toasts.show("info", tr("Preparing attachment…", "Preparando el archivo adjunto…"), 60000) : null;
+    try {
+      await api.openAttachment(loc.accountId, loc.folder, uid, index, validity);
+    } catch (e) {
+      toasts.error(tr(`Could not open attachment: ${errorMessage(e)}`, `No se pudo abrir el archivo adjunto: ${errorMessage(e)}`));
+    } finally {
+      if (progress !== null) toasts.dismiss(progress);
     }
   }
 

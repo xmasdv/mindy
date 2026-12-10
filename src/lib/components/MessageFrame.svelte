@@ -27,7 +27,7 @@
     }
     img, video { max-width: 100%; height: auto; }
     /* Blocked remote images lose their src in the sanitizer; hide the empty box and alt text. */
-    img:not([src]) { display: none; }
+    img:not([src]), img[src=""] { display: none; }
     table { max-width: 100%; }
     pre, code { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; font-size: 13px; white-space: pre-wrap; }
     blockquote { margin: 8px 0; padding: 0 0 0 12px; border-left: 3px solid #d8d2c7; color: #526071; }
@@ -141,6 +141,16 @@
     if (doc.body) observer.observe(doc.body);
     const late = () => scheduler.schedule();
     doc.addEventListener("load", late, true);
+    // An image that cannot load (broken data, missing target) leaves a broken-image box: hide it.
+    const hideBroken = (event: Event) => {
+      const t = event.target as HTMLElement | null;
+      if (t?.tagName === "IMG") t.style.display = "none";
+      scheduler.schedule();
+    };
+    doc.addEventListener("error", hideBroken, true);
+    doc.querySelectorAll("img").forEach((img) => {
+      if (img.complete && img.naturalWidth === 0) img.style.display = "none";
+    });
     measure();
     cleanup = () => {
       observer.disconnect();
@@ -149,6 +159,7 @@
       doc.removeEventListener("wheel", onWheel);
       doc.removeEventListener("keydown", onKey);
       doc.removeEventListener("load", late, true);
+      doc.removeEventListener("error", hideBroken, true);
     };
   }
 

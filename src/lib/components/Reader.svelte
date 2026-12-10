@@ -10,6 +10,9 @@
   import { showBackToList } from "#lib/list-actions";
   import { moveGroups } from "#lib/move-targets";
   import Icon from "./Icon.svelte";
+  import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
+  import { chipKeyOpens } from "#lib/attachment-open";
+  import type { AttachmentInfo } from "#lib/types";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
   import { avatarHue, initials } from "#lib/reader-avatar";
@@ -88,6 +91,25 @@
     { label: tr("Export .eml", "Exportar .eml"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("export") },
     { label: showOriginal ? tr("Show formatted", "Mostrar con formato") : tr("Show original", "Mostrar original"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
   ]);
+
+  let chipMenu = $state<{ x: number; y: number; items: ContextItem[] } | null>(null);
+
+  async function openAtt(a: AttachmentInfo) {
+    if (!detail) return;
+    await mail.openAttachment(detail.uid, a.index, a.size);
+  }
+
+  function showChipMenu(event: MouseEvent, a: AttachmentInfo) {
+    event.preventDefault();
+    chipMenu = {
+      x: event.clientX,
+      y: event.clientY,
+      items: [
+        { label: tr("Open", "Abrir"), icon: "paperclip", run: () => void openAtt(a) },
+        { label: tr("Save…", "Guardar…"), icon: "download", run: () => void save(a.index) },
+      ],
+    };
+  }
 
   async function save(index: number) {
     if (!detail) return;
@@ -193,7 +215,16 @@
           {#if detail.attachments.length}
             <ul class="attachments" aria-label={tr("Attachments", "Archivos adjuntos")}>
               {#each detail.attachments as a (a.index)}
-                <li>
+                <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+                <li
+                  role="group"
+                  aria-label={a.filename}
+                  tabindex="0"
+                  title={tr("Double-click to open", "Doble clic para abrir")}
+                  ondblclick={() => void openAtt(a)}
+                  onkeydown={(e) => { if (chipKeyOpens(e)) { e.preventDefault(); void openAtt(a); } }}
+                  oncontextmenu={(e) => showChipMenu(e, a)}
+                >
                   <Icon name="paperclip" size={14} />
                   <span class="att-name" title={a.filename}>{a.filename || tr("attachment", "archivo adjunto")}</span>
                   <span class="att-size num">{formatSize(a.size)}</span>
@@ -203,6 +234,10 @@
                 </li>
               {/each}
             </ul>
+          {/if}
+
+          {#if chipMenu}
+            <ContextMenu x={chipMenu.x} y={chipMenu.y} items={chipMenu.items} label={tr("Attachment actions", "Acciones del adjunto")} onclose={() => (chipMenu = null)} />
           {/if}
 
           {#if imagesBlocked}
@@ -444,6 +479,10 @@
     background: var(--surface-subtle);
     font-size: var(--text-sm);
     color: var(--text-secondary);
+  }
+  .attachments li:focus-visible {
+    outline: 2px solid var(--accent, currentColor);
+    outline-offset: 1px;
   }
   .att-name {
     min-width: 0;
