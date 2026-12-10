@@ -126,6 +126,8 @@ export const api = {
   sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
   saveAttachment: (accountId: string, folder: string, uid: number, index: number) =>
     call<string | null>("save_attachment", { accountId, folder, uid, index }),
+  openAttachment: (accountId: string, folder: string, uid: number, index: number, expectedUidValidity: number | null) =>
+    call<null>("open_attachment", { accountId, folder, uid, index, expectedUidValidity }),
   saveDraft: (message: OutgoingMessage, previous: DraftRef | null) =>
     call<DraftSaved>("save_draft", { message, previous }),
   getDraft: (accountId: string, uid: number, allowRemoteImages = false) =>

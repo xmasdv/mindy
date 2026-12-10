@@ -80,6 +80,8 @@
   --selection-hover: rgba(23, 32, 51, 0.04);
   --selection-active: rgba(10, 127, 125, 0.16);
   --selection-edge: var(--brand-teal-600);
+  --selection-open: rgba(37, 99, 235, 0.2);
+  --selection-open-hover: rgba(37, 99, 235, 0.26);
 
   --status-danger: #b42318;
   --status-danger-bg: #fef3f2;
@@ -158,6 +160,8 @@
     --selection-hover: rgba(230, 235, 242, 0.04);
     --selection-active: rgba(14, 165, 164, 0.22);
     --selection-edge: var(--brand-teal-500);
+    --selection-open: rgba(96, 140, 255, 0.3);
+    --selection-open-hover: rgba(96, 140, 255, 0.36);
 
     --status-danger: #ff8a80;
     --status-danger-bg: rgba(240, 68, 56, 0.14);

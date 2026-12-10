@@ -579,6 +579,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       // A browser preview has no native save dialog or original server bytes.
       // Treat the unavailable dialog like cancellation rather than claiming a save.
       return null;
+    case "open_attachment":
+      return null;
     case "save_attachment":
       return `C:\\Users\\demo\\Downloads\\attachment-${String(args.index)}`;
     default:
