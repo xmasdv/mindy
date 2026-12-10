@@ -330,6 +330,20 @@ class MailStore {
     }
   }
 
+  /** Changes how often one account checks for new mail; the backend restarts its watcher. */
+  async setCheckInterval(accountId: string, minutes: number | null) {
+    const account = this.accounts.find((a) => a.id === accountId);
+    if (!account) return;
+    const before = account.checkMinutes ?? null;
+    account.checkMinutes = minutes;
+    try {
+      await api.setCheckInterval(accountId, minutes);
+    } catch (e) {
+      account.checkMinutes = before;
+      toasts.error(tr(`Could not change how often mail is checked: ${errorMessage(e)}`, `No se pudo cambiar cada cuánto se busca correo: ${errorMessage(e)}`));
+    }
+  }
+
   async setNotifications(enabled: boolean) {
     const before = this.notificationsEnabled;
     this.notificationsEnabled = enabled;

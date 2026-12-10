@@ -125,6 +125,22 @@ impl AppState {
         Ok(())
     }
 
+    /// Saves how often an account looks for new mail (`None` = automatic).
+    /// An unsupported value or a failed save leaves the setting unchanged.
+    pub async fn set_check_minutes(&self, account_id: &str, minutes: Option<u32>) -> AppResult<()> {
+        if let Some(m) = minutes {
+            if !crate::model::CHECK_CHOICES.contains(&m) {
+                return Err(AppError::Invalid("Choose 1, 3, 5 or 10 minutes".into()));
+            }
+        }
+        let mut accounts = self.accounts.lock().await;
+        let mut next = accounts.clone();
+        next.iter_mut().find(|a| a.id == account_id).ok_or(AppError::AccountNotFound)?.check_minutes = minutes;
+        self.store.save(&next)?;
+        *accounts = next;
+        Ok(())
+    }
+
     /// Removes an account's credential, settings, token, and session. The
     /// credential goes first: if it cannot be deleted the account stays, so
     /// no secret is left behind without an account to remove it from.
@@ -282,6 +298,7 @@ mod tests {
             imap: ServerConfig { host: "imap.example.com".into(), port: 993, security: Security::Tls },
             smtp: ServerConfig { host: "smtp.example.com".into(), port: 465, security: Security::Tls },
             auth: AuthMethod::Password,
+            check_minutes: None,
         }
     }
 
@@ -321,6 +338,30 @@ mod tests {
         assert_eq!(memory.get("a2").unwrap(), None);
         assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
         assert_eq!(state.accounts().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_check_interval_is_saved_per_account_and_validated() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        state.add_account(account("a2", "bob@example.com"), "pw").await.unwrap();
+
+        state.set_check_minutes("a1", Some(3)).await.unwrap();
+        let saved = AccountStore::new(&dir.0).load().unwrap();
+        assert_eq!(saved[0].check_minutes, Some(3));
+        assert_eq!(saved[1].check_minutes, None);
+        assert_eq!(state.account("a1").await.unwrap().check_minutes, Some(3));
+
+        let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
+        let err = state.set_check_minutes("a1", Some(2)).await.unwrap_err();
+        assert_eq!(err.to_string(), "Choose 1, 3, 5 or 10 minutes");
+        assert!(matches!(state.set_check_minutes("zz", Some(1)).await, Err(AppError::AccountNotFound)));
+        assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
+        assert_eq!(state.account("a1").await.unwrap().check_minutes, Some(3));
+
+        state.set_check_minutes("a1", None).await.unwrap();
+        assert_eq!(state.account("a1").await.unwrap().check_minutes, None);
     }
 
     #[test]

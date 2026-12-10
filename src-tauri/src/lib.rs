@@ -188,6 +188,7 @@ pub fn run() {
             for id in &account_ids {
                 watchers.start(app.handle(), id);
             }
+            watchers.watch_clock();
             app.manage(watchers);
             Ok(())
         })
@@ -202,6 +203,7 @@ pub fn run() {
             commands::add_password_account,
             commands::add_google_account,
             commands::remove_account,
+            commands::set_check_interval,
             commands::list_folders,
             commands::create_folder,
             commands::rename_folder,

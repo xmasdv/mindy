@@ -71,6 +71,7 @@ pub async fn add_password_account(
         imap: trimmed_server(input.imap),
         smtp: trimmed_server(input.smtp),
         auth: AuthMethod::Password,
+        check_minutes: None,
     };
     crate::store::validate_new(&state.accounts().await, &account)?;
     if input.password.is_empty() {
@@ -112,6 +113,7 @@ pub async fn add_google_account(
         imap: ServerConfig { host: GMAIL_IMAP_HOST.into(), port: 993, security: Security::Tls },
         smtp: ServerConfig { host: "smtp.gmail.com".into(), port: 465, security: Security::Tls },
         auth: AuthMethod::GoogleOauth,
+        check_minutes: None,
     };
     crate::store::validate_new(&state.accounts().await, &account)?;
     let session =
@@ -121,6 +123,21 @@ pub async fn add_google_account(
     state.cache_session(&account.id, session).await;
     watchers.start(&app, &account.id);
     Ok(account)
+}
+
+/// Chooses how often an account looks for new mail (`None` = automatic,
+/// instant) and restarts its watcher so the change applies immediately.
+#[tauri::command]
+pub async fn set_check_interval(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
+    account_id: String,
+    minutes: Option<u32>,
+) -> AppResult<()> {
+    state.set_check_minutes(&account_id, minutes).await?;
+    watchers.start(&app, &account_id);
+    Ok(())
 }
 
 #[tauri::command]

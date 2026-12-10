@@ -606,7 +606,7 @@ mod tests {
         let account = Account {
             id: "a1".into(), display_name: "Ana".into(), email: "ana@example.com".into(), username: "ana@example.com".into(),
             imap: ServerConfig { host: "i".into(), port: 993, security: Security::Tls },
-            smtp: ServerConfig { host: "s".into(), port: 465, security: Security::Tls }, auth: AuthMethod::Password,
+            smtp: ServerConfig { host: "s".into(), port: 465, security: Security::Tls }, auth: AuthMethod::Password, check_minutes: None,
         };
         let mut out = OutgoingMessage {
             account_id: "a1".into(), identity_id: None, to: vec![], cc: vec![], bcc: vec![], subject: "Idea".into(),
