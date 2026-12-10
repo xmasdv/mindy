@@ -6,7 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-10
+
+### Added
+
+- **Search all accounts:** in the unified views the search box searches every account (inboxes or all folders) with filters for sender, date, attachments and unread.
+- **Keyboard presets:** choose Mindy, Outlook or Gmail shortcuts in Settings → General → Keyboard.
+- **Open attachments** with a double-click, Enter or Open: the file opens in the default Windows app from a temporary Mindy folder that is cleared on start and exit. Programs and scripts are refused.
+- **Zoom the message text** with Ctrl + mouse wheel, Ctrl + plus or minus, and Ctrl + 0 to reset.
+- **Check for new mail per account:** Automatic, or every 1, 3, 5 or 10 minutes, in Settings → Notifications.
+
+### Fixed
+
+- New-mail and test notifications now appear: Mindy shows Windows notifications directly and reports any error.
+- Accounts whose server closes idle connections (often after about a minute) stay connected: Mindy learns when the server drops the connection and renews it before that, reconnecting quietly. After the computer wakes from sleep, every account is checked at once.
+- Broken or blocked inline images are hidden instead of showing an empty box.
+
 ### Changed
+
+- The app icon now shows the white M of the Mindy logo on a navy square.
+- The open message has its own background in the list, distinct from unread messages.
 
 - **License changed to MIT.** Mindy is an independent project written from scratch; the name and logo are not covered by the license.
 - **Documentation aligned with the current app:** server drafts, the encrypted header index, notification clicks and the signed updater are described as shipped; issue and pull request templates explain that comments are not a discussion channel; references to Discussions and the Wiki removed.
