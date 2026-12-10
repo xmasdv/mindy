@@ -1,14 +1,15 @@
 //! Background INBOX watchers (IMAP IDLE).
 
 use std::collections::HashMap;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use async_imap::extensions::idle::IdleResponse;
 use async_imap::Session;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 use crate::drafts::Stream;
 use crate::error::{AppError, AppResult};
@@ -48,6 +49,22 @@ pub const POLL_INTERVAL: Duration = Duration::from_secs(60);
 /// The longest any single server exchange (connect, EXAMINE, FETCH, DONE,
 /// NOOP...) may take before the connection is considered dead.
 pub const OP_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Learned renew intervals stay within these bounds.
+pub const RENEW_MIN: Duration = Duration::from_secs(20);
+pub const RENEW_MAX: Duration = Duration::from_secs(10 * 60);
+
+/// Two drops this close (as a fraction of the longer) count as consistent.
+const DROP_TOLERANCE: f64 = 0.3;
+
+/// IDLE is renewed at this fraction of the observed drop time.
+const RENEW_FRACTION: f64 = 0.75;
+
+/// After this long without trouble at a learned interval, learning restarts.
+pub const HEALTHY_RESET: Duration = Duration::from_secs(60 * 60);
+
+/// Closed idle connections are logged only every this many in a row.
+const QUIET_DROPS: u32 = 3;
 
 /// How long to wait for the server to acknowledge DONE when stopping.
 const DONE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -123,20 +140,40 @@ struct ChangedEvent {
 /// The running watchers, one task per account. Each owns a dedicated IMAP
 /// connection; the shared command sessions are never used here, and no lock
 /// is held while a watcher waits.
-#[derive(Default)]
 pub struct Watchers {
     running: Mutex<HashMap<String, watch::Sender<bool>>>,
+    /// Bumped to make every watcher check for mail now (resume from sleep).
+    wake: Arc<watch::Sender<u64>>,
+}
+
+impl Default for Watchers {
+    fn default() -> Self {
+        Self { running: Mutex::default(), wake: Arc::new(watch::channel(0u64).0) }
+    }
+}
+
+/// Asks every watcher to check now.
+fn bump(wake: &watch::Sender<u64>) {
+    wake.send_modify(|n| *n = n.wrapping_add(1));
 }
 
 impl Watchers {
-    /// Starts (or restarts) the watcher of an account.
+    /// Starts (or restarts) the watcher of an account. The restart re-reads
+    /// the account, so a changed check interval applies at once.
     pub fn start(&self, app: &AppHandle, account_id: &str) {
+        let cancel = self.register(account_id);
+        let wake = self.wake.subscribe();
+        let (app, id) = (app.clone(), account_id.to_string());
+        tauri::async_runtime::spawn(async move { run(app, id, cancel, wake).await });
+    }
+
+    /// Records the watcher of an account, cancelling the one it replaces.
+    fn register(&self, account_id: &str) -> watch::Receiver<bool> {
         let (stop, cancel) = watch::channel(false);
         if let Some(old) = self.running.lock().unwrap().insert(account_id.to_string(), stop) {
             let _ = old.send(true);
         }
-        let (app, id) = (app.clone(), account_id.to_string());
-        tauri::async_runtime::spawn(async move { run(app, id, cancel).await });
+        cancel
     }
 
     /// Stops the watcher of an account; it logs out and ends its task.
@@ -145,14 +182,136 @@ impl Watchers {
             let _ = stop.send(true);
         }
     }
+
+    /// Makes every watcher check for new mail now.
+    pub fn check_now(&self) {
+        bump(&self.wake);
+    }
+
+    /// Starts the clock-jump detector: after the computer sleeps, every
+    /// watcher checks at once instead of waiting for its timers.
+    pub fn watch_clock(&self) {
+        let wake = self.wake.clone();
+        tauri::async_runtime::spawn(clock_watch(CLOCK_TICK, SystemTime::now, move || bump(&wake)));
+    }
+}
+
+/// How often the wall clock is compared with the monotonic timer.
+pub const CLOCK_TICK: Duration = Duration::from_secs(30);
+
+/// True when the wall clock advanced by more than twice the sleep `tick`:
+/// the computer was suspended (or the clock was set forward). A clock set
+/// backwards is not a resume.
+pub fn clock_jumped(previous: SystemTime, now: SystemTime, tick: Duration) -> bool {
+    now.duration_since(previous).map(|elapsed| elapsed > tick * 2).unwrap_or(false)
+}
+
+/// Sleeps `tick` at a time and calls `on_jump` whenever the wall clock
+/// (`now`) moved much further than that.
+async fn clock_watch(tick: Duration, now: impl Fn() -> SystemTime, on_jump: impl Fn()) {
+    let mut previous = now();
+    loop {
+        tokio::time::sleep(tick).await;
+        let current = now();
+        if clock_jumped(previous, current, tick) {
+            on_jump();
+        }
+        previous = current;
+    }
+}
+
+/// Completes when a check is requested; never when the requester is gone.
+async fn woken(wake: &mut watch::Receiver<u64>) {
+    if wake.changed().await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Learns, per account, when the server or a middlebox closes idle
+/// connections, so IDLE can be renewed (DONE + IDLE) just before that.
+#[derive(Debug, Default)]
+pub struct IdleLearner {
+    last_drop: Option<Duration>,
+    renew: Option<Duration>,
+    consecutive_drops: u32,
+    dropped: bool,
+}
+
+impl IdleLearner {
+    /// The learned renew interval, when drops have been consistent.
+    pub fn renew(&self) -> Option<Duration> {
+        self.renew
+    }
+
+    /// Notes that the connection was closed `elapsed` after IDLE started.
+    /// Two drops within [`DROP_TOLERANCE`] of each other set the renew
+    /// interval to [`RENEW_FRACTION`] of the shorter one. Returns whether the
+    /// learned interval changed.
+    pub fn record_drop(&mut self, elapsed: Duration) -> bool {
+        self.consecutive_drops = self.consecutive_drops.saturating_add(1);
+        self.dropped = true;
+        let Some(previous) = self.last_drop.replace(elapsed) else { return false };
+        let (short, long) = (previous.min(elapsed), previous.max(elapsed));
+        if long.is_zero() || (long - short).as_secs_f64() > DROP_TOLERANCE * long.as_secs_f64() {
+            return false;
+        }
+        let learned = short.mul_f64(RENEW_FRACTION).clamp(RENEW_MIN, RENEW_MAX);
+        let changed = self.renew != Some(learned);
+        self.renew = Some(learned);
+        changed
+    }
+
+    /// Notes an IDLE that ended without the connection being closed.
+    pub fn record_healthy(&mut self) {
+        self.consecutive_drops = 0;
+    }
+
+    /// Forgets everything learned (after a long healthy session, so a
+    /// changed network is probed again).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether the last failure was a (quiet) drop; clears the mark.
+    pub fn take_dropped(&mut self) -> bool {
+        std::mem::take(&mut self.dropped)
+    }
+
+    /// Drops are logged only every [`QUIET_DROPS`] in a row.
+    pub fn should_log_drop(&self) -> bool {
+        self.consecutive_drops > 0 && self.consecutive_drops % QUIET_DROPS == 0
+    }
+}
+
+/// What ended one pass of the watcher loop.
+enum Flow {
+    /// Cancelled or removed: end the task.
+    Stop,
+    /// An interval check completed: sleep, then check again.
+    Checked,
+}
+
+/// Waits until the next interval check is due. `false` means cancelled.
+async fn wait_for_next_check(
+    every: Duration,
+    cancel: &mut watch::Receiver<bool>,
+    wake: &mut watch::Receiver<u64>,
+) -> bool {
+    tokio::select! {
+        _ = tokio::time::sleep(every) => true,
+        _ = woken(wake) => true,
+        _ = cancel.changed() => false,
+    }
 }
 
 /// Keeps one account watched until it is cancelled or removed, reconnecting
-/// with exponential backoff after every failure.
-async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<bool>) {
+/// with exponential backoff after every failure. Depending on the account's
+/// setting it holds an IDLE connection or checks every few minutes.
+async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<bool>, mut wake: watch::Receiver<u64>) {
     let mut attempt = 0u32;
     let mut last_seen: Option<u32> = None;
     let mut validity: Option<u32> = None;
+    let mut learner = IdleLearner::default();
     loop {
         if *cancel.borrow() {
             return;
@@ -161,6 +320,8 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
             Ok(account) => account,
             Err(_) => return, // the account was removed
         };
+        let every = account.check_minutes.map(|m| Duration::from_secs(u64::from(m) * 60));
+        let renew_before = learner.renew();
         let result = {
             let mut on_new = |fresh: Vec<NewMessage>| {
                 announce_new(&app, &account, fresh);
@@ -170,32 +331,68 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
                 );
             };
             let mut on_state = |state: WatchState| emit_status(&app, &account.id, state);
-            let outcome = async {
+            async {
                 let session = bounded(TIMING.op, "connect", app.state::<AppState>().connect(&account)).await?;
-                watch_session(
-                    session,
-                    &mut last_seen,
-                    &mut validity,
-                    &mut attempt,
-                    &mut cancel,
-                    TIMING,
-                    &mut on_new,
-                    &mut on_state,
-                )
-                .await
+                if every.is_some() {
+                    tokio::select! {
+                        r = check_once(session, &mut last_seen, &mut validity, TIMING, &mut on_new) => r.map(|()| Flow::Checked),
+                        _ = cancel.changed() => Ok(Flow::Stop),
+                    }
+                } else {
+                    watch_session(
+                        session,
+                        &mut last_seen,
+                        &mut validity,
+                        &mut attempt,
+                        &mut cancel,
+                        &mut wake,
+                        &mut learner,
+                        TIMING,
+                        &mut on_new,
+                        &mut on_state,
+                    )
+                    .await
+                    .map(|()| Flow::Stop)
+                }
             }
-            .await;
-            outcome
+            .await
         };
-        match result {
-            Ok(()) => return,
-            Err(e) => {
-                let text = e.to_string();
-                crate::logging::log(&account.id, "watch", &text);
-                emit_status(&app, &account.id, WatchState::Error(text));
+        if learner.renew() != renew_before {
+            if let Some(renew) = learner.renew() {
+                crate::logging::log(
+                    &account.id,
+                    "watch",
+                    &format!("the server closes idle connections; renewing IDLE every {} s", renew.as_secs()),
+                );
             }
         }
-        let delay = backoff_delay(attempt);
+        match result {
+            Ok(Flow::Stop) => return,
+            Ok(Flow::Checked) => {
+                attempt = 0;
+                emit_status(&app, &account.id, WatchState::Connected);
+                if !wait_for_next_check(every.unwrap_or(POLL_INTERVAL), &mut cancel, &mut wake).await {
+                    return;
+                }
+                continue;
+            }
+            Err(e) => {
+                // A closed idle connection is routine: reconnect quietly and
+                // only speak up when it keeps happening or cannot recover.
+                let quiet = learner.take_dropped();
+                let text = e.to_string();
+                if !quiet || learner.should_log_drop() {
+                    crate::logging::log(&account.id, "watch", &text);
+                }
+                if !quiet {
+                    emit_status(&app, &account.id, WatchState::Error(text));
+                }
+            }
+        }
+        let mut delay = backoff_delay(attempt);
+        if let Some(every) = every {
+            delay = delay.min(every);
+        }
         attempt = attempt.saturating_add(1);
         tokio::select! {
             _ = tokio::time::sleep(delay) => {}
@@ -204,13 +401,69 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
     }
 }
 
+/// Examines INBOX and settles the UID baseline, returning the last UID seen.
+///
+/// `last_seen` and `validity` outlive the connection: mail that arrived while
+/// disconnected is announced, unless UIDVALIDITY changed (UIDs were
+/// renumbered), which restarts from the mailbox's current end. Existing mail
+/// never notifies.
+async fn examine_inbox<S: Stream>(
+    session: &mut Session<S>,
+    last_seen: &mut Option<u32>,
+    validity: &mut Option<u32>,
+    op: Duration,
+) -> AppResult<u32> {
+    let mailbox = bounded(op, "examine", session.examine(INBOX)).await?;
+    if mailbox.uid_validity.is_some() && *validity != mailbox.uid_validity {
+        if validity.is_some() {
+            *last_seen = None;
+        }
+        *validity = mailbox.uid_validity;
+    }
+    let baseline = match mailbox.uid_next {
+        Some(next) => next.saturating_sub(1),
+        None => bounded(op, "baseline", imap::highest_uid(session)).await?,
+    };
+    Ok(*last_seen.get_or_insert(baseline))
+}
+
+/// One interval check: examine INBOX, announce what is above `last_seen`,
+/// and log out. No connection is held between checks.
+async fn check_once<S, N>(
+    mut session: Session<S>,
+    last_seen: &mut Option<u32>,
+    validity: &mut Option<u32>,
+    timing: Timing,
+    on_new: &mut N,
+) -> AppResult<()>
+where
+    S: Stream,
+    N: FnMut(Vec<NewMessage>),
+{
+    let last = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
+    let fresh = bounded(timing.op, "fetch", imap::fetch_new(&mut session, last)).await?;
+    if let Some(newest) = fresh.last() {
+        *last_seen = Some(newest.uid);
+        on_new(fresh);
+    }
+    let _ = tokio::time::timeout(timing.done, session.logout()).await;
+    Ok(())
+}
+
+/// What ended a wait inside IDLE.
+enum Woken {
+    Server(async_imap::error::Result<IdleResponse>),
+    Cancelled,
+    CheckNow,
+}
+
 /// One connection's lifetime: examine INBOX, then wait for changes (IDLE, or
 /// polling when the server lacks it) and fetch what is new after every wait.
 /// `Ok` means cancelled; `Err` means the connection must be rebuilt.
 ///
-/// `last_seen` and `validity` outlive the connection: mail that arrived while
-/// disconnected is announced, unless UIDVALIDITY changed (UIDs were
-/// renumbered), which restarts from the mailbox's current end.
+/// IDLE is renewed (DONE + IDLE) at the interval `learner` has learned, so it
+/// ends before the server would close it. A closed IDLE is recorded in
+/// `learner`, which outlives the connection.
 #[allow(clippy::too_many_arguments)]
 async fn watch_session<S, N, T>(
     mut session: Session<S>,
@@ -218,6 +471,8 @@ async fn watch_session<S, N, T>(
     validity: &mut Option<u32>,
     attempt: &mut u32,
     cancel: &mut watch::Receiver<bool>,
+    wake: &mut watch::Receiver<u64>,
+    learner: &mut IdleLearner,
     timing: Timing,
     on_new: &mut N,
     on_state: &mut T,
@@ -228,22 +483,12 @@ where
     T: FnMut(WatchState),
 {
     let can_idle = bounded(timing.op, "capability", session.capabilities()).await?.has_str("IDLE");
-    let mailbox = bounded(timing.op, "examine", session.examine(INBOX)).await?;
-    if mailbox.uid_validity.is_some() && *validity != mailbox.uid_validity {
-        if validity.is_some() {
-            *last_seen = None;
-        }
-        *validity = mailbox.uid_validity;
-    }
-    let baseline = match mailbox.uid_next {
-        Some(next) => next.saturating_sub(1),
-        None => bounded(timing.op, "baseline", imap::highest_uid(&mut session)).await?,
-    };
     // Existing mail never notifies; after a reconnect, mail that arrived in
     // the meantime does.
-    let mut last = *last_seen.get_or_insert(baseline);
+    let mut last = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
     *attempt = 0;
     on_state(WatchState::Connected);
+    let mut connected_at = Instant::now();
 
     loop {
         // Always fetch after a wait: a timeout, or an EXISTS that arrived
@@ -259,32 +504,66 @@ where
         if can_idle {
             let mut handle = session.idle();
             bounded(timing.op, "idle", handle.init()).await?;
+            let idle_started = Instant::now();
+            let renew = learner.renew().unwrap_or(timing.idle);
             let outcome = {
-                let (wait, stop) = handle.wait_with_timeout(timing.idle);
+                let (wait, stop) = handle.wait_with_timeout(renew);
                 let outcome = tokio::select! {
-                    r = wait => Some(r),
-                    _ = cancel.changed() => None,
+                    r = wait => Woken::Server(r),
+                    _ = cancel.changed() => Woken::Cancelled,
+                    _ = woken(wake) => Woken::CheckNow,
                 };
                 drop(stop);
                 outcome
             };
-            let Some(response) = outcome else {
-                // Cancelled: end IDLE politely, but never hang on a dead link.
-                if let Ok(Ok(mut s)) = tokio::time::timeout(timing.done, handle.done()).await {
-                    let _ = tokio::time::timeout(timing.done, s.logout()).await;
+            match outcome {
+                Woken::Cancelled => {
+                    // Cancelled: end IDLE politely, but never hang on a dead link.
+                    if let Ok(Ok(mut s)) = tokio::time::timeout(timing.done, handle.done()).await {
+                        let _ = tokio::time::timeout(timing.done, s.logout()).await;
+                    }
+                    return Ok(());
                 }
-                return Ok(());
-            };
-            // The wait ends with a manual interrupt only when the stream ended:
-            // we never interrupt it before this point. That is a closed
-            // connection, not a quiet mailbox.
-            if matches!(response?, IdleResponse::ManualInterrupt) {
-                return Err(AppError::Network("the server closed the connection (idle)".into()));
+                Woken::CheckNow => {
+                    // Resume or network change: the connection may be dead.
+                    // Do not wait the full limit to find out.
+                    match tokio::time::timeout(timing.done, handle.done()).await {
+                        Ok(Ok(s)) => session = s,
+                        _ => {
+                            learner.dropped = true;
+                            return Err(AppError::Network("the connection was lost while the computer slept".into()));
+                        }
+                    }
+                    continue;
+                }
+                Woken::Server(response) => {
+                    // The wait ends with a manual interrupt only when the stream
+                    // ended: we never interrupt it before this point. That is a
+                    // closed connection, not a quiet mailbox.
+                    let closed = match response {
+                        Ok(IdleResponse::ManualInterrupt) => {
+                            Some(AppError::Network("the server closed the connection (idle)".into()))
+                        }
+                        Err(e) => Some(AppError::from(e)),
+                        Ok(_) => None,
+                    };
+                    if let Some(error) = closed {
+                        learner.record_drop(idle_started.elapsed());
+                        return Err(error);
+                    }
+                    learner.record_healthy();
+                }
             }
             session = bounded(timing.op, "idle done", handle.done()).await?;
+            if learner.renew().is_some() && connected_at.elapsed() >= HEALTHY_RESET {
+                // Long and healthy: probe again whether the server still drops.
+                learner.reset();
+                connected_at = Instant::now();
+            }
         } else {
             tokio::select! {
                 _ = tokio::time::sleep(timing.poll) => {}
+                _ = woken(wake) => {}
                 _ = cancel.changed() => {
                     let _ = tokio::time::timeout(timing.done, session.logout()).await;
                     return Ok(());
@@ -332,12 +611,14 @@ mod tests {
         exists_before_plus: bool,
         hang: &'static str,
         close_on_idle: bool,
+        /// Closes the connection this long after IDLE starts (a middlebox timeout).
+        drop_idle_after: Option<Duration>,
         fetches: Vec<Vec<u32>>,
     }
 
     impl Script {
         fn new(fetches: Vec<Vec<u32>>) -> Self {
-            Script { idle: true, validity: 1, uid_next: 5, exists_before_plus: false, hang: "", close_on_idle: false, fetches }
+            Script { idle: true, validity: 1, uid_next: 5, exists_before_plus: false, hang: "", close_on_idle: false, drop_idle_after: None, fetches }
         }
     }
 
@@ -347,13 +628,22 @@ mod tests {
         let mut commands = Vec::new();
         let mut fetches = script.fetches.into_iter();
         let mut idle_tag = String::new();
+        let mut drop_at: Option<tokio::time::Instant> = None;
         loop {
             let mut line = String::new();
-            if read.read_line(&mut line).await.unwrap() == 0 {
+            let read_bytes = match drop_at {
+                Some(at) => tokio::select! {
+                    r = read.read_line(&mut line) => r.unwrap(),
+                    _ = tokio::time::sleep_until(at) => break,
+                },
+                None => read.read_line(&mut line).await.unwrap(),
+            };
+            if read_bytes == 0 {
                 break;
             }
             let line = line.trim_end();
             if line == "DONE" {
+                drop_at = None;
                 commands.push("DONE".to_string());
                 if script.hang != "DONE" {
                     let _ = write.write_all(format!("{idle_tag} OK idle done\r\n").as_bytes()).await;
@@ -382,6 +672,7 @@ mod tests {
                 format!("{out}{tag} OK fetch\r\n")
             } else if command == "IDLE" {
                 idle_tag = tag.to_string();
+                drop_at = script.drop_idle_after.map(|d| tokio::time::Instant::now() + d);
                 format!("{}+ idling\r\n", if script.exists_before_plus { "* 2 EXISTS\r\n" } else { "" })
             } else if command == "LOGOUT" {
                 format!("* BYE bye\r\n{tag} OK logout\r\n")
@@ -411,6 +702,8 @@ mod tests {
         let server = tokio::spawn(serve(server, script));
         let session = Client::new(client).login("user", "password").await.unwrap();
         let (stop, mut cancel) = watch::channel(false);
+        let (_wake_tx, mut wake) = watch::channel(0u64);
+        let mut learner = IdleLearner::default();
         let (mut last_seen, mut validity, mut attempt) = (last_seen, validity, 3u32);
         let mut announced = Vec::new();
         let result = {
@@ -421,7 +714,18 @@ mod tests {
             let mut on_state = |_: WatchState| {};
             tokio::time::timeout(
                 Duration::from_secs(5),
-                watch_session(session, &mut last_seen, &mut validity, &mut attempt, &mut cancel, FAST, &mut on_new, &mut on_state),
+                watch_session(
+                    session,
+                    &mut last_seen,
+                    &mut validity,
+                    &mut attempt,
+                    &mut cancel,
+                    &mut wake,
+                    &mut learner,
+                    FAST,
+                    &mut on_new,
+                    &mut on_state,
+                ),
             )
             .await
             .expect("the watcher hung instead of failing")
@@ -464,23 +768,53 @@ mod tests {
     }
 
     /// Watches with the real time limits on a paused clock, cancelling after
-    /// `cancel_after` of simulated time. The server stays quiet throughout.
-    async fn run_quiet(script: Script, cancel_after: Duration) -> (AppResult<()>, Vec<String>) {
+    /// `cancel_after` of simulated time and, when asked, requesting an
+    /// immediate check at `check_at`. The server stays quiet throughout.
+    async fn run_with(
+        script: Script,
+        cancel_after: Duration,
+        learner: &mut IdleLearner,
+        check_at: Option<Duration>,
+    ) -> (AppResult<()>, Vec<String>) {
         let (client, server) = tokio::io::duplex(65536);
         let server = tokio::spawn(serve(server, script));
         let session = Client::new(client).login("user", "password").await.unwrap();
         let (stop, mut cancel) = watch::channel(false);
+        let (wake_tx, mut wake) = watch::channel(0u64);
         let canceller = tokio::spawn(async move {
             tokio::time::sleep(cancel_after).await;
             let _ = stop.send(true);
         });
+        let waker = tokio::spawn(async move {
+            if let Some(at) = check_at {
+                tokio::time::sleep(at).await;
+                bump(&wake_tx);
+            }
+            std::future::pending::<()>().await; // keep the sender alive
+        });
         let (mut last_seen, mut validity, mut attempt) = (None, None, 0u32);
         let mut on_new = |_: Vec<NewMessage>| {};
         let mut on_state = |_: WatchState| {};
-        let result =
-            watch_session(session, &mut last_seen, &mut validity, &mut attempt, &mut cancel, TIMING, &mut on_new, &mut on_state).await;
+        let result = watch_session(
+            session,
+            &mut last_seen,
+            &mut validity,
+            &mut attempt,
+            &mut cancel,
+            &mut wake,
+            learner,
+            TIMING,
+            &mut on_new,
+            &mut on_state,
+        )
+        .await;
         canceller.abort();
+        waker.abort();
         (result, server.await.unwrap())
+    }
+
+    async fn run_quiet(script: Script, cancel_after: Duration) -> (AppResult<()>, Vec<String>) {
+        run_with(script, cancel_after, &mut IdleLearner::default(), None).await
     }
 
     #[tokio::test(start_paused = true)]
@@ -552,6 +886,252 @@ mod tests {
         assert!(out.result.is_ok(), "{:?}", out.result);
         assert_eq!(uids(&out.announced), [100]);
         assert!(out.commands.iter().any(|c| c == &format!("UID FETCH 100:* {}", crate::imap::NEW_MAIL_ITEMS)));
+    }
+
+    const SECS: fn(u64) -> Duration = Duration::from_secs;
+
+    fn close_enough(a: Duration, b: Duration) -> bool {
+        a.max(b) - a.min(b) < Duration::from_millis(100)
+    }
+
+    /// One connection whose idle session the server closes after `after`.
+    async fn dropped_after(learner: &mut IdleLearner, after: Duration) -> AppResult<()> {
+        let script = Script { drop_idle_after: Some(after), ..Script::new(vec![]) };
+        run_with(script, SECS(3600), learner, None).await.0
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_idle_drops_teach_the_renew_interval() {
+        let mut learner = IdleLearner::default();
+        let first = dropped_after(&mut learner, SECS(60)).await;
+        assert!(matches!(first, Err(AppError::Network(_))), "{first:?}");
+        assert_eq!(learner.renew(), None, "one drop is not a pattern");
+        assert!(learner.take_dropped());
+        assert!(!learner.take_dropped());
+
+        let second = dropped_after(&mut learner, SECS(54)).await;
+        assert!(matches!(second, Err(AppError::Network(_))), "{second:?}");
+        // 75 % of the shorter observed lifetime.
+        assert!(close_enough(learner.renew().unwrap(), Duration::from_millis(40_500)), "{:?}", learner.renew());
+    }
+
+    #[test]
+    fn inconsistent_drops_learn_nothing_and_the_interval_is_bounded() {
+        let mut learner = IdleLearner::default();
+        assert!(!learner.record_drop(SECS(60)));
+        assert!(!learner.record_drop(SECS(120)));
+        assert_eq!(learner.renew(), None);
+        // Consistent drops pair with the previous one, even after a stray.
+        assert!(learner.record_drop(SECS(100)));
+        assert_eq!(learner.renew(), Some(SECS(75)));
+        assert!(!learner.record_drop(SECS(100)), "an unchanged interval is not news");
+
+        let mut short = IdleLearner::default();
+        short.record_drop(SECS(10));
+        short.record_drop(SECS(10));
+        assert_eq!(short.renew(), Some(RENEW_MIN));
+        let mut long = IdleLearner::default();
+        long.record_drop(SECS(3000));
+        long.record_drop(SECS(3000));
+        assert_eq!(long.renew(), Some(RENEW_MAX));
+    }
+
+    #[test]
+    fn drops_are_logged_only_when_they_repeat_and_healthy_idles_reset_the_count() {
+        let mut learner = IdleLearner::default();
+        let logged: Vec<bool> = (0..6)
+            .map(|_| {
+                learner.record_drop(SECS(60));
+                learner.should_log_drop()
+            })
+            .collect();
+        assert_eq!(logged, [false, false, true, false, false, true]);
+        learner.record_healthy();
+        learner.record_drop(SECS(60));
+        assert!(!learner.should_log_drop());
+        learner.reset();
+        assert_eq!(learner.renew(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_is_renewed_before_the_learned_drop_time_so_the_connection_survives() {
+        let mut learner = IdleLearner::default();
+        learner.record_drop(SECS(60));
+        learner.record_drop(SECS(60));
+        assert_eq!(learner.renew(), Some(SECS(45)));
+        assert!(learner.take_dropped(), "the two setup drops leave the mark set; clear it before the run");
+        // The server would close each IDLE after 60 s; renewing at 45 s avoids it.
+        let script = Script { drop_idle_after: Some(SECS(60)), ..Script::new(vec![]) };
+        let (result, commands) = run_with(script, SECS(200), &mut learner, None).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands.iter().filter(|c| *c == "IDLE").count(), 5, "{commands:?}");
+        assert_eq!(commands.iter().filter(|c| *c == "DONE").count(), 5, "{commands:?}");
+        assert!(!learner.take_dropped());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn learning_restarts_after_a_long_healthy_session() {
+        let mut learner = IdleLearner::default();
+        learner.record_drop(SECS(60));
+        learner.record_drop(SECS(60));
+        // The server stops dropping: an hour of renewals later, probe again.
+        let (result, _) = run_with(Script::new(vec![]), HEALTHY_RESET + SECS(100), &mut learner, None).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(learner.renew(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_check_request_ends_idle_early_and_fetches_without_waiting_ten_minutes() {
+        let started = Instant::now();
+        let (result, commands) =
+            run_with(Script::new(vec![]), SECS(30), &mut IdleLearner::default(), Some(SECS(5))).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(started.elapsed(), SECS(30));
+        let fetches = commands.iter().filter(|c| c.starts_with("UID FETCH ")).count();
+        assert_eq!(fetches, 2, "one at start, one right after the request: {commands:?}");
+        assert_eq!(commands.iter().filter(|c| *c == "IDLE").count(), 2, "{commands:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_check_request_on_a_dead_connection_reconnects_quietly() {
+        // The server never answers DONE, as after a night of sleep.
+        let script = Script { hang: "DONE", ..Script::new(vec![]) };
+        let mut learner = IdleLearner::default();
+        let (result, _) = run_with(script, SECS(3600), &mut learner, Some(SECS(5))).await;
+        assert!(matches!(result, Err(AppError::Network(_))), "{result:?}");
+        assert!(learner.take_dropped(), "a quiet reconnect, not a status error");
+    }
+
+    #[tokio::test]
+    async fn an_interval_check_connects_fetches_and_logs_out_without_idling() {
+        let (client, server) = tokio::io::duplex(65536);
+        let server = tokio::spawn(serve(server, Script::new(vec![vec![5]])));
+        let session = Client::new(client).login("user", "password").await.unwrap();
+        let (mut last_seen, mut validity) = (Some(4), Some(1));
+        let mut announced = Vec::new();
+        let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
+        check_once(session, &mut last_seen, &mut validity, FAST, &mut on_new).await.unwrap();
+        let commands = server.await.unwrap();
+        assert_eq!(uids(&announced), [5]);
+        assert_eq!(last_seen, Some(5));
+        let at = |p: &dyn Fn(&String) -> bool| commands.iter().position(|c| p(c)).unwrap_or_else(|| panic!("{commands:?}"));
+        let examine = at(&|c| c.starts_with("EXAMINE "));
+        let fetch = at(&|c| *c == format!("UID FETCH 5:* {}", crate::imap::NEW_MAIL_ITEMS));
+        let logout = at(&|c| c == "LOGOUT");
+        assert!(examine < fetch && fetch < logout, "{commands:?}");
+        assert!(commands.iter().all(|c| c != "IDLE" && c != "NOOP" && c != "CAPABILITY"), "{commands:?}");
+    }
+
+    #[tokio::test]
+    async fn the_first_interval_check_only_sets_the_baseline_and_a_new_uidvalidity_restarts_it() {
+        // (saved last_seen, saved validity, server validity, fetched UIDs) -> (announced, last_seen)
+        let cases = [
+            (None, None, 1, vec![4], vec![], 4),
+            (Some(99), Some(1), 2, vec![5], vec![5], 5),
+        ];
+        for (saved, saved_validity, server_validity, fetched, expected_announced, expected_last) in cases {
+            let (client, server) = tokio::io::duplex(65536);
+            let script = Script { validity: server_validity, ..Script::new(vec![fetched]) };
+            let server = tokio::spawn(serve(server, script));
+            let session = Client::new(client).login("user", "password").await.unwrap();
+            let (mut last_seen, mut validity) = (saved, saved_validity);
+            let mut announced = Vec::new();
+            let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
+            check_once(session, &mut last_seen, &mut validity, FAST, &mut on_new).await.unwrap();
+            let commands = server.await.unwrap();
+            let want = format!("UID FETCH 5:* {}", crate::imap::NEW_MAIL_ITEMS);
+            assert!(commands.contains(&want), "{commands:?}");
+            assert_eq!(uids(&announced), expected_announced);
+            assert_eq!(last_seen, Some(expected_last));
+            assert_eq!(validity, Some(server_validity));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_interval_check_reports_a_connection_error() {
+        let (client, server) = tokio::io::duplex(65536);
+        let server = tokio::spawn(serve(server, Script { hang: "UID FETCH", ..Script::new(vec![]) }));
+        let session = Client::new(client).login("user", "password").await.unwrap();
+        let (mut last_seen, mut validity) = (None, None);
+        let mut on_new = |_: Vec<NewMessage>| {};
+        let result = check_once(session, &mut last_seen, &mut validity, FAST, &mut on_new).await;
+        assert!(matches!(result, Err(AppError::Network(_))), "{result:?}");
+        server.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn interval_mode_sleeps_for_its_interval_unless_woken_or_cancelled() {
+        let (stop, mut cancel) = watch::channel(false);
+        let (wake_tx, mut wake) = watch::channel(0u64);
+        let started = Instant::now();
+        assert!(wait_for_next_check(SECS(180), &mut cancel, &mut wake).await);
+        assert_eq!(started.elapsed(), SECS(180));
+
+        bump(&wake_tx);
+        let before = Instant::now();
+        assert!(wait_for_next_check(SECS(180), &mut cancel, &mut wake).await);
+        assert_eq!(before.elapsed(), Duration::ZERO, "a check request does not wait");
+
+        stop.send(true).unwrap();
+        assert!(!wait_for_next_check(SECS(180), &mut cancel, &mut wake).await);
+    }
+
+    #[test]
+    fn changing_the_setting_restarts_the_watcher() {
+        let watchers = Watchers::default();
+        let first = watchers.register("a1");
+        let other = watchers.register("a2");
+        assert!(!*first.borrow());
+        let second = watchers.register("a1");
+        assert!(*first.borrow(), "the old watcher is told to stop");
+        assert!(!*second.borrow(), "the new one runs");
+        assert!(!*other.borrow(), "other accounts are untouched");
+        watchers.stop("a1");
+        assert!(*second.borrow());
+    }
+
+    #[test]
+    fn a_wall_clock_jump_of_more_than_twice_the_tick_is_a_resume() {
+        let t0 = SystemTime::UNIX_EPOCH + SECS(1_000_000);
+        let tick = SECS(30);
+        assert!(!clock_jumped(t0, t0 + SECS(30), tick));
+        assert!(!clock_jumped(t0, t0 + SECS(60), tick));
+        assert!(clock_jumped(t0, t0 + SECS(61), tick));
+        assert!(clock_jumped(t0, t0 + SECS(3600), tick));
+        assert!(!clock_jumped(t0, t0 - SECS(3600), tick), "going back is not a resume");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_clock_jump_triggers_an_immediate_check_for_every_watcher() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+        let offset = Arc::new(AtomicU64::new(0));
+        let start = Instant::now();
+        let base = SystemTime::UNIX_EPOCH + SECS(1_000_000);
+        let clock = {
+            let offset = offset.clone();
+            move || base + start.elapsed() + SECS(offset.load(Ordering::SeqCst))
+        };
+        let jumps = Arc::new(AtomicUsize::new(0));
+        let counter = jumps.clone();
+        let task = tokio::spawn(clock_watch(SECS(30), clock, move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }));
+        tokio::time::sleep(SECS(100)).await;
+        assert_eq!(jumps.load(Ordering::SeqCst), 0, "a steady clock never triggers");
+        offset.store(3600, Ordering::SeqCst); // the computer slept for an hour
+        tokio::time::sleep(SECS(30)).await;
+        assert_eq!(jumps.load(Ordering::SeqCst), 1);
+        tokio::time::sleep(SECS(90)).await;
+        assert_eq!(jumps.load(Ordering::SeqCst), 1, "only the jump triggers, not the time after it");
+        task.abort();
+
+        // The request reaches every subscribed watcher.
+        let watchers = Watchers::default();
+        let (mut a, b) = (watchers.wake.subscribe(), watchers.wake.subscribe());
+        watchers.check_now();
+        assert!(a.has_changed().unwrap() && b.has_changed().unwrap());
+        a.borrow_and_update();
+        assert!(!a.has_changed().unwrap());
     }
 
     #[test]

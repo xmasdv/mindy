@@ -41,7 +41,14 @@ pub struct Account {
     pub imap: ServerConfig,
     pub smtp: ServerConfig,
     pub auth: AuthMethod,
+    /// Minutes between new-mail checks (one of [`CHECK_CHOICES`]). `None` is
+    /// the automatic mode: a live IDLE connection. User-entered setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_minutes: Option<u32>,
 }
+
+/// The periodic check intervals an account may choose, in minutes.
+pub const CHECK_CHOICES: [u32; 4] = [1, 3, 5, 10];
 
 /// Input for adding a password account.
 #[derive(Clone, Deserialize)]

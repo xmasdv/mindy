@@ -20,6 +20,8 @@ export interface Account {
   imap: ServerConfig;
   smtp: ServerConfig;
   auth: AuthMethod;
+  /** Minutes between new-mail checks; absent or null keeps a live (IDLE) connection. */
+  checkMinutes?: number | null;
 }
 
 export interface Identity {

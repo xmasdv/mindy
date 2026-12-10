@@ -353,6 +353,14 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "set_notification_sound":
       notificationSound = Boolean(args.enabled);
       return null;
+    case "set_check_interval": {
+      const account = accounts.find((a) => a.id === args.accountId);
+      if (!account) throw "Account not found";
+      const minutes = args.minutes == null ? null : Number(args.minutes);
+      if (minutes !== null && ![1, 3, 5, 10].includes(minutes)) throw "Choose 1, 3, 5 or 10 minutes";
+      account.checkMinutes = minutes;
+      return null;
+    }
     case "send_test_notification":
       return null;
     case "get_general_settings":

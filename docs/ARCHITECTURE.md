@@ -42,7 +42,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `cache.rs` | Encrypted local header index: AES-256-GCM files, key provider, per-folder merge/cap, on/off setting |
 | `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append, STATUS, new-message envelopes, incremental sync into the header index |
 | `unified.rs` | Unified inbox: pure merge of per-account pages and the per-account cursor |
-| `watch.rs` | Background INBOX watchers (IMAP IDLE), backoff schedule, new-UID diff, `mail:*` events |
+| `watch.rs` | Background INBOX watchers (IMAP IDLE with learned renewal, or interval checks), backoff schedule, clock-jump detector, new-UID diff, `mail:*` events |
 | `notifications.rs` | Desktop notification text and grouping; the on/off setting (`notifications.json`) |
 | `smtp.rs` | SMTP sending and message building (MIME tree: mixed, alternative, related) |
 | `compose.rs` | Outgoing helpers: HTML to plain text, `data:` images to `cid:` parts, attachment loading and the 25 MB limit |
@@ -118,6 +118,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `list_unified_inbox(pageSize, cursor?)` | `{messages, cursor, failures, total}`; messages carry `accountId` and `folder` |
 | `get_notifications_enabled()` | `bool` |
 | `set_notifications_enabled(enabled)` | saves the switch, then applies it |
+| `set_check_interval(accountId, minutes \| null)` | saves how often the account looks for new mail (1, 3, 5, 10 or automatic) and restarts its watcher |
 
 `OutgoingMessage` also carries `identityId?` (an alias owned by the same account; unknown or foreign ids are rejected before credentials are touched). Fields beyond the basics: `html?` (rich body), `attachments?: {path}[]` (files read at send time), `forwardAttachments?: {accountId, folder, uid, indexes}` (re-fetched from the server at send time). `Signature` is `{id, name, html}`.
 
@@ -146,10 +147,12 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 
 - One tokio task per account (`watch::Watchers`), started at app start and when an account is added, stopped when it is removed (a `watch` channel signals cancellation; an account missing from state also ends the task).
 - Each watcher opens its **own** IMAP connection (`AppState::connect`), never the shared command session, EXAMINEs INBOX and IDLEs. No lock is held while waiting.
-- IDLE is re-issued every 10 minutes (well under Gmail's roughly 30-minute idle cutoff). A server without IDLE is polled every 60 seconds with NOOP and STATUS.
+- **Automatic mode (default).** IDLE is re-issued (DONE + IDLE, then a fetch) every 10 minutes. `IdleLearner` learns per account when the server or a middlebox closes idle connections: when the connection is closed during IDLE at a consistent elapsed time (two drops within 30 % of each other), the renew interval becomes 75 % of the shorter one (min 20 s, max 10 min), so IDLE is renewed before the drop. Learning restarts after an hour of healthy renewals. A closed IDLE reconnects quietly: it is logged only every third drop in a row and when the learned interval changes, and `watcher:status` reports an error only when a reconnect fails. A server without IDLE is polled every minute with NOOP.
+- **Interval mode.** The per-account setting `checkMinutes` (`Account.check_minutes`, `accounts.json`, user-entered; 1, 3, 5 or 10, absent = automatic) makes the watcher hold no connection: connect, EXAMINE INBOX (same UIDVALIDITY handling), fetch above `last_seen`, notify, LOGOUT, sleep. `set_check_interval(accountId, minutes | null)` validates and saves it (`AppState::set_check_minutes`), then restarts that account's watcher (`Watchers::start` cancels the previous task).
+- **Resume from sleep.** `Watchers::watch_clock` compares the wall clock every 30 s; a jump of more than twice that (the computer slept) bumps a `watch` counter every watcher listens to. An IDLE watcher ends IDLE with a short DONE timeout and fetches (a dead connection reconnects quietly); an interval watcher checks at once.
 - On a server notification the watcher fetches envelopes of UIDs above the last one seen, emits `mail:new` and `mail:changed`, and shows a desktop notification ("<sender>: <subject>", one summary when more than 3 arrive together) if notifications are on. Watchers keep running with notifications off so badges stay current.
 - Errors reconnect with exponential backoff: 2 s, 4 s, ... capped at 5 minutes; the schedule resets after a successful connection. Mail that arrived while disconnected is reported on reconnect.
-- No mail data is written to disk; only content-free error lines go to `mindy.log`. Clicking a notification opens Mindy on that message (`shell::notification_clicked`). Limit: a UIDVALIDITY change is not detected.
+- No mail data is written to disk by the watcher; only content-free error lines go to `mindy.log`. Clicking a notification opens Mindy on that message (`shell::notification_clicked`). A UIDVALIDITY change resets the watcher's baseline.
 
 ## Sanitizer
 
@@ -175,7 +178,7 @@ Any new content path must go through the sanitizer; the CSP alone cannot block r
 
 | Data | Where |
 |---|---|
-| Account settings (server, port, display name) | `accounts.json` in the app config directory |
+| Account settings (server, port, display name, new-mail check interval) | `accounts.json` in the app config directory |
 | Trusted senders (email addresses) | `trusted_senders.json` in the app config directory |
 | Theme choice | `localStorage` in the webview (UI preference, no mail data) |
 | Signatures and the default signature per account | `signatures.json` in the app config directory (settings, not mail; written atomically) |
