@@ -255,8 +255,10 @@ pub fn read_language(language: State<'_, Language>) -> &'static str {
 }
 
 #[tauri::command]
-pub fn set_language(language: State<'_, Language>, locale: String) -> AppResult<()> {
-    language.set(&locale)
+pub fn set_language(app: AppHandle, language: State<'_, Language>, locale: String) -> AppResult<()> {
+    language.set(&locale)?;
+    crate::shell::refresh_tray(&app);
+    Ok(())
 }
 
 #[tauri::command]

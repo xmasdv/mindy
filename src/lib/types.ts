@@ -100,6 +100,19 @@ export interface NewMailEvent {
   messages: { uid: number; from: string; subject: string }[];
 }
 
+/** Event `shell:open-message`: what a clicked notification opens (`uid` null: the folder only). */
+export interface OpenMessageTarget {
+  accountId: string;
+  folder: string;
+  uid: number | null;
+}
+
+/** The only preferences of the General settings section. */
+export interface GeneralSettings {
+  keepInTray: boolean;
+  autostart: boolean;
+}
+
 /** Event `mail:changed`. */
 export interface MailChangedEvent {
   accountId: string;

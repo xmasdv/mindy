@@ -154,6 +154,7 @@ Mindy's core promise is that your mail lives on your server, not on your disk.
 | Signatures and per-account defaults | `signatures.json` |
 | Sender identities | `identities.json` |
 | Notifications on/off | `notifications.json` |
+| Keep Mindy in the tray when closed | `general.json` ("Start with Windows" is the OS autostart entry, not a Mindy file) |
 | Language | `language.json` (desktop) or browser local storage (UI preview) |
 | Theme | Webview `localStorage` |
 | Attachments, exported `.eml`, PDFs | Written only where you choose in a save dialog |

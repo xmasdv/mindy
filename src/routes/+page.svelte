@@ -13,6 +13,8 @@
   import { mail } from "#lib/store.svelte";
   import { ui } from "#lib/ui.svelte";
   import { onMount } from "svelte";
+  import { api } from "#lib/api";
+  import { connectShell } from "#lib/app-shell";
 
   // UI preferences only (pane widths). Mail data is never written to storage (S4).
   const PREFS_KEY = "mindy.ui.panes";
@@ -29,6 +31,14 @@
       /* ignore malformed preferences */
     }
     void mail.init();
+    // Tray and notification clicks; cleaned up if the page is torn down.
+    const shell = connectShell(mail);
+    return () => void shell.then((off) => off());
+  });
+
+  // The tray tooltip shows the unread total across inboxes.
+  $effect(() => {
+    void api.setTrayUnread(mail.unifiedUnseen).catch(() => {});
   });
 
   function clamp(v: number, min: number, max: number) {

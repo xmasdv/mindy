@@ -8,6 +8,7 @@
   import SignaturesSettings from "./SignaturesSettings.svelte";
   import IdentitiesSettings from "./IdentitiesSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
+  import GeneralSettings from "./GeneralSettings.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -35,6 +36,7 @@
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={onclose}><Icon name="x" /></button>
     </header>
     <div class="body">
+      <GeneralSettings />
       <section aria-labelledby="language-heading">
         <h3 id="language-heading">{tr("Language", "Idioma")}</h3>
         <select class="select" aria-labelledby="language-heading" value={currentLocale()} onchange={(event) => setLocale(event.currentTarget.value as "en" | "es-419")}>

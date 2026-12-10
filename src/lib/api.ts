@@ -8,11 +8,13 @@ import type {
   FlagName,
   Folder,
   FolderStatus,
+  GeneralSettings,
   MailChangedEvent,
   MessageDetail,
   MessagePage,
   NewMailEvent,
   NewPasswordAccount,
+  OpenMessageTarget,
   OutgoingMessage,
   AttachmentFile,
   DraftDetail,
@@ -78,6 +80,10 @@ export const api = {
     call<UnifiedPage>("list_unified_inbox", { pageSize, cursor }),
   getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
   setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
+  getGeneralSettings: () => call<GeneralSettings>("get_general_settings"),
+  setKeepInTray: (enabled: boolean) => call<null>("set_keep_in_tray", { enabled }),
+  setAutostart: (enabled: boolean) => call<null>("set_autostart", { enabled }),
+  setTrayUnread: (count: number) => call<null>("set_tray_unread", { count }),
   searchMessages: (accountId: string, folder: string, query: string) =>
     call<MessagePage>("search_messages", { accountId, folder, query }),
   getMessage: (accountId: string, folder: string, uid: number, allowRemoteImages = false) =>
@@ -124,6 +130,19 @@ export async function onMailEvents(handlers: {
   const offs = await Promise.all([
     listen<MailChangedEvent>("mail:changed", (e) => handlers.changed(e.payload)),
     listen<NewMailEvent>("mail:new", (e) => handlers.fresh(e.payload)),
+  ]);
+  return () => offs.forEach((off) => off());
+}
+
+/** Subscribes to tray and notification-click events. A no-op outside Tauri. */
+export async function onShellEvents(handlers: {
+  openMessage: (target: OpenMessageTarget) => void;
+  compose: () => void;
+}): Promise<() => void> {
+  if (!isTauri) return () => {};
+  const offs = await Promise.all([
+    listen<OpenMessageTarget>("shell:open-message", (e) => handlers.openMessage(e.payload)),
+    listen<null>("shell:compose", () => handlers.compose()),
   ]);
   return () => offs.forEach((off) => off());
 }

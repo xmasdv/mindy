@@ -15,6 +15,7 @@ pub mod paging;
 pub mod sanitize;
 pub mod signatures;
 pub mod smtp;
+pub mod shell;
 pub mod state;
 pub mod store;
 pub mod trusted;
@@ -24,6 +25,7 @@ pub mod watch;
 use std::sync::Arc;
 
 use tauri::Manager;
+use tauri_plugin_notification::NotificationExt;
 use base64::Engine;
 
 fn updater_trusted(config: Option<&serde_json::Value>) -> bool {
@@ -80,6 +82,21 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        // A login launch passes --minimized so Mindy starts in the tray.
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![shell::MINIMIZED_FLAG]),
+        ))
+        .on_window_event(|window, event| {
+            // Closing the main window keeps Mindy running in the tray (when set).
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == shell::MAIN_WINDOW
+                && window.try_state::<shell::GeneralSettings>().is_some_and(|s| s.keep_in_tray())
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .setup(|app| {
             #[cfg(desktop)]
             if updater_trusted(app.config().plugins.0.get("updater")) {
@@ -102,6 +119,25 @@ pub fn run() {
             ));
             app.manage(notifications::NotificationSettings::new(notifications::SettingsStore::new(&dir)));
             app.manage(language::Language::new(&dir));
+            app.manage(shell::GeneralSettings::new(&dir));
+            app.manage(shell::NotificationTargets::default());
+            app.manage(shell::TrayState::default());
+            // Clicking a desktop notification brings Mindy forward and opens its message.
+            let handle = app.handle().clone();
+            app.notification().on_action(move |performed| {
+                if performed.action_id() == "tap" {
+                    shell::notification_clicked(&handle, performed.notification().map(|n| n.id()));
+                }
+            })?;
+            // The window starts hidden; a login launch (--minimized) keeps it in the
+            // tray. Without a tray icon it is always shown so Mindy stays reachable.
+            let tray = shell::create_tray(app.handle());
+            if let Err(e) = &tray {
+                eprintln!("mindy: could not create the tray icon: {e}");
+            }
+            if tray.is_err() || !shell::launched_minimized(std::env::args()) {
+                shell::show_main(app.handle());
+            }
             // One background INBOX watcher per account (IMAP IDLE).
             let watchers = watch::Watchers::default();
             for id in &account_ids {
@@ -112,6 +148,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             updater_configured,
+            shell::get_general_settings,
+            shell::set_keep_in_tray,
+            shell::set_autostart,
+            shell::set_tray_unread,
             commands::list_accounts,
             commands::google_sign_in_available,
             commands::add_password_account,

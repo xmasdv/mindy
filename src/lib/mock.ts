@@ -115,6 +115,7 @@ const store = new Map<string, MockMessage[]>();
 // Browser preview only: what a server draft holds beyond a normal message.
 const draftExtras = new Map<number, { bcc: Address[]; identityId: string | null; inReplyTo: string | null }>();
 let notificationsEnabled = true;
+const general = { keepInTray: true, autostart: false };
 let nextUid = 5000;
 
 function makeMessages(folder: string, count: number): MockMessage[] {
@@ -279,6 +280,16 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return notificationsEnabled;
     case "set_notifications_enabled":
       notificationsEnabled = Boolean(args.enabled);
+      return null;
+    case "get_general_settings":
+      return { ...general };
+    case "set_keep_in_tray":
+      general.keepInTray = Boolean(args.enabled);
+      return null;
+    case "set_autostart":
+      general.autostart = Boolean(args.enabled);
+      return null;
+    case "set_tray_unread":
       return null;
     case "search_messages": {
       const q = str(args, "query").toLowerCase();

@@ -37,7 +37,7 @@ Open the account's **options** menu in the sidebar and choose **Remove account�
 
 ## Notifications
 
-While Mindy runs, it keeps one extra connection per account (IMAP IDLE) to learn about new INBOX mail right away. It shows a desktop notification such as "sender: subject", or a single summary when more than three messages arrive together. Toggle **Notifications on/off** in the sidebar; only that choice is saved. Even with notifications off, unread badges stay current. Mindy must be running (minimized is fine), and clicking a notification is handled by the operating system. If the connection drops, Mindy reconnects automatically with a growing delay (up to five minutes) and reports mail that arrived meanwhile.
+While Mindy runs, it keeps one extra connection per account (IMAP IDLE) to learn about new INBOX mail right away. It shows a desktop notification such as "sender: subject", or a single summary when more than three messages arrive together. Toggle **Notifications on/off** in the sidebar; only that choice is saved. Even with notifications off, unread badges stay current. Mindy must be running (minimized is fine), and clicking a notification brings Mindy to the front (restoring it if minimized or in the tray) and opens that message; for a summary notice ("N new messages") it opens that account's Inbox. Windows only reports a click while the notification is still on screen, not after it moved to the Action Center, and then Mindy is not brought forward. If the connection drops, Mindy reconnects automatically with a growing delay (up to five minutes) and reports mail that arrived meanwhile.
 
 ## Reading messages
 
@@ -117,6 +117,10 @@ In an open message choose **Print / Save PDF**. The system print dialog opens, w
 ## Appearance
 
 **Settings → Appearance** offers **Light**, **Dark** and **System** (follows your operating system, the default). The choice is stored in the app's local UI storage. Message HTML always renders on a white sheet to stay readable.
+
+## General
+
+In **Settings → General**: **Keep Mindy in the tray when closed** (on by default) keeps Mindy running in the notification area when you close the window, so new-mail alerts continue. The tray icon's tooltip shows the unread total; left-click shows the window, and the right-click menu has **Open Mindy**, **Compose** and **Quit** (the only way to exit while this is on). **Start with Windows** (off by default) launches Mindy minimized in the tray when you sign in. Only the tray choice is saved by Mindy; the startup choice is the Windows autostart entry.
 
 ## Language
 
