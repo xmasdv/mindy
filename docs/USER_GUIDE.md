@@ -127,6 +127,16 @@ In an open message choose **Print / Save PDF**. The system print dialog opens, w
 
 In **Settings → General**: **Keep Mindy in the tray when closed** (on by default) keeps Mindy running in the notification area when you close the window, so new-mail alerts continue. The tray icon's tooltip shows the unread total; left-click shows the window, and the right-click menu has **Open Mindy**, **Compose** and **Quit** (the only way to exit while this is on). **Start with Windows** (off by default) launches Mindy minimized in the tray when you sign in. Only the tray choice is saved by Mindy; the startup choice is the Windows autostart entry.
 
+## View
+
+**Settings → View** sets the message list density and the reading pane position.
+
+- **Comfortable** shows a colored avatar with the sender's initials, the sender, time, subject and a one- or two-line preview of the body. **Compact** shows one line per message without avatar or preview.
+- Messages are grouped under date headers (Today, Yesterday, This week, This month, then by month and year) that stay visible while you scroll.
+- In **All inboxes** a small colored dot marks each message's account; hover it to see the account.
+- The reading pane can be on the **Right**, **Bottom**, or **Hidden** (the message then opens in place of the list; close it with <kbd>Esc</kbd>).
+- Previews are read from the first few KB of each message without marking it as read, and are never stored. If one can't be fetched the row simply shows no preview.
+
 ## Language
 
 Mindy defaults to Español (Latinoamérica). Choose English or Español on the welcome screen or in **Settings → Language**; it applies immediately, including notification text. Want another language? See [TRANSLATING.md](TRANSLATING.md).

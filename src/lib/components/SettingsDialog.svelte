@@ -10,6 +10,7 @@
   import UpdateSettings from "./UpdateSettings.svelte";
   import GeneralSettings from "./GeneralSettings.svelte";
   import ReadingSettings from "./ReadingSettings.svelte";
+  import ViewSettings from "./ViewSettings.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -59,6 +60,7 @@
       </section>
 
       <ReadingSettings />
+      <ViewSettings />
 
       <section aria-labelledby="privacy">
         <h3 id="privacy">{tr("Privacy", "Privacidad")}</h3>

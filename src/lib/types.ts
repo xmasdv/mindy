@@ -69,6 +69,8 @@ export interface MessageSummary {
   flagged: boolean;
   answered: boolean;
   size: number;
+  /** Plain-text body snippet (≤ 200 chars); absent when it could not be fetched. */
+  preview?: string;
 }
 
 /** Per-account offsets for "Load more" in the unified inbox (Rust `Cursor`). */

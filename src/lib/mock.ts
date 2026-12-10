@@ -166,10 +166,15 @@ function folderMessages(accountId: string, folder: string): MockMessage[] {
   return list;
 }
 
+/** Same rules as the backend: whitespace collapsed, at most 200 characters. */
+function previewOf(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
 function summary(m: MockMessage): MessageSummary {
   const { uid, subject, from, to, date, seen, flagged, answered, size } = m;
   // Preview only: the list knows which messages carry attachments (see the detail below).
-  return { uid, subject, from, to, date, seen, flagged, answered, size, hasAttachments: uid % 4 === 0 } as MessageSummary;
+  return { uid, subject, from, to, date, seen, flagged, answered, size, hasAttachments: uid % 4 === 0, preview: previewOf(m.text) } as MessageSummary;
 }
 
 function sorted(list: MockMessage[]) {

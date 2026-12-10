@@ -100,6 +100,9 @@ pub struct MessageSummary {
     pub flagged: bool,
     pub answered: bool,
     pub size: u32,
+    /// Plain-text snippet of the body (≤ 200 chars); absent when it could not be fetched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
 }
 
 /// Unread and total message counts of a folder, from IMAP STATUS.

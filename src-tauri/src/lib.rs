@@ -12,6 +12,7 @@ pub mod model;
 pub mod notifications;
 pub mod oauth;
 pub mod paging;
+pub mod preview;
 pub mod sanitize;
 pub mod signatures;
 pub mod smtp;

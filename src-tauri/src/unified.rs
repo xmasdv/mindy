@@ -173,6 +173,7 @@ mod tests {
             flagged: false,
             answered: false,
             size: 0,
+            preview: None,
         }
     }
 
