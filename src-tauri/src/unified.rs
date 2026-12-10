@@ -93,7 +93,7 @@ fn timestamp(summary: &MessageSummary) -> Option<DateTime<FixedOffset>> {
 
 /// Newest first: later date, then higher UID, then account id for a stable
 /// order. Messages without a date count as the oldest.
-fn newest_first(a: &MessageSummary, a_account: &str, b: &MessageSummary, b_account: &str) -> Ordering {
+pub(crate) fn newest_first(a: &MessageSummary, a_account: &str, b: &MessageSummary, b_account: &str) -> Ordering {
     timestamp(b)
         .cmp(&timestamp(a))
         .then_with(|| b.uid.cmp(&a.uid))

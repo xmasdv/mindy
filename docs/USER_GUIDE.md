@@ -34,7 +34,7 @@ Open the account's **options** menu in the sidebar and choose **Remove account�
 - Each account shows its folders with **unread counts** from the server. Select a folder to list its messages, newest first; choose **Load more** at the bottom for older messages.
 - The sidebar starts with **Inboxes** (one row per account with its address, a Gmail, Outlook or generic icon chosen from its mail server, and its unread count), then **Favorites**, then each account's collapsible folder tree.
 - **Favorites** holds virtual views across all accounts' INBOX: **Unread** and **Flagged** are searched on the server each time you open them (newest 100 per account; the cached headers are shown first while it runs), and **All inboxes** (below).
-- With two or more accounts, **All inboxes** appears and merges every account's INBOX, newest first. If one account is unreachable, Mindy reports which one and still shows the others; use **Retry**. Search is available per folder, so open a folder to search.
+- With two or more accounts, **All inboxes** appears and merges every account's INBOX, newest first. If one account is unreachable, Mindy reports which one and still shows the others; use **Retry**. Searching from here covers all accounts (see [Search all accounts](#search-all-accounts)).
 - **Refresh** (the refresh button, <kbd>F5</kbd> or <kbd>Ctrl</kbd>+<kbd>T</kbd>) re-reads the current folder. Use an account's **Refresh folders** option to reload its folder list.
 
 ## Notifications
@@ -61,7 +61,21 @@ Manage trusted senders in **Settings → Privacy and security**: the list shows 
 
 ## Searching
 
-Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> or <kbd>/</kbd>, type a query, and press **Enter**. The search runs on the server in the current folder and shows the newest 100 matches. **Clear search** (the × button) returns to the folder. Open a specific folder first when you are in **All inboxes**.
+Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> or <kbd>/</kbd>, type a query, and press **Enter**. The search runs on the server in the current folder and shows the newest 100 matches. **Clear search** (the × button) returns to the folder. In **All inboxes** (and the Unread and Flagged views) the same box searches **all your accounts at once**; see [Search all accounts](#search-all-accounts).
+
+### Search all accounts
+
+When a unified view is open, the search box says **Search all accounts**. Type a query and press **Enter**; Mindy searches every account on its server at the same time and shows the newest 200 matches together as **Search results**, each row marked with its account's color. Open, reply, move or delete them like any other message. Nothing is stored beyond the local header index rules (see [Local header index](#local-header-index)): results are searched on the server every time.
+
+Click **Filters** next to the box to narrow the search (filters can also be used without any text):
+
+- **Search in**: **Inboxes** (the default) or **All folders**. All folders also searches every other folder of each account but skips Trash, Junk and "All Mail" folders, and can take longer. Your choice is remembered.
+- **From**: the sender contains this text.
+- **Date**: any time, last 7 days, last 30 days, this year, or since a date you pick.
+- **With attachments**: *approximate*. Mindy asks the server for messages whose top-level type is `multipart/mixed`, which usually, but not always, means they carry files; some messages with files are missed and some without files match. The results banner reminds you.
+- **Unread**.
+
+If one account cannot be searched, Mindy says which one and still shows the others; use **Retry**. **Clear search** (×) returns to **All inboxes**.
 
 ## Writing messages
 
@@ -106,7 +120,7 @@ When you press **Send**, Mindy waits **five seconds** before contacting the SMTP
 - **Right-click** a message (or press <kbd>Shift</kbd>+<kbd>F10</kbd> / the Menu key on the list) for **Reply**, **Reply all**, **Forward**, **Mark as read/unread**, **Flag**, **Archive**, **Mark as junk**, **Move to…** (submenu with the account's folders) and **Delete**. If the message is part of the selection the action applies to the whole selection; otherwise only to that message. Reply and Forward need a single message. <kbd>Esc</kbd> or a click elsewhere closes the menu.
 - **Quick filters** above the list (**All**, **Unread**, **Flagged**, **With attachments**) filter only the messages already loaded; the count line says so. They reset when you change folder. Attachment information is only known for messages you have opened.
 - <kbd>Ctrl</kbd>+<kbd>A</kbd> selects all visible messages and <kbd>Esc</kbd> clears the selection, only while the list has focus (never while typing in a field).
-- Single-message shortcuts: <kbd>M</kbd> toggles read, <kbd>S</kbd> stars, <kbd>Delete</kbd> deletes.
+- Single-message shortcuts (default Mindy style): <kbd>M</kbd> toggles read, <kbd>S</kbd> stars, <kbd>Delete</kbd> deletes. Other styles are available; see [Keyboard shortcuts](#keyboard-shortcuts).
 - Moves and deletes are never retried automatically after a connection loss, since the server may already have applied them; check the folder before trying again.
 
 ## Managing folders
@@ -126,7 +140,7 @@ In an open message choose **Print / Save PDF**. The system print dialog opens, w
 
 ## General
 
-In **Settings → General**: **Keep Mindy in the tray when closed** (on by default) keeps Mindy running in the notification area when you close the window, so new-mail alerts continue. The tray icon's tooltip shows the unread total; left-click shows the window, and the right-click menu has **Open Mindy**, **Compose** and **Quit** (the only way to exit while this is on). **Start with Windows** (off by default) launches Mindy minimized in the tray when you sign in. Only the tray choice is saved by Mindy; the startup choice is the Windows autostart entry.
+In **Settings → General**: **Keep Mindy in the tray when closed** (on by default) keeps Mindy running in the notification area when you close the window, so new-mail alerts continue. The tray icon's tooltip shows the unread total; left-click shows the window, and the right-click menu has **Open Mindy**, **Compose** and **Quit** (the only way to exit while this is on). **Start with Windows** (off by default) launches Mindy minimized in the tray when you sign in. **Keyboard** picks the shortcut style (see [Keyboard shortcuts](#keyboard-shortcuts)). Only the tray choice is saved by Mindy; the startup choice is the Windows autostart entry.
 
 ## View
 
@@ -150,6 +164,8 @@ Mindy defaults to Español (Latinoamérica). Choose English or Español on the w
 
 Press <kbd>?</kbd> or <kbd>Ctrl</kbd>+<kbd>/</kbd> in the app to see this list. On macOS, <kbd>Cmd</kbd> works wherever <kbd>Ctrl</kbd> is shown. Single-letter keys are disabled while you type or when a dialog is open.
 
+Choose a style in **Settings → General → Keyboard**: **Mindy** (the default, below), **Outlook** or **Gmail**. The choice is saved on this computer, and the help overlay (<kbd>?</kbd>) always shows the active style. The tables here list Mindy's style first, then the two alternatives.
+
 | Group | Action | Keys |
 |---|---|---|
 | Messages | New message | <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>M</kbd> |
@@ -168,7 +184,39 @@ Press <kbd>?</kbd> or <kbd>Ctrl</kbd>+<kbd>/</kbd> in the app to see this list. 
 | General | Close message, composer or dialog | <kbd>Esc</kbd> |
 | General | Keyboard shortcuts help | <kbd>Ctrl</kbd>+<kbd>/</kbd>, <kbd>?</kbd> |
 
-The source of truth is [`src/lib/shortcuts.ts`](../src/lib/shortcuts.ts). Mindy intercepts <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> and <kbd>Ctrl</kbd>+<kbd>N</kbd> so the embedded webview's reload, find and new-window defaults never run.
+### Outlook style
+
+| Action | Keys |
+|---|---|
+| New message | <kbd>Ctrl</kbd>+<kbd>N</kbd> |
+| Reply / Reply all / Forward | <kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> / <kbd>Ctrl</kbd>+<kbd>F</kbd> |
+| Mark as read / unread | <kbd>Ctrl</kbd>+<kbd>Q</kbd> / <kbd>Ctrl</kbd>+<kbd>U</kbd> |
+| Delete / Archive | <kbd>Delete</kbd> / <kbd>Backspace</kbd> |
+| Move to… (opens the Move menu on the current message) | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> |
+| Flag / unflag | <kbd>Insert</kbd> |
+| Search | <kbd>Ctrl</kbd>+<kbd>E</kbd> |
+| Next / previous / open | <kbd>↓</kbd> / <kbd>↑</kbd> / <kbd>Enter</kbd> |
+| Get messages | <kbd>F5</kbd>, <kbd>F9</kbd> |
+
+### Gmail style
+
+| Action | Keys |
+|---|---|
+| Compose | <kbd>C</kbd> |
+| Reply / Reply all / Forward | <kbd>R</kbd> / <kbd>A</kbd> / <kbd>F</kbd> |
+| Archive | <kbd>E</kbd> |
+| Delete | <kbd>#</kbd>, <kbd>Delete</kbd> |
+| Star / unstar | <kbd>S</kbd> |
+| Mark as read / unread | <kbd>Shift</kbd>+<kbd>I</kbd> / <kbd>Shift</kbd>+<kbd>U</kbd> |
+| Select / unselect the current message | <kbd>X</kbd> |
+| Next / previous | <kbd>J</kbd>, <kbd>↓</kbd> / <kbd>K</kbd>, <kbd>↑</kbd> |
+| Open message | <kbd>O</kbd>, <kbd>Enter</kbd> |
+| Search | <kbd>/</kbd> |
+| Get messages | <kbd>F5</kbd> |
+
+In every style, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends, <kbd>Esc</kbd> closes, and <kbd>?</kbd> or <kbd>Ctrl</kbd>+<kbd>/</kbd> shows help. Single-key shortcuts (such as Gmail's letters or Outlook's <kbd>Backspace</kbd>) never fire while you type in a field or the editor, or while a dialog is open.
+
+The source of truth is [`src/lib/shortcuts.ts`](../src/lib/shortcuts.ts). Mindy intercepts <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> and <kbd>Ctrl</kbd>+<kbd>N</kbd> so the embedded webview's reload, find and new-window defaults never run, even in styles that do not use those keys.
 
 ## Updates
 

@@ -315,6 +315,34 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
       return { messages: all.slice(0, limit), cursor: null, failures: [], total: all.length } satisfies UnifiedPage;
     }
+    case "search_all": {
+      const filters = (args.filters ?? {}) as { from?: string | null; since?: string | null; hasAttachments?: boolean; unread?: boolean };
+      const scope = str(args, "scope");
+      const q = str(args, "query").trim().toLowerCase();
+      const from = (filters.from ?? "").trim().toLowerCase();
+      const since = filters.since ? new Date(`${filters.since}T00:00:00`).getTime() : null;
+      if (!q && !from && since === null && !filters.hasAttachments && !filters.unread) throw "Type something to search for or choose a filter.";
+      if (since !== null && Number.isNaN(since)) throw "The date filter must look like 2025-07-01.";
+      const folders = scope === "all"
+        ? foldersFor().filter((f) => f.selectable && f.role !== "trash" && f.role !== "junk").map((f) => f.path)
+        : ["INBOX"];
+      // Simulated: attachments are approximated like the real server search (here: the preview's rule).
+      const found = accounts.flatMap((a) =>
+        folders.flatMap((folder) =>
+          folderMessages(a.id, folder)
+            .filter((m) => {
+              const s = summary(m);
+              if (filters.unread && m.seen) return false;
+              if (filters.hasAttachments && !s.hasAttachments) return false;
+              if (since !== null && Date.parse(m.date ?? "") < since) return false;
+              if (from && !m.from.some((p) => `${p.name ?? ""} ${p.email}`.toLowerCase().includes(from))) return false;
+              return !q || m.subject.toLowerCase().includes(q) || m.text.toLowerCase().includes(q) || m.from.some((p) => `${p.name ?? ""} ${p.email}`.toLowerCase().includes(q));
+            })
+            .map((m) => ({ ...summary(m), accountId: a.id, folder, uidValidity: MOCK_UID_VALIDITY })),
+        ),
+      ).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+      return { messages: found.slice(0, 200), cursor: null, failures: [], total: found.length } satisfies UnifiedPage;
+    }
     case "get_notifications_enabled":
       return notificationsEnabled;
     case "set_notifications_enabled":

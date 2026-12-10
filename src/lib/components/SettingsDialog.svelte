@@ -22,7 +22,7 @@
   let current = $state<SettingsCategory>(setLastCategory(initial ?? getLastCategory()));
 
   const META: Record<SettingsCategory, { icon: string; title: () => string; desc: () => string }> = {
-    general: { icon: "settings", title: () => tr("General", "General"), desc: () => tr("Startup, tray and language.", "Inicio, bandeja e idioma.") },
+    general: { icon: "settings", title: () => tr("General", "General"), desc: () => tr("Startup, tray, keyboard and language.", "Inicio, bandeja, teclado e idioma.") },
     appearance: { icon: "all", title: () => tr("Appearance", "Apariencia"), desc: () => tr("Theme, list density and reading pane.", "Tema, densidad de la lista y panel de lectura.") },
     reading: { icon: "mail", title: () => tr("Reading", "Lectura"), desc: () => tr("When messages are marked as read and how remote images behave.", "Cuándo se marcan como leídos los mensajes y cómo se tratan las imágenes remotas.") },
     notifications: { icon: "bell", title: () => tr("Notifications", "Notificaciones"), desc: () => tr("Desktop alerts for new mail.", "Avisos de escritorio para correo nuevo.") },

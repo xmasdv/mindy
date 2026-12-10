@@ -9,7 +9,9 @@
   import Toasts from "#lib/components/Toasts.svelte";
   import Welcome from "#lib/components/Welcome.svelte";
   import ShortcutsDialog from "#lib/components/ShortcutsDialog.svelte";
-  import { matchShortcut } from "#lib/shortcuts";
+  import { blocksWebViewDefault, matchShortcut } from "#lib/shortcuts";
+  import { keyboard } from "#lib/keyboard.svelte";
+  import { actionRows } from "#lib/list-actions";
   import { mail } from "#lib/store.svelte";
   import { ui } from "#lib/ui.svelte";
   import { view } from "#lib/view.svelte";
@@ -105,8 +107,12 @@
       !!mail.compose || mail.addAccountOpen || ui.settingsOpen || ui.shortcutsOpen || !!document.querySelector("dialog[open]");
     const target = event.target as HTMLElement | null;
     const typing = isEditable(target);
-    const match = matchShortcut(event, { typing, modalOpen });
-    if (!match) return;
+    const match = matchShortcut(event, { typing, modalOpen }, keyboard.preset);
+    if (!match) {
+      // A preset can leave Ctrl+R, Ctrl+F… unmapped; the WebView's own action must still not run.
+      if (blocksWebViewDefault(event)) event.preventDefault();
+      return;
+    }
 
     const modified = event.ctrlKey || event.metaKey || /^F\d+$/.test(event.key);
     // Plain keys on menus and focused controls keep their own meaning
@@ -144,8 +150,22 @@
       case "toggleRead":
         if (cursor !== null) mail.toggleRead(cursor);
         break;
+      case "markRead":
+      case "markUnread":
+        if (cursor !== null) for (const row of actionRows(cursor, mail.selectedRows)) void mail.setSeen(row, match.id === "markRead");
+        break;
       case "toggleStar":
         if (cursor !== null) void mail.toggleFlag(cursor);
+        break;
+      case "archive":
+        if (cursor !== null) void mail.moveToSpecial("archive", actionRows(cursor, mail.selectedRows));
+        break;
+      case "move":
+        // The message list opens its "Move to…" menu on the cursor row.
+        if (cursor !== null) window.dispatchEvent(new CustomEvent("mindy:move"));
+        break;
+      case "toggleSelect":
+        if (mail.cursorUid !== null) mail.selectRow(mail.cursorUid, true, false);
         break;
       case "delete":
         if (cursor !== null) mail.requestDelete(cursor);

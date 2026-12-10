@@ -26,12 +26,15 @@ use crate::signatures::{Signature, SignatureStore, Signatures};
 use crate::smtp;
 use crate::state::AppState;
 use crate::trusted::TrustedSenders;
+use crate::search::{build_criteria, merge_hits, SearchFilters, SearchScope, MAX_RESULTS};
 use crate::unified::{self, AccountPage, Criterion, Cursor, UnifiedFailure, UnifiedPage};
 use crate::watch::Watchers;
 
 const GMAIL_IMAP_HOST: &str = "imap.gmail.com";
 const SEARCH_LIMIT: usize = 100;
 const MAX_PAGE_SIZE: u32 = 200;
+/// Searching every folder of an account takes longer than reading one INBOX page.
+const SEARCH_ALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 /// One unreachable account must not stall the whole unified inbox.
 const UNIFIED_ACCOUNT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -340,6 +343,58 @@ pub async fn search_unified(
     }
     let merged = unified::merge(pages, limit);
     Ok(UnifiedPage { messages: merged.messages, cursor: None, failures, total })
+}
+
+/// Searches every account at once (INBOX only, or every folder), newest first,
+/// at most `search::MAX_RESULTS` in total. Accounts that fail are reported in
+/// `failures`; results are searched on the server and never stored.
+#[tauri::command]
+pub async fn search_all(
+    state: State<'_, AppState>,
+    query: String,
+    filters: SearchFilters,
+    scope: SearchScope,
+) -> AppResult<UnifiedPage> {
+    let criteria = build_criteria(&query, &filters)?;
+    let criteria = &criteria;
+    let state = &*state;
+    let accounts = state.accounts().await;
+    let results = futures::future::join_all(accounts.iter().map(|account| {
+        let id = account.id.clone();
+        async move {
+            let searched = tokio::time::timeout(
+                SEARCH_ALL_TIMEOUT,
+                state.with_session(&id, |s| {
+                    let id = id.clone();
+                    Box::pin(async move {
+                        imap::search_account(s, &id, scope, criteria, MAX_RESULTS).await
+                    })
+                }),
+            )
+            .await
+            .unwrap_or_else(|_| Err(AppError::Network("the server did not answer in time".into())));
+            (id, searched)
+        }
+    }))
+    .await;
+
+    let mut all_hits = Vec::new();
+    let mut failures = Vec::new();
+    let mut total = 0u32;
+    for (account_id, searched) in results {
+        match searched {
+            Ok((hits, errors)) => {
+                total = hits.iter().fold(total, |t, h| t.saturating_add(h.found));
+                all_hits.extend(hits);
+                if !errors.is_empty() {
+                    failures.push(UnifiedFailure { account_id, error: errors.join("; ") });
+                }
+            }
+            Err(e) => failures.push(UnifiedFailure { account_id, error: e.to_string() }),
+        }
+    }
+    let messages = merge_hits(all_hits, MAX_RESULTS);
+    Ok(UnifiedPage { messages, cursor: None, failures, total })
 }
 
 #[tauri::command]
