@@ -141,11 +141,12 @@
 
   {#if mail.selectedRows.length}
     <div class="batch" role="toolbar" aria-label={tr("Selected message actions", "Acciones de mensajes seleccionados")}>
-      <span>{tr(`${mail.selectedRows.length} selected`, `${mail.selectedRows.length} seleccionados`)}</span>
+      <span class="count">{tr(`${mail.selectedRows.length} selected`, `${mail.selectedRows.length} seleccionados`)}</span>
+      <button class="btn quiet" type="button" onclick={() => (mail.selectedRows = [])}>{tr("Clear", "Quitar selección")}</button>
       <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} onclick={() => mail.moveToSpecial("archive")}>{tr("Archive", "Archivar")}</button>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} onclick={() => mail.moveToSpecial("junk")}>{tr("Mark as junk", "Marcar como correo no deseado")}</button>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(true)}>{tr("Mark read", "Marcar como leído")}</button>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(false)}>{tr("Mark unread", "Marcar como no leído")}</button>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} title={tr("Mark as junk", "Marcar como correo no deseado")} onclick={() => mail.moveToSpecial("junk")}>{tr("Junk", "No deseado")}</button>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy} title={tr("Mark read", "Marcar como leído")} onclick={() => mail.setSelectedSeen(true)}>{tr("Read", "Leído")}</button>
+      <button class="btn quiet" type="button" disabled={mail.batchBusy} title={tr("Mark unread", "Marcar como no leído")} onclick={() => mail.setSelectedSeen(false)}>{tr("Unread", "No leído")}</button>
       <select aria-label={tr("Move selected to folder", "Mover selección a carpeta")} bind:value={moveTarget} disabled={mail.batchBusy || !mail.selectionAccount}>
         <option value="">{tr("Move to…", "Mover a…")}</option>
         {#each moveFolders as target (target.path)}<option value={target.path}>{target.role ? folderLabel(target) : target.path}</option>{/each}
@@ -231,7 +232,7 @@
             mail.clickRow(row, event.ctrlKey || event.metaKey, event.shiftKey);
           }}
         >
-          <input type="checkbox" class="select" aria-label={tr(`Select ${m.subject || "(no subject)"}`, `Seleccionar ${m.subject || "(sin asunto)"}`)} checked={mail.selectedRows.includes(row)} onclick={(event) => { event.stopPropagation(); mail.selectRow(row, true, event.shiftKey); }} />
+          <input type="checkbox" class="row-check" aria-label={tr(`Select ${m.subject || "(no subject)"}`, `Seleccionar ${m.subject || "(sin asunto)"}`)} checked={mail.selectedRows.includes(row)} onclick={(event) => { event.stopPropagation(); mail.selectRow(row, true, event.shiftKey); }} />
           <span class="dot" aria-hidden="true"></span>
           <div class="line1">
             <span class="from">{sender(m)}</span>
@@ -364,9 +365,20 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: var(--space-1);
-    padding: var(--space-2);
+    gap: 2px var(--space-1);
+    padding: var(--space-1) var(--space-2);
     font-size: var(--text-sm);
+  }
+  .batch .count {
+    font-weight: 600;
+    margin-inline-end: auto;
+  }
+  .batch .btn {
+    padding: 2px 8px;
+    min-height: 26px;
+  }
+  .batch select {
+    max-width: 140px;
   }
   .batch select { min-width: 0; max-width: 150px; }
   .banner {
@@ -440,10 +452,16 @@
     border-radius: 2px;
     background: var(--selection-edge);
   }
-  .select {
+  /* Not ".select": that global class styles <select> controls (full width, padding). */
+  .row-check {
     position: absolute;
     inset-inline-start: 8px;
     top: 12px;
+    width: 14px;
+    height: 14px;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
   }
   .dot {
     position: absolute;
