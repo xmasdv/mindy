@@ -18,7 +18,9 @@ import type {
   UnifiedCursor,
   UnifiedFailure,
   DraftRef,
+  WatcherStatusEvent,
 } from "./types";
+import { applyWatcherStatus } from "./types";
 
 export type UnifiedView = "all" | "unseen" | "flagged";
 
@@ -67,6 +69,8 @@ class MailStore {
   /** Unread counts from IMAP STATUS: account id -> folder path -> status. */
   status = $state<Record<string, Record<string, FolderStatus>>>({});
   notificationsEnabled = $state(true);
+  /** Accounts whose background mail watcher is failing, with the error. */
+  watcherErrors = $state<Record<string, string>>({});
 
   /** Addresses learned from loaded messages only, scoped to the account and session. */
   recipientMemory = $state<Record<string, Address[]>>({});
@@ -289,7 +293,13 @@ class MailStore {
     this.unlistenMail = await onMailEvents({
       changed: (e) => this.mailChanged(e.accountId, e.folder),
       fresh: (e) => void this.refreshStatus(e.accountId),
+      status: (e) => this.watcherStatus(e),
     });
+  }
+
+  /** A watcher connected or failed; failures show as a warning on the account. */
+  watcherStatus(event: WatcherStatusEvent) {
+    this.watcherErrors = applyWatcherStatus(this.watcherErrors, event);
   }
 
   /** A watcher saw a change: update badges and, when it is on screen, the list. */

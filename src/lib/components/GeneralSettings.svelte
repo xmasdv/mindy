@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api } from "#lib/api";
+  import { api, errorMessage } from "#lib/api";
   import { applyGeneralSetting } from "#lib/app-shell";
   import { tr } from "#lib/locale.svelte";
   import { toasts } from "#lib/toast.svelte";
@@ -16,6 +16,15 @@
       settings = { keepInTray: true, autostart: false };
     }
   });
+
+  async function testNotification() {
+    try {
+      await api.sendTestNotification();
+      toasts.info(tr("Test notification sent. If you did not see it, check Windows notification settings.", "Notificación de prueba enviada. Si no la viste, revisa la configuración de notificaciones de Windows."));
+    } catch (e) {
+      toasts.error(tr(`Could not show the test notification: ${errorMessage(e)}`, `No se pudo mostrar la notificación de prueba: ${errorMessage(e)}`));
+    }
+  }
 
   async function change(key: keyof GeneralSettings, value: boolean, save: (value: boolean) => Promise<unknown>) {
     if (!settings || busy) return;
@@ -60,6 +69,13 @@
         onchange={(event) => change("autostart", event.currentTarget.checked, api.setAutostart)}
       />
     </label>
+    <div class="row">
+      <span class="text">
+        <span class="name">{tr("Notifications", "Notificaciones")}</span>
+        <span class="hint">{tr("Shows a test toast to check that Windows notifications work.", "Muestra una notificación de prueba para comprobar que las de Windows funcionan.")}</span>
+      </span>
+      <button type="button" onclick={testNotification}>{tr("Send test notification", "Enviar notificación de prueba")}</button>
+    </div>
   </div>
 </section>
 

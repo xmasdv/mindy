@@ -4,14 +4,15 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use async_imap::extensions::idle::IdleResponse;
+use async_imap::Session;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::watch;
 
-use crate::error::AppResult;
-use crate::imap::{self, ImapSession};
+use crate::drafts::Stream;
+use crate::error::{AppError, AppResult};
+use crate::imap;
 use crate::model::Account;
 use crate::notifications::{self, NewMessage, NotificationSettings};
 use crate::state::AppState;
@@ -37,15 +38,68 @@ pub fn new_uids(last_seen: u32, found: &[u32]) -> Vec<u32> {
     uids
 }
 
-/// IDLE is re-issued before this; Gmail drops idle connections at about 30
-/// minutes and RFC 2177 asks clients to re-issue at least every 29.
-pub const IDLE_REISSUE: Duration = Duration::from_secs(28 * 60);
+/// IDLE is re-issued this often. Well under the ~30 minute server and NAT
+/// timeouts, so a silently dead connection is noticed within minutes.
+pub const IDLE_REISSUE: Duration = Duration::from_secs(10 * 60);
 
 /// How often servers without IDLE are polled.
-pub const POLL_INTERVAL: Duration = Duration::from_secs(2 * 60);
+pub const POLL_INTERVAL: Duration = Duration::from_secs(60);
+
+/// The longest any single server exchange (connect, EXAMINE, FETCH, DONE,
+/// NOOP...) may take before the connection is considered dead.
+pub const OP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long to wait for the server to acknowledge DONE when stopping.
 const DONE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The time limits of one watched connection (shortened in tests).
+#[derive(Clone, Copy)]
+struct Timing {
+    op: Duration,
+    idle: Duration,
+    poll: Duration,
+    done: Duration,
+}
+
+const TIMING: Timing = Timing { op: OP_TIMEOUT, idle: IDLE_REISSUE, poll: POLL_INTERVAL, done: DONE_TIMEOUT };
+
+/// Fails with a connection error when `fut` does not finish within `limit`,
+/// so a hung server leads to a reconnect instead of a stuck watcher.
+async fn bounded<T, E: Into<AppError>>(
+    limit: Duration,
+    stage: &str,
+    fut: impl std::future::Future<Output = Result<T, E>>,
+) -> AppResult<T> {
+    match tokio::time::timeout(limit, fut).await {
+        Ok(result) => result.map_err(Into::into),
+        Err(_) => Err(AppError::Network(format!("the server stopped answering ({stage})"))),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WatchState {
+    Connected,
+    Idle,
+    Error(String),
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct StatusEvent {
+    account_id: String,
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+fn emit_status(app: &AppHandle, account_id: &str, state: WatchState) {
+    let (state, error) = match state {
+        WatchState::Connected => ("connected", None),
+        WatchState::Idle => ("idle", None),
+        WatchState::Error(e) => ("error", Some(e)),
+    };
+    let _ = app.emit("watcher:status", StatusEvent { account_id: account_id.to_string(), state, error });
+}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +147,7 @@ impl Watchers {
 async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<bool>) {
     let mut attempt = 0u32;
     let mut last_seen: Option<u32> = None;
+    let mut validity: Option<u32> = None;
     loop {
         if *cancel.borrow() {
             return;
@@ -101,9 +156,39 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
             Ok(account) => account,
             Err(_) => return, // the account was removed
         };
-        match watch_inbox(&app, &account, &mut last_seen, &mut attempt, &mut cancel).await {
+        let result = {
+            let mut on_new = |fresh: Vec<NewMessage>| {
+                announce_new(&app, &account, fresh);
+                let _ = app.emit(
+                    "mail:changed",
+                    ChangedEvent { account_id: account.id.clone(), folder: INBOX.to_string() },
+                );
+            };
+            let mut on_state = |state: WatchState| emit_status(&app, &account.id, state);
+            let outcome = async {
+                let session = bounded(TIMING.op, "connect", app.state::<AppState>().connect(&account)).await?;
+                watch_session(
+                    session,
+                    &mut last_seen,
+                    &mut validity,
+                    &mut attempt,
+                    &mut cancel,
+                    TIMING,
+                    &mut on_new,
+                    &mut on_state,
+                )
+                .await
+            }
+            .await;
+            outcome
+        };
+        match result {
             Ok(()) => return,
-            Err(e) => eprintln!("mindy: watcher for {} will reconnect: {e}", account.email),
+            Err(e) => {
+                let text = e.to_string();
+                crate::logging::log(&account.id, "watch", &text);
+                emit_status(&app, &account.id, WatchState::Error(text));
+            }
         }
         let delay = backoff_delay(attempt);
         attempt = attempt.saturating_add(1);
@@ -114,60 +199,63 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
     }
 }
 
-type Snapshot = (u32, Option<u32>, Option<u32>);
-
-async fn snapshot(session: &mut ImapSession) -> AppResult<Snapshot> {
-    let status = session.status(INBOX, "(MESSAGES UNSEEN UIDNEXT)").await?;
-    Ok((status.exists, status.unseen, status.uid_next))
-}
-
 /// One connection's lifetime: examine INBOX, then wait for changes (IDLE, or
-/// polling when the server lacks it). `Ok` means cancelled; `Err` means the
-/// connection must be rebuilt.
-async fn watch_inbox(
-    app: &AppHandle,
-    account: &Account,
+/// polling when the server lacks it) and fetch what is new after every wait.
+/// `Ok` means cancelled; `Err` means the connection must be rebuilt.
+///
+/// `last_seen` and `validity` outlive the connection: mail that arrived while
+/// disconnected is announced, unless UIDVALIDITY changed (UIDs were
+/// renumbered), which restarts from the mailbox's current end.
+#[allow(clippy::too_many_arguments)]
+async fn watch_session<S, N, T>(
+    mut session: Session<S>,
     last_seen: &mut Option<u32>,
+    validity: &mut Option<u32>,
     attempt: &mut u32,
     cancel: &mut watch::Receiver<bool>,
-) -> AppResult<()> {
-    let mut session = app.state::<AppState>().connect(account).await?;
-    let can_idle = session.capabilities().await?.has_str("IDLE");
-    let mailbox = session.examine(INBOX).await?;
+    timing: Timing,
+    on_new: &mut N,
+    on_state: &mut T,
+) -> AppResult<()>
+where
+    S: Stream,
+    N: FnMut(Vec<NewMessage>),
+    T: FnMut(WatchState),
+{
+    let can_idle = bounded(timing.op, "capability", session.capabilities()).await?.has_str("IDLE");
+    let mailbox = bounded(timing.op, "examine", session.examine(INBOX)).await?;
+    if mailbox.uid_validity.is_some() && *validity != mailbox.uid_validity {
+        if validity.is_some() {
+            *last_seen = None;
+        }
+        *validity = mailbox.uid_validity;
+    }
     let baseline = match mailbox.uid_next {
         Some(next) => next.saturating_sub(1),
-        None => imap::highest_uid(&mut session).await?,
+        None => bounded(timing.op, "baseline", imap::highest_uid(&mut session)).await?,
     };
     // Existing mail never notifies; after a reconnect, mail that arrived in
     // the meantime does.
     let mut last = *last_seen.get_or_insert(baseline);
-    let mut previous = if can_idle { None } else { Some(snapshot(&mut session).await?) };
     *attempt = 0;
+    on_state(WatchState::Connected);
 
-    let mut check = true;
-    let mut announce = false;
     loop {
-        if check {
-            let fresh = imap::fetch_new(&mut session, last).await?;
-            if let Some(newest) = fresh.last() {
-                last = newest.uid;
-                *last_seen = Some(last);
-                announce_new(app, account, fresh);
-                announce = true;
-            }
-            if announce {
-                let _ = app.emit(
-                    "mail:changed",
-                    ChangedEvent { account_id: account.id.clone(), folder: INBOX.to_string() },
-                );
-            }
+        // Always fetch after a wait: a timeout, or an EXISTS that arrived
+        // before IDLE started or while it was ending, must not be missed.
+        let fresh = bounded(timing.op, "fetch", imap::fetch_new(&mut session, last)).await?;
+        if let Some(newest) = fresh.last() {
+            last = newest.uid;
+            *last_seen = Some(last);
+            on_new(fresh);
         }
+        on_state(WatchState::Idle);
 
         if can_idle {
             let mut handle = session.idle();
-            handle.init().await?;
+            bounded(timing.op, "idle", handle.init()).await?;
             let outcome = {
-                let (wait, stop) = handle.wait_with_timeout(IDLE_REISSUE);
+                let (wait, stop) = handle.wait_with_timeout(timing.idle);
                 let outcome = tokio::select! {
                     r = wait => Some(r),
                     _ = cancel.changed() => None,
@@ -177,28 +265,23 @@ async fn watch_inbox(
             };
             let Some(response) = outcome else {
                 // Cancelled: end IDLE politely, but never hang on a dead link.
-                if let Ok(Ok(mut s)) = tokio::time::timeout(DONE_TIMEOUT, handle.done()).await {
-                    let _ = s.logout().await;
+                if let Ok(Ok(mut s)) = tokio::time::timeout(timing.done, handle.done()).await {
+                    let _ = tokio::time::timeout(timing.done, s.logout()).await;
                 }
                 return Ok(());
             };
-            let response = response?;
-            session = handle.done().await?;
-            check = matches!(response, IdleResponse::NewData(_));
+            response?;
+            session = bounded(timing.op, "idle done", handle.done()).await?;
         } else {
             tokio::select! {
-                _ = tokio::time::sleep(POLL_INTERVAL) => {}
+                _ = tokio::time::sleep(timing.poll) => {}
                 _ = cancel.changed() => {
-                    let _ = session.logout().await;
+                    let _ = tokio::time::timeout(timing.done, session.logout()).await;
                     return Ok(());
                 }
             }
-            session.noop().await?;
-            let now = snapshot(&mut session).await?;
-            check = previous != Some(now);
-            previous = Some(now);
+            bounded(timing.op, "noop", session.noop()).await?;
         }
-        announce = check;
     }
 }
 
@@ -211,7 +294,7 @@ fn announce_new(app: &AppHandle, account: &Account, messages: Vec<NewMessage>) {
             // The id lets a click find its message (see shell::notification_clicked).
             let id = app.state::<crate::shell::NotificationTargets>().register(&account.id, notice.uid);
             if let Err(e) = app.notification().builder().id(id).title(notice.title).body(notice.body).show() {
-                eprintln!("mindy: could not show a notification: {e}");
+                crate::logging::log(&account.id, "notification", &e.to_string());
             }
         }
     }
@@ -221,6 +304,182 @@ fn announce_new(app: &AppHandle, account: &Account, messages: Vec<NewMessage>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use async_imap::Client;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
+
+    const FAST: Timing = Timing {
+        op: Duration::from_millis(300),
+        idle: Duration::from_millis(100),
+        poll: Duration::from_millis(50),
+        done: Duration::from_millis(300),
+    };
+
+    /// A scripted IMAP server. `fetches` holds the UIDs each successive
+    /// `UID FETCH` returns; a command starting with `hang` is never answered.
+    struct Script {
+        idle: bool,
+        validity: u32,
+        uid_next: u32,
+        exists_before_plus: bool,
+        hang: &'static str,
+        fetches: Vec<Vec<u32>>,
+    }
+
+    impl Script {
+        fn new(fetches: Vec<Vec<u32>>) -> Self {
+            Script { idle: true, validity: 1, uid_next: 5, exists_before_plus: false, hang: "", fetches }
+        }
+    }
+
+    async fn serve(server: DuplexStream, script: Script) -> Vec<String> {
+        let (read, mut write) = tokio::io::split(server);
+        let mut read = BufReader::new(read);
+        let mut commands = Vec::new();
+        let mut fetches = script.fetches.into_iter();
+        let mut idle_tag = String::new();
+        loop {
+            let mut line = String::new();
+            if read.read_line(&mut line).await.unwrap() == 0 {
+                break;
+            }
+            let line = line.trim_end();
+            if line == "DONE" {
+                commands.push("DONE".to_string());
+                if script.hang != "DONE" {
+                    let _ = write.write_all(format!("{idle_tag} OK idle done\r\n").as_bytes()).await;
+                }
+                continue;
+            }
+            let (tag, command) = line.split_once(' ').unwrap();
+            commands.push(command.to_string());
+            if !script.hang.is_empty() && command.starts_with(script.hang) {
+                continue;
+            }
+            let response = if command == "CAPABILITY" {
+                format!("* CAPABILITY IMAP4rev1{}\r\n{tag} OK capability\r\n", if script.idle { " IDLE" } else { "" })
+            } else if command.starts_with("EXAMINE ") {
+                format!(
+                    "* 1 EXISTS\r\n* OK [UIDVALIDITY {}] ok\r\n* OK [UIDNEXT {}] next\r\n{tag} OK [READ-ONLY] done\r\n",
+                    script.validity, script.uid_next
+                )
+            } else if command.starts_with("UID FETCH ") {
+                let mut out = String::new();
+                for uid in fetches.next().unwrap_or_default() {
+                    out.push_str(&format!(
+                        "* {uid} FETCH (UID {uid} ENVELOPE (\"Mon, 1 Jan 2024 00:00:00 +0000\" \"Hi\" ((\"Bob\" NIL \"bob\" \"ex.com\")) NIL NIL NIL NIL NIL NIL NIL))\r\n"
+                    ));
+                }
+                format!("{out}{tag} OK fetch\r\n")
+            } else if command == "IDLE" {
+                idle_tag = tag.to_string();
+                format!("{}+ idling\r\n", if script.exists_before_plus { "* 2 EXISTS\r\n" } else { "" })
+            } else if command == "LOGOUT" {
+                format!("* BYE bye\r\n{tag} OK logout\r\n")
+            } else {
+                format!("{tag} OK done\r\n")
+            };
+            let _ = write.write_all(response.as_bytes()).await;
+        }
+        commands
+    }
+
+    struct Outcome {
+        result: AppResult<()>,
+        announced: Vec<NewMessage>,
+        commands: Vec<String>,
+        last_seen: Option<u32>,
+        validity: Option<u32>,
+    }
+
+    /// Watches until something is announced (then cancels), an error occurs,
+    /// or five seconds pass (a hang: the test fails).
+    async fn run_script(script: Script, last_seen: Option<u32>, validity: Option<u32>) -> Outcome {
+        let (client, server) = tokio::io::duplex(65536);
+        let server = tokio::spawn(serve(server, script));
+        let session = Client::new(client).login("user", "password").await.unwrap();
+        let (stop, mut cancel) = watch::channel(false);
+        let (mut last_seen, mut validity, mut attempt) = (last_seen, validity, 3u32);
+        let mut announced = Vec::new();
+        let result = {
+            let mut on_new = |m: Vec<NewMessage>| {
+                announced.extend(m);
+                let _ = stop.send(true);
+            };
+            let mut on_state = |_: WatchState| {};
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                watch_session(session, &mut last_seen, &mut validity, &mut attempt, &mut cancel, FAST, &mut on_new, &mut on_state),
+            )
+            .await
+            .expect("the watcher hung instead of failing")
+        };
+        let commands = server.await.unwrap();
+        Outcome { result, announced, commands, last_seen, validity }
+    }
+
+    fn uids(announced: &[NewMessage]) -> Vec<u32> {
+        announced.iter().map(|m| m.uid).collect()
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_answers_fetch_ends_in_a_connection_error() {
+        let out = run_script(Script { hang: "UID FETCH", ..Script::new(vec![]) }, None, None).await;
+        assert!(matches!(out.result, Err(AppError::Network(_))), "{:?}", out.result);
+        assert!(out.announced.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_acknowledges_idle_ends_in_a_connection_error() {
+        let out = run_script(Script { hang: "IDLE", ..Script::new(vec![]) }, None, None).await;
+        assert!(matches!(out.result, Err(AppError::Network(_))), "{:?}", out.result);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_acknowledges_done_ends_in_a_connection_error() {
+        let out = run_script(Script { hang: "DONE", ..Script::new(vec![]) }, None, None).await;
+        assert!(matches!(out.result, Err(AppError::Network(_))), "{:?}", out.result);
+        assert!(out.commands.contains(&"DONE".to_string()));
+    }
+
+    #[tokio::test]
+    async fn exists_sent_before_idle_starts_is_fetched_after_the_timeout() {
+        let script = Script { exists_before_plus: true, ..Script::new(vec![vec![4], vec![5]]) };
+        let out = run_script(script, None, None).await;
+        assert!(out.result.is_ok(), "{:?}", out.result);
+        assert_eq!(uids(&out.announced), [5]);
+        assert_eq!(out.last_seen, Some(5));
+        let fetches = out.commands.iter().filter(|c| c.starts_with("UID FETCH ")).count();
+        assert_eq!(fetches, 2);
+    }
+
+    #[tokio::test]
+    async fn a_server_without_idle_is_polled_with_fetch_not_status() {
+        let script = Script { idle: false, ..Script::new(vec![vec![4], vec![5]]) };
+        let out = run_script(script, None, None).await;
+        assert!(out.result.is_ok(), "{:?}", out.result);
+        assert_eq!(uids(&out.announced), [5]);
+        assert!(out.commands.iter().all(|c| !c.starts_with("STATUS") && c != "IDLE"));
+        assert!(out.commands.iter().any(|c| c == "NOOP"));
+    }
+
+    #[tokio::test]
+    async fn a_changed_uidvalidity_restarts_from_the_new_end_and_announces_new_mail() {
+        // The old numbering reached 99; the server now numbers from 5.
+        let script = Script { validity: 2, ..Script::new(vec![vec![4], vec![5]]) };
+        let out = run_script(script, Some(99), Some(1)).await;
+        assert!(out.result.is_ok(), "{:?}", out.result);
+        assert_eq!(uids(&out.announced), [5]);
+        assert_eq!(out.validity, Some(2));
+        assert!(out.commands.iter().any(|c| c == "UID FETCH 5:* (UID ENVELOPE)"));
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_uidvalidity_keeps_the_saved_baseline() {
+        let out = run_script(Script::new(vec![vec![100]]), Some(99), Some(1)).await;
+        assert!(out.result.is_ok(), "{:?}", out.result);
+        assert_eq!(uids(&out.announced), [100]);
+        assert!(out.commands.iter().any(|c| c == "UID FETCH 100:* (UID ENVELOPE)"));
+    }
 
     #[test]
     fn backoff_doubles_and_stops_at_five_minutes() {

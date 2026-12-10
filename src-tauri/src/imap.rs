@@ -56,6 +56,15 @@ async fn tls_wrap(host: &str, tcp: TcpStream) -> AppResult<TlsStream<TcpStream>>
         .map_err(|e| AppError::Network(format!("TLS with {host} failed: {e}")))
 }
 
+/// Asks the OS to probe idle connections so a silently dropped link (sleep,
+/// NAT timeout) is noticed instead of waiting forever. Best effort.
+fn enable_keepalive(tcp: &TcpStream) {
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(std::time::Duration::from_secs(60))
+        .with_interval(std::time::Duration::from_secs(30));
+    let _ = socket2::SockRef::from(tcp).set_tcp_keepalive(&keepalive);
+}
+
 /// Opens an authenticated IMAP session for an account.
 pub async fn connect(account: &Account, credential: &Credential) -> AppResult<ImapSession> {
     let host = account.imap.host.as_str();
@@ -65,6 +74,7 @@ pub async fn connect(account: &Account, credential: &Credential) -> AppResult<Im
     )
     .await
     .map_err(|_| AppError::Network(format!("{host} did not answer")))??;
+    enable_keepalive(&tcp);
 
     let stream = match account.imap.security {
         Security::Tls => tls_wrap(host, tcp).await?,
@@ -368,13 +378,13 @@ fn sender_label(from: &[Address]) -> String {
 }
 
 /// The highest UID in the selected folder (0 when it is empty).
-pub async fn highest_uid(session: &mut ImapSession) -> AppResult<u32> {
+pub async fn highest_uid<S: crate::drafts::Stream>(session: &mut Session<S>) -> AppResult<u32> {
     let fetches: Vec<Fetch> = session.uid_fetch("*", "(UID)").await?.try_collect().await?;
     Ok(fetches.iter().filter_map(|f| f.uid).max().unwrap_or(0))
 }
 
 /// Envelopes of the messages above `last_seen` in the selected folder.
-pub async fn fetch_new(session: &mut ImapSession, last_seen: u32) -> AppResult<Vec<NewMessage>> {
+pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_seen: u32) -> AppResult<Vec<NewMessage>> {
     let set = format!("{}:*", last_seen.saturating_add(1));
     let fetches: Vec<Fetch> = session.uid_fetch(set, "(UID ENVELOPE)").await?.try_collect().await?;
     let mut found: std::collections::HashMap<u32, NewMessage> = fetches

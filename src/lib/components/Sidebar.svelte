@@ -163,6 +163,13 @@
                 <span class="email">{account.email}</span>
               {/if}
             </span>
+            {#if mail.watcherErrors[account.id]}
+              <span
+                class="warn"
+                role="img"
+                title={tr(`New-mail check failing: ${mail.watcherErrors[account.id]}`, `Falla la revisión de correo nuevo: ${mail.watcherErrors[account.id]}`)}
+                aria-label={tr("New-mail check failing", "Falla la revisión de correo nuevo")}>!</span>
+            {/if}
             {#if !open && mail.unseenOf(account.id, "INBOX")}
               <span class="badge num" aria-label={tr(`${mail.unseenOf(account.id, 'INBOX')} unread`, `${mail.unseenOf(account.id, 'INBOX')} sin leer`)}>{mail.unseenOf(account.id, "INBOX")}</span>
             {/if}
@@ -369,6 +376,18 @@
     font-weight: 600;
     text-align: center;
     line-height: 18px;
+  }
+  .warn {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--danger, #c0392b);
+    color: #fff;
+    font-size: var(--text-xs);
+    font-weight: 700;
+    text-align: center;
+    line-height: 16px;
   }
   .account + .account { margin-top: 2px; }
   .account-head {

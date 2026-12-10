@@ -232,3 +232,21 @@ export interface SignaturesData {
 }
 
 export type FlagName = "seen" | "flagged" | "answered";
+
+/** Event `watcher:status`: the health of an account's background mail watcher. */
+export interface WatcherStatusEvent {
+  accountId: string;
+  state: "connected" | "idle" | "error";
+  error?: string;
+}
+
+/** The per-account watcher errors after `event`: set on error, cleared otherwise. */
+export function applyWatcherStatus(
+  errors: Record<string, string>,
+  event: WatcherStatusEvent,
+): Record<string, string> {
+  const next = { ...errors };
+  if (event.state === "error") next[event.accountId] = event.error || "Unknown error";
+  else delete next[event.accountId];
+  return next;
+}
