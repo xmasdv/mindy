@@ -43,8 +43,7 @@
   onMount(() => { if (mail.accounts[0]) switchAccount(mail.accounts[0].id); });
 </script>
 
-<section aria-labelledby="identities-title">
-  <h3 id="identities-title">{tr("Sender identities", "Identidades de remitente")}</h3>
+<section class="identities" aria-label={tr("Sender identities", "Identidades de remitente")}>
   <p>{tr("Configure aliases for an account. Your provider must allow the sender address. Only settings you enter are saved.", "Configura alias para una cuenta. Tu proveedor debe permitir la dirección del remitente. Solo se guardan los datos que ingresas.")}</p>
   {#if mail.accounts.length}
     <label class="field"><span>{tr("Account", "Cuenta")}</span>
@@ -75,8 +74,8 @@
 </section>
 
 <style>
-  section { padding: var(--space-4) var(--space-5); }
-  h3 { margin: 0; font-size: var(--text-lg); }
+  section { padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-base); }
+  p:first-child { margin-top: 0; }
   h4 { margin: var(--space-3) 0 0; }
   p { color: var(--text-secondary); }
   .field { display: flex; flex-direction: column; gap: 4px; }

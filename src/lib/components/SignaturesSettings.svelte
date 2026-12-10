@@ -96,8 +96,7 @@
   }
 </script>
 
-<section class="signatures" aria-labelledby="signatures-title">
-  <h3 id="signatures-title">{tr("Signatures", "Firmas")}</h3>
+<section class="signatures" aria-label={tr("Signatures", "Firmas")}>
   <p class="lead">{tr("Saved on this computer as settings, never as mail. A default signature is added to new messages and replies.", "Se guardan en esta computadora como configuración, no como correo. La firma predeterminada se agrega a los mensajes nuevos y respuestas.")}</p>
 
   <div class="layout">
@@ -176,12 +175,10 @@
 
 <style>
   .signatures {
-    padding: var(--space-4) var(--space-5) var(--space-5);
-  }
-  h3 {
-    margin: 0 0 var(--space-1);
-    font-size: var(--text-lg);
-    font-weight: 600;
+    padding: var(--space-4);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--surface-base);
   }
   h4 {
     margin: var(--space-5) 0 var(--space-2);

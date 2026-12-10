@@ -7,8 +7,8 @@ Contents: [Concepts](#concepts) · [Accounts](#accounts) · [Navigating](#naviga
 ## Concepts
 
 - **Always online.** Mindy works directly on your mail server over IMAP. Nothing is downloaded to your computer: messages live in memory while the app runs and disappear when you quit. You need a network connection to read mail.
-- **What is saved locally** is settings (your account server details, signatures, identities, trusted senders, language, and the notifications switch) and, unless you turn it off, an encrypted index of message headers (sender, subject, date, read/starred/answered flags and a short preview; never recipients, sizes, bodies or attachments) that makes folders open instantly. Manage it in **Settings → Privacy**. Passwords and tokens go in your operating system's credential store. See the [privacy model](../README.md#privacy-model).
-- **Where to find things.** The left sidebar lists accounts and folders. The middle pane is the message list. The right pane is the reader. The gear icon in the sidebar opens Settings.
+- **What is saved locally** is settings (your account server details, signatures, identities, trusted senders, language, and the notifications switch) and, unless you turn it off, an encrypted index of message headers (sender, subject, date, read/starred/answered flags and a short preview; never recipients, sizes, bodies or attachments) that makes folders open instantly. Manage it in **Settings → Privacy and security**. Passwords and tokens go in your operating system's credential store. See the [privacy model](../README.md#privacy-model).
+- **Where to find things.** The left sidebar lists accounts and folders. The middle pane is the message list. The right pane is the reader. The gear icon in the sidebar opens Settings. Settings is a window with a category list on the left (General, Appearance, Reading, Notifications, Composing, Privacy and security, Updates) and the selected category on the right; use the arrow keys to move through the list, Esc to close, and Mindy reopens the last category you used. On narrow windows the list becomes a drop-down at the top.
 
 ## Accounts
 
@@ -57,7 +57,7 @@ Remote images are blocked by default so that opening a message contacts no third
 - **Show images**: load the images for this message, once. This is not remembered.
 - **Always show from <sender>**: add the sender's address to your trusted senders.
 
-Manage trusted senders in **Settings → Privacy**: the list shows every trusted address with a **Remove** button. If the list cannot be read, images stay blocked. Even then, Mindy only loads plain `http(s)` images; CSS backgrounds, frames, fonts and other remote content stay blocked. Printing never loads remote content.
+Manage trusted senders in **Settings → Privacy and security**: the list shows every trusted address with a **Remove** button. If the list cannot be read, images stay blocked. Even then, Mindy only loads plain `http(s)` images; CSS backgrounds, frames, fonts and other remote content stay blocked. Printing never loads remote content.
 
 ## Searching
 
@@ -80,7 +80,7 @@ If sending reports an error, delivery may still have succeeded. Check your Sent 
 
 ## Signatures
 
-Open **Settings → Signatures**.
+Open **Settings → Composing**.
 
 1. Choose **New signature**, give it a **name** and compose its content in the rich-text editor, then **Save**. You can keep as many as you like and edit or delete them.
 2. Under **Default signature per account**, pick which signature each account adds to new messages and replies (or **No signature**).
@@ -90,7 +90,7 @@ Signatures are sanitized when saved and stored locally as settings. Deleting a s
 
 ## Sender identities
 
-Open **Settings → Sender identities**, choose an account, and add an alias with a **display name**, **sender address** and optional **Reply-To**. Edit or delete aliases the same way. In the composer pick the alias under **Identity**; **Account default** uses the account's own address. Your provider must allow sending from the alias address; Mindy still signs in to SMTP with the selected account. Aliases are stored per account, and only the values you enter are saved.
+Open **Settings → Composing**, choose an account, and add an alias with a **display name**, **sender address** and optional **Reply-To**. Edit or delete aliases the same way. In the composer pick the alias under **Identity**; **Account default** uses the account's own address. Your provider must allow sending from the alias address; Mindy still signs in to SMTP with the selected account. Aliases are stored per account, and only the values you enter are saved.
 
 ## Undo send
 
@@ -129,7 +129,7 @@ In **Settings → General**: **Keep Mindy in the tray when closed** (on by defau
 
 ## View
 
-**Settings → View** sets the message list density and the reading pane position.
+**Settings → Appearance** sets the message list density and the reading pane position.
 
 - **Comfortable** shows a colored avatar with the sender's initials, the sender, time, subject and a one- or two-line preview of the body. **Compact** shows one line per message without avatar or preview.
 - Messages are grouped under date headers (Today, Yesterday, This week, This month, then by month and year) that stay visible while you scroll.
@@ -139,11 +139,11 @@ In **Settings → General**: **Keep Mindy in the tray when closed** (on by defau
 
 ## Local header index
 
-Mindy keeps an **encrypted index of headers** on your computer so that a folder shows its messages immediately, with "Sincronizando…" while it checks the server. It holds only sender, subject, date, read/starred/answered flags and the short preview for the newest 2,000 messages per folder. Until the server answers, these rows are read-only. Bodies and attachments are never stored, and the server stays the source of truth: new, changed and deleted messages are synced every time you open a folder. In **Settings → Privacy** you can switch it off (**Guardar índice local cifrado de cabeceras**, on by default), which also erases it, or erase it at any time with **Borrar índice local**. Removing an account deletes its index. If the server cannot be reached, the cached list stays on screen with an error message.
+Mindy keeps an **encrypted index of headers** on your computer so that a folder shows its messages immediately, with "Sincronizando…" while it checks the server. It holds only sender, subject, date, read/starred/answered flags and the short preview for the newest 2,000 messages per folder. Until the server answers, these rows are read-only. Bodies and attachments are never stored, and the server stays the source of truth: new, changed and deleted messages are synced every time you open a folder. In **Settings → Privacy and security** you can switch it off (**Guardar índice local cifrado de cabeceras**, on by default), which also erases it, or erase it at any time with **Borrar índice local**. Removing an account deletes its index. If the server cannot be reached, the cached list stays on screen with an error message.
 
 ## Language
 
-Mindy defaults to Español (Latinoamérica). Choose English or Español on the welcome screen or in **Settings → Language**; it applies immediately, including notification text. Want another language? See [TRANSLATING.md](TRANSLATING.md).
+Mindy defaults to Español (Latinoamérica). Choose English or Español on the welcome screen or in **Settings → General**; it applies immediately, including notification text. Want another language? See [TRANSLATING.md](TRANSLATING.md).
 
 ## Keyboard shortcuts
 
@@ -185,7 +185,7 @@ The source of truth is [`src/lib/shortcuts.ts`](../src/lib/shortcuts.ts). Mindy 
 | A folder cannot be renamed or deleted | It is INBOX, a server special folder, or contains one. |
 | Archive/Junk reports an error | The server does not advertise that folder role. Create a folder and use **Move to…** instead. |
 | A move or delete reported a connection error | Refresh and check the folder before retrying; Mindy never replays these automatically. |
-| No notifications | Check the sidebar switch, your operating system's notification settings, and that Mindy is running. Use **Settings → General → Send test notification** to test the toast. A red "!" next to an account means its new-mail check is failing (hover for the error); Mindy retries automatically, and errors are also written to `mindy.log` in the app log folder. |
+| No notifications | Check the sidebar switch, your operating system's notification settings, and that Mindy is running. Use **Settings → Notifications → Send test notification** to test the toast. A red "!" next to an account means its new-mail check is failing (hover for the error); Mindy retries automatically, and errors are also written to `mindy.log` in the app log folder. |
 | Linux: cannot save password | A Secret Service provider (GNOME Keyring, KWallet) must be running. |
 
 For bugs, [open an issue](https://github.com/xmasdv/mindy/issues/new/choose) and redact addresses, tokens and message content.
