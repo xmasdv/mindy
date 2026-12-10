@@ -27,6 +27,14 @@ pub fn preview_from_raw(raw: &[u8]) -> String {
     let Some(message) = mail_parser::MessageParser::default().parse(raw) else {
         return String::new();
     };
+    // HTML-only mail: strip the HTML ourselves. mail_parser's own HTML-to-text
+    // conversion glues adjacent blocks together ("WelcomeYour order").
+    let has_plain = message.parts.iter().any(|part| matches!(part.body, mail_parser::PartType::Text(_)));
+    if !has_plain {
+        if let Some(html) = message.body_html(0) {
+            return clean_preview(&html);
+        }
+    }
     match message.body_text(0) {
         Some(text) => clean_preview(&text),
         None => String::new(),
