@@ -1,89 +1,106 @@
 <script lang="ts">
-  import { mail } from "#lib/store.svelte";
   import { tr, currentLocale, setLocale } from "#lib/locale.svelte";
-  import { theme, type ThemePref } from "#lib/theme.svelte";
-  import { onMount } from "svelte";
+  import { SETTINGS_CATEGORIES, getLastCategory, moveCategory, setLastCategory, type SettingsCategory } from "#lib/settings-nav";
+  import { tick } from "svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
+  import Card from "./settings/Card.svelte";
+  import Row from "./settings/Row.svelte";
   import SignaturesSettings from "./SignaturesSettings.svelte";
   import IdentitiesSettings from "./IdentitiesSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
   import GeneralSettings from "./GeneralSettings.svelte";
   import ReadingSettings from "./ReadingSettings.svelte";
-  import ViewSettings from "./ViewSettings.svelte";
+  import AppearanceSettings from "./AppearanceSettings.svelte";
+  import NotificationSettings from "./NotificationSettings.svelte";
   import PrivacySettings from "./PrivacySettings.svelte";
 
-  let { onclose }: { onclose: () => void } = $props();
+  /** Optional category to open; otherwise the last one used this session. */
+  let { onclose, category: initial }: { onclose: () => void; category?: SettingsCategory } = $props();
 
-  const THEMES: { value: ThemePref; label: string; es: string; hint: string; hintEs: string }[] = [
-    { value: "system", label: "System", es: "Sistema", hint: "Follow Windows", hintEs: "Seguir Windows" },
-    { value: "light", label: "Light", es: "Claro", hint: "Warm canvas", hintEs: "Fondo cálido" },
-    { value: "dark", label: "Dark", es: "Oscuro", hint: "Navy", hintEs: "Azul marino" },
-  ];
+  // svelte-ignore state_referenced_locally -- the prop only seeds the initial category
+  let current = $state<SettingsCategory>(setLastCategory(initial ?? getLastCategory()));
 
-  let removing = $state<string | null>(null);
+  const META: Record<SettingsCategory, { icon: string; title: () => string; desc: () => string }> = {
+    general: { icon: "settings", title: () => tr("General", "General"), desc: () => tr("Startup, tray and language.", "Inicio, bandeja e idioma.") },
+    appearance: { icon: "all", title: () => tr("Appearance", "Apariencia"), desc: () => tr("Theme, list density and reading pane.", "Tema, densidad de la lista y panel de lectura.") },
+    reading: { icon: "mail", title: () => tr("Reading", "Lectura"), desc: () => tr("When messages are marked as read and how remote images behave.", "Cuándo se marcan como leídos los mensajes y cómo se tratan las imágenes remotas.") },
+    notifications: { icon: "bell", title: () => tr("Notifications", "Notificaciones"), desc: () => tr("Desktop alerts for new mail.", "Avisos de escritorio para correo nuevo.") },
+    composing: { icon: "compose", title: () => tr("Composing", "Redacción"), desc: () => tr("Signatures and sender identities.", "Firmas e identidades de remitente.") },
+    privacy: { icon: "lock", title: () => tr("Privacy and security", "Privacidad y seguridad"), desc: () => tr("Trusted senders and the encrypted local index.", "Remitentes de confianza e índice local cifrado.") },
+    updates: { icon: "download", title: () => tr("Updates", "Actualizaciones"), desc: () => tr("Check for and install new versions.", "Busca e instala versiones nuevas.") },
+  };
 
-  onMount(() => void mail.loadTrustedSenders());
+  function select(next: SettingsCategory) {
+    current = setLastCategory(next);
+  }
 
-  async function remove(email: string) {
-    removing = email;
-    await mail.untrustSender(email);
-    removing = null;
+  async function onnavkeydown(e: KeyboardEvent) {
+    const next = moveCategory(current, e.key);
+    if (!next) return;
+    e.preventDefault();
+    select(next);
+    await tick();
+    document.getElementById(`settings-tab-${next}`)?.focus();
   }
 </script>
 
-<Modal label={tr("Settings", "Configuración")} width="820px" onrequestclose={onclose}>
+<Modal label={tr("Settings", "Configuración")} width="880px" onrequestclose={onclose}>
   <div class="dialog">
     <header>
       <h2>{tr("Settings", "Configuración")}</h2>
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={onclose}><Icon name="x" /></button>
     </header>
-    <div class="body">
-      <GeneralSettings />
-      <section aria-labelledby="language-heading">
-        <h3 id="language-heading">{tr("Language", "Idioma")}</h3>
-        <select class="select" aria-labelledby="language-heading" value={currentLocale()} onchange={(event) => setLocale(event.currentTarget.value as "en" | "es-419")}>
-          <option value="es-419">Español (Latinoamérica)</option>
-          <option value="en">English</option>
-        </select>
-      </section>
-      <section aria-labelledby="appearance">
-        <h3 id="appearance">{tr("Appearance", "Apariencia")}</h3>
-        <div class="themes" role="radiogroup" aria-label={tr("Theme", "Tema")}>
-          {#each THEMES as t (t.value)}
-            <label class={["theme", theme.pref === t.value && "selected"]}>
-              <input type="radio" name="theme" value={t.value} checked={theme.pref === t.value} onchange={() => theme.set(t.value)} />
-              <span class="name">{tr(t.label, t.es)}</span>
-              <span class="hint">{tr(t.hint, t.hintEs)}</span>
-            </label>
-          {/each}
-        </div>
-      </section>
-
-      <ReadingSettings />
-      <ViewSettings />
-
-      <section aria-labelledby="privacy">
-        <h3 id="privacy">{tr("Privacy", "Privacidad")}</h3>
-        <p class="hint">{tr("Remote images are blocked by default. Images from these senders are always shown.", "Las imágenes remotas se bloquean por defecto. Las imágenes de estos remitentes siempre se muestran.")}</p>
-        {#if mail.trustedSenders.length}
-          <ul class="senders" aria-label={tr("Trusted senders", "Remitentes de confianza")}>
-            {#each mail.trustedSenders as email (email)}
-              <li>
-                <span class="email" title={email}>{email}</span>
-                <button class="btn small" type="button" disabled={removing === email} aria-label={tr(`Remove ${email}`, `Quitar ${email}`)} onclick={() => remove(email)}>{tr("Remove", "Quitar")}</button>
-              </li>
-            {/each}
-          </ul>
+    <div class="layout">
+      <select class="select compact-nav" aria-label={tr("Settings category", "Categoría de configuración")} value={current} onchange={(e) => select(e.currentTarget.value as SettingsCategory)}>
+        {#each SETTINGS_CATEGORIES as c (c)}<option value={c}>{META[c].title()}</option>{/each}
+      </select>
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <nav class="nav" aria-label={tr("Settings categories", "Categorías de configuración")} onkeydown={onnavkeydown}>
+        {#each SETTINGS_CATEGORIES as c (c)}
+          <button
+            type="button"
+            id={`settings-tab-${c}`}
+            class={["item", current === c && "active"]}
+            aria-current={current === c ? "page" : undefined}
+            tabindex={current === c ? 0 : -1}
+            onclick={() => select(c)}
+          >
+            <Icon name={META[c].icon} size={16} />
+            <span>{META[c].title()}</span>
+          </button>
+        {/each}
+      </nav>
+      <main class="pane" aria-labelledby="settings-pane-title">
+        <h3 id="settings-pane-title">{META[current].title()}</h3>
+        <p class="desc">{META[current].desc()}</p>
+        {#if current === "general"}
+          <GeneralSettings />
+          <Card>
+            <Row label={tr("Language", "Idioma")} hint={tr("Applies immediately, including notification text.", "Se aplica de inmediato, incluido el texto de las notificaciones.")}>
+              <select class="select" aria-label={tr("Language", "Idioma")} value={currentLocale()} onchange={(e) => setLocale(e.currentTarget.value as "en" | "es-419")}>
+                <option value="es-419">Español (Latinoamérica)</option>
+                <option value="en">English</option>
+              </select>
+            </Row>
+          </Card>
+        {:else if current === "appearance"}
+          <AppearanceSettings />
+        {:else if current === "reading"}
+          <ReadingSettings />
+        {:else if current === "notifications"}
+          <NotificationSettings />
+        {:else if current === "composing"}
+          <div class="stack">
+            <SignaturesSettings />
+            <IdentitiesSettings />
+          </div>
+        {:else if current === "privacy"}
+          <PrivacySettings />
         {:else}
-          <p class="empty">{tr("No trusted senders yet.", "Todavía no hay remitentes de confianza.")}</p>
+          <UpdateSettings />
         {/if}
-        <PrivacySettings />
-      </section>
-
-      <IdentitiesSettings />
-      <SignaturesSettings />
-      <UpdateSettings />
+      </main>
     </div>
   </div>
 </Modal>
@@ -92,7 +109,7 @@
   .dialog {
     display: flex;
     flex-direction: column;
-    max-height: calc(100vh - 48px);
+    height: min(620px, calc(100vh - 48px));
   }
   header {
     display: flex;
@@ -106,88 +123,80 @@
     font-size: var(--text-lg);
     font-weight: 600;
   }
-  .body {
-    overflow-y: auto;
-    padding: var(--space-2) var(--space-5) var(--space-5);
-  }
-  h3 {
-    margin: var(--space-4) 0 var(--space-2);
-    font-size: var(--text-md);
-    font-weight: 600;
-  }
-  .themes {
+  .layout {
+    flex: 1;
+    min-height: 0;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: var(--space-2);
+    grid-template-columns: 220px 1fr;
   }
-  .theme {
-    position: relative;
+  .compact-nav {
+    display: none;
+  }
+  .nav {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--surface-base);
+    padding: var(--space-3);
+    overflow-y: auto;
+    border-right: 1px solid var(--border-subtle);
+    background: var(--surface-sunken, var(--surface-base));
   }
-  .theme:hover {
-    border-color: var(--border-strong);
-  }
-  .theme.selected {
-    border-color: var(--selection-edge);
-    background: var(--selection-rest);
-  }
-  .theme:has(input:focus-visible) {
-    outline: 2px solid var(--border-focus);
-    outline-offset: 1px;
-  }
-  .theme input {
-    position: absolute;
-    opacity: 0;
-    inset: 0;
-    margin: 0;
-  }
-  .name {
-    font-weight: 600;
-  }
-  .hint {
-    margin: 0;
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-  }
-  .theme .hint {
-    margin: 0;
-  }
-  .empty {
-    margin: var(--space-2) 0 0;
-    color: var(--text-secondary);
-  }
-  .senders {
-    margin: var(--space-2) 0 0;
-    padding: 0;
-    list-style: none;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-  }
-  .senders li {
+  .item {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-2);
-    padding: 6px 6px 6px var(--space-3);
+    padding: 8px var(--space-3);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
   }
-  .senders li + li {
-    border-top: 1px solid var(--border-subtle);
+  .item:hover {
+    background: var(--selection-rest);
   }
-  .email {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .item.active {
+    background: var(--selection-rest);
+    font-weight: 600;
+    box-shadow: inset 3px 0 0 var(--selection-edge);
   }
-  .btn.small {
-    min-height: 26px;
-    padding: 2px 10px;
-    font-size: var(--text-sm);
+  .item:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: -2px;
+  }
+  .pane {
+    overflow-y: auto;
+    padding: var(--space-4) var(--space-5) var(--space-5);
+  }
+  .pane h3 {
+    margin: 0;
+    font-size: var(--text-lg);
+    font-weight: 600;
+  }
+  .desc {
+    margin: 2px 0 var(--space-4);
+    color: var(--text-secondary);
+  }
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+  @media (max-width: 640px) {
+    .layout {
+      grid-template-columns: 1fr;
+      grid-template-rows: auto 1fr;
+    }
+    .nav {
+      display: none;
+    }
+    .compact-nav {
+      display: block;
+      margin: var(--space-3) var(--space-4) 0;
+    }
+    .pane {
+      padding: var(--space-3) var(--space-4) var(--space-4);
+    }
   }
 </style>

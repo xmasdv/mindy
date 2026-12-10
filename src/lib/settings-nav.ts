@@ -1,0 +1,34 @@
+// Navigation state for the settings window: categories, last opened one (kept for the session)
+// and keyboard movement through the list. Pure UI, never stored.
+export const SETTINGS_CATEGORIES = ["general", "appearance", "reading", "notifications", "composing", "privacy", "updates"] as const;
+export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
+
+export const DEFAULT_CATEGORY: SettingsCategory = "general";
+
+let last: SettingsCategory = DEFAULT_CATEGORY;
+
+export function isSettingsCategory(value: unknown): value is SettingsCategory {
+  return typeof value === "string" && (SETTINGS_CATEGORIES as readonly string[]).includes(value);
+}
+
+/** Category the dialog should show when it opens. */
+export function getLastCategory(): SettingsCategory {
+  return last;
+}
+
+/** Remember a category; unknown values are ignored. Also used to open Settings at a given category. */
+export function setLastCategory(value: unknown): SettingsCategory {
+  if (isSettingsCategory(value)) last = value;
+  return last;
+}
+
+/** Next category for a navigation key, or null when the key does not move. Wraps around. */
+export function moveCategory(current: SettingsCategory, key: string): SettingsCategory | null {
+  const n = SETTINGS_CATEGORIES.length;
+  const i = SETTINGS_CATEGORIES.indexOf(current);
+  if (key === "ArrowDown" || key === "ArrowRight") return SETTINGS_CATEGORIES[(i + 1) % n];
+  if (key === "ArrowUp" || key === "ArrowLeft") return SETTINGS_CATEGORIES[(i + n - 1) % n];
+  if (key === "Home") return SETTINGS_CATEGORIES[0];
+  if (key === "End") return SETTINGS_CATEGORIES[n - 1];
+  return null;
+}

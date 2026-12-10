@@ -2,14 +2,26 @@
   import { onMount } from "svelte";
   import { api, errorMessage } from "#lib/api";
   import { tr } from "#lib/locale.svelte";
+  import { mail } from "#lib/store.svelte";
+  import Card from "./settings/Card.svelte";
+  import Row from "./settings/Row.svelte";
+  import Switch from "./settings/Switch.svelte";
   import { toasts } from "#lib/toast.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
 
   let enabled = $state<boolean | null>(null);
   let busy = $state(false);
   let confirming = $state(false);
+  let removing = $state<string | null>(null);
+
+  async function removeSender(email: string) {
+    removing = email;
+    await mail.untrustSender(email);
+    removing = null;
+  }
 
   onMount(async () => {
+    void mail.loadTrustedSenders();
     try {
       enabled = await api.getHeaderCacheEnabled();
     } catch {
@@ -45,25 +57,32 @@
   }
 </script>
 
-<div class="cache">
-  <label class="row">
-    <span class="text">
-      <span class="name">{tr("Keep an encrypted local index of headers", "Guardar índice local cifrado de cabeceras")}</span>
-      <span class="hint">{tr("Stores only the sender, subject, date, read/starred/answered flags and a short preview of each message, encrypted on this computer, so lists open instantly and then sync with the server. Recipients, sizes, message bodies and attachments are never stored.", "Guarda solo el remitente, el asunto, la fecha, los indicadores de leído/destacado/respondido y una vista previa breve de cada mensaje, cifrados en este equipo, para que las listas abran al instante y luego se sincronicen con el servidor. Los destinatarios, los tamaños, los cuerpos de los mensajes y los adjuntos nunca se guardan.")}</span>
-    </span>
-    <input
-      class="switch"
-      type="checkbox"
-      role="switch"
-      disabled={enabled === null || busy}
-      checked={enabled ?? true}
-      onchange={(event) => toggle(event.currentTarget.checked)}
-    />
-  </label>
-  <div class="erase">
+<Card title={tr("Trusted senders", "Remitentes de confianza")}>
+  <Row label={tr("Remote images", "Imágenes remotas")} hint={tr("Remote images are blocked by default. Images from these senders are always shown.", "Las imágenes remotas se bloquean por defecto. Las imágenes de estos remitentes siempre se muestran.")}>
+    <span class="count">{mail.trustedSenders.length}</span>
+  </Row>
+  {#if mail.trustedSenders.length}
+    <ul class="senders" aria-label={tr("Trusted senders", "Remitentes de confianza")}>
+      {#each mail.trustedSenders as email (email)}
+        <li>
+          <span class="email" title={email}>{email}</span>
+          <button class="btn small" type="button" disabled={removing === email} aria-label={tr(`Remove ${email}`, `Quitar ${email}`)} onclick={() => removeSender(email)}>{tr("Remove", "Quitar")}</button>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="empty">{tr("No trusted senders yet.", "Todavía no hay remitentes de confianza.")}</p>
+  {/if}
+</Card>
+
+<Card title={tr("Local data", "Datos locales")}>
+  <Row interactive label={tr("Keep an encrypted local index of headers", "Guardar índice local cifrado de cabeceras")} hint={tr("Stores only the sender, subject, date, read/starred/answered flags and a short preview of each message, encrypted on this computer, so lists open instantly and then sync with the server. Recipients, sizes, message bodies and attachments are never stored.", "Guarda solo el remitente, el asunto, la fecha, los indicadores de leído/destacado/respondido y una vista previa breve de cada mensaje, cifrados en este equipo, para que las listas abran al instante y luego se sincronicen con el servidor. Los destinatarios, los tamaños, los cuerpos de los mensajes y los adjuntos nunca se guardan.")}>
+    <Switch checked={enabled ?? true} disabled={enabled === null || busy} onchange={toggle} />
+  </Row>
+  <Row label={tr("Erase local index", "Borrar índice local")} hint={tr("Deletes the stored headers from this computer. Your mail stays on the server.", "Elimina las cabeceras guardadas en este equipo. Tu correo permanece en el servidor.")}>
     <button class="btn small" type="button" disabled={busy || enabled === null} onclick={() => (confirming = true)}>{tr("Erase local index", "Borrar índice local")}</button>
-  </div>
-</div>
+  </Row>
+</Card>
 
 {#if confirming}
   <ConfirmDialog
@@ -78,78 +97,39 @@
 {/if}
 
 <style>
-  .cache {
-    margin-top: var(--space-3);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-4);
-    padding: var(--space-3);
-    cursor: pointer;
-  }
-  .text {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .name {
-    font-weight: 600;
-  }
-  .hint {
+  .count {
     font-size: var(--text-sm);
     color: var(--text-secondary);
   }
-  .erase {
-    padding: 0 var(--space-3) var(--space-3);
+  .empty {
+    margin: 0;
+    padding: var(--space-3) var(--space-4);
+    color: var(--text-secondary);
+  }
+  .senders {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .senders li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: 6px var(--space-3) 6px var(--space-4);
+  }
+  .senders li + li {
+    border-top: 1px solid var(--border-subtle);
+  }
+  .email {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .btn.small {
     min-height: 26px;
     padding: 2px 10px;
     font-size: var(--text-sm);
-  }
-  .switch {
-    appearance: none;
-    position: relative;
-    flex: none;
-    width: 34px;
-    height: 20px;
-    margin: 0;
-    border: 1px solid var(--border-strong);
-    border-radius: 999px;
-    background: var(--surface-base);
-    cursor: pointer;
-    transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
-  }
-  .switch::after {
-    content: "";
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: var(--border-strong);
-    transition: transform var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
-  }
-  .switch:checked {
-    border-color: var(--selection-edge);
-    background: var(--selection-edge);
-  }
-  .switch:checked::after {
-    transform: translateX(14px);
-    background: var(--surface-base);
-  }
-  .switch:focus-visible {
-    outline: 2px solid var(--border-focus);
-    outline-offset: 2px;
-  }
-  .switch:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
 </style>
