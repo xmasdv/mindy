@@ -887,6 +887,39 @@ pub async fn save_attachment(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
+/// Opens an attachment with the default app. The bytes go to a fresh file in
+/// Mindy's own temp folder (never a user location); executables are refused.
+#[tauri::command]
+pub async fn open_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+    uid: u32,
+    index: usize,
+    expected_uid_validity: Option<u32>,
+) -> AppResult<()> {
+    let (name, bytes) = state
+        .with_session(&account_id, |s| {
+            let folder = folder.clone();
+            Box::pin(async move {
+                if let Some(expected) = expected_uid_validity {
+                    imap::ensure_validity(s, &folder, expected).await?;
+                }
+                imap::get_attachment(s, &folder, uid, index).await
+            })
+        })
+        .await?;
+    let path = tokio::task::spawn_blocking(move || {
+        crate::attachment_open::stage(&crate::attachment_open::open_root(), &name, &bytes)
+    })
+    .await
+    .map_err(|e| AppError::Storage(e.to_string()))??;
+    app.opener()
+        .open_path(path.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|e| AppError::Invalid(format!("Could not open the file: {e}")))
+}
+
 /// Save the server's original bytes only after the user chooses a destination.
 #[tauri::command]
 pub async fn export_message(app: AppHandle, state: State<'_, AppState>, account_id: String, folder: String, uid: u32) -> AppResult<Option<String>> {
