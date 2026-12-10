@@ -46,6 +46,7 @@ While Mindy runs, it keeps one extra connection per account (IMAP IDLE) to learn
 1. Select a message. It opens in the reader. When it is marked as read depends on **Settings → Reading**: when opened (default), after a number of seconds (default 2; opening another message cancels it), or manually only.
 2. The header shows the sender, recipients (use **Show all recipients** for long lists), date and Reply-To when set.
 3. HTML mail is sanitized and shown on a white sheet in both light and dark themes. Scripts never run. Newsletters keep their safe layout (spacing, colors, borders, tables) but cannot load anything remote or run code.
+   **Zoom the message text:** hold <kbd>Ctrl</kbd> and scroll the mouse wheel over the reader, or press <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> while the reader has focus (<kbd>Ctrl</kbd>+<kbd>0</kbd> resets to 100%). Steps are 10% from 50% to 300%, a small indicator shows the level, and it is remembered. Only the message text zooms, not the app.
 4. Attachments are listed under the header. Choose **Save** next to one to pick a destination in the system save dialog; nothing is written until you choose a path.
 5. Toolbar actions: **Reply**, **Reply all**, **Forward**, **Mark as unread**, **Flag**, **Archive**, **Mark as junk**, **Move to folder**, **Delete**, **Print / Save PDF**, **Export .eml**, and **Close** (<kbd>Esc</kbd>).
 6. **Delete** moves a message to Trash; if you are already in Trash, deletion is permanent.
