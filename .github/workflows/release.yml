@@ -1,17 +1,15 @@
-name: Release preview
+name: Release
 
-# Builds an unsigned Windows installer and attaches it to a draft
-# prerelease when a version tag (for example v0.1.0) is pushed.
+# Builds the Windows installer and attaches it to a draft release when a
+# version tag (for example v0.1.1) is pushed. When the repository variables
+# MINDY_UPDATE_PUBLIC_KEY and MINDY_UPDATE_ENDPOINT are set, the build also
+# produces signed updater artifacts and latest.json, so installed copies can
+# update themselves after the user confirms. See docs/RELEASING.md.
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
-    inputs:
-      signed_updates:
-        description: Build signed updater artifacts (requires configured trust and signing secrets)
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -19,6 +17,9 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      UPDATE_PUBLIC_KEY: ${{ vars.MINDY_UPDATE_PUBLIC_KEY }}
+      UPDATE_ENDPOINT: ${{ vars.MINDY_UPDATE_ENDPOINT }}
     steps:
       - uses: actions/checkout@v4
 
@@ -39,53 +40,36 @@ jobs:
       - name: Run backend tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Build installer and draft release
-        if: ${{ !inputs.signed_updates }}
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Optional: enables "Sign in with Google" in the build. Without
-          # these repository secrets the app offers IMAP sign-in only.
-          MINDY_GOOGLE_CLIENT_ID: ${{ secrets.MINDY_GOOGLE_CLIENT_ID }}
-          MINDY_GOOGLE_CLIENT_SECRET: ${{ secrets.MINDY_GOOGLE_CLIENT_SECRET }}
-        with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('preview-{0}', github.run_number) }}
-          releaseName: Mindy ${{ github.ref_type == 'tag' && github.ref_name || format('preview {0}', github.run_number) }}
-          releaseBody: |
-            Unsigned Windows preview of Mindy. Windows SmartScreen may warn before installing.
-            Gmail sign-in works only for registered test users while Google verification is pending.
-          releaseDraft: true
-          prerelease: true
-
       - name: Prepare trusted updater configuration
-        if: ${{ inputs.signed_updates }}
+        id: updater
         shell: pwsh
-        env:
-          UPDATE_PUBLIC_KEY: ${{ vars.MINDY_UPDATE_PUBLIC_KEY }}
-          UPDATE_ENDPOINT: ${{ vars.MINDY_UPDATE_ENDPOINT }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:UPDATE_PUBLIC_KEY) -or [string]::IsNullOrWhiteSpace($env:UPDATE_ENDPOINT)) { throw 'Updater public key and endpoint are required' }
+          if ([string]::IsNullOrWhiteSpace($env:UPDATE_PUBLIC_KEY) -or [string]::IsNullOrWhiteSpace($env:UPDATE_ENDPOINT)) {
+            Write-Output 'Updater not configured: building an installer without update support.'
+            "args=" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+            exit 0
+          }
           $uri = [Uri]$env:UPDATE_ENDPOINT
           if ($uri.Scheme -ne 'https' -or !$uri.Host -or $uri.UserInfo) { throw 'Updater endpoint must be HTTPS without credentials' }
-          $config = @{ bundle = @{ createUpdaterArtifacts = $true }; plugins = @{ updater = @{ pubkey = $env:UPDATE_PUBLIC_KEY; endpoints = @($env:UPDATE_ENDPOINT) } } }
+          $config = @{ bundle = @{ createUpdaterArtifacts = $true }; plugins = @{ updater = @{ pubkey = $env:UPDATE_PUBLIC_KEY.Trim(); endpoints = @($env:UPDATE_ENDPOINT) } } }
           New-Item -ItemType Directory -Force src-tauri/gen | Out-Null
           $config | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8 src-tauri/gen/updater.conf.json
+          "args=--config src-tauri/gen/updater.conf.json" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
 
-      - name: Build signed updater artifacts and draft release
-        if: ${{ inputs.signed_updates }}
+      - name: Build installer and draft release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          MINDY_GOOGLE_CLIENT_ID: ${{ secrets.MINDY_GOOGLE_CLIENT_ID }}
-          MINDY_GOOGLE_CLIENT_SECRET: ${{ secrets.MINDY_GOOGLE_CLIENT_SECRET }}
         with:
           # projectPath fixes the action working directory at the repository root.
           projectPath: .
-          args: --config src-tauri/gen/updater.conf.json
-          tagName: ${{ format('preview-{0}', github.run_number) }}
-          releaseName: Mindy signed preview ${{ github.run_number }}
-          releaseBody: Signed updater artifacts; review metadata before publishing.
+          args: ${{ steps.updater.outputs.args }}
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('preview-{0}', github.run_number) }}
+          releaseName: Mindy ${{ github.ref_type == 'tag' && github.ref_name || format('preview {0}', github.run_number) }}
+          releaseBody: Release notes are added before publishing.
           releaseDraft: true
-          prerelease: true
+          # Not a prerelease: the updater reads releases/latest, which skips prereleases.
+          prerelease: false
+          includeUpdaterJson: true

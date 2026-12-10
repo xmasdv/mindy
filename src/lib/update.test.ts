@@ -6,7 +6,7 @@ import { createUpdateService } from "./update-service";
 describe("release updater overlay", () => {
   it("passes the generated overlay relative to the action's repository-root projectPath", () => {
     const written = workflow.match(/Set-Content -Encoding utf8 ([^\s]+)/)?.[1];
-    const passed = workflow.match(/args: --config ([^\s]+)/)?.[1];
+    const passed = workflow.match(/args=--config ([^\s"]+)/)?.[1];
     expect(workflow).toMatch(/projectPath: \./);
     expect(written).toBe("src-tauri/gen/updater.conf.json");
     expect(passed).toBe(written);
