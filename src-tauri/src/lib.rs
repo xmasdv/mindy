@@ -9,6 +9,7 @@ pub mod imap;
 pub mod identities;
 pub mod keychain;
 pub mod language;
+pub mod logging;
 pub mod model;
 pub mod notifications;
 pub mod oauth;
@@ -104,6 +105,9 @@ pub fn run() {
             if updater_trusted(app.config().plugins.0.get("updater")) {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             }
+            if let Ok(log_dir) = app.path().app_log_dir() {
+                logging::init(&log_dir);
+            }
             let dir = app.path().app_config_dir()?;
             let store = store::AccountStore::new(&dir);
             let accounts = store.load().unwrap_or_else(|e| {
@@ -181,6 +185,7 @@ pub fn run() {
             commands::set_language,
             commands::get_notifications_enabled,
             commands::set_notifications_enabled,
+            commands::send_test_notification,
             commands::search_messages,
             commands::get_message,
             commands::get_print_message,

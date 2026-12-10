@@ -50,6 +50,7 @@ tauri-plugin-updater = "2"
 minisign-verify = "0.3"
 aes-gcm = "0.10"
 getrandom = "0.3"
+socket2 = { version = "0.6", features = ["all"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

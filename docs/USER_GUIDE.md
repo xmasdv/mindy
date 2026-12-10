@@ -185,7 +185,7 @@ The source of truth is [`src/lib/shortcuts.ts`](../src/lib/shortcuts.ts). Mindy 
 | A folder cannot be renamed or deleted | It is INBOX, a server special folder, or contains one. |
 | Archive/Junk reports an error | The server does not advertise that folder role. Create a folder and use **Move to…** instead. |
 | A move or delete reported a connection error | Refresh and check the folder before retrying; Mindy never replays these automatically. |
-| No notifications | Check the sidebar switch, your operating system's notification settings, and that Mindy is running. |
+| No notifications | Check the sidebar switch, your operating system's notification settings, and that Mindy is running. Use **Settings → General → Send test notification** to test the toast. A red "!" next to an account means its new-mail check is failing (hover for the error); Mindy retries automatically, and errors are also written to `mindy.log` in the app log folder. |
 | Linux: cannot save password | A Secret Service provider (GNOME Keyring, KWallet) must be running. |
 
 For bugs, [open an issue](https://github.com/xmasdv/mindy/issues/new/choose) and redact addresses, tokens and message content.

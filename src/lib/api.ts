@@ -14,6 +14,7 @@ import type {
   MessagePage,
   CachedPage,
   NewMailEvent,
+  WatcherStatusEvent,
   NewPasswordAccount,
   OpenMessageTarget,
   OutgoingMessage,
@@ -90,6 +91,7 @@ export const api = {
     call<UnifiedPage>("search_unified", { criterion, limit: limit ?? null }),
   getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
   setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
+  sendTestNotification: () => call<null>("send_test_notification"),
   getGeneralSettings: () => call<GeneralSettings>("get_general_settings"),
   setKeepInTray: (enabled: boolean) => call<null>("set_keep_in_tray", { enabled }),
   setAutostart: (enabled: boolean) => call<null>("set_autostart", { enabled }),
@@ -136,11 +138,13 @@ export const api = {
 export async function onMailEvents(handlers: {
   changed: (event: MailChangedEvent) => void;
   fresh: (event: NewMailEvent) => void;
+  status?: (event: WatcherStatusEvent) => void;
 }): Promise<() => void> {
   if (!isTauri) return () => {};
   const offs = await Promise.all([
     listen<MailChangedEvent>("mail:changed", (e) => handlers.changed(e.payload)),
     listen<NewMailEvent>("mail:new", (e) => handlers.fresh(e.payload)),
+    listen<WatcherStatusEvent>("watcher:status", (e) => handlers.status?.(e.payload)),
   ]);
   return () => offs.forEach((off) => off());
 }

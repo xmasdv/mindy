@@ -317,6 +317,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "set_notifications_enabled":
       notificationsEnabled = Boolean(args.enabled);
       return null;
+    case "send_test_notification":
+      return null;
     case "get_general_settings":
       return { ...general };
     case "set_keep_in_tray":
