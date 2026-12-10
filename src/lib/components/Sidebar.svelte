@@ -10,6 +10,8 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import FolderTree from "./FolderTree.svelte";
   import Icon from "./Icon.svelte";
+  import ProviderIcon from "./ProviderIcon.svelte";
+  import { providerOf } from "#lib/providers";
   import Logo from "./Logo.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import Modal from "./Modal.svelte";
@@ -83,39 +85,56 @@
     confirmRemove = null;
   }
 
-  function initials(a: Account) {
-    const source = a.displayName.trim() || a.email;
-    return source
-      .split(/[\s@.]+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((s) => s[0]?.toUpperCase())
-      .join("");
-  }
 </script>
 
 <nav class="sidebar" aria-label={tr("Accounts and folders", "Cuentas y carpetas")}>
-  <div class="brand">
-    <span class="mark"><Logo size={22} /></span>
-    <span class="word">Mindy</span>
+  <div class="brand" data-tauri-drag-region>
+    <span class="mark" data-tauri-drag-region><Logo size={22} /></span>
+    <span class="word" data-tauri-drag-region>Mindy</span>
     <button class="compose btn primary" type="button" onclick={() => mail.startCompose("new")} title={tr("New message (Ctrl+N)", "Nuevo mensaje (Ctrl+N)")}>
       <Icon name="compose" size={15} /> {tr("Compose", "Redactar")}
     </button>
   </div>
 
   <div class="accounts">
-    {#if mail.accounts.length >= 2}
-      <!-- Shown with two or more accounts; with one it would duplicate its Inbox. -->
-      <button
-        type="button"
-        class={["unified", mail.unified && "selected"]}
-        aria-current={mail.unified ? "true" : undefined}
-        onclick={() => mail.selectUnified()}
-      >
-        <Icon name="inbox" size={15} />
-        <span class="name">{tr("All inboxes", "Todas las bandejas de entrada")}</span>
+    {#if mail.accounts.length}
+      <h2 class="section">{tr("Inboxes", "Bandejas de entrada")}</h2>
+      {#each mail.accounts as account (account.id)}
+        {@const unread = mail.unseenOf(account.id, "INBOX")}
+        {@const here = !mail.unified && mail.current?.accountId === account.id && mail.current.folder.toUpperCase() === "INBOX"}
+        <button
+          type="button"
+          class={["item", here && "selected"]}
+          aria-current={here ? "true" : undefined}
+          title={account.email}
+          onclick={() => mail.expandAndOpenInbox(account.id)}
+        >
+          <ProviderIcon provider={providerOf(account.imap.host)} accountId={account.id} />
+          <span class="name">{account.email}</span>
+          {#if unread}<span class="badge num" aria-label={tr(`${unread} unread`, `${unread} sin leer`)}>{unread}</span>{/if}
+        </button>
+      {/each}
+
+      <h2 class="section">{tr("Favorites", "Favoritos")}</h2>
+      {#if mail.accounts.length >= 2}
+        <!-- Shown with two or more accounts; with one it would duplicate its Inbox. -->
+        <button type="button" class={["item", mail.unified && mail.unifiedView === "all" && "selected"]} aria-current={mail.unified && mail.unifiedView === "all" ? "true" : undefined} onclick={() => mail.selectUnified("all")}>
+          <Icon name="inbox" size={16} />
+          <span class="name">{tr("All inboxes", "Todas las bandejas de entrada")}</span>
+          {#if mail.unifiedUnseen}<span class="badge num" aria-label={tr(`${mail.unifiedUnseen} unread`, `${mail.unifiedUnseen} sin leer`)}>{mail.unifiedUnseen}</span>{/if}
+        </button>
+      {/if}
+      <button type="button" class={["item", mail.unified && mail.unifiedView === "unseen" && "selected"]} aria-current={mail.unified && mail.unifiedView === "unseen" ? "true" : undefined} onclick={() => mail.selectUnified("unseen")}>
+        <Icon name="mail" size={16} />
+        <span class="name">{tr("Unread", "No leídos")}</span>
         {#if mail.unifiedUnseen}<span class="badge num" aria-label={tr(`${mail.unifiedUnseen} unread`, `${mail.unifiedUnseen} sin leer`)}>{mail.unifiedUnseen}</span>{/if}
       </button>
+      <button type="button" class={["item", mail.unified && mail.unifiedView === "flagged" && "selected"]} aria-current={mail.unified && mail.unifiedView === "flagged" ? "true" : undefined} onclick={() => mail.selectUnified("flagged")}>
+        <Icon name="star" size={16} />
+        <span class="name">{tr("Flagged", "Destacados")}</span>
+      </button>
+
+      <h2 class="section">{tr("Folders", "Carpetas")}</h2>
     {/if}
     {#each mail.accounts as account (account.id)}
       {@const open = !!mail.expanded[account.id]}
@@ -137,7 +156,7 @@
             title={account.email}
           >
             <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
-            <span class="avatar" aria-hidden="true">{initials(account)}</span>
+            <ProviderIcon provider={providerOf(account.imap.host)} accountId={account.id} size={16} />
             <span class="who">
               <span class="name">{account.displayName || account.email}</span>
               {#if account.displayName && account.displayName !== account.email}
@@ -271,6 +290,9 @@
     padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
     min-height: 52px;
   }
+  .mark :global(svg) {
+    pointer-events: none;
+  }
   .mark {
     color: var(--nav-text);
     display: grid;
@@ -297,33 +319,44 @@
     padding: var(--space-1) var(--space-2) var(--space-3);
     scrollbar-color: var(--nav-scrollbar) transparent;
   }
-  .unified {
+  .section {
+    margin: var(--space-3) 0 var(--space-1);
+    padding: 0 10px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--nav-text-secondary);
+  }
+  .section:first-child { margin-top: var(--space-1); }
+  .item {
     display: flex;
     align-items: center;
     gap: var(--space-2);
     width: 100%;
-    margin-bottom: var(--space-2);
-    padding: 7px 10px;
+    margin: 1px 0;
+    padding: 5px 10px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--nav-text);
     text-align: start;
+    transition: background-color var(--dur-fast) var(--ease);
   }
-  .unified:hover {
-    background: var(--nav-hover);
-  }
-  .unified.selected {
-    background: var(--nav-selected);
-  }
-  .unified:focus-visible {
+  .item > :global(svg:not(.provider)) { color: var(--nav-text-secondary); }
+  .item:hover { background: var(--nav-hover); }
+  .item.selected { background: var(--nav-selected); }
+  .item.selected > :global(svg:not(.provider)) { color: var(--nav-edge); }
+  .item:focus-visible {
     outline: 2px solid var(--nav-focus);
     outline-offset: -2px;
   }
-  .unified .name {
+  .item .name {
     flex: 1;
     min-width: 0;
-    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .badge {
     flex: none;
@@ -337,11 +370,7 @@
     text-align: center;
     line-height: 18px;
   }
-  .account + .account {
-    margin-top: var(--space-2);
-    padding-top: var(--space-2);
-    border-top: 1px solid var(--nav-border);
-  }
+  .account + .account { margin-top: 2px; }
   .account-head {
     display: flex;
     align-items: center;
@@ -356,7 +385,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: 6px 4px 6px 6px;
+    padding: 5px 4px 5px 6px;
     border: 0;
     background: transparent;
     color: var(--nav-text);
@@ -364,18 +393,6 @@
   }
   .account-toggle > :global(svg) {
     color: var(--nav-text-secondary);
-  }
-  .avatar {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: var(--radius-pill);
-    background: var(--nav-badge);
-    color: var(--nav-text);
-    font-size: var(--text-xs);
-    font-weight: 600;
   }
   .who {
     display: flex;
@@ -420,7 +437,6 @@
   }
   .account-toggle:focus-visible,
   .more:focus-visible,
-  .unified:focus-visible,
   .add:focus-visible {
     outline: 2px solid var(--nav-focus);
     outline-offset: -2px;

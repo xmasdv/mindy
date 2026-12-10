@@ -23,7 +23,7 @@ use crate::signatures::{Signature, SignatureStore, Signatures};
 use crate::smtp;
 use crate::state::AppState;
 use crate::trusted::TrustedSenders;
-use crate::unified::{self, AccountPage, Cursor, UnifiedFailure, UnifiedPage};
+use crate::unified::{self, AccountPage, Criterion, Cursor, UnifiedFailure, UnifiedPage};
 use crate::watch::Watchers;
 
 const GMAIL_IMAP_HOST: &str = "imap.gmail.com";
@@ -249,14 +249,62 @@ pub async fn list_unified_inbox(
     Ok(UnifiedPage { messages: merged.messages, cursor, failures, total })
 }
 
+/// Unread or flagged messages across every account's INBOX, newest first.
+/// Searched on the server each time and never stored. Accounts that cannot
+/// be read are reported in `failures`.
+#[tauri::command]
+pub async fn search_unified(
+    state: State<'_, AppState>,
+    criterion: Criterion,
+    limit: Option<u32>,
+) -> AppResult<UnifiedPage> {
+    let limit = limit.unwrap_or(SEARCH_LIMIT as u32).clamp(1, MAX_PAGE_SIZE) as usize;
+    let state = &*state;
+    let accounts = state.accounts().await;
+    let results = futures::future::join_all(accounts.iter().map(|account| {
+        let id = account.id.clone();
+        async move {
+            let fetched = tokio::time::timeout(
+                UNIFIED_ACCOUNT_TIMEOUT,
+                state.with_session(&id, |s| {
+                    Box::pin(async move {
+                        imap::search_flag(s, unified::INBOX, criterion.keyword(), limit).await
+                    })
+                }),
+            )
+            .await
+            .unwrap_or_else(|_| Err(AppError::Network("the server did not answer in time".into())));
+            (id, fetched)
+        }
+    }))
+    .await;
+
+    let mut pages = Vec::new();
+    let mut failures = Vec::new();
+    let mut total = 0u32;
+    for (account_id, fetched) in results {
+        match fetched {
+            Ok((found, messages)) => {
+                total = total.saturating_add(found);
+                pages.push(AccountPage { account_id, offset: 0, total: found, messages });
+            }
+            Err(e) => failures.push(UnifiedFailure { account_id, error: e.to_string() }),
+        }
+    }
+    let merged = unified::merge(pages, limit);
+    Ok(UnifiedPage { messages: merged.messages, cursor: None, failures, total })
+}
+
 #[tauri::command]
 pub fn read_language(language: State<'_, Language>) -> &'static str {
     language.read().as_str()
 }
 
 #[tauri::command]
-pub fn set_language(language: State<'_, Language>, locale: String) -> AppResult<()> {
-    language.set(&locale)
+pub fn set_language(app: AppHandle, language: State<'_, Language>, locale: String) -> AppResult<()> {
+    language.set(&locale)?;
+    crate::shell::refresh_tray(&app);
+    Ok(())
 }
 
 #[tauri::command]

@@ -16,6 +16,24 @@ use crate::model::MessageSummary;
 /// The folder merged from every account.
 pub const INBOX: &str = "INBOX";
 
+/// Which virtual view a unified search builds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Criterion {
+    Unseen,
+    Flagged,
+}
+
+impl Criterion {
+    /// The fixed IMAP SEARCH keyword; never built from user input.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Criterion::Unseen => "UNSEEN",
+            Criterion::Flagged => "FLAGGED",
+        }
+    }
+}
+
 /// Account id -> number of INBOX messages already delivered.
 pub type Cursor = BTreeMap<String, u32>;
 
@@ -127,6 +145,23 @@ pub fn next_cursor(previous: &Cursor, merged: &Merged) -> Option<Cursor> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn criteria_map_to_fixed_keywords_and_parse_lowercase() {
+        assert_eq!(Criterion::Unseen.keyword(), "UNSEEN");
+        assert_eq!(Criterion::Flagged.keyword(), "FLAGGED");
+        assert_eq!(serde_json::from_str::<Criterion>("\"unseen\"").unwrap(), Criterion::Unseen);
+        assert_eq!(serde_json::from_str::<Criterion>("\"flagged\"").unwrap(), Criterion::Flagged);
+        assert!(serde_json::from_str::<Criterion>("\"all\"").is_err());
+    }
+
+    #[test]
+    fn search_results_merge_newest_first_and_respect_the_limit() {
+        let a = page("a", 0, 2, vec![msg(5, Some("2025-07-03T00:00:00Z")), msg(1, Some("2025-07-01T00:00:00Z"))]);
+        let b = page("b", 0, 1, vec![msg(9, Some("2025-07-02T00:00:00Z"))]);
+        let merged = merge(vec![a, b], 2);
+        assert_eq!(ids(&merged), ["a:5", "b:9"]);
+    }
+
     fn msg(uid: u32, date: Option<&str>) -> MessageSummary {
         MessageSummary {
             uid,
@@ -138,6 +173,7 @@ mod tests {
             flagged: false,
             answered: false,
             size: 0,
+            preview: None,
         }
     }
 

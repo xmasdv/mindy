@@ -69,6 +69,8 @@ export interface MessageSummary {
   flagged: boolean;
   answered: boolean;
   size: number;
+  /** Plain-text body snippet (≤ 200 chars); absent when it could not be fetched. */
+  preview?: string;
 }
 
 /** Per-account offsets for "Load more" in the unified inbox (Rust `Cursor`). */
@@ -98,6 +100,19 @@ export interface FolderStatus {
 export interface NewMailEvent {
   accountId: string;
   messages: { uid: number; from: string; subject: string }[];
+}
+
+/** Event `shell:open-message`: what a clicked notification opens (`uid` null: the folder only). */
+export interface OpenMessageTarget {
+  accountId: string;
+  folder: string;
+  uid: number | null;
+}
+
+/** The only preferences of the General settings section. */
+export interface GeneralSettings {
+  keepInTray: boolean;
+  autostart: boolean;
 }
 
 /** Event `mail:changed`. */

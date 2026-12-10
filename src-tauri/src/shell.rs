@@ -1,0 +1,344 @@
+//! The desktop shell: the notification-area (tray) icon, closing to the
+//! tray, launching minimized at login and opening Mindy from a notification.
+//!
+//! The only thing saved is the "keep in tray" switch, in `general.json` in
+//! the app config directory. The "start with Windows" choice lives in the
+//! operating system (the autostart entry) and is read back from there.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::ManagerExt;
+
+use crate::error::{AppError, AppResult};
+use crate::language::{Language, Locale};
+
+const FILE_NAME: &str = "general.json";
+const TRAY_ID: &str = "main";
+pub const MAIN_WINDOW: &str = "main";
+
+/// Passed by the autostart entry so a login launch starts in the tray.
+pub const MINIMIZED_FLAG: &str = "--minimized";
+
+/// Notifications whose click target is still remembered.
+const MAX_TARGETS: usize = 64;
+
+/// Whether the process was started minimized (the login launch).
+pub fn launched_minimized<I: IntoIterator<Item = String>>(args: I) -> bool {
+    args.into_iter().skip(1).any(|a| a == MINIMIZED_FLAG)
+}
+
+/// The tray tooltip: the app name and, when there is mail, the unread total.
+pub fn tray_tooltip(unread: u32, locale: Locale) -> String {
+    match (unread, locale) {
+        (0, _) => "Mindy".to_string(),
+        (1, Locale::En) => "Mindy \u{2014} 1 unread message".to_string(),
+        (n, Locale::En) => format!("Mindy \u{2014} {n} unread messages"),
+        (1, Locale::Es419) => "Mindy \u{2014} 1 mensaje sin leer".to_string(),
+        (n, Locale::Es419) => format!("Mindy \u{2014} {n} mensajes sin leer"),
+    }
+}
+
+/// The tray menu labels: open, compose, quit.
+pub fn tray_labels(locale: Locale) -> [&'static str; 3] {
+    match locale {
+        Locale::En => ["Open Mindy", "Compose", "Quit"],
+        Locale::Es419 => ["Abrir Mindy", "Redactar", "Salir"],
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub keep_in_tray: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { keep_in_tray: true }
+    }
+}
+
+/// The live "keep in tray" switch, read when the window is closed.
+pub struct GeneralSettings {
+    path: PathBuf,
+    keep_in_tray: AtomicBool,
+}
+
+impl GeneralSettings {
+    /// Starts from the saved value; a missing or unreadable file means the default.
+    pub fn new(dir: &Path) -> Self {
+        let path = dir.join(FILE_NAME);
+        let settings = match std::fs::read(&path) {
+            Ok(raw) => serde_json::from_slice(&raw).unwrap_or_else(|e| {
+                eprintln!("mindy: using default general settings: {e}");
+                Settings::default()
+            }),
+            Err(_) => Settings::default(),
+        };
+        Self { path, keep_in_tray: AtomicBool::new(settings.keep_in_tray) }
+    }
+
+    pub fn keep_in_tray(&self) -> bool {
+        self.keep_in_tray.load(Ordering::Relaxed)
+    }
+
+    /// Saves first; the live value only changes once the file is written.
+    pub fn set_keep_in_tray(&self, keep: bool) -> AppResult<()> {
+        let json = serde_json::to_vec_pretty(&Settings { keep_in_tray: keep })
+            .map_err(|e| AppError::Storage(e.to_string()))?;
+        crate::store::write_atomic(&self.path, &json)?;
+        self.keep_in_tray.store(keep, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+/// What the interface opens when a notification is clicked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenTarget {
+    pub account_id: String,
+    pub folder: String,
+    /// `None` opens the folder only (a grouped notice).
+    pub uid: Option<u32>,
+}
+
+/// Remembers which message each shown notification stands for, so a click
+/// (which reports only the notification id) can be turned into a target.
+#[derive(Default)]
+pub struct NotificationTargets {
+    inner: Mutex<(i32, BTreeMap<i32, OpenTarget>)>,
+}
+
+impl NotificationTargets {
+    /// Records a target and returns the notification id to show it with.
+    pub fn register(&self, account_id: &str, uid: Option<u32>) -> i32 {
+        let mut guard = self.inner.lock().unwrap();
+        guard.0 = if guard.0 >= i32::MAX - 1 { 1 } else { guard.0 + 1 };
+        let id = guard.0;
+        guard.1.insert(id, OpenTarget { account_id: account_id.to_string(), folder: "INBOX".into(), uid });
+        while guard.1.len() > MAX_TARGETS {
+            guard.1.pop_first();
+        }
+        id
+    }
+
+    /// The target of a clicked notification; each is used once.
+    pub fn take(&self, id: i32) -> Option<OpenTarget> {
+        self.inner.lock().unwrap().1.remove(&id)
+    }
+}
+
+/// The unread total shown in the tray tooltip.
+#[derive(Default)]
+pub struct TrayState {
+    unread: AtomicU32,
+}
+
+/// Shows the main window, restores it when minimized and focuses it.
+pub fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// A click on a notification: bring Mindy forward and open its message. An
+/// unknown notification (already used or forgotten) only brings Mindy forward.
+pub fn notification_clicked(app: &AppHandle, id: Option<i32>) {
+    show_main(app);
+    let target = id.and_then(|id| app.state::<NotificationTargets>().take(id));
+    if let Some(target) = target {
+        let _ = app.emit("shell:open-message", target);
+    }
+}
+
+fn build_menu(app: &AppHandle, locale: Locale) -> tauri::Result<Menu<tauri::Wry>> {
+    let [open, compose, quit] = tray_labels(locale);
+    let open = MenuItem::with_id(app, "open", open, true, None::<&str>)?;
+    let compose = MenuItem::with_id(app, "compose", compose, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
+    Menu::with_items(app, &[&open, &compose, &quit])
+}
+
+/// Creates the notification-area icon.
+pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
+    let locale = app.state::<Language>().read();
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip(tray_tooltip(0, locale))
+        .menu(&build_menu(app, locale)?)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_main(app),
+            "compose" => {
+                show_main(app);
+                let _ = app.emit("shell:compose", ());
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+/// Re-applies the language to the tray menu and tooltip.
+pub fn refresh_tray(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
+    let locale = app.state::<Language>().read();
+    if let Ok(menu) = build_menu(app, locale) {
+        let _ = tray.set_menu(Some(menu));
+    }
+    let unread = app.state::<TrayState>().unread.load(Ordering::Relaxed);
+    let _ = tray.set_tooltip(Some(tray_tooltip(unread, locale)));
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneralView {
+    pub keep_in_tray: bool,
+    pub autostart: bool,
+}
+
+#[tauri::command]
+pub fn get_general_settings(app: AppHandle, settings: State<'_, GeneralSettings>) -> GeneralView {
+    GeneralView {
+        keep_in_tray: settings.keep_in_tray(),
+        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+    }
+}
+
+#[tauri::command]
+pub fn set_keep_in_tray(settings: State<'_, GeneralSettings>, enabled: bool) -> AppResult<()> {
+    settings.set_keep_in_tray(enabled)
+}
+
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, enabled: bool) -> AppResult<()> {
+    let manager = app.autolaunch();
+    let result = if enabled { manager.enable() } else { manager.disable() };
+    result.map_err(|e| AppError::Storage(e.to_string()))
+}
+
+#[tauri::command]
+pub fn set_tray_unread(app: AppHandle, count: u32) {
+    app.state::<TrayState>().unread.store(count, Ordering::Relaxed);
+    refresh_tray(&app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("mindy-shell-test-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn only_the_minimized_flag_after_the_program_name_starts_in_the_tray() {
+        assert!(launched_minimized(args(&["mindy.exe", "--minimized"])));
+        assert!(!launched_minimized(args(&["mindy.exe"])));
+        assert!(!launched_minimized(args(&["--minimized"])));
+        assert!(!launched_minimized(args(&["mindy.exe", "--minimize"])));
+    }
+
+    #[test]
+    fn tooltip_shows_the_unread_total_in_both_languages() {
+        assert_eq!(tray_tooltip(0, Locale::En), "Mindy");
+        assert_eq!(tray_tooltip(1, Locale::En), "Mindy \u{2014} 1 unread message");
+        assert_eq!(tray_tooltip(12, Locale::En), "Mindy \u{2014} 12 unread messages");
+        assert_eq!(tray_tooltip(0, Locale::Es419), "Mindy");
+        assert_eq!(tray_tooltip(1, Locale::Es419), "Mindy \u{2014} 1 mensaje sin leer");
+        assert_eq!(tray_tooltip(12, Locale::Es419), "Mindy \u{2014} 12 mensajes sin leer");
+    }
+
+    #[test]
+    fn menu_labels_are_localized() {
+        assert_eq!(tray_labels(Locale::Es419), ["Abrir Mindy", "Redactar", "Salir"]);
+        assert_eq!(tray_labels(Locale::En), ["Open Mindy", "Compose", "Quit"]);
+    }
+
+    #[test]
+    fn keep_in_tray_defaults_on_and_persists_only_itself() {
+        let dir = TempDir::new();
+        let settings = GeneralSettings::new(&dir.0);
+        assert!(settings.keep_in_tray());
+        settings.set_keep_in_tray(false).unwrap();
+        assert!(!settings.keep_in_tray());
+        assert!(!GeneralSettings::new(&dir.0).keep_in_tray());
+        let raw = std::fs::read_to_string(dir.0.join("general.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(value, serde_json::json!({ "keepInTray": false }));
+    }
+
+    #[test]
+    fn unreadable_general_settings_fall_back_to_keeping_in_tray() {
+        let dir = TempDir::new();
+        std::fs::write(dir.0.join("general.json"), b"{not json").unwrap();
+        assert!(GeneralSettings::new(&dir.0).keep_in_tray());
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_live_value_unchanged() {
+        let dir = TempDir::new();
+        std::fs::create_dir(dir.0.join("general.json")).unwrap();
+        let settings = GeneralSettings::new(&dir.0);
+        assert!(settings.set_keep_in_tray(false).is_err());
+        assert!(settings.keep_in_tray());
+    }
+
+    #[test]
+    fn a_clicked_notification_maps_to_its_message_once() {
+        let targets = NotificationTargets::default();
+        let one = targets.register("acc", Some(42));
+        let group = targets.register("acc", None);
+        assert_ne!(one, group);
+        assert_eq!(
+            targets.take(one),
+            Some(OpenTarget { account_id: "acc".into(), folder: "INBOX".into(), uid: Some(42) })
+        );
+        assert_eq!(targets.take(one), None);
+        assert_eq!(targets.take(group).unwrap().uid, None);
+        assert_eq!(targets.take(9999), None);
+    }
+
+    #[test]
+    fn only_the_newest_targets_are_remembered() {
+        let targets = NotificationTargets::default();
+        let first = targets.register("acc", Some(1));
+        for uid in 2..=(MAX_TARGETS as u32 + 1) {
+            targets.register("acc", Some(uid));
+        }
+        assert_eq!(targets.take(first), None);
+    }
+}

@@ -208,7 +208,9 @@ fn announce_new(app: &AppHandle, account: &Account, messages: Vec<NewMessage>) {
     if app.state::<NotificationSettings>().enabled() {
         let locale = app.state::<crate::language::Language>().read();
         for notice in notifications::plan(&account.email, &messages, locale) {
-            if let Err(e) = app.notification().builder().title(notice.title).body(notice.body).show() {
+            // The id lets a click find its message (see shell::notification_clicked).
+            let id = app.state::<crate::shell::NotificationTargets>().register(&account.id, notice.uid);
+            if let Err(e) = app.notification().builder().id(id).title(notice.title).body(notice.body).show() {
                 eprintln!("mindy: could not show a notification: {e}");
             }
         }

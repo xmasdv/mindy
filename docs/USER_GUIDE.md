@@ -32,16 +32,18 @@ Open the account's **options** menu in the sidebar and choose **Remove account�
 ## Navigating folders and the unified inbox
 
 - Each account shows its folders with **unread counts** from the server. Select a folder to list its messages, newest first; choose **Load more** at the bottom for older messages.
+- The sidebar starts with **Inboxes** (one row per account with its address, a Gmail, Outlook or generic icon chosen from its mail server, and its unread count), then **Favorites**, then each account's collapsible folder tree.
+- **Favorites** holds virtual views across all accounts' INBOX: **Unread** and **Flagged** are searched on the server each time you open them (newest 100 per account, never stored), and **All inboxes** (below).
 - With two or more accounts, **All inboxes** appears and merges every account's INBOX, newest first. If one account is unreachable, Mindy reports which one and still shows the others; use **Retry**. Search is available per folder, so open a folder to search.
 - **Refresh** (the refresh button, <kbd>F5</kbd> or <kbd>Ctrl</kbd>+<kbd>T</kbd>) re-reads the current folder. Use an account's **Refresh folders** option to reload its folder list.
 
 ## Notifications
 
-While Mindy runs, it keeps one extra connection per account (IMAP IDLE) to learn about new INBOX mail right away. It shows a desktop notification such as "sender: subject", or a single summary when more than three messages arrive together. Toggle **Notifications on/off** in the sidebar; only that choice is saved. Even with notifications off, unread badges stay current. Mindy must be running (minimized is fine), and clicking a notification is handled by the operating system. If the connection drops, Mindy reconnects automatically with a growing delay (up to five minutes) and reports mail that arrived meanwhile.
+While Mindy runs, it keeps one extra connection per account (IMAP IDLE) to learn about new INBOX mail right away. It shows a desktop notification such as "sender: subject", or a single summary when more than three messages arrive together. Toggle **Notifications on/off** in the sidebar; only that choice is saved. Even with notifications off, unread badges stay current. Mindy must be running (minimized is fine), and clicking a notification brings Mindy to the front (restoring it if minimized or in the tray) and opens that message; for a summary notice ("N new messages") it opens that account's Inbox. Windows only reports a click while the notification is still on screen, not after it moved to the Action Center, and then Mindy is not brought forward. If the connection drops, Mindy reconnects automatically with a growing delay (up to five minutes) and reports mail that arrived meanwhile.
 
 ## Reading messages
 
-1. Select a message. It opens in the reader and is marked as read.
+1. Select a message. It opens in the reader. When it is marked as read depends on **Settings → Reading**: when opened (default), after a number of seconds (default 2; opening another message cancels it), or manually only.
 2. The header shows the sender, recipients (use **Show all recipients** for long lists), date and Reply-To when set.
 3. HTML mail is sanitized and shown on a white sheet in both light and dark themes. Scripts never run. Newsletters keep their safe layout (spacing, colors, borders, tables) but cannot load anything remote or run code.
 4. Attachments are listed under the header. Choose **Save** next to one to pick a destination in the system save dialog; nothing is written until you choose a path.
@@ -100,6 +102,9 @@ When you press **Send**, Mindy waits **five seconds** before contacting the SMTP
 - **Drag** selected messages onto a folder in the sidebar to move them.
 - **Archive** and **Junk** move messages to the owning account's server-designated Archive or Junk folder. With a selection that spans accounts (possible in All inboxes) each account's messages go to its own folder. If an account's server does not designate that folder, Mindy shows an error for that account and leaves its messages in place.
 - **Move to…** and drag-and-drop are limited to **one account at a time** and need server support for MOVE or UIDPLUS. A selection that mixes accounts cannot be moved to a single folder.
+- **Right-click** a message (or press <kbd>Shift</kbd>+<kbd>F10</kbd> / the Menu key on the list) for **Reply**, **Reply all**, **Forward**, **Mark as read/unread**, **Flag**, **Archive**, **Mark as junk**, **Move to…** (submenu with the account's folders) and **Delete**. If the message is part of the selection the action applies to the whole selection; otherwise only to that message. Reply and Forward need a single message. <kbd>Esc</kbd> or a click elsewhere closes the menu.
+- **Quick filters** above the list (**All**, **Unread**, **Flagged**, **With attachments**) filter only the messages already loaded; the count line says so. They reset when you change folder. Attachment information is only known for messages you have opened.
+- <kbd>Ctrl</kbd>+<kbd>A</kbd> selects all visible messages and <kbd>Esc</kbd> clears the selection, only while the list has focus (never while typing in a field).
 - Single-message shortcuts: <kbd>M</kbd> toggles read, <kbd>S</kbd> stars, <kbd>Delete</kbd> deletes.
 - Moves and deletes are never retried automatically after a connection loss, since the server may already have applied them; check the folder before trying again.
 
@@ -117,6 +122,20 @@ In an open message choose **Print / Save PDF**. The system print dialog opens, w
 ## Appearance
 
 **Settings → Appearance** offers **Light**, **Dark** and **System** (follows your operating system, the default). The choice is stored in the app's local UI storage. Message HTML always renders on a white sheet to stay readable.
+
+## General
+
+In **Settings → General**: **Keep Mindy in the tray when closed** (on by default) keeps Mindy running in the notification area when you close the window, so new-mail alerts continue. The tray icon's tooltip shows the unread total; left-click shows the window, and the right-click menu has **Open Mindy**, **Compose** and **Quit** (the only way to exit while this is on). **Start with Windows** (off by default) launches Mindy minimized in the tray when you sign in. Only the tray choice is saved by Mindy; the startup choice is the Windows autostart entry.
+
+## View
+
+**Settings → View** sets the message list density and the reading pane position.
+
+- **Comfortable** shows a colored avatar with the sender's initials, the sender, time, subject and a one- or two-line preview of the body. **Compact** shows one line per message without avatar or preview.
+- Messages are grouped under date headers (Today, Yesterday, This week, This month, then by month and year) that stay visible while you scroll.
+- In **All inboxes** a small colored dot marks each message's account; hover it to see the account.
+- The reading pane can be on the **Right**, **Bottom**, or **Hidden** (the message then opens in place of the list; close it with <kbd>Esc</kbd>).
+- Previews are read from the first few KB of each message without marking it as read, and are never stored. If one can't be fetched the row simply shows no preview.
 
 ## Language
 

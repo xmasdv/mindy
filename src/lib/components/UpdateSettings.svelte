@@ -20,7 +20,7 @@
     <p>{tr("Checking for updates…", "Buscando actualizaciones…")}</p>
   {:else if state.status === "available"}
     <p>{tr(`Version ${state.version} is available.`, `La versión ${state.version} está disponible.`)}</p>
-    <button type="button" onclick={install}>{tr("Install update…", "Instalar actualización…")}</button>
+    <button class="btn primary" type="button" onclick={install}>{tr("Install update…", "Instalar actualización…")}</button>
   {:else if state.status === "current"}
     <p>{tr("Mindy is up to date.", "Mindy está actualizado.")}</p>
   {:else if state.status === "installing"}
@@ -30,5 +30,5 @@
   {:else if state.status === "error"}
     <p role="alert">{tr("Update failed:", "No se pudo actualizar:")} {state.message}</p>
   {/if}
-  <button type="button" onclick={() => void updates.check()} disabled={state.status === "unconfigured" || state.status === "checking" || state.status === "installing"}>{tr("Check for updates", "Buscar actualizaciones")}</button>
+  <button class="btn" type="button" onclick={() => void updates.check()} disabled={state.status === "unconfigured" || state.status === "checking" || state.status === "installing"}>{tr("Check for updates", "Buscar actualizaciones")}</button>
 </section>

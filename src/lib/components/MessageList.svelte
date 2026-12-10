@@ -3,7 +3,13 @@
   import { mail } from "#lib/store.svelte";
   import { tr, currentLocale } from "#lib/locale.svelte";
   import type { MessageSummary } from "#lib/types";
+  import { actionRows, listKeyAction } from "#lib/list-actions";
   import Icon from "./Icon.svelte";
+  import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
+  import QuickFilters from "./QuickFilters.svelte";
+  import { accountColor, avatarColor, initials } from "#lib/avatar";
+  import { groupByDate } from "#lib/date-groups";
+  import { view } from "#lib/view.svelte";
 
   let { searchInput = $bindable() }: { searchInput?: HTMLInputElement } = $props();
 
@@ -31,7 +37,51 @@
     return a ? a.email : "";
   };
   const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
+  const compact = $derived(view.density === "compact");
+  const groups = $derived(groupByDate(mail.visibleMessages));
   const unreadLoaded = $derived(mail.messages.reduce((n, m) => n + (m.seen ? 0 : 1), 0));
+  const filtered = $derived(mail.quickFilter !== "all");
+
+  // ---- Context menu: acts on the selection when the clicked row is in it, else on that row ----
+  let menu = $state<{ x: number; y: number; rows: number[] } | null>(null);
+
+  function openMenu(x: number, y: number, row: number) {
+    mail.cursorUid = row;
+    const rows = actionRows(row, mail.selectedRows);
+    const account = mail.rowsAccount(rows);
+    if (account && !mail.folders[account] && !mail.foldersLoading[account]) void mail.loadFolders(account);
+    menu = { x, y, rows };
+  }
+
+  function menuItems(rows: number[]): ContextItem[] {
+    const messages = rows.map((r) => mail.find(r)).filter((m): m is MessageSummary => !!m);
+    const one = rows.length === 1;
+    const allSeen = messages.every((m) => m.seen);
+    const allFlagged = messages.every((m) => m.flagged);
+    const busy = mail.batchBusy || mail.specialBusy;
+    const account = mail.rowsAccount(rows);
+    const targets = account ? (mail.folders[account] ?? []).filter((f) => f.selectable) : [];
+    const [row] = rows;
+    return [
+      { label: tr("Reply", "Responder"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "reply") },
+      { label: tr("Reply all", "Responder a todos"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "replyAll") },
+      { label: tr("Forward", "Reenviar"), icon: "forward", disabled: !one, run: () => void mail.composeFor(row, "forward") },
+      allSeen
+        ? { label: tr("Mark as unread", "Marcar como no leído"), icon: "mail", separator: true, disabled: busy, run: () => void mail.setSelectedSeen(false, rows) }
+        : { label: tr("Mark as read", "Marcar como leído"), icon: "check", separator: true, disabled: busy, run: () => void mail.setSelectedSeen(true, rows) },
+      { label: allFlagged ? tr("Remove flag", "Quitar destacado") : tr("Flag", "Destacar"), icon: "star", run: () => void mail.setRowsFlagged(rows, !allFlagged) },
+      { label: tr("Archive", "Archivar"), icon: "archive", separator: true, disabled: busy, run: () => void mail.moveToSpecial("archive", rows) },
+      { label: tr("Mark as junk", "Marcar como correo no deseado"), icon: "junk", disabled: busy, run: () => void mail.moveToSpecial("junk", rows) },
+      {
+        label: tr("Move to…", "Mover a…"),
+        icon: "move",
+        disabled: busy || !account,
+        submenu: targets.map((f) => ({ label: f.role ? folderLabel(f) : f.path, icon: f.role ?? "folder", run: () => void (account && mail.moveSelected(account, f.path, rows)) })),
+        emptyLabel: tr("No folders", "Sin carpetas"),
+      },
+      { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, separator: true, run: () => void (one ? mail.deleteMessage(row) : mail.deleteRows(rows)) },
+    ];
+  }
 
   // Keep the search box in sync when the store clears the query (folder change).
   $effect(() => {
@@ -63,6 +113,11 @@
     return addressListLabel(m.from) || tr("(unknown sender)", "(remitente desconocido)");
   }
 
+  /** The person the avatar stands for: recipient in Sent/Drafts, sender elsewhere. */
+  function avatarPerson(m: MessageSummary) {
+    return showRecipients ? m.to[0] : m.from[0];
+  }
+
   function onSearchKey(event: KeyboardEvent) {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -82,6 +137,20 @@
   }
 
   function onListKey(event: KeyboardEvent) {
+    const typing = !!(event.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]");
+    const action = listKeyAction(event, typing, mail.selectedRows.length);
+    if (action) {
+      event.preventDefault();
+      if (action === "selectAll") mail.selectAllVisible();
+      else mail.clearSelection();
+      return;
+    }
+    if (!typing && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mail.cursorUid !== null) {
+      event.preventDefault();
+      const rect = listEl?.querySelector(`[data-row="${mail.cursorUid}"]`)?.getBoundingClientRect();
+      openMenu((rect?.left ?? 0) + 24, (rect?.bottom ?? 0) - 4, mail.cursorUid);
+      return;
+    }
     // Arrow keys/Enter when the list itself has focus (global j/k are handled by the page).
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -99,9 +168,9 @@
 <svelte:window onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={(event) => mail.cancelPointerMove(event.pointerId)} onblur={() => mail.cancelPointerMove()} />
 
 <section class="pane" aria-label={tr("Messages", "Mensajes")}>
-  <header class="toolbar">
-    <div class="title">
-      <h1>{mail.unified ? tr("All inboxes", "Todas las bandejas de entrada") : folder ? folderLabel(folder) : tr("Mail", "Correo")}</h1>
+  <header class="toolbar" data-tauri-drag-region>
+    <div class="title" data-tauri-drag-region>
+      <h1>{mail.unified ? mail.unifiedTitle : folder ? folderLabel(folder) : tr("Mail", "Correo")}</h1>
       {#if mail.unified}
         <span class="sub">{tr(`${mail.accounts.length} ${mail.accounts.length === 1 ? "account" : "accounts"}`, `${mail.accounts.length} ${mail.accounts.length === 1 ? "cuenta" : "cuentas"}`)}</span>
       {:else if mail.currentAccount}
@@ -155,6 +224,8 @@
     </div>
   {/if}
 
+  <QuickFilters />
+
   {#if mail.unified && mail.unifiedFailures.length}
     <div class="banner warn" role="alert">
       {tr("Couldn’t reach", "No se pudo conectar con")} {mail.unifiedFailures
@@ -164,7 +235,11 @@
     </div>
   {/if}
 
-  {#if mail.searchActive && !mail.listLoading && !mail.listError}
+  {#if filtered && !mail.listLoading && !mail.listError && mail.messages.length}
+    <div class="banner num" aria-live="polite">
+      {tr(`Showing ${mail.visibleMessages.length} of ${mail.messages.length} loaded · the filter only applies to loaded messages`, `Mostrando ${mail.visibleMessages.length} de ${mail.messages.length} cargados · el filtro solo aplica a los mensajes cargados`)}
+    </div>
+  {:else if mail.searchActive && !mail.listLoading && !mail.listError}
     <div class="banner num" role="status">
       {tr(`${mail.messages.length} ${mail.messages.length === 1 ? "result" : "results"} for “${mail.searchQuery}”`, `${mail.messages.length} ${mail.messages.length === 1 ? "resultado" : "resultados"} para “${mail.searchQuery}”`)}{mail.messages.length >= 100 ? tr(" (newest 100)", " (los 100 más recientes)") : ""}
     </div>
@@ -210,9 +285,22 @@
           <button class="btn" type="button" onclick={clear}>{tr("Clear search", "Borrar búsqueda")}</button>
         {/if}
       </div>
+    {:else if !mail.visibleMessages.length}
+      <div class="state">
+        <Icon name="search" size={22} />
+        <p class="state-title">{tr("No loaded messages match this filter", "Ningún mensaje cargado coincide con este filtro")}</p>
+        {#if mail.hasMore}
+          <button class="btn" type="button" disabled={mail.loadingMore} onclick={() => mail.loadMore()}>{tr("Load more", "Cargar más")}</button>
+        {/if}
+        <button class="btn quiet" type="button" onclick={() => mail.setQuickFilter("all")}>{tr("Show all", "Mostrar todos")}</button>
+      </div>
     {:else}
-      {#each mail.messages as m (mail.rowId(m))}
+      {#each groups as group (group.key)}
+      <div role="group" aria-label={group.label}>
+        <div class="group-head" aria-hidden="true">{group.label}</div>
+      {#each group.items as m (mail.rowId(m))}
         {@const row = mail.rowId(m)}
+        {@const person = avatarPerson(m)}
         <!-- Keyboard is handled by the listbox (aria-activedescendant). -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div
@@ -221,23 +309,30 @@
           role="option"
           tabindex="-1"
           aria-selected={mail.selectedRows.includes(row)}
-          class={["row", !m.seen && "unread", mail.cursorUid === row && "cursor", (mail.openUid === row || mail.selectedRows.includes(row)) && "open"]}
+          class={["row", compact && "compact", !m.seen && "unread", mail.cursorUid === row && "cursor", (mail.openUid === row || mail.selectedRows.includes(row)) && "open"]}
           onpointerdown={(event) => {
             if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
             suppressClick = false;
             mail.beginPointerMove(row, event.pointerId, event.clientX, event.clientY);
+          }}
+          oncontextmenu={(event) => {
+            event.preventDefault();
+            openMenu(event.clientX, event.clientY, row);
           }}
           onclick={(event) => {
             if (suppressClick) { suppressClick = false; return; }
             mail.clickRow(row, event.ctrlKey || event.metaKey, event.shiftKey);
           }}
         >
-          <input type="checkbox" class="row-check" aria-label={tr(`Select ${m.subject || "(no subject)"}`, `Seleccionar ${m.subject || "(sin asunto)"}`)} checked={mail.selectedRows.includes(row)} onclick={(event) => { event.stopPropagation(); mail.selectRow(row, true, event.shiftKey); }} />
           <span class="dot" aria-hidden="true"></span>
+          {#if !compact}
+            <span class="avatar" aria-hidden="true" style:background={person ? avatarColor(person.email) : "var(--text-disabled)"}>{initials(person)}</span>
+          {/if}
+          <div class="content">
           <div class="line1">
             <span class="from">{sender(m)}</span>
             {#if m.answered}<span class="answered" title={tr("Replied", "Respondido")}><Icon name="reply" size={12} label={tr("Replied", "Respondido")} /></span>{/if}
-            {#if m.accountId}<span class="acct" title={accountLabel(m.accountId)}>{accountLabel(m.accountId)}</span>{/if}
+            {#if m.accountId}<span class="acct" title={accountLabel(m.accountId)} style:background={accountColor(m.accountId)}><span class="sr-only">{accountLabel(m.accountId)}</span></span>{/if}
             <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
           </div>
           <div class="line2">
@@ -256,8 +351,12 @@
               <Icon name="star" size={14} filled={m.flagged} />
             </button>
           </div>
+          {#if !compact && m.preview}<div class="preview">{m.preview}</div>{/if}
+          </div>
           {#if !m.seen}<span class="sr-only">{tr("Unread", "No leído")}</span>{/if}
         </div>
+      {/each}
+      </div>
       {/each}
       <div bind:this={sentinel} class="sentinel"></div>
       {#if mail.hasMore}
@@ -270,6 +369,10 @@
     {/if}
   </div>
 </section>
+
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.rows)} label={tr("Message actions", "Acciones del mensaje")} onclose={() => (menu = null)} />
+{/if}
 
 <style>
   .pane {
@@ -285,6 +388,9 @@
     gap: var(--space-2);
     padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
     min-height: 52px;
+  }
+  .title > :global(*) {
+    pointer-events: none;
   }
   .title {
     flex: 1;
@@ -400,21 +506,80 @@
   }
   .acct {
     flex: none;
-    max-width: 40%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    background: var(--selection-hover);
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+  .group-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 6px var(--space-4) 4px;
+    background: var(--surface-subtle);
+    border-bottom: 1px solid var(--border-subtle);
     font-size: var(--text-xs);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
     color: var(--text-secondary);
+  }
+  .avatar {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    color: #fff;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: 1;
+  }
+  .content {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .preview {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    opacity: 0.85;
+  }
+  /* Compact: one line, no avatar or preview. */
+  .row.compact {
+    padding-block: 5px;
+  }
+  .row.compact .content {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .row.compact .line1,
+  .row.compact .line2 {
+    display: contents;
+  }
+  .row.compact .from {
+    flex: 0 0 32%;
+  }
+  .row.compact .date {
+    order: 5;
+  }
+  .row.compact .star {
+    order: 4;
   }
   .list {
     flex: 1;
     overflow-y: auto;
     outline: none;
-    padding: var(--space-1) 0;
+    padding: 0 0 var(--space-1);
+    scroll-padding-top: 28px;
   }
   .list:focus-visible .row.cursor {
     box-shadow: inset 0 0 0 2px var(--border-focus);
@@ -422,10 +587,11 @@
   .row {
     position: relative;
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 10px;
     margin: 0 var(--space-2);
-    padding: 8px 10px 8px 42px;
+    padding: 8px 10px 8px 22px;
     border-radius: var(--radius-md);
     cursor: default;
     user-select: none;
@@ -452,28 +618,32 @@
     border-radius: 2px;
     background: var(--selection-edge);
   }
-  /* Not ".select": that global class styles <select> controls (full width, padding). */
-  .row-check {
-    position: absolute;
-    inset-inline-start: 8px;
-    top: 12px;
-    width: 14px;
-    height: 14px;
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-  }
   .dot {
     position: absolute;
-    inset-inline-start: 29px;
-    top: 15px;
+    inset-inline-start: 7px;
+    top: 21px;
     width: 7px;
     height: 7px;
     border-radius: 50%;
     background: transparent;
   }
+  .row.compact .dot {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .row.compact { align-items: center; }
   .unread .dot {
     background: var(--data-unread);
+  }
+  /* New mail stands out with its own surface, not only the dot. */
+  .row.unread {
+    background: var(--unread-surface);
+  }
+  .row.unread:hover {
+    background: var(--unread-surface-hover);
+  }
+  .row.unread.open {
+    background: var(--selection-active);
   }
   .line1,
   .line2 {

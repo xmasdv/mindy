@@ -115,6 +115,7 @@ const store = new Map<string, MockMessage[]>();
 // Browser preview only: what a server draft holds beyond a normal message.
 const draftExtras = new Map<number, { bcc: Address[]; identityId: string | null; inReplyTo: string | null }>();
 let notificationsEnabled = true;
+const general = { keepInTray: true, autostart: false };
 let nextUid = 5000;
 
 function makeMessages(folder: string, count: number): MockMessage[] {
@@ -165,9 +166,15 @@ function folderMessages(accountId: string, folder: string): MockMessage[] {
   return list;
 }
 
+/** Same rules as the backend: whitespace collapsed, at most 200 characters. */
+function previewOf(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
 function summary(m: MockMessage): MessageSummary {
   const { uid, subject, from, to, date, seen, flagged, answered, size } = m;
-  return { uid, subject, from, to, date, seen, flagged, answered, size };
+  // Preview only: the list knows which messages carry attachments (see the detail below).
+  return { uid, subject, from, to, date, seen, flagged, answered, size, hasAttachments: uid % 4 === 0, preview: previewOf(m.text) } as MessageSummary;
 }
 
 function sorted(list: MockMessage[]) {
@@ -275,10 +282,33 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         total: all.length,
       } satisfies UnifiedPage;
     }
+    case "search_unified": {
+      const criterion = str(args, "criterion");
+      if (criterion !== "unseen" && criterion !== "flagged") throw "Unknown search";
+      const limit = args.limit ? Number(args.limit) : 100;
+      const all = accounts
+        .flatMap((a) =>
+          folderMessages(a.id, "INBOX")
+            .filter((m) => (criterion === "unseen" ? !m.seen : m.flagged))
+            .map((m) => ({ ...summary(m), accountId: a.id, folder: "INBOX" })),
+        )
+        .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+      return { messages: all.slice(0, limit), cursor: null, failures: [], total: all.length } satisfies UnifiedPage;
+    }
     case "get_notifications_enabled":
       return notificationsEnabled;
     case "set_notifications_enabled":
       notificationsEnabled = Boolean(args.enabled);
+      return null;
+    case "get_general_settings":
+      return { ...general };
+    case "set_keep_in_tray":
+      general.keepInTray = Boolean(args.enabled);
+      return null;
+    case "set_autostart":
+      general.autostart = Boolean(args.enabled);
+      return null;
+    case "set_tray_unread":
       return null;
     case "search_messages": {
       const q = str(args, "query").toLowerCase();

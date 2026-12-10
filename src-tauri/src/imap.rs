@@ -266,7 +266,32 @@ fn summary(fetch: &Fetch) -> Option<MessageSummary> {
         flagged: flags.contains(&Flag::Flagged),
         answered: flags.contains(&Flag::Answered),
         size: fetch.size.unwrap_or(0),
+        preview: None,
     })
+}
+
+/// Fills in `preview` for each message with one extra FETCH of the first
+/// bytes of the selected folder's messages. `BODY.PEEK` never sets \Seen and
+/// nothing is stored. Any failure leaves the previews empty.
+async fn attach_previews(session: &mut ImapSession, messages: &mut [MessageSummary]) {
+    if messages.is_empty() {
+        return;
+    }
+    let uids: Vec<u32> = messages.iter().map(|m| m.uid).collect();
+    let Ok(set) = uid_set(&uids) else { return };
+    let Ok(stream) = session.uid_fetch(set, crate::preview::PREVIEW_ITEMS).await else { return };
+    let Ok(fetches) = stream.try_collect::<Vec<Fetch>>().await else { return };
+    let mut previews = std::collections::HashMap::new();
+    for fetch in &fetches {
+        let Some(uid) = fetch.uid else { continue };
+        let text = crate::preview::preview_from_parts(fetch.header().unwrap_or_default(), fetch.text().unwrap_or_default());
+        if !text.is_empty() {
+            previews.insert(uid, text);
+        }
+    }
+    for m in messages {
+        m.preview = previews.remove(&m.uid);
+    }
 }
 
 const SUMMARY_ITEMS: &str = "(UID FLAGS ENVELOPE INTERNALDATE RFC822.SIZE)";
@@ -283,6 +308,7 @@ pub async fn list_messages(
         let fetches: Vec<Fetch> = session.fetch(seq, SUMMARY_ITEMS).await?.try_collect().await?;
         messages = fetches.iter().filter_map(summary).collect();
         messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+        attach_previews(session, &mut messages).await;
     }
     Ok(MessagePage {
         folder: folder.to_string(),
@@ -308,6 +334,7 @@ pub async fn list_offset(
         let fetches: Vec<Fetch> = session.fetch(seq, SUMMARY_ITEMS).await?.try_collect().await?;
         messages = fetches.iter().filter_map(summary).collect();
         messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+        attach_previews(session, &mut messages).await;
     }
     Ok((mailbox.exists, messages))
 }
@@ -376,6 +403,29 @@ pub async fn fetch_new(session: &mut ImapSession, last_seen: u32) -> AppResult<V
     Ok(fresh)
 }
 
+/// Server-side search for a fixed flag keyword (`UNSEEN` or `FLAGGED`).
+/// Returns the number of matches and the newest `limit` of them.
+pub async fn search_flag(
+    session: &mut ImapSession,
+    folder: &str,
+    keyword: &str,
+    limit: usize,
+) -> AppResult<(u32, Vec<MessageSummary>)> {
+    session.examine(folder).await?;
+    let mut uids: Vec<u32> = session.uid_search(keyword).await?.into_iter().collect();
+    let found = uids.len() as u32;
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    uids.truncate(limit);
+    let mut messages = Vec::new();
+    if !uids.is_empty() {
+        let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let fetches: Vec<Fetch> = session.uid_fetch(set, SUMMARY_ITEMS).await?.try_collect().await?;
+        messages = fetches.iter().filter_map(summary).collect();
+        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+    }
+    Ok((found, messages))
+}
+
 /// Searches the folder on the server and returns the newest matches.
 pub async fn search(
     session: &mut ImapSession,
@@ -397,6 +447,7 @@ pub async fn search(
         let fetches: Vec<Fetch> = session.uid_fetch(set, SUMMARY_ITEMS).await?.try_collect().await?;
         messages = fetches.iter().filter_map(summary).collect();
         messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+        attach_previews(session, &mut messages).await;
     }
     Ok(MessagePage {
         folder: folder.to_string(),

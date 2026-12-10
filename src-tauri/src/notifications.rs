@@ -28,6 +28,8 @@ pub struct NewMessage {
 pub struct Notice {
     pub title: String,
     pub body: String,
+    /// The message a click opens; `None` (a grouped notice) opens the Inbox.
+    pub uid: Option<u32>,
 }
 
 /// The desktop notifications for a batch of new messages: one
@@ -43,6 +45,7 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale) -> Vec
                 Locale::En => format!("{} new messages", messages.len()),
                 Locale::Es419 => format!("{} mensajes nuevos", messages.len()),
             },
+            uid: None,
         }];
     }
     messages
@@ -51,6 +54,7 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale) -> Vec
             let from = m.from.trim();
             let subject = m.subject.trim();
             Notice {
+                uid: Some(m.uid),
                 title: account_label.to_string(),
                 body: format!(
                     "{}: {}",
@@ -161,8 +165,8 @@ mod tests {
         assert_eq!(
             notices,
             vec![
-                Notice { title: "me@example.com".into(), body: "Ana: Lunch?".into() },
-                Notice { title: "me@example.com".into(), body: "Bob: Invoice".into() },
+                Notice { title: "me@example.com".into(), body: "Ana: Lunch?".into(), uid: Some(1) },
+                Notice { title: "me@example.com".into(), body: "Bob: Invoice".into(), uid: Some(2) },
             ]
         );
         assert_eq!(plan("x", &[new_message(1, "A", "s"), new_message(2, "B", "s"), new_message(3, "C", "s")], Locale::En).len(), 3);
@@ -172,7 +176,7 @@ mod tests {
     fn more_than_three_messages_are_grouped() {
         let batch: Vec<_> = (1..=4).map(|i| new_message(i, "Ana", "Hi")).collect();
         let notices = plan("me@example.com", &batch, Locale::En);
-        assert_eq!(notices, vec![Notice { title: "me@example.com".into(), body: "4 new messages".into() }]);
+        assert_eq!(notices, vec![Notice { title: "me@example.com".into(), body: "4 new messages".into(), uid: None }]);
     }
 
     #[test]
