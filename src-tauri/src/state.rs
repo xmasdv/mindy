@@ -234,11 +234,12 @@ impl AppState {
     /// address, so accounts on different names of one server share limits.
     async fn host_key(account: &Account) -> String {
         let host = account.imap.host.to_lowercase();
-        let lookup = tokio::net::lookup_host((host.as_str(), account.imap.port));
-        match tokio::time::timeout(Duration::from_secs(5), lookup).await {
-            Ok(Ok(addrs)) => addrs.map(|a| a.ip().to_string()).min().unwrap_or(host),
-            _ => host,
-        }
+        let lookup = tokio::net::lookup_host((host.clone(), account.imap.port));
+        let resolved = match tokio::time::timeout(Duration::from_secs(5), lookup).await {
+            Ok(Ok(addrs)) => addrs.map(|a| a.ip().to_string()).min(),
+            _ => None,
+        };
+        resolved.unwrap_or(host)
     }
 
     /// How long Mindy will not open connections for this account's server.

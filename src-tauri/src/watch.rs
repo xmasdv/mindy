@@ -320,7 +320,7 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
     let mut validity: Option<u32> = None;
     let mut learner = IdleLearner::default();
     loop {
-        let mut e_wait: Option<Duration> = None;
+        let e_wait: Option<Duration>;
         if *cancel.borrow() {
             return;
         }
