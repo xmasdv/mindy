@@ -8,6 +8,7 @@
   import SignaturesSettings from "./SignaturesSettings.svelte";
   import IdentitiesSettings from "./IdentitiesSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
+  import ViewSettings from "./ViewSettings.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -54,6 +55,8 @@
           {/each}
         </div>
       </section>
+
+      <ViewSettings />
 
       <section aria-labelledby="privacy">
         <h3 id="privacy">{tr("Privacy", "Privacidad")}</h3>

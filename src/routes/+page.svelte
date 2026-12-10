@@ -12,6 +12,7 @@
   import { matchShortcut } from "#lib/shortcuts";
   import { mail } from "#lib/store.svelte";
   import { ui } from "#lib/ui.svelte";
+  import { view } from "#lib/view.svelte";
   import { onMount } from "svelte";
 
   // UI preferences only (pane widths). Mail data is never written to storage (S4).
@@ -19,6 +20,14 @@
   let sidebarWidth = $state(248);
   let listWidth = $state(380);
   let searchInput = $state<HTMLInputElement>();
+
+  // Hidden reading pane: the reader replaces the list while a message is open.
+  const showList = $derived(view.pane !== "hidden" || mail.openUid === null);
+  const showReader = $derived(view.pane !== "hidden" || mail.openUid !== null);
+  const gridColumns = $derived(
+    view.pane === "right" ? `${sidebarWidth}px 0 ${listWidth}px 0 minmax(320px, 1fr)` : `${sidebarWidth}px 0 minmax(320px, 1fr)`,
+  );
+  const gridRows = $derived(view.pane === "bottom" ? "minmax(180px, 42%) minmax(220px, 1fr)" : "minmax(0, 1fr)");
 
   onMount(() => {
     try {
@@ -157,8 +166,8 @@
 {:else if !mail.accounts.length}
   <Welcome />
 {:else}
-  <div class="shell" style:grid-template-columns="{sidebarWidth}px 0 {listWidth}px 0 minmax(320px, 1fr)">
-    <Sidebar />
+  <div class="shell" style:grid-template-columns={gridColumns} style:grid-template-rows={gridRows}>
+    <div class="slot" style:grid-column="1" style:grid-row="1 / -1"><Sidebar /></div>
     <!-- Focusable window splitter (ARIA separator pattern). -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
@@ -170,13 +179,17 @@
       aria-valuemin={180}
       aria-valuemax={420}
       tabindex="0"
+      style:grid-column="2"
+      style:grid-row="1 / -1"
       onpointerdown={(e) => startResize("sidebar", e)}
       onkeydown={(e) => resizeByKey("sidebar", e)}
     ></div>
-    <MessageList bind:searchInput />
+    <div class="slot" style:grid-column="3" style:grid-row="1" style:display={showList ? null : "none"}><MessageList bind:searchInput /></div>
+    {#if view.pane === "right"}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
       class="splitter"
+      style:grid-column="4"
       role="separator"
       aria-orientation="vertical"
       aria-label={tr("Resize message list", "Cambiar el ancho de la lista de mensajes")}
@@ -187,7 +200,14 @@
       onpointerdown={(e) => startResize("list", e)}
       onkeydown={(e) => resizeByKey("list", e)}
     ></div>
-    <Reader />
+    {/if}
+    {#if showReader}
+      <div
+        class={["slot", view.pane === "bottom" && "below"]}
+        style:grid-column={view.pane === "right" ? "5" : "3"}
+        style:grid-row={view.pane === "bottom" ? "2" : "1"}
+      ><Reader /></div>
+    {/if}
   </div>
 {/if}
 
@@ -223,6 +243,15 @@
   }
   .shell > :global(*) {
     min-height: 0;
+  }
+  .slot {
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+  .slot.below {
+    border-top: 1px solid var(--border-subtle);
   }
   .splitter {
     position: relative;

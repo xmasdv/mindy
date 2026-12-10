@@ -4,6 +4,9 @@
   import { tr, currentLocale } from "#lib/locale.svelte";
   import type { MessageSummary } from "#lib/types";
   import Icon from "./Icon.svelte";
+  import { accountColor, avatarColor, initials } from "#lib/avatar";
+  import { groupByDate } from "#lib/date-groups";
+  import { view } from "#lib/view.svelte";
 
   let { searchInput = $bindable() }: { searchInput?: HTMLInputElement } = $props();
 
@@ -31,6 +34,8 @@
     return a ? a.email : "";
   };
   const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
+  const compact = $derived(view.density === "compact");
+  const groups = $derived(groupByDate(mail.messages));
   const unreadLoaded = $derived(mail.messages.reduce((n, m) => n + (m.seen ? 0 : 1), 0));
 
   // Keep the search box in sync when the store clears the query (folder change).
@@ -61,6 +66,11 @@
   function sender(m: MessageSummary) {
     if (showRecipients) return m.to.length ? tr(`To: ${addressListLabel(m.to)}`, `Para: ${addressListLabel(m.to)}`) : tr("(no recipients)", "(sin destinatarios)");
     return addressListLabel(m.from) || tr("(unknown sender)", "(remitente desconocido)");
+  }
+
+  /** The person the avatar stands for: recipient in Sent/Drafts, sender elsewhere. */
+  function avatarPerson(m: MessageSummary) {
+    return showRecipients ? m.to[0] : m.from[0];
   }
 
   function onSearchKey(event: KeyboardEvent) {
@@ -211,8 +221,12 @@
         {/if}
       </div>
     {:else}
-      {#each mail.messages as m (mail.rowId(m))}
+      {#each groups as group (group.key)}
+      <div role="group" aria-label={group.label}>
+        <div class="group-head" aria-hidden="true">{group.label}</div>
+      {#each group.items as m (mail.rowId(m))}
         {@const row = mail.rowId(m)}
+        {@const person = avatarPerson(m)}
         <!-- Keyboard is handled by the listbox (aria-activedescendant). -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div
@@ -221,7 +235,7 @@
           role="option"
           tabindex="-1"
           aria-selected={mail.selectedRows.includes(row)}
-          class={["row", !m.seen && "unread", mail.cursorUid === row && "cursor", (mail.openUid === row || mail.selectedRows.includes(row)) && "open"]}
+          class={["row", compact && "compact", !m.seen && "unread", mail.cursorUid === row && "cursor", (mail.openUid === row || mail.selectedRows.includes(row)) && "open"]}
           onpointerdown={(event) => {
             if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
             suppressClick = false;
@@ -233,10 +247,14 @@
           }}
         >
           <span class="dot" aria-hidden="true"></span>
+          {#if !compact}
+            <span class="avatar" aria-hidden="true" style:background={person ? avatarColor(person.email) : "var(--text-disabled)"}>{initials(person)}</span>
+          {/if}
+          <div class="content">
           <div class="line1">
             <span class="from">{sender(m)}</span>
             {#if m.answered}<span class="answered" title={tr("Replied", "Respondido")}><Icon name="reply" size={12} label={tr("Replied", "Respondido")} /></span>{/if}
-            {#if m.accountId}<span class="acct" title={accountLabel(m.accountId)}>{accountLabel(m.accountId)}</span>{/if}
+            {#if m.accountId}<span class="acct" title={accountLabel(m.accountId)} style:background={accountColor(m.accountId)}><span class="sr-only">{accountLabel(m.accountId)}</span></span>{/if}
             <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
           </div>
           <div class="line2">
@@ -255,8 +273,12 @@
               <Icon name="star" size={14} filled={m.flagged} />
             </button>
           </div>
+          {#if !compact && m.preview}<div class="preview">{m.preview}</div>{/if}
+          </div>
           {#if !m.seen}<span class="sr-only">{tr("Unread", "No leído")}</span>{/if}
         </div>
+      {/each}
+      </div>
       {/each}
       <div bind:this={sentinel} class="sentinel"></div>
       {#if mail.hasMore}
@@ -399,21 +421,80 @@
   }
   .acct {
     flex: none;
-    max-width: 40%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    background: var(--selection-hover);
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+  .group-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 6px var(--space-4) 4px;
+    background: var(--surface-subtle);
+    border-bottom: 1px solid var(--border-subtle);
     font-size: var(--text-xs);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
     color: var(--text-secondary);
+  }
+  .avatar {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    color: #fff;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: 1;
+  }
+  .content {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .preview {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    opacity: 0.85;
+  }
+  /* Compact: one line, no avatar or preview. */
+  .row.compact {
+    padding-block: 5px;
+  }
+  .row.compact .content {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .row.compact .line1,
+  .row.compact .line2 {
+    display: contents;
+  }
+  .row.compact .from {
+    flex: 0 0 32%;
+  }
+  .row.compact .date {
+    order: 5;
+  }
+  .row.compact .star {
+    order: 4;
   }
   .list {
     flex: 1;
     overflow-y: auto;
     outline: none;
-    padding: var(--space-1) 0;
+    padding: 0 0 var(--space-1);
+    scroll-padding-top: 28px;
   }
   .list:focus-visible .row.cursor {
     box-shadow: inset 0 0 0 2px var(--border-focus);
@@ -421,10 +502,11 @@
   .row {
     position: relative;
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 10px;
     margin: 0 var(--space-2);
-    padding: 8px 10px 8px 26px;
+    padding: 8px 10px 8px 22px;
     border-radius: var(--radius-md);
     cursor: default;
     user-select: none;
@@ -453,13 +535,18 @@
   }
   .dot {
     position: absolute;
-    inset-inline-start: 11px;
-    top: 15px;
+    inset-inline-start: 7px;
+    top: 21px;
     width: 7px;
     height: 7px;
     border-radius: 50%;
     background: transparent;
   }
+  .row.compact .dot {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .row.compact { align-items: center; }
   .unread .dot {
     background: var(--data-unread);
   }
