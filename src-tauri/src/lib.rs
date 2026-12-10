@@ -31,6 +31,12 @@ use tauri::Manager;
 use tauri_plugin_notification::NotificationExt;
 use base64::Engine;
 
+/// A second launch brings the running window forward, except the --minimized
+/// login launch, which must stay quiet in the tray.
+fn second_launch_shows_window(args: &[String]) -> bool {
+    !shell::launched_minimized(args.iter().cloned())
+}
+
 fn updater_trusted(config: Option<&serde_json::Value>) -> bool {
     let Some(config) = config else { return false };
     let key = config.get("pubkey").and_then(|v| v.as_str()).unwrap_or("");
@@ -42,6 +48,19 @@ fn updater_trusted(config: Option<&serde_json::Value>) -> bool {
     key_valid && endpoints.is_some_and(|items| !items.is_empty() && items.iter().all(|item| {
         item.as_str().and_then(|s| url::Url::parse(s).ok()).is_some_and(|url| url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty() && url.password().is_none())
     }))
+}
+
+#[cfg(test)]
+mod single_instance_tests {
+    use super::second_launch_shows_window;
+
+    #[test]
+    fn a_second_launch_shows_the_window_unless_it_is_the_minimized_login_start() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(second_launch_shows_window(&args(&["mindy.exe"])));
+        assert!(second_launch_shows_window(&args(&["mindy.exe", "mailto:ana@example.com"])));
+        assert!(!second_launch_shows_window(&args(&["mindy.exe", "--minimized"])));
+    }
 }
 
 #[cfg(test)]
@@ -81,7 +100,18 @@ pub fn run() {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // One Mindy per user: it is the only writer of the local header index, so
+    // cross-process races on the cache files cannot happen. A second launch
+    // exits at once; the running instance comes forward unless the launch was
+    // the --minimized login start. Registered first, as the plugin requires.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        if second_launch_shows_window(&args) {
+            shell::show_main(app);
+        }
+    }));
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
