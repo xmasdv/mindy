@@ -32,6 +32,8 @@ Open the account's **options** menu in the sidebar and choose **Remove accountâ€
 ## Navigating folders and the unified inbox
 
 - Each account shows its folders with **unread counts** from the server. Select a folder to list its messages, newest first; choose **Load more** at the bottom for older messages.
+- The sidebar starts with **Inboxes** (one row per account with its address, a Gmail, Outlook or generic icon chosen from its mail server, and its unread count), then **Favorites**, then each account's collapsible folder tree.
+- **Favorites** holds virtual views across all accounts' INBOX: **Unread** and **Flagged** are searched on the server each time you open them (newest 100 per account, never stored), and **All inboxes** (below).
 - With two or more accounts, **All inboxes** appears and merges every account's INBOX, newest first. If one account is unreachable, Mindy reports which one and still shows the others; use **Retry**. Search is available per folder, so open a folder to search.
 - **Refresh** (the refresh button, <kbd>F5</kbd> or <kbd>Ctrl</kbd>+<kbd>T</kbd>) re-reads the current folder. Use an account's **Refresh folders** option to reload its folder list.
 

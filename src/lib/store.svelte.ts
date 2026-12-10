@@ -19,6 +19,8 @@ import type {
   DraftRef,
 } from "./types";
 
+export type UnifiedView = "all" | "unseen" | "flagged";
+
 interface Location {
   accountId: string;
   folder: string;
@@ -45,6 +47,8 @@ class MailStore {
 
   /** "All inboxes": the INBOX of every account merged newest first. */
   unified = $state(false);
+  /** Which unified view is open: all inboxes, unread, or flagged (INBOX of every account). */
+  unifiedView = $state<UnifiedView>("all");
   unifiedFailures = $state<UnifiedFailure[]>([]);
   /** Where the open message lives (differs per row in the unified list). */
   openLoc = $state<Location | null>(null);
@@ -130,6 +134,13 @@ class MailStore {
     return this.accounts.find((a) => a.id === this.activeLocation?.accountId) ?? null;
   }
 
+  /** Heading of the open unified view. */
+  get unifiedTitle() {
+    if (this.unifiedView === "unseen") return tr("Unread", "No leídos");
+    if (this.unifiedView === "flagged") return tr("Flagged", "Destacados");
+    return tr("All inboxes", "Todas las bandejas de entrada");
+  }
+
   /** Unread messages across every account's INBOX. */
   get unifiedUnseen() {
     return this.accounts.reduce((n, a) => n + this.unseenOf(a.id, "INBOX"), 0);
@@ -151,7 +162,7 @@ class MailStore {
 
   /** Identifies the list on screen, to drop results that arrive after it changed. */
   private viewKey() {
-    return this.unified ? "unified" : this.current ? `${this.current.accountId}\u0000${this.current.folder}` : "";
+    return this.unified ? `unified:${this.unifiedView}` : this.current ? `${this.current.accountId}\u0000${this.current.folder}` : "";
   }
 
   private tagRows(list: MessageSummary[]): MessageSummary[] {
@@ -342,7 +353,7 @@ class MailStore {
     if (this.compose?.accountId === accountId) this.compose = null;
     delete this.signatureDefaults[accountId];
     if (this.unified) {
-      if (this.accounts.length >= 2) await this.selectUnified();
+      if (this.accounts.length >= 2) await this.selectUnified(this.unifiedView);
       else {
         const next = this.accounts[0];
         if (next) await this.expandAndOpenInbox(next.id);
@@ -379,8 +390,9 @@ class MailStore {
     this.unifiedFailures = [];
   }
 
-  async selectUnified() {
+  async selectUnified(view: UnifiedView = "all") {
     this.unified = true;
+    this.unifiedView = view;
     this.current = null;
     this.searchActive = false;
     this.searchQuery = "";
@@ -404,7 +416,7 @@ class MailStore {
     this.loadingMore = false;
     this.listError = null;
     try {
-      const page = await api.listUnifiedInbox(null);
+      const page = this.unifiedView === "all" ? await api.listUnifiedInbox(null) : await api.searchUnified(this.unifiedView);
       if (token !== this.listToken) return;
       for (const message of page.messages) if (message.accountId) this.rememberRecipients(message.accountId, [message]);
       this.messages = this.tagRows(page.messages);

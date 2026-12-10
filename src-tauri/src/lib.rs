@@ -124,6 +124,7 @@ pub fn run() {
             commands::list_messages,
             commands::folder_status,
             commands::list_unified_inbox,
+            commands::search_unified,
             commands::read_language,
             commands::set_language,
             commands::get_notifications_enabled,
