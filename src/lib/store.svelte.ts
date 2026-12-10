@@ -554,8 +554,17 @@ class MailStore {
   }
 
   clickRow(row: number, toggle: boolean, range: boolean) {
-    this.selectRow(row, toggle, range);
-    if (!toggle && !range) void this.open(row);
+    if (toggle || range) {
+      // Ctrl+click after opening a message selects both, as in desktop mail clients.
+      const opened = this.openUid;
+      if (toggle && !this.selectedRows.length && opened !== null && opened !== row) this.selectedRows = [opened];
+      this.selectRow(row, toggle, range);
+      return;
+    }
+    // A plain click only opens the message; it never starts a multi-selection.
+    this.selectedRows = [];
+    this.selectionAnchor = row;
+    void this.open(row);
   }
 
   beginPointerMove(row: number, pointerId: number, x: number, y: number) {

@@ -95,10 +95,10 @@ describe("shared selection actions", () => {
     expect(mail.dragRows).toEqual([]);
   });
 
-  it("ordinary click selects and opens the row", () => {
-    const open = vi.spyOn(mail, "open").mockResolvedValue();
+  it("ordinary click opens the row without starting a multi-selection", () => {
+    const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openUid = row; });
     mail.clickRow(101, false, false);
-    expect(mail.selectedRows).toEqual([101]);
+    expect(mail.selectedRows).toEqual([]);
     expect(open).toHaveBeenCalledExactlyOnceWith(101);
     mail.clickRow(102, true, false);
     expect(mail.selectedRows).toEqual([101, 102]);
