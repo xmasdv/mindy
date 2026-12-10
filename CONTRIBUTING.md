@@ -48,7 +48,7 @@ Maintainers label an issue `good first issue` when the scope is small, the files
 
 ## Project principles
 
-- **Always online.** Every mailbox operation goes to the IMAP server. Message bodies and attachments are never written to disk; headers only in the optional encrypted header index. Any other on-disk mail data needs an accepted design.
+- **Always online.** Every mailbox operation goes to the IMAP server. Full message bodies and attachments are never written to disk; only headers and a short preview in the optional encrypted header index. Any other on-disk mail data needs an accepted design.
 - **Private.** No telemetry, remote content blocked unless approved, secrets only in the OS credential store.
 - **Fail closed.** Sanitizer or connection errors show an error, never unsanitized content.
 - **Simple and maintainable.** Prefer small pure functions with tests over clever abstractions.

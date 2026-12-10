@@ -22,7 +22,7 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 
 ## Why Mindy
 
-- **Always online, almost nothing stored locally.** Every mailbox operation goes straight to your IMAP server. Message bodies and attachments are held in memory only and are gone when you quit. The one exception is an optional, encrypted local *index of headers* (sender, subject, date, flags and a short preview) so lists open instantly and then sync with the server; you can turn it off and erase it in Settings → Privacy. There is no local mail database of bodies to leak, sync, or corrupt.
+- **Always online, almost nothing stored locally.** Every mailbox operation goes straight to your IMAP server. Message bodies and attachments are held in memory only and are gone when you quit. The one exception is an optional, encrypted local *index of headers* (sender, subject, date, flags and a short preview) so lists open instantly and then sync with the server; you can turn it off and erase it in Settings → Privacy and security. There is no local mail database of bodies to leak, sync, or corrupt.
 - **Private by default.** Mail HTML is sanitized in Rust and rendered without scripts. Remote images and other remote content are blocked until you approve them. No telemetry.
 - **Several accounts, one window.** Per-account folder trees, a unified "All inboxes" view, unread badges and desktop notifications.
 - **Familiar and fast.** Keyboard shortcuts for every common action, light/dark/system themes, English and Latin American Spanish.
@@ -43,7 +43,7 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Notifications | Desktop notifications for new INBOX mail via IMAP IDLE (one extra connection per account), switchable in the sidebar. |
 | Reading | Paged list (newest first), server-side search, sanitized HTML reader, attachments saved to a path you choose. |
 | Newsletters | A strict allowlist keeps safe layout CSS (spacing, colors, borders, tables) while stripping anything that could fetch or run code. |
-| Remote images | Blocked by default. Show them for one message or always for a sender you trust (Settings → Privacy). |
+| Remote images | Blocked by default. Show them for one message or always for a sender you trust (Settings → Privacy and security). |
 | Writing | Rich-text composer (bold, italic, underline, links, lists, quotes) sent as HTML plus a plain-text alternative. Reply, reply all, forward (forwards carry original attachments). |
 | Attachments | Attach files with a picker or drag and drop, up to 25 MB per message. |
 | Signatures | Several named HTML signatures, a default per account, and a picker in the composer. |
@@ -148,7 +148,7 @@ Mindy's core promise is that your mail lives on your server, not on your disk. T
 | Data | Where it lives |
 |---|---|
 | Message bodies, attachments, folder lists, search results, recipient suggestions | **Memory only.** Gone when the app exits. |
-| Message **headers** (see below): sender, subject, date, read/starred/answered flags and a ≤ 200-character plain-text preview (no recipients, no sizes) | **Encrypted local index** (on by default): `cache/<account id>.bin` in the app data directory, newest 2,000 messages per folder. Encryption key in the OS credential store. Off and erasable in Settings → Privacy. |
+| Message **headers** (see below): sender, subject, date, read/starred/answered flags and a ≤ 200-character plain-text preview (no recipients, no sizes) | **Encrypted local index** (on by default): `cache/<account id>.bin` in the app data directory, newest 2,000 messages per folder. Encryption key in the OS credential store. Off and erasable in Settings → Privacy and security. |
 | Passwords, app passwords, OAuth refresh tokens | **OS credential store:** Windows Credential Manager, macOS Keychain, Secret Service on Linux. Never plain files. |
 | Account settings (server, port, display name) | `accounts.json` in the app config directory |
 | Trusted senders (email addresses) | `trusted_senders.json` |
@@ -169,7 +169,7 @@ To open folders without waiting for the server, Mindy keeps an index of **header
 - **Self-healing:** a file that is corrupt, tampered with, encrypted with another key, or a folder whose UIDVALIDITY changed is discarded and rebuilt from the server.
 - **Sync:** opening a folder shows the index at once ("Sincronizando…"), then asks the server only for the newest messages (at most 200 per sync) above the highest cached UID, refreshes flags (CONDSTORE `CHANGEDSINCE` when available) and drops messages the server no longer has. The server remains the source of truth. Cached rows are **display-only** (no open, flag, move, delete or context menu) until the server list replaces them; opening a message sends the folder's UIDVALIDITY and the server refuses if it changed. If the server cannot be reached the cached rows stay visible with an error and a Retry.
 - **One writer:** Mindy is single-instance (`tauri-plugin-single-instance`): launching it again brings the running window forward (a `--minimized` login launch stays quiet) and the second process exits, so only one process ever writes the index.
-- **Control:** Settings → Privacy has a switch (**Guardar índice local cifrado de cabeceras**, on by default) and **Borrar índice local**. Turning it off deletes every file and stops all writing: the setting is persisted and re-checked under a lock before every write, so nothing is written after it returns, even by a second running instance. Removing an account deletes its file; if that fails, Mindy tells you, records the file and retries (and logs failures) at the next start.
+- **Control:** Settings → Privacy and security has a switch (**Guardar índice local cifrado de cabeceras**, on by default) and **Borrar índice local**. Turning it off deletes every file and stops all writing: the setting is persisted and re-checked under a lock before every write, so nothing is written after it returns, even by a second running instance. Removing an account deletes its file; if that fails, Mindy tells you, records the file and retries (and logs failures) at the next start.
 - **Limits:** the index protects against casual reading of files, not against malware running as your user that can also read your credential store. Use full-disk encryption for stronger protection of a lost device.
 
 Network destinations are your own mail servers and, if you use Gmail sign-in, Google; remote images load only after your approval. Mindy sends no telemetry. The full threat model is in [docs/SECURITY.md](docs/SECURITY.md); to report a vulnerability privately, read [SECURITY.md](SECURITY.md).

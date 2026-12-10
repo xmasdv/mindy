@@ -30,7 +30,7 @@ Implemented and documented in the [user guide](USER_GUIDE.md):
 ## Phase 2: Hardening
 
 - **Live-server testing** against Gmail, Fastmail, iCloud, Outlook IMAP and self-hosted servers (Dovecot, Cyrus) and fixes for protocol edge cases. Community help with unusual servers is especially valuable.
-- **Signed releases:** Windows Authenticode signing so SmartScreen stops warning, ([RELEASING.md](RELEASING.md)).
+- **Signed releases:** Windows Authenticode signing so SmartScreen stops warning (see [RELEASING.md](RELEASING.md)).
 - **Google OAuth verification** to lift the 100-test-user and 7-day refresh-token limits.
 - **macOS and Linux builds** in CI and official bundles (today they can be built from source but the repository only configures the Windows NSIS target and CI runs on Windows).
 - Run `npm test` in CI (CI currently runs check, build and `cargo test`).
@@ -62,7 +62,7 @@ All Google Calendar and Contacts work depends on a Google Cloud OAuth client and
 
 ## How to influence the roadmap
 
-Open a [feature request](https://github.com/xmasdv/mindy/issues/new/choose) that starts with the user problem. If one already exists, do not add "+1" comments; new evidence belongs in a new, complete request that links the existing one. Maintainers triage requests against [PRODUCT.md](PRODUCT.md).
+Open a [feature request](https://github.com/xmasdv/mindy/issues/new/choose) that starts with the user problem. If one already exists, do not add "+1" comments: maintainers close duplicates into the original and carry over any new evidence they contain. Maintainers triage requests against [PRODUCT.md](PRODUCT.md).
 
 ## Related documents
 

@@ -16,11 +16,11 @@ Mindy is a fast, private, always-online, open-source (MPL-2.0) desktop email cli
 - Scan a folder, find a message, and read it without delay.
 - Reply, forward, or write a new message from the correct account.
 - Triage: flag, mark read, move, delete.
-- Trust that mail is private: no telemetry, no tracking pixels, no copy of message bodies or attachments on my disk.
+- Trust that mail is private: no telemetry, no tracking pixels, no copy of message bodies or attachments on my disk (only a short preview in an encrypted, erasable header index).
 
 ## Principles
 
-- **Always online:** every mailbox operation goes to the IMAP server; message bodies and attachments are never written to disk. The only local mail data is an optional encrypted header index (on by default, erasable in Settings → Privacy and security).
+- **Always online:** every mailbox operation goes to the IMAP server; full message bodies and attachments are never written to disk. The only local mail data is an optional encrypted header index with sender, subject, date, flags and a preview of at most 200 characters (on by default, erasable in Settings → Privacy and security).
 - **Simple:** a small feature set done well.
 - **Private:** credentials in the OS keychain, remote content blocked, no telemetry.
 - **Open:** MPL-2.0, public repository.
