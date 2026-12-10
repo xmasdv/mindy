@@ -148,7 +148,7 @@
         if (cursor !== null) void mail.toggleFlag(cursor);
         break;
       case "delete":
-        if (cursor !== null) void mail.deleteMessage(cursor);
+        if (cursor !== null) mail.requestDelete(cursor);
         break;
       case "next":
         mail.moveCursor(1);

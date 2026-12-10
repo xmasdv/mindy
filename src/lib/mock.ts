@@ -149,6 +149,8 @@ function makeMessages(folder: string, count: number): MockMessage[] {
         `<table style="border-collapse:collapse;margin:12px 0"><tr><td style="border:1px solid #ccc;padding:6px">Cell A</td>` +
         `<td style="border:1px solid #ccc;padding:6px">Cell B</td></tr></table>` +
         (i % 3 === 0 ? `<p><img src="https://example.com/tracker.png" alt="remote image"></p>` : "") +
+        // Wide newsletter layout (fixed 900px table) to exercise the frame's horizontal scroll.
+        (i % 7 === 1 ? `<table width="900" style="width:900px;border-collapse:collapse;background:#f4efe6"><tr><td style="padding:24px;border:1px solid #ccc">Wide newsletter column A</td><td style="padding:24px;border:1px solid #ccc">Wide newsletter column B</td></tr></table>` : "") +
         `<p>Best,<br>${from.name ?? from.email}</p>`,
     });
   }
