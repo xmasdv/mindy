@@ -1,15 +1,15 @@
 <script lang="ts">
-  import { tr } from "$lib/locale.svelte";
+  import { tr } from "#lib/locale.svelte";
   import type { Editor } from "@tiptap/core";
-  import { api, errorMessage, isTauri } from "$lib/api";
-  import { applySignature, composeHtml } from "$lib/editor/extensions";
-  import { formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "$lib/format";
-  import { mail } from "$lib/store.svelte";
-  import { createUndoSend } from "$lib/undo-send";
-  import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, saveBeforeClose, validRecipients } from "$lib/drafts";
-  import { toasts } from "$lib/toast.svelte";
-  import { IdentitySelection, type IdentitySelectionState } from "$lib/identity-selection";
-  import type { AttachmentFile, OutgoingMessage } from "$lib/types";
+  import { api, errorMessage, isTauri } from "#lib/api";
+  import { applySignature, composeHtml } from "#lib/editor/extensions";
+  import { formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
+  import { mail } from "#lib/store.svelte";
+  import { createUndoSend } from "#lib/undo-send";
+  import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, saveBeforeClose, validRecipients } from "#lib/drafts";
+  import { toasts } from "#lib/toast.svelte";
+  import { IdentitySelection, type IdentitySelectionState } from "#lib/identity-selection";
+  import type { AttachmentFile, OutgoingMessage } from "#lib/types";
   import { onMount, untrack } from "svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";

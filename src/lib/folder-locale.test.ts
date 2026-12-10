@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Folder } from "./types";
 
 const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
-vi.mock("$lib/locale.svelte", () => ({
+vi.mock("#lib/locale.svelte", () => ({
   currentLocale: () => locale.value,
   tr: (en: string, es: string) => locale.value === "en" ? en : es,
 }));

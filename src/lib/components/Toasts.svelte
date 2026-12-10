@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { tr } from "$lib/locale.svelte";
+  import { tr } from "#lib/locale.svelte";
   import { fly } from "svelte/transition";
-  import { toasts } from "$lib/toast.svelte";
+  import { toasts } from "#lib/toast.svelte";
   import Icon from "./Icon.svelte";
 </script>
 

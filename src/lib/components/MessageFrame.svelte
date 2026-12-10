@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { openExternal } from "$lib/api";
-  import { toasts } from "$lib/toast.svelte";
+  import { openExternal } from "#lib/api";
+  import { toasts } from "#lib/toast.svelte";
 
   // Renders backend-sanitized HTML in a sandboxed frame: no scripts (no allow-scripts),
   // same origin only so the parent can size it and intercept link clicks.

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "$lib/locale.svelte";
+  import { tr } from "#lib/locale.svelte";
   import Modal from "./Modal.svelte";
 
   interface Props {

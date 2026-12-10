@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { tr } from "$lib/locale.svelte";
+  import { tr } from "#lib/locale.svelte";
   import { onMount } from "svelte";
-  import { updates, subscribeUpdates } from "$lib/update-client";
-  import type { UpdateState } from "$lib/update";
+  import { updates, subscribeUpdates } from "#lib/update-client";
+  import type { UpdateState } from "#lib/update";
   let state: UpdateState = $state({ status: "unconfigured" });
   onMount(() => subscribeUpdates(value => { state = value; }));
   function install() {

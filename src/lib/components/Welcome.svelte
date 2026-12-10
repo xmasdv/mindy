@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { mail } from "$lib/store.svelte";
-  import { tr, currentLocale, setLocale } from "$lib/locale.svelte";
+  import { mail } from "#lib/store.svelte";
+  import { tr, currentLocale, setLocale } from "#lib/locale.svelte";
   import Icon from "./Icon.svelte";
   import Logo from "./Logo.svelte";
 </script>

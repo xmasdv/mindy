@@ -5,7 +5,7 @@ import { canManageFolder, deletionMessage, deleteIfConfirmed } from "./folder-ac
 import type { Folder } from "./types";
 
 const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
-vi.mock("$lib/locale.svelte", () => ({
+vi.mock("#lib/locale.svelte", () => ({
   tr: (en: string, es: string) => locale.value === "en" ? en : es,
   currentLocale: () => locale.value,
 }));

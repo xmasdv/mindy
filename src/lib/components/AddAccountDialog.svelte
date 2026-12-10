@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { tr } from "$lib/locale.svelte";
-  import { api, errorMessage } from "$lib/api";
-  import { isValidEmail } from "$lib/format";
-  import { mail } from "$lib/store.svelte";
-  import type { Account, Security } from "$lib/types";
+  import { tr } from "#lib/locale.svelte";
+  import { api, errorMessage } from "#lib/api";
+  import { isValidEmail } from "#lib/format";
+  import { mail } from "#lib/store.svelte";
+  import type { Account, Security } from "#lib/types";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 

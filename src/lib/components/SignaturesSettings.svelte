@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { tr } from "$lib/locale.svelte";
-  import { errorMessage } from "$lib/api";
-  import { mail } from "$lib/store.svelte";
-  import { toasts } from "$lib/toast.svelte";
-  import type { Signature } from "$lib/types";
+  import { tr } from "#lib/locale.svelte";
+  import { errorMessage } from "#lib/api";
+  import { mail } from "#lib/store.svelte";
+  import { toasts } from "#lib/toast.svelte";
+  import type { Signature } from "#lib/types";
   import { onMount } from "svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";

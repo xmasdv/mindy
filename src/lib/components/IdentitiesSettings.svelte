@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { tr } from "$lib/locale.svelte";
+  import { tr } from "#lib/locale.svelte";
   import { onMount } from "svelte";
-  import { api, errorMessage } from "$lib/api";
-  import { IdentitySelection, type IdentitySelectionState } from "$lib/identity-selection";
-  import { mail } from "$lib/store.svelte";
-  import type { Identity } from "$lib/types";
+  import { api, errorMessage } from "#lib/api";
+  import { IdentitySelection, type IdentitySelectionState } from "#lib/identity-selection";
+  import { mail } from "#lib/store.svelte";
+  import type { Identity } from "#lib/types";
 
   let view = $state<IdentitySelectionState>({ accountId: "", selectedId: "", identities: [], error: null, loading: false });
   const selection = new IdentitySelection(api.listIdentities, (state) => { view = state; });
