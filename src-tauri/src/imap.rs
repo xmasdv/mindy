@@ -617,7 +617,7 @@ pub async fn highest_uid<S: crate::drafts::Stream>(session: &mut Session<S>) -> 
 
 /// What the watcher fetches for new mail: the envelope plus the first bytes
 /// for the notification preview (`BODY.PEEK` never sets \Seen).
-pub const NEW_MAIL_ITEMS: &str = "(UID ENVELOPE BODY.PEEK[HEADER]<0.4096> BODY.PEEK[TEXT]<0.4096>)";
+pub const NEW_MAIL_ITEMS: &str = "(UID ENVELOPE BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)] BODY.PEEK[TEXT]<0.4096>)";
 
 /// Envelopes and previews of the messages above `last_seen` in the selected folder.
 pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_seen: u32) -> AppResult<Vec<NewMessage>> {
