@@ -277,6 +277,19 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         total: all.length,
       } satisfies UnifiedPage;
     }
+    case "search_unified": {
+      const criterion = str(args, "criterion");
+      if (criterion !== "unseen" && criterion !== "flagged") throw "Unknown search";
+      const limit = args.limit ? Number(args.limit) : 100;
+      const all = accounts
+        .flatMap((a) =>
+          folderMessages(a.id, "INBOX")
+            .filter((m) => (criterion === "unseen" ? !m.seen : m.flagged))
+            .map((m) => ({ ...summary(m), accountId: a.id, folder: "INBOX" })),
+        )
+        .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+      return { messages: all.slice(0, limit), cursor: null, failures: [], total: all.length } satisfies UnifiedPage;
+    }
     case "get_notifications_enabled":
       return notificationsEnabled;
     case "set_notifications_enabled":

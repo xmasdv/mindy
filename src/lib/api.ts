@@ -78,6 +78,9 @@ export const api = {
     call<FolderStatus[]>("folder_status", { accountId, folders }),
   listUnifiedInbox: (cursor: UnifiedCursor | null, pageSize = PAGE_SIZE) =>
     call<UnifiedPage>("list_unified_inbox", { pageSize, cursor }),
+  /** Unread or flagged messages across every account's INBOX (server search, never stored). */
+  searchUnified: (criterion: "unseen" | "flagged", limit?: number) =>
+    call<UnifiedPage>("search_unified", { criterion, limit: limit ?? null }),
   getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
   setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
   getGeneralSettings: () => call<GeneralSettings>("get_general_settings"),

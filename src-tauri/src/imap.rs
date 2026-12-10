@@ -376,6 +376,29 @@ pub async fn fetch_new(session: &mut ImapSession, last_seen: u32) -> AppResult<V
     Ok(fresh)
 }
 
+/// Server-side search for a fixed flag keyword (`UNSEEN` or `FLAGGED`).
+/// Returns the number of matches and the newest `limit` of them.
+pub async fn search_flag(
+    session: &mut ImapSession,
+    folder: &str,
+    keyword: &str,
+    limit: usize,
+) -> AppResult<(u32, Vec<MessageSummary>)> {
+    session.examine(folder).await?;
+    let mut uids: Vec<u32> = session.uid_search(keyword).await?.into_iter().collect();
+    let found = uids.len() as u32;
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    uids.truncate(limit);
+    let mut messages = Vec::new();
+    if !uids.is_empty() {
+        let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let fetches: Vec<Fetch> = session.uid_fetch(set, SUMMARY_ITEMS).await?.try_collect().await?;
+        messages = fetches.iter().filter_map(summary).collect();
+        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+    }
+    Ok((found, messages))
+}
+
 /// Searches the folder on the server and returns the newest matches.
 pub async fn search(
     session: &mut ImapSession,

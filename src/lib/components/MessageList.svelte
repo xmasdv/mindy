@@ -160,7 +160,7 @@
 <section class="pane" aria-label={tr("Messages", "Mensajes")}>
   <header class="toolbar" data-tauri-drag-region>
     <div class="title" data-tauri-drag-region>
-      <h1>{mail.unified ? tr("All inboxes", "Todas las bandejas de entrada") : folder ? folderLabel(folder) : tr("Mail", "Correo")}</h1>
+      <h1>{mail.unified ? mail.unifiedTitle : folder ? folderLabel(folder) : tr("Mail", "Correo")}</h1>
       {#if mail.unified}
         <span class="sub">{tr(`${mail.accounts.length} ${mail.accounts.length === 1 ? "account" : "accounts"}`, `${mail.accounts.length} ${mail.accounts.length === 1 ? "cuenta" : "cuentas"}`)}</span>
       {:else if mail.currentAccount}
