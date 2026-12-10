@@ -94,6 +94,8 @@
   --status-warning-bg: #fffaeb;
 
   --data-unread: var(--brand-teal-600);
+  --unread-surface: rgba(10, 127, 125, 0.09);
+  --unread-surface-hover: rgba(10, 127, 125, 0.14);
   --data-flagged: #b54708;
 
   --overlay-scrim: rgba(5, 27, 64, 0.32);
@@ -170,6 +172,8 @@
     --status-warning-bg: rgba(247, 144, 9, 0.12);
 
     --data-unread: #3cc9c7;
+    --unread-surface: rgba(60, 201, 199, 0.11);
+    --unread-surface-hover: rgba(60, 201, 199, 0.17);
     --data-flagged: #f5b544;
 
     --overlay-scrim: rgba(2, 8, 20, 0.6);

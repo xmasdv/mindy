@@ -232,7 +232,6 @@
             mail.clickRow(row, event.ctrlKey || event.metaKey, event.shiftKey);
           }}
         >
-          <input type="checkbox" class="row-check" aria-label={tr(`Select ${m.subject || "(no subject)"}`, `Seleccionar ${m.subject || "(sin asunto)"}`)} checked={mail.selectedRows.includes(row)} onclick={(event) => { event.stopPropagation(); mail.selectRow(row, true, event.shiftKey); }} />
           <span class="dot" aria-hidden="true"></span>
           <div class="line1">
             <span class="from">{sender(m)}</span>
@@ -425,7 +424,7 @@
     flex-direction: column;
     gap: 2px;
     margin: 0 var(--space-2);
-    padding: 8px 10px 8px 42px;
+    padding: 8px 10px 8px 26px;
     border-radius: var(--radius-md);
     cursor: default;
     user-select: none;
@@ -452,20 +451,9 @@
     border-radius: 2px;
     background: var(--selection-edge);
   }
-  /* Not ".select": that global class styles <select> controls (full width, padding). */
-  .row-check {
-    position: absolute;
-    inset-inline-start: 8px;
-    top: 12px;
-    width: 14px;
-    height: 14px;
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-  }
   .dot {
     position: absolute;
-    inset-inline-start: 29px;
+    inset-inline-start: 11px;
     top: 15px;
     width: 7px;
     height: 7px;
@@ -474,6 +462,16 @@
   }
   .unread .dot {
     background: var(--data-unread);
+  }
+  /* New mail stands out with its own surface, not only the dot. */
+  .row.unread {
+    background: var(--unread-surface);
+  }
+  .row.unread:hover {
+    background: var(--unread-surface-hover);
+  }
+  .row.unread.open {
+    background: var(--selection-active);
   }
   .line1,
   .line2 {
