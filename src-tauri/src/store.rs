@@ -124,6 +124,7 @@ mod tests {
             imap: ServerConfig { host: "imap.example.com".into(), port: 993, security: Security::Tls },
             smtp: ServerConfig { host: "smtp.example.com".into(), port: 587, security: Security::StartTls },
             auth: AuthMethod::Password,
+            check_minutes: None,
         }
     }
 
@@ -214,6 +215,20 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), before);
         assert_eq!(store.load().unwrap(), accounts);
+    }
+
+    #[test]
+    fn check_interval_round_trips_and_old_files_load_as_automatic() {
+        let dir = TempDir::new();
+        let store = AccountStore::new(&dir.0);
+        let mut chosen = account("a1", "ana@example.com");
+        chosen.check_minutes = Some(5);
+        store.save(&[chosen.clone()]).unwrap();
+        assert_eq!(store.load().unwrap(), vec![chosen]);
+        store.save(&[account("a2", "bob@example.com")]).unwrap();
+        let raw = std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap();
+        assert!(!raw.contains("checkMinutes"));
+        assert_eq!(store.load().unwrap()[0].check_minutes, None);
     }
 
     #[test]
