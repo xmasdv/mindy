@@ -1,6 +1,7 @@
 <script lang="ts">
   import { openExternal } from "#lib/api";
   import { toasts } from "#lib/toast.svelte";
+  import { applyZoomAction, loadZoom, saveZoom, zoomKeyAction, zoomWheelAction, ZOOM_DEFAULT, type ZoomAction } from "#lib/reader-zoom";
   import { createHeightGuard, createMeasureScheduler, frameHeight } from "#lib/frame-size";
 
   // Renders backend-sanitized HTML in a sandboxed frame: no scripts (no allow-scripts),
@@ -63,6 +64,52 @@
     return (node?.closest?.("a[href]") as HTMLAnchorElement | null) ?? null;
   }
 
+  let zoom = $state(loadZoom());
+  let indicator = $state(false);
+  let indicatorTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function applyZoom() {
+    const body = frame?.contentDocument?.body;
+    if (body) (body.style as CSSStyleDeclaration & { zoom: string }).zoom = zoom === ZOOM_DEFAULT ? "" : String(zoom / 100);
+    scheduler.schedule();
+  }
+
+  function doZoom(action: ZoomAction) {
+    zoom = applyZoomAction(zoom, action);
+    saveZoom(zoom);
+    applyZoom();
+    indicator = true;
+    clearTimeout(indicatorTimer);
+    indicatorTimer = setTimeout(() => (indicator = false), 1200);
+  }
+
+  function onKey(e: KeyboardEvent) {
+    const action = zoomKeyAction(e);
+    if (!action) return;
+    e.preventDefault();
+    doZoom(action);
+  }
+
+  function onWheel(e: WheelEvent) {
+    const action = zoomWheelAction(e);
+    if (!action) return;
+    e.preventDefault(); // stop the WebView's whole-app zoom
+    doZoom(action);
+  }
+
+  // The reader pane (frame wrapper's section) also zooms the body: wheel over it, keys while focused in it.
+  $effect(() => {
+    const pane = frame?.closest("section.reader") as HTMLElement | null;
+    if (!pane) return;
+    pane.addEventListener("wheel", onWheel, { passive: false });
+    pane.addEventListener("keydown", onKey);
+    return () => {
+      pane.removeEventListener("wheel", onWheel);
+      pane.removeEventListener("keydown", onKey);
+      clearTimeout(indicatorTimer);
+    };
+  });
+
   let cleanup: (() => void) | null = null;
 
   function onload() {
@@ -86,6 +133,9 @@
     };
     doc.addEventListener("click", onclick);
     doc.addEventListener("auxclick", onclick);
+    doc.addEventListener("wheel", onWheel, { passive: false });
+    doc.addEventListener("keydown", onKey);
+    applyZoom();
     // Re-measure when content reflows (fonts, late images, window resize).
     const observer = new ResizeObserver(() => scheduler.schedule());
     if (doc.body) observer.observe(doc.body);
@@ -106,6 +156,8 @@
       observer.disconnect();
       doc.removeEventListener("click", onclick);
       doc.removeEventListener("auxclick", onclick);
+      doc.removeEventListener("wheel", onWheel);
+      doc.removeEventListener("keydown", onKey);
       doc.removeEventListener("load", late, true);
       doc.removeEventListener("error", hideBroken, true);
     };
@@ -123,6 +175,7 @@
   });
 </script>
 
+<div class="wrap">
 <iframe
   bind:this={frame}
   {title}
@@ -132,8 +185,26 @@
   style:height="{height}px"
   {onload}
 ></iframe>
+{#if indicator}<div class="zoom-indicator" role="status">{zoom}%</div>{/if}
+</div>
 
 <style>
+  .wrap {
+    position: relative;
+  }
+  .zoom-indicator {
+    position: sticky;
+    bottom: 12px;
+    float: right;
+    margin: -40px 12px 0 0;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(5, 27, 64, 0.88);
+    color: #fff;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
   iframe {
     display: block;
     width: 100%;

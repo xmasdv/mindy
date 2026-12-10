@@ -53,6 +53,12 @@ aes-gcm = "0.10"
 getrandom = "0.3"
 socket2 = { version = "0.6", features = ["all"] }
 
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.8"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["full", "test-util"] }
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
