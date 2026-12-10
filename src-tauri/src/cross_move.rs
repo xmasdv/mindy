@@ -417,7 +417,7 @@ mod tests {
         assert_eq!(result.status, MoveStatus::MarkedDeleted);
         assert_eq!(
             result.reason.as_deref(),
-            Some("copied; the original is marked deleted but the server did not remove it: refused")
+            Some("copied; the original is marked deleted but the server did not remove it: [CANNOT] refused")
         );
         assert_eq!(&src[src.len() - 2..], [STORE, "UID EXPUNGE 7"]);
         assert_eq!(dst.len(), 2);
