@@ -14,6 +14,19 @@ Mindy is open source and welcomes issues and pull requests, but they follow a fo
 - Maintainers hide or delete comments that are off-topic, spam, abusive or potentially malicious (for example links to binaries or requests for credentials), lock conversations when needed, and block repeat offenders, as described in the [Code of Conduct](CODE_OF_CONDUCT.md).
 - There are no Discussions or Wiki. Documentation lives in [`docs/`](docs/).
 
+Maintainers answer through labels instead of conversation threads:
+
+| Label | Meaning |
+|---|---|
+| `needs-triage` | New, not reviewed yet |
+| `needs-info` | The form is incomplete: edit the issue to add the missing details |
+| `needs-research` | Needs more evidence or investigation |
+| `accepted` | In scope; may be scheduled |
+| `approved-for-implementation` | Scope agreed; a pull request is welcome |
+| `good first issue`, `help wanted` | Approved work open to contributors |
+| `duplicate` | Closed into an existing issue |
+| `declined` | Outside Mindy's scope (see [docs/PRODUCT.md](docs/PRODUCT.md)) |
+
 ## Ways to contribute
 
 | You want to... | Do this |

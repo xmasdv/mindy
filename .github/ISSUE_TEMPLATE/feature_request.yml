@@ -3,6 +3,7 @@ description: Propose an outcome grounded in a clear user problem
 title: "[Feature]: "
 labels:
   - enhancement
+  - needs-triage
 body:
   - type: markdown
     attributes:

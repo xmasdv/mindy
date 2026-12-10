@@ -3,6 +3,7 @@ description: Report something in Mindy that does not work as documented
 title: "[Bug]: "
 labels:
   - bug
+  - needs-triage
 body:
   - type: markdown
     attributes:
