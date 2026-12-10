@@ -7,6 +7,8 @@
   import Icon from "./Icon.svelte";
   import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
   import QuickFilters from "./QuickFilters.svelte";
+  import SelectionToolbar from "./SelectionToolbar.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import { accountColor, avatarColor, initials } from "#lib/avatar";
   import { groupByDate } from "#lib/date-groups";
   import { view } from "#lib/view.svelte";
@@ -16,7 +18,6 @@
   let listEl = $state<HTMLDivElement>();
   let sentinel = $state<HTMLDivElement>();
   let query = $state("");
-  let moveTarget = $state("");
   let suppressClick = false;
 
   function pointerMove(event: PointerEvent) {
@@ -29,7 +30,6 @@
     const folder = element?.dataset.moveFolder;
     void mail.endPointerMove(event.pointerId, accountId !== undefined && folder !== undefined ? { accountId, folder } : null);
   }
-  const moveFolders = $derived(mail.selectionAccount ? (mail.folders[mail.selectionAccount] ?? []).filter((f) => f.selectable) : []);
 
   const folder = $derived(mail.currentFolder);
   const accountLabel = (id: string | undefined) => {
@@ -80,7 +80,7 @@
         submenu: targets.map((f) => ({ label: f.role ? folderLabel(f) : f.path, icon: f.role ?? "folder", run: () => void (account && mail.moveSelected(account, f.path, rows)) })),
         emptyLabel: tr("No folders", "Sin carpetas"),
       },
-      { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, separator: true, run: () => void (one ? mail.deleteMessage(row) : mail.deleteRows(rows)) },
+      { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, separator: true, run: () => mail.requestDelete(row) },
     ];
   }
 
@@ -210,19 +210,7 @@
   </div>
 
   {#if mail.selectedRows.length}
-    <div class="batch" role="toolbar" aria-label={tr("Selected message actions", "Acciones de mensajes seleccionados")}>
-      <span class="count">{tr(`${mail.selectedRows.length} selected`, `${mail.selectedRows.length} seleccionados`)}</span>
-      <button class="btn quiet" type="button" onclick={() => (mail.selectedRows = [])}>{tr("Clear", "Quitar selección")}</button>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} onclick={() => mail.moveToSpecial("archive")}>{tr("Archive", "Archivar")}</button>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy || mail.specialBusy} title={tr("Mark as junk", "Marcar como correo no deseado")} onclick={() => mail.moveToSpecial("junk")}>{tr("Junk", "No deseado")}</button>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy} title={tr("Mark read", "Marcar como leído")} onclick={() => mail.setSelectedSeen(true)}>{tr("Read", "Leído")}</button>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy} title={tr("Mark unread", "Marcar como no leído")} onclick={() => mail.setSelectedSeen(false)}>{tr("Unread", "No leído")}</button>
-      <select aria-label={tr("Move selected to folder", "Mover selección a carpeta")} bind:value={moveTarget} disabled={mail.batchBusy || !mail.selectionAccount}>
-        <option value="">{tr("Move to…", "Mover a…")}</option>
-        {#each moveFolders as target (target.path)}<option value={target.path}>{target.role ? folderLabel(target) : target.path}</option>{/each}
-      </select>
-      <button class="btn quiet" type="button" disabled={mail.batchBusy || !mail.selectionAccount || !moveFolders.some((f) => f.path === moveTarget)} onclick={() => { if (mail.selectionAccount) void mail.moveSelected(mail.selectionAccount, moveTarget); }}>{tr("Move", "Mover")}</button>
-    </div>
+    <SelectionToolbar />
   {/if}
 
   <QuickFilters />
@@ -382,6 +370,17 @@
   </div>
 </section>
 
+{#if mail.pendingDelete}
+  <ConfirmDialog
+    title={tr("Delete permanently?", "¿Eliminar permanentemente?")}
+    message={tr(`${mail.pendingDelete.length} messages will be deleted permanently. This can't be undone.`, `${mail.pendingDelete.length} mensajes se eliminarán permanentemente. Esta acción no se puede deshacer.`)}
+    confirmLabel={tr(`Delete ${mail.pendingDelete.length}`, `Eliminar ${mail.pendingDelete.length}`)}
+    danger
+    onconfirm={() => void mail.confirmDelete()}
+    oncancel={() => (mail.pendingDelete = null)}
+  />
+{/if}
+
 {#if menu}
   <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.rows)} label={tr("Message actions", "Acciones del mensaje")} onclose={() => (menu = null)} />
 {/if}
@@ -479,26 +478,6 @@
     background: var(--action-quiet-hover);
     color: var(--text-primary);
   }
-  .batch {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 2px var(--space-1);
-    padding: var(--space-1) var(--space-2);
-    font-size: var(--text-sm);
-  }
-  .batch .count {
-    font-weight: 600;
-    margin-inline-end: auto;
-  }
-  .batch .btn {
-    padding: 2px 8px;
-    min-height: 26px;
-  }
-  .batch select {
-    max-width: 140px;
-  }
-  .batch select { min-width: 0; max-width: 150px; }
   .banner {
     padding: 2px var(--space-4) 6px;
     font-size: var(--text-sm);

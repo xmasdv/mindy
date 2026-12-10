@@ -1,18 +1,23 @@
 <script lang="ts">
   import { openExternal } from "#lib/api";
   import { toasts } from "#lib/toast.svelte";
+  import { createHeightGuard, createMeasureScheduler, frameHeight } from "#lib/frame-size";
 
   // Renders backend-sanitized HTML in a sandboxed frame: no scripts (no allow-scripts),
   // same origin only so the parent can size it and intercept link clicks.
   let { html, title }: { html: string; title: string } = $props();
 
   let frame: HTMLIFrameElement;
-  let height = $state(120);
+  const INITIAL_HEIGHT = 120;
+  let height = $state(INITIAL_HEIGHT);
+  const guard = createHeightGuard(INITIAL_HEIGHT);
+  const scheduler = createMeasureScheduler(measure);
 
   const BASE_STYLE = `
     :root { color-scheme: light; }
     html, body { margin: 0; padding: 0; background: #ffffff; }
-    html { overflow-x: auto; }
+    /* Only horizontal scrolling lives in the frame; the reader pane is the vertical scroller. */
+    html { overflow-x: auto; overflow-y: hidden; }
     body {
       padding: 4px 2px 16px;
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
@@ -39,10 +44,16 @@
   function measure() {
     const doc = frame?.contentDocument;
     if (!doc?.documentElement) return;
-    // The root box height tracks content (and can shrink); body.scrollHeight catches overflow.
-    const scrollbar = doc.documentElement.offsetHeight - doc.documentElement.clientHeight;
-    const next = Math.ceil(Math.max(doc.documentElement.getBoundingClientRect().height, (doc.body?.scrollHeight ?? 0) + scrollbar));
-    if (next && Math.abs(next - height) > 1) height = next;
+    // Body height tracks content and can shrink; the viewport/client gap is the horizontal scrollbar.
+    const root = doc.documentElement;
+    const next = frameHeight({
+      bodyHeight: doc.body?.getBoundingClientRect().height ?? 0,
+      bodyScrollHeight: doc.body?.scrollHeight ?? 0,
+      viewportHeight: doc.defaultView?.innerHeight ?? root.clientHeight,
+      rootClientHeight: root.clientHeight,
+    });
+    const apply = guard.next(next);
+    if (apply !== null) height = apply;
   }
 
   function linkFrom(target: EventTarget | null): HTMLAnchorElement | null {
@@ -76,9 +87,9 @@
     doc.addEventListener("click", onclick);
     doc.addEventListener("auxclick", onclick);
     // Re-measure when content reflows (fonts, late images, window resize).
-    const observer = new ResizeObserver(() => measure());
+    const observer = new ResizeObserver(() => scheduler.schedule());
     if (doc.body) observer.observe(doc.body);
-    const late = () => measure();
+    const late = () => scheduler.schedule();
     doc.addEventListener("load", late, true);
     measure();
     cleanup = () => {
@@ -91,8 +102,10 @@
 
   $effect(() => {
     void srcdoc;
-    height = 120;
+    height = INITIAL_HEIGHT;
+    guard.reset(INITIAL_HEIGHT);
     return () => {
+      scheduler.cancel();
       cleanup?.();
       cleanup = null;
     };

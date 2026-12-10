@@ -6,6 +6,8 @@
   import { printDocument, printMessage } from "#lib/message-actions";
   import { toasts } from "#lib/toast.svelte";
   import type { Address } from "#lib/types";
+  import { view } from "#lib/view.svelte";
+  import { showBackToList } from "#lib/list-actions";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
@@ -120,6 +122,10 @@
     </div>
   {:else}
     <div class="toolbar" role="toolbar" aria-label={tr("Message actions", "Acciones del mensaje")} data-tauri-drag-region>
+      {#if showBackToList(view.pane)}
+        <button class="tb back" type="button" title={tr("Back to list (Esc)", "Volver a la lista (Esc)")} onclick={() => mail.closeReader()}><span aria-hidden="true">←</span><span>{tr("Back", "Volver")}</span></button>
+        <span class="sep" aria-hidden="true"></span>
+      {/if}
       <button class="tb" type="button" title={tr("Reply (Ctrl+R)", "Responder (Ctrl+R)")} disabled={!detail} onclick={() => mail.startCompose("reply")}><Icon name="reply" size={17} /><span class="lbl">{tr("Reply", "Responder")}</span></button>
       <button class="tb" type="button" title={tr("Reply all (Ctrl+Shift+R)", "Responder a todos (Ctrl+Shift+R)")} disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" size={17} /><span class="lbl">{tr("Reply all", "Responder a todos")}</span></button>
       <button class="tb" type="button" title={tr("Forward (Ctrl+L)", "Reenviar (Ctrl+L)")} disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" size={17} /><span class="lbl">{tr("Forward", "Reenviar")}</span></button>
@@ -130,7 +136,6 @@
       <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openUid !== null && mail.deleteMessage(mail.openUid)}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
       <button class="tb" type="button" title={tr("More actions", "Más acciones")} aria-label={tr("More actions", "Más acciones")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, tr("More actions", "Más acciones"), moreItems)}><Icon name="more" size={17} /></button>
       <span class="grow" data-tauri-drag-region></span>
-      <button class="icon-btn" type="button" title={tr("Close (Esc)", "Cerrar (Esc)")} aria-label={tr("Close message", "Cerrar mensaje")} onclick={() => mail.closeReader()}><Icon name="x" /></button>
     </div>
 
     <div class="scroll">
@@ -303,6 +308,7 @@
   .scroll {
     flex: 1;
     overflow-y: auto;
+    overflow-x: hidden;
   }
   article {
     max-width: 860px;

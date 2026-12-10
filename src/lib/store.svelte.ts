@@ -3,7 +3,7 @@
 // while the server answers; it can be switched off and erased in Settings.
 import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
 import { selectRow } from "./selection";
-import { clampSeconds, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
+import { actionRows, clampSeconds, deleteNeedsConfirm, deleteSummary, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
 import { resumedDraft } from "./drafts";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { toasts } from "./toast.svelte";
@@ -893,12 +893,41 @@ class MailStore {
     }
   }
 
+  /** Rows waiting for the "delete permanently" confirmation. */
+  pendingDelete = $state<number[] | null>(null);
+
+  /**
+   * Delete key / context menu / toolbar: acts on the whole selection when `row` is part of it
+   * (or there is no row), else on that row. Permanent deletes (inside Trash) ask first.
+   */
+  requestDelete(row: number | null = null) {
+    const rows = row === null ? [...this.selectedRows] : actionRows(row, this.selectedRows);
+    const groups = this.selectedGroups(rows);
+    if (!groups.length) return;
+    if (rows.length === 1) {
+      void this.deleteMessage(rows[0]);
+      return;
+    }
+    if (deleteNeedsConfirm(groups.map((g) => this.folders[g.accountId]?.find((f) => f.path === g.folder)?.role))) {
+      this.pendingDelete = groups.flatMap((g) => g.rows);
+      return;
+    }
+    void this.deleteRows(rows);
+  }
+
+  async confirmDelete() {
+    const rows = this.pendingDelete;
+    this.pendingDelete = null;
+    if (rows?.length) await this.deleteRows(rows);
+  }
+
   /** Deletes the given rows (moves to Trash, or deletes for good inside Trash). */
   async deleteRows(rows: number[]) {
     const view = this.viewKey();
     const wasOpen = this.openUid;
     const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
     let deleted = 0;
+    let failed = 0;
     let permanent = false;
     for (const g of this.selectedGroups(rows)) {
       const removed = g.rows.map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
@@ -911,14 +940,15 @@ class MailStore {
         permanent ||= this.folders[g.accountId]?.find((f) => f.path === g.folder)?.role === "trash";
       } catch (e) {
         for (const r of [...removed].reverse()) this.restoreLocal(view, r);
-        toasts.error(tr(`Could not delete messages: ${errorMessage(e)}`, `No se pudieron eliminar los mensajes: ${errorMessage(e)}`));
+        failed += g.uids.length;
+        toasts.error(tr(`Could not delete messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron eliminar los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
       }
     }
     if (this.viewKey() === view && wasOpen !== null && this.openUid === null && !this.find(wasOpen)) this.openNeighbour(openIndex);
     if (deleted) {
-      toasts.success(permanent
-        ? tr(`${deleted} messages deleted permanently`, `${deleted} mensajes eliminados permanentemente`)
-        : tr(`${deleted} messages moved to Trash`, `${deleted} mensajes movidos a la papelera`));
+      const text = deleteSummary(deleted, failed, permanent);
+      if (failed) toasts.info(tr(text.en, text.es));
+      else toasts.success(tr(text.en, text.es));
     }
   }
 

@@ -28,6 +28,22 @@ export function actionRows(clicked: number, selected: number[]): number[] {
   return selected.includes(clicked) ? [...selected] : [clicked];
 }
 
+/** Whether deleting these folders' messages is permanent (the Trash itself). */
+export function deleteNeedsConfirm(roles: (string | null | undefined)[]): boolean {
+  return roles.some((role) => role === "trash");
+}
+
+export function deleteSummary(deleted: number, failed: number, permanent: boolean): { en: string; es: string } {
+  const en = permanent ? `${deleted} messages deleted permanently` : `${deleted} messages moved to Trash`;
+  const es = permanent ? `${deleted} mensajes eliminados permanentemente` : `${deleted} mensajes movidos a la papelera`;
+  return failed ? { en: `${en}; ${failed} could not be deleted`, es: `${es}; ${failed} no se pudieron eliminar` } : { en, es };
+}
+
+/** The reader replaces the list only when the reading pane is hidden; then it needs a way back. */
+export function showBackToList(pane: string): boolean {
+  return pane === "hidden";
+}
+
 export type ReadMode = "open" | "delay" | "manual";
 
 export interface ReadingSettings {
