@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-10
+
+### Added
+
+- **Window integrated into the app:** no separate Windows title bar; drag from the top of any pane, and the minimize, maximize and close buttons use Mindy's colors.
+- **Sidebar inspired by desktop mail clients:** inboxes per account with provider icon and unread count, **Favorites** (All inboxes, Unread, Flagged) searched on the server across accounts, then each account's folders.
+- **Message list:** sender initials in a colored circle, a short preview of the text, date groups (Today, Yesterday, This week…), account color in the unified inbox, quick filters (All, Unread, Flagged, With attachments).
+- **Right-click menu** on messages: reply, reply all, forward, mark, flag, archive, junk, move and delete.
+- **Reader:** header with avatar, recipients, folder and date, and an action toolbar.
+- **Keyboard:** Ctrl+A selects all visible messages, Esc clears the selection.
+- **Settings:** when to mark as read (on open, after N seconds, manually); density (comfortable or compact) and reading pane (right, bottom, hidden); keep Mindy in the system tray when closing the window and start with Windows.
+- **Notifications:** clicking a new-mail notification opens Mindy on that message.
+
+### Changed
+
+- Unread messages have their own background, not only a dot.
+- Selection checkboxes removed: select with Ctrl+click and Shift+click.
+
 ## [0.1.1] - 2026-12-10
 
 ### Fixed
