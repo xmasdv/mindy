@@ -159,6 +159,8 @@ pub fn run() {
             }
             app.manage(header_cache);
             app.manage(state::AppState::new(store, accounts, secrets));
+            #[cfg(windows)]
+            notifications::register_app_id(&app.config().identifier);
             app.manage(notifications::NotificationSettings::new(notifications::SettingsStore::new(&dir)));
             app.manage(language::Language::new(&dir));
             app.manage(shell::GeneralSettings::new(&dir));
@@ -215,6 +217,8 @@ pub fn run() {
             commands::set_language,
             commands::get_notifications_enabled,
             commands::set_notifications_enabled,
+            commands::get_notification_sound,
+            commands::set_notification_sound,
             commands::send_test_notification,
             commands::search_messages,
             commands::get_message,

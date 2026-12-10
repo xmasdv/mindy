@@ -72,6 +72,7 @@ class MailStore {
   /** Unread counts from IMAP STATUS: account id -> folder path -> status. */
   status = $state<Record<string, Record<string, FolderStatus>>>({});
   notificationsEnabled = $state(true);
+  notificationSound = $state(true);
   /** Accounts whose background mail watcher is failing, with the error. */
   watcherErrors = $state<Record<string, string>>({});
 
@@ -293,6 +294,10 @@ class MailStore {
       (enabled) => (this.notificationsEnabled = enabled),
       () => {},
     );
+    void api.getNotificationSound().then(
+      (enabled) => (this.notificationSound = enabled),
+      () => {},
+    );
     for (const account of this.accounts) void this.refreshStatus(account.id);
     const first = this.accounts[0];
     if (first) await this.expandAndOpenInbox(first.id);
@@ -309,6 +314,17 @@ class MailStore {
       for (const r of results) known[r.path] = r;
     } catch {
       /* the next event or refresh tries again */
+    }
+  }
+
+  async setNotificationSound(enabled: boolean) {
+    const before = this.notificationSound;
+    this.notificationSound = enabled;
+    try {
+      await api.setNotificationSound(enabled);
+    } catch (e) {
+      this.notificationSound = before;
+      toasts.error(tr(`Could not change the notification sound: ${errorMessage(e)}`, `No se pudo cambiar el sonido de las notificaciones: ${errorMessage(e)}`));
     }
   }
 

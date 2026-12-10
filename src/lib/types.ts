@@ -112,7 +112,7 @@ export interface FolderStatus {
 /** Event `mail:new`. */
 export interface NewMailEvent {
   accountId: string;
-  messages: { uid: number; from: string; subject: string }[];
+  messages: { uid: number; from: string; subject: string; preview: string }[];
 }
 
 /** Event `shell:open-message`: what a clicked notification opens (`uid` null: the folder only). */
