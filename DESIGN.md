@@ -158,7 +158,7 @@ Until then, use the platform UI sans stack and let message content keep its own 
 
 ## Layout
 
-Mindy's desktop workspace uses cooperating structural regions: global rail, account/folder navigation, compact message list, and spacious reading pane. Persistent search belongs to the shell. Account and sender identity stay visible. A unified view is a future option; for now the account tree is the navigation model.
+Mindy's desktop workspace uses cooperating structural regions: global rail, account/folder navigation, compact message list, and spacious reading pane. Persistent search belongs to the shell. Account and sender identity stay visible. Unified views (All inboxes, Unread, Flagged) sit above the per-account inboxes and folder trees.
 
 ### Spacing and Density
 

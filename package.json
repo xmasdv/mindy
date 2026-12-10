@@ -1,7 +1,7 @@
 {
   "name": "mindy",
   "version": "0.1.2",
-  "description": "",
+  "description": "Fast, private, always-online open-source desktop email client for people who juggle several accounts.",
   "type": "module",
   "imports": {
     "#lib": "./src/lib",

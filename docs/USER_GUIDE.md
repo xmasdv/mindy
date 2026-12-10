@@ -98,7 +98,7 @@ When you press **Send**, Mindy waits **five seconds** before contacting the SMTP
 
 ## Triage: select, move, archive, junk, delete
 
-- **Select several messages** with the checkboxes, <kbd>Ctrl</kbd>-click or <kbd>Shift</kbd>-click. A toolbar appears with **Archive**, **Junk**, **Mark read**, **Mark unread** and **Move to…**.
+- **Select several messages** with <kbd>Ctrl</kbd>-click or <kbd>Shift</kbd>-click (<kbd>Ctrl</kbd>+<kbd>A</kbd> selects all visible messages, <kbd>Esc</kbd> clears the selection). A toolbar appears with **Archive**, **Junk**, **Mark read**, **Mark unread** and **Move to…**.
 - **Drag** selected messages onto a folder in the sidebar to move them.
 - **Archive** and **Junk** move messages to the owning account's server-designated Archive or Junk folder. With a selection that spans accounts (possible in All inboxes) each account's messages go to its own folder. If an account's server does not designate that folder, Mindy shows an error for that account and leaves its messages in place.
 - **Move to…** and drag-and-drop are limited to **one account at a time** and need server support for MOVE or UIDPLUS. A selection that mixes accounts cannot be moved to a single folder.
@@ -171,7 +171,7 @@ The source of truth is [`src/lib/shortcuts.ts`](../src/lib/shortcuts.ts). Mindy 
 
 ## Updates
 
-**Settings → Updates** shows whether updates are available. Official preview builds contain **no update source**, so the section reports that updates are unavailable; install new versions from the [Releases page](https://github.com/xmasdv/mindy/releases). Builds produced with a trusted signing key and HTTPS endpoint (see [RELEASING.md](RELEASING.md)) check at startup, show the available version, and install only after you choose **Install update…** and confirm. Mindy verifies the update's signature before installing; any network or signature error leaves your current version untouched.
+**Settings → Updates** shows whether updates are available. Official releases since 0.1.1 include a trusted signing key and HTTPS update endpoint (see [RELEASING.md](RELEASING.md)): they check at startup, show the available version, and install only after you choose **Install update…** and confirm. Mindy verifies the update's signature before installing; any network or signature error leaves your current version untouched. Builds from source without that configuration have no update source and report that updates are unavailable; install new versions from the [Releases page](https://github.com/xmasdv/mindy/releases).
 
 ## Troubleshooting
 

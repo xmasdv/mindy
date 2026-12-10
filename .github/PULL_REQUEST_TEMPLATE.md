@@ -1,3 +1,5 @@
+<!-- Pull requests must follow this template. Keep all context in this description and in commits; comments are not a discussion channel, and off-topic comments are hidden. -->
+
 ## Summary
 
 <!-- What problem does this solve, and what changed? Link the issue: Closes #123. Docs, typo and translation fixes do not need an issue. -->

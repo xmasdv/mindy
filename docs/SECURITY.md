@@ -69,7 +69,7 @@ Mindy handles mailbox content and account credentials while rendering untrusted 
 
 ## Reporting a vulnerability
 
-**Do not file a public issue or discussion for a suspected vulnerability.** Use GitHub's [private vulnerability reporting form](https://github.com/xmasdv/mindy/security/advisories/new). Scope, response goals, supported versions and safe harbor are in the root [SECURITY.md](../SECURITY.md). Do not post exploit details, credentials, mailbox data, tokens, or personal information publicly.
+**Do not file a public issue or pull request for a suspected vulnerability.** Use GitHub's [private vulnerability reporting form](https://github.com/xmasdv/mindy/security/advisories/new). Scope, response goals, supported versions and safe harbor are in the root [SECURITY.md](../SECURITY.md). Do not post exploit details, credentials, mailbox data, tokens, or personal information publicly.
 
 ## Related documents
 

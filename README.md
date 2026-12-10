@@ -50,15 +50,15 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Sender identities | Aliases per account with display name, address and optional Reply-To. |
 | Undo send | Sending waits five seconds before SMTP is contacted; undo or close the composer to cancel. |
 | Recipient suggestions | To, Cc and Bcc suggest addresses from messages loaded this session (memory only). |
-| Triage | Flags (read, starred), multi-select (checkbox, Ctrl-click, Shift-click), move, drag to folder, archive, mark as junk, delete (to Trash; permanent when already in Trash). |
+| Triage | Flags (read, starred), multi-select (Ctrl-click, Shift-click, Ctrl+A), move, drag to folder, archive, mark as junk, delete (to Trash; permanent when already in Trash). |
 | Folder management | Create, rename and delete ordinary folders. INBOX and server-designated special folders are protected. |
 | Print and export | Print or save as PDF through the system dialog (remote content always blocked) and export the original message as `.eml`. |
 | Appearance | Light, Dark or System theme. |
 | Language | English and Español (Latinoamérica), switchable live. |
 | Shortcuts | Keys: <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, and more. Press <kbd>?</kbd> in the app. |
-| Updates | Opt-in signed updater. It is compiled out unless a trusted public key and an HTTPS endpoint are embedded, and it never installs without your confirmation. |
+| Updates | Signed updater: official releases since 0.1.1 check for new versions and install only after you confirm. Builds without a trusted public key and HTTPS endpoint have no update source. |
 
-Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), Microsoft OAuth, signed releases. See the [roadmap](docs/ROADMAP.md).
+Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), Microsoft OAuth, code-signed (Authenticode) installers. See the [roadmap](docs/ROADMAP.md).
 
 ## Server drafts
 
@@ -77,7 +77,7 @@ While you write, Mindy saves the message to the account's **Drafts** folder on t
 2. Download the latest `Mindy_*_x64-setup.exe` (Windows 10/11, 64-bit; requires the WebView2 runtime, which Windows 11 includes and the installer fetches on Windows 10 if missing).
 3. Run it. The preview installer is **unsigned**, so Windows SmartScreen may show "Windows protected your PC". Choose **More info → Run anyway** only if you downloaded the file from this repository's Releases page. Code signing is on the [roadmap](docs/ROADMAP.md).
 
-Releases are drafts or prereleases built by [GitHub Actions](.github/workflows/release.yml) from a tagged commit; see [docs/RELEASING.md](docs/RELEASING.md). No release exists until the maintainer publishes one. If none is listed yet, build from source.
+Releases are built by [GitHub Actions](.github/workflows/release.yml) from a tagged commit and published by the maintainer after review; see [docs/RELEASING.md](docs/RELEASING.md).
 
 Gmail sign-in is only available in builds that embed a Google OAuth client, and while Google verification is pending it works for registered test users only (sign-ins expire after seven days). IMAP/SMTP password accounts work everywhere.
 

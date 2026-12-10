@@ -7,7 +7,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Proposals are welcome. Start with the user problem, not the implementation, and check the [roadmap](https://github.com/xmasdv/mindy/blob/main/docs/ROADMAP.md) and [product scope](https://github.com/xmasdv/mindy/blob/main/docs/PRODUCT.md) first: Mindy is intentionally focused, always online and private, so some ideas (local mail storage, telemetry) will be declined.
+        Proposals are welcome. Start with the user problem, not the implementation, and check the [roadmap](https://github.com/xmasdv/mindy/blob/main/docs/ROADMAP.md) and [product scope](https://github.com/xmasdv/mindy/blob/main/docs/PRODUCT.md) first: Mindy is intentionally focused, always online and private (message bodies never stored locally), so some ideas (local mail storage, telemetry, AI features) will be declined.
+
+        Put everything in this form. Comments are not a discussion channel: to add information later, edit your issue. Off-topic or "+1" comments are hidden.
   - type: textarea
     id: problem
     attributes:
@@ -45,7 +47,7 @@ body:
         - Composing or sending
         - Triage or folders
         - Calendar or contacts (planned)
-        - Server drafts (planned)
+        - Drafts
         - Notifications
         - Appearance, accessibility or localization
         - Security or privacy

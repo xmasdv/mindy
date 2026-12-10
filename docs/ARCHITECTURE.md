@@ -146,10 +146,10 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 
 - One tokio task per account (`watch::Watchers`), started at app start and when an account is added, stopped when it is removed (a `watch` channel signals cancellation; an account missing from state also ends the task).
 - Each watcher opens its **own** IMAP connection (`AppState::connect`), never the shared command session, EXAMINEs INBOX and IDLEs. No lock is held while waiting.
-- IDLE is re-issued every 28 minutes (Gmail drops idle connections at about 30). A server without IDLE is polled every 2 minutes with NOOP and STATUS.
+- IDLE is re-issued every 10 minutes (well under Gmail's roughly 30-minute idle cutoff). A server without IDLE is polled every 60 seconds with NOOP and STATUS.
 - On a server notification the watcher fetches envelopes of UIDs above the last one seen, emits `mail:new` and `mail:changed`, and shows a desktop notification ("<sender>: <subject>", one summary when more than 3 arrive together) if notifications are on. Watchers keep running with notifications off so badges stay current.
 - Errors reconnect with exponential backoff: 2 s, 4 s, ... capped at 5 minutes; the schedule resets after a successful connection. Mail that arrived while disconnected is reported on reconnect.
-- Nothing is written to disk. Limits: a UIDVALIDITY change is not detected; clicking a notification is left to the operating system (the notification plugin offers no click callback on desktop).
+- No mail data is written to disk; only content-free error lines go to `mindy.log`. Clicking a notification opens Mindy on that message (`shell::notification_clicked`). Limit: a UIDVALIDITY change is not detected.
 
 ## Sanitizer
 
@@ -184,7 +184,7 @@ Any new content path must go through the sanitizer; the CSP alone cannot block r
 | UI language | `language.json` in the app config directory (desktop); `localStorage` in the browser preview |
 | Passwords, OAuth refresh tokens | OS credential store |
 | Attachments | Only where the user chooses to save them; files to send are read from their original location at send time, forwarded ones are fetched from the server and never cached |
-| Message headers (sender, recipients, subject, date, flags, size, preview) | Encrypted index `cache/<account id>.bin` in the app data directory; on by default, erasable in Settings → Privacy |
+| Message headers (sender, subject, date, flags, preview; no recipients or sizes) | Encrypted index `cache/<account id>.bin` in the app data directory; on by default, erasable in Settings → Privacy |
 | Header index on/off | `cache-settings.json` in the app data directory |
 | Index encryption key | OS credential store, entry `cache-key` of service `app.mindy.mail` |
 | Message bodies, attachments, folder lists, sessions, access tokens | Memory only; gone on exit |

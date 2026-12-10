@@ -4,7 +4,7 @@ Mindy handles account credentials and renders untrusted inbound email, so securi
 
 ## Reporting a vulnerability
 
-**Do not open a public issue, discussion or pull request for a suspected vulnerability.**
+**Do not open a public issue or pull request for a suspected vulnerability.**
 
 Use GitHub's private vulnerability reporting:
 

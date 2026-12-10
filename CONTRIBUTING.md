@@ -4,6 +4,16 @@ Thank you for your interest! Mindy is an open-source (MPL-2.0) desktop email cli
 
 By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Security vulnerabilities must be reported privately; see [SECURITY.md](SECURITY.md).
 
+## How we communicate
+
+Mindy is open source and welcomes issues and pull requests, but they follow a format:
+
+- **Issues** are opened only through the [bug report and feature request forms](https://github.com/xmasdv/mindy/issues/new/choose). Blank issues are disabled.
+- **Pull requests** follow the [pull request template](.github/PULL_REQUEST_TEMPLATE.md) and need maintainer review before merging.
+- **Comments are not a discussion forum.** Put everything a maintainer needs in the issue or pull request itself; to add information, edit your own issue or push commits to your pull request. Do not post "+1", "any update?", promotions, links to unrelated downloads or off-topic remarks.
+- Maintainers hide or delete comments that are off-topic, spam, abusive or potentially malicious (for example links to binaries or requests for credentials), lock conversations when needed, and block repeat offenders, as described in the [Code of Conduct](CODE_OF_CONDUCT.md).
+- There are no Discussions or Wiki. Documentation lives in [`docs/`](docs/).
+
 ## Ways to contribute
 
 | You want to... | Do this |
@@ -12,7 +22,7 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). 
 | Suggest a feature | Open a feature request that starts from the user problem |
 | Fix a typo or improve docs | Send a pull request directly, no issue needed |
 | Add or fix a translation | See [docs/TRANSLATING.md](docs/TRANSLATING.md); a direct pull request is fine |
-| Fix a small, clear bug | Comment on or open an issue, then send a pull request |
+| Fix a small, clear bug | Open a bug report (or link the existing one), then send a pull request |
 | Build something larger | Open an issue first so scope and design are agreed before you invest time |
 | Test on macOS or Linux | Build from source, try the [user guide](docs/USER_GUIDE.md) flows and report results |
 
@@ -38,7 +48,7 @@ Maintainers label an issue `good first issue` when the scope is small, the files
 
 ## Project principles
 
-- **Always online.** Every mailbox operation goes to the IMAP server. No message bodies or headers are written to disk without an accepted design.
+- **Always online.** Every mailbox operation goes to the IMAP server. Message bodies and attachments are never written to disk; headers only in the optional encrypted header index. Any other on-disk mail data needs an accepted design.
 - **Private.** No telemetry, remote content blocked unless approved, secrets only in the OS credential store.
 - **Fail closed.** Sanitizer or connection errors show an error, never unsanitized content.
 - **Simple and maintainable.** Prefer small pure functions with tests over clever abstractions.
