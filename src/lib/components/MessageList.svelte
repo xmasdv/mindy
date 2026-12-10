@@ -99,8 +99,8 @@
 <svelte:window onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={(event) => mail.cancelPointerMove(event.pointerId)} onblur={() => mail.cancelPointerMove()} />
 
 <section class="pane" aria-label={tr("Messages", "Mensajes")}>
-  <header class="toolbar">
-    <div class="title">
+  <header class="toolbar" data-tauri-drag-region>
+    <div class="title" data-tauri-drag-region>
       <h1>{mail.unified ? tr("All inboxes", "Todas las bandejas de entrada") : folder ? folderLabel(folder) : tr("Mail", "Correo")}</h1>
       {#if mail.unified}
         <span class="sub">{tr(`${mail.accounts.length} ${mail.accounts.length === 1 ? "account" : "accounts"}`, `${mail.accounts.length} ${mail.accounts.length === 1 ? "cuenta" : "cuentas"}`)}</span>
@@ -284,6 +284,9 @@
     gap: var(--space-2);
     padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
     min-height: 52px;
+  }
+  .title > :global(*) {
+    pointer-events: none;
   }
   .title {
     flex: 1;

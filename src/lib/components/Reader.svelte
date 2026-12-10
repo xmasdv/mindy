@@ -9,6 +9,7 @@
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
+  import { avatarHue, initials } from "#lib/reader-avatar";
 
   const detail = $derived(mail.detail);
   const summary = $derived(mail.find(mail.openUid));
@@ -27,13 +28,15 @@
   }
 
   let showAllRecipients = $state(false);
-  let moveMenu = $state<{ x: number; y: number } | null>(null);
+  let menu = $state<{ x: number; y: number; label: string; items: MenuItem[] } | null>(null);
+  let showOriginal = $state(false);
   let saving = $state<number | null>(null);
 
   $effect(() => {
     void mail.openUid;
     showAllRecipients = false;
-    moveMenu = null;
+    menu = null;
+    showOriginal = false;
   });
 
   const moveTargets = $derived.by((): MenuItem[] => {
@@ -49,10 +52,33 @@
       }));
   });
 
-  function openMove(event: MouseEvent) {
+  const folderName = $derived.by(() => {
+    const loc = mail.activeLocation;
+    if (!loc) return "";
+    const f = (mail.folders[loc.accountId] ?? []).find((x) => x.path === loc.folder);
+    return f ? folderLabel(f) : loc.folder;
+  });
+
+  function openMenu(event: MouseEvent, label: string, items: MenuItem[]) {
     const r = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    moveMenu = { x: r.left, y: r.bottom + 4 };
+    menu = { x: r.left, y: r.bottom + 4, label, items };
   }
+
+  const markItems = $derived.by((): MenuItem[] => {
+    const uid = mail.openUid;
+    if (uid === null) return [];
+    return [
+      { label: tr("Mark as unread", "Marcar como no leído"), icon: "mail", run: () => void mail.setSeen(uid, false) },
+      { label: summary?.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar"), icon: "star", run: () => void mail.toggleFlag(uid) },
+      { label: tr("Mark as junk", "Marcar como correo no deseado"), icon: "junk", disabled: mail.batchBusy || mail.specialBusy, run: () => void mail.moveToSpecial("junk", [uid]) },
+    ];
+  });
+
+  const moreItems = $derived.by((): MenuItem[] => [
+    { label: tr("Print / Save PDF", "Imprimir / Guardar PDF"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("print") },
+    { label: tr("Export .eml", "Exportar .eml"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("export") },
+    { label: showOriginal ? tr("Show formatted", "Mostrar con formato") : tr("Show original", "Mostrar original"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
+  ]);
 
   async function save(index: number) {
     if (!detail) return;
@@ -93,28 +119,17 @@
       <p class="keys"><kbd>J</kbd> <kbd>K</kbd> {tr("move", "mover") } · <kbd>Enter</kbd> {tr("open", "abrir")} · <kbd>Ctrl</kbd>+<kbd>N</kbd> {tr("compose", "redactar")} · <kbd>Ctrl</kbd>+<kbd>K</kbd> {tr("search", "buscar")} · <kbd>?</kbd> {tr("all shortcuts", "todos los atajos")}</p>
     </div>
   {:else}
-    <div class="toolbar" role="toolbar" aria-label={tr("Message actions", "Acciones del mensaje")}>
-      <button class="icon-btn" type="button" title={tr("Reply (Ctrl+R)", "Responder (Ctrl+R)")} aria-label={tr("Reply", "Responder")} disabled={!detail} onclick={() => mail.startCompose("reply")}><Icon name="reply" /></button>
-      <button class="icon-btn" type="button" title={tr("Reply all (Ctrl+Shift+R)", "Responder a todos (Ctrl+Shift+R)")} aria-label={tr("Reply all", "Responder a todos")} disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" /></button>
-      <button class="icon-btn" type="button" title={tr("Forward (Ctrl+L)", "Reenviar (Ctrl+L)")} aria-label={tr("Forward", "Reenviar")} disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" /></button>
+    <div class="toolbar" role="toolbar" aria-label={tr("Message actions", "Acciones del mensaje")} data-tauri-drag-region>
+      <button class="tb" type="button" title={tr("Reply (Ctrl+R)", "Responder (Ctrl+R)")} disabled={!detail} onclick={() => mail.startCompose("reply")}><Icon name="reply" size={17} /><span class="lbl">{tr("Reply", "Responder")}</span></button>
+      <button class="tb" type="button" title={tr("Reply all (Ctrl+Shift+R)", "Responder a todos (Ctrl+Shift+R)")} disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" size={17} /><span class="lbl">{tr("Reply all", "Responder a todos")}</span></button>
+      <button class="tb" type="button" title={tr("Forward (Ctrl+L)", "Reenviar (Ctrl+L)")} disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" size={17} /><span class="lbl">{tr("Forward", "Reenviar")}</span></button>
       <span class="sep" aria-hidden="true"></span>
-      <button class="icon-btn" type="button" title={tr("Mark as unread", "Marcar como no leído")} aria-label={tr("Mark as unread", "Marcar como no leído")} disabled={!summary} onclick={() => mail.openUid !== null && mail.setSeen(mail.openUid, false)}><Icon name="mail" /></button>
-      <button
-        class={["icon-btn", summary?.flagged && "active"]}
-        type="button"
-        title={summary?.flagged ? tr("Unflag (S)", "Quitar destacado (S)") : tr("Flag (S)", "Destacar (S)")}
-        aria-label={summary?.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar")}
-        aria-pressed={!!summary?.flagged}
-        disabled={!summary}
-        onclick={() => mail.openUid !== null && mail.toggleFlag(mail.openUid)}><Icon name="star" filled={!!summary?.flagged} /></button
-      >
-      <button class="icon-btn" type="button" title={tr("Archive", "Archivar")} aria-label={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("archive", [mail.openUid])}><Icon name="archive" /></button>
-      <button class="icon-btn" type="button" title={tr("Mark as junk", "Marcar como correo no deseado")} aria-label={tr("Mark as junk", "Marcar como correo no deseado")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("junk", [mail.openUid])}><Icon name="junk" /></button>
-      <button class="icon-btn" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-label={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMove}><Icon name="move" /></button>
-      <button class="icon-btn danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} aria-label={tr("Delete", "Eliminar")} disabled={!summary} onclick={() => mail.openUid !== null && mail.deleteMessage(mail.openUid)}><Icon name="trash" /></button>
-      <button class="btn small" type="button" disabled={!detail || actionBusy} onclick={() => messageAction("print")}>{tr("Print / Save PDF", "Imprimir / Guardar PDF")}</button>
-      <button class="btn small" type="button" disabled={!detail || actionBusy} onclick={() => messageAction("export")}>{tr("Export .eml", "Exportar .eml")}</button>
-      <span class="grow"></span>
+      <button type="button" title={tr("Mark", "Marcar")} class={["tb", summary?.flagged && "active"]} aria-haspopup="menu" disabled={!summary} onclick={(e) => openMenu(e, tr("Mark", "Marcar"), markItems)}><Icon name="star" size={17} filled={!!summary?.flagged} /><span class="lbl">{tr("Mark", "Marcar")}</span></button>
+      <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("archive", [mail.openUid])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
+      <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={(e) => openMenu(e, tr("Move to folder", "Mover a carpeta"), moveTargets)}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
+      <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openUid !== null && mail.deleteMessage(mail.openUid)}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
+      <button class="tb" type="button" title={tr("More actions", "Más acciones")} aria-label={tr("More actions", "Más acciones")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, tr("More actions", "Más acciones"), moreItems)}><Icon name="more" size={17} /></button>
+      <span class="grow" data-tauri-drag-region></span>
       <button class="icon-btn" type="button" title={tr("Close (Esc)", "Cerrar (Esc)")} aria-label={tr("Close message", "Cerrar mensaje")} onclick={() => mail.closeReader()}><Icon name="x" /></button>
     </div>
 
@@ -138,21 +153,29 @@
         <article>
           <h2 class="subject">{detail.subject || tr("(no subject)", "(sin asunto)")}</h2>
           <div class="meta">
-            <div class="from-line">
-              <span class="from-name">{addressLabel(detail.from[0]) || tr("(unknown sender)", "(remitente desconocido)")}</span>
-              {#if detail.from[0]?.name}<span class="from-email">&lt;{detail.from[0].email}&gt;</span>{/if}
-              <time class="date num" datetime={detail.date ?? undefined}>{formatFullDate(detail.date)}</time>
+            <div class="from-row">
+              <span class="avatar" aria-hidden="true" style:--hue={avatarHue(detail.from[0])}>{initials(detail.from[0])}</span>
+              <div class="who">
+                <div class="from-line">
+                  <span class="from-name">{addressLabel(detail.from[0]) || tr("(unknown sender)", "(remitente desconocido)")}</span>
+                  {#if detail.from[0]?.name}<span class="from-email">&lt;{detail.from[0].email}&gt;</span>{/if}
+                </div>
+                <dl class={["recipients", showAllRecipients && "all"]}>
+                  {#if detail.to.length}<dt>{tr("to", "para")}</dt><dd>{people(detail.to)}</dd>{/if}
+                  {#if detail.cc.length}<dt>Cc</dt><dd>{people(detail.cc)}</dd>{/if}
+                  {#if detail.replyTo.length}<dt>{tr("Reply-To", "Responder a")}</dt><dd>{people(detail.replyTo)}</dd>{/if}
+                </dl>
+                {#if detail.to.length + detail.cc.length > 2}
+                  <button class="toggle" type="button" onclick={() => (showAllRecipients = !showAllRecipients)}>
+                    {showAllRecipients ? tr("Show less", "Mostrar menos") : tr("Show all recipients", "Mostrar todos los destinatarios")}
+                  </button>
+                {/if}
+              </div>
+              <div class="when">
+                {#if folderName}<span class="badge">{folderName}</span>{/if}
+                <time class="date num" datetime={detail.date ?? undefined}>{formatFullDate(detail.date)}</time>
+              </div>
             </div>
-            <dl class={["recipients", showAllRecipients && "all"]}>
-              {#if detail.to.length}<dt>{tr("To", "Para")}</dt><dd>{people(detail.to)}</dd>{/if}
-              {#if detail.cc.length}<dt>Cc</dt><dd>{people(detail.cc)}</dd>{/if}
-              {#if detail.replyTo.length}<dt>{tr("Reply-To", "Responder a")}</dt><dd>{people(detail.replyTo)}</dd>{/if}
-            </dl>
-            {#if detail.to.length + detail.cc.length > 2}
-              <button class="toggle" type="button" onclick={() => (showAllRecipients = !showAllRecipients)}>
-                {showAllRecipients ? tr("Show less", "Mostrar menos") : tr("Show all recipients", "Mostrar todos los destinatarios")}
-              </button>
-            {/if}
           </div>
 
           {#if detail.attachments.length}
@@ -182,7 +205,7 @@
           {/if}
 
           <div class="body">
-            {#if detail.html.trim()}
+            {#if detail.html.trim() && !showOriginal}
               <MessageFrame html={detail.html} title={tr(`Message body: ${detail.subject}`, `Contenido del mensaje: ${detail.subject}`)} />
             {:else}
               <pre class="plain">{detail.text}</pre>
@@ -194,8 +217,8 @@
   {/if}
 </section>
 
-{#if moveMenu}
-  <Menu x={moveMenu.x} y={moveMenu.y} label={tr("Move to folder", "Mover a carpeta")} items={moveTargets} onclose={() => (moveMenu = null)} />
+{#if menu}
+  <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.items} onclose={() => (menu = null)} />
 {/if}
 
 <style>
@@ -230,6 +253,44 @@
     min-height: 52px;
     border-bottom: 1px solid var(--border-subtle);
   }
+  .toolbar {
+    container-type: inline-size;
+  }
+  .tb {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+  }
+  .tb:hover:not(:disabled) {
+    background: var(--surface-sunken);
+    color: var(--text-primary);
+  }
+  .tb:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: -2px;
+  }
+  .tb:disabled {
+    opacity: 0.45;
+  }
+  .tb.active {
+    color: var(--status-warning);
+  }
+  .tb.danger:hover:not(:disabled) {
+    color: var(--status-danger);
+  }
+  @container (max-width: 760px) {
+    .lbl {
+      display: none;
+    }
+  }
   .sep {
     width: 1px;
     height: 18px;
@@ -238,9 +299,6 @@
   }
   .grow {
     flex: 1;
-  }
-  .icon-btn.danger:hover:not(:disabled) {
-    color: var(--status-danger);
   }
   .scroll {
     flex: 1;
@@ -263,6 +321,28 @@
     padding-bottom: var(--space-3);
     border-bottom: 1px solid var(--border-subtle);
   }
+  .from-row {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+  }
+  .avatar {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: hsl(var(--hue) 45% 42%);
+    color: #fff;
+    font-weight: 600;
+    font-size: var(--text-sm);
+    letter-spacing: 0.02em;
+  }
+  .who {
+    flex: 1;
+    min-width: 0;
+  }
   .from-line {
     display: flex;
     align-items: baseline;
@@ -276,10 +356,28 @@
     color: var(--text-secondary);
     unicode-bidi: isolate;
   }
+  .when {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+  .badge {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 1px 8px;
+    border-radius: var(--radius-md);
+    background: var(--surface-sunken);
+    color: var(--text-secondary);
+    font-size: var(--text-xs, 11px);
+  }
   .date {
-    margin-inline-start: auto;
     font-size: var(--text-sm);
     color: var(--text-secondary);
+    white-space: nowrap;
   }
   .recipients {
     display: grid;

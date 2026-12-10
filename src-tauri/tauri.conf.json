@@ -13,6 +13,8 @@
     "windows": [
       {
         "title": "Mindy",
+        "decorations": false,
+        "resizable": true,
         "dragDropEnabled": true,
         "width": 1280,
         "height": 800,
