@@ -8,8 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.1.2] - 2026-12-10
 
+### Fixed
+
+- **New mail appears and notifies without manual refresh:** the watcher times out stuck steps and reconnects, uses TCP keepalive, re-issues IDLE every 10 minutes and always checks for new messages. Errors go to a local log that never includes message content.
+
 ### Added
 
+- **Encrypted local header index:** folders open instantly from an AES-256-GCM encrypted index of sender, subject, date, read/flagged/answered state and preview, then sync with the server. No recipients, sizes, bodies or attachments are stored. Turn it off or erase it in Settings → Privacy and security.
+- **Test notification button** in Settings → Notifications, and a warning on an account whose connection fails.
 - **Window integrated into the app:** no separate Windows title bar; drag from the top of any pane, and the minimize, maximize and close buttons use Mindy's colors.
 - **Sidebar inspired by desktop mail clients:** inboxes per account with provider icon and unread count, **Favorites** (All inboxes, Unread, Flagged) searched on the server across accounts, then each account's folders.
 - **Message list:** sender initials in a colored circle, a short preview of the text, date groups (Today, Yesterday, This week…), account color in the unified inbox, quick filters (All, Unread, Flagged, With attachments).
@@ -21,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Settings reorganized into categories** (General, Appearance, Reading, Notifications, Compose, Privacy and security, Updates) with consistent rows.
+- **Single instance:** Mindy runs once; opening it again shows the existing window.
 - Unread messages have their own background, not only a dot.
 - Selection checkboxes removed: select with Ctrl+click and Shift+click.
 
