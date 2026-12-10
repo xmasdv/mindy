@@ -554,8 +554,17 @@ class MailStore {
   }
 
   clickRow(row: number, toggle: boolean, range: boolean) {
-    this.selectRow(row, toggle, range);
-    if (!toggle && !range) void this.open(row);
+    if (toggle || range) {
+      // Ctrl+click after opening a message selects both, as in desktop mail clients.
+      const opened = this.openUid;
+      if (toggle && !this.selectedRows.length && opened !== null && opened !== row) this.selectedRows = [opened];
+      this.selectRow(row, toggle, range);
+      return;
+    }
+    // A plain click only opens the message; it never starts a multi-selection.
+    this.selectedRows = [];
+    this.selectionAnchor = row;
+    void this.open(row);
   }
 
   beginPointerMove(row: number, pointerId: number, x: number, y: number) {
@@ -671,6 +680,8 @@ class MailStore {
       return;
     }
     const view = this.viewKey();
+    const wasOpen = this.openUid;
+    const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
     this.batchBusy = true;
     try {
       for (const g of groups) {
@@ -690,6 +701,8 @@ class MailStore {
           toasts.error(tr(`Could not move messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron mover los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
         }
       }
+      // The open message was moved away: show the one that took its place, like after a delete.
+      if (this.viewKey() === view && wasOpen !== null && this.openUid === null && !this.find(wasOpen)) this.openNeighbour(openIndex);
     } finally { this.batchBusy = false; }
   }
 
@@ -866,18 +879,30 @@ class MailStore {
     }
   }
 
-  private removeLocal(row: number) {
+  private removeLocal(row: number, openNext = false) {
     const i = this.messages.findIndex((m) => this.rowId(m) === row);
     if (i < 0) return null;
     const message = this.messages[i];
     this.messages.splice(i, 1);
     this.total = Math.max(0, this.total - 1);
-    if (this.openUid === row) this.closeReader();
+    if (this.openUid === row) {
+      this.closeReader();
+      if (openNext) this.openNeighbour(i);
+    }
     if (this.cursorUid === row) {
       const next = this.messages[Math.min(i, this.messages.length - 1)];
       this.cursorUid = next ? this.rowId(next) : null;
     }
     return { message: $state.snapshot(message) as MessageSummary, index: i };
+  }
+
+  /** After the open message leaves the list, open the one that took its place (or the previous one). */
+  private openNeighbour(index: number) {
+    const next = this.messages[Math.min(index, this.messages.length - 1)];
+    if (!next) return;
+    const row = this.rowId(next);
+    this.cursorUid = row;
+    void this.open(row);
   }
 
   private restoreLocal(view: string, removed: { message: MessageSummary; index: number }) {
@@ -892,7 +917,7 @@ class MailStore {
     if (!loc || !m) return;
     const view = this.viewKey();
     const uid = m.uid;
-    const removed = this.removeLocal(row);
+    const removed = this.removeLocal(row, true);
     if (!removed) return;
     try {
       await api.deleteMessages(loc.accountId, loc.folder, [uid]);
