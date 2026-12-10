@@ -76,7 +76,7 @@ pub async fn connect(account: &Account, credential: &Credential) -> AppResult<Im
         TcpStream::connect((host, account.imap.port)),
     )
     .await
-    .map_err(|_| AppError::Network(format!("{host} did not answer")))??;
+    .map_err(|_| AppError::Network(format!("{host} {}", crate::host_guard::NO_ANSWER)))??;
     enable_keepalive(&tcp);
 
     let stream = match account.imap.security {

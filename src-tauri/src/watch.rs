@@ -29,6 +29,13 @@ pub fn backoff_delay(attempt: u32) -> Duration {
     Duration::from_secs(secs).min(BACKOFF_CAP)
 }
 
+/// How long a watcher sleeps while its server is paused by the host guard:
+/// until the pause ends, but at most [`BUDGET_POLL`] (10 minutes), the way
+/// interval-mode watchers poll.
+pub fn pause_delay(wait: Duration) -> Duration {
+    wait.min(crate::host_guard::BUDGET_POLL).max(Duration::from_secs(1))
+}
+
 /// The UIDs above `last_seen`, ascending and without repeats. A UID FETCH of
 /// `n:*` always returns the newest message even when it is older than `n`,
 /// so the result must be filtered.
@@ -313,6 +320,7 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
     let mut validity: Option<u32> = None;
     let mut learner = IdleLearner::default();
     loop {
+        let e_wait: Option<Duration>;
         if *cancel.borrow() {
             return;
         }
@@ -379,9 +387,11 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
             Err(e) => {
                 // A closed idle connection is routine: reconnect quietly and
                 // only speak up when it keeps happening or cannot recover.
+                e_wait = e.retry_after();
                 let quiet = learner.take_dropped();
                 let text = e.to_string();
-                if !quiet || learner.should_log_drop() {
+                // A host-level pause is logged once by the host guard, not per attempt.
+                if e_wait.is_none() && (!quiet || learner.should_log_drop()) {
                     crate::logging::log(&account.id, "watch", &text);
                 }
                 if !quiet {
@@ -389,11 +399,20 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
                 }
             }
         }
+        let host_wait = match e_wait {
+            Some(wait) => Some(wait),
+            None => app.state::<AppState>().host_wait(&account).await,
+        };
         let mut delay = backoff_delay(attempt);
         if let Some(every) = every {
             delay = delay.min(every);
         }
         attempt = attempt.saturating_add(1);
+        if let Some(wait) = host_wait {
+            // The whole server is paused: wait for it together with the other
+            // accounts instead of retrying on this account's own schedule.
+            delay = pause_delay(wait);
+        }
         tokio::select! {
             _ = tokio::time::sleep(delay) => {}
             _ = cancel.changed() => return,
@@ -1132,6 +1151,13 @@ mod tests {
         assert!(a.has_changed().unwrap() && b.has_changed().unwrap());
         a.borrow_and_update();
         assert!(!a.has_changed().unwrap());
+    }
+
+    #[test]
+    fn a_paused_host_makes_watchers_wait_for_the_pause_but_poll_at_most_every_ten_minutes() {
+        assert_eq!(pause_delay(Duration::from_secs(60)), Duration::from_secs(60));
+        assert_eq!(pause_delay(Duration::from_secs(30 * 60)), Duration::from_secs(10 * 60));
+        assert_eq!(pause_delay(Duration::ZERO), Duration::from_secs(1));
     }
 
     #[test]
