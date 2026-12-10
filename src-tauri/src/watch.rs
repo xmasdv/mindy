@@ -959,6 +959,7 @@ mod tests {
         learner.record_drop(SECS(60));
         learner.record_drop(SECS(60));
         assert_eq!(learner.renew(), Some(SECS(45)));
+        assert!(learner.take_dropped(), "the two setup drops leave the mark set; clear it before the run");
         // The server would close each IDLE after 60 s; renewing at 45 s avoids it.
         let script = Script { drop_idle_after: Some(SECS(60)), ..Script::new(vec![]) };
         let (result, commands) = run_with(script, SECS(200), &mut learner, None).await;
@@ -1126,7 +1127,7 @@ mod tests {
 
         // The request reaches every subscribed watcher.
         let watchers = Watchers::default();
-        let (mut a, mut b) = (watchers.wake.subscribe(), watchers.wake.subscribe());
+        let (mut a, b) = (watchers.wake.subscribe(), watchers.wake.subscribe());
         watchers.check_now();
         assert!(a.has_changed().unwrap() && b.has_changed().unwrap());
         a.borrow_and_update();
