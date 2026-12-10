@@ -1,10 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512" fill="none">
   <title>Mindy app icon</title>
-  <desc>The Mindy mark on a white circle so it stays visible on dark and light taskbars.</desc>
-  <circle cx="256" cy="256" r="248" fill="#FFFFFF"/>
-  <circle cx="256" cy="256" r="247" stroke="#051B40" stroke-opacity="0.12" stroke-width="2"/>
+  <desc>The Mindy mark (white M with teal and blue curves) on a rounded navy square with a thin light border so it stays visible on dark taskbars.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0B2A5C"/>
+      <stop offset="1" stop-color="#051B40"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="504" height="504" rx="112" fill="url(#bg)"/>
+  <rect x="5" y="5" width="502" height="502" rx="111" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="2"/>
   <g transform="translate(51.2 46) scale(0.8)">
-    <path d="M96 336V196L256 320L416 196V336" stroke="#051B40" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M96 336V196L256 320L416 196V336" stroke="#FFFFFF" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
     <path d="M88 112Q160 118 224 198" stroke="#0EA5A4" stroke-width="30" stroke-linecap="round"/>
     <path d="M288 198Q352 118 424 112" stroke="#2563EB" stroke-width="30" stroke-linecap="round"/>
   </g>
