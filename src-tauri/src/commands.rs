@@ -81,7 +81,7 @@ pub async fn add_password_account(
         return Err(AppError::Invalid("Password is required".into()));
     }
     // Sign in before saving anything, so only working accounts are kept.
-    let session = imap::connect(&account, &Credential::Password(input.password.clone())).await?;
+    let session = state.connect_with(&account, &Credential::Password(input.password.clone())).await?;
     state.add_account(account.clone(), &input.password).await?;
     state.cache_session(&account.id, session).await;
     watchers.start(&app, &account.id);
@@ -120,7 +120,7 @@ pub async fn add_google_account(
     };
     crate::store::validate_new(&state.accounts().await, &account)?;
     let session =
-        imap::connect(&account, &Credential::Bearer(signed_in.access.token.clone())).await?;
+        state.connect_with(&account, &Credential::Bearer(signed_in.access.token.clone())).await?;
     state.add_account(account.clone(), &signed_in.refresh_token).await?;
     state.cache_token(&account.id, signed_in.access).await;
     state.cache_session(&account.id, session).await;

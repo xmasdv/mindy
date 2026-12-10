@@ -42,6 +42,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `cache.rs` | Encrypted local header index: AES-256-GCM files, key provider, per-folder merge/cap, on/off setting |
 | `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append, STATUS, new-message envelopes, incremental sync into the header index |
 | `unified.rs` | Unified inbox: pure merge of per-account pages and the per-account cursor |
+| `host_guard.rs` | Per-server politeness: shared connect backoff (1/5/15/30 min) and an hourly connection budget, keyed by resolved IP |
 | `watch.rs` | Background INBOX watchers (IMAP IDLE with learned renewal, or interval checks), backoff schedule, clock-jump detector, new-UID diff, `mail:*` events |
 | `notifications.rs` | Desktop notification text and grouping; the on/off setting (`notifications.json`) |
 | `smtp.rs` | SMTP sending and message building (MIME tree: mixed, alternative, related) |
@@ -151,7 +152,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 - **Interval mode.** The per-account setting `checkMinutes` (`Account.check_minutes`, `accounts.json`, user-entered; 1, 3, 5 or 10, absent = automatic) makes the watcher hold no connection: connect, EXAMINE INBOX (same UIDVALIDITY handling), fetch above `last_seen`, notify, LOGOUT, sleep. `set_check_interval(accountId, minutes | null)` validates and saves it (`AppState::set_check_minutes`), then restarts that account's watcher (`Watchers::start` cancels the previous task).
 - **Resume from sleep.** `Watchers::watch_clock` compares the wall clock every 30 s; a jump of more than twice that (the computer slept) bumps a `watch` counter every watcher listens to. An IDLE watcher ends IDLE with a short DONE timeout and fetches (a dead connection reconnects quietly); an interval watcher checks at once.
 - On a server notification the watcher fetches envelopes of UIDs above the last one seen, emits `mail:new` and `mail:changed`, and shows a desktop notification ("<sender>: <subject>", one summary when more than 3 arrive together) if notifications are on. Watchers keep running with notifications off so badges stay current.
-- Errors reconnect with exponential backoff: 2 s, 4 s, ... capped at 5 minutes; the schedule resets after a successful connection. Mail that arrived while disconnected is reported on reconnect.
+- Errors reconnect with exponential backoff: 2 s, 4 s, ... capped at 5 minutes; the schedule resets after a successful connection. Failures to *connect* are governed instead by the shared per-host backoff and hourly budget (see Host-level limits below); the watcher waits for the host pause. Mail that arrived while disconnected is reported on reconnect.
 - No mail data is written to disk by the watcher; only content-free error lines go to `mindy.log`. Clicking a notification opens Mindy on that message (`shell::notification_clicked`). A UIDVALIDITY change resets the watcher's baseline.
 
 ## Sanitizer
@@ -216,6 +217,16 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 - `with_session_once` is the **replay policy for operations that must not happen twice**: `move_messages`, `delete_messages` and the append of the Sent copy after SMTP. A cached session that no longer answers is replaced *before* the operation starts; once the operation has begun, a connection failure is returned to the caller and the operation is never re-run, because the server may already have applied it. Folder create/rename/delete follow the same rule. When adding a command that changes server state non-idempotently, use `with_session_once`.
 - **Move, delete, and append never re-run** after a connection failure; a dead session is reconnected before they start, so they cannot happen twice.
 - Server refusals (NO/BAD) are returned to the user and do not drop the session.
+- **At most two connections per account**: the watcher's own and the one cached session (commands hold the slot lock, so they never open a second one). Every new connection, watcher or on-demand, goes through `AppState::connect_with`.
+
+### Host-level limits (`host_guard.rs`)
+
+Shared hosting firewalls (cPanel CSF/LFD) block IPs that connect too often or keep retrying a silent server. `AppState::connect_with` resolves the IMAP host and uses the first resolved IP as the key, so accounts on different names of one server share a `HostGuard` entry:
+
+- **Shared backoff.** A connect timeout (no answer within 45 s) or a refused/aborted connection backs off *all* accounts on that host: 1, 5, 15, then 30 minutes (capped), reset by any connection that reaches the server. After the pause only one probe connects; the others wait for its result. A server that answers but rejects the login counts as reachable.
+- **Warning.** After 3 consecutive timeouts the error becomes "El servidor no responde. Puede que tu IP esté bloqueada por el firewall del hosting." (shown as the account's red "!" and returned by UI actions).
+- **Budget.** At most 30 new connections per rolling hour per host, across watchers and on-demand sessions. When used up, new connections fail with "Mindy pausó las conexiones a <host> para no ser bloqueado por el servidor; reintenta en X min"; watchers sleep until the pause ends, at most 10 minutes at a time, and keep polling that way.
+- Pauses are logged once per pause (`mindy.log`, stage `host`), not per attempt. Tests use the paused tokio clock.
 - Background watchers do not share this session; each has its own connection (see above), so a long IDLE never blocks a command.
 
 ## Identities and sending

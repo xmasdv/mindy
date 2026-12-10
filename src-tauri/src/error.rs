@@ -18,6 +18,13 @@ pub enum AppError {
     /// The connection failed or broke; the session must not be reused.
     #[error("Could not reach the server: {0}")]
     Network(String),
+    /// Mindy itself holds back new connections to this host (budget used up
+    /// or backing off), so the server does not block the user's IP.
+    #[error("Mindy pausó las conexiones a {host} para no ser bloqueado por el servidor; reintenta en {minutes} min")]
+    HostPaused { host: String, minutes: u64, wait: std::time::Duration },
+    /// Several connection attempts in a row got no answer at all.
+    #[error("El servidor no responde. Puede que tu IP esté bloqueada por el firewall del hosting.")]
+    HostUnresponsive { wait: std::time::Duration },
     #[error("Credential store error: {0}")]
     Secret(String),
     #[error("Could not save settings: {0}")]
@@ -25,6 +32,16 @@ pub enum AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+impl AppError {
+    /// How long Mindy itself will not connect, for host-level pauses.
+    pub fn retry_after(&self) -> Option<std::time::Duration> {
+        match self {
+            AppError::HostPaused { wait, .. } | AppError::HostUnresponsive { wait } => Some(*wait),
+            _ => None,
+        }
+    }
+}
 
 impl Serialize for AppError {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

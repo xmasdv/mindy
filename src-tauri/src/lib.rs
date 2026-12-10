@@ -7,6 +7,7 @@ pub mod cross_move;
 pub mod drafts;
 pub mod error;
 pub mod folder_management;
+pub mod host_guard;
 pub mod imap;
 pub mod identities;
 pub mod keychain;

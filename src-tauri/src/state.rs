@@ -5,16 +5,21 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::future::BoxFuture;
 use tokio::sync::Mutex;
 
 use crate::error::{AppError, AppResult};
+use crate::host_guard::{self, HostGuard};
 use crate::imap::{self, Credential, ImapSession};
 use crate::model::{Account, AuthMethod};
 use crate::oauth::{self, AccessToken, GoogleClient};
 use crate::keychain::SecretStore;
 use crate::store::AccountStore;
+
+/// A whole connect (TCP, TLS, login) that takes longer counts as no answer.
+const CONNECT_LIMIT: Duration = Duration::from_secs(45);
 
 type SessionSlot = Arc<Mutex<Option<ImapSession>>>;
 
@@ -24,6 +29,7 @@ pub struct AppState {
     secret_store: Arc<dyn SecretStore>,
     sessions: std::sync::Mutex<HashMap<String, SessionSlot>>,
     tokens: Mutex<HashMap<String, AccessToken>>,
+    guard: HostGuard,
 }
 
 /// Errors after which a cached session is broken. Server refusals (NO/BAD)
@@ -92,6 +98,7 @@ impl AppState {
             secret_store,
             sessions: Default::default(),
             tokens: Default::default(),
+            guard: HostGuard::default(),
         }
     }
 
@@ -220,7 +227,38 @@ impl AppState {
     /// Background watchers use this so they cannot block commands.
     pub async fn connect(&self, account: &Account) -> AppResult<ImapSession> {
         let credential = self.credential(account).await?;
-        let result = imap::connect(account, &credential).await;
+        self.connect_with(account, &credential).await
+    }
+
+    /// The server's identity for connection limits: its first resolved
+    /// address, so accounts on different names of one server share limits.
+    async fn host_key(account: &Account) -> String {
+        let host = account.imap.host.to_lowercase();
+        let lookup = tokio::net::lookup_host((host.as_str(), account.imap.port));
+        match tokio::time::timeout(Duration::from_secs(5), lookup).await {
+            Ok(Ok(addrs)) => addrs.map(|a| a.ip().to_string()).min().unwrap_or(host),
+            _ => host,
+        }
+    }
+
+    /// How long Mindy will not open connections for this account's server.
+    pub async fn host_wait(&self, account: &Account) -> Option<Duration> {
+        self.guard.wait(&Self::host_key(account).await)
+    }
+
+    /// Every new IMAP connection goes through here: it is counted against
+    /// the host's hourly budget and backs the whole host off when the server
+    /// does not answer.
+    pub async fn connect_with(&self, account: &Account, credential: &Credential) -> AppResult<ImapSession> {
+        let key = Self::host_key(account).await;
+        let attempt = async {
+            tokio::time::timeout(CONNECT_LIMIT, imap::connect(account, credential))
+                .await
+                .unwrap_or_else(|_| {
+                    Err(AppError::Network(format!("{} {}", account.imap.host, host_guard::NO_ANSWER)))
+                })
+        };
+        let result = self.guard.run(&key, &account.imap.host, attempt).await;
         if matches!(result, Err(AppError::Auth(_))) {
             // A rejected access token must not be reused.
             self.tokens.lock().await.remove(&account.id);
@@ -490,6 +528,17 @@ mod tests {
         assert_eq!(run_fake(&mut slot, Replay::Never, &c, &results).await.unwrap(), 7);
         assert_eq!(c.runs.load(Ordering::SeqCst), 1);
         assert_eq!(c.connects.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn on_demand_operations_reuse_the_live_session_without_connecting() {
+        let c = counters();
+        let results = std::sync::Mutex::new(vec![Ok(1), Ok(2), Ok(3)]);
+        let mut slot = Some(FakeSession { alive: true });
+        for replay in [Replay::Allowed, Replay::Never, Replay::Allowed] {
+            run_fake(&mut slot, replay, &c, &results).await.unwrap();
+        }
+        assert_eq!(c.connects.load(Ordering::SeqCst), 0, "the account's one session serves every operation");
     }
 
     #[tokio::test]
