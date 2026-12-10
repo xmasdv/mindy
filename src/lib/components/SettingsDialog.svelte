@@ -13,6 +13,7 @@
   import ReadingSettings from "./ReadingSettings.svelte";
   import AppearanceSettings from "./AppearanceSettings.svelte";
   import NotificationSettings from "./NotificationSettings.svelte";
+  import AboutSettings from "./AboutSettings.svelte";
   import PrivacySettings from "./PrivacySettings.svelte";
 
   /** Optional category to open; otherwise the last one used this session. */
@@ -29,6 +30,7 @@
     composing: { icon: "compose", title: () => tr("Composing", "Redacción"), desc: () => tr("Signatures and sender identities.", "Firmas e identidades de remitente.") },
     privacy: { icon: "lock", title: () => tr("Privacy and security", "Privacidad y seguridad"), desc: () => tr("Trusted senders and the encrypted local index.", "Remitentes de confianza e índice local cifrado.") },
     updates: { icon: "download", title: () => tr("Updates", "Actualizaciones"), desc: () => tr("Check for and install new versions.", "Busca e instala versiones nuevas.") },
+    about: { icon: "alert", title: () => tr("About", "Acerca de"), desc: () => tr("Version, license and support.", "Versión, licencia y soporte.") },
   };
 
   function select(next: SettingsCategory) {
@@ -97,8 +99,10 @@
           </div>
         {:else if current === "privacy"}
           <PrivacySettings />
-        {:else}
+        {:else if current === "updates"}
           <UpdateSettings />
+        {:else}
+          <AboutSettings />
         {/if}
       </main>
     </div>
