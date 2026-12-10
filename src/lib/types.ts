@@ -105,6 +105,18 @@ export interface UnifiedPage {
   total: number;
 }
 
+/** Where `search_all` looks in each account (Rust `SearchScope`, lowercase). */
+export type SearchScope = "inboxes" | "all";
+
+/** Filters of `search_all` (Rust `SearchFilters`). `since` is `YYYY-MM-DD`. */
+export interface SearchFilters {
+  from: string | null;
+  since: string | null;
+  /** Approximation: the message's top-level Content-Type is multipart/mixed. */
+  hasAttachments: boolean;
+  unread: boolean;
+}
+
 export interface FolderStatus {
   path: string;
   unseen: number;

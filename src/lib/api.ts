@@ -27,6 +27,8 @@ import type {
   SignaturesData,
   UnifiedCursor,
   UnifiedPage,
+  SearchFilters,
+  SearchScope,
 } from "./types";
 
 export const PAGE_SIZE = 50;
@@ -90,6 +92,9 @@ export const api = {
   /** Unread or flagged messages across every account's INBOX (server search, never stored). */
   searchUnified: (criterion: "unseen" | "flagged", limit?: number) =>
     call<UnifiedPage>("search_unified", { criterion, limit: limit ?? null }),
+  /** Searches every account at once (newest first, at most 200). Server-side each time; failures are per account. */
+  searchAll: (query: string, filters: SearchFilters, scope: SearchScope) =>
+    call<UnifiedPage>("search_all", { query, filters, scope }),
   getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
   setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
   getNotificationSound: () => call<boolean>("get_notification_sound"),
