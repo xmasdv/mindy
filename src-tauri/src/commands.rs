@@ -366,25 +366,35 @@ pub fn set_notifications_enabled(
     settings.set_enabled(enabled)
 }
 
-/// Shows a test toast so a user can tell whether desktop notifications
-/// work; any failure from the notification system is returned.
 #[tauri::command]
-pub fn send_test_notification(app: AppHandle, language: State<'_, Language>) -> AppResult<()> {
+pub fn get_notification_sound(settings: State<'_, NotificationSettings>) -> bool {
+    settings.sound()
+}
+
+#[tauri::command]
+pub fn set_notification_sound(settings: State<'_, NotificationSettings>, enabled: bool) -> AppResult<()> {
+    settings.set_sound(enabled)
+}
+
+/// Shows a native test toast (with the sound setting applied) so a user can
+/// tell whether desktop notifications work; any failure from the notification
+/// system is returned.
+#[tauri::command]
+pub fn send_test_notification(
+    app: AppHandle,
+    language: State<'_, Language>,
+    settings: State<'_, NotificationSettings>,
+) -> AppResult<()> {
     use crate::language::Locale;
-    use tauri_plugin_notification::NotificationExt;
     let (title, body) = match language.read() {
         Locale::En => ("Mindy", "Test notification: notifications are working."),
         Locale::Es419 => ("Mindy", "Notificación de prueba: las notificaciones funcionan."),
     };
-    app.notification()
-        .builder()
-        .title(title)
-        .body(body)
-        .show()
-        .map_err(|e| {
-            crate::logging::log("-", "test-notification", &e.to_string());
-            AppError::Invalid(format!("Could not show the notification: {e}"))
-        })
+    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound() };
+    crate::notifications::show(&app, 0, &notice).map_err(|e| {
+        crate::logging::log("-", "test-notification", &e.to_string());
+        AppError::Invalid(format!("Could not show the notification: {e}"))
+    })
 }
 
 #[tauri::command]

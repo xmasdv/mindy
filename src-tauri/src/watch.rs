@@ -7,7 +7,6 @@ use std::time::Duration;
 use async_imap::Session;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_notification::NotificationExt;
 use tokio::sync::watch;
 
 use crate::drafts::Stream;
@@ -290,10 +289,11 @@ where
 fn announce_new(app: &AppHandle, account: &Account, messages: Vec<NewMessage>) {
     if app.state::<NotificationSettings>().enabled() {
         let locale = app.state::<crate::language::Language>().read();
-        for notice in notifications::plan(&account.email, &messages, locale) {
+        let sound = app.state::<NotificationSettings>().sound();
+        for notice in notifications::plan(&account.email, &messages, locale, sound) {
             // The id lets a click find its message (see shell::notification_clicked).
             let id = app.state::<crate::shell::NotificationTargets>().register(&account.id, notice.uid);
-            if let Err(e) = app.notification().builder().id(id).title(notice.title).body(notice.body).show() {
+            if let Err(e) = notifications::show(app, id, &notice) {
                 crate::logging::log(&account.id, "notification", &e.to_string());
             }
         }
@@ -470,7 +470,7 @@ mod tests {
         assert!(out.result.is_ok(), "{:?}", out.result);
         assert_eq!(uids(&out.announced), [5]);
         assert_eq!(out.validity, Some(2));
-        assert!(out.commands.iter().any(|c| c == "UID FETCH 5:* (UID ENVELOPE)"));
+        assert!(out.commands.iter().any(|c| c == &format!("UID FETCH 5:* {}", crate::imap::NEW_MAIL_ITEMS)));
     }
 
     #[tokio::test]
@@ -478,7 +478,7 @@ mod tests {
         let out = run_script(Script::new(vec![vec![100]]), Some(99), Some(1)).await;
         assert!(out.result.is_ok(), "{:?}", out.result);
         assert_eq!(uids(&out.announced), [100]);
-        assert!(out.commands.iter().any(|c| c == "UID FETCH 100:* (UID ENVELOPE)"));
+        assert!(out.commands.iter().any(|c| c == &format!("UID FETCH 100:* {}", crate::imap::NEW_MAIL_ITEMS)));
     }
 
     #[test]

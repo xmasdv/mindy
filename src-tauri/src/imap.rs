@@ -615,10 +615,14 @@ pub async fn highest_uid<S: crate::drafts::Stream>(session: &mut Session<S>) -> 
     Ok(fetches.iter().filter_map(|f| f.uid).max().unwrap_or(0))
 }
 
-/// Envelopes of the messages above `last_seen` in the selected folder.
+/// What the watcher fetches for new mail: the envelope plus the first bytes
+/// for the notification preview (`BODY.PEEK` never sets \Seen).
+pub const NEW_MAIL_ITEMS: &str = "(UID ENVELOPE BODY.PEEK[HEADER]<0.4096> BODY.PEEK[TEXT]<0.4096>)";
+
+/// Envelopes and previews of the messages above `last_seen` in the selected folder.
 pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_seen: u32) -> AppResult<Vec<NewMessage>> {
     let set = format!("{}:*", last_seen.saturating_add(1));
-    let fetches: Vec<Fetch> = session.uid_fetch(set, "(UID ENVELOPE)").await?.try_collect().await?;
+    let fetches: Vec<Fetch> = session.uid_fetch(set, NEW_MAIL_ITEMS).await?.try_collect().await?;
     let mut found: std::collections::HashMap<u32, NewMessage> = fetches
         .iter()
         .filter_map(|f| {
@@ -633,6 +637,7 @@ pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_
                         .and_then(|e| e.subject.as_deref())
                         .map(decode_header_value)
                         .unwrap_or_default(),
+                    preview: crate::preview::preview_from_parts(f.header().unwrap_or_default(), f.text().unwrap_or_default()),
                 },
             ))
         })
