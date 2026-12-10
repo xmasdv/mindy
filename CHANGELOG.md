@@ -6,27 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Added
+## [0.1.1] - 2026-12-10
 
-- Server drafts: autosave to the account's IMAP Drafts folder, resume, and discard with confirmation; drafts are bound to account, folder, UID and UIDVALIDITY and are never stored locally.
+### Fixed
 
-### Added
-
-- Open-source community documentation: overhauled README, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), root `SECURITY.md`, `docs/USER_GUIDE.md`, `docs/TRANSLATING.md`, extended `docs/ARCHITECTURE.md` and `docs/ROADMAP.md`.
-- GitHub community files: structured bug report and feature request forms, pull request template, `CODEOWNERS`, and weekly Dependabot updates for npm, Cargo and GitHub Actions.
+- The row checkbox in the message list no longer renders as a large box over the sender and subject.
+- A plain click opens a message without selecting it, so the selection toolbar no longer appears on every click. Selection starts with the checkbox, Ctrl+click or Shift+click.
 
 ### Changed
 
-- Contribution policy now welcomes direct pull requests for documentation, translations and small fixes; larger or privacy-affecting work still starts with an issue.
-- Security contact is GitHub private vulnerability reporting.
+- The selection toolbar is more compact, with short labels, tooltips and a **Clear selection** action.
+- Deleting, archiving, marking as junk or moving the open message now opens the next message.
+- Build tooling moved to SvelteKit 3 (no user-visible change).
 
-## [0.1.0] - Preview (not yet tagged)
+## [0.1.0] - 2026-12-10
 
-First preview of the Rust rewrite. Unsigned Windows installer only.
+First public preview. Unsigned Windows installer only.
 
 ### Added
 
-- **Accounts:** generic IMAP/SMTP with password or app password, and Gmail through Google OAuth 2.0 (PKCE loopback, XOAUTH2). Passwords and refresh tokens live in the operating system credential store. Add, list and remove accounts.
+- Server drafts: autosave to the account's IMAP Drafts folder, resume, and discard with confirmation; drafts are bound to account, folder, UID and UIDVALIDITY and are never stored locally.
+- Open-source community documentation: overhauled README, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), root `SECURITY.md`, `docs/USER_GUIDE.md`, `docs/TRANSLATING.md`, extended `docs/ARCHITECTURE.md` and `docs/ROADMAP.md`.
+- GitHub community files: structured bug report and feature request forms, pull request template, `CODEOWNERS`, and weekly Dependabot updates for npm, Cargo and GitHub Actions.
+- **Accounts:** generic IMAP/SMTP with password or app password, and Gmail with an app password (Google OAuth sign-in is built in but needs a Google client ID that the published preview does not include). Passwords and refresh tokens live in the operating system credential store. Add, list and remove accounts.
 - **Always-online IMAP core:** folders, paged newest-first lists, server-side search, message fetch, flags, move, delete, SMTP send. No message bodies or headers are written to disk. Session reuse with a single retry for reads; move, delete and append are never replayed after a connection failure.
 - **Svelte 5 interface:** three-pane layout with folder tree, message list and reader.
 - **Safe HTML rendering:** Rust sanitizer (ammonia allowlist) and a sandboxed iframe without scripts; remote content blocked by default.
