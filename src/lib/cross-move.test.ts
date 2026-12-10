@@ -13,7 +13,7 @@ vi.mock("#lib/locale.svelte", () => ({
 
 const folder = (path: string, selectable = true, role: string | null = null): Folder => ({ path, name: path, delimiter: "/", role, selectable });
 const row = (accountId: string, uid: number, rowId: number): MessageSummary => ({
-  accountId, folder: "INBOX", uid, rowId, subject: `M${rowId}`, from: [], to: [], date: null,
+  accountId, folder: "INBOX", uidValidity: 5, uid, rowId, subject: `M${rowId}`, from: [], to: [], date: null,
   seen: false, flagged: false, answered: false, size: 0,
 });
 const result = (uid: number, status: MoveResult["status"], reason: string | null = null): MoveResult => ({ uid, status, reason });
@@ -36,13 +36,35 @@ describe("cross-account move helpers", () => {
   it("summarises outcomes in both languages", () => {
     const all = tallyResults([result(1, "moved"), result(2, "moved")]);
     expect(crossMoveSummary(all, "Inbox (b@x)")).toEqual({ en: "2 messages moved to Inbox (b@x)", es: "2 mensajes movidos a Inbox (b@x)", kind: "success" });
-    const mixed = tallyResults([result(1, "moved"), result(2, "copiedOnly", "copied but original kept because the server lacks UIDPLUS"), result(3, "failed", "too big")]);
-    expect(mixed).toEqual({ moved: 1, copiedOnly: 1, failed: 1, reason: "copied but original kept because the server lacks UIDPLUS" });
+    expect(crossMoveSummary(tallyResults([result(1, "copiedOnly", "no UIDPLUS")]), "X")).toEqual({
+      en: "1 copied only, the originals were kept (no UIDPLUS)",
+      es: "1 solo copiados, se conservaron los originales (no UIDPLUS)",
+      kind: "info",
+    });
+  });
+
+  it("attributes each reason to its own outcome group", () => {
+    const mixed = tallyResults([result(1, "moved"), result(2, "copiedOnly", "kept: no UIDPLUS"), result(3, "failed", "too big"), result(4, "failed", "other")]);
+    expect(mixed.reasons).toEqual({ copiedOnly: "kept: no UIDPLUS", failed: "too big" });
     const s = crossMoveSummary(mixed, "X");
     expect(s.kind).toBe("error");
-    expect(s.en).toBe("1 message moved to X; 1 copied only (the originals were kept); 1 failed: copied but original kept because the server lacks UIDPLUS");
-    expect(s.es).toContain("1 mensaje movido a X; 1 solo copiados");
-    expect(crossMoveSummary(tallyResults([result(1, "copiedOnly", "r")]), "X").kind).toBe("info");
+    expect(s.en).toBe("1 message moved to X; 1 copied only, the originals were kept (kept: no UIDPLUS); 2 failed (too big)");
+    expect(s.es).toContain("2 fallaron (too big)");
+    // A failure reason never leaks onto a copied-only group.
+    const copiedFirst = tallyResults([result(1, "failed", "refused"), result(2, "copiedOnly")]);
+    expect(crossMoveSummary(copiedFirst, "X").en).toBe("1 copied only, the originals were kept; 1 failed (refused)");
+  });
+
+  it("reports an expunge refused or unconfirmed removal as an error, never as moved or kept", () => {
+    const marked = crossMoveSummary(tallyResults([result(1, "markedDeleted", "internal reason")]), "X");
+    expect(marked.kind).toBe("error");
+    expect(marked.en).toBe("1 copied, but the server did not remove the original (it is marked deleted)");
+    expect(marked.es).toBe("1 copiados, pero el servidor no eliminó el original (quedó marcado como eliminado)");
+    const unknown = crossMoveSummary(tallyResults([result(1, "removalUnconfirmed")]), "X");
+    expect(unknown.kind).toBe("error");
+    expect(unknown.en).toBe("1 copied, but removing the original could not be confirmed (check the source folder)");
+    expect(unknown.es).toBe("1 copiados, pero no se pudo confirmar que el original se eliminó (revisa la carpeta de origen)");
+    expect(unknown.en).not.toContain("kept");
     expect(crossMoveProgress(2, 5)).toEqual({ en: "Moving message 2 of 5…", es: "Moviendo mensaje 2 de 5…" });
   });
 });
@@ -70,7 +92,7 @@ describe("store routing of moves", () => {
     mail.selectedRows = [101, 102];
     await mail.moveSelected("a", "Target");
     expect(same).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], "Target");
-    expect(across).toHaveBeenCalledExactlyOnceWith("b", "INBOX", [1], "a", "Target");
+    expect(across).toHaveBeenCalledExactlyOnceWith("b", "INBOX", [1], 5, "a", "Target");
     expect(mail.messages.map((m) => m.rowId)).toEqual([103]);
   });
 
@@ -84,7 +106,7 @@ describe("store routing of moves", () => {
     // Only the moved message leaves the list; copied-only and failed stay.
     expect(mail.messages.map((m) => m.rowId)).toEqual([102, 103]);
     expect(mail.selectedRows).toEqual([102, 103]);
-    expect(toasts.error).toHaveBeenCalledWith("1 message moved to Dest (b@x); 1 copied only (the originals were kept); 1 failed: kept");
+    expect(toasts.error).toHaveBeenCalledWith("1 message moved to Dest (b@x); 1 copied only, the originals were kept (kept); 1 failed (refused)");
   });
 
   it("reports a transport failure as a failed message and keeps it", async () => {
@@ -92,7 +114,45 @@ describe("store routing of moves", () => {
     mail.selectedRows = [102];
     await mail.moveSelected("a", "Target");
     expect(mail.messages).toHaveLength(3);
-    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("1 failed: offline"));
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("1 failed (offline)"));
+  });
+
+  it("keeps the row of a message whose removal was refused or unconfirmed", async () => {
+    vi.spyOn(api, "moveAcrossAccounts").mockImplementation(async (_a, _f, uids) => [result(uids[0], uids[0] === 1 ? "markedDeleted" : "removalUnconfirmed", "x")]);
+    mail.messages = [row("a", 1, 101), row("a", 2, 102)];
+    mail.selectedRows = [101, 102];
+    await mail.moveSelected("b", "Dest");
+    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102]);
+    expect(mail.selectedRows).toEqual([101, 102]);
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("1 copied, but the server did not remove the original"));
+  });
+
+  it("passes the listed generation of each source folder", async () => {
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockImplementation(async (_a, _f, uids) => [result(uids[0], "moved")]);
+    mail.messages = [{ ...row("a", 1, 101), uidValidity: 11 }, { ...row("b", 1, 102), uidValidity: 22 }];
+    mail.selectedRows = [101, 102];
+    mail.folders = { ...mail.folders, c: [folder("Dest")] };
+    mail.accounts = [...mail.accounts, { id: "c", email: "c@x" }] as typeof mail.accounts;
+    await mail.moveSelected("c", "Dest");
+    expect(across.mock.calls.map((c) => [c[0], c[3]])).toEqual([["a", 11], ["b", 22]]);
+  });
+
+  it("does not move rows that carry no generation, and asks for a refresh", async () => {
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
+    mail.messages = [{ ...row("a", 1, 101), uidValidity: undefined }];
+    mail.selectedRows = [101];
+    await mail.moveSelected("b", "Dest");
+    expect(across).not.toHaveBeenCalled();
+    expect(mail.messages).toHaveLength(1);
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("Refresh it and try again"));
+  });
+
+  it("shows a stale-generation refusal from the server and keeps the message", async () => {
+    vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([result(1, "failed", "The folder changed on the server since the list was loaded. Refresh the list and try again.")]);
+    mail.selectedRows = [101];
+    await mail.moveSelected("b", "Dest");
+    expect(mail.messages.map((m) => m.rowId)).toContain(101);
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("Refresh the list"));
   });
 
   it("refuses a destination that is not selectable", async () => {
@@ -106,7 +166,7 @@ describe("store routing of moves", () => {
   it("a single-message move to another account goes through the cross path", async () => {
     const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([result(1, "moved")]);
     await mail.moveMessage(101, "Dest", "b");
-    expect(across).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], "b", "Dest");
+    expect(across).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], 5, "b", "Dest");
     expect(toasts.success).toHaveBeenCalledWith("1 message moved to Dest (b@x)");
   });
 });

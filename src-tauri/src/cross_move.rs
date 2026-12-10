@@ -21,13 +21,19 @@ use crate::error::{AppError, AppResult};
 pub const MAX_MESSAGE_BYTES: u32 = 50 * 1024 * 1024;
 
 pub const NO_UIDPLUS: &str = "copied but original kept because the server lacks UIDPLUS";
+pub const STALE_FOLDER: &str = "The folder changed on the server since the list was loaded. Refresh the list and try again.";
 const FOLDER_CHANGED: &str = "copied but original kept because the source folder changed";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MoveStatus {
     Moved,
+    /** Copied; the original was kept (or could not be removed) and is untouched. */
     CopiedOnly,
+    /** Copied; the original is flagged \Deleted but the server refused to expunge it. */
+    MarkedDeleted,
+    /** Copied; the connection broke while removing the original, so its fate is unknown. */
+    RemovalUnconfirmed,
     Failed,
 }
 
@@ -56,6 +62,8 @@ pub enum Removal {
     Removed,
     /// The source copy was left untouched, with the reason.
     Kept(&'static str),
+    /// STORE \Deleted succeeded but UID EXPUNGE was refused (the server's reason).
+    MarkedDeleted(String),
 }
 
 pub fn too_large(size: u32) -> AppError {
@@ -66,23 +74,38 @@ pub fn too_large(size: u32) -> AppError {
     ))
 }
 
-/// Reads one message without marking it read. Refuses oversized messages
-/// before downloading them.
-pub async fn read_source<S: Stream>(session: &mut Session<S>, folder: &str, uid: u32) -> AppResult<SourceMessage> {
+/// Reads one message without marking it read. Refuses (before any fetch) when
+/// the folder is not the generation the list was read from, and refuses
+/// oversized or unsized messages before downloading them. Only FETCH
+/// responses for the requested UID are used.
+pub async fn read_source<S: Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    uid: u32,
+    expected_uid_validity: u32,
+) -> AppResult<SourceMessage> {
     let mailbox = session.examine(folder).await?;
     let uid_validity = mailbox
         .uid_validity
         .ok_or_else(|| AppError::Imap("The folder has no UIDVALIDITY".into()))?;
-    let meta: Vec<_> = session
+    if uid_validity != expected_uid_validity {
+        return Err(AppError::Invalid(STALE_FOLDER.into()));
+    }
+    let metas: Vec<_> = session
         .uid_fetch(uid.to_string(), "(FLAGS INTERNALDATE RFC822.SIZE)")
         .await?
         .try_collect()
         .await?;
-    let meta = meta.first().ok_or_else(|| AppError::Imap("Message no longer exists".into()))?;
-    if let Some(size) = meta.size {
-        if size > MAX_MESSAGE_BYTES {
-            return Err(too_large(size));
-        }
+    // Unsolicited FETCH data (for example FLAGS of another message) is ignored.
+    let meta = metas
+        .iter()
+        .find(|f| f.uid == Some(uid))
+        .ok_or_else(|| AppError::Imap("Message no longer exists".into()))?;
+    let size = meta
+        .size
+        .ok_or_else(|| AppError::Imap("The server did not report the message size, so it was not copied".into()))?;
+    if size > MAX_MESSAGE_BYTES {
+        return Err(too_large(size));
     }
     let flags = meta
         .flags()
@@ -97,6 +120,7 @@ pub async fn read_source<S: Stream>(session: &mut Session<S>, folder: &str, uid:
     let fetches: Vec<_> = session.uid_fetch(uid.to_string(), "(BODY.PEEK[])").await?.try_collect().await?;
     let raw = fetches
         .iter()
+        .filter(|f| f.uid == Some(uid))
         .find_map(|f| f.body().map(<[u8]>::to_vec))
         .ok_or_else(|| AppError::Imap("Message no longer exists".into()))?;
     if raw.len() as u64 > u64::from(MAX_MESSAGE_BYTES) {
@@ -119,7 +143,36 @@ pub async fn store_copy<S: Stream>(session: &mut Session<S>, folder: &str, messa
     .map(|_| ())
 }
 
+/// Runs a command and reads its tagged completion ourselves: async-imap's
+/// STORE/EXPUNGE streams end at the tag whatever its status, so a refused
+/// command would look successful. Untagged data is skipped.
+async fn run_checked<S: Stream>(session: &mut Session<S>, command: String) -> AppResult<()> {
+    use async_imap::imap_proto::{Response, Status};
+    let request = session.run_command(command).await?;
+    loop {
+        let response = session
+            .read_response()
+            .await?
+            .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
+        match response.parsed() {
+            Response::Done { tag, status, outcome } if tag == &request => {
+                if *status != Status::Ok {
+                    let why = outcome.information.as_deref().unwrap_or("refused");
+                    return Err(AppError::Imap(why.to_string()));
+                }
+                return Ok(());
+            }
+            Response::Done { .. } => return Err(AppError::Network("unexpected response from the server".into())),
+            Response::Data { status: Status::Bye, .. } => return Err(AppError::Network("server closed the connection".into())),
+            _ => {}
+        }
+    }
+}
+
 /// Removes the source copy by UID, only with UIDPLUS and an unchanged UIDVALIDITY.
+/// A refused STORE leaves the original untouched (an `Imap` error); a refused
+/// EXPUNGE leaves it marked deleted (`MarkedDeleted`); a broken connection is a
+/// `Network` error whose outcome is unknown.
 pub async fn remove_source<S: Stream>(session: &mut Session<S>, folder: &str, uid: u32, uid_validity: u32) -> AppResult<Removal> {
     if !session.capabilities().await?.has_str("UIDPLUS") {
         return Ok(Removal::Kept(NO_UIDPLUS));
@@ -128,11 +181,12 @@ pub async fn remove_source<S: Stream>(session: &mut Session<S>, folder: &str, ui
     if mailbox.uid_validity != Some(uid_validity) {
         return Ok(Removal::Kept(FOLDER_CHANGED));
     }
-    // uid_store's stream does not surface a tagged NO; check the completion
-    // before the irreversible expunge.
-    session.run_command_and_check_ok(format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)")).await?;
-    let _: Vec<_> = session.uid_expunge(uid.to_string()).await?.try_collect().await?;
-    Ok(Removal::Removed)
+    run_checked(session, format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)")).await?;
+    match run_checked(session, format!("UID EXPUNGE {uid}")).await {
+        Ok(()) => Ok(Removal::Removed),
+        Err(AppError::Imap(why)) => Ok(Removal::MarkedDeleted(why)),
+        Err(e) => Err(e),
+    }
 }
 
 /// A failure before or during the APPEND: the source is untouched. A broken
@@ -145,17 +199,27 @@ pub fn failed(uid: u32, error: &AppError) -> MoveResult {
     MoveResult { uid, status: MoveStatus::Failed, reason: Some(reason) }
 }
 
+/// A failure reading the source: nothing was copied, whatever the error.
+pub fn failed_read(uid: u32, error: &AppError) -> MoveResult {
+    MoveResult { uid, status: MoveStatus::Failed, reason: Some(error.to_string()) }
+}
+
 /// The copy is stored; decides the outcome from the removal of the original.
 pub fn after_removal(uid: u32, removal: AppResult<Removal>) -> MoveResult {
-    match removal {
-        Ok(Removal::Removed) => MoveResult { uid, status: MoveStatus::Moved, reason: None },
-        Ok(Removal::Kept(why)) => MoveResult { uid, status: MoveStatus::CopiedOnly, reason: Some(why.into()) },
-        Err(e) => MoveResult {
-            uid,
-            status: MoveStatus::CopiedOnly,
-            reason: Some(format!("copied but original kept: {e}")),
-        },
-    }
+    let (status, reason) = match removal {
+        Ok(Removal::Removed) => (MoveStatus::Moved, None),
+        Ok(Removal::Kept(why)) => (MoveStatus::CopiedOnly, Some(why.to_string())),
+        Ok(Removal::MarkedDeleted(why)) => (
+            MoveStatus::MarkedDeleted,
+            Some(format!("copied; the original is marked deleted but the server did not remove it: {why}")),
+        ),
+        Err(e @ AppError::Network(_)) => (
+            MoveStatus::RemovalUnconfirmed,
+            Some(format!("copied; removal of the original could not be confirmed, check the source folder: {e}")),
+        ),
+        Err(e) => (MoveStatus::CopiedOnly, Some(format!("copied but original kept: {e}"))),
+    };
+    MoveResult { uid, status, reason }
 }
 
 #[cfg(test)]
@@ -172,13 +236,25 @@ mod tests {
         /// Answer the APPEND with a tagged NO after the literal.
         refuse_append: bool,
         validity: u32,
+        /// UID the metadata FETCH answers for (the request is for 7).
+        meta_uid: u32,
+        /// Omit RFC822.SIZE from the metadata answer.
+        omit_size: bool,
+        /// UID the body FETCH answers for.
+        body_uid: u32,
+        /// Untagged lines sent before the metadata answer.
+        unsolicited: &'static str,
+        /// Command prefix answered with a tagged NO.
+        refuse: &'static str,
+        /// Command prefix after which the server closes the connection unanswered.
+        drop_on: &'static str,
     }
 
     const BODY: &[u8] = b"Subject: x\r\n\r\nbody";
 
     impl Script {
         fn new(caps: &'static str) -> Self {
-            Script { caps, size: BODY.len() as u32, refuse_append: false, validity: 3 }
+            Script { caps, size: BODY.len() as u32, refuse_append: false, validity: 3, meta_uid: 7, omit_size: false, body_uid: 7, unsolicited: "", refuse: "", drop_on: "" }
         }
     }
 
@@ -194,7 +270,10 @@ mod tests {
                 if read.read_line(&mut line).await.unwrap() == 0 { break; }
                 let (tag, command) = line.trim_end().split_once(' ').unwrap();
                 commands.push(command.to_owned());
-                let response = if command == "CAPABILITY" {
+                if !script.drop_on.is_empty() && command.starts_with(script.drop_on) { break; }
+                let response = if !script.refuse.is_empty() && command.starts_with(script.refuse) {
+                    format!("{tag} NO [CANNOT] refused\r\n")
+                } else if command == "CAPABILITY" {
                     format!("* CAPABILITY IMAP4rev1 {}\r\n{tag} OK capability\r\n", script.caps)
                 } else if command.starts_with("APPEND ") {
                     let size: usize = command.rsplit_once('{').unwrap().1.trim_end_matches('}').parse().unwrap();
@@ -205,12 +284,13 @@ mod tests {
                     if script.refuse_append { format!("{tag} NO [OVERQUOTA] full\r\n") }
                     else { format!("{tag} OK [APPENDUID 1 99] done\r\n") }
                 } else if command.starts_with("UID FETCH ") && command.contains("RFC822.SIZE") {
+                    let size = if script.omit_size { String::new() } else { format!(" RFC822.SIZE {}", script.size) };
                     format!(
-                        "* 1 FETCH (UID 7 FLAGS (\\Seen \\Flagged \\Deleted \\Recent) INTERNALDATE \"17-Jul-2024 02:44:25 +0200\" RFC822.SIZE {})\r\n{tag} OK fetch\r\n",
-                        script.size
+                        "{}* 1 FETCH (UID {} FLAGS (\\Seen \\Flagged \\Deleted \\Recent) INTERNALDATE \"17-Jul-2024 02:44:25 +0200\"{size})\r\n{tag} OK fetch\r\n",
+                        script.unsolicited, script.meta_uid
                     )
                 } else if command.starts_with("UID FETCH ") {
-                    format!("* 1 FETCH (UID 7 BODY[] {{{}}}\r\n{})\r\n{tag} OK fetch\r\n", BODY.len(), String::from_utf8_lossy(BODY))
+                    format!("* 1 FETCH (UID {} BODY[] {{{}}}\r\n{})\r\n{tag} OK fetch\r\n", script.body_uid, BODY.len(), String::from_utf8_lossy(BODY))
                 } else if command.starts_with("SELECT ") || command.starts_with("EXAMINE ") {
                     format!("* 1 EXISTS\r\n* OK [UIDVALIDITY {}] ok\r\n{tag} OK [READ-WRITE] selected\r\n", script.validity)
                 } else { format!("{tag} OK done\r\n") };
@@ -233,8 +313,8 @@ mod tests {
     async fn run(src: Script, dst: Script) -> (MoveResult, Vec<String>, Vec<String>) {
         let (mut s, sh) = spawn(src).await;
         let (mut d, dh) = spawn(dst).await;
-        let result = match read_source(&mut s, "INBOX", 7).await {
-            Err(e) => failed(7, &e),
+        let result = match read_source(&mut s, "INBOX", 7, 3).await {
+            Err(e) => failed_read(7, &e),
             Ok(message) => match store_copy(&mut d, "Archive", &message).await {
                 Err(e) => failed(7, &e),
                 Ok(()) => after_removal(7, remove_source(&mut s, "INBOX", 7, message.uid_validity).await),
@@ -266,7 +346,7 @@ mod tests {
     async fn refused_append_leaves_the_source_untouched() {
         let (result, src, dst) = run(Script::new("UIDPLUS"), Script { refuse_append: true, ..Script::new("") }).await;
         assert_eq!(result.status, MoveStatus::Failed);
-        assert_eq!(result.reason.as_deref(), Some("Mail server error: The destination server refused the message: full"));
+        assert_eq!(result.reason.as_deref(), Some("Mail server error: The destination server refused the message: [OVERQUOTA] full"));
         assert!(src.iter().all(|c| !c.contains("STORE") && !c.contains("EXPUNGE") && c != "CAPABILITY"));
         assert_eq!(src.len(), 3);
         assert_eq!(dst.len(), 2);
@@ -312,5 +392,92 @@ mod tests {
         assert!(r.reason.unwrap().ends_with("(the message may already have been copied)"));
         let r = after_removal(2, Err(AppError::Imap("no".into())));
         assert_eq!((r.status, r.reason.as_deref()), (MoveStatus::CopiedOnly, Some("copied but original kept: Mail server error: no")));
+    }
+
+    #[test]
+    fn a_failed_source_read_never_claims_a_copy_may_exist() {
+        let r = failed_read(1, &AppError::Network("reset".into()));
+        assert_eq!(r.status, MoveStatus::Failed);
+        assert_eq!(r.reason.as_deref(), Some("Could not reach the server: reset"));
+    }
+
+    #[test]
+    fn statuses_serialize_in_camel_case() {
+        let json = |s| serde_json::to_string(&s).unwrap();
+        assert_eq!(json(MoveStatus::MarkedDeleted), "\"markedDeleted\"");
+        assert_eq!(json(MoveStatus::RemovalUnconfirmed), "\"removalUnconfirmed\"");
+        assert_eq!(json(MoveStatus::CopiedOnly), "\"copiedOnly\"");
+    }
+
+    const STORE: &str = "UID STORE 7 +FLAGS.SILENT (\\Deleted)";
+
+    #[tokio::test]
+    async fn refused_expunge_is_marked_deleted_not_moved() {
+        let (result, src, dst) = run(Script { refuse: "UID EXPUNGE", ..Script::new("UIDPLUS") }, Script::new("")).await;
+        assert_eq!(result.status, MoveStatus::MarkedDeleted);
+        assert_eq!(
+            result.reason.as_deref(),
+            Some("copied; the original is marked deleted but the server did not remove it: refused")
+        );
+        assert_eq!(&src[src.len() - 2..], [STORE, "UID EXPUNGE 7"]);
+        assert_eq!(dst.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn refused_store_keeps_the_original_and_never_expunges() {
+        let (result, src, _) = run(Script { refuse: "UID STORE", ..Script::new("UIDPLUS") }, Script::new("")).await;
+        assert_eq!(result.status, MoveStatus::CopiedOnly);
+        assert!(src.iter().all(|c| !c.contains("EXPUNGE")));
+    }
+
+    #[tokio::test]
+    async fn lost_connection_while_removing_is_unconfirmed_not_kept() {
+        let (result, src, dst) = run(Script { drop_on: "UID EXPUNGE", ..Script::new("UIDPLUS") }, Script::new("")).await;
+        assert_eq!(result.status, MoveStatus::RemovalUnconfirmed);
+        assert!(result.reason.unwrap().starts_with("copied; removal of the original could not be confirmed"));
+        // Never retried: exactly one STORE and one EXPUNGE were sent.
+        assert_eq!(src.iter().filter(|c| c.contains("EXPUNGE") || c.contains("STORE")).count(), 2);
+        assert_eq!(dst.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn another_folder_generation_is_refused_before_any_fetch_or_append() {
+        let (mut s, sh) = spawn(Script { validity: 4, ..Script::new("UIDPLUS") }).await;
+        let err = read_source(&mut s, "INBOX", 7, 3).await.unwrap_err();
+        assert_eq!(err.to_string(), STALE_FOLDER);
+        assert_eq!(finish(s, sh).await, ["EXAMINE \"INBOX\""]);
+    }
+
+    #[tokio::test]
+    async fn unsolicited_fetch_data_for_other_uids_is_ignored() {
+        let src = Script { unsolicited: "* 2 FETCH (UID 9 FLAGS (\\Answered \\Draft) RFC822.SIZE 1)\r\n", ..Script::new("UIDPLUS") };
+        let (result, _, dst) = run(src, Script::new("")).await;
+        assert_eq!(result.status, MoveStatus::Moved);
+        assert_eq!(dst[0], "APPEND \"Archive\" (\\Seen \\Flagged) \"17-Jul-2024 02:44:25 +0200\" {18}");
+    }
+
+    #[tokio::test]
+    async fn metadata_for_another_uid_means_the_message_is_gone() {
+        let (result, src, dst) = run(Script { meta_uid: 9, ..Script::new("UIDPLUS") }, Script::new("")).await;
+        assert_eq!(result.status, MoveStatus::Failed);
+        assert_eq!(result.reason.as_deref(), Some("Mail server error: Message no longer exists"));
+        assert_eq!(src.len(), 2);
+        assert!(dst.is_empty());
+    }
+
+    #[tokio::test]
+    async fn missing_size_is_refused_without_downloading() {
+        let (result, src, dst) = run(Script { omit_size: true, ..Script::new("UIDPLUS") }, Script::new("")).await;
+        assert_eq!(result.status, MoveStatus::Failed);
+        assert!(result.reason.unwrap().contains("did not report the message size"));
+        assert_eq!(src, ["EXAMINE \"INBOX\"", "UID FETCH 7 (FLAGS INTERNALDATE RFC822.SIZE)"]);
+        assert!(dst.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_body_for_another_uid_is_never_appended() {
+        let (result, _, dst) = run(Script { body_uid: 9, ..Script::new("UIDPLUS") }, Script::new("")).await;
+        assert_eq!(result.status, MoveStatus::Failed);
+        assert!(dst.is_empty());
     }
 }

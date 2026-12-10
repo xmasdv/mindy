@@ -290,7 +290,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const pageSize = Number(args.pageSize);
       const all = accounts
         .flatMap((a) =>
-          folderMessages(a.id, "INBOX").map((m) => ({ ...summary(m), accountId: a.id, folder: "INBOX", date: m.date })),
+          folderMessages(a.id, "INBOX").map((m) => ({ ...summary(m), accountId: a.id, folder: "INBOX", uidValidity: MOCK_UID_VALIDITY, date: m.date })),
         )
         .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
       const messages = all.slice(offset, offset + pageSize);
@@ -310,7 +310,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         .flatMap((a) =>
           folderMessages(a.id, "INBOX")
             .filter((m) => (criterion === "unseen" ? !m.seen : m.flagged))
-            .map((m) => ({ ...summary(m), accountId: a.id, folder: "INBOX" })),
+            .map((m) => ({ ...summary(m), accountId: a.id, folder: "INBOX", uidValidity: MOCK_UID_VALIDITY })),
         )
         .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
       return { messages: all.slice(0, limit), cursor: null, failures: [], total: all.length } satisfies UnifiedPage;

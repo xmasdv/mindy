@@ -284,9 +284,9 @@ pub async fn list_unified_inbox(
     let mut total = 0u32;
     for (account_id, offset, fetched) in results {
         match fetched {
-            Ok((exists, messages)) => {
+            Ok((exists, uid_validity, messages)) => {
                 total = total.saturating_add(exists);
-                pages.push(AccountPage { account_id, offset, total: exists, messages });
+                pages.push(AccountPage { account_id, offset, total: exists, uid_validity, messages });
             }
             Err(e) => failures.push(UnifiedFailure { account_id, error: e.to_string() }),
         }
@@ -331,9 +331,9 @@ pub async fn search_unified(
     let mut total = 0u32;
     for (account_id, fetched) in results {
         match fetched {
-            Ok((found, messages)) => {
+            Ok((found, uid_validity, messages)) => {
                 total = total.saturating_add(found);
-                pages.push(AccountPage { account_id, offset: 0, total: found, messages });
+                pages.push(AccountPage { account_id, offset: 0, total: found, uid_validity, messages });
             }
             Err(e) => failures.push(UnifiedFailure { account_id, error: e.to_string() }),
         }
@@ -534,16 +534,22 @@ pub async fn move_messages(
 /// Moves messages to a folder of another account, one at a time: copy to the
 /// target, then remove the original by UID. Each step runs once (an APPEND
 /// is never replayed); the result lists the outcome of every message.
+/// `expected_uid_validity` is the UIDVALIDITY of the source list the UIDs came
+/// from; a different generation is refused before anything is fetched.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn move_across_accounts(
     state: State<'_, AppState>,
     cache: State<'_, CacheStore>,
     source_account_id: String,
     source_folder: String,
     uids: Vec<u32>,
+    expected_uid_validity: u32,
     target_account_id: String,
     target_folder: String,
 ) -> AppResult<Vec<MoveResult>> {
+    use cross_move::MoveStatus;
+    const LOST: &str = "not attempted because the connection was lost";
     if uids.is_empty() {
         return Err(AppError::Invalid("No messages selected".into()));
     }
@@ -551,19 +557,25 @@ pub async fn move_across_accounts(
         return Err(AppError::Invalid("Choose a different folder".into()));
     }
     let mut results: Vec<MoveResult> = Vec::with_capacity(uids.len());
-    for (index, &uid) in uids.iter().enumerate() {
+    // Why the rest of the batch was not attempted, once something stops it.
+    let mut stopped: Option<&str> = None;
+    for &uid in &uids {
         let read = state
             .with_session(&source_account_id, |s| {
                 let folder = source_folder.clone();
-                Box::pin(async move { cross_move::read_source(s, &folder, uid).await })
+                Box::pin(async move { cross_move::read_source(s, &folder, uid, expected_uid_validity).await })
             })
             .await;
         let message = match read {
             Ok(message) => message,
             Err(e) => {
-                let broken = matches!(e, AppError::Network(_));
-                results.push(cross_move::failed(uid, &e));
-                if broken {
+                results.push(cross_move::failed_read(uid, &e));
+                match e {
+                    AppError::Network(_) => stopped = Some(LOST),
+                    AppError::Invalid(ref m) if m == cross_move::STALE_FOLDER => stopped = Some(cross_move::STALE_FOLDER),
+                    _ => {}
+                }
+                if stopped.is_some() {
                     break;
                 }
                 continue;
@@ -576,9 +588,9 @@ pub async fn move_across_accounts(
             })
             .await;
         if let Err(e) = stored {
-            let broken = matches!(e, AppError::Network(_));
             results.push(cross_move::failed(uid, &e));
-            if broken {
+            if matches!(e, AppError::Network(_)) {
+                stopped = Some(LOST);
                 break;
             }
             continue;
@@ -590,21 +602,23 @@ pub async fn move_across_accounts(
                 Box::pin(async move { cross_move::remove_source(s, &folder, uid, validity).await })
             })
             .await;
+        let broken = matches!(removal, Err(AppError::Network(_)));
         let result = cross_move::after_removal(uid, removal);
-        if result.status == cross_move::MoveStatus::Moved {
+        if result.status == MoveStatus::Moved {
             if let Err(e) = cache.forget_messages(&source_account_id, &source_folder, &[uid]) {
                 eprintln!("mindy: could not update the header index: {e}");
             }
         }
         results.push(result);
+        if broken {
+            stopped = Some(LOST);
+            break;
+        }
     }
-    // A broken connection stops the batch; the rest were not attempted.
-    for &uid in &uids[results.len()..] {
-        results.push(MoveResult {
-            uid,
-            status: cross_move::MoveStatus::Failed,
-            reason: Some("not attempted because the connection was lost".into()),
-        });
+    if let Some(why) = stopped {
+        for &uid in &uids[results.len()..] {
+            results.push(MoveResult { uid, status: MoveStatus::Failed, reason: Some(why.into()) });
+        }
     }
     Ok(results)
 }

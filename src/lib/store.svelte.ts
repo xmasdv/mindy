@@ -6,7 +6,7 @@ import { selectRow } from "./selection";
 import { actionRows, clampSeconds, deleteNeedsConfirm, deleteSummary, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
 import { resumedDraft } from "./drafts";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
-import { crossMoveProgress, crossMoveSummary, tallyResults, targetLabel, type CrossMoveTally } from "./move-targets";
+import { crossMoveProgress, crossMoveSummary, tallyResults, targetLabel, emptyTally } from "./move-targets";
 import { toasts } from "./toast.svelte";
 import { tr } from "#lib/locale.svelte";
 import type {
@@ -831,13 +831,14 @@ class MailStore {
   }
 
   private selectedGroups(rows = this.selectedRows) {
-    const groups: { accountId: string; folder: string; uids: number[]; rows: number[] }[] = [];
+    const groups: { accountId: string; folder: string; uids: number[]; rows: number[]; validity: number | null }[] = [];
     for (const row of rows) {
       const message = this.find(row);
       const loc = this.locationOf(message);
       if (!message || message.cached || !loc) continue;
       let group = groups.find((g) => g.accountId === loc.accountId && g.folder === loc.folder);
-      if (!group) groups.push((group = { ...loc, uids: [], rows: [] }));
+      // The generation of the list the row came from (unified rows carry their own).
+      if (!group) groups.push((group = { ...loc, uids: [], rows: [], validity: message.uidValidity ?? (message.accountId ? null : this.listValidity) }));
       group.uids.push(message.uid);
       group.rows.push(row);
     }
@@ -998,7 +999,7 @@ class MailStore {
     const view = this.viewKey();
     const wasOpen = this.openUid;
     const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
-    const tally: CrossMoveTally = { moved: 0, copiedOnly: 0, failed: 0 };
+    const tally = emptyTally();
     const crossTotal = groups.filter((g) => g.accountId !== accountId).reduce((n, g) => n + g.uids.length, 0);
     let crossDone = 0;
     let progress: number | null = null;
@@ -1015,7 +1016,9 @@ class MailStore {
             }
             let results: MoveResult[];
             try {
-              results = await api.moveAcrossAccounts(g.accountId, g.folder, [g.uids[i]], accountId, target);
+              // Without the listed generation the UIDs cannot be trusted: refresh instead of guessing.
+              if (g.validity === null) throw new Error(tr("The folder list is out of date. Refresh it and try again.", "La lista de la carpeta está desactualizada. Actualízala e inténtalo de nuevo."));
+              results = await api.moveAcrossAccounts(g.accountId, g.folder, [g.uids[i]], g.validity, accountId, target);
             } catch (e) {
               results = [{ uid: g.uids[i], status: "failed", reason: errorMessage(e) }];
             }
@@ -1054,7 +1057,7 @@ class MailStore {
       this.batchBusy = false;
       if (progress !== null) toasts.dismiss(progress);
     }
-    if (tally.moved + tally.copiedOnly + tally.failed) {
+    if (tally.moved + tally.copiedOnly + tally.markedDeleted + tally.removalUnconfirmed + tally.failed) {
       const email = this.accounts.find((a) => a.id === accountId)?.email ?? accountId;
       const summary = crossMoveSummary(tally, `${targetLabel(targetFolder)} (${email})`);
       toasts[summary.kind](tr(summary.en, summary.es));
