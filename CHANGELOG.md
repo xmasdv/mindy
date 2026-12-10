@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The row checkbox in the message list no longer renders as a large box over the sender and subject.
 - A plain click opens a message without selecting it, so the selection toolbar no longer appears on every click. Selection starts with the checkbox, Ctrl+click or Shift+click.
 
+### Added
+
+- Automatic updates: Mindy checks for new versions at startup and in Settings, verifies the signature and installs only after you confirm. Copies of 0.1.0 need this one manual install.
+
 ### Changed
 
 - The selection toolbar is more compact, with short labels, tooltips and a **Clear selection** action.
