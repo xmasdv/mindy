@@ -95,9 +95,9 @@
 </script>
 
 <nav class="sidebar" aria-label={tr("Accounts and folders", "Cuentas y carpetas")}>
-  <div class="brand">
-    <span class="mark"><Logo size={22} /></span>
-    <span class="word">Mindy</span>
+  <div class="brand" data-tauri-drag-region>
+    <span class="mark" data-tauri-drag-region><Logo size={22} /></span>
+    <span class="word" data-tauri-drag-region>Mindy</span>
     <button class="compose btn primary" type="button" onclick={() => mail.startCompose("new")} title={tr("New message (Ctrl+N)", "Nuevo mensaje (Ctrl+N)")}>
       <Icon name="compose" size={15} /> {tr("Compose", "Redactar")}
     </button>
@@ -270,6 +270,9 @@
     gap: var(--space-2);
     padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
     min-height: 52px;
+  }
+  .mark :global(svg) {
+    pointer-events: none;
   }
   .mark {
     color: var(--nav-text);

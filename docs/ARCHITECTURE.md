@@ -72,7 +72,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `selection.ts`, `message-actions.ts`, `folder-actions.ts`, `identity-selection.ts`, `recipient-suggestions.ts`, `undo-send.ts` | Pure, unit-tested helpers: multi-select, print/export, folder rules, identity choice, recipient matching, the undo-send timer |
 | `update.ts`, `update-service.ts`, `update-client.ts` | Updater state machine, service and Tauri transport (fail closed when unconfigured) |
 | `theme.svelte.ts`, `ui.svelte.ts` | Theme preference (light, dark, system; `localStorage`) and dialog open state (`ui.settingsOpen`) |
-| `components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `Composer`, `RichTextEditor` (TipTap), `AddAccountDialog`, `SettingsDialog` (appearance, privacy/trusted senders, signatures), `SignaturesSettings`, `ShortcutsDialog`, `Welcome`, dialogs and menus |
+| `components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `Composer`, `RichTextEditor` (TipTap), `AddAccountDialog`, `SettingsDialog` (appearance, privacy/trusted senders, signatures), `SignaturesSettings`, `ShortcutsDialog`, `Welcome`, `TitleBar` (integrated window chrome: the main window has `decorations: false`; no separate bar. The sidebar brand row and list/reader toolbars carry `data-tauri-drag-region` on empty areas (double-click toggles maximize), and floating minimize/maximize/close controls sit top-right over the reader header; inert in the browser preview), dialogs and menus |
 
 ## Command contract
 
