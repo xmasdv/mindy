@@ -341,7 +341,7 @@ pub async fn list_offset(
     folder: &str,
     skip: u32,
     count: u32,
-) -> AppResult<(u32, Vec<MessageSummary>)> {
+) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
     let mailbox = session.examine(folder).await?;
     let mut messages = Vec::new();
     if let Some(seq) = offset_sequence(mailbox.exists, skip, count) {
@@ -350,7 +350,7 @@ pub async fn list_offset(
         messages.sort_by(|a, b| b.uid.cmp(&a.uid));
         attach_previews(session, &mut messages).await;
     }
-    Ok((mailbox.exists, messages))
+    Ok((mailbox.exists, mailbox.uid_validity, messages))
 }
 
 /// Newest-first messages `skip..skip + count` read from the server. Previews
@@ -571,12 +571,9 @@ pub async fn list_offset_synced(
     skip: u32,
     count: u32,
     cache: Option<CacheSync>,
-) -> AppResult<(u32, Vec<MessageSummary>)> {
+) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
     match cache {
-        Some(cache) => {
-            let (exists, _, messages) = list_slice(session, folder, skip, count, &cache).await?;
-            Ok((exists, messages))
-        }
+        Some(cache) => list_slice(session, folder, skip, count, &cache).await,
         None => list_offset(session, folder, skip, count).await,
     }
 }
@@ -657,8 +654,8 @@ pub async fn search_flag(
     folder: &str,
     keyword: &str,
     limit: usize,
-) -> AppResult<(u32, Vec<MessageSummary>)> {
-    session.examine(folder).await?;
+) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
+    let mailbox = session.examine(folder).await?;
     let mut uids: Vec<u32> = session.uid_search(keyword).await?.into_iter().collect();
     let found = uids.len() as u32;
     uids.sort_unstable_by(|a, b| b.cmp(a));
@@ -670,7 +667,7 @@ pub async fn search_flag(
         messages = fetches.iter().filter_map(summary).collect();
         messages.sort_by(|a, b| b.uid.cmp(&a.uid));
     }
-    Ok((found, messages))
+    Ok((found, mailbox.uid_validity, messages))
 }
 
 /// Searches the folder on the server and returns the newest matches.

@@ -2,6 +2,7 @@ mod css;
 pub mod cache;
 pub mod commands;
 pub mod compose;
+pub mod cross_move;
 pub mod drafts;
 pub mod error;
 pub mod folder_management;
@@ -229,6 +230,7 @@ pub fn run() {
             commands::untrust_sender,
             commands::set_flag,
             commands::move_messages,
+            commands::move_across_accounts,
             commands::delete_messages,
             commands::send_message,
             commands::save_attachment,

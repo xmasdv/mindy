@@ -30,6 +30,12 @@ class Toasts {
     return this.show("info", message);
   }
 
+  /** Replaces the text of a toast that is still showing (progress). */
+  update(id: number, message: string) {
+    const toast = this.items.find((t) => t.id === id);
+    if (toast) toast.message = message;
+  }
+
   dismiss(id: number) {
     const i = this.items.findIndex((t) => t.id === id);
     if (i >= 0) this.items.splice(i, 1);

@@ -10,6 +10,7 @@ import type {
   FolderStatus,
   GeneralSettings,
   MailChangedEvent,
+  MoveResult,
   MessageDetail,
   MessagePage,
   CachedPage,
@@ -114,6 +115,10 @@ export const api = {
     call<null>("set_flag", { accountId, folder, uids, flag, enabled }),
   moveMessages: (accountId: string, folder: string, uids: number[], target: string) =>
     call<null>("move_messages", { accountId, folder, uids, target }),
+  /** Copies each message to a folder of another account, then removes the original. One result per UID. */
+  /** `expectedUidValidity`: the generation of the source list; the server refuses another one. */
+  moveAcrossAccounts: (sourceAccountId: string, sourceFolder: string, uids: number[], expectedUidValidity: number, targetAccountId: string, targetFolder: string) =>
+    call<MoveResult[]>("move_across_accounts", { sourceAccountId, sourceFolder, uids, expectedUidValidity, targetAccountId, targetFolder }),
   deleteMessages: (accountId: string, folder: string, uids: number[]) =>
     call<null>("delete_messages", { accountId, folder, uids }),
   sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),

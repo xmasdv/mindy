@@ -1,5 +1,6 @@
 <script lang="ts">
   import { addressListLabel, folderLabel, formatFullDate, formatListDate } from "#lib/format";
+  import { moveGroups } from "#lib/move-targets";
   import { mail } from "#lib/store.svelte";
   import { tr, currentLocale } from "#lib/locale.svelte";
   import type { MessageSummary } from "#lib/types";
@@ -49,8 +50,7 @@
     mail.cursorUid = row;
     if (mail.find(row)?.cached) return; // display-only until the server list replaces it
     const rows = actionRows(row, mail.selectedRows);
-    const account = mail.rowsAccount(rows);
-    if (account && !mail.folders[account] && !mail.foldersLoading[account]) void mail.loadFolders(account);
+    mail.loadMissingFolders();
     menu = { x, y, rows };
   }
 
@@ -60,8 +60,12 @@
     const allSeen = messages.every((m) => m.seen);
     const allFlagged = messages.every((m) => m.flagged);
     const busy = mail.batchBusy || mail.specialBusy;
-    const account = mail.rowsAccount(rows);
-    const targets = account ? (mail.folders[account] ?? []).filter((f) => f.selectable) : [];
+    // Folders of every account, grouped by account (a heading only when there are several).
+    const groups = moveGroups(mail.accounts, mail.folders);
+    const targets: ContextItem[] = groups.flatMap((g): ContextItem[] => [
+      ...(groups.length > 1 ? [{ label: g.account, heading: true, disabled: true }] : []),
+      ...g.targets.map((t) => ({ label: t.label, icon: t.icon, run: () => void mail.moveSelected(t.accountId, t.path, rows) })),
+    ]);
     const [row] = rows;
     return [
       { label: tr("Reply", "Responder"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "reply") },
@@ -76,8 +80,8 @@
       {
         label: tr("Move to…", "Mover a…"),
         icon: "move",
-        disabled: busy || !account,
-        submenu: targets.map((f) => ({ label: f.role ? folderLabel(f) : f.path, icon: f.role ?? "folder", run: () => void (account && mail.moveSelected(account, f.path, rows)) })),
+        disabled: busy,
+        submenu: targets,
         emptyLabel: tr("No folders", "Sin carpetas"),
       },
       { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, separator: true, run: () => mail.requestDelete(row) },

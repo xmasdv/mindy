@@ -4,6 +4,8 @@
     icon?: string;
     danger?: boolean;
     disabled?: boolean;
+    /** A non-interactive group title inside a submenu (e.g. an account). */
+    heading?: boolean;
     /** Draw a divider above this item. */
     separator?: boolean;
     run?: () => void;
@@ -135,11 +137,15 @@
       </button>
       {#if item.submenu && openSub === index}
         <div class={["menu sub", flip && "flip"]} role="menu" aria-label={item.label}>
-          {#each item.submenu as sub (sub.label + (sub.icon ?? ""))}
+          {#each item.submenu as sub, subIndex (subIndex)}
+            {#if sub.heading}
+              <div class="heading" role="presentation">{sub.label}</div>
+            {:else}
             <button type="button" role="menuitem" class="item" disabled={sub.disabled} onclick={() => choose(sub, index)}>
               <span class="ico">{#if sub.icon}<Icon name={sub.icon} size={15} />{/if}</span>
               <span class="text">{sub.label}</span>
             </button>
+            {/if}
           {:else}
             <div class="empty">{item.emptyLabel ?? tr("No folders", "Sin carpetas")}</div>
           {/each}
@@ -150,6 +156,13 @@
 </div>
 
 <style>
+  .heading {
+    padding: 6px 10px 2px;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
   .menu {
     position: fixed;
     z-index: 60;

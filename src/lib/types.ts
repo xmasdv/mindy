@@ -59,6 +59,8 @@ export interface MessageSummary {
   folder?: string;
   /** Client-side row id, unique across accounts (set for unified rows only). */
   rowId?: number;
+  /** Unified-inbox rows only: UIDVALIDITY of the folder the row was listed from (moves are bound to it). */
+  uidValidity?: number | null;
   uid: number;
   subject: string;
   from: Address[];
@@ -200,6 +202,17 @@ export interface DraftRef {
   folder: string;
   uid: number;
   uidValidity: number;
+}
+
+/** Outcome of moving one message to another account. */
+export interface MoveResult {
+  uid: number;
+  /**
+   * moved; copiedOnly (copied, original kept untouched); markedDeleted (copied, original flagged \Deleted
+   * but not removed); removalUnconfirmed (copied, connection lost while removing the original); failed.
+   */
+  status: "moved" | "copiedOnly" | "markedDeleted" | "removalUnconfirmed" | "failed";
+  reason: string | null;
 }
 
 /** Outcome of replacing the server draft. */
