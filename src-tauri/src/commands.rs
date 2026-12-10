@@ -356,19 +356,23 @@ pub async fn search_all(
     scope: SearchScope,
 ) -> AppResult<UnifiedPage> {
     let criteria = build_criteria(&query, &filters)?;
-    let criteria = &criteria;
     let state = &*state;
     let accounts = state.accounts().await;
     let results = futures::future::join_all(accounts.iter().map(|account| {
         let id = account.id.clone();
+        let criteria = criteria.clone();
         async move {
             let searched = tokio::time::timeout(
                 SEARCH_ALL_TIMEOUT,
-                state.with_session(&id, |s| {
-                    let id = id.clone();
+                state.with_session(&id, {
+                    let account_id = id.clone();
+                    move |s| {
+                    let id = account_id.clone();
+                    let criteria = criteria.clone();
                     Box::pin(async move {
-                        imap::search_account(s, &id, scope, criteria, MAX_RESULTS).await
+                        imap::search_account(s, &id, scope, &criteria, MAX_RESULTS).await
                     })
+                    }
                 }),
             )
             .await
