@@ -5,7 +5,7 @@
   import { isValidEmail } from "#lib/format";
   import { mail } from "#lib/store.svelte";
   import type { Account, Security } from "#lib/types";
-  import { clearAutoFilled, discoveryPatch, emailDomain, lookupBlocksSubmit, patchFields, type DiscoverField, type DiscoverFormValues, type LookupState } from "#lib/autodiscover";
+  import { SERVER_FIELDS, clearAutoFilled, discoveryPatch, emailDomain, lookupBlocksSubmit, patchFields, presetKeptEdits, presetPatch, type DiscoverField, type DiscoverFormValues, type LookupState } from "#lib/autodiscover";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -100,36 +100,38 @@
       .catch(() => (googleAvailable = false));
   });
 
-  function applyPreset(id: PresetId, explicit = false) {
+  let keptPreset = $state<PresetId | null>(null);
+
+  function presetServers(p: Preset) {
+    return { imap: { host: p.imap[0], port: p.imap[1], security: p.imap[2] }, smtp: { host: p.smtp[0], port: p.smtp[1], security: p.smtp[2] } };
+  }
+
+  /** Fills only fields the user has not edited and never touches the username. */
+  function applyPreset(id: PresetId, chosen = false) {
     presetId = id;
+    keptPreset = null;
     const p = PRESETS.find((x) => x.id === id);
     if (!p) return;
     if (id === "custom") {
       advanced = true;
       return;
     }
-    if (explicit) {
-      // The user picked this provider on purpose: it replaces the server fields.
-      [imapHost, imapPort, imapSecurity] = p.imap;
-      [smtpHost, smtpPort, smtpSecurity] = p.smtp;
-      for (const f of ALL_FIELDS) {
-        edited.add(f);
-        auto.delete(f);
-      }
-      return;
-    }
-    // Chosen from the address: fills only fields the user has not edited.
-    fillFrom(
-      discoveryPatch(
-        { source: "builtin", username, imap: { host: p.imap[0], port: p.imap[1], security: p.imap[2] }, smtp: { host: p.smtp[0], port: p.smtp[1], security: p.smtp[2] } },
-        new Set<DiscoverField>([...edited, "username"]),
-      ),
-    );
+    fillFrom(presetPatch(presetServers(p), edited));
+    if (chosen && presetKeptEdits(edited)) keptPreset = id;
   }
 
   function choosePreset(id: PresetId) {
     presetTouched = true;
     applyPreset(id, true);
+  }
+
+  /** Explicit: replaces the server fields the user edited with the provider's. */
+  function replaceWithPreset() {
+    const p = PRESETS.find((x) => x.id === keptPreset);
+    if (!p) return;
+    for (const f of SERVER_FIELDS) edited.delete(f);
+    fillFrom(presetPatch(presetServers(p), edited));
+    keptPreset = null;
   }
 
   // ---- Autodiscovery ----
@@ -201,6 +203,7 @@
     // Nothing detected for the previous address may stay paired with this one.
     const cleared = clearAutoFilled(auto, edited);
     auto.clear();
+    keptPreset = null;
     if (cleared.username !== undefined) username = cleared.username;
     if (cleared.imapHost !== undefined) imapHost = cleared.imapHost;
     if (cleared.imapPort !== undefined) imapPort = cleared.imapPort;
@@ -334,6 +337,13 @@
           {/each}
         </div>
 
+        {#if keptPreset}
+          {@const keptLabel = PRESETS.find((x) => x.id === keptPreset)?.label ?? ""}
+          <p class="hint kept">
+            {tr("We kept what you typed.", "Conservamos los datos que escribiste")}
+            <button class="linklike" type="button" onclick={replaceWithPreset} disabled={busy}>{tr(`Use ${keptLabel}'s`, `Usar los de ${keptLabel}`)}</button>
+          </p>
+        {/if}
         <div class="field">
           <label for="acc-name">{tr("Display name", "Nombre visible")}</label>
           <input id="acc-name" class="input" bind:value={displayName} placeholder="Ada Lovelace" autocomplete="name" disabled={busy} />
@@ -574,6 +584,18 @@
     align-items: center;
     gap: var(--space-2);
     padding-top: var(--space-1);
+  }
+  .kept {
+    margin: calc(var(--space-2) * -1) 0 0;
+  }
+  .linklike {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--action-primary);
+    text-decoration: underline;
+    cursor: pointer;
+    font: inherit;
   }
   .lock {
     flex: 1;

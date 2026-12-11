@@ -76,3 +76,15 @@ export type LookupState = "idle" | "pending" | "detecting" | "found" | "failed";
 export function lookupBlocksSubmit(state: LookupState): boolean {
   return state === "pending" || state === "detecting";
 }
+
+export const SERVER_FIELDS: DiscoverField[] = ["imapHost", "imapPort", "imapSecurity", "smtpHost", "smtpPort", "smtpSecurity"];
+
+/** What a provider preset fills: server fields the user has not edited, never the username. */
+export function presetPatch(servers: Pick<DiscoveredSettings, "imap" | "smtp">, edited: ReadonlySet<DiscoverField>): Partial<DiscoverFormValues> {
+  return discoveryPatch({ source: "builtin", username: "", ...servers }, new Set<DiscoverField>([...edited, "username"]));
+}
+
+/** True when hand-edited server fields kept a preset from filling everything. */
+export function presetKeptEdits(edited: ReadonlySet<DiscoverField>): boolean {
+  return SERVER_FIELDS.some((f) => edited.has(f));
+}

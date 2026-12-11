@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FIELD_DEFAULTS, clearAutoFilled, discoveryPatch, emailDomain, lookupBlocksSubmit, patchFields, type DiscoverField, type DiscoverFormValues, type DiscoveredSettings, type LookupState } from "./autodiscover";
+import { FIELD_DEFAULTS, presetKeptEdits, presetPatch, clearAutoFilled, discoveryPatch, emailDomain, lookupBlocksSubmit, patchFields, type DiscoverField, type DiscoverFormValues, type DiscoveredSettings, type LookupState } from "./autodiscover";
 
 const found: DiscoveredSettings = {
   source: "autoconfig",
@@ -106,5 +106,35 @@ describe("changing the address after a detection", () => {
 
   it("lookupBlocksSubmit is false when idle, found or failed", () => {
     for (const st of ["idle", "found", "failed"] as const) expect(lookupBlocksSubmit(st)).toBe(false);
+  });
+});
+
+describe("provider preset", () => {
+  const preset = { imap: { host: "imap.gmail.com", port: 993, security: "tls" as const }, smtp: { host: "smtp.gmail.com", port: 465, security: "tls" as const } };
+
+  it("keeps a hand-edited IMAP host and fills the rest, never the username", () => {
+    const edited = new Set<DiscoverField>(["imapHost"]);
+    const patch = presetPatch(preset, edited);
+    expect(patch).not.toHaveProperty("imapHost");
+    expect(patch).not.toHaveProperty("username");
+    expect(patch.smtpHost).toBe("smtp.gmail.com");
+    expect(presetKeptEdits(edited)).toBe(true);
+    expect(presetKeptEdits(new Set())).toBe(false);
+    expect(presetKeptEdits(new Set<DiscoverField>(["username"]))).toBe(false);
+  });
+
+  it("leaves an untouched username auto so an email change clears it", () => {
+    const auto = new Set<DiscoverField>(["username"]);
+    const edited = new Set<DiscoverField>(["imapHost"]);
+    for (const f of patchFields(presetPatch(preset, edited))) auto.add(f);
+    expect(edited.has("username")).toBe(false);
+    expect(clearAutoFilled(auto, edited).username).toBe("");
+    expect(clearAutoFilled(auto, edited)).not.toHaveProperty("imapHost");
+  });
+
+  it("explicit replace overwrites edited server fields", () => {
+    const patch = presetPatch(preset, new Set());
+    expect(patch.imapHost).toBe("imap.gmail.com");
+    expect(patch.smtpPort).toBe(465);
   });
 });
