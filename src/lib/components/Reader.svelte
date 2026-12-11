@@ -34,6 +34,9 @@
     }
   }
 
+  let cmdSlot = $state<HTMLElement | null>(null);
+  /** While replying or forwarding inline, the reply's command bar replaces the message toolbar. */
+  const composing = $derived(!!detail && !!mail.compose && mail.composeInline);
   let showAllRecipients = $state(false);
   let menu = $state<{ x: number; y: number; label: string; items: MenuItem[]; live?: boolean } | null>(null);
   let showOriginal = $state(false);
@@ -151,7 +154,10 @@
       <p class="keys"><kbd>J</kbd> <kbd>K</kbd> {tr("move", "mover") } · <kbd>Enter</kbd> {tr("open", "abrir")} · <kbd>Ctrl</kbd>+<kbd>N</kbd> {tr("compose", "redactar")} · <kbd>Ctrl</kbd>+<kbd>K</kbd> {tr("search", "buscar")} · <kbd>?</kbd> {tr("all shortcuts", "todos los atajos")}</p>
     </div>
   {:else}
-    <div class="toolbar" role="toolbar" aria-label={tr("Message actions", "Acciones del mensaje")} data-tauri-drag-region>
+    {#if composing}
+      <div class="toolbar cmd-slot" bind:this={cmdSlot} data-tauri-drag-region></div>
+    {/if}
+    <div class="toolbar" hidden={composing} role="toolbar" aria-label={tr("Message actions", "Acciones del mensaje")} data-tauri-drag-region>
       {#if showBackToList(view.pane)}
         <button class="tb back" type="button" title={tr("Back to list (Esc)", "Volver a la lista (Esc)")} onclick={() => mail.closeReader()}><span aria-hidden="true">←</span><span>{tr("Back", "Volver")}</span></button>
         <span class="sep" aria-hidden="true"></span>
@@ -186,6 +192,8 @@
         </div>
       {:else if detail}
         <article>
+          <!-- While replying, the original lives under the reply (collapsed), so its own header and body step aside. -->
+          {#if !composing}
           <h2 class="subject">{detail.subject || tr("(no subject)", "(sin asunto)")}</h2>
           <div class="meta">
             <div class="from-row">
@@ -213,8 +221,11 @@
             </div>
           </div>
 
-          <InlineComposer />
+          {/if}
 
+          <InlineComposer cmdTarget={cmdSlot} />
+
+          {#if !composing}
           {#if detail.attachments.length}
             <ul class="attachments" aria-label={tr("Attachments", "Archivos adjuntos")}>
               {#each detail.attachments as a (a.index)}
@@ -264,6 +275,7 @@
               <pre class="plain">{detail.text}</pre>
             {/if}
           </div>
+          {/if}
         </article>
       {/if}
     </div>
@@ -308,6 +320,9 @@
   }
   .toolbar {
     container-type: inline-size;
+  }
+  .toolbar[hidden] {
+    display: none;
   }
   .tb {
     display: inline-flex;
