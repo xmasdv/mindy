@@ -795,6 +795,7 @@ pub async fn move_messages(
     folder: String,
     uids: Vec<u32>,
     target: String,
+    expected_uid_validity: Option<u32>,
 ) -> AppResult<()> {
     if target == folder {
         return Ok(());
@@ -804,7 +805,7 @@ pub async fn move_messages(
     state
         .with_session_once(&account_id, |s| {
             let (folder, uids, target) = (folder.clone(), uids.clone(), target.clone());
-            Box::pin(async move { imap::move_messages(s, &folder, &uids, &target).await })
+            Box::pin(async move { imap::move_messages(s, &folder, &uids, &target, expected_uid_validity).await })
         })
         .await?;
     if let Err(e) = cache.forget_messages(&account_id, &folder, &uids) {

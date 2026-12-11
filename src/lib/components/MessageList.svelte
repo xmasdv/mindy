@@ -78,8 +78,8 @@
   let captured: { el: Element; id: number } | null = null;
   let badge = $state<{ x: number; y: number } | null>(null);
 
-  function releaseCapture() {
-    if (captured) {
+  function releaseCapture(pointerId?: number) {
+    if (captured && (pointerId === undefined || captured.id === pointerId)) {
       try { captured.el.releasePointerCapture(captured.id); } catch { /* already released */ }
       captured = null;
     }
@@ -94,19 +94,19 @@
   }
 
   function pointerUp(event: PointerEvent) {
-    releaseCapture();
+    releaseCapture(event.pointerId);
     badge = null;
     void mail.endPointerMove(event.pointerId, dropTargetAt(event.clientX, event.clientY));
   }
 
   function pointerCancel(event: PointerEvent) {
-    releaseCapture();
+    releaseCapture(event.pointerId);
     badge = null;
     mail.cancelPointerMove(event.pointerId);
   }
 
   function onWindowKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && mail.dragRows.length) {
+    if (event.key === "Escape" && (mail.dragRows.length || mail.pointerArmed)) {
       event.preventDefault();
       event.stopPropagation();
       releaseCapture();

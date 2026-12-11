@@ -1592,13 +1592,17 @@ pub async fn move_native_checked<S: crate::drafts::Stream>(
     Ok(())
 }
 
+/// `expected_validity`: the UIDVALIDITY the UIDs were listed under; a mismatch is refused before any MOVE or COPY.
 pub async fn move_messages(
     session: &mut ImapSession,
     folder: &str,
     uids: &[u32],
     target: &str,
+    expected_validity: Option<u32>,
 ) -> AppResult<()> {
-    move_messages_on(session, folder, uids, target).await
+    move_messages_checked(session, folder, uids, target, expected_validity).await.map_err(|e| match e {
+        MoveError::Failed(e) | MoveError::MarkedDeleted(e) => e,
+    })
 }
 
 pub async fn move_messages_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug>(
@@ -1923,6 +1927,55 @@ mod tests {
         let (result, commands) = move_transcript("UIDPLUS", true).await;
         assert!(result.is_err());
         assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\"", "UID COPY 7,9 \"Archive\"", "UID STORE 7,9 +FLAGS.SILENT (\\Deleted)"]);
+    }
+
+    // A server whose SELECT reports `validity`; records every command.
+    async fn checked_move_transcript(validity: u32, expected: Option<u32>) -> (AppResult<()>, Vec<String>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (client, server) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut read = BufReader::new(read);
+            let mut commands = Vec::new();
+            loop {
+                let mut line = String::new();
+                if read.read_line(&mut line).await.unwrap() == 0 { break; }
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                commands.push(command.to_owned());
+                let response = if command == "CAPABILITY" {
+                    format!("* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n{tag} OK capability\r\n")
+                } else if command.starts_with("SELECT ") {
+                    format!("* 3 EXISTS\r\n* OK [UIDVALIDITY {validity}] ok\r\n{tag} OK [READ-WRITE] done\r\n")
+                } else {
+                    format!("{tag} OK done\r\n")
+                };
+                write.write_all(response.as_bytes()).await.unwrap();
+            }
+            commands
+        });
+        let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let result = move_messages(&mut session, "INBOX", &[7], "Archive", expected).await;
+        drop(session);
+        let mut commands = server.await.unwrap();
+        assert!(commands.remove(0).starts_with("LOGIN "));
+        (result, commands)
+    }
+
+    #[tokio::test]
+    async fn move_refuses_a_changed_uidvalidity_before_any_move_or_copy() {
+        let (result, commands) = checked_move_transcript(8, Some(7)).await;
+        let err = result.unwrap_err();
+        assert_eq!(err.to_string(), "Mail server error: The folder changed on the server; refresh the list and try again");
+        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\""]);
+    }
+
+    #[tokio::test]
+    async fn move_with_matching_or_no_expected_uidvalidity_proceeds() {
+        for expected in [Some(7), None] {
+            let (result, commands) = checked_move_transcript(7, expected).await;
+            assert!(result.is_ok(), "{result:?}");
+            assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\"", "UID MOVE 7 \"Archive\""]);
+        }
     }
 
     #[test]

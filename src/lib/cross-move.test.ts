@@ -91,7 +91,7 @@ describe("store routing of moves", () => {
     const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([result(1, "moved")]);
     mail.selectedRows = [101, 102];
     await mail.moveSelected("a", "Target");
-    expect(same).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], "Target");
+    expect(same).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], "Target", 5);
     expect(across).toHaveBeenCalledExactlyOnceWith("b", "INBOX", [1], 5, "a", "Target");
     expect(mail.messages.map((m) => m.rowId)).toEqual([103]);
   });

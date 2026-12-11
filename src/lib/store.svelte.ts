@@ -41,6 +41,15 @@ import { applyWatcherStatus } from "./types";
 
 export type UnifiedView = "all" | "unseen" | "flagged" | "search";
 
+/** A dragged row as it was when the drag began. */
+interface DragIdentity {
+  accountId: string;
+  folder: string;
+  uid: number;
+  validity: number | null;
+  cached: boolean;
+}
+
 interface Location {
   accountId: string;
   folder: string;
@@ -137,7 +146,7 @@ class MailStore {
   dragRows = $state<number[]>([]);
   /** The valid sidebar folder under the cursor while dragging (highlighted by the folder tree). */
   dragHover = $state<{ accountId: string; folder: string } | null>(null);
-  private pointerMove: { row: number; pointerId: number; x: number; y: number; dragging: boolean } | null = null;
+  private pointerMove: { row: number; pointerId: number; x: number; y: number; dragging: boolean; snapshot: DragIdentity[] } | null = null;
 
   cursorUid = $state<number | null>(null);
   openUid = $state<number | null>(null);
@@ -894,6 +903,7 @@ class MailStore {
     if (!loc) return;
     if (!q) return this.clearSearch();
     const token = ++this.listToken;
+    this.cancelPointerMove();
     this.selectedRows = [];
     this.selectionAnchor = null;
     this.searchQuery = q;
@@ -906,6 +916,7 @@ class MailStore {
       if (token !== this.listToken) return;
       this.listValidity = page.uidValidity ?? this.listValidity;
       this.rememberRecipients(loc.accountId, page.messages);
+      this.cancelPointerMove();
       this.messages = [...page.messages].sort(byNewest);
       this.total = page.total;
       this.keepCursorValid();
@@ -967,7 +978,15 @@ class MailStore {
     // Cached rows may start a drag too: the drop refreshes the list first (see endPointerMove).
     if (this.batchBusy || !this.find(row)) return;
     this.cancelPointerMove();
-    this.pointerMove = { row, pointerId, x, y, dragging: false };
+    this.pointerMove = { row, pointerId, x, y, dragging: false, snapshot: [] };
+  }
+
+  /** What each dragged row was when the drag began; the drop re-checks it against the list on screen. */
+  private identityOf(row: number): DragIdentity | null {
+    const m = this.find(row);
+    const loc = this.locationOf(m);
+    if (!m || !loc) return null;
+    return { accountId: loc.accountId, folder: loc.folder, uid: m.uid, validity: m.uidValidity ?? (m.accountId ? null : this.listValidity), cached: !!m.cached };
   }
 
   updatePointerMove(pointerId: number, x: number, y: number): boolean {
@@ -976,9 +995,17 @@ class MailStore {
     if (!gesture.dragging && Math.hypot(x - gesture.x, y - gesture.y) >= 6) {
       if (!this.selectedRows.includes(gesture.row)) this.selectRow(gesture.row, false, false);
       this.dragRows = [...this.selectedRows];
-      gesture.dragging = true;
+      gesture.snapshot = this.dragRows.map((r) => this.identityOf(r)).filter((i): i is DragIdentity => !!i);
+      // A row that cannot be identified (or that has no known generation) is never moved.
+      if (gesture.snapshot.length !== this.dragRows.length) this.dragRows = [];
+      gesture.dragging = this.dragRows.length > 0;
     }
     return gesture.dragging;
+  }
+
+  /** A pointer is down on a row (armed or already dragging). */
+  get pointerArmed() {
+    return this.pointerMove !== null;
   }
 
   cancelPointerMove(pointerId?: number) {
@@ -990,40 +1017,53 @@ class MailStore {
 
   /** Highlights the folder under the cursor when it can accept the drag. */
   updateDragHover(target: { accountId: string; folder: string } | null) {
-    const valid = !!target && this.dragRows.length > 0 && !!this.folders[target.accountId]?.some((f) => f.selectable && f.path === target.folder);
+    const valid = !!target && this.dragRows.length > 0 && !!this.folders[target.accountId]?.some((f) => f.selectable && f.path === target.folder) &&
+      !this.dragSourceIs(target);
     const next = valid ? target : null;
     if (next?.accountId !== this.dragHover?.accountId || next?.folder !== this.dragHover?.folder) this.dragHover = next;
+  }
+
+  /** Every dragged row comes from this folder: dropping there would move nothing. */
+  private dragSourceIs(target: { accountId: string; folder: string }) {
+    const snapshot = this.pointerMove?.snapshot ?? [];
+    return snapshot.length > 0 && snapshot.every((i) => i.accountId === target.accountId && i.folder === target.folder);
+  }
+
+  /** The live row each snapshot identity still is (same account, folder, UID and generation), or null when anything differs. */
+  private resolveSnapshot(snapshot: DragIdentity[]): number[] | null {
+    const rows: number[] = [];
+    for (const w of snapshot) {
+      const m = this.messages.find((x) => {
+        const loc = this.locationOf(x);
+        const validity = x.uidValidity ?? (x.accountId ? null : this.listValidity);
+        return !x.cached && x.uid === w.uid && loc?.accountId === w.accountId && loc.folder === w.folder && w.validity !== null && validity === w.validity;
+      });
+      if (!m) return null;
+      rows.push(this.rowId(m));
+    }
+    return rows;
   }
 
   async endPointerMove(pointerId: number, target: { accountId: string; folder: string } | null) {
     const gesture = this.pointerMove;
     if (!gesture || gesture.pointerId !== pointerId) return;
-    let rows = [...this.dragRows];
+    const snapshot = gesture.snapshot;
     this.cancelPointerMove(pointerId);
-    if (!gesture.dragging || !target || this.batchBusy) return;
+    if (!gesture.dragging || !target || this.batchBusy || !snapshot.length) return;
     if (!this.folders[target.accountId]?.some((folder) => folder.selectable && folder.path === target.folder)) return;
-    if (rows.some((row) => this.find(row)?.cached)) {
+    if (snapshot.every((i) => i.accountId === target.accountId && i.folder === target.folder)) return;
+    const changed = () => toasts.error(tr("The list changed before the messages were dropped, so nothing was moved.", "La lista cambió antes de soltar los mensajes, así que no se movió nada."));
+    if (snapshot.some((i) => i.cached)) {
       // Header-index rows: their UIDs are only trusted once the server list confirms the same generation.
-      const wanted = rows.map((row) => {
-        const m = this.find(row);
-        return { loc: this.locationOf(m), uid: m?.uid, validity: m?.uidValidity ?? null };
-      });
       await this.loadList();
       if (this.displayOnly) {
         toasts.error(tr("The folder could not be synced, so the messages were not moved. Try again when you are online.", "No se pudo sincronizar la carpeta, así que no se movieron los mensajes. Inténtalo de nuevo con conexión."));
         return;
       }
-      const live = wanted.map((w) => this.messages.find((m) => {
-        const loc = this.locationOf(m);
-        const validity = m.uidValidity ?? (m.accountId ? null : this.listValidity);
-        return !m.cached && m.uid === w.uid && loc?.accountId === w.loc?.accountId && loc?.folder === w.loc?.folder && w.validity !== null && validity === w.validity;
-      }));
-      if (live.some((m) => !m)) {
-        toasts.error(tr("The folder changed while syncing, so the messages were not moved.", "La carpeta cambió al sincronizar, así que no se movieron los mensajes."));
-        return;
-      }
-      rows = live.map((m) => this.rowId(m!));
     }
+    // Compare what is on screen now with what the drag began with, never with the row's current flags.
+    const rows = this.resolveSnapshot(snapshot);
+    if (!rows) return changed();
     const groups = this.selectedGroups(rows);
     if (!groups.length || groups.reduce((n, group) => n + group.rows.length, 0) !== rows.length) return;
     await this.moveSelected(target.accountId, target.folder, rows);
@@ -1206,6 +1246,7 @@ class MailStore {
     }
   }
 
+  /** Every move carries the UIDVALIDITY the UIDs were listed under; the server refuses a changed one. */
   async moveSelected(accountId: string, target: string, rows = this.selectedRows) {
     if (this.batchBusy) return;
     const groups = this.selectedGroups(rows);
@@ -1220,6 +1261,7 @@ class MailStore {
     const tally = emptyTally();
     const crossTotal = groups.filter((g) => g.accountId !== accountId).reduce((n, g) => n + g.uids.length, 0);
     let crossDone = 0;
+    let stale = false;
     let progress: number | null = null;
     this.batchBusy = true;
     try {
@@ -1255,7 +1297,13 @@ class MailStore {
         }
         if (g.folder === target) continue;
         try {
-          await api.moveMessages(g.accountId, g.folder, g.uids, target);
+          // The generation the UIDs were listed under: the server refuses the move if it changed.
+          // Without the listed generation the UIDs cannot be trusted: refresh instead of guessing.
+          if (g.validity === null) {
+            stale = true;
+            throw new Error(tr("The folder list is out of date. Refresh it and try again.", "La lista de la carpeta está desactualizada. Actualízala e inténtalo de nuevo."));
+          }
+          await api.moveMessages(g.accountId, g.folder, g.uids, target, g.validity);
           for (let i = 0; i < g.rows.length; i++) {
             this.detailCache.delete(this.cacheKey(g.accountId, g.folder, g.uids[i]));
             if (this.viewKey() !== view) continue;
@@ -1275,6 +1323,7 @@ class MailStore {
       this.batchBusy = false;
       if (progress !== null) toasts.dismiss(progress);
     }
+    if (stale && this.viewKey() === view) void this.loadList();
     if (tally.moved + tally.copiedOnly + tally.markedDeleted + tally.removalUnconfirmed + tally.failed) {
       const email = this.accounts.find((a) => a.id === accountId)?.email ?? accountId;
       const summary = crossMoveSummary(tally, `${targetLabel(targetFolder)} (${email})`);
@@ -1573,10 +1622,16 @@ class MailStore {
     if (target === loc.folder) return;
     const view = this.viewKey();
     const uid = m.uid;
+    const validity = m.uidValidity ?? (m.accountId ? null : this.listValidity);
+    if (validity === null) {
+      toasts.error(tr("The folder list is out of date. Refresh it and try again.", "La lista de la carpeta está desactualizada. Actualízala e inténtalo de nuevo."));
+      void this.loadList();
+      return;
+    }
     const removed = this.removeLocal(row);
     if (!removed) return;
     try {
-      await api.moveMessages(loc.accountId, loc.folder, [uid], target);
+      await api.moveMessages(loc.accountId, loc.folder, [uid], target, validity);
       this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
       void this.refreshStatus(loc.accountId, [loc.folder, target]);
       const name = this.folders[loc.accountId]?.find((f) => f.path === target);

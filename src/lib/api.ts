@@ -153,8 +153,9 @@ export const api = {
   untrustSender: (email: string) => call<null>("untrust_sender", { email }),
   setFlag: (accountId: string, folder: string, uids: number[], flag: FlagName, enabled: boolean) =>
     call<null>("set_flag", { accountId, folder, uids, flag, enabled }),
-  moveMessages: (accountId: string, folder: string, uids: number[], target: string) =>
-    call<null>("move_messages", { accountId, folder, uids, target }),
+  /** `expectedUidValidity`: when given, the server refuses the move if the folder generation changed. */
+  moveMessages: (accountId: string, folder: string, uids: number[], target: string, expectedUidValidity?: number) =>
+    call<null>("move_messages", { accountId, folder, uids, target, ...(expectedUidValidity === undefined ? {} : { expectedUidValidity }) }),
   /** Copies each message to a folder of another account, then removes the original. One result per UID. */
   /** `expectedUidValidity`: the generation of the source list; the server refuses another one. */
   moveAcrossAccounts: (sourceAccountId: string, sourceFolder: string, uids: number[], expectedUidValidity: number, targetAccountId: string, targetFolder: string) =>
