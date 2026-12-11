@@ -473,7 +473,7 @@ pub fn send_test_notification(
         Locale::En => ("Mindy", "Test notification: notifications are working."),
         Locale::Es419 => ("Mindy", "Notificación de prueba: las notificaciones funcionan."),
     };
-    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None, attribution: None, labels: None };
+    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None, attribution: None, labels: None, uid_validity: None };
     crate::notifications::show_logged(&app, "-", 0, &notice)
         .map_err(|e| AppError::Invalid(format!("Could not show the notification: {e}")))
 }
@@ -587,31 +587,11 @@ pub async fn set_flag(
     Ok(())
 }
 
-/// The INBOX's current UIDVALIDITY, read through the shared session (5 seconds
-/// at most), else from the header index; `None` when neither knows it. A new-mail
-/// toast stores it so its buttons only act on the message it announced.
-pub async fn inbox_validity(app: &AppHandle, account_id: &str) -> Option<u32> {
-    let state = app.state::<AppState>();
-    let live = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        state.with_session(account_id, |s| {
-            Box::pin(async move {
-                let mailbox = s.examine("INBOX").await?;
-                Ok::<Option<u32>, AppError>(mailbox.uid_validity)
-            })
-        }),
-    )
-    .await;
-    match live {
-        Ok(Ok(Some(validity))) => Some(validity),
-        _ => app.state::<CacheStore>().snapshot(account_id, "INBOX").map(|page| page.uid_validity),
-    }
-}
-
 /// A toast button that changes mail: \Flagged, or a move to Trash. Both are
 /// bound to the UIDVALIDITY the toast was shown under and refused without it.
-/// Delete only ever moves to the Trash folder (never an EXPUNGE, so it also
-/// refuses when there is no Trash or the message is already in it).
+/// Delete only ever moves to the Trash folder with the server's native MOVE
+/// (never an EXPUNGE, so it refuses when the server lacks MOVE, there is no
+/// Trash, or the message is already in it).
 pub async fn run_toast_action(app: &AppHandle, kind: crate::notifications::ToastActionKind, target: &crate::notifications::ToastTarget) -> AppResult<()> {
     use crate::notifications::ToastActionKind;
     let validity = target.uid_validity.ok_or_else(|| {
@@ -639,6 +619,9 @@ pub async fn run_toast_action(app: &AppHandle, kind: crate::notifications::Toast
                 .with_session_once(account_id, |s| {
                     let folder = folder.clone();
                     Box::pin(async move {
+                        // Toasts only ever use the server's own MOVE, never COPY + STORE + EXPUNGE.
+                        let capabilities = s.capabilities().await?;
+                        imap::require_native_move(capabilities.has_str("MOVE"))?;
                         let folders = imap::list_folders(s).await?;
                         let trash = folders
                             .iter()

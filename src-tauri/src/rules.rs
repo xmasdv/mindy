@@ -1093,7 +1093,7 @@ mod tests {
     }
 
     fn message(uid: u32) -> NewMessage {
-        NewMessage { uid, from: "x".into(), email: String::new(), subject: "Hi".into(), preview: String::new() }
+        NewMessage { uid, from: "x".into(), email: String::new(), subject: "Hi".into(), preview: String::new(), uid_validity: None }
     }
 
     fn bob_rule(actions: Vec<Action>) -> Rule {

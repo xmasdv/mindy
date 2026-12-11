@@ -30,6 +30,10 @@ pub struct NewMessage {
     pub subject: String,
     /// Plain-text start of the message (the list preview); may be empty.
     pub preview: String,
+    /// UIDVALIDITY the INBOX selection that produced this message reported
+    /// (`None` when the server gave none). Never sent to the interface.
+    #[serde(skip)]
+    pub uid_validity: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +42,8 @@ pub struct Notice {
     pub body: String,
     /// The message a click opens; `None` (a grouped notice) opens the Inbox.
     pub uid: Option<u32>,
+    /// The folder generation `uid` was read under, as captured when it was fetched.
+    pub uid_validity: Option<u32>,
     /// Whether the toast plays the default Windows notification sound.
     pub sound: bool,
     /// The toast's circular icon.
@@ -118,6 +124,7 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound:
             let attribution = Some(account_label.trim().to_string()).filter(|a| !a.is_empty());
             Notice {
                 uid: Some(m.uid),
+                uid_validity: m.uid_validity,
                 title: title.to_string(),
                 body,
                 sound,
@@ -165,6 +172,7 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
         title,
         body: format!("{account_label}\n{who}"),
         uid: None,
+        uid_validity: None,
         sound,
         avatar: if badges.len() == 1 { Avatar::Single(badges[0].clone()) } else { Avatar::Cluster(badges) },
         attribution: None,
@@ -192,7 +200,8 @@ pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice, target: Option<&To
         avatar_uri: cached_avatar(&avatar_dir(&identifier), &notice.avatar).map(|p| file_uri(&p)),
         icon_uris: target
             .filter(|_| notice.labels.is_some())
-            .and_then(|_| ensure_button_icons(&toast_icons_dir(&identifier), windows_uses_light_theme()))
+            .and_then(|_| toast_icons_dir(std::env::var_os("LOCALAPPDATA"), &identifier))
+            .and_then(|dir| ensure_button_icons(&dir, windows_uses_light_theme()))
             .map(|paths| [file_uri(&paths[0]), file_uri(&paths[1]), file_uri(&paths[2])]),
     };
     let xml = toast_xml(notice, target, &assets);
@@ -200,8 +209,10 @@ pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice, target: Option<&To
     doc.LoadXml(&HSTRING::from(xml)).map_err(|e| e.to_string())?;
     let toast = ToastNotification::CreateToastNotification(&doc).map_err(|e| e.to_string())?;
     let handle = app.clone();
+    // The activation handler owns the target this toast was issued for.
+    let issued = target.cloned();
     let handler = TypedEventHandler::<ToastNotification, IInspectable>::new(move |_, insp| {
-        activated(&handle, id, activated_arguments(&insp).as_deref());
+        activated(&handle, id, activated_arguments(&insp).as_deref(), issued.as_ref());
         Ok(())
     });
     toast.Activated(&handler).map_err(|e| e.to_string())?;
@@ -240,25 +251,20 @@ fn split_body(body: &str) -> (&str, Option<&str>) {
 
 /// Shows a notice and records the outcome in the diagnostics log (account id
 /// and ok/error only, never the notification text).
-///
-/// On Windows a single-message toast first reads the INBOX's UIDVALIDITY so its
-/// buttons act only on the message it announces; that toast is then shown from
-/// a background task and the result here is only `Ok`.
 pub fn show_logged(app: &tauri::AppHandle, account_id: &str, id: i32, notice: &Notice) -> Result<(), String> {
-    #[cfg(windows)]
-    if let (Some(uid), Some(_)) = (notice.uid, &notice.labels) {
-        let (app, account_id, notice) = (app.clone(), account_id.to_string(), notice.clone());
-        tauri::async_runtime::spawn(async move {
-            let uid_validity = crate::commands::inbox_validity(&app, &account_id).await;
-            let target = ToastTarget { account_id: account_id.clone(), folder: "INBOX".into(), uid, uid_validity };
-            let result = show(&app, id, &notice, Some(&target));
-            crate::logging::log(&account_id, "notification", &outcome_text(&result));
-        });
-        return Ok(());
-    }
-    let result = show(app, id, notice, None);
+    let target = target_for(account_id, notice);
+    let result = show(app, id, notice, target.as_ref());
     crate::logging::log(account_id, "notification", &outcome_text(&result));
     result
+}
+
+/// The message a single-message toast is issued for, with the UIDVALIDITY
+/// captured when it was fetched (used verbatim). `None` for a grouped or
+/// plain notice.
+pub fn target_for(account_id: &str, notice: &Notice) -> Option<ToastTarget> {
+    let uid = notice.uid?;
+    notice.labels.as_ref()?;
+    Some(ToastTarget { account_id: account_id.to_string(), folder: "INBOX".into(), uid, uid_validity: notice.uid_validity })
 }
 
 /// The log text of a notification attempt: `ok` or `error: ...`.
@@ -400,7 +406,7 @@ mod tests {
     }
 
     fn new_message(uid: u32, from: &str, subject: &str) -> NewMessage {
-        NewMessage { uid, from: from.into(), email: String::new(), subject: subject.into(), preview: String::new() }
+        NewMessage { uid, from: from.into(), email: String::new(), subject: subject.into(), preview: String::new(), uid_validity: None }
     }
 
     fn with_preview(uid: u32, from: &str, subject: &str, preview: &str) -> NewMessage {
@@ -1176,6 +1182,52 @@ pub fn parse_action(arguments: &str) -> Option<(ToastActionKind, ToastTarget)> {
     Some((kind, ToastTarget { account_id, folder, uid, uid_validity }))
 }
 
+/// The buttons a toast is issued with: Reply always; Flag and Delete only when
+/// the folder generation of the message is known (they change mail, so they
+/// must be bound to it).
+pub fn offered_actions(target: &ToastTarget) -> Vec<ToastActionKind> {
+    let mut actions = vec![ToastActionKind::Reply];
+    if target.uid_validity.is_some() {
+        actions.extend([ToastActionKind::Flag, ToastActionKind::Delete]);
+    }
+    actions
+}
+
+/// What a toast activation does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activation {
+    /// The toast body: open the message (or the Inbox).
+    Open,
+    /// An offered button of the issued target.
+    Run(ToastActionKind),
+    /// Anything else; nothing is done.
+    Rejected,
+}
+
+/// Decides an activation against the target the toast was issued for (captured
+/// when it was shown). The arguments only name the action: they must describe
+/// exactly that target, and the action must be one the toast offered.
+pub fn authorize_activation(arguments: Option<&str>, issued: Option<&ToastTarget>) -> Activation {
+    match arguments {
+        None | Some("") | Some("action=open") => return Activation::Open,
+        Some(_) => {}
+    }
+    let (Some(arguments), Some(issued)) = (arguments, issued) else { return Activation::Rejected };
+    match parse_action(arguments) {
+        Some((kind, target)) if target == *issued && offered_actions(issued).contains(&kind) => Activation::Run(kind),
+        _ => Activation::Rejected,
+    }
+}
+
+/// Runs `execute` for an authorized button click and for nothing else.
+pub fn activate<F: FnMut(ToastActionKind, &ToastTarget)>(arguments: Option<&str>, issued: Option<&ToastTarget>, mut execute: F) -> Activation {
+    let decision = authorize_activation(arguments, issued);
+    if let (Activation::Run(kind), Some(target)) = (decision, issued) {
+        execute(kind, target);
+    }
+    decision
+}
+
 /// The pictures a toast refers to, as `file:///` URIs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToastAssets {
@@ -1221,12 +1273,12 @@ pub fn toast_xml(notice: &Notice, target: Option<&ToastTarget>, assets: &ToastAs
     xml.push_str("</binding></visual>");
     if let (Some(labels), Some(target)) = (&notice.labels, target) {
         xml.push_str("<actions>");
-        let buttons = [
-            (ToastActionKind::Reply, labels.reply),
-            (ToastActionKind::Flag, labels.flag),
-            (ToastActionKind::Delete, labels.delete),
-        ];
-        for (i, (kind, label)) in buttons.into_iter().enumerate() {
+        for kind in offered_actions(target) {
+            let (i, label) = match kind {
+                ToastActionKind::Reply => (0, labels.reply),
+                ToastActionKind::Flag => (1, labels.flag),
+                ToastActionKind::Delete => (2, labels.delete),
+            };
             xml.push_str(&format!(r#"<action content="{}""#, xml_escape(label)));
             if let Some(icons) = &assets.icon_uris {
                 xml.push_str(&format!(r#" imageUri="{}""#, xml_escape(&icons[i])));
@@ -1382,11 +1434,11 @@ pub fn ensure_button_icons(dir: &Path, light_theme: bool) -> Option<[PathBuf; 3]
     paths.try_into().ok()
 }
 
-/// `%LOCALAPPDATA%\<identifier>\toast-icons` (the system temp folder without it).
-#[cfg_attr(not(windows), allow(dead_code))]
-fn toast_icons_dir(identifier: &str) -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(identifier).join("toast-icons")
+/// `%LOCALAPPDATA%\<identifier>\toast-icons`; `None` without a (non-empty)
+/// `LOCALAPPDATA`: no temp-folder fallback, the toast then has no button icons.
+pub fn toast_icons_dir(local_app_data: Option<std::ffi::OsString>, identifier: &str) -> Option<PathBuf> {
+    let base = local_app_data.filter(|b| !b.is_empty())?;
+    Some(PathBuf::from(base).join(identifier).join("toast-icons"))
 }
 
 /// Reads `SystemUsesLightTheme` out of `reg query` output: `Some(true)` for
@@ -1416,21 +1468,28 @@ fn windows_uses_light_theme() -> bool {
 
 // ----- activation -----
 
-/// A click on a toast. A button runs its action; the toast body (and a
-/// malformed or unknown argument string) opens the message as before.
+/// A click on a toast. The body opens the message as before. A button runs
+/// its action only if it is one the toast offered for the target it was issued
+/// for; anything else is rejected before any server or cache write.
 #[cfg(windows)]
-fn activated(app: &tauri::AppHandle, id: i32, arguments: Option<&str>) {
+fn activated(app: &tauri::AppHandle, id: i32, arguments: Option<&str>, issued: Option<&ToastTarget>) {
     use tauri::Emitter;
-    let Some((kind, target)) = arguments.and_then(parse_action) else {
-        crate::shell::notification_clicked(app, Some(id));
-        return;
-    };
-    if kind == ToastActionKind::Reply {
-        crate::shell::show_main(app);
-        let _ = app.emit("shell:toast-action", action_payload(kind, &target));
-        return;
+    let decision = activate(arguments, issued, |kind, target| {
+        if kind == ToastActionKind::Reply {
+            crate::shell::show_main(app);
+            let _ = app.emit("shell:toast-action", action_payload(kind, target));
+        } else {
+            run_in_background(app, kind, target.clone());
+        }
+    });
+    match decision {
+        Activation::Open => crate::shell::notification_clicked(app, Some(id)),
+        Activation::Run(_) => {}
+        Activation::Rejected => {
+            let account = issued.map(|t| t.account_id.as_str()).unwrap_or("-");
+            crate::logging::log(account, "notification", "rejected a toast action that does not match its message");
+        }
     }
-    run_in_background(app, kind, target);
 }
 
 /// What the interface receives for `shell:toast-action`.
@@ -1487,6 +1546,7 @@ mod toast_tests {
             email: "ana@x.org".into(),
             subject: "Q&A <today> 'ok'".into(),
             preview: "See you at 5 > 4".into(),
+            uid_validity: Some(7),
         }];
         plan("me@example.com", &batch, Locale::Es419, true).remove(0)
     }
@@ -1526,7 +1586,7 @@ mod toast_tests {
     #[test]
     fn english_buttons_and_silent_toasts() {
         let mut notice = plan("me@example.com", &[NewMessage {
-            uid: 1, from: "Ana".into(), email: String::new(), subject: "Hi".into(), preview: String::new(),
+            uid: 1, from: "Ana".into(), email: String::new(), subject: "Hi".into(), preview: String::new(), uid_validity: Some(7),
         }], Locale::En, false).remove(0);
         let xml = toast_xml(&notice, Some(&target()), &assets());
         for label in ["Reply", "Flag", "Delete"] {
@@ -1542,7 +1602,7 @@ mod toast_tests {
     #[test]
     fn a_grouped_toast_has_no_buttons_and_opens_the_inbox() {
         let batch: Vec<_> = (1..=4)
-            .map(|i| NewMessage { uid: i, from: format!("S{i}"), email: format!("s{i}@x.org"), subject: "x".into(), preview: String::new() })
+            .map(|i| NewMessage { uid: i, from: format!("S{i}"), email: format!("s{i}@x.org"), subject: "x".into(), preview: String::new(), uid_validity: Some(7) })
             .collect();
         let notice = plan("me@example.com", &batch, Locale::En, true).remove(0);
         let xml = toast_xml(&notice, Some(&target()), &assets());
@@ -1666,5 +1726,108 @@ mod toast_tests {
             serde_json::json!({ "action": "reply", "accountId": "acc 1", "folder": "INBOX", "uid": 42, "uidValidity": 7 })
         );
         assert_eq!(action_payload(ToastActionKind::Reply, &ToastTarget { uid_validity: None, ..target() })["uidValidity"], serde_json::Value::Null);
+    }
+}
+
+#[cfg(test)]
+mod activation_tests {
+    use super::*;
+
+    fn message(uid_validity: Option<u32>) -> NewMessage {
+        NewMessage { uid: 42, from: "Ana".into(), email: "ana@x.org".into(), subject: "Hi".into(), preview: String::new(), uid_validity }
+    }
+
+    fn issued(validity: Option<u32>) -> ToastTarget {
+        let notice = plan("me@example.com", &[message(validity)], Locale::En, true).remove(0);
+        target_for("acc", &notice).unwrap()
+    }
+
+    #[test]
+    fn the_generation_captured_at_fetch_time_reaches_the_toast_verbatim() {
+        let notice = plan("me@example.com", &[message(Some(123_456))], Locale::En, true).remove(0);
+        assert_eq!(notice.uid_validity, Some(123_456));
+        let target = target_for("acc", &notice).unwrap();
+        assert_eq!(target, ToastTarget { account_id: "acc".into(), folder: "INBOX".into(), uid: 42, uid_validity: Some(123_456) });
+        let xml = toast_xml(&notice, Some(&target), &ToastAssets::default());
+        assert!(xml.contains("validity=123456"), "{xml}");
+        // A grouped notice has no target.
+        let batch: Vec<_> = (1..=4).map(|i| NewMessage { uid: i, ..message(Some(1)) }).collect();
+        assert_eq!(target_for("acc", &plan("a", &batch, Locale::En, true)[0]), None);
+    }
+
+    #[test]
+    fn an_unknown_generation_offers_only_reply() {
+        let notice = plan("me@example.com", &[message(None)], Locale::En, true).remove(0);
+        assert_eq!(notice.uid_validity, None);
+        let target = target_for("acc", &notice).unwrap();
+        assert_eq!(offered_actions(&target), vec![ToastActionKind::Reply]);
+        let xml = toast_xml(&notice, Some(&target), &ToastAssets::default());
+        assert_eq!(xml.matches("<action ").count(), 1, "{xml}");
+        assert!(xml.contains(r#"<action content="Reply""#), "{xml}");
+        assert!(!xml.contains("Flag") && !xml.contains("Delete") && !xml.contains("action=flag") && !xml.contains("action=delete"), "{xml}");
+        assert_eq!(offered_actions(&issued(Some(3))), vec![ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete]);
+    }
+
+    fn run(arguments: Option<&str>, issued: Option<&ToastTarget>) -> (Activation, Vec<(ToastActionKind, ToastTarget)>) {
+        let mut executed = Vec::new();
+        let decision = activate(arguments, issued, |kind, target| executed.push((kind, target.clone())));
+        (decision, executed)
+    }
+
+    #[test]
+    fn an_offered_button_for_the_issued_target_runs_once() {
+        let target = issued(Some(7));
+        for kind in [ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete] {
+            let (decision, executed) = run(Some(&encode_action(kind, &target)), Some(&target));
+            assert_eq!(decision, Activation::Run(kind));
+            assert_eq!(executed, vec![(kind, target.clone())]);
+        }
+    }
+
+    #[test]
+    fn the_toast_body_opens_without_running_anything() {
+        let target = issued(Some(7));
+        for args in [None, Some(""), Some("action=open")] {
+            assert_eq!(run(args, Some(&target)), (Activation::Open, vec![]));
+            assert_eq!(run(args, None), (Activation::Open, vec![]));
+        }
+    }
+
+    #[test]
+    fn a_different_target_or_an_unoffered_action_is_rejected_without_executing() {
+        let target = issued(Some(7));
+        let other_uid = ToastTarget { uid: 43, ..target.clone() };
+        let other_account = ToastTarget { account_id: "other".into(), ..target.clone() };
+        let other_folder = ToastTarget { folder: "Trash".into(), ..target.clone() };
+        let other_generation = ToastTarget { uid_validity: Some(8), ..target.clone() };
+        let no_generation = ToastTarget { uid_validity: None, ..target.clone() };
+        for forged in [&other_uid, &other_account, &other_folder, &other_generation, &no_generation] {
+            for kind in [ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete] {
+                let (decision, executed) = run(Some(&encode_action(kind, forged)), Some(&target));
+                assert_eq!((decision, executed.len()), (Activation::Rejected, 0), "{kind:?} {forged:?}");
+            }
+        }
+        // Flag/Delete were never offered for a toast without a known generation.
+        let reply_only = issued(None);
+        for kind in [ToastActionKind::Flag, ToastActionKind::Delete] {
+            let (decision, executed) = run(Some(&encode_action(kind, &reply_only)), Some(&reply_only));
+            assert_eq!((decision, executed.len()), (Activation::Rejected, 0), "{kind:?}");
+        }
+        assert_eq!(run(Some(&encode_action(ToastActionKind::Reply, &reply_only)), Some(&reply_only)).0, Activation::Run(ToastActionKind::Reply));
+        // Malformed arguments, or a button argument on a toast with no target.
+        for bad in ["garbage", "action=flag", "action=archive&account=acc&folder=INBOX&uid=42&validity=7"] {
+            assert_eq!(run(Some(bad), Some(&target)), (Activation::Rejected, vec![]), "{bad}");
+        }
+        assert_eq!(run(Some(&encode_action(ToastActionKind::Delete, &target)), None), (Activation::Rejected, vec![]));
+    }
+
+    #[test]
+    fn button_icons_have_no_temp_folder_fallback() {
+        assert_eq!(toast_icons_dir(None, "app.mindy.mail"), None);
+        assert_eq!(toast_icons_dir(Some("".into()), "app.mindy.mail"), None);
+        assert_eq!(
+            toast_icons_dir(Some("C:\\Users\\a\\AppData\\Local".into()), "app.mindy.mail"),
+            Some(PathBuf::from("C:\\Users\\a\\AppData\\Local").join("app.mindy.mail").join("toast-icons"))
+        );
     }
 }

@@ -619,7 +619,10 @@ pub async fn highest_uid<S: crate::drafts::Stream>(session: &mut Session<S>) -> 
 pub const NEW_MAIL_ITEMS: &str = "(UID FLAGS ENVELOPE BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)] BODY.PEEK[TEXT]<0.4096>)";
 
 /// Envelopes and previews of the messages above `last_seen` in the selected folder.
-pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_seen: u32) -> AppResult<Vec<NewMessage>> {
+/// `uid_validity` is what the SELECT/EXAMINE of this very selection reported;
+/// every message carries it so a notification can name the folder generation
+/// its UID belongs to.
+pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_seen: u32, uid_validity: Option<u32>) -> AppResult<Vec<NewMessage>> {
     let set = format!("{}:*", last_seen.saturating_add(1));
     let fetches: Vec<Fetch> = session.uid_fetch(set, NEW_MAIL_ITEMS).await?.try_collect().await?;
     let mut found: std::collections::HashMap<u32, NewMessage> = fetches
@@ -642,6 +645,7 @@ pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_
                         .map(decode_header_value)
                         .unwrap_or_default(),
                     preview: crate::preview::preview_from_parts(f.header().unwrap_or_default(), f.text().unwrap_or_default()),
+                    uid_validity,
                 },
             ))
         })
@@ -1096,6 +1100,18 @@ pub async fn set_flag_checked<S: crate::drafts::Stream>(
     Ok(())
 }
 
+/// The refusal for a move that must not fall back to COPY + STORE + EXPUNGE
+/// (a notification's Delete button): the server needs the native MOVE command.
+pub fn require_native_move(has_move: bool) -> AppResult<()> {
+    if has_move {
+        Ok(())
+    } else {
+        Err(AppError::Invalid(
+            "This server has no MOVE support, so Delete from a notification is unavailable; delete the message in Mindy instead".into(),
+        ))
+    }
+}
+
 pub async fn move_messages(
     session: &mut ImapSession,
     folder: &str,
@@ -1206,6 +1222,13 @@ pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> AppResult<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_notification_delete_is_refused_without_native_move() {
+        assert!(require_native_move(true).is_ok());
+        let refused = require_native_move(false).unwrap_err().to_string();
+        assert!(refused.contains("no MOVE support"), "{refused}");
+    }
 
     #[test]
     fn keep_newest_holds_only_the_largest_uids_while_streaming() {
