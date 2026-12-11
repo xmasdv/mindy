@@ -92,7 +92,7 @@ function removeRows(s: MailStore, keys: number[]): { undo: Undo; openIndex: numb
     const message = s.messages[i];
     s.messages.splice(i, 1);
     s.total = Math.max(0, s.total - 1);
-    removed.push({ message: $state.snapshot(message) as MessageSummary, index: i });
+    removed.push({ message: JSON.parse(JSON.stringify(message)) as MessageSummary /* plain copy of the state proxy */, index: i });
     if (s.openKey === key) {
       s.closeReader();
       openIndex = i;
@@ -102,6 +102,7 @@ function removeRows(s: MailStore, keys: number[]): { undo: Undo; openIndex: numb
       s.cursorKey = next ? rowKey(next) : null;
     }
   }
+  const wasSelected = s.selectedRows.filter((key) => keys.includes(key));
   s.selectedRows = s.selectedRows.filter((key) => !keys.includes(key));
   if (s.selectionAnchor !== null && keys.includes(s.selectionAnchor)) s.selectionAnchor = null;
   return {
@@ -113,6 +114,8 @@ function removeRows(s: MailStore, keys: number[]): { undo: Undo; openIndex: numb
         s.messages.splice(Math.min(r.index, s.messages.length), 0, r.message);
         s.total += 1;
       }
+      // A failed move or delete keeps the user's selection on the rows that came back.
+      for (const key of wasSelected) if (s.find(key) && !s.selectedRows.includes(key)) s.selectedRows.push(key);
     },
   };
 }
@@ -320,11 +323,13 @@ export async function moveToSpecial(s: MailStore, role: "archive" | "junk", keys
   const groups = groupsOf(s, keys);
   if (!groups?.length) return;
   const accounts = [...new Set(groups.map((group) => group.folder.accountId))];
+  const epoch = s.viewEpoch;
   s.specialBusy = true;
   try {
     for (const accountId of accounts) {
       if (!s.folders[accountId]) await s.loadFolders(accountId);
-      if (s.batchBusy) return;
+      // The user went elsewhere while folders loaded: the move is not theirs any more.
+      if (s.batchBusy || epoch !== s.viewEpoch) return;
       if (!s.folders[accountId] && s.foldersError[accountId]) {
         toasts.error(tr(`Could not load folders for account ${accountId}: ${s.foldersError[accountId]}. Retry loading folders.`, `No se pudieron cargar las carpetas de la cuenta ${accountId}: ${s.foldersError[accountId]}. Intenta cargar las carpetas nuevamente.`));
         continue;
@@ -333,7 +338,7 @@ export async function moveToSpecial(s: MailStore, role: "archive" | "junk", keys
       if (!target) {
         // Not detected and not mapped: ask which folder it is, then use it.
         if (!(await s.askForRole(accountId, role))) continue;
-        if (s.batchBusy) return;
+        if (s.batchBusy || epoch !== s.viewEpoch) return;
         target = s.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);
       }
       if (!target) {
@@ -351,7 +356,7 @@ export async function moveToSpecial(s: MailStore, role: "archive" | "junk", keys
 export async function moveRows(s: MailStore, accountId: string, target: string, keys: number[]) {
   if (s.batchBusy) return;
   const groups = groupsOf(s, keys);
-  await moveGroups(s, accountId, target, groups ?? []);
+  if (groups) await moveGroups(s, accountId, target, groups);
 }
 
 async function moveGroups(s: MailStore, accountId: string, target: string, groups: Group[]) {

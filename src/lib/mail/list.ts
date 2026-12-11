@@ -32,6 +32,7 @@ export function replaceRows(s: MailStore, next: MessageSummary[]) {
 
 export function resetList(s: MailStore) {
   s.listToken++;
+  s.viewEpoch++;
   s.quickFilter = "all";
   s.cancelPointerMove();
   s.closeReader();
@@ -125,7 +126,8 @@ async function cachedInboxes(accountIds: string[], view: UnifiedView): Promise<M
   const lists = await Promise.all(
     accountIds.map((id) =>
       api.cachedMessages(id, "INBOX").then(
-        (page) => cachedRows(page, id, "INBOX"),
+        // Unified rows name their account and folder (the list shows the account chip from them).
+        (page) => cachedRows(page, id, "INBOX").map((m) => ({ ...m, accountId: id, folder: "INBOX" })),
         () => [] as MessageSummary[],
       ),
     ),

@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { IdentitySelection } from "./identity-selection";
+vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 import type { Identity } from "./types";
 
 const identity = (id: string): Identity => ({ id, displayName: id, email: `${id}@example.test`, replyTo: null });
@@ -34,7 +35,7 @@ describe("identity selection", () => {
 
   it("rejects foreign selections and surfaces current load failures without retaining old identities", async () => {
     const selection = new IdentitySelection(async (id) => {
-      if (id === "bad") throw new Error("offline");
+      if (id === "bad") throw Object.assign(new Error("offline"), { kind: "network" });
       return [identity("one")];
     }, () => {});
     await selection.switchAccount("a");
@@ -44,6 +45,6 @@ describe("identity selection", () => {
     await selection.switchAccount("bad");
     expect(selection.state.identities).toEqual([]);
     expect(selection.state.selectedId).toBe("");
-    expect(selection.state.error).toBe("offline");
+    expect(selection.state.error).toBe("Could not reach the server. Check your connection.");
   });
 });

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { adoptCanonical, createAutosave, previewHtml, remoteImageUrls, SIGNATURE_MAX_HTML_BYTES, type AutosaveState } from "#lib/signatures";
@@ -28,7 +29,7 @@
     try {
       optimizeSummary = await mail.optimizeSignatures();
     } catch (e) {
-      optimizeError = errorMessage(e);
+      optimizeError = userMessage(e);
     } finally {
       optimizing = false;
     }
@@ -52,7 +53,7 @@
     save: persist,
     onState: (state, e) => {
       saveState = state;
-      error = state === "error" ? errorMessage(e) : null;
+      error = state === "error" ? userMessage(e) : null;
     },
   });
 
@@ -120,7 +121,7 @@
     try {
       await mail.saveSignature({ id: "", name: tr(`${signature.name} (copy)`, `${signature.name} (copia)`).slice(0, 80), html: signature.html });
     } catch (e) {
-      toasts.error(tr(`Could not duplicate signature: ${errorMessage(e)}`, `No se pudo duplicar la firma: ${errorMessage(e)}`));
+      toasts.error(tr(`Could not duplicate signature: ${userMessage(e)}`, `No se pudo duplicar la firma: ${userMessage(e)}`));
     }
   }
 
@@ -143,7 +144,7 @@
     try {
       await mail.setDefaultSignature(accountId, signatureId || null, kind);
     } catch (e) {
-      defaultError = errorMessage(e);
+      defaultError = userMessage(e);
     }
   }
 

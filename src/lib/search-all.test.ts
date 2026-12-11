@@ -108,9 +108,9 @@ describe("store: search across accounts", () => {
   });
 
   it("shows the error state when every call fails", async () => {
-    vi.spyOn(api, "searchAll").mockRejectedValue(new Error("boom"));
+    vi.spyOn(api, "searchAll").mockRejectedValue(Object.assign(new Error("boom"), { kind: "timeout" }));
     await mail.searchAll("x", none, "inboxes");
-    expect(mail.listError).toBe("boom");
+    expect(mail.listError).toBe("The server took too long to answer. Try again.");
   });
 });
 

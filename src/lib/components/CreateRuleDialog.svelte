@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { tr } from "#lib/locale.svelte";
   import { appliedPartially, appliedText, buildQuickRule, defaultQuickField, quickAddress, quickFields, ruleFolderLabel, targetFolders, type QuickField, type RuleSeed } from "#lib/rules";
   import { mail } from "#lib/store.svelte";
@@ -45,11 +46,11 @@
           toasts[appliedPartially(result) ? "error" : "success"](appliedText(result));
           if (result.moved || result.matched) void mail.refresh();
         } catch (e) {
-          toasts.error(tr(`Could not apply the rule to existing mail: ${errorMessage(e)}`, `No se pudo aplicar la regla al correo existente: ${errorMessage(e)}`));
+          toasts.error(tr(`Could not apply the rule to existing mail: ${userMessage(e)}`, `No se pudo aplicar la regla al correo existente: ${userMessage(e)}`));
         }
       }
     } catch (e) {
-      error = errorMessage(e);
+      error = userMessage(e);
       busy = false;
     }
   }

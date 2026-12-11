@@ -155,6 +155,8 @@ class MailStore {
   /** Bumped on every list replacement: an optimistic rollback only runs on the very list it was made on. */
   listRevision = 0;
   listToken = 0;
+  /** Bumped when the user navigates (folder, unified view, search-all): work waiting on a prompt or folder discovery then cancels. */
+  viewEpoch = 0;
   /** UIDVALIDITY of the folder list on screen (a page of another one is never appended). */
   listValidity: number | null = null;
   unifiedCursor: UnifiedCursor | null = null;

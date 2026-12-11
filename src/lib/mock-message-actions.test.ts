@@ -4,12 +4,13 @@ import type { MessageDetail, MessagePage } from "./types";
 
 describe("browser preview message actions", () => {
   it("prints the selected synthetic message without remote images or changing its read flag, even for trusted senders", async () => {
-    const args = { accountId: "demo-1", folder: "INBOX", uid: 237 };
+    const ref = { accountId: "demo-1", folder: "INBOX", uidValidity: 1, uid: 237 };
+    const args = { accountId: ref.accountId, folder: ref.folder, uid: ref.uid };
     const before = await mockInvoke("list_messages", { ...args, page: 0, pageSize: 50 }) as MessagePage;
     const original = before.messages.find((message) => message.uid === args.uid)!;
     await mockInvoke("trust_sender", { email: original.from[0].email });
     try {
-      const printed = await mockInvoke("get_print_message", { ...args, allowRemoteImages: true }) as MessageDetail;
+      const printed = await mockInvoke("get_print_message", { ref, allowRemoteImages: true }) as MessageDetail;
       expect(printed.uid).toBe(args.uid);
       expect(printed.folder).toBe(args.folder);
       expect(printed.subject).toBe(original.subject);
@@ -18,7 +19,7 @@ describe("browser preview message actions", () => {
       expect(printed.remoteImages).toBe("blocked");
       const after = await mockInvoke("list_messages", { ...args, page: 0, pageSize: 50 }) as MessagePage;
       expect(after.messages.find((message) => message.uid === args.uid)?.seen).toBe(original.seen);
-      const reader = await mockInvoke("get_message", args) as MessageDetail;
+      const reader = await mockInvoke("get_message", { ref }) as MessageDetail;
       expect(reader.remoteImages).toBe("shown");
       expect(reader.html).toContain("https://example.com/tracker.png");
       const readList = await mockInvoke("list_messages", { ...args, page: 0, pageSize: 50 }) as MessagePage;
@@ -29,6 +30,6 @@ describe("browser preview message actions", () => {
   });
 
   it("returns cancellation rather than claiming an export was saved", async () => {
-    await expect(mockInvoke("export_message", { accountId: "demo-1", folder: "INBOX", uid: 237 })).resolves.toBeNull();
+    await expect(mockInvoke("export_message", { ref: { accountId: "demo-1", folder: "INBOX", uidValidity: 1, uid: 237 } })).resolves.toBeNull();
   });
 });

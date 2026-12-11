@@ -2,7 +2,8 @@
 // notification buttons (Reply / Flag / Delete) and the General preferences
 // (keep in tray, start with Windows).
 import { listen } from "@tauri-apps/api/event";
-import { errorMessage, isTauri, onShellEvents } from "./api";
+import { isTauri, onShellEvents } from "./api";
+import { userMessage } from "./errors";
 import type { GeneralSettings, MessageRef, OpenMessageTarget } from "./types";
 
 /** The parts of the mail store the shell drives (kept narrow so it is testable). */
@@ -112,6 +113,6 @@ export async function applyGeneralSetting(
     await save(value);
     return { settings: { ...current, [key]: value }, error: null };
   } catch (e) {
-    return { settings: current, error: errorMessage(e) };
+    return { settings: current, error: userMessage(e) };
   }
 }

@@ -52,7 +52,7 @@ export const PAGE_SIZE = 50;
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 /** Backend errors serialize to a readable string; normalize anything else. */
-export function errorMessage(error: unknown): string {
+function errorMessage(error: unknown): string {
   if (typeof error === "string") return error;
   if (error instanceof Error) return error.message;
   if (error && typeof error === "object" && "message" in error) {

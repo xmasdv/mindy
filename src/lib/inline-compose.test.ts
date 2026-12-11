@@ -7,6 +7,8 @@ import { parseSender, senderOptions, senderValue, showSender } from "./compose-s
 import { showUndoSendToast } from "./compose-undo";
 import { UNDO_SEND_SECONDS } from "./undo-send";
 import type { Account, Identity, MessageDetail } from "./types";
+import { live, resetStore } from "./test-support";
+import { rowKey } from "./mail/rows";
 import composer from "./components/Composer.svelte?raw";
 import inlineComposer from "./components/InlineComposer.svelte?raw";
 import reader from "./components/Reader.svelte?raw";
@@ -17,19 +19,21 @@ vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: ()
 
 const account = { id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account;
 const detail = {
-  uid: 3, folder: "INBOX", subject: "Plan", from: [{ name: "Alan", email: "alan@example.org" }], to: [], cc: [], replyTo: [],
+  ref: { accountId: "a", folder: "INBOX", uidValidity: 1, uid: 3 }, uid: 3, folder: "INBOX", subject: "Plan", from: [{ name: "Alan", email: "alan@example.org" }], to: [], cc: [], replyTo: [],
   date: null, messageId: "<m@x>", references: [], html: "<p>Hi</p>", text: "Hi", attachments: [], remoteImages: "none",
 } as unknown as MessageDetail;
 
 function openMessage() {
   mail.accounts = [account];
   mail.current = { accountId: "a", folder: "INBOX" };
-  mail.messages = [{ uid: 3, seen: true, flagged: false, subject: "Plan", from: [], to: [], date: null, size: 0 } as never];
-  mail.openUid = 3;
+  mail.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" }), live("a", "INBOX", 9, 1, { seen: true })];
+  mail.openKey = rowKey(mail.messages[0]);
+  mail.openRef = mail.messages[0].ref!;
   mail.detail = detail;
 }
 
 beforeEach(() => {
+  resetStore(mail);
   mail.closeCompose();
   mail.inlineCloser = null;
   openMessage();
@@ -77,11 +81,11 @@ describe("inline reply", () => {
     mail.startCompose("reply");
     const closer = vi.fn(async () => false);
     mail.inlineCloser = closer;
-    await mail.open(3);
+    await mail.open(rowKey(mail.messages[0]));
     expect(closer).not.toHaveBeenCalled();
-    await mail.open(9);
+    await mail.open(rowKey(mail.messages[1]));
     expect(closer).toHaveBeenCalledTimes(1);
-    expect(mail.openUid).toBe(3);
+    expect(mail.openKey).toBe(rowKey(mail.messages[0]));
     expect(mail.compose).not.toBeNull();
   });
 

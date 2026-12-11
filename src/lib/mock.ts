@@ -446,7 +446,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       checkRef(target);
       const { accountId, folder } = target;
       const role = resolvedFolders(accountId).find((f) => f.path === folder)?.role;
-      if (role !== "trash" && role !== "junk") throw "Only Trash and Junk folders can be emptied";
+      if (role !== "trash" && role !== "junk") throw appError("invalid", "Only Trash and Junk folders can be emptied");
       const count = folderMessages(accountId, folder).length;
       store.set(`${accountId}|${folder}`, []);
       return count;

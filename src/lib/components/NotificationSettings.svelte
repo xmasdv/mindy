@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { tr } from "#lib/locale.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { CHECK_OPTIONS, checkValue, parseCheckValue } from "#lib/check-interval";
@@ -14,7 +15,7 @@
       // The native Windows toast is the only feedback; the app shows errors only.
       await api.sendTestNotification();
     } catch (e) {
-      toasts.error(tr(`Could not show the test notification: ${errorMessage(e)}`, `No se pudo mostrar la notificación de prueba: ${errorMessage(e)}`));
+      toasts.error(tr(`Could not show the test notification: ${userMessage(e)}`, `No se pudo mostrar la notificación de prueba: ${userMessage(e)}`));
     }
   }
 </script>
