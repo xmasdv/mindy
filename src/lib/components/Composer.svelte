@@ -9,6 +9,7 @@
   import { createUndoSend, UNDO_SEND_MS } from "#lib/undo-send";
   import { showUndoSendToast } from "#lib/compose-undo";
   import { putHandoff, takeHandoff } from "#lib/compose-handoff";
+  import ThemedSelect from "./ThemedSelect.svelte";
   import { parseSender, senderOptions, senderValue, showSender } from "#lib/compose-sender";
   import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, saveBeforeClose, validRecipients } from "#lib/drafts";
   import { toasts } from "#lib/toast.svelte";
@@ -637,14 +638,10 @@
     <div class="fields">
       {#if senderShown}
         <!-- One list: the account and, when it has several, its sender identities. -->
-        <label class="row">
+        <div class="row">
           <span>{tr("From", "De")}</span>
-          <select class="bare" aria-label={tr("From", "De")} value={senderValue(draft.accountId, identityState.selectedId)} onchange={(e) => chooseSender(e.currentTarget.value)} disabled={sending || identityState.loading}>
-            {#each senders as option (option.value)}
-              <option value={option.value}>{option.label}</option>
-            {/each}
-          </select>
-        </label>
+          <ThemedSelect label={tr("From", "De")} value={senderValue(draft.accountId, identityState.selectedId)} options={senders} disabled={sending || identityState.loading} onchange={chooseSender} />
+        </div>
       {/if}
       {#if identityState.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {identityState.error}</div>{/if}
       <div class="row">
@@ -669,15 +666,10 @@
         <input class="bare subject" bind:value={draft.subject} disabled={sending} />
       </label>
       {#if mail.signatures.length}
-        <label class="row">
+        <div class="row">
           <span>{tr("Signature", "Firma")}</span>
-          <select class="bare" value={signatureId} onchange={(e) => chooseSignature(e.currentTarget.value)} disabled={sending || !editorReady} aria-label={tr("Signature", "Firma")}>
-            <option value="">{tr("No signature", "Sin firma")}</option>
-            {#each mail.signatures as s (s.id)}
-              <option value={s.id}>{s.name}</option>
-            {/each}
-          </select>
-        </label>
+          <ThemedSelect label={tr("Signature", "Firma")} value={signatureId} options={[{ value: "", label: tr("No signature", "Sin firma") }, ...mail.signatures.map((s) => ({ value: s.id, label: s.name }))]} disabled={sending || !editorReady} onchange={chooseSignature} />
+        </div>
       {/if}
     </div>
 
@@ -747,14 +739,10 @@
     <form class="panel" onsubmit={(e) => { e.preventDefault(); void send(); }} {onkeydown}>
       <input class="subject-line" bind:value={draft.subject} disabled={sending} aria-label={tr("Subject", "Asunto")} />
       {#if senderShown}
-        <label class="rl from">
+        <div class="rl from">
           <span class="lbl-f">{tr("From", "De")}:</span>
-          <select class="bare" aria-label={tr("From", "De")} value={senderValue(draft.accountId, identityState.selectedId)} onchange={(e) => chooseSender(e.currentTarget.value)} disabled={sending || identityState.loading}>
-            {#each senders as option (option.value)}
-              <option value={option.value}>{option.label}</option>
-            {/each}
-          </select>
-        </label>
+          <ThemedSelect label={tr("From", "De")} value={senderValue(draft.accountId, identityState.selectedId)} options={senders} disabled={sending || identityState.loading} onchange={chooseSender} />
+        </div>
       {/if}
       {#if identityState.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {identityState.error}</div>{/if}
       <div class="rl">
@@ -1120,9 +1108,6 @@
     outline: none;
     background: transparent;
     color: var(--text-primary);
-  }
-  select.bare {
-    padding: 0;
   }
   .subject {
     font-weight: 500;
