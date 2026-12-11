@@ -3,64 +3,55 @@
 // (keep in tray, start with Windows).
 import { listen } from "@tauri-apps/api/event";
 import { errorMessage, isTauri, onShellEvents } from "./api";
-import type { GeneralSettings, OpenMessageTarget } from "./types";
+import type { GeneralSettings, MessageRef, OpenMessageTarget } from "./types";
 
 /** The parts of the mail store the shell drives (kept narrow so it is testable). */
 export interface ShellMail {
   accounts: { id: string }[];
-  /** The message open in the reader (its UID outside the unified list). */
-  openUid: number | null;
-  /** UIDVALIDITY of the folder list on screen, if the server reported one. */
-  loadedValidity: number | null;
   selectFolder(accountId: string, folder: string): Promise<void>;
-  open(uid: number): Promise<void>;
+  /** Opens the message with exactly this ref when the list on screen holds it; false otherwise. */
+  openByRef(ref: MessageRef): Promise<boolean>;
   startCompose(mode: "new" | "reply"): void;
-  /** Shows the app's usual error toast for a failed notification button. */
-  reportToastError(action: string, message: string): void;
+  /** Shows the app's usual error toast for a failed notification button (`error` is a typed IPC error). */
+  reportToastError(action: string, error: unknown): void;
 }
 
 /**
  * A clicked notification: show the folder (the account's Inbox) and, for a
- * single message, open it. A grouped notice carries no UID and stops at the Inbox.
+ * single message, open it by its ref. A grouped notice carries no ref and stops at the Inbox.
  */
 export async function openNotificationTarget(mail: ShellMail, target: OpenMessageTarget): Promise<void> {
   if (!mail.accounts.some((a) => a.id === target.accountId)) return;
   await mail.selectFolder(target.accountId, target.folder || "INBOX");
-  if (target.uid !== null) await mail.open(target.uid);
+  if (target.ref !== null) await mail.openByRef(target.ref);
 }
 
 /** Event `shell:toast-action`: the notification's Reply button (Flag and Delete run in the backend). */
 export interface ToastActionEvent {
   action: string;
-  accountId: string;
-  folder: string;
-  uid: number;
-  /** The folder generation the notification was shown under; null when unknown. */
-  uidValidity: number | null;
+  /** The message the notification was shown for (its generation included). */
+  ref: MessageRef;
 }
 
 /** Event `shell:toast-error`: a Flag or Delete button that failed in the backend. */
 export interface ToastErrorEvent {
   action: string;
-  message: string;
+  /** The backend's typed error (`{ kind, detail?, message }`). */
+  error: unknown;
 }
 
 /**
- * The Reply button: open the message and start a reply to it. The UID is only
- * trusted while the folder's UIDVALIDITY is the one the notification was shown
- * under; otherwise nothing is opened and the usual error toast appears.
+ * The Reply button: open the message and start a reply to it. The message is
+ * opened by its ref, so a folder that changed generation since the notification
+ * was shown opens nothing and the usual error toast appears.
  */
 export async function runToastAction(mail: ShellMail, event: ToastActionEvent): Promise<void> {
   if (event.action !== "reply") return;
-  if (!mail.accounts.some((a) => a.id === event.accountId)) return;
-  await mail.selectFolder(event.accountId, event.folder || "INBOX");
-  if (event.uidValidity !== null && mail.loadedValidity !== null && event.uidValidity !== mail.loadedValidity) {
-    mail.reportToastError("reply", "The folder changed on the server; refresh the list and try again");
-    return;
-  }
-  await mail.open(event.uid);
-  if (mail.openUid !== event.uid) {
-    mail.reportToastError("reply", "The message is no longer in the folder");
+  const { ref } = event;
+  if (!mail.accounts.some((a) => a.id === ref.accountId)) return;
+  await mail.selectFolder(ref.accountId, ref.folder || "INBOX");
+  if (!(await mail.openByRef(ref))) {
+    mail.reportToastError("reply", { kind: "stale_folder" });
     return;
   }
   mail.startCompose("reply");
@@ -98,7 +89,7 @@ export async function connectShell(
     }),
     subscribeToasts({
       action: (event) => void runToastAction(mail, event),
-      failed: (event) => mail.reportToastError(event.action, event.message),
+      failed: (event) => mail.reportToastError(event.action, event.error),
     }),
   ]);
   return () => offs.forEach((off) => off());

@@ -14,6 +14,8 @@
   import { blocksWebViewDefault, matchShortcut } from "#lib/shortcuts";
   import { keyboard } from "#lib/keyboard.svelte";
   import { actionRows } from "#lib/list-actions";
+  import { permanentDeleteText } from "#lib/delete-confirm";
+  import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
   import { mail } from "#lib/store.svelte";
   import { ui } from "#lib/ui.svelte";
   import { view } from "#lib/view.svelte";
@@ -28,8 +30,8 @@
   let searchInput = $state<HTMLInputElement>();
 
   // Hidden reading pane: the reader replaces the list while a message is open.
-  const showList = $derived(view.pane !== "hidden" || mail.openUid === null);
-  const showReader = $derived(view.pane !== "hidden" || mail.openUid !== null);
+  const showList = $derived(view.pane !== "hidden" || mail.openKey === null);
+  const showReader = $derived(view.pane !== "hidden" || mail.openKey !== null);
   // Below this window width the sidebar becomes an icon rail (expandable).
   const NARROW_BELOW = 1150;
   const RAIL_WIDTH = 48;
@@ -136,7 +138,7 @@
     if (modified || match.run) event.preventDefault();
     if (!match.run) return;
 
-    const cursor = mail.cursorUid ?? mail.openUid;
+    const cursor = mail.cursorKey ?? mail.openKey;
     switch (match.id) {
       case "newMessage":
         mail.startCompose("new");
@@ -155,27 +157,27 @@
         searchInput?.select();
         break;
       case "refresh":
-        if (mail.current) void mail.refresh();
+        if (mail.current || mail.unified) void mail.refresh();
         break;
       case "toggleRead":
-        if (cursor !== null) mail.toggleRead(cursor);
+        if (cursor !== null) void mail.toggleRead(cursor);
         break;
       case "markRead":
       case "markUnread":
-        if (cursor !== null) for (const row of actionRows(cursor, mail.selectedRows)) void mail.setSeen(row, match.id === "markRead");
+        if (cursor !== null) void mail.setSeen(actionRows(cursor, mail.selectedRows), match.id === "markRead");
         break;
       case "toggleStar":
-        if (cursor !== null) void mail.toggleFlag(cursor);
+        if (cursor !== null) void mail.toggleFlagged(actionRows(cursor, mail.selectedRows));
         break;
       case "archive":
         if (cursor !== null) void mail.moveToSpecial("archive", actionRows(cursor, mail.selectedRows));
         break;
       case "move":
         // The message list opens its "Move to…" menu on the cursor row.
-        if (cursor !== null) window.dispatchEvent(new CustomEvent("mindy:move"));
+        if (cursor !== null) mail.requestMoveMenu();
         break;
       case "toggleSelect":
-        if (mail.cursorUid !== null) mail.selectRow(mail.cursorUid, true, false);
+        if (mail.cursorKey !== null) mail.selectRow(mail.cursorKey, true, false);
         break;
       case "delete":
         if (cursor !== null) mail.requestDelete(cursor);
@@ -187,13 +189,13 @@
         mail.moveCursor(-1);
         break;
       case "open":
-        if (mail.cursorUid !== null) void mail.open(mail.cursorUid);
+        if (mail.cursorKey !== null) void mail.open(mail.cursorKey);
         break;
       case "help":
         ui.shortcutsOpen = true;
         break;
       case "closeDialog":
-        if (mail.openUid !== null) mail.closeReader();
+        if (mail.openKey !== null) mail.closeReader();
         break;
     }
   }
@@ -279,6 +281,18 @@
   {#key mail.specialDialog}
     <SpecialFoldersDialog accountId={mail.specialDialog.accountId} focus={mail.specialDialog.focus} asking={mail.specialDialog.asking} onclose={(saved) => mail.closeSpecialFolders(saved)} />
   {/key}
+{/if}
+
+{#if mail.pendingDelete}
+  {@const text = permanentDeleteText(mail.pendingDelete.length)}
+  <ConfirmDialog
+    title={tr(text.title.en, text.title.es)}
+    message={tr(text.message.en, text.message.es)}
+    confirmLabel={tr(text.confirm.en, text.confirm.es)}
+    danger
+    onconfirm={() => void mail.confirmDelete()}
+    oncancel={() => mail.cancelDelete()}
+  />
 {/if}
 
 <Toasts />

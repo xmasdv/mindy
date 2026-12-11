@@ -80,10 +80,15 @@ export interface MessageSummary {
   /** Unified-inbox rows only: the account and folder the message lives in. */
   accountId?: string;
   folder?: string;
-  /** Client-side row id, unique across accounts (set for unified rows only). */
+  /** Client-side row id: the interned `refKey` of `ref` (or of the display-only identity). Set once at ingestion. */
   rowId?: number;
-  /** Unified-inbox rows only: UIDVALIDITY of the folder the row was listed from (moves are bound to it). */
+  /** UIDVALIDITY of the folder the row was listed from (unified rows and cached rows carry their own). */
   uidValidity?: number | null;
+  /**
+   * The message's identity, set once when the row enters the list (see `mail/rows.ts`).
+   * A row without a ref is display-only: it never reaches IPC, actions refuse it and ask for a refresh.
+   */
+  ref?: MessageRef;
   uid: number;
   subject: string;
   from: Address[];
@@ -158,11 +163,11 @@ export interface NewMailEvent {
   messages: { uid: number; from: string; subject: string; preview: string }[];
 }
 
-/** Event `shell:open-message`: what a clicked notification opens (`uid` null: the folder only). */
+/** Event `shell:open-message`: what a clicked notification opens (`ref` null: the folder only). */
 export interface OpenMessageTarget {
   accountId: string;
   folder: string;
-  uid: number | null;
+  ref: MessageRef | null;
 }
 
 /** The only preferences of the General settings section. */
@@ -198,6 +203,8 @@ export interface AttachmentInfo {
 export type RemoteImages = "none" | "blocked" | "shown";
 
 export interface MessageDetail {
+  /** The message this detail was read from; every reader action uses it. */
+  ref: MessageRef;
   uid: number;
   folder: string;
   subject: string;
@@ -237,13 +244,8 @@ export interface OutgoingMessage {
   draft?: DraftRef | null;
 }
 
-/** Where a draft lives. A UID is only meaningful with its account, folder and UIDVALIDITY. */
-export interface DraftRef {
-  accountId: string;
-  folder: string;
-  uid: number;
-  uidValidity: number;
-}
+/** Where a draft lives: a draft is a message, so it is identified by a `MessageRef`. */
+export type DraftRef = MessageRef;
 
 /** Outcome of moving one message to another account. */
 export interface MoveResult {
@@ -274,9 +276,8 @@ export interface DraftDetail {
 }
 
 export interface ForwardAttachments {
-  accountId: string;
-  folder: string;
-  uid: number;
+  /** The forwarded message; the backend re-fetches its attachments bound to this ref. */
+  ref: MessageRef;
   indexes: number[];
 }
 

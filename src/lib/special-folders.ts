@@ -1,6 +1,7 @@
 // Special folders (Trash, Junk, Drafts, Sent, Archive): manual mapping helpers
 // and the ask-and-retry flow used when an action needs a role nobody resolved.
 import { tr } from "#lib/locale.svelte";
+import { errorDetail, errorKind } from "./errors";
 import type { Folder, SpecialFolders, SpecialRole } from "./types";
 
 export const SPECIAL_ROLES: readonly SpecialRole[] = ["trash", "junk", "drafts", "sent", "archive"];
@@ -31,11 +32,11 @@ export function roleQuestion(role: SpecialRole, email: string): string {
   }
 }
 
-/** The role named by a backend "special-folder-missing:<role>" error, or null for any other error. */
+/** The role named by a typed `special_folder_missing` error, or null for any other error. */
 export function missingRole(error: unknown): SpecialRole | null {
-  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  const match = /special-folder-missing:([a-z]+)/.exec(text);
-  return match && isSpecialRole(match[1]) ? match[1] : null;
+  if (errorKind(error) !== "special_folder_missing") return null;
+  const role = errorDetail(error);
+  return isSpecialRole(role) ? role : null;
 }
 
 /** The user closed the "choose the folder" question: the action was not performed. */

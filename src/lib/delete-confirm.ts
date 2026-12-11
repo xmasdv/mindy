@@ -1,20 +1,9 @@
 // Pure helpers for permanent deletes: when to ask, what to say, and what the
-// backend actually did. Nothing here touches the DOM or the store.
+// backend actually did. Nothing here touches the DOM or the store. (The backend
+// refusing to delete for good, or a stale folder, are typed errors: see `errorKind`.)
 
 /** What the backend did: moved to Trash, or removed for good. */
 export type DeleteOutcome = "trashed" | "deleted";
-
-/** The backend refused to delete for good without the user's say-so (nothing was changed). */
-export function isConfirmPermanent(error: unknown): boolean {
-  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  return text.includes("confirm-permanent-delete");
-}
-
-/** The backend found the folder is no longer the generation the UIDs were listed under. */
-export function isStaleFolder(error: unknown): boolean {
-  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  return text.includes("The folder changed on the server");
-}
 
 /** Deleting inside the (resolved) Trash is permanent; Shift+Delete elsewhere is not supported. */
 export function needsPermanentConfirm(roles: (string | null | undefined)[]): boolean {

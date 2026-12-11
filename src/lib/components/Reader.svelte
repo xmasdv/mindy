@@ -2,15 +2,14 @@
   import { addressLabel, folderLabel, formatAddress, formatFullDate, formatSize } from "#lib/format";
   import { mail } from "#lib/store.svelte";
   import { tr } from "#lib/locale.svelte";
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { printDocument, printMessage } from "#lib/message-actions";
   import { toasts } from "#lib/toast.svelte";
   import type { Address } from "#lib/types";
   import { view } from "#lib/view.svelte";
   import { showBackToList } from "#lib/list-actions";
-  import { permanentDeleteText } from "#lib/delete-confirm";
   import { canOfferImages, spamActions } from "#lib/spam";
-  import ConfirmDialog from "./ConfirmDialog.svelte";
   import { moveGroups } from "#lib/move-targets";
   import Icon from "./Icon.svelte";
   import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
@@ -24,7 +23,7 @@
   import SenderAvatar from "./SenderAvatar.svelte";
 
   const detail = $derived(mail.detail);
-  const summary = $derived(mail.find(mail.openUid));
+  const summary = $derived(mail.find(mail.openKey));
   const imagesBlocked = $derived(detail?.remoteImages === "blocked");
   const openRole = $derived.by(() => {
     const loc = mail.activeLocation;
@@ -56,7 +55,7 @@
   let saving = $state<number | null>(null);
 
   $effect(() => {
-    void mail.openUid;
+    void mail.openKey;
     showAllRecipients = false;
     menu = null;
     showOriginal = false;
@@ -64,14 +63,14 @@
 
   const moveTargets = $derived.by((): MenuItem[] => {
     const loc = mail.activeLocation;
-    const uid = mail.openUid;
-    if (!loc || uid === null) return [];
+    const key = mail.openKey;
+    if (!loc || key === null) return [];
     // Folders of every account, grouped by account (a heading only when there are several).
     const groups = moveGroups(mail.accounts, mail.folders, { accountId: loc.accountId, folder: loc.folder });
     if (!groups.length) return [{ label: tr("Loading folders…", "Cargando carpetas…"), disabled: true, run: () => {} }];
     return groups.flatMap((g): MenuItem[] => [
       ...(groups.length > 1 ? [{ label: g.account, heading: true, run: () => {} }] : []),
-      ...g.targets.map((t) => ({ label: t.label, icon: "folder", run: () => void mail.moveMessage(uid, t.path, t.accountId) })),
+      ...g.targets.map((t) => ({ label: t.label, icon: "folder", run: () => void mail.moveSelected(t.accountId, t.path, [key]) })),
     ]);
   });
 
@@ -94,17 +93,17 @@
   }
 
   const markItems = $derived.by((): MenuItem[] => {
-    const uid = mail.openUid;
-    if (uid === null) return [];
+    const key = mail.openKey;
+    if (key === null) return [];
     return [
-      { label: tr("Mark as unread", "Marcar como no leído"), icon: "mail", run: () => void mail.setSeen(uid, false) },
-      { label: summary?.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar"), icon: "star", run: () => void mail.toggleFlag(uid) },
+      { label: tr("Mark as unread", "Marcar como no leído"), icon: "mail", run: () => void mail.setSeen([key], false) },
+      { label: summary?.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar"), icon: "star", run: () => void mail.toggleFlagged([key]) },
     ];
   });
 
   const moreItems = $derived.by((): MenuItem[] => [
-    ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.openUid !== null && void mail.reportSpam(true, [mail.openUid]) }] : []),
-    ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.openUid !== null && void mail.reportSpam(false, [mail.openUid]) }] : []),
+    ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.openKey !== null && void mail.reportSpam(true, [mail.openKey]) }] : []),
+    ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.openKey !== null && void mail.reportSpam(false, [mail.openKey]) }] : []),
     { label: tr("Print / Save PDF", "Imprimir / Guardar PDF"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("print") },
     { label: tr("Export .eml", "Exportar .eml"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("export") },
     { label: showOriginal ? tr("Show formatted", "Mostrar con formato") : tr("Show original", "Mostrar original"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
@@ -114,7 +113,7 @@
 
   async function openAtt(a: AttachmentInfo) {
     if (!detail) return;
-    await mail.openAttachment(detail.uid, a.index, a.size);
+    await mail.openAttachment(detail.ref, a.index, a.size);
   }
 
   function showChipMenu(event: MouseEvent, a: AttachmentInfo) {
@@ -134,7 +133,7 @@
     if (!detail) return;
     saving = a.index;
     try {
-      await mail.saveAttachment(detail.uid, a.index);
+      await mail.saveAttachment(detail.ref, a.index);
     } finally {
       saving = null;
     }
@@ -143,19 +142,17 @@
   let actionBusy = $state(false);
 
   async function messageAction(action: "print" | "export") {
-    const loc = mail.activeLocation;
-    const message = detail;
-    if (!loc || !message || actionBusy) return;
-    const location = { accountId: loc.accountId, folder: loc.folder, uid: message.uid };
+    const ref = detail?.ref;
+    if (!ref || actionBusy) return;
     actionBusy = true;
     try {
-      if (action === "print") await printMessage(location, api.getPrintMessage, printDocument);
+      if (action === "print") await printMessage(ref, api.getPrintMessage, printDocument);
       else {
-        const path = await api.exportMessage(location.accountId, location.folder, location.uid);
+        const path = await api.exportMessage(ref);
         if (path) toasts.success(tr(`Saved to ${path}`, `Guardado en ${path}`));
       }
     } catch (e) {
-      toasts.error(tr(`Could not ${action === "print" ? "print" : "export"} message: ${errorMessage(e)}`, `No se pudo ${action === "print" ? "imprimir" : "exportar"} el mensaje: ${errorMessage(e)}`));
+      toasts.error(tr(`Could not ${action === "print" ? "print" : "export"} message: ${userMessage(e)}`, `No se pudo ${action === "print" ? "imprimir" : "exportar"} el mensaje: ${userMessage(e)}`));
     } finally { actionBusy = false; }
   }
 
@@ -165,7 +162,7 @@
 </script>
 
 <section class="reader" aria-label={tr("Message", "Mensaje")}>
-  {#if mail.openUid === null}
+  {#if mail.openKey === null}
     <div class="empty">
       <Icon name="mail" size={28} />
       <p>{tr("Select a message to read it.", "Selecciona un mensaje para leerlo.")}</p>
@@ -185,9 +182,9 @@
       <button class="tb" type="button" title={tr("Forward (Ctrl+L)", "Reenviar (Ctrl+L)")} disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" size={17} /><span class="lbl">{tr("Forward", "Reenviar")}</span></button>
       <span class="sep" aria-hidden="true"></span>
       <button type="button" title={tr("Mark", "Marcar")} class={["tb", summary?.flagged && "active"]} aria-haspopup="menu" disabled={!summary} onclick={(e) => openMenu(e, tr("Mark", "Marcar"), markItems)}><Icon name="star" size={17} filled={!!summary?.flagged} /><span class="lbl">{tr("Mark", "Marcar")}</span></button>
-      <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("archive", [mail.openUid])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
+      <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openKey !== null && mail.moveToSpecial("archive", [mail.openKey])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
       <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
-      <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openUid !== null && mail.requestDelete(mail.openUid, true)}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
+      <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openKey !== null && mail.requestDelete(mail.openKey, true)}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
       <button class="tb" type="button" title={tr("More actions", "Más acciones")} aria-label={tr("More actions", "Más acciones")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, tr("More actions", "Más acciones"), moreItems)}><Icon name="more" size={17} /></button>
       <span class="grow" data-tauri-drag-region></span>
     </div>
@@ -206,7 +203,7 @@
           <Icon name="alert" size={22} />
           <p class="title">{tr("Couldn’t open this message", "No se pudo abrir este mensaje")}</p>
           <p class="detail">{mail.detailError}</p>
-          <button class="btn" type="button" onclick={() => mail.openUid !== null && mail.open(mail.openUid)}>{tr("Try again", "Intentar de nuevo")}</button>
+          <button class="btn" type="button" onclick={() => mail.openKey !== null && mail.open(mail.openKey)}>{tr("Try again", "Intentar de nuevo")}</button>
         </div>
       {:else if detail}
         <article>
@@ -304,18 +301,6 @@
   {/if}
 </section>
 
-<!-- With the reading pane hidden the list is not on screen, so the reader asks itself. -->
-{#if mail.pendingDelete && view.pane === "hidden"}
-  {@const text = permanentDeleteText(mail.pendingDelete.length)}
-  <ConfirmDialog
-    title={tr(text.title.en, text.title.es)}
-    message={tr(text.message.en, text.message.es)}
-    confirmLabel={tr(text.confirm.en, text.confirm.es)}
-    danger
-    onconfirm={() => void mail.confirmDelete()}
-    oncancel={() => (mail.pendingDelete = null)}
-  />
-{/if}
 
 {#if menu}
   <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.live ? moveTargets : menu.items} onclose={() => (menu = null)} />

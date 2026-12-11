@@ -8,9 +8,11 @@ import type {
   DraftRef,
   DraftSaved,
   Folder,
+  FolderRef,
   Identity,
   MessageDetail,
   MessagePage,
+  MessageRef,
   MessageSummary,
   NewPasswordAccount,
   OutgoingMessage,
@@ -277,6 +279,30 @@ function mockAddresses(list: string[]): Address[] {
 
 const MOCK_UID_VALIDITY = 1;
 
+/** A typed IPC error, like the backend's `AppError` (`kind` is what the interface reads; `message` is for logs). */
+function appError(kind: string, message: string, detail?: string) {
+  return { kind, message, ...(detail === undefined ? {} : { detail }) };
+}
+
+/** Like the backend's single `select_bound`: a ref needs a generation and it must be the current one. */
+function checkRef(ref: { uidValidity?: unknown } | null | undefined) {
+  if (!ref || typeof ref.uidValidity !== "number") throw appError("invalid", "A message ref needs its UIDVALIDITY");
+  if (ref.uidValidity !== MOCK_UID_VALIDITY) throw appError("stale_folder", "The folder changed on the server");
+}
+
+/** The refs of a command, all validated; they must share one folder. */
+function refsOf(args: Args): MessageRef[] {
+  const refs = args.refs as MessageRef[] | undefined;
+  if (!refs?.length) throw appError("invalid", "No messages given");
+  for (const ref of refs) checkRef(ref);
+  if (refs.some((r) => r.accountId !== refs[0].accountId || r.folder !== refs[0].folder)) throw appError("invalid", "Refs from several folders");
+  return refs;
+}
+
+function refOf(accountId: string, folder: string, uid: number): MessageRef {
+  return { accountId, folder, uidValidity: MOCK_UID_VALIDITY, uid };
+}
+
 let headerCacheEnabled = true;
 
 /** Removes the draft only when it is exactly this account's message in this folder generation. */
@@ -416,10 +442,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "folder_snapshot":
       return { count: folderMessages(str(args, "accountId"), str(args, "folder")).length, uidValidity: MOCK_UID_VALIDITY };
     case "empty_folder": {
-      const accountId = str(args, "accountId");
-      const folder = str(args, "folder");
-      if (typeof args.expectedUidValidity !== "number") throw "The folder version is required to empty a folder";
-      if (args.expectedUidValidity !== MOCK_UID_VALIDITY) throw "The folder changed on the server; refresh the list and try again";
+      const target = args.folder as FolderRef;
+      checkRef(target);
+      const { accountId, folder } = target;
       const role = resolvedFolders(accountId).find((f) => f.path === folder)?.role;
       if (role !== "trash" && role !== "junk") throw "Only Trash and Junk folders can be emptied";
       const count = folderMessages(accountId, folder).length;
@@ -437,7 +462,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const page = Number(args.page);
       const pageSize = Number(args.pageSize);
       const slice = list.slice(page * pageSize, page * pageSize + pageSize).map(summary);
-      return { folder: str(args, "folder"), total: list.length, page, pageSize, messages: slice } satisfies MessagePage;
+      return { folder: str(args, "folder"), total: list.length, page, pageSize, uidValidity: MOCK_UID_VALIDITY, messages: slice } satisfies MessagePage;
     }
     case "cached_messages": {
       const rows = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).map(summary);
@@ -571,7 +596,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
           m.text.toLowerCase().includes(q),
       );
       const messages = list.slice(0, 100).map(summary);
-      return { folder: str(args, "folder"), total: messages.length, page: 0, pageSize: 100, messages };
+      return { folder: str(args, "folder"), total: messages.length, page: 0, pageSize: 100, uidValidity: MOCK_UID_VALIDITY, messages } satisfies MessagePage;
     }
     case "list_trusted_senders":
       return [...trusted];
@@ -590,18 +615,20 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "get_message":
     case "get_print_message": {
-      if (command === "get_message" && typeof args.expectedUidValidity === "number" && args.expectedUidValidity !== MOCK_UID_VALIDITY) throw "The folder changed on the server; refresh the list and try again";
-      const m = folderMessages(str(args, "accountId"), str(args, "folder")).find((x) => x.uid === args.uid);
-      if (!m) throw "Message not found";
+      const ref = args.ref as MessageRef;
+      checkRef(ref);
+      const m = folderMessages(ref.accountId, ref.folder).find((x) => x.uid === ref.uid);
+      if (!m) throw appError("not_found", "Message not found");
       if (command === "get_message") m.seen = true;
       const hasRemote = /<img\b[^>]*\bsrc="https?:/i.test(m.html);
       // Like the backend: never in Junk, even for trusted senders.
-      const inJunk = resolvedFolders(str(args, "accountId")).some((f) => f.path === str(args, "folder") && f.role === "junk");
+      const inJunk = resolvedFolders(ref.accountId).some((f) => f.path === ref.folder && f.role === "junk");
       const allow = command === "get_message" && !inJunk && (args.allowRemoteImages === true || trusted.includes(m.from[0]?.email.toLowerCase() ?? ""));
       const html = hasRemote && !allow ? m.html.replace(/<img\b[^>]*\bsrc="https?:[^>]*>/gi, "") : m.html;
       return {
+        ref,
         uid: m.uid,
-        folder: str(args, "folder"),
+        folder: ref.folder,
         subject: m.subject,
         from: m.from,
         to: m.to,
@@ -623,8 +650,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       } satisfies MessageDetail;
     }
     case "set_flag": {
-      const list = folderMessages(str(args, "accountId"), str(args, "folder"));
-      const uids = args.uids as number[];
+      const refs = refsOf(args);
+      const list = folderMessages(refs[0].accountId, refs[0].folder);
+      const uids = refs.map((r) => r.uid);
       for (const m of list) {
         if (!uids.includes(m.uid)) continue;
         if (args.flag === "seen") m.seen = Boolean(args.enabled);
@@ -634,12 +662,13 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     }
     case "move_across_accounts": {
-      const sourceAccount = str(args, "sourceAccountId");
-      const sourceFolder = str(args, "sourceFolder");
+      const refs = refsOf(args);
+      const sourceAccount = refs[0].accountId;
+      const sourceFolder = refs[0].folder;
       const targetAccount = str(args, "targetAccountId");
       const targetFolder = str(args, "targetFolder");
       const list = folderMessages(sourceAccount, sourceFolder);
-      const uids = args.uids as number[];
+      const uids = refs.map((r) => r.uid);
       const moved = list.filter((m) => uids.includes(m.uid));
       store.set(`${sourceAccount}|${sourceFolder}`, list.filter((m) => !uids.includes(m.uid)));
       folderMessages(targetAccount, targetFolder).push(...moved.map((m) => ({ ...m, accountId: targetAccount, folder: targetFolder, uid: nextUid++ })));
@@ -647,21 +676,17 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "move_messages":
     case "delete_messages": {
-      const accountId = str(args, "accountId");
-      const folder = str(args, "folder");
+      const refs = refsOf(args);
+      const accountId = refs[0].accountId;
+      const folder = refs[0].folder;
       const trashPath = resolvedFolders(accountId).find((f) => f.role === "trash")?.path ?? null;
       // Like the backend: with no known Trash nothing is deleted or hidden.
-      if (command === "delete_messages" && !trashPath) throw "special-folder-missing:trash";
-      if (command === "delete_messages" && folder === trashPath && args.allowPermanent !== true) throw "confirm-permanent-delete";
-      if (command === "delete_messages" && folder !== trashPath && typeof args.expectedUidValidity === "number" && args.expectedUidValidity !== MOCK_UID_VALIDITY) throw "The folder changed on the server; refresh the list and try again";
-      if (command === "delete_messages" && folder === trashPath) {
-        if (typeof args.expectedUidValidity !== "number") throw "Could not confirm that the messages are still the same ones; refresh the list and try again. Nothing was deleted.";
-        if (args.expectedUidValidity !== MOCK_UID_VALIDITY) throw "The folder changed on the server; refresh the list and try again";
-      }
+      if (command === "delete_messages" && !trashPath) throw appError("special_folder_missing", "No Trash folder", "trash");
+      if (command === "delete_messages" && folder === trashPath && args.allowPermanent !== true) throw appError("confirm_permanent_delete", "Permanent delete needs confirmation");
       const outcome = command === "delete_messages" ? (folder === trashPath ? "deleted" : "trashed") : null;
       const target = command === "delete_messages" ? (trashPath as string) : str(args, "target");
       const list = folderMessages(accountId, folder);
-      const uids = args.uids as number[];
+      const uids = refs.map((r) => r.uid);
       const moved = list.filter((m) => uids.includes(m.uid));
       store.set(
         `${accountId}|${folder}`,
@@ -675,14 +700,15 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return outcome;
     }
     case "report_spam": {
-      const accountId = str(args, "accountId");
-      const folder = str(args, "folder");
+      const refs = refsOf(args);
+      const accountId = refs[0].accountId;
+      const folder = refs[0].folder;
       const spam = args.spam === true;
       const junkPath = resolvedFolders(accountId).find((f) => f.role === "junk")?.path ?? null;
-      if (spam && !junkPath) throw "special-folder-missing:junk";
+      if (spam && !junkPath) throw appError("special_folder_missing", "No Junk folder", "junk");
       const target = spam ? (junkPath as string) : "INBOX";
       const list = folderMessages(accountId, folder);
-      const uids = args.uids as number[];
+      const uids = refs.map((r) => r.uid);
       const moved = list.filter((m) => uids.includes(m.uid));
       store.set(`${accountId}|${folder}`, list.filter((m) => !uids.includes(m.uid)));
       folderMessages(accountId, target).push(...moved.map((m) => ({ ...m, seen: spam ? true : m.seen, uid: nextUid++ })));
@@ -727,9 +753,11 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       } satisfies DraftSaved;
     }
     case "get_draft": {
-      const accountId = str(args, "accountId");
-      const m = folderMessages(accountId, "Drafts").find((x) => x.uid === args.uid);
-      if (!m) throw "Message no longer exists";
+      const draftRef = args.draft as DraftRef;
+      checkRef(draftRef);
+      const accountId = draftRef.accountId;
+      const m = folderMessages(accountId, "Drafts").find((x) => x.uid === draftRef.uid);
+      if (!m) throw appError("not_found", "Message no longer exists");
       const extra = draftExtras.get(m.uid);
       // Same consent as the reader: remote images only when approved.
       const hasRemote = /<img\b[^>]*\bsrc="https?:/i.test(m.html);
@@ -738,6 +766,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return {
         draft: { accountId, folder: "Drafts", uid: m.uid, uidValidity: MOCK_UID_VALIDITY },
         message: {
+          ref: refOf(accountId, "Drafts", m.uid),
           uid: m.uid, folder: "Drafts", subject: m.subject, from: m.from, to: m.to, cc: m.cc, replyTo: [], date: m.date,
           messageId: m.messageId, references: [], html, text: m.text, attachments: [],
           remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",

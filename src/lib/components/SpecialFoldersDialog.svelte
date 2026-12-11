@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { tr } from "#lib/locale.svelte";
   import { mail } from "#lib/store.svelte";
   import { duplicateError, mappableFolders, roleLabel, roleQuestion, SPECIAL_ROLES, withRole } from "#lib/special-folders";
@@ -37,7 +38,7 @@
         folders = mappableFolders(list);
         draft = { ...loaded.mapping };
       },
-      (error) => { loadError = errorMessage(error); },
+      (error) => { loadError = userMessage(error); },
     );
   });
 
@@ -66,7 +67,7 @@
       if (changed) await mail.saveSpecialFolders(accountId, draft);
       onclose(true);
     } catch (error) {
-      saveError = errorMessage(error);
+      saveError = userMessage(error);
     } finally {
       saving = false;
     }
