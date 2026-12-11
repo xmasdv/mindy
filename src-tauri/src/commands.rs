@@ -479,7 +479,7 @@ pub fn send_test_notification(
         Locale::En => ("Mindy", "Test notification: notifications are working."),
         Locale::Es419 => ("Mindy", "Notificación de prueba: las notificaciones funcionan."),
     };
-    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None };
+    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None, attribution: None, labels: None, uid_validity: None };
     crate::notifications::show_logged(&app, "-", 0, &notice)
         .map_err(|e| AppError::Invalid(format!("Could not show the notification: {e}")))
 }
@@ -591,6 +591,61 @@ pub async fn set_flag(
         eprintln!("mindy: could not update the header index: {e}");
     }
     Ok(())
+}
+
+/// A toast button that changes mail: \Flagged, or a move to Trash. Both are
+/// bound to the UIDVALIDITY the toast was shown under and refused without it.
+/// Delete only ever moves to the Trash folder with the server's native MOVE
+/// (never an EXPUNGE, so it refuses when the server lacks MOVE, there is no
+/// Trash, or the message is already in it).
+pub async fn run_toast_action(app: &AppHandle, kind: crate::notifications::ToastActionKind, target: &crate::notifications::ToastTarget) -> AppResult<()> {
+    use crate::notifications::ToastActionKind;
+    let validity = target.uid_validity.ok_or_else(|| {
+        AppError::Invalid("Could not confirm that the message is still the same one; open it in Mindy instead".into())
+    })?;
+    let state = app.state::<AppState>();
+    let cache = app.state::<CacheStore>();
+    let (account_id, folder, uid) = (&target.account_id, &target.folder, target.uid);
+    match kind {
+        ToastActionKind::Reply => Err(AppError::Invalid("Reply is handled by the interface".into())),
+        ToastActionKind::Flag => {
+            state
+                .with_session(account_id, |s| {
+                    let folder = folder.clone();
+                    Box::pin(async move { imap::set_flag_checked(s, &folder, &[uid], "flagged", true, Some(validity)).await })
+                })
+                .await?;
+            if let Err(e) = cache.set_flag(account_id, folder, &[uid], "flagged", true) {
+                eprintln!("mindy: could not update the header index: {e}");
+            }
+            Ok(())
+        }
+        ToastActionKind::Delete => {
+            state
+                .with_session_once(account_id, |s| {
+                    let folder = folder.clone();
+                    Box::pin(async move {
+                        // Toasts only ever use the server's own MOVE (move_native_checked
+                        // refuses without it), never COPY + STORE + EXPUNGE.
+                        let folders = imap::list_folders(s).await?;
+                        let trash = folders
+                            .iter()
+                            .find(|f| f.role.as_deref() == Some("trash"))
+                            .map(|f| f.path.clone())
+                            .ok_or_else(|| AppError::Invalid("There is no Trash folder, so nothing was deleted".into()))?;
+                        if trash == folder {
+                            return Err(AppError::Invalid("The message is already in the Trash".into()));
+                        }
+                        imap::move_native_checked(s, &folder, &[uid], &trash, validity).await
+                    })
+                })
+                .await?;
+            if let Err(e) = cache.forget_messages(account_id, folder, &[uid]) {
+                eprintln!("mindy: could not update the header index: {e}");
+            }
+            Ok(())
+        }
+    }
 }
 
 #[tauri::command]
