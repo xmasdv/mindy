@@ -10,6 +10,8 @@ import type { Account, Identity, MessageDetail } from "./types";
 import composer from "./components/Composer.svelte?raw";
 import inlineComposer from "./components/InlineComposer.svelte?raw";
 import reader from "./components/Reader.svelte?raw";
+import chips from "./components/RecipientChips.svelte?raw";
+import editorSrc from "./components/RichTextEditor.svelte?raw";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
@@ -105,9 +107,57 @@ describe("pop-out handoff", () => {
 
 describe("markup", () => {
   it("the reader hosts the inline composer between the header and the body", () => {
-    expect(inlineComposer).toContain("<Composer draft={mail.compose} inline />");
-    expect(reader).toMatch(/<InlineComposer \/>[\s\S]*class="body"/);
-    expect(reader.indexOf("<InlineComposer />")).toBeGreaterThan(reader.indexOf('class="meta"'));
+    expect(inlineComposer).toContain("<Composer draft={mail.compose} inline {cmdTarget} />");
+    expect(reader).toMatch(/<InlineComposer cmdTarget=\{cmdSlot\} \/>[\s\S]*class="body"/);
+    expect(reader.indexOf("<InlineComposer")).toBeGreaterThan(reader.indexOf('class="meta"'));
+  });
+
+  it("the command bar replaces the reader toolbar while replying", () => {
+    expect(reader).toContain("const composing = $derived(!!detail && !!mail.compose && mail.composeInline)");
+    expect(reader).toMatch(/\{#if composing\}\s*<div class="toolbar cmd-slot" bind:this=\{cmdSlot\}/);
+    expect(reader).toContain('<div class="toolbar" hidden={composing}');
+    const bar = composer.slice(composer.indexOf('class="cmdbar"'), composer.indexOf('<form class="panel"'));
+    for (const label of ['"Send", "Enviar"', '"Attach", "Adjuntar"', '"Signature", "Firma"', '"Format", "Formato"', '"Discard", "Descartar"', '"Draft saved", "Borrador guardado"']) {
+      expect(bar).toContain(label);
+    }
+    expect(bar).toContain("showFormat = !showFormat");
+    expect(composer).toContain('tr("Open in window", "Abrir en ventana")');
+    expect(composer).toContain("mail.popOutCompose");
+    expect(composer).toContain('inline && event.key === "Escape"');
+  });
+
+  it("hides the original's own header and body while replying, since it is shown under the reply", () => {
+    expect(reader).toMatch(/\{#if !composing\}\s*<h2 class="subject">/);
+    expect(reader).toMatch(/\{#if !composing\}\s*\{#if detail.attachments.length\}/);
+  });
+
+  it("the inline composer is flush: no card, no border, no shadow, no inner scroll", () => {
+    const css = composer.slice(composer.indexOf("<style>"));
+    const rule = css.match(/\n\s*\.inline-composer \{[^}]*\}/)![0];
+    expect(rule).not.toMatch(/border|shadow|overflow|background/);
+    expect(css).not.toContain(".inline-composer .editor-wrap");
+    const inlineForm = composer.slice(composer.indexOf("{#snippet inlineForm()}"), composer.indexOf("{#if active}"));
+    expect(inlineForm).toContain("<RichTextEditor flush hideQuote");
+    expect(inlineForm).not.toContain("<header");
+    expect(inlineForm).not.toContain("<footer");
+    expect(inlineForm).not.toContain('aria-label={tr("Close", "Cerrar")}');
+    expect(editorSrc).toMatch(/\.flush \.surface \{\s*overflow: visible;/);
+  });
+
+  it("subject is a heading-styled input and recipients are one chip row per field", () => {
+    expect(composer).toMatch(/<input class="subject-line" bind:value=\{draft.subject\}/);
+    expect(composer).toContain('<RecipientChips label={tr("To", "Para")}');
+    expect(composer).toContain('<RecipientChips label="Cc"');
+    expect(composer).toContain("{#if showCc}");
+    expect(chips).toContain("<RecipientInput");
+    expect(chips).toContain('aria-label={`${tr("Remove", "Quitar")} ${p.name}`}');
+  });
+
+  it("collapses the original to three lines and expands it with Mostrar todo", () => {
+    expect(composer).toContain('Mensaje original de ${original.sender}');
+    expect(composer).toContain("-webkit-line-clamp: 3");
+    expect(composer).toContain('tr("Show all", "Mostrar todo")');
+    expect(composer).toMatch(/\{#if showOriginal\}[\s\S]*<MessageFrame html=\{original.html\}[\s\S]*\{:else\}\s*<div class="clamp">/);
   });
 
   it("offers Abrir en ventana inline only, and Esc closes it", () => {
@@ -116,13 +166,17 @@ describe("markup", () => {
     expect(composer).toContain("mail.popOutCompose");
   });
 
-  it("has no separate Identity row and keeps Send and Discard in the footer", () => {
+  it("has no separate Identity row; the modal keeps Send and Discard in its footer", () => {
     expect(composer).not.toContain('"Identidad"');
     const footer = composer.slice(composer.indexOf("<footer>"), composer.indexOf("</footer>"));
     expect(footer).toContain('"Enviar"');
     expect(footer).toContain('"Descartar"');
     expect(footer).not.toContain('"Adjuntar"');
-    expect(composer).toMatch(/<RichTextEditor[\s\S]*snippet extra\(\)[\s\S]*"Adjuntar"/);
+    expect(composer).toMatch(/<RichTextEditor content[\s\S]*snippet extra\(\)[\s\S]*"Adjuntar"/);
+  });
+
+  it("the From line only shows when there is a choice", () => {
+    expect(composer).toMatch(/\{#if senderShown\}\s*<label class="rl from">/);
   });
 
   it("attachment chips have a visible Abrir button besides double-click", () => {

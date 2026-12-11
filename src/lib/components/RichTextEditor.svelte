@@ -19,6 +19,12 @@
     onready?: (editor: Editor) => void;
     /** Extra toolbar controls, shown after the formatting buttons (attach). */
     extra?: Snippet;
+    /** Show the formatting row (inline replies toggle it from their command bar). */
+    showToolbar?: boolean;
+    /** Flush with the page: grows with its content and never scrolls on its own. */
+    flush?: boolean;
+    /** Keep the quoted original in the document but do not show it (it is shown below the editor instead). */
+    hideQuote?: boolean;
   }
   let {
     content,
@@ -29,6 +35,9 @@
     onchange,
     onready,
     extra,
+    showToolbar = true,
+    flush = false,
+    hideQuote = false,
   }: Props = $props();
 
   let host: HTMLDivElement;
@@ -188,7 +197,8 @@
   </svg>
 {/snippet}
 
-<div class="editor" class:disabled>
+<div class="editor" class:disabled class:flush class:hideQuote>
+  {#if showToolbar}
   <div class="toolbar" role="toolbar" aria-label={tr("Formatting", "Formato")}>
     <button type="button" class="icon-btn" class:active={active("bold")} aria-pressed={active("bold")} title={tr("Bold (Ctrl+B)", "Negrita (Ctrl+B)")} aria-label={tr("Bold", "Negrita")} {disabled} onclick={() => run((c) => c.toggleBold())}><b>B</b></button>
     <button type="button" class="icon-btn" class:active={active("italic")} aria-pressed={active("italic")} title={tr("Italic (Ctrl+I)", "Cursiva (Ctrl+I)")} aria-label={tr("Italic", "Cursiva")} {disabled} onclick={() => run((c) => c.toggleItalic())}><i>I</i></button>
@@ -202,8 +212,9 @@
     <button type="button" class="icon-btn" title={tr("Insert image", "Insertar imagen")} aria-label={tr("Insert image", "Insertar imagen")} {disabled} onclick={() => imageInput.click()}>{@render glyph("image")}</button>
     <button type="button" class="icon-btn" title={tr("Clear formatting", "Borrar formato")} aria-label={tr("Clear formatting", "Borrar formato")} {disabled} onclick={() => run((c) => c.clearNodes().unsetAllMarks())}>{@render glyph("clear")}</button>
     {#if extra}<span class="sep" aria-hidden="true"></span>{@render extra()}{/if}
-    <input bind:this={imageInput} class="sr-only" type="file" accept="image/*" tabindex="-1" aria-hidden="true" onchange={pickImage} />
   </div>
+  {/if}
+  <input bind:this={imageInput} class="sr-only" type="file" accept="image/*" tabindex="-1" aria-hidden="true" onchange={pickImage} />
 
   {#if linkOpen}
     <!-- A div, not a form: the editor lives inside the composer's form. -->
@@ -271,6 +282,24 @@
     min-height: 0;
     overflow-y: auto;
     cursor: text;
+  }
+  .flush {
+    flex: none;
+  }
+  .flush .surface {
+    overflow: visible;
+  }
+  .flush .toolbar {
+    padding: 4px 0;
+    border-top: 0;
+    background: transparent;
+  }
+  .flush .surface :global(.prose) {
+    min-height: 9.5em;
+    padding: var(--space-4) 0 var(--space-4);
+  }
+  .hideQuote .surface :global([data-mindy-quote]) {
+    display: none;
   }
   .disabled .surface {
     opacity: 0.7;

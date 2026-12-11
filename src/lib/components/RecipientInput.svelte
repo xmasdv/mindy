@@ -4,8 +4,8 @@
   import { suggestionsForAccount, insertSuggestion, recipientRange } from "#lib/recipient-suggestions";
   import type { Address } from "#lib/types";
 
-  let { label, id, value = $bindable(), input = $bindable(), memory, accountId, disabled = false, placeholder = "" }: {
-    label: string; id: string; value: string; input?: HTMLInputElement; memory: Record<string, Address[]>; accountId: string; disabled?: boolean; placeholder?: string;
+  let { label, id, value = $bindable(), input = $bindable(), memory, accountId, disabled = false, placeholder = "", oncommit }: {
+    label: string; id: string; value: string; input?: HTMLInputElement; memory: Record<string, Address[]>; accountId: string; disabled?: boolean; placeholder?: string; oncommit?: () => void;
   } = $props();
   const listId = $derived(`recipients-${id}`);
   let focused = $state(false);
@@ -31,6 +31,7 @@
     input?.focus();
     input?.setSelectionRange(result.cursor, result.cursor);
     cursor = result.cursor;
+    oncommit?.();
   }
   function keydown(event: KeyboardEvent) {
     if (!open) return;

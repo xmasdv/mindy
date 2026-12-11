@@ -3,7 +3,7 @@
   import type { Editor } from "@tiptap/core";
   import { api, errorMessage, isTauri } from "#lib/api";
   import { applySignature, composeHtml } from "#lib/editor/extensions";
-  import { formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
+  import { addressLabel, formatFullDate, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
   import { mail } from "#lib/store.svelte";
   import { createUndoSend, UNDO_SEND_MS } from "#lib/undo-send";
   import { showUndoSendToast } from "#lib/compose-undo";
@@ -16,14 +16,17 @@
   import { onMount, untrack } from "svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
+  import MessageFrame from "./MessageFrame.svelte";
+  import Menu, { type MenuItem } from "./Menu.svelte";
   import Modal from "./Modal.svelte";
+  import RecipientChips from "./RecipientChips.svelte";
   import RichTextEditor from "./RichTextEditor.svelte";
   import RecipientInput from "./RecipientInput.svelte";
 
   /** Same limit the backend enforces on the attachments of one message. */
   const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
-  let { draft: initial, inline = false }: { draft: ComposeDraft; inline?: boolean } = $props();
+  let { draft: initial, inline = false, cmdTarget = null }: { draft: ComposeDraft; inline?: boolean; cmdTarget?: HTMLElement | null } = $props();
 
   // The page mounts one composer for every draft; while the reply is inline in the
   // reader, that one stays idle and the reader's own (inline) composer does the work.
@@ -35,6 +38,12 @@
   const start = untrack(() => $state.snapshot(initial)) as ComposeDraft;
   let draft = $state<ComposeDraft>({ ...start, references: [...start.references] });
   let showCcBcc = $state(handoff?.showCcBcc ?? !!(start.cc || start.bcc));
+  // Inline replies show Cc and Bcc as separate rows, each only when used or asked for.
+  let showCc = $state(!!start.cc || (handoff?.showCcBcc ?? false));
+  let showBcc = $state(!!start.bcc || (handoff?.showCcBcc ?? false));
+  let showFormat = $state(false);
+  let showOriginal = $state(false);
+  let menu = $state<{ x: number; y: number; label: string; items: MenuItem[] } | null>(null);
   let sending = $state(false);
   let pending = $state(false);
   let uncertain = $state(false);
@@ -191,6 +200,53 @@
     });
   }
 
+  /** Moves a node into another element for as long as it lives (the reader's toolbar slot). */
+  function portal(node: HTMLElement, target: HTMLElement) {
+    target.appendChild(node);
+    return { destroy: () => node.remove() };
+  }
+
+  function openMenu(event: MouseEvent, label: string, items: MenuItem[]) {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = { x: rect.left, y: rect.bottom + 4, label, items };
+  }
+
+  // A row holding recipients is never hidden: they would be sent unseen.
+  function toggleCc() {
+    showCc = !showCc || !!draft.cc.trim();
+  }
+  function toggleBcc() {
+    showBcc = !showBcc || !!draft.bcc.trim();
+  }
+
+  function signatureItems(): MenuItem[] {
+    const none: MenuItem = { label: tr("No signature", "Sin firma"), icon: signatureId === "" ? "check" : undefined, run: () => chooseSignature("") };
+    return [none, ...mail.signatures.map((s): MenuItem => ({ label: s.name, icon: signatureId === s.id ? "check" : undefined, run: () => chooseSignature(s.id) }))];
+  }
+
+  function moreItems(): MenuItem[] {
+    return [
+      { label: tr("Open in window", "Abrir en ventana"), icon: "compose", run: () => void popOut() },
+      { label: showCc ? tr("Hide Cc", "Ocultar Cc") : tr("Show Cc", "Mostrar Cc"), run: toggleCc },
+      { label: showBcc ? tr("Hide Bcc", "Ocultar Cco") : tr("Show Bcc", "Mostrar Cco"), run: toggleBcc },
+    ];
+  }
+
+  /** Plain-text excerpt of the original message, for the collapsed view. */
+  const original = $derived.by(() => {
+    const detail = mail.detail;
+    if (!inline || !detail) return null;
+    let text = detail.text?.trim() ?? "";
+    if (!text && detail.html.trim()) text = (new DOMParser().parseFromString(detail.html, "text/html").body.textContent ?? "").trim();
+    return {
+      sender: addressLabel(detail.from[0]) || tr("(unknown sender)", "(remitente desconocido)"),
+      date: formatFullDate(detail.date),
+      subject: detail.subject,
+      html: detail.html.trim() ? detail.html : "",
+      text,
+    };
+  });
+
   function close() {
     finished = true;
     mail.closeCompose();
@@ -211,7 +267,7 @@
       forwarded: $state.snapshot(forwarded) as ForwardChip[],
       saved: binding.forAccount(draft.accountId),
       savedKey,
-      showCcBcc,
+      showCcBcc: showCcBcc || showCc || showBcc,
       imagesBlocked,
     });
     finished = true;
@@ -524,6 +580,43 @@
   }
 </script>
 
+{#snippet extras()}
+    {#if files.length || forwarded.length}
+      <ul class="chips" aria-label={tr("Attachments", "Archivos adjuntos")}>
+        {#each forwarded as chip (chip.index)}
+          <li class="chip">
+            <Icon name="paperclip" size={13} />
+            <span class="chip-name" title={chip.filename}>{chip.filename}</span>
+            <span class="chip-size">{formatSize(chip.size)}</span>
+            <button type="button" class="chip-x" aria-label={`${tr("Remove", "Quitar")} ${chip.filename}`} disabled={sending} onclick={() => void removeForwarded(chip.index)}><Icon name="x" size={12} /></button>
+          </li>
+        {/each}
+        {#each files as file (file.path)}
+          <li class="chip">
+            <Icon name="paperclip" size={13} />
+            <span class="chip-name" title={file.path}>{file.name}</span>
+            <span class="chip-size">{formatSize(file.size)}</span>
+            <button type="button" class="chip-x" aria-label={`${tr("Remove", "Quitar")} ${file.name}`} disabled={sending} onclick={() => void removeFile(file.path)}><Icon name="x" size={12} /></button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if overLimit}
+      <p class="note warn"><Icon name="alert" size={14} /> {tr(`Attachments total ${formatSize(attachmentBytes)}; the limit is 25 MB. Remove some files to send.`, `Los archivos adjuntos suman ${formatSize(attachmentBytes)}; el límite es 25 MB. Quita algunos archivos para enviar.`)}</p>
+    {/if}
+    {#if imagesBlocked}
+      <div class="note" role="status">
+        <Icon name="alert" size={14} />
+        <span>{tr("Remote images in this draft are hidden. Saving is paused until you choose.", "Las imágenes remotas de este borrador están ocultas. El guardado queda en pausa hasta que elijas.")}</span>
+        <button class="btn small" type="button" onclick={showImages} disabled={imagesBusy || stateKey() !== savedKey}>{tr("Show images", "Mostrar imágenes")}</button>
+        <button class="btn small" type="button" onclick={removeImages}>{tr("Remove images and continue", "Quitar imágenes y continuar")}</button>
+      </div>
+    {/if}
+    {#if error}
+      <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
+    {/if}
+{/snippet}
+
 {#snippet form()}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <form
@@ -537,12 +630,6 @@
     <header>
       <h2>{titles[draft.mode]}</h2>
       <span class="grow"></span>
-      {#if inline}
-        <button class="btn quiet small" type="button" onclick={() => void popOut()} disabled={sending || closing || !editorReady} title={tr("Continue in a separate window", "Continuar en una ventana aparte")}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
-          {tr("Open in window", "Abrir en ventana")}
-        </button>
-      {/if}
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={requestClose} disabled={(sending && !pending) || closing}><Icon name="x" /></button>
     </header>
 
@@ -605,40 +692,7 @@
       <div class="body-loading" aria-busy="true"></div>
     {/if}
 
-    {#if files.length || forwarded.length}
-      <ul class="chips" aria-label={tr("Attachments", "Archivos adjuntos")}>
-        {#each forwarded as chip (chip.index)}
-          <li class="chip">
-            <Icon name="paperclip" size={13} />
-            <span class="chip-name" title={chip.filename}>{chip.filename}</span>
-            <span class="chip-size">{formatSize(chip.size)}</span>
-            <button type="button" class="chip-x" aria-label={`${tr("Remove", "Quitar")} ${chip.filename}`} disabled={sending} onclick={() => void removeForwarded(chip.index)}><Icon name="x" size={12} /></button>
-          </li>
-        {/each}
-        {#each files as file (file.path)}
-          <li class="chip">
-            <Icon name="paperclip" size={13} />
-            <span class="chip-name" title={file.path}>{file.name}</span>
-            <span class="chip-size">{formatSize(file.size)}</span>
-            <button type="button" class="chip-x" aria-label={`${tr("Remove", "Quitar")} ${file.name}`} disabled={sending} onclick={() => void removeFile(file.path)}><Icon name="x" size={12} /></button>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-    {#if overLimit}
-      <p class="note warn"><Icon name="alert" size={14} /> {tr(`Attachments total ${formatSize(attachmentBytes)}; the limit is 25 MB. Remove some files to send.`, `Los archivos adjuntos suman ${formatSize(attachmentBytes)}; el límite es 25 MB. Quita algunos archivos para enviar.`)}</p>
-    {/if}
-    {#if imagesBlocked}
-      <div class="note" role="status">
-        <Icon name="alert" size={14} />
-        <span>{tr("Remote images in this draft are hidden. Saving is paused until you choose.", "Las imágenes remotas de este borrador están ocultas. El guardado queda en pausa hasta que elijas.")}</span>
-        <button class="btn small" type="button" onclick={showImages} disabled={imagesBusy || stateKey() !== savedKey}>{tr("Show images", "Mostrar imágenes")}</button>
-        <button class="btn small" type="button" onclick={removeImages}>{tr("Remove images and continue", "Quitar imágenes y continuar")}</button>
-      </div>
-    {/if}
-    {#if error}
-      <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
-    {/if}
+    {@render extras()}
 
     {#if pending && !inline}
       <!-- A modal makes the page (and its toasts) inert, so it keeps its own undo. -->
@@ -665,9 +719,101 @@
   </form>
 {/snippet}
 
+{#snippet inlineForm()}
+  <div class="inline-composer" role="region" aria-label={titles[draft.mode]}>
+    {#if cmdTarget}
+      <!-- svelte-ignore a11y_interactive_supports_focus, a11y_no_noninteractive_element_interactions -->
+      <div class="cmdbar" role="toolbar" aria-label={tr("Compose commands", "Comandos de redacción")} use:portal={cmdTarget} {onkeydown}>
+        <button class="cmd primary" type="button" onclick={() => void send()} disabled={sending || !editorReady || overLimit}>
+          {#if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={16} /> {tr("Send", "Enviar")}{/if}
+        </button>
+        <span class="sep" aria-hidden="true"></span>
+        <button class="cmd" type="button" onclick={attach} disabled={sending} title={tr("Attach files", "Adjuntar archivos")}><Icon name="paperclip" size={16} /> <span class="lbl">{tr("Attach", "Adjuntar")}</span></button>
+        <button class="cmd" type="button" aria-haspopup="menu" onclick={(e) => openMenu(e, tr("Signature", "Firma"), signatureItems())} disabled={sending || !editorReady} title={tr("Signature", "Firma")}><Icon name="compose" size={16} /> <span class="lbl">{tr("Signature", "Firma")}</span> <Icon name="chevronDown" size={12} /></button>
+        <button class={["cmd", showFormat && "on"]} type="button" aria-pressed={showFormat} onclick={() => (showFormat = !showFormat)} disabled={sending} title={tr("Formatting", "Formato")}><span class="aa" aria-hidden="true">Aa</span> <span class="lbl">{tr("Format", "Formato")}</span></button>
+        <button class="cmd icon" type="button" aria-haspopup="menu" aria-label={tr("More actions", "Más acciones")} title={tr("More actions", "Más acciones")} onclick={(e) => openMenu(e, tr("More actions", "Más acciones"), moreItems())} disabled={sending || closing}><Icon name="more" size={16} /></button>
+        <span class="grow"></span>
+        <span class="draft-status" role="status" aria-live="polite">
+          {#if draftStatus === "saving"}{tr("Saving draft…", "Guardando borrador…")}
+          {:else if draftStatus === "saved"}{tr("Draft saved", "Borrador guardado")}
+          {:else if draftStatus === "error"}<span class="warn">{tr("Draft not saved:", "No se guardó el borrador:")} {draftError}</span>{/if}
+        </span>
+        <button class="cmd danger" type="button" onclick={() => (confirm = "discard")} disabled={sending || closing}><Icon name="trash" size={16} /> <span class="lbl">{tr("Discard", "Descartar")}</span></button>
+      </div>
+    {/if}
+
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <form class="panel" onsubmit={(e) => { e.preventDefault(); void send(); }} {onkeydown}>
+      <input class="subject-line" bind:value={draft.subject} disabled={sending} aria-label={tr("Subject", "Asunto")} />
+      {#if senderShown}
+        <label class="rl from">
+          <span class="lbl-f">{tr("From", "De")}:</span>
+          <select class="bare" aria-label={tr("From", "De")} value={senderValue(draft.accountId, identityState.selectedId)} onchange={(e) => chooseSender(e.currentTarget.value)} disabled={sending || identityState.loading}>
+            {#each senders as option (option.value)}
+              <option value={option.value}>{option.label}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+      {#if identityState.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {identityState.error}</div>{/if}
+      <div class="rl">
+        <span class="lbl-f">{tr("To", "Para")}</span>
+        <RecipientChips label={tr("To", "Para")} id="to" bind:input={toEl} bind:value={draft.to} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
+        <button class="lnk" type="button" aria-pressed={showBcc} onclick={toggleBcc}>{tr("Bcc", "Cco")}</button>
+      </div>
+      {#if showCc}
+        <div class="rl">
+          <span class="lbl-f">Cc</span>
+          <RecipientChips label="Cc" id="cc" bind:value={draft.cc} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
+        </div>
+      {/if}
+      {#if showBcc}
+        <div class="rl">
+          <span class="lbl-f">{tr("Bcc", "Cco")}</span>
+          <RecipientChips label={tr("Bcc", "Cco")} id="bcc" bind:value={draft.bcc} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
+        </div>
+      {/if}
+
+      {#if editorReady}
+        <RichTextEditor flush hideQuote showToolbar={showFormat} content={initialContent} label={tr("Message body", "Cuerpo del mensaje")} disabled={sending} onchange={(html) => (editorHtml = html)} onready={editorReadyHandler} />
+      {:else}
+        <div class="body-loading" aria-busy="true"></div>
+      {/if}
+
+      {@render extras()}
+
+      {#if original}
+        <section class="orig" aria-label={tr("Original message", "Mensaje original")}>
+          <div class="divider"><span>{tr(`Original message from ${original.sender}`, `Mensaje original de ${original.sender}`)}</span></div>
+          <div class="orig-meta">{original.date}{original.subject ? ` · ${original.subject}` : ""}</div>
+          {#if showOriginal}
+            <div class="orig-full">
+              {#if original.html}
+                <MessageFrame html={original.html} title={tr(`Original message: ${original.subject}`, `Mensaje original: ${original.subject}`)} />
+              {:else}
+                <pre class="orig-text">{original.text}</pre>
+              {/if}
+            </div>
+          {:else}
+            <div class="clamp">{original.text}</div>
+          {/if}
+          <button class="lnk" type="button" aria-expanded={showOriginal} onclick={() => (showOriginal = !showOriginal)}>{showOriginal ? tr("Show less", "Mostrar menos") : tr("Show all", "Mostrar todo")}</button>
+        </section>
+      {/if}
+
+      {#if dragging}
+        <div class="drop" aria-hidden="true"><Icon name="paperclip" size={20} /> {tr("Drop files to attach", "Suelta archivos para adjuntarlos")}</div>
+      {/if}
+    </form>
+    {#if menu}
+      <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.items} onclose={() => (menu = null)} />
+    {/if}
+  </div>
+{/snippet}
+
 {#if active}
   {#if inline}
-    <div class="inline-composer" role="region" aria-label={titles[draft.mode]}>{@render form()}</div>
+    {@render inlineForm()}
   {:else}
     <Modal label={titles[draft.mode]} width="760px" onrequestclose={requestClose}>{@render form()}</Modal>
   {/if}
@@ -713,26 +859,208 @@
     flex-direction: column;
     height: min(720px, calc(100vh - 48px));
   }
+  /* Inline reply: flush with the reader, which is the only scroller. */
   .inline-composer {
-    margin: var(--space-4) 0;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-lg);
-    background: var(--surface-base);
-    box-shadow: var(--overlay-shadow);
-    overflow: hidden;
+    margin: var(--space-4) 0 0;
   }
-  .inline-composer .composer {
-    height: auto;
+  .panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+  .subject-line {
+    width: 100%;
+    margin: 0 0 var(--space-3);
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: var(--font-display);
+    font-size: var(--text-xl);
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .subject-line:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+  .rl {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 36px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .rl:focus-within {
+    border-bottom-color: var(--border-focus);
+  }
+  .lbl-f {
+    flex: none;
+    width: 36px;
+    color: var(--text-secondary);
+  }
+  .rl.from .bare {
+    height: 32px;
+  }
+  .lnk {
+    flex: none;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-link);
+    font-weight: 500;
+  }
+  .lnk:hover {
+    background: var(--action-quiet-hover);
+  }
+  .panel .chips {
+    margin: 0;
+    padding: var(--space-2) 0 0;
+    border-top: 0;
+    max-height: none;
+    overflow: visible;
+  }
+  .panel .note,
+  .panel .alert {
+    margin-left: 0;
+    margin-right: 0;
+  }
+  .orig {
+    margin-top: var(--space-2);
+    color: var(--text-secondary);
+  }
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+  .divider::before,
+  .divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border-default);
+  }
+  .divider::before {
+    flex: 0 0 16px;
+  }
+  .orig-meta {
+    margin-bottom: 8px;
+    font-size: var(--text-sm);
+  }
+  .clamp {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: var(--text-md);
+  }
+  .orig-text {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: inherit;
+  }
+  .orig .lnk {
+    margin: 6px 0 0 -6px;
+  }
+  /* Command bar: lives in the reader's toolbar slot while replying. */
+  .cmdbar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+  }
+  .cmd {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-primary);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .cmd:hover:not(:disabled) {
+    background: var(--action-quiet-hover);
+  }
+  .cmd:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: -2px;
+  }
+  .cmd:disabled {
+    opacity: 0.5;
+  }
+  .cmd.icon {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+    color: var(--text-secondary);
+  }
+  .cmd.on {
+    background: var(--nav-selected, var(--selection-rest));
+    color: var(--text-link);
+  }
+  .cmd.primary {
+    padding: 0 16px;
+    margin-right: 2px;
+    background: var(--action-primary);
+    color: var(--action-primary-text);
+    font-weight: 600;
+  }
+  .cmd.primary:hover:not(:disabled) {
+    background: var(--action-primary-hover);
+  }
+  .cmd.danger {
+    color: var(--status-danger);
+  }
+  .cmd.danger:hover:not(:disabled) {
+    background: var(--status-danger-bg);
+  }
+  .aa {
+    font-weight: 700;
+    font-size: var(--text-md);
+    letter-spacing: -0.02em;
+  }
+  .cmdbar .sep {
+    width: 1px;
+    height: 20px;
+    margin: 0 var(--space-2);
+    background: var(--border-default);
+  }
+  /* Narrow pane: icons only, except Discard, which stays a word. */
+  @container (max-width: 760px) {
+    .cmd:not(.danger) .lbl {
+      display: none;
+    }
+    /* No room for the status text: hide it rather than truncate it to "B…". */
+    .cmdbar .draft-status {
+      display: none;
+    }
+  }
+  .cmdbar .draft-status {
+    margin-right: var(--space-2);
+    min-width: 0;
+    flex: 0 1 auto;
   }
   .editor-wrap {
     display: flex;
     flex-direction: column;
     flex: 1;
     min-height: 0;
-  }
-  .inline-composer .editor-wrap {
-    flex: none;
-    height: clamp(220px, 38vh, 420px);
   }
   .attach {
     display: inline-flex;
