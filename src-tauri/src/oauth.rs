@@ -245,7 +245,7 @@ pub struct GoogleSignIn {
 /// authorization code somewhere else) and https only. Answers are read under
 /// [`MAX_RESPONSE_BYTES`] by [`send_capped`].
 fn http() -> AppResult<reqwest::Client> {
-    reqwest::Client::builder()
+    crate::tls::http_client_builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(HTTP_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())

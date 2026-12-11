@@ -10,6 +10,13 @@ use std::sync::Arc;
 
 use rustls_platform_verifier::BuilderVerifierExt;
 
+/// The only way to start an HTTPS client: it installs the TLS provider first,
+/// so no caller can build a client before one exists.
+pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
+    crate::install_tls_provider();
+    reqwest::Client::builder()
+}
+
 /// A rustls client config that verifies servers with the platform verifier.
 pub(crate) fn client_config() -> Result<rustls::ClientConfig, rustls::Error> {
     crate::install_tls_provider();

@@ -374,13 +374,12 @@ pub async fn get(url: &str, policy: &Policy) -> AppResult<Response> {
 }
 
 async fn fetch(url: &str, policy: &Policy) -> AppResult<Response> {
-    crate::install_tls_provider();
     let mut current = url::Url::parse(url.trim_matches(|c: char| c.is_ascii_whitespace()))
         .map_err(|_| refused("invalid address"))?;
     let mut redirects = 0;
     let mut response = loop {
         let pinned = vet(&current, policy).await?;
-        let mut builder = reqwest::Client::builder()
+        let mut builder = crate::tls::http_client_builder()
             .timeout(policy.timeout)
             .redirect(reqwest::redirect::Policy::none())
             // A proxy would make the connection somewhere Mindy has not vetted.
