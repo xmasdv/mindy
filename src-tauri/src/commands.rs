@@ -15,7 +15,7 @@ use crate::error::{AppError, AppResult};
 use crate::imap::{self, Credential};
 use crate::identities::{Identity, IdentityStore};
 use crate::model::{
-    Account, AttachmentFile, AuthMethod, DraftRef, Folder, FolderStatus, MessageDetail, MessagePage,
+    Account, AccountUpdate, AttachmentFile, AuthMethod, DraftRef, Folder, FolderStatus, MessageDetail, MessagePage,
     NewPasswordAccount,
     OutgoingMessage, Security, ServerConfig,
 };
@@ -143,6 +143,34 @@ pub async fn set_check_interval(
     state.set_check_minutes(&account_id, minutes).await?;
     watchers.start(&app, &account_id);
     Ok(())
+}
+
+/// Edits an account. A changed server, username or password is tested with a
+/// real sign-in before anything is saved; the account's watcher then restarts
+/// and its cached sessions are dropped so the new settings take effect.
+#[tauri::command]
+pub async fn update_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
+    input: AccountUpdate,
+) -> AppResult<Account> {
+    let st: &AppState = &state;
+    let account = st
+        .update_account(input, |account, credential| async move {
+            let mut session = st.connect_with(&account, &credential).await?;
+            let _ = session.logout().await;
+            Ok(())
+        })
+        .await?;
+    watchers.start(&app, &account.id);
+    Ok(account)
+}
+
+/// Saves the order of the accounts (sidebar, unified lists, pickers).
+#[tauri::command]
+pub async fn reorder_accounts(state: State<'_, AppState>, ids: Vec<String>) -> AppResult<Vec<Account>> {
+    state.reorder_accounts(&ids).await
 }
 
 #[tauri::command]

@@ -8,6 +8,7 @@ import { resumedDraft } from "./drafts";
 import { hasCriteria } from "./search-all";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { crossMoveProgress, crossMoveSummary, tallyResults, targetLabel, emptyTally } from "./move-targets";
+import { inOrder } from "./accounts-settings";
 import { toasts } from "./toast.svelte";
 import { SIGNATURE_UNDO_SECONDS } from "./signatures";
 import { OPEN_PROGRESS_BYTES } from "./attachment-open";
@@ -478,6 +479,17 @@ class MailStore {
     if (!this.accounts.some((a) => a.id === account.id)) this.accounts.push(account);
     toasts.success(tr(`Added ${account.email}`, `Se agregó ${account.email}`));
     await this.expandAndOpenInbox(account.id);
+  }
+
+  /** Replaces the accounts with a saved edit (name, servers) without touching the order. */
+  accountUpdated(account: Account) {
+    this.accounts = this.accounts.map((a) => (a.id === account.id ? account : a));
+  }
+
+  /** Saves a new account order; the sidebar, unified lists and pickers follow `this.accounts`. */
+  async reorderAccounts(ids: string[]) {
+    const saved = await api.reorderAccounts(ids);
+    this.accounts = inOrder(this.accounts, saved.map((a) => a.id));
   }
 
   async removeAccount(accountId: string) {

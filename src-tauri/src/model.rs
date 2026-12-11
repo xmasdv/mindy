@@ -75,6 +75,33 @@ impl std::fmt::Debug for NewPasswordAccount {
     }
 }
 
+/// Input for editing an account. `password` is only sent when the user typed
+/// a new one; blank or absent keeps the stored secret. The e-mail address and
+/// the sign-in method never change.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountUpdate {
+    pub id: String,
+    pub display_name: String,
+    pub username: String,
+    pub password: Option<String>,
+    pub imap: ServerConfig,
+    pub smtp: ServerConfig,
+}
+
+impl std::fmt::Debug for AccountUpdate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountUpdate")
+            .field("id", &self.id)
+            .field("display_name", &self.display_name)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("imap", &self.imap)
+            .field("smtp", &self.smtp)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {

@@ -214,6 +214,8 @@ pub fn run() {
             commands::google_sign_in_available,
             commands::add_password_account,
             commands::add_google_account,
+            commands::update_account,
+            commands::reorder_accounts,
             commands::remove_account,
             commands::set_check_interval,
             commands::list_folders,

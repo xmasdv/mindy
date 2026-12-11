@@ -83,6 +83,40 @@ pub fn validate_new(existing: &[Account], account: &Account) -> AppResult<()> {
     Ok(())
 }
 
+/// Checks an edited account: the same rules as a new one, where the account's
+/// own e-mail address does not count as a duplicate.
+pub fn validate_update(existing: &[Account], account: &Account) -> AppResult<()> {
+    let others: Vec<Account> = existing.iter().filter(|a| a.id != account.id).cloned().collect();
+    validate_new(&others, account)
+}
+
+/// Whether saving `new` over `old` changes anything a server login depends
+/// on, so the connection must be tested first. Name-only edits need no test.
+pub fn needs_connection_test(old: &Account, new: &Account, password_given: bool) -> bool {
+    password_given || old.username != new.username || old.imap != new.imap || old.smtp != new.smtp
+}
+
+/// Checks that `ids` lists every account exactly once and returns the
+/// accounts in that order.
+pub fn reordered(accounts: &[Account], ids: &[String]) -> AppResult<Vec<Account>> {
+    let invalid = |m: &str| Err(AppError::Invalid(m.to_string()));
+    let mut seen = std::collections::HashSet::new();
+    let mut next = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !seen.insert(id.as_str()) {
+            return invalid("Duplicate account in the new order");
+        }
+        match accounts.iter().find(|a| &a.id == id) {
+            Some(account) => next.push(account.clone()),
+            None => return invalid("Unknown account in the new order"),
+        }
+    }
+    if next.len() != accounts.len() {
+        return invalid("The new order must list every account");
+    }
+    Ok(next)
+}
+
 fn check_server(label: &str, server: &ServerConfig) -> AppResult<()> {
     if server.host.trim().is_empty() {
         return Err(AppError::Invalid(format!("{label} server host is required")));
@@ -229,6 +263,66 @@ mod tests {
         let raw = std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap();
         assert!(!raw.contains("checkMinutes"));
         assert_eq!(store.load().unwrap()[0].check_minutes, None);
+    }
+
+    #[test]
+    fn old_files_without_an_order_load_in_their_stored_order() {
+        let dir = TempDir::new();
+        let raw = r#"[
+          {"id":"b","displayName":"B","email":"b@example.com","username":"b@example.com",
+           "imap":{"host":"i","port":993,"security":"tls"},"smtp":{"host":"s","port":465,"security":"tls"},"auth":"password"},
+          {"id":"a","displayName":"A","email":"a@example.com","username":"a@example.com",
+           "imap":{"host":"i","port":993,"security":"tls"},"smtp":{"host":"s","port":465,"security":"tls"},"auth":"password"}
+        ]"#;
+        std::fs::write(dir.0.join(FILE_NAME), raw).unwrap();
+        let ids: Vec<_> = AccountStore::new(&dir.0).load().unwrap().into_iter().map(|a| a.id).collect();
+        assert_eq!(ids, vec!["b", "a"]);
+    }
+
+    #[test]
+    fn saved_array_order_is_the_account_order() {
+        let dir = TempDir::new();
+        let store = AccountStore::new(&dir.0);
+        store.save(&[account("b", "b@example.com"), account("a", "a@example.com")]).unwrap();
+        let ids: Vec<_> = store.load().unwrap().into_iter().map(|a| a.id).collect();
+        assert_eq!(ids, vec!["b", "a"]);
+    }
+
+    #[test]
+    fn updating_keeps_the_own_email_but_not_another_accounts() {
+        let existing = vec![account("a1", "ana@example.com"), account("a2", "bob@example.com")];
+        validate_update(&existing, &account("a1", "ana@example.com")).unwrap();
+        let err = validate_update(&existing, &account("a1", "bob@example.com")).unwrap_err();
+        assert_eq!(err.to_string(), "bob@example.com is already added");
+        let mut blank = account("a1", "ana@example.com");
+        blank.imap.host = " ".into();
+        assert_eq!(validate_update(&existing, &blank).unwrap_err().to_string(), "IMAP server host is required");
+    }
+
+    #[test]
+    fn only_login_relevant_changes_need_a_connection_test() {
+        let old = account("a1", "ana@example.com");
+        let mut renamed = old.clone();
+        renamed.display_name = "Other".into();
+        assert!(!needs_connection_test(&old, &renamed, false));
+        assert!(needs_connection_test(&old, &renamed, true));
+        let mut moved = old.clone();
+        moved.imap.host = "imap2.example.com".into();
+        assert!(needs_connection_test(&old, &moved, false));
+        let mut user = old.clone();
+        user.username = "ana".into();
+        assert!(needs_connection_test(&old, &user, false));
+    }
+
+    #[test]
+    fn reorder_requires_every_known_account_exactly_once() {
+        let accounts = vec![account("a", "a@example.com"), account("b", "b@example.com")];
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let next = reordered(&accounts, &ids(&["b", "a"])).unwrap();
+        assert_eq!(next.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec!["b", "a"]);
+        assert_eq!(reordered(&accounts, &ids(&["a", "a"])).unwrap_err().to_string(), "Duplicate account in the new order");
+        assert_eq!(reordered(&accounts, &ids(&["a", "zz"])).unwrap_err().to_string(), "Unknown account in the new order");
+        assert_eq!(reordered(&accounts, &ids(&["a"])).unwrap_err().to_string(), "The new order must list every account");
     }
 
     #[test]

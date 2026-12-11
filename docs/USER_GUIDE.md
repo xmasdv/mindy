@@ -8,7 +8,7 @@ Contents: [Concepts](#concepts) · [Accounts](#accounts) · [Navigating](#naviga
 
 - **Always online.** Mindy works directly on your mail server over IMAP. Nothing is downloaded to your computer: messages live in memory while the app runs and disappear when you quit. You need a network connection to read mail.
 - **What is saved locally** is settings (your account server details, how often each account checks for new mail, signatures, identities, trusted senders, language, and the notifications switch) and, unless you turn it off, an encrypted index of message headers (sender, subject, date, read/starred/answered flags and a short preview; never recipients, sizes, bodies or attachments) that makes folders open instantly. Manage it in **Settings → Privacy and security**. Passwords and tokens go in your operating system's credential store. See the [privacy model](../README.md#privacy-model).
-- **Where to find things.** The left sidebar lists accounts and folders. The middle pane is the message list. The right pane is the reader. The gear icon in the sidebar opens Settings. Settings is a window with a category list on the left (General, Appearance, Reading, Notifications, Composing, Privacy and security, Updates) and the selected category on the right; use the arrow keys to move through the list, Esc to close, and Mindy reopens the last category you used. On narrow windows the list becomes a drop-down at the top.
+- **Where to find things.** The left sidebar lists accounts and folders. The middle pane is the message list. The right pane is the reader. The gear icon in the sidebar opens Settings. Settings is a window with a category list on the left (Accounts, General, Appearance, Reading, Notifications, Composing, Privacy and security, Updates) and the selected category on the right (the first category, **Accounts**, is described below); use the arrow keys to move through the list, Esc to close, and Mindy reopens the last category you used. On narrow windows the list becomes a drop-down at the top.
 
 ## Accounts
 
@@ -25,9 +25,17 @@ The password is saved in the system credential store (Windows Credential Manager
 
 Available only in builds that include a Google OAuth client (see the [README](../README.md#enabling-google-sign-in-in-your-own-build)). Choose **Sign in with Google**; Mindy opens your default browser, and you return to the app when finished. A refresh token is stored in the credential store. While the app is in Google's testing mode only registered test users can sign in, and the sign-in expires after seven days.
 
+### Manage accounts (Settings → Accounts)
+
+**Settings → Accounts** (the first category) lists every account as a card with its color, display name, email and provider or mail server. **Add account** opens the same dialog as the sidebar.
+
+- **Edit** (⋯ menu): change the **display name** (also the sender name of that account's messages), the **username**, the **IMAP** and **SMTP** server, port and security, and the **password**. The saved password is never shown; leave the field blank to keep the current one. When you change a server, the username or the password, Mindy first signs in with the new settings; if that fails you see the error and nothing is changed or saved. Name-only edits are saved without a connection test. After saving, the account's new-mail connection restarts so the new settings apply at once. The email address cannot be changed (add the account again for a different address). Mindy uses one username for both IMAP and SMTP, and the connection test checks the IMAP server. Google accounts only allow changing the name.
+- **Delete** (⋯ menu): asks for confirmation, then removes the account from Mindy, including its saved password, rules and local index. Your mail stays on the server.
+- **Order**: drag a card, or use **Move up** / **Move down** in its ⋯ menu. The order is saved and used by the sidebar, the combined views and the account pickers (From, rules and others). Existing installations keep their current order until you change it.
+
 ### Remove an account
 
-Open the account's **options** menu in the sidebar and choose **Remove account…**. Mindy forgets the account and deletes its saved password or token from the credential store. Your mail stays on the server.
+Open the account's **options** menu in the sidebar and choose **Remove account…** (or use **Settings → Accounts → ⋯ → Delete**). Mindy forgets the account and deletes its saved password or token from the credential store. Your mail stays on the server.
 
 ## Navigating folders and the unified inbox
 

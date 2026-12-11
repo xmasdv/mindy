@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { editErrors, formFromAccount, inOrder, needsConnectionTest, providerLine, toUpdate } from "./accounts-settings";
+import { setLocale } from "./locale.svelte";
+import { dropIds, reorderedIds } from "./rules";
+import type { Account } from "./types";
+
+const account = (id: string, over: Partial<Account> = {}): Account => ({
+  id,
+  displayName: "Ana",
+  email: `${id}@example.com`,
+  username: `${id}@example.com`,
+  imap: { host: "imap.example.com", port: 993, security: "tls" },
+  smtp: { host: "smtp.example.com", port: 465, security: "tls" },
+  auth: "password",
+  ...over,
+});
+
+describe("account edit form", () => {
+  setLocale("en");
+
+  it("never prefills the password and sends blank as null", () => {
+    const form = formFromAccount(account("a"));
+    expect(form.password).toBe("");
+    expect(toUpdate(form).password).toBeNull();
+    expect(toUpdate({ ...form, password: "secret" }).password).toBe("secret");
+  });
+
+  it("trims names and hosts", () => {
+    const form = { ...formFromAccount(account("a")), displayName: "  Ana M ", imapHost: " imap.x.com " };
+    const u = toUpdate(form);
+    expect(u.displayName).toBe("Ana M");
+    expect(u.imap.host).toBe("imap.x.com");
+  });
+
+  it("validates like the add dialog", () => {
+    const form = { ...formFromAccount(account("a")), displayName: " ", imapHost: "", smtpPort: 70000, imapPort: 0, username: "" };
+    expect(Object.keys(editErrors(form, false)).sort()).toEqual(["displayName", "imapHost", "imapPort", "smtpPort", "username"]);
+    expect(editErrors(formFromAccount(account("a")), false)).toEqual({});
+  });
+
+  it("only requires a name for OAuth accounts", () => {
+    const form = { ...formFromAccount(account("g", { auth: "google-oauth" })), imapHost: "", username: "" };
+    expect(editErrors(form, true)).toEqual({});
+    expect(editErrors({ ...form, displayName: "" }, true)).toHaveProperty("displayName");
+  });
+
+  it("tests the connection only when a login detail changed", () => {
+    const a = account("a");
+    const form = formFromAccount(a);
+    expect(needsConnectionTest(a, { ...form, displayName: "New name" })).toBe(false);
+    expect(needsConnectionTest(a, { ...form, password: "x" })).toBe(true);
+    expect(needsConnectionTest(a, { ...form, smtpPort: 587 })).toBe(true);
+    expect(needsConnectionTest(a, { ...form, imapHost: " imap.example.com " })).toBe(false);
+    const g = account("g", { auth: "google-oauth" });
+    expect(needsConnectionTest(g, { ...formFromAccount(g), imapHost: "x" })).toBe(false);
+  });
+
+  it("describes the provider line", () => {
+    expect(providerLine(account("a"))).toBe("imap.example.com");
+    expect(providerLine(account("g", { auth: "google-oauth" }))).toContain("Google");
+  });
+});
+
+describe("account order", () => {
+  const list = [account("a"), account("b"), account("c")];
+
+  it("moves one step and by drag", () => {
+    expect(reorderedIds(list, 0, 1)).toEqual(["b", "a", "c"]);
+    expect(reorderedIds(list, 0, -1)).toBeNull();
+    expect(dropIds(list, 2, 0)).toEqual(["c", "a", "b"]);
+  });
+
+  it("applies an order, keeping unlisted accounts at the end", () => {
+    expect(inOrder(list, ["c", "a", "b"]).map((a) => a.id)).toEqual(["c", "a", "b"]);
+    expect(inOrder(list, ["b", "zz"]).map((a) => a.id)).toEqual(["b", "a", "c"]);
+  });
+});
