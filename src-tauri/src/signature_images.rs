@@ -558,9 +558,12 @@ pub async fn embed_images(html: &str, skip: &[String]) -> ImageReport {
     let mut optimized: HashSet<String> = HashSet::new();
     let mut unfit: HashSet<String> = HashSet::new();
     let mut replacements: Vec<ImageReplacement> = Vec::new();
+    let mut occurrences: HashMap<String, usize> = HashMap::new();
+    let mut replaced_count: HashMap<String, usize> = HashMap::new();
     for node in images.nodes() {
         let Some(src) = node.attr("src") else { continue };
         let src = src.trim().to_string();
+        *occurrences.entry(src.clone()).or_default() += 1;
         let Some(image) = done.get(&src) else { continue };
         if is_remote(&src) || image.optimized {
             let uri = image.data_uri();
@@ -573,6 +576,7 @@ pub async fn embed_images(html: &str, skip: &[String]) -> ImageReport {
             }
             size = (size + uri.len()).saturating_sub(src.len());
             node.set_attr("src", &uri);
+            *replaced_count.entry(src.clone()).or_default() += 1;
             if !replacements.iter().any(|r| r.src == src) {
                 replacements.push(ImageReplacement { src: src.clone(), replacement: uri });
             }
@@ -592,6 +596,8 @@ pub async fn embed_images(html: &str, skip: &[String]) -> ImageReport {
     if !changed {
         return unchanged(failures);
     }
+    // A mapping only when EVERY occurrence of the src was replaced.
+    replacements.retain(|r| occurrences.get(&r.src) == replaced_count.get(&r.src));
     let html = document.html_root().inner_html().to_string();
     ImageReport { html, embedded: embedded.len(), optimized: optimized.len(), failures, replacements }
 }
@@ -1015,6 +1021,27 @@ mod tests {
         assert_eq!(report.failures.len(), 1);
         assert!(report.failures[0].reason.contains("size limit"), "{}", report.failures[0].reason);
         assert_eq!(report.failures[0].url, url);
+    }
+
+    #[tokio::test]
+    async fn a_src_replaced_only_partly_has_no_mapping_and_a_second_save_keeps_both_images() {
+        let original = png(64, 64);
+        let (base, _) = serve(vec![("/logo.png", reply("image/png", original.clone()))]).await;
+        let url = format!("{base}/logo.png");
+        let uri_len = prepare(&original).unwrap().data_uri().len();
+        let tag = format!(r#"<img src="{url}">"#);
+        let rest = "<p></p>".len() + 2 * tag.len();
+        let base_len = MAX_HTML_BYTES - (uri_len - url.len()) - 600;
+        let html = format!("<p>{}</p>{tag}{tag}", "a".repeat(base_len - rest));
+        let first = embed_images(&html, &[]).await;
+        assert_eq!(first.html.matches("data:image/png;base64,").count(), 1);
+        assert!(first.replacements.is_empty(), "{:?}", first.replacements.iter().map(|r| &r.src).collect::<Vec<_>>());
+        // The user edits and saves again: both images survive, one embedded and one link.
+        let edited = first.html.replacen("<p>", "<p>edit ", 1);
+        let second = embed_images(&edited, &[]).await;
+        assert_eq!(second.html.matches("<img").count(), 2);
+        assert_eq!(second.html.matches("data:image/png;base64,").count(), 1);
+        assert_eq!(second.html.matches(&url).count(), 1);
     }
 
     #[tokio::test]

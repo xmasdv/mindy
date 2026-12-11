@@ -3,6 +3,7 @@ import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { adoptCanonical, createAutosave, imageFitsBudget, previewHtml, SIGNATURE_MAX_HTML_BYTES, remoteImageUrls, signatureKindFor, SIGNATURE_UNDO_SECONDS, type AutosaveState } from "./signatures";
 import { mockInvoke } from "./mock";
+import { Window as HappyWindow } from "happy-dom";
 import composer from "./components/Composer.svelte?raw";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
@@ -186,7 +187,10 @@ describe("signature image budget", () => {
   });
 });
 
+
 describe("canonical signature HTML", () => {
+  beforeEach(() => vi.stubGlobal("DOMParser", new HappyWindow().DOMParser));
+  afterEach(() => vi.unstubAllGlobals());
   const canonical = '<p>Ana</p><img src="data:image/png;base64,AAAA" width="6" height="4">';
 
   const map = [{ src: "https://cdn.example/logo.png", replacement: "data:image/png;base64,AAAA" }];
@@ -221,6 +225,20 @@ describe("canonical signature HTML", () => {
     expect(adoptCanonical('<p>typed</p><img src="https://cdn.example/b.png"><img src="data:image/png;base64,AAAA">', mapping)).toBe(
       '<p>typed</p><img src="data:image/png;base64,B2B2"><img src="data:image/png;base64,A2A2">',
     );
+  });
+
+  it("never rewrites text or attributes that merely look like a src (verifier counterexample)", () => {
+    const m = [{ src: "A", replacement: "data:image/png;base64,ZZZZ" }];
+    expect(adoptCanonical(`<p>src="A" and src='A'</p><img alt="src='A'" src="B"><img alt="src='A'">`, m)).toBeNull();
+    expect(adoptCanonical('<!-- <img src="A"> --><p>t</p>', m)).toBeNull();
+    // A real match still changes only the src, keeping an alt that mentions it.
+    expect(adoptCanonical(`<img alt="src='A'" src="A">`, m)).toBe('<img alt="src=\'A\'" src="data:image/png;base64,ZZZZ">');
+  });
+
+  it("rewrites every occurrence of a mapped src", () => {
+    const m = [{ src: "https://cdn.example/logo.png", replacement: "data:image/png;base64,QQ" }];
+    const tag = '<img src="https://cdn.example/logo.png">';
+    expect(adoptCanonical(`${tag}<p>x</p>${tag}`, m)).toBe('<img src="data:image/png;base64,QQ"><p>x</p><img src="data:image/png;base64,QQ">');
   });
 
   it("lists the remote images that were not embedded, decoding entities", () => {

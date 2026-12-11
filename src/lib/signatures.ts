@@ -107,15 +107,6 @@ export function imageFitsBudget(currentHtml: string, src: string, limit = SIGNAT
 
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&quot;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
 
-function decode(value: string): string {
-  return value.replace(/&(?:amp|quot|#39|lt|gt);/g, (e) => ENTITIES[e]);
-}
-
-function attr(tag: string, name: string): string | null {
-  const match = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag);
-  return match ? (match[1] ?? match[2] ?? "") : null;
-}
-
 /**
  * The editor document after a save: only the <img> whose `src` exactly equals
  * a mapped original `src` (as returned by the backend) get the new one. Nothing
@@ -125,12 +116,15 @@ function attr(tag: string, name: string): string | null {
 export function adoptCanonical(current: string, replacements: readonly ImageReplacement[]): string | null {
   if (replacements.length === 0) return null;
   const map = new Map(replacements.map((r) => [r.src, r.replacement]));
-  const merged = current.replace(/<img\b[^>]*>/gi, (tag) => {
-    const replacement = map.get(decode((attr(tag, "src") ?? "").trim()));
-    if (replacement === undefined) return tag;
-    return tag.replace(/\bsrc\s*=\s*(?:"[^"]*"|'[^']*')/i, () => `src="${replacement.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`);
-  });
-  return merged !== current ? merged : null;
+  const doc = new DOMParser().parseFromString(current, "text/html");
+  let changed = false;
+  for (const img of doc.body.querySelectorAll("img")) {
+    const replacement = map.get((img.getAttribute("src") ?? "").trim());
+    if (replacement === undefined) continue;
+    img.setAttribute("src", replacement);
+    changed = true;
+  }
+  return changed ? doc.body.innerHTML : null;
 }
 
 /**

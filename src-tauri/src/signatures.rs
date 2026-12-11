@@ -203,7 +203,9 @@ impl SignatureStore {
                 if embedded_dropped.len() <= dropped.len() {
                     html = embedded_html;
                     dropped = embedded_dropped;
-                    replacements = report.replacements.into_iter().filter(|r| html.contains(&r.replacement)).collect();
+                    // A mapping only when EVERY occurrence of the original src was replaced and kept.
+                    let saved = image_sources(&html);
+                    replacements = report.replacements.into_iter().filter(|r| saved.contains(&r.replacement) && !saved.contains(&r.src)).collect();
                 }
             }
         }
@@ -328,49 +330,38 @@ fn valid_name(name: &str) -> AppResult<String> {
     Ok(name)
 }
 
-/// Removes every `<img>` tag larger than [`MAX_IMAGE_TAG_BYTES`] (found with one
-/// linear scan) and reports it; the rest, text included, is kept. Only input
-/// over [`MAX_INPUT_BYTES`] is rejected.
+/// Removes every `<img>` whose `src` is larger than [`MAX_IMAGE_TAG_BYTES`] and
+/// reports it; the rest, text included, is kept. The HTML is processed with the
+/// HTML parser (never scanned as text), so comments and attribute values are
+/// never mistaken for tags. Only input over [`MAX_INPUT_BYTES`] is rejected.
 fn drop_oversized_images(raw: &str) -> AppResult<(String, Vec<ImageFailure>)> {
     if raw.len() > MAX_INPUT_BYTES {
         return Err(AppError::Invalid("Signature is too large (more than 64 MB)".into()));
     }
+    // An image whose `src` exceeds the limit cannot fit in a smaller document.
     if raw.len() <= MAX_IMAGE_TAG_BYTES {
         return Ok((raw.to_string(), Vec::new()));
     }
-    let bytes = raw.as_bytes();
-    let mut out = String::new();
+    let document = dom_query::Document::fragment(raw);
     let mut failures = Vec::new();
-    let (mut copied, mut pos) = (0, 0);
-    while let Some(found) = raw[pos..].find('<') {
-        let start = pos + found;
-        pos = start + 1;
-        if !bytes.get(start + 1..start + 4).is_some_and(|t| t.eq_ignore_ascii_case(b"img")) {
-            continue;
-        }
-        let mut quote = None;
-        let mut end = bytes.len();
-        for (i, &b) in bytes.iter().enumerate().skip(start + 4) {
-            match (quote, b) {
-                (Some(q), _) if b == q => quote = None,
-                (Some(_), _) => {}
-                (None, b'"' | b'\'') => quote = Some(b),
-                (None, b'>') => {
-                    end = i + 1;
-                    break;
-                }
-                _ => {}
-            }
-        }
-        pos = end;
-        if end - start > MAX_IMAGE_TAG_BYTES {
-            out.push_str(&raw[copied..start]);
-            copied = end;
+    let selection = document.select("img");
+    for node in selection.nodes() {
+        if node.attr("src").is_some_and(|src| src.len() > MAX_IMAGE_TAG_BYTES) {
+            node.remove_from_parent();
             failures.push(ImageFailure::new("", "the image is larger than 4 MB"));
         }
     }
-    out.push_str(&raw[copied..]);
-    Ok((out, failures))
+    if failures.is_empty() {
+        return Ok((raw.to_string(), failures));
+    }
+    Ok((document.html_root().inner_html().to_string(), failures))
+}
+
+/// The `src` values of the images in `html`.
+fn image_sources(html: &str) -> std::collections::HashSet<String> {
+    let document = dom_query::Document::fragment(html);
+    let selection = document.select("img");
+    selection.nodes().iter().filter_map(|n| n.attr("src")).map(|s| s.trim().to_string()).collect()
 }
 
 /// Sanitizes `raw` and makes it fit [`MAX_HTML_BYTES`]. Text that is too large
@@ -509,12 +500,21 @@ mod tests {
     }
 
     #[test]
-    fn oversized_scan_respects_quotes_and_leaves_other_tags_alone() {
+    fn oversized_images_are_removed_through_the_parser_not_by_scanning_text() {
         let big = "A".repeat(MAX_IMAGE_TAG_BYTES);
-        let raw = format!(r#"<p>a &lt; b</p><IMG alt="x>y" src="data:image/png;base64,{big}"><p>kept</p><img src="https://ok.example/l.png">"#);
+        // An apostrophe in a comment before the image, and tag-looking text in a comment and an attribute.
+        let raw = format!(
+            r#"<p>Contact Ana</p><!-- Ana's note --><img src="data:image/png;base64,{big}"><!-- <img src='x'> --><p title="<img src='z'>">kept</p><IMG alt="x>y" src="https://ok.example/l.png">"#
+        );
         let (out, failures) = drop_oversized_images(&raw).unwrap();
-        assert_eq!(out, r#"<p>a &lt; b</p><p>kept</p><img src="https://ok.example/l.png">"#);
+        assert!(out.contains("<p>Contact Ana</p>"), "text before is kept");
+        assert!(out.contains("kept</p>") && out.contains("Ana's note") && out.contains("<img src='x'>"), "{}", &out[..out.len().min(400)]);
+        assert!(!out.contains("base64"), "the oversized image is gone");
+        assert!(out.contains("https://ok.example/l.png"), "other images stay");
         assert_eq!(failures.len(), 1);
+        // Large documents without an oversized src come back untouched.
+        let ok = format!("<p>{}</p><img src=\"https://ok.example/l.png\">", "t".repeat(MAX_IMAGE_TAG_BYTES));
+        assert_eq!(drop_oversized_images(&ok).unwrap(), (ok.clone(), vec![]));
     }
 
     #[tokio::test]
