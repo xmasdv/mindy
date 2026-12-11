@@ -13,6 +13,7 @@ import { toasts } from "./toast.svelte";
 import { SIGNATURE_UNDO_SECONDS } from "./signatures";
 import { OPEN_PROGRESS_BYTES } from "./attachment-open";
 import { tr } from "#lib/locale.svelte";
+import { BADGE_KEY, createBadgeSync, parseBadgeSetting } from "./taskbar-badge";
 import { folderForRole, RolePromptCancelled, withRolePrompt } from "./special-folders";
 import type { SpecialFolders, SpecialRole } from "./types";
 import type {
@@ -53,6 +54,14 @@ function byNewest(a: MessageSummary, b: MessageSummary): number {
 }
 
 const READING_KEY = "mindy.ui.reading";
+
+function loadTaskbarBadge(): boolean {
+  try {
+    return parseBadgeSetting(localStorage.getItem(BADGE_KEY));
+  } catch {
+    return true;
+  }
+}
 
 function loadReading(): ReadingSettings {
   try {
@@ -126,6 +135,15 @@ class MailStore {
   /** "Mark as read" preference (a UI setting, kept in localStorage like the theme). */
   reading = $state<ReadingSettings>(loadReading());
   private readTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Show the unread total on the taskbar icon (a UI setting kept in localStorage). */
+  taskbarBadge = $state(loadTaskbarBadge());
+  private badgeSync = createBadgeSync((count) => api.setTaskbarBadge(count));
+
+  /** Pushes the unified unread total to the taskbar badge (debounced; call after counts or the setting change). */
+  syncTaskbarBadge() {
+    this.badgeSync.update(this.unifiedUnseen, this.taskbarBadge);
+  }
 
   selectedRows = $state<number[]>([]);
   selectionAnchor = $state<number | null>(null);
@@ -240,6 +258,16 @@ class MailStore {
     this.selectionAnchor = null;
   }
 
+  setTaskbarBadge(enabled: boolean) {
+    this.taskbarBadge = enabled;
+    this.syncTaskbarBadge();
+    try {
+      localStorage.setItem(BADGE_KEY, String(enabled));
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
   setReading(next: Partial<ReadingSettings>) {
     this.reading = { mode: next.mode ?? this.reading.mode, seconds: clampSeconds(next.seconds ?? this.reading.seconds) };
     try {
@@ -346,6 +374,7 @@ class MailStore {
       if (!this.accounts.some((a) => a.id === accountId)) return;
       const known = (this.status[accountId] ??= {});
       for (const r of results) known[r.path] = r;
+      this.syncTaskbarBadge();
     } catch {
       /* the next event or refresh tries again */
     }
@@ -597,6 +626,7 @@ class MailStore {
     delete this.folders[accountId];
     delete this.recipientMemory[accountId];
     delete this.status[accountId];
+    this.syncTaskbarBadge();
     delete this.expanded[accountId];
     for (const key of [...this.detailCache.keys()]) {
       if (key.startsWith(`${accountId}\u0000`)) this.detailCache.delete(key);

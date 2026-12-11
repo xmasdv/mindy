@@ -521,6 +521,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       ).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
       return { messages: found.slice(0, 200), cursor: null, failures: [], total: found.length } satisfies UnifiedPage;
     }
+    case "set_taskbar_badge":
+      return null;
     case "get_notifications_enabled":
       return notificationsEnabled;
     case "set_notifications_enabled":

@@ -186,7 +186,7 @@ In an open message choose **Print / Save PDF**. The system print dialog opens, w
 
 ## General
 
-In **Settings → General**: **Keep Mindy in the tray when closed** (on by default) keeps Mindy running in the notification area when you close the window, so new-mail alerts continue. The tray icon's tooltip shows the unread total; left-click shows the window, and the right-click menu has **Open Mindy**, **Compose** and **Quit** (the only way to exit while this is on). **Start with Windows** (off by default) launches Mindy minimized in the tray when you sign in. **Keyboard** picks the shortcut style (see [Keyboard shortcuts](#keyboard-shortcuts)). Only the tray choice is saved by Mindy; the startup choice is the Windows autostart entry.
+In **Settings → General**: **Keep Mindy in the tray when closed** (on by default) keeps Mindy running in the notification area when you close the window, so new-mail alerts continue. The tray icon's tooltip shows the unread total; left-click shows the window, and the right-click menu has **Open Mindy**, **Compose** and **Quit** (the only way to exit while this is on). **Start with Windows** (off by default) launches Mindy minimized in the tray when you sign in. **Keyboard** picks the shortcut style (see [Keyboard shortcuts](#keyboard-shortcuts)). **Mostrar contador en la barra de tareas** / **Show counter on the taskbar** (on by default) draws a red badge on Mindy's taskbar icon (Windows) with the total unread count of all accounts' Inboxes, the same number as **Todas las bandejas**; it shows "99+" above 99, disappears at 0 and updates a moment after the count changes. Turning it off removes the badge. Only the tray choice is saved by Mindy; the startup choice is the Windows autostart entry.
 
 ## View
 

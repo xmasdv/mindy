@@ -569,6 +569,12 @@ pub fn set_notifications_enabled(
     settings.set_enabled(enabled)
 }
 
+/// Shows the unread total as a taskbar overlay badge (0 removes it); a no-op off Windows.
+#[tauri::command]
+pub fn set_taskbar_badge(app: AppHandle, count: u32) -> AppResult<()> {
+    crate::taskbar_badge::apply(&app, count).map_err(AppError::Invalid)
+}
+
 /// The sender's brand logo as a data URI, or `None` (no logo, lookups off, or
 /// not a usable address). Consults the sender's domain at most once per cache
 /// lifetime; see `brand_logos`.

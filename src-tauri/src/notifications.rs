@@ -755,22 +755,25 @@ fn glyph(c: char) -> [u8; 7] {
         '7' => [0x1f, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
         '8' => [0x0e, 0x11, 0x11, 0x0e, 0x11, 0x11, 0x0e],
         '9' => [0x0e, 0x11, 0x11, 0x0f, 0x01, 0x02, 0x0c],
+        '+' => [0x00, 0x04, 0x04, 0x1f, 0x04, 0x04, 0x00],
         _ => [0x0e, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04],
     }
 }
 
 /// A circle in the 48x48 design space, with its initials.
-struct Disc<'a> {
-    cx: f32,
-    cy: f32,
-    r: f32,
-    color: [u8; 3],
+pub(crate) struct Disc<'a> {
+    pub(crate) cx: f32,
+    pub(crate) cy: f32,
+    pub(crate) r: f32,
+    pub(crate) color: [u8; 3],
     /// Outline drawn around the disc, in the backdrop color (0 = none).
-    ring: f32,
-    ring_color: [u8; 3],
-    initials: Option<&'a str>,
+    pub(crate) ring: f32,
+    pub(crate) ring_color: [u8; 3],
+    pub(crate) initials: Option<&'a str>,
     /// Height of the text in design units.
-    text_height: f32,
+    pub(crate) text_height: f32,
+    /// Draws every glyph twice (half a cell apart) for heavier strokes.
+    pub(crate) bold: bool,
 }
 
 impl Disc<'_> {
@@ -792,6 +795,13 @@ impl Disc<'_> {
     }
 
     fn text_covers(&self, text: &str, x: f32, y: f32) -> bool {
+        if self.glyph_hit(text, x, y) {
+            return true;
+        }
+        self.bold && self.glyph_hit(text, x - self.text_height / 14.0, y)
+    }
+
+    fn glyph_hit(&self, text: &str, x: f32, y: f32) -> bool {
         let chars: Vec<char> = text.chars().collect();
         let cell = self.text_height / 7.0;
         let columns = (chars.len() * 6 - 1) as f32;
@@ -814,7 +824,7 @@ impl Disc<'_> {
 fn single(b: &Badge) -> Disc<'_> {
     Disc {
         cx: 24.0, cy: 24.0, r: 24.0, color: b.color, ring: 0.0, ring_color: b.color,
-        initials: Some(&b.initials), text_height: 19.0,
+        initials: Some(&b.initials), text_height: 19.0, bold: false,
     }
 }
 
@@ -833,7 +843,7 @@ fn rasterize(avatar: &Avatar, size: u32) -> Vec<u8> {
         Avatar::Cluster(badges) => {
             shapes.push(Disc {
                 cx: 24.0, cy: 24.0, r: 24.0, color: CLUSTER_BACKGROUND, ring: 0.0,
-                ring_color: CLUSTER_BACKGROUND, initials: None, text_height: 0.0,
+                ring_color: CLUSTER_BACKGROUND, initials: None, text_height: 0.0, bold: false,
             });
             let spots: &[(f32, f32)] = if badges.len() == 2 {
                 &[(15.5, 24.0), (32.5, 24.0)]
@@ -843,11 +853,16 @@ fn rasterize(avatar: &Avatar, size: u32) -> Vec<u8> {
             for (badge, (cx, cy)) in badges.iter().zip(spots) {
                 shapes.push(Disc {
                     cx: *cx, cy: *cy, r: 10.5, color: badge.color, ring: 1.5,
-                    ring_color: CLUSTER_BACKGROUND, initials: Some(&badge.initials), text_height: 7.0,
+                    ring_color: CLUSTER_BACKGROUND, initials: Some(&badge.initials), text_height: 7.0, bold: false,
                 });
             }
         }
     }
+    render(&shapes, size)
+}
+
+/// Renders discs drawn in a 48x48 design space as RGBA8 (4x4 samples per pixel).
+pub(crate) fn render(shapes: &[Disc], size: u32) -> Vec<u8> {
     const SUB: u32 = 4;
     let scale = 48.0 / (size * SUB) as f32;
     let mut out = Vec::with_capacity((size * size * 4) as usize);
@@ -900,7 +915,7 @@ fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 
 /// Encodes RGBA8 pixels as a PNG, using uncompressed ("stored") deflate blocks:
 /// a few tens of KB per avatar, and no compression dependency.
-fn encode_png(rgba: &[u8], size: u32) -> Vec<u8> {
+pub(crate) fn encode_png(rgba: &[u8], size: u32) -> Vec<u8> {
     let stride = size as usize * 4;
     let mut raw = Vec::with_capacity(rgba.len() + size as usize);
     for row in rgba.chunks(stride) {
