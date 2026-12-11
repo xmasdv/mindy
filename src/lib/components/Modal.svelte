@@ -1,14 +1,21 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
+  /** The one dialog primitive: modal semantics, labelling, focus trap, Escape and focus restore. */
   interface Props {
-    label: string;
+    /** Accessible name. Prefer `labelledby` when the dialog shows its own visible title. */
+    label?: string;
+    /** id of the element that titles the dialog (instead of `label`). */
+    labelledby?: string;
+    describedby?: string;
+    /** `alertdialog` for confirmations that interrupt the user. */
+    role?: "dialog" | "alertdialog";
     width?: string;
     /** Escape or the close button asked to close; the owner decides. */
     onrequestclose: () => void;
     children: Snippet;
   }
-  let { label, width = "480px", onrequestclose, children }: Props = $props();
+  let { label, labelledby, describedby, role = "dialog", width = "480px", onrequestclose, children }: Props = $props();
 
   let dialog: HTMLDialogElement;
   let unmounting = false;
@@ -16,6 +23,8 @@
   $effect(() => {
     const previous = document.activeElement as HTMLElement | null;
     dialog.showModal();
+    // Browsers focus the autofocus/first control themselves; make that explicit so focus is always inside.
+    if (!dialog.contains(document.activeElement)) (dialog.querySelector<HTMLElement>("[autofocus]") ?? tabbables()[0] ?? dialog).focus();
     return () => {
       unmounting = true;
       if (dialog.open) dialog.close();
@@ -24,11 +33,38 @@
     };
   });
 
+  const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable=""], [contenteditable="true"]';
+
+  /** Tab order inside the dialog: visible, enabled, not removed from the tab order. */
+  function tabbables(): HTMLElement[] {
+    return [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+      (el) => !el.hasAttribute("disabled") && el.getAttribute("tabindex") !== "-1" && el.getAttribute("type") !== "hidden" && !el.closest("[hidden], [inert]"),
+    );
+  }
+
   function onkeydown(event: KeyboardEvent) {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       onrequestclose();
+    } else if (event.key === "Tab") {
+      // Focus trap: wrap at both ends so Tab never leaves the dialog.
+      const items = tabbables();
+      if (items.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || active === dialog)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     }
   }
 
@@ -43,6 +79,6 @@
   }
 </script>
 
-<dialog bind:this={dialog} class="modal" aria-label={label} style:width {onkeydown} {oncancel} {onclose}>
+<dialog bind:this={dialog} class="modal" {role} aria-modal="true" aria-label={labelledby ? undefined : label} aria-labelledby={labelledby} aria-describedby={describedby} tabindex="-1" style:width {onkeydown} {oncancel} {onclose}>
   {@render children()}
 </dialog>

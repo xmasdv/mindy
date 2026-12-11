@@ -51,7 +51,7 @@ describe("integrated window chrome", () => {
   });
   it("close turns red on hover and labels are localized", () => {
     const src = text("src/lib/components/TitleBar.svelte");
-    expect(src).toMatch(/\.close:hover \{ background: #e81123/);
+    expect(src).toMatch(/\.close:hover \{ background: var\(--window-close-bg\)/);
     expect(src).toContain('tr("Minimize", "Minimizar")');
     expect(src).toContain('tr("Close", "Cerrar")');
   });

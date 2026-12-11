@@ -65,7 +65,7 @@
 <style>
   .recipient-input { position: relative; flex: 1; min-width: 0; }
   input { width: 100%; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }
-  ul { position: absolute; z-index: 20; top: 100%; left: 0; right: 0; margin: 0; padding: 4px; list-style: none; background: var(--surface, #282828); color: var(--text, white); border: 1px solid #888; border-radius: 4px; max-height: 220px; overflow: auto; }
+  ul { position: absolute; z-index: 20; top: 100%; left: 0; right: 0; margin: 0; padding: 4px; list-style: none; background: var(--surface-overlay); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); box-shadow: var(--overlay-shadow); max-height: 220px; overflow: auto; }
   li { padding: 6px 8px; cursor: pointer; }
-  li[aria-selected="true"], li:hover { background: #526687; color: white; }
+  li[aria-selected="true"], li:hover { background: var(--selection-rest); color: var(--text-primary); }
 </style>

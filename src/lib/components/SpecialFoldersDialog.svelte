@@ -119,10 +119,10 @@
   h2 { margin: 0 0 var(--space-1); font-size: var(--text-lg); }
   .who { margin: 0 0 var(--space-3); color: var(--text-secondary); font-size: var(--text-sm); }
   .hint { color: var(--text-secondary); font-size: var(--text-sm); }
-  .ask { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md, 8px); background: var(--surface-2, rgba(127, 127, 127, 0.12)); }
+  .ask { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-subtle); }
   .error { color: var(--status-danger); font-size: var(--text-sm); }
   .rows { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
-  .row { display: grid; grid-template-columns: 9rem 1fr; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-2); border-radius: var(--radius-md, 8px); }
-  .row.focus { outline: 2px solid var(--accent, currentColor); outline-offset: 0; }
+  .row { display: grid; grid-template-columns: 9rem 1fr; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-2); border-radius: var(--radius-md); }
+  .row.focus { outline: 2px solid var(--border-focus); outline-offset: 0; }
   .actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
 </style>

@@ -31,7 +31,7 @@
     place-items: center;
     overflow: hidden;
     border-radius: 50%;
-    color: #fff;
+    color: var(--avatar-text);
     font-size: var(--text-sm);
     font-weight: 600;
     letter-spacing: 0.02em;
@@ -39,11 +39,11 @@
   }
   /* Logos sit on white in light themes and inside a subtle ring in dark ones. */
   .avatar.logo {
-    background: #fff;
+    background: var(--logo-tile-bg);
     box-shadow: inset 0 0 0 1px var(--border-subtle);
   }
   :global(:root[data-theme="dark"]) .avatar.logo {
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
+    box-shadow: inset 0 0 0 1px var(--logo-ring-dark);
   }
   img {
     width: 100%;

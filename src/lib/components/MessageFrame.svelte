@@ -1,5 +1,6 @@
 <script lang="ts">
   import { openExternal } from "#lib/api";
+  import { tr } from "#lib/locale.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { allowsFrameContextMenu } from "#lib/folder-actions";
   import { applyZoomAction, loadZoom, saveZoom, zoomKeyAction, zoomWheelAction, ZOOM_DEFAULT, type ZoomAction } from "#lib/reader-zoom";
@@ -75,9 +76,9 @@
   function open(href: string) {
     openExternal(href)
       .then((opened) => {
-        if (!opened) toasts.info("This link type can’t be opened.");
+        if (!opened) toasts.info(tr("This link type can’t be opened.", "Este tipo de enlace no se puede abrir."));
       })
-      .catch(() => toasts.error("Could not open the link."));
+      .catch(() => toasts.error(tr("Could not open the link.", "No se pudo abrir el enlace.")));
   }
 
   const gate = createLinkGate(open);
@@ -289,8 +290,8 @@
     margin: -40px 12px 0 0;
     padding: 4px 10px;
     border-radius: 999px;
-    background: rgba(5, 27, 64, 0.88);
-    color: #fff;
+    background: var(--chip-scrim-bg);
+    color: var(--chip-scrim-text);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
     pointer-events: none;
@@ -299,6 +300,6 @@
     display: block;
     width: 100%;
     border: 0;
-    background: #ffffff;
+    background: var(--mail-sheet-bg);
   }
 </style>

@@ -268,11 +268,11 @@
     cursor: pointer;
   }
   .x:hover:not(:disabled) {
-    background: var(--bg-hover, var(--border-subtle));
-    color: var(--text-primary, inherit);
+    background: var(--selection-rest);
+    color: var(--text-primary);
   }
   .x:focus-visible {
-    outline: 2px solid var(--accent, currentColor);
+    outline: 2px solid var(--border-focus);
     outline-offset: 1px;
   }
   .x:disabled {

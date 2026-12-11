@@ -10,7 +10,7 @@
   import { dragBadgeText, dropTargetAt } from "#lib/drag-move";
   import { spamActions } from "#lib/spam";
   import Icon from "./Icon.svelte";
-  import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
+  import Menu, { type MenuItem } from "./Menu.svelte";
   import QuickFilters from "./QuickFilters.svelte";
   import SelectionToolbar from "./SelectionToolbar.svelte";
   import { accountColor, avatarColor, initials } from "#lib/avatar";
@@ -134,7 +134,7 @@
   // ---- Context menu: acts on the selection when the clicked row is in it, else on that row ----
   // The menu target lives in the store (refs, closed when its rows leave the list).
 
-  function menuItems(rows: number[]): ContextItem[] {
+  function menuItems(rows: number[]): MenuItem[] {
     const messages = rows.map((r) => mail.find(r)).filter((m): m is MessageSummary => !!m);
     const one = rows.length === 1;
     const allSeen = messages.every((m) => m.seen);
@@ -142,7 +142,7 @@
     const busy = mail.batchBusy || mail.specialBusy;
     // Folders of every account, grouped by account (a heading only when there are several).
     const groups = moveGroups(mail.accounts, mail.folders);
-    const targets: ContextItem[] = groups.flatMap((g): ContextItem[] => [
+    const targets: MenuItem[] = groups.flatMap((g): MenuItem[] => [
       ...(groups.length > 1 ? [{ label: g.account, heading: true, disabled: true }] : []),
       ...g.targets.map((t) => ({ label: t.label, icon: t.icon, run: () => void mail.moveSelected(t.accountId, t.path, rows) })),
     ]);
@@ -486,7 +486,7 @@
 </section>
 
 {#if mail.menu}
-  <ContextMenu x={mail.menu.x} y={mail.menu.y} items={menuItems(mail.menu.rows)} label={tr("Message actions", "Acciones del mensaje")} onclose={() => mail.closeMenu()} />
+  <Menu x={mail.menu.x} y={mail.menu.y} items={menuItems(mail.menu.rows)} label={tr("Message actions", "Acciones del mensaje")} onclose={() => mail.closeMenu()} />
 {/if}
 
 <style>
@@ -765,10 +765,10 @@
     pointer-events: none;
     padding: 4px 10px;
     border-radius: var(--radius-md);
-    background: var(--accent, #2563eb);
-    color: #fff;
+    background: var(--action-primary);
+    color: var(--action-primary-text);
     font-size: var(--text-body);
-    box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+    box-shadow: var(--overlay-shadow);
     white-space: nowrap;
   }
   .row:hover {

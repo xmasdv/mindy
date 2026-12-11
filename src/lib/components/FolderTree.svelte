@@ -1,24 +1,52 @@
 <script lang="ts">
   import { folderLabel, folderRole, type FolderNode } from "#lib/format";
   import { tr } from "#lib/locale.svelte";
+  import { createTypeahead, isTypeaheadKey } from "#lib/popup";
   import type { Folder } from "#lib/types";
   import { mail } from "#lib/store.svelte";
   import Icon from "./Icon.svelte";
-  import FolderTree from "./FolderTree.svelte";
 
   interface Props {
     nodes: FolderNode[];
     accountId: string;
-    depth?: number;
     selectedPath: string | null;
     onselect: (path: string) => void;
     /** Unread count for a folder path; 0 hides the badge. */
     unseen?: (path: string) => number;
     onoptions?: (folder: Folder, x: number, y: number) => void;
   }
-  let { nodes, accountId, depth = 0, selectedPath, onselect, unseen, onoptions }: Props = $props();
+  let { nodes, accountId, selectedPath, onselect, unseen, onoptions }: Props = $props();
 
+  // WAI-ARIA tree: one tab stop (roving tabindex on the treeitems), arrows/Home/End/Enter/typeahead,
+  // Shift+F10 or the Menu key opens the folder menu.
   let collapsed = $state<Record<string, boolean>>({});
+  let activeKey = $state<string | null>(null);
+  let root = $state<HTMLUListElement>();
+  const typeahead = createTypeahead();
+
+  interface Visible {
+    node: FolderNode;
+    parent: FolderNode | null;
+  }
+  /** The treeitems currently on screen, in order (children of collapsed nodes are skipped). */
+  const visible = $derived.by((): Visible[] => {
+    const out: Visible[] = [];
+    const walk = (list: FolderNode[], parent: FolderNode | null) => {
+      for (const node of list) {
+        out.push({ node, parent });
+        if (node.children.length > 0 && !collapsed[node.key]) walk(node.children, node);
+      }
+    };
+    walk(nodes, null);
+    return out;
+  });
+  const labelOf = (node: FolderNode) => (node.folder ? folderLabel(node.folder) : node.name);
+
+  /** Exactly one treeitem is in the tab order: the last focused, else the selected one, else the first. */
+  const tabStop = $derived.by(() => {
+    if (activeKey !== null && visible.some((v) => v.node.key === activeKey)) return activeKey;
+    return visible.find((v) => v.node.folder && v.node.folder.path === selectedPath)?.node.key ?? visible[0]?.node.key ?? null;
+  });
 
   const ROLE_ICONS: Record<string, string> = {
     inbox: "inbox",
@@ -29,70 +57,144 @@
     archive: "archive",
     all: "all",
   };
+
+  function itemEl(key: string): HTMLElement | undefined {
+    return [...(root?.querySelectorAll<HTMLElement>("[role=treeitem]") ?? [])].find((el) => el.dataset.key === key);
+  }
+  function focusItem(key: string | undefined) {
+    if (key === undefined) return;
+    activeKey = key;
+    queueMicrotask(() => itemEl(key)?.focus());
+  }
+  function toggle(node: FolderNode, open: boolean) {
+    collapsed[node.key] = !open;
+  }
+
+  function onfocusin(event: FocusEvent) {
+    const key = (event.target as HTMLElement | null)?.closest<HTMLElement>("[role=treeitem]")?.dataset.key;
+    if (key !== undefined) activeKey = key;
+  }
+
+  function onkeydown(event: KeyboardEvent) {
+    const target = event.target as HTMLElement;
+    const element = target.closest<HTMLElement>("[role=treeitem]");
+    const index = visible.findIndex((v) => v.node.key === element?.dataset.key);
+    if (index < 0) return;
+    const { node, parent } = visible[index];
+    const hasChildren = node.children.length > 0;
+    const open = hasChildren && !collapsed[node.key];
+    const pressed = event.key;
+    // Enter/Space on an inner button already activates it natively; only act when the treeitem itself has focus.
+    const onItem = target === element;
+    if (pressed === "ArrowDown") focusItem(visible[Math.min(index + 1, visible.length - 1)]?.node.key);
+    else if (pressed === "ArrowUp") focusItem(visible[Math.max(index - 1, 0)]?.node.key);
+    else if (pressed === "Home") focusItem(visible[0]?.node.key);
+    else if (pressed === "End") focusItem(visible[visible.length - 1]?.node.key);
+    else if (pressed === "ArrowRight") {
+      if (hasChildren && !open) toggle(node, true);
+      else if (open) focusItem(node.children[0]?.key);
+    } else if (pressed === "ArrowLeft") {
+      if (open) toggle(node, false);
+      else if (parent) focusItem(parent.key);
+    } else if ((pressed === "Enter" || pressed === " ") && onItem) {
+      if (node.folder?.selectable) onselect(node.folder.path);
+      else if (hasChildren) toggle(node, !open);
+    } else if ((pressed === "ContextMenu" || (pressed === "F10" && event.shiftKey)) && node.folder && onoptions) {
+      const rect = (element?.querySelector(".row") ?? element)!.getBoundingClientRect();
+      onoptions(node.folder, rect.left + 24, rect.bottom - 4);
+    } else if (isTypeaheadKey(event)) {
+      const hit = typeahead(pressed, visible.map((v) => labelOf(v.node)), index);
+      if (hit >= 0) focusItem(visible[hit].node.key);
+      else return;
+    } else return;
+    event.preventDefault();
+  }
 </script>
 
-<ul role={depth === 0 ? "tree" : "group"} class="tree" aria-label={depth === 0 ? tr("Folders", "Carpetas") : undefined}>
-  {#each nodes as node (node.key)}
-    {@const role = node.folder ? folderRole(node.folder) : null}
-    {@const label = node.folder ? folderLabel(node.folder) : node.name}
-    {@const selectable = !!node.folder?.selectable}
-    {@const hasChildren = node.children.length > 0}
-    {@const isOpen = !collapsed[node.key]}
-    <li
-      role="treeitem"
-      aria-selected={selectedPath === node.folder?.path}
-      aria-expanded={hasChildren ? isOpen : undefined}
-    >
-      <div
-        class={["row", selectedPath === node.folder?.path && selectable && "selected", selectable && mail.dragHover?.accountId === accountId && mail.dragHover.folder === node.folder?.path && "drop-hover"]}
-        style:padding-inline-start="{8 + depth * 14}px"
-        role="presentation"
-        oncontextmenu={(event) => {
-          if (!node.folder || !onoptions) return;
-          event.preventDefault();
-          onoptions(node.folder, event.clientX, event.clientY);
-        }}
+{#snippet level(list: FolderNode[], depth: number)}
+    {#each list as node, position (node.key)}
+      {@const role = node.folder ? folderRole(node.folder) : null}
+      {@const label = labelOf(node)}
+      {@const selectable = !!node.folder?.selectable}
+      {@const hasChildren = node.children.length > 0}
+      {@const isOpen = !collapsed[node.key]}
+      <li
+        class="item"
+        role="treeitem"
+        data-key={node.key}
+        tabindex={tabStop === node.key ? 0 : -1}
+        aria-label={label}
+        aria-level={depth + 1}
+        aria-posinset={position + 1}
+        aria-setsize={list.length}
+        aria-selected={selectedPath === node.folder?.path}
+        aria-expanded={hasChildren ? isOpen : undefined}
       >
-        {#if hasChildren}
+        <div
+          class={["row", selectedPath === node.folder?.path && selectable && "selected", selectable && mail.dragHover?.accountId === accountId && mail.dragHover.folder === node.folder?.path && "drop-hover"]}
+          style:padding-inline-start="{8 + depth * 14}px"
+          role="presentation"
+          oncontextmenu={(event) => {
+            if (!node.folder || !onoptions) return;
+            event.preventDefault();
+            onoptions(node.folder, event.clientX, event.clientY);
+          }}
+        >
+          {#if hasChildren}
+            <button
+              type="button"
+              class="twisty"
+              tabindex="-1"
+              aria-label={isOpen ? tr(`Collapse ${label}`, `Contraer ${label}`) : tr(`Expand ${label}`, `Expandir ${label}`)}
+              onclick={() => toggle(node, !isOpen)}
+            >
+              <Icon name={isOpen ? "chevronDown" : "chevronRight"} size={12} />
+            </button>
+          {:else}
+            <span class="twisty-space"></span>
+          {/if}
           <button
             type="button"
-            class="twisty"
-            aria-label={isOpen ? tr(`Collapse ${label}`, `Contraer ${label}`) : tr(`Expand ${label}`, `Expandir ${label}`)}
-            onclick={() => (collapsed[node.key] = isOpen)}
+            class="label"
+            tabindex="-1"
+            style:--folder-icon="var(--folder-icon-{(role && ROLE_ICONS[role]) || 'folder'})"
+            disabled={!selectable}
+            title={node.folder?.path ?? node.key}
+            onclick={() => node.folder && onselect(node.folder.path)}
+            data-move-account={selectable ? accountId : undefined}
+            data-move-folder={selectable ? node.folder?.path : undefined}
           >
-            <Icon name={isOpen ? "chevronDown" : "chevronRight"} size={12} />
+            <Icon name={(role && ROLE_ICONS[role]) || "folder"} size={15} />
+            <span class="name" title={node.folder?.path ?? node.key}>{label}</span>
+            {#if node.folder && unseen?.(node.folder.path)}
+              <span class="badge num" aria-label={tr(`${unseen(node.folder.path)} unread`, `${unseen(node.folder.path)} sin leer`)}>{unseen(node.folder.path)}</span>
+            {/if}
           </button>
-        {:else}
-          <span class="twisty-space"></span>
-        {/if}
-        <button
-          type="button"
-          class="label"
-          style:--folder-icon="var(--folder-icon-{(role && ROLE_ICONS[role]) || 'folder'})"
-          disabled={!selectable}
-          title={node.folder?.path ?? node.key}
-          onclick={() => node.folder && onselect(node.folder.path)}
-          data-move-account={selectable ? accountId : undefined}
-          data-move-folder={selectable ? node.folder?.path : undefined}
-        >
-          <Icon name={(role && ROLE_ICONS[role]) || "folder"} size={15} />
-          <span class="name" title={node.folder?.path ?? node.key}>{label}</span>
-          {#if node.folder && unseen?.(node.folder.path)}
-            <span class="badge num" aria-label={tr(`${unseen(node.folder.path)} unread`, `${unseen(node.folder.path)} sin leer`)}>{unseen(node.folder.path)}</span>
+          {#if node.folder && onoptions}
+            <button
+              type="button"
+              class="options"
+              tabindex="-1"
+              aria-label={tr(`Folder options for ${label}`, `Opciones de la carpeta ${label}`)}
+              aria-haspopup="menu"
+              onclick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                if (node.folder) onoptions?.(node.folder, rect.left, rect.bottom + 4);
+              }}><Icon name="more" size={15} /></button
+            >
           {/if}
-        </button>
-        {#if node.folder && onoptions}
-          <button type="button" class="options" aria-label={tr(`Folder options for ${label}`, `Opciones de la carpeta ${label}`)} aria-haspopup="menu" onclick={(event) => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            if (node.folder) onoptions?.(node.folder, rect.left, rect.bottom + 4);
-          }}><Icon name="more" size={15} /></button>
+        </div>
+        {#if hasChildren && isOpen}
+          <ul role="group" class="tree">
+            {@render level(node.children, depth + 1)}
+          </ul>
         {/if}
-      </div>
-      {#if hasChildren && isOpen}
-        <FolderTree nodes={node.children} {accountId} depth={depth + 1} {selectedPath} {onselect} {unseen} {onoptions} />
-      {/if}
-    </li>
-  {/each}
+      </li>
+    {/each}
+{/snippet}
+
+<ul bind:this={root} role="tree" class="tree" aria-label={tr("Folders", "Carpetas")} {onfocusin} {onkeydown}>
+  {@render level(nodes, 0)}
 </ul>
 
 <style>
@@ -118,7 +220,7 @@
   }
   .row.drop-hover {
     background: var(--nav-selected-bg);
-    outline: 2px solid var(--accent, currentColor);
+    outline: 2px solid var(--border-focus);
     outline-offset: -2px;
   }
   .row.selected::before {
@@ -179,11 +281,13 @@
   .label:disabled {
     color: var(--nav-text-secondary);
   }
-  .label:focus-visible,
-  .twisty:focus-visible {
+  /* Focus lives on the treeitem (roving tabindex); the row inside it draws the ring. */
+  .item {
+    outline: none;
+  }
+  .item:focus-visible > .row {
     outline: 2px solid var(--nav-focus);
     outline-offset: -2px;
-    border-radius: var(--radius-sm);
   }
   .options {
     flex: none;
@@ -197,7 +301,6 @@
     color: var(--nav-text-secondary);
   }
   .options:hover { background: var(--nav-hover); color: var(--nav-text); }
-  .options:focus-visible { outline: 2px solid var(--nav-focus); outline-offset: -2px; }
   .name {
     flex: 1;
     min-width: 0;

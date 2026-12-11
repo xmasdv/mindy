@@ -9,13 +9,14 @@
     oncancel: () => void;
   }
   let { shownHost, realHost, onconfirm, oncancel }: Props = $props();
+  const uid = $props.id();
   const title = tr("This link doesn’t go where it says", "Este enlace no lleva a donde dice");
 </script>
 
-<Modal label={title} width="420px" onrequestclose={oncancel}>
-  <div class="confirm" role="alertdialog" aria-labelledby="lw-title" aria-describedby="lw-message">
-    <h2 id="lw-title">{title}</h2>
-    <div id="lw-message" class="hosts">
+<Modal role="alertdialog" labelledby="{uid}-title" describedby="{uid}-message" width="420px" onrequestclose={oncancel}>
+  <div class="confirm">
+    <h2 id="{uid}-title">{title}</h2>
+    <div id="{uid}-message" class="hosts">
       <p>{tr("The text says:", "El texto dice:")} <strong>{shownHost}</strong></p>
       <p>{tr("It goes to:", "Lleva a:")} <strong>{realHost}</strong></p>
     </div>

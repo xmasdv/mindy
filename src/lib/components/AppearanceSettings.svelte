@@ -1,10 +1,16 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
   import { theme } from "#lib/theme.svelte";
-  import { SYSTEM_LABEL, THEMES, type ThemePref } from "#lib/themes";
+  import { getTheme, SYSTEM_LABEL, THEMES, type ThemePref } from "#lib/themes";
   import Card from "./settings/Card.svelte";
   import Row from "./settings/Row.svelte";
   import ViewSettings from "./ViewSettings.svelte";
+
+  // "System" previews the plain light/dark pair from the registry.
+  const lightSwatch = getTheme("light")!.swatch;
+  const darkSwatch = getTheme("dark")!.swatch;
+  const systemBackground = `linear-gradient(135deg, ${lightSwatch[0]} 50%, ${darkSwatch[0]} 50%)`;
+  const systemAccent = lightSwatch[1];
 
   // One swatch card per registry entry, plus "System" (follows Windows).
   const options = $derived<{ value: ThemePref; label: string; swatch: [string, string] | null }[]>([
@@ -19,8 +25,8 @@
       {#each options as o (o.value)}
         <label class={["card", theme.pref === o.value && "selected"]}>
           <input type="radio" name="theme" value={o.value} checked={theme.pref === o.value} onchange={() => theme.set(o.value)} />
-          <span class="sw" aria-hidden="true" style:background={o.swatch ? o.swatch[0] : "linear-gradient(135deg, #ffffff 50%, #0f1828 50%)"}>
-            <i style:background={o.swatch ? o.swatch[1] : "#1a69d6"}></i>
+          <span class="sw" aria-hidden="true" style:background={o.swatch ? o.swatch[0] : systemBackground}>
+            <i style:background={o.swatch ? o.swatch[1] : systemAccent}></i>
           </span>
           <span class="name">{o.label}</span>
         </label>

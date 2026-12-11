@@ -317,7 +317,7 @@
     min-width: 200px;
   }
   .err {
-    color: var(--data-danger, #b42318);
+    color: var(--status-danger);
     font-size: var(--text-sm);
   }
   .pad {
