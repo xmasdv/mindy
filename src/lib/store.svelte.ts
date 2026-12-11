@@ -939,7 +939,7 @@ class MailStore {
       if (token !== this.listToken) return;
       this.syncError = null;
       const newValidity = page.uidValidity ?? null;
-      const generationChanged = this.listValidity !== null && newValidity !== this.listValidity;
+      const previousValidity = this.listValidity;
       const wasCached = new Set(this.messages.filter((m) => m.cached).map((m) => this.rowId(m)));
       this.listValidity = newValidity;
       this.rememberRecipients(loc.accountId, page.messages);
@@ -947,12 +947,8 @@ class MailStore {
       this.messages = [...page.messages].sort(byNewest);
       this.checkGesture();
       // UIDs of another folder generation (or of cached rows) mean other messages: nothing carries over.
-      if (generationChanged) {
-        this.dropStaleSelection("all");
-        this.closeReader();
-      } else if (wasCached.size) {
-        this.dropStaleSelection(wasCached);
-      }
+      this.folderListReplaced(previousValidity, newValidity);
+      if (wasCached.size) this.dropStaleSelection(wasCached);
       this.total = page.total;
       this.page = 0;
       if (this.searchActive) this.pendingState = null; // leaving folder search: another list
@@ -1014,8 +1010,8 @@ class MailStore {
     try {
       const page = await api.searchMessages(loc.accountId, loc.folder, q);
       if (token !== this.listToken) return;
-      // Like loadList: another folder generation means other messages behind the same UIDs.
-      const generationChanged = this.listValidity !== null && page.uidValidity != null && page.uidValidity !== this.listValidity;
+      // A page without a generation is unbound: it keeps nothing, and moves from it are refused.
+      const previousValidity = this.listValidity;
       // A page without a generation must not inherit an older one: its rows stay
       // unbound, so moves and deletes refuse them and ask for a refresh.
       this.listValidity = page.uidValidity ?? null;
@@ -1023,10 +1019,7 @@ class MailStore {
       this.cancelPointerMove();
       this.listRevision++;
       this.messages = [...page.messages].sort(byNewest);
-      if (generationChanged) {
-        this.dropStaleSelection("all");
-        this.closeReader();
-      }
+      this.folderListReplaced(previousValidity, this.listValidity);
       this.total = page.total;
       this.keepCursorValid();
     } catch (e) {
@@ -1034,6 +1027,7 @@ class MailStore {
       this.listError = errorMessage(e);
       this.listRevision++;
       this.messages = [];
+      this.folderListReplaced(this.listValidity, null);
     } finally {
       if (token === this.listToken) this.listLoading = false;
     }
@@ -1056,6 +1050,17 @@ class MailStore {
     this.selectedRows = [];
     this.selectionAnchor = null;
     await this.loadList();
+  }
+
+  /**
+   * Call right after a folder list was replaced. Selection, anchor, cursor, reader and drag
+   * survive only when the previous and the new UIDVALIDITY are both known and equal; in every
+   * other case the same UID may be another message, so nothing carries over.
+   */
+  private folderListReplaced(previous: number | null, next: number | null) {
+    if (previous !== null && next !== null && previous === next) return;
+    this.dropStaleSelection("all");
+    this.closeReader();
   }
 
   private keepCursorValid() {

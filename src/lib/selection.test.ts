@@ -797,4 +797,24 @@ describe("drag from cached rows and across accounts", () => {
     expect(mail.selectedRows).toEqual([]);
   });
 
+
+  it("cannot move a replacement after an unbound search page and clearSearch", async () => {
+    const page = (subject: string, uidValidity?: number) => ({
+      messages: [{ ...liveRow(7), subject }], total: 1, uidValidity,
+    });
+    vi.spyOn(api, "searchMessages")
+      .mockResolvedValueOnce(page("old message", 5) as never)
+      .mockResolvedValueOnce(page("unbound result") as never);
+    vi.spyOn(api, "listMessages")
+      .mockResolvedValueOnce(page("replacement", 6) as never);
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    await mail.search("message");
+    mail.openUid = 7;
+    await mail.refresh();
+    await mail.clearSearch();
+    if (mail.openUid !== null) await mail.moveMessage(mail.openUid, "Target");
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.openUid).toBeNull();
+  });
+
 });
