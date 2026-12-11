@@ -203,7 +203,11 @@
     installLinkGuards(doc);
     // The page-level suppression does not reach this document: keep the native menu only to copy selected text.
     const oncontext = (event: MouseEvent) => {
-      if (!allowsFrameContextMenu(doc.getSelection()?.toString() ?? "")) event.preventDefault();
+      // A link's native menu offers "Open in new window" / "Copy link address": that would
+      // bypass the deceptive-link check and the external opener, so links never get it.
+      const target = event.target as Element | null;
+      const onLink = !!target?.closest?.("a, area");
+      if (onLink || !allowsFrameContextMenu(doc.getSelection()?.toString() ?? "")) event.preventDefault();
     };
     doc.addEventListener("contextmenu", oncontext);
     doc.addEventListener("wheel", onWheel, { passive: false });

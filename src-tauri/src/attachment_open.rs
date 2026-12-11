@@ -39,7 +39,12 @@ pub fn stage(root: &Path, name: &str, bytes: &[u8]) -> AppResult<PathBuf> {
     stage_with(root, name, bytes, refuses_open)
 }
 
-fn stage_with(root: &Path, name: &str, bytes: &[u8], refuses: impl Fn(&str) -> bool) -> AppResult<PathBuf> {
+fn stage_with(
+    root: &Path,
+    name: &str,
+    bytes: &[u8],
+    refuses: impl Fn(&str) -> bool,
+) -> AppResult<PathBuf> {
     if refuses(name) {
         return Err(AppError::BlockedAttachment(safe_attachment_name(name)));
     }
@@ -73,21 +78,69 @@ mod tests {
             "...",
         ] {
             let path = unique_path(&root, raw).unwrap();
-            assert_eq!(path.file_name().unwrap().to_string_lossy(), safe_attachment_name(raw), "{raw:?}");
-            assert_eq!(path.parent().unwrap().parent().unwrap(), root.as_path(), "{raw:?}: no path parts survive");
+            assert_eq!(
+                path.file_name().unwrap().to_string_lossy(),
+                safe_attachment_name(raw),
+                "{raw:?}"
+            );
+            assert_eq!(
+                path.parent().unwrap().parent().unwrap(),
+                root.as_path(),
+                "{raw:?}: no path parts survive"
+            );
         }
-        assert_eq!(safe_attachment_name("..\\..\\evil/report.pdf"), "....evilreport.pdf");
+        assert_eq!(
+            safe_attachment_name("..\\..\\evil/report.pdf"),
+            "....evilreport.pdf"
+        );
         let long = unique_path(&root, &format!("{}.pdf", "a".repeat(500))).unwrap();
-        assert_eq!(long.file_name().unwrap().to_string_lossy().chars().count(), 200);
+        assert_eq!(
+            long.file_name().unwrap().to_string_lossy().chars().count(),
+            200
+        );
         clean(&root);
     }
 
     #[test]
     fn refuses_executable_script_and_newly_listed_types() {
-        for n in ["a.exe", "A.EXE", "x.msi", "x.bat", "x.cmd", "x.com", "x.scr", "x.ps1", "x.vbs", "x.js", "x.jar", "x.lnk", "x.hta", "doc.pdf.exe", "x.exe. ", "dir\\x.exe", "invoice.exe.", "a.pdf.scr", "x.appref-ms", "x.dll", "m.docm", "x.rdp", "x.py", "x.cab", "x.mhtml", "x.library-ms"] {
+        for n in [
+            "a.exe",
+            "A.EXE",
+            "x.msi",
+            "x.bat",
+            "x.cmd",
+            "x.com",
+            "x.scr",
+            "x.ps1",
+            "x.vbs",
+            "x.js",
+            "x.jar",
+            "x.lnk",
+            "x.hta",
+            "doc.pdf.exe",
+            "x.exe. ",
+            "dir\\x.exe",
+            "invoice.exe.",
+            "a.pdf.scr",
+            "x.appref-ms",
+            "x.dll",
+            "m.docm",
+            "x.rdp",
+            "x.py",
+            "x.cab",
+            "x.mhtml",
+            "x.library-ms",
+        ] {
             assert!(refuses_open_with(n, |_| false), "{n}");
         }
-        for n in ["a.pdf", "photo.jpg", "notes", "archive.zip", "x.json", "exe"] {
+        for n in [
+            "a.pdf",
+            "photo.jpg",
+            "notes",
+            "archive.zip",
+            "x.json",
+            "exe",
+        ] {
             assert!(!refuses_open_with(n, |_| false), "{n}");
         }
     }
@@ -99,7 +152,13 @@ mod tests {
         assert_eq!(err.kind(), ErrorKind::BlockedAttachment);
         assert_eq!(err.detail().as_deref(), Some("setup.exe"));
         assert!(!root.exists());
-        for n in ["a.pdf.exe", "link.appref-ms", "invoice.exe.", "remote.rdp", "script.py"] {
+        for n in [
+            "a.pdf.exe",
+            "link.appref-ms",
+            "invoice.exe.",
+            "remote.rdp",
+            "script.py",
+        ] {
             assert!(stage(&root, n, b"x").is_err(), "{n}");
         }
         assert!(!root.exists());
@@ -109,10 +168,16 @@ mod tests {
     fn stage_also_refuses_what_windows_calls_dangerous() {
         let root = scratch();
         let windows_says = |ext: &str| ext == ".weird";
-        let err = stage_with(&root, "notes.weird", b"x", |n| refuses_open_with(n, windows_says)).unwrap_err();
+        let err = stage_with(&root, "notes.weird", b"x", |n| {
+            refuses_open_with(n, windows_says)
+        })
+        .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::BlockedAttachment);
         assert!(!root.exists(), "nothing written");
-        let path = stage_with(&root, "notes.txt", b"hello", |n| refuses_open_with(n, windows_says)).unwrap();
+        let path = stage_with(&root, "notes.txt", b"hello", |n| {
+            refuses_open_with(n, windows_says)
+        })
+        .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"hello");
         clean(&root);
     }
@@ -133,4 +198,3 @@ mod tests {
         assert!(!root.exists());
     }
 }
-

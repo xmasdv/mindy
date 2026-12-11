@@ -2,8 +2,8 @@
   import { logoState, senderLogo } from "#lib/sender-logo.svelte";
 
   // The sender's circle: their brand logo when one is known, else the initials.
-  // The logo is looked up lazily (once per domain, cached) and only if enabled in Settings.
-  let { email, label, background, size = 36 }: { email: string; label: string; background: string; size?: number } = $props();
+  // The logo is looked up lazily (once per domain and message, cached) and only if enabled in Settings.
+  let { email, label, background, size = 36, messageKey = "" }: { email: string; label: string; background: string; size?: number; messageKey?: string } = $props();
 
   let logo = $state<string | null>(null);
 
@@ -12,7 +12,7 @@
     const address = email;
     let live = true;
     logo = null;
-    if (address) void senderLogo(address).then((found) => { if (live) logo = found; });
+    if (address) void senderLogo(address, messageKey).then((found) => { if (live) logo = found; });
     return () => { live = false; };
   });
 </script>

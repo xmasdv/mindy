@@ -57,7 +57,11 @@ fn headers(raw: &[u8]) -> Vec<(String, String)> {
 /// Values of the header `name` (any case), topmost first.
 pub fn header_values(raw: &[u8], name: &str) -> Vec<String> {
     let name = name.to_ascii_lowercase();
-    headers(raw).into_iter().filter(|(n, _)| *n == name).map(|(_, v)| v).collect()
+    headers(raw)
+        .into_iter()
+        .filter(|(n, _)| *n == name)
+        .map(|(_, v)| v)
+        .collect()
 }
 
 /// The domain of the one `From` address of a message; `None` when there is not
@@ -70,7 +74,10 @@ pub fn from_domain(raw: &[u8]) -> Option<String> {
     let value = from.remove(0);
     let address = match (value.rfind('<'), value.rfind('>')) {
         (Some(open), Some(close)) if open < close => &value[open + 1..close],
-        _ => value.split_whitespace().find(|t| t.contains('@')).unwrap_or(""),
+        _ => value
+            .split_whitespace()
+            .find(|t| t.contains('@'))
+            .unwrap_or(""),
     };
     let (_, host) = address.trim().rsplit_once('@')?;
     let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
@@ -131,8 +138,16 @@ fn split_semicolons(text: &str) -> Vec<String> {
 /// The authserv-id of an `Authentication-Results` value (lowercase).
 fn authserv_id(header: &str) -> String {
     let cleaned = strip_comments(header);
-    let first = split_semicolons(&cleaned).into_iter().next().unwrap_or_default();
-    first.split_whitespace().next().unwrap_or_default().trim_matches('"').to_ascii_lowercase()
+    let first = split_semicolons(&cleaned)
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    first
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .trim_matches('"')
+        .to_ascii_lowercase()
 }
 
 /// One `dmarc=<result>` entry: the result and the `header.from` it names.
@@ -146,15 +161,31 @@ fn dmarc_results(header: &str) -> Vec<DmarcResult> {
     let mut found = Vec::new();
     for part in split_semicolons(&cleaned).into_iter().skip(1) {
         let mut tokens = part.split_whitespace();
-        let Some((method, result)) = tokens.next().and_then(|t| t.split_once('=')) else { continue };
-        if method.split('/').next().unwrap_or_default().trim().to_ascii_lowercase() != "dmarc" {
+        let Some((method, result)) = tokens.next().and_then(|t| t.split_once('=')) else {
+            continue;
+        };
+        if method
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            != "dmarc"
+        {
             continue;
         }
         let header_from = tokens
             .filter_map(|t| t.split_once('='))
             .find(|(k, _)| k.eq_ignore_ascii_case("header.from"))
-            .map(|(_, v)| v.trim_matches('"').trim_end_matches('.').to_ascii_lowercase());
-        found.push(DmarcResult { result: result.trim().trim_matches('"').to_ascii_lowercase(), header_from });
+            .map(|(_, v)| {
+                v.trim_matches('"')
+                    .trim_end_matches('.')
+                    .to_ascii_lowercase()
+            });
+        found.push(DmarcResult {
+            result: result.trim().trim_matches('"').to_ascii_lowercase(),
+            header_from,
+        });
     }
     found
 }
@@ -170,22 +201,30 @@ fn dmarc_results(header: &str) -> Vec<DmarcResult> {
 /// Every `dmarc` entry in that header must pass; no entry, `none`, `fail`,
 /// `temperror`, `bestguesspass` and the rest are not a pass.
 pub fn dmarc_pass(auth_results: &[String], from_domain: &str, authserv: Option<&str>) -> bool {
-    let Some(from_org) = registrable_domain(from_domain) else { return false };
+    let Some(from_org) = registrable_domain(from_domain) else {
+        return false;
+    };
     let same_server = |header: &str| match authserv {
         None => true,
         Some(expected) => {
             let id = authserv_id(header);
             let expected = expected.trim().to_ascii_lowercase();
             id == expected
-                || registrable_domain(&id).is_some_and(|a| registrable_domain(&expected).is_some_and(|b| a == b))
+                || registrable_domain(&id)
+                    .is_some_and(|a| registrable_domain(&expected).is_some_and(|b| a == b))
         }
     };
-    let Some(top) = auth_results.iter().find(|h| same_server(h)) else { return false };
+    let Some(top) = auth_results.iter().find(|h| same_server(h)) else {
+        return false;
+    };
     let results = dmarc_results(top);
     !results.is_empty()
         && results.iter().all(|r| {
             r.result == "pass"
-                && r.header_from.as_deref().and_then(registrable_domain).is_some_and(|d| d == from_org)
+                && r.header_from
+                    .as_deref()
+                    .and_then(registrable_domain)
+                    .is_some_and(|d| d == from_org)
         })
 }
 
@@ -205,20 +244,32 @@ impl SenderCheck {
     /// is in the account's resolved Junk folder.
     pub fn from_headers(raw: &[u8], in_junk: bool, authserv: Option<&str>) -> Self {
         let from_domain = from_domain(raw);
-        let dmarc_pass = from_domain
-            .as_deref()
-            .is_some_and(|d| dmarc_pass(&header_values(raw, "authentication-results"), d, authserv));
-        Self { from_domain, dmarc_pass, in_junk }
+        let dmarc_pass = from_domain.as_deref().is_some_and(|d| {
+            dmarc_pass(&header_values(raw, "authentication-results"), d, authserv)
+        });
+        Self {
+            from_domain,
+            dmarc_pass,
+            in_junk,
+        }
     }
 
     /// Nothing is known (the header could not be fetched): never verified.
     pub fn unverified(in_junk: bool) -> Self {
-        Self { from_domain: None, dmarc_pass: false, in_junk }
+        Self {
+            from_domain: None,
+            dmarc_pass: false,
+            in_junk,
+        }
     }
 
     /// The authenticated `From` domain, when the message passed.
     pub fn authenticated_domain(&self) -> Option<&str> {
-        if self.verified() { self.from_domain.as_deref() } else { None }
+        if self.verified() {
+            self.from_domain.as_deref()
+        } else {
+            None
+        }
     }
 
     /// `dmarc=pass` for the `From` domain and not in Junk.
@@ -253,7 +304,10 @@ pub struct TrustedSenders {
 
 impl TrustedSenders {
     pub fn new(dir: &Path) -> Self {
-        Self { path: dir.join(FILE_NAME), lock: Mutex::new(()) }
+        Self {
+            path: dir.join(FILE_NAME),
+            lock: Mutex::new(()),
+        }
     }
 
     fn read(&self) -> AppResult<Vec<String>> {
@@ -267,8 +321,7 @@ impl TrustedSenders {
     }
 
     fn write(&self, list: &[String]) -> AppResult<()> {
-        let json =
-            serde_json::to_vec_pretty(list).map_err(|e| AppError::Storage(e.to_string()))?;
+        let json = serde_json::to_vec_pretty(list).map_err(|e| AppError::Storage(e.to_string()))?;
         write_atomic(&self.path, &json)
     }
 
@@ -296,9 +349,15 @@ impl TrustedSenders {
     /// (`dmarc=pass`, not Junk), none otherwise. Callers hand this list to the
     /// renderer instead of [`list`](Self::list).
     pub fn honored(&self, check: &SenderCheck) -> AppResult<Vec<String>> {
-        let Some(domain) = check.authenticated_domain() else { return Ok(Vec::new()) };
+        let Some(domain) = check.authenticated_domain() else {
+            return Ok(Vec::new());
+        };
         let suffix = format!("@{domain}");
-        Ok(self.list()?.into_iter().filter(|e| e.ends_with(&suffix)).collect())
+        Ok(self
+            .list()?
+            .into_iter()
+            .filter(|e| e.ends_with(&suffix))
+            .collect())
     }
 
     /// Removes an address; removing one that is not trusted changes nothing.
@@ -338,7 +397,10 @@ mod tests {
     #[test]
     fn missing_file_lists_nothing() {
         let dir = TempDir::new();
-        assert_eq!(TrustedSenders::new(&dir.0).list().unwrap(), Vec::<String>::new());
+        assert_eq!(
+            TrustedSenders::new(&dir.0).list().unwrap(),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -348,7 +410,10 @@ mod tests {
         store.add("bob@example.com").unwrap();
         store.add("ana@example.com").unwrap();
         let reopened = TrustedSenders::new(&dir.0.join("nested"));
-        assert_eq!(reopened.list().unwrap(), vec!["ana@example.com", "bob@example.com"]);
+        assert_eq!(
+            reopened.list().unwrap(),
+            vec!["ana@example.com", "bob@example.com"]
+        );
         reopened.remove("ana@example.com").unwrap();
         assert_eq!(store.list().unwrap(), vec!["bob@example.com"]);
         // No temporary file is left behind.
@@ -376,7 +441,14 @@ mod tests {
         let store = TrustedSenders::new(&dir.0);
         store.add("ana@example.com").unwrap();
         let before = std::fs::read(dir.0.join(FILE_NAME)).unwrap();
-        for bad in ["", "no-at", "@example.com", "a@", "a b@example.com", "a@b@c"] {
+        for bad in [
+            "",
+            "no-at",
+            "@example.com",
+            "a@",
+            "a b@example.com",
+            "a@b@c",
+        ] {
             let err = store.add(bad).unwrap_err();
             assert_eq!(err.to_string(), "Enter a valid email address", "{bad}");
             assert!(store.remove(bad).is_err());
@@ -398,19 +470,42 @@ mod tests {
 
     #[test]
     fn dmarc_pass_fail_and_none_are_told_apart() {
-        let check = |auth: &[&str]| SenderCheck::from_headers(&msg(auth, "Ana <ana@example.com>"), false, None);
+        let check = |auth: &[&str]| {
+            SenderCheck::from_headers(&msg(auth, "Ana <ana@example.com>"), false, None)
+        };
         assert!(check(&[PASS]).verified());
         assert_eq!(check(&[PASS]).authenticated_domain(), Some("example.com"));
         for (label, header) in [
-            ("fail", "mx.google.com; dmarc=fail (p=REJECT) header.from=example.com"),
+            (
+                "fail",
+                "mx.google.com; dmarc=fail (p=REJECT) header.from=example.com",
+            ),
             ("none", "mx.google.com; dmarc=none header.from=example.com"),
-            ("temperror", "mx.google.com; dmarc=temperror header.from=example.com"),
-            ("bestguesspass", "mx.google.com; dmarc=bestguesspass header.from=example.com"),
-            ("no dmarc method", "mx.google.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com"),
+            (
+                "temperror",
+                "mx.google.com; dmarc=temperror header.from=example.com",
+            ),
+            (
+                "bestguesspass",
+                "mx.google.com; dmarc=bestguesspass header.from=example.com",
+            ),
+            (
+                "no dmarc method",
+                "mx.google.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com",
+            ),
             ("no header.from", "mx.google.com; dmarc=pass"),
-            ("other domain", "mx.google.com; dmarc=pass header.from=evil.test"),
-            ("suffix lookalike", "mx.google.com; dmarc=pass header.from=notexample.com"),
-            ("one of two fails", "mx.google.com; dmarc=pass header.from=example.com; dmarc=fail header.from=example.com"),
+            (
+                "other domain",
+                "mx.google.com; dmarc=pass header.from=evil.test",
+            ),
+            (
+                "suffix lookalike",
+                "mx.google.com; dmarc=pass header.from=notexample.com",
+            ),
+            (
+                "one of two fails",
+                "mx.google.com; dmarc=pass header.from=example.com; dmarc=fail header.from=example.com",
+            ),
         ] {
             let c = check(&[header]);
             assert!(!c.verified(), "{label}");
@@ -426,9 +521,15 @@ mod tests {
         assert!(c.verified());
         assert_eq!(c.authenticated_domain(), Some("example.com"));
         // Organizational alignment: a subdomain on either side still aligns.
-        let sub = msg(&["mx.example.net; dmarc=pass header.from=mail.example.com"], "ana@example.com");
+        let sub = msg(
+            &["mx.example.net; dmarc=pass header.from=mail.example.com"],
+            "ana@example.com",
+        );
         assert!(SenderCheck::from_headers(&sub, false, None).verified());
-        let sub = msg(&["mx.example.net; dmarc=pass header.from=example.com"], "ana@news.example.com");
+        let sub = msg(
+            &["mx.example.net; dmarc=pass header.from=example.com"],
+            "ana@news.example.com",
+        );
         assert!(SenderCheck::from_headers(&sub, false, None).verified());
         // Similar header names are not Authentication-Results.
         let arc = b"ARC-Authentication-Results: i=1; mx; dmarc=pass header.from=example.com\r\nFrom: a@example.com\r\n\r\n";
@@ -438,13 +539,28 @@ mod tests {
     #[test]
     fn only_the_topmost_header_from_the_receiving_server_counts() {
         // The server's own header (topmost) says fail; the sender wrote a pass underneath.
-        let spoofed = msg(&["mx.google.com; dmarc=fail header.from=example.com", "mx.google.com; dmarc=pass header.from=example.com"], "ana@example.com");
+        let spoofed = msg(
+            &[
+                "mx.google.com; dmarc=fail header.from=example.com",
+                "mx.google.com; dmarc=pass header.from=example.com",
+            ],
+            "ana@example.com",
+        );
         assert!(!SenderCheck::from_headers(&spoofed, false, None).verified());
         // The server vouched for spf only; a pass underneath is the sender's.
-        let missing = msg(&["mx.google.com; spf=pass smtp.mailfrom=example.com", "mx.google.com; dmarc=pass header.from=example.com"], "ana@example.com");
+        let missing = msg(
+            &[
+                "mx.google.com; spf=pass smtp.mailfrom=example.com",
+                "mx.google.com; dmarc=pass header.from=example.com",
+            ],
+            "ana@example.com",
+        );
         assert!(!SenderCheck::from_headers(&missing, false, None).verified());
         // A real pass on top, junk underneath: still a pass.
-        let real = msg(&[PASS, "mx.google.com; dmarc=fail header.from=example.com"], "ana@example.com");
+        let real = msg(
+            &[PASS, "mx.google.com; dmarc=fail header.from=example.com"],
+            "ana@example.com",
+        );
         assert!(SenderCheck::from_headers(&real, false, None).verified());
         // The body's lookalike header (after the blank line) is never read.
         let body_only = b"From: ana@example.com\r\n\r\nAuthentication-Results: x; dmarc=pass header.from=example.com\r\n";
@@ -453,24 +569,42 @@ mod tests {
 
     #[test]
     fn a_known_authserv_id_skips_headers_written_by_other_systems() {
-        let raw = msg(&["evil.example.net; dmarc=pass header.from=example.com", "mx.google.com; dmarc=fail header.from=example.com"], "ana@example.com");
+        let raw = msg(
+            &[
+                "evil.example.net; dmarc=pass header.from=example.com",
+                "mx.google.com; dmarc=fail header.from=example.com",
+            ],
+            "ana@example.com",
+        );
         // Without the id the topmost (foreign) header wins; with it, only Google's is read.
         assert!(SenderCheck::from_headers(&raw, false, None).verified());
         assert!(!SenderCheck::from_headers(&raw, false, Some("mx.google.com")).verified());
-        let good = msg(&["evil.example.net; dmarc=pass header.from=example.com", PASS], "ana@example.com");
+        let good = msg(
+            &["evil.example.net; dmarc=pass header.from=example.com", PASS],
+            "ana@example.com",
+        );
         assert!(SenderCheck::from_headers(&good, false, Some("MX.GOOGLE.COM")).verified());
-        assert!(SenderCheck::from_headers(&good, false, Some("smtp.google.com")).verified(), "same registrable domain");
+        assert!(
+            SenderCheck::from_headers(&good, false, Some("smtp.google.com")).verified(),
+            "same registrable domain"
+        );
         assert!(!SenderCheck::from_headers(&good, false, Some("other.example.org")).verified());
     }
 
     #[test]
     fn the_from_header_must_be_one_address_with_a_real_domain() {
         for from in ["ana@localhost", "nobody", ""] {
-            assert!(!SenderCheck::from_headers(&msg(&[PASS], from), false, None).verified(), "{from:?}");
+            assert!(
+                !SenderCheck::from_headers(&msg(&[PASS], from), false, None).verified(),
+                "{from:?}"
+            );
         }
         let two = b"Authentication-Results: mx; dmarc=pass header.from=example.com\r\nFrom: a@example.com\r\nFrom: b@other.test\r\n\r\n";
         assert!(!SenderCheck::from_headers(two, false, None).verified());
-        assert_eq!(from_domain(&msg(&[], "\"x@evil.test\" <real@Example.com>")).as_deref(), Some("example.com"));
+        assert_eq!(
+            from_domain(&msg(&[], "\"x@evil.test\" <real@Example.com>")).as_deref(),
+            Some("example.com")
+        );
         assert!(!SenderCheck::unverified(false).verified());
     }
 
@@ -491,16 +625,51 @@ mod tests {
         store.add("bob@other.test").unwrap();
         let before = std::fs::read(dir.0.join(FILE_NAME)).unwrap();
         let pass = msg(&[PASS], "ana@example.com");
-        assert_eq!(store.honored(&SenderCheck::from_headers(&pass, false, None)).unwrap(), vec!["ana@example.com"]);
+        assert_eq!(
+            store
+                .honored(&SenderCheck::from_headers(&pass, false, None))
+                .unwrap(),
+            vec!["ana@example.com"]
+        );
         // Spoofed or unauthenticated: treated as untrusted.
-        let fail = msg(&["mx.google.com; dmarc=fail header.from=example.com"], "ana@example.com");
-        assert!(store.honored(&SenderCheck::from_headers(&fail, false, None)).unwrap().is_empty());
-        assert!(store.honored(&SenderCheck::from_headers(&msg(&[], "ana@example.com"), false, None)).unwrap().is_empty());
-        assert!(store.honored(&SenderCheck::unverified(false)).unwrap().is_empty());
+        let fail = msg(
+            &["mx.google.com; dmarc=fail header.from=example.com"],
+            "ana@example.com",
+        );
+        assert!(
+            store
+                .honored(&SenderCheck::from_headers(&fail, false, None))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .honored(&SenderCheck::from_headers(
+                    &msg(&[], "ana@example.com"),
+                    false,
+                    None
+                ))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .honored(&SenderCheck::unverified(false))
+                .unwrap()
+                .is_empty()
+        );
         // Never in Junk.
-        assert!(store.honored(&SenderCheck::from_headers(&pass, true, None)).unwrap().is_empty());
+        assert!(
+            store
+                .honored(&SenderCheck::from_headers(&pass, true, None))
+                .unwrap()
+                .is_empty()
+        );
         // The list itself is untouched by any of this.
-        assert_eq!(store.list().unwrap(), vec!["ana@example.com", "bob@other.test"]);
+        assert_eq!(
+            store.list().unwrap(),
+            vec!["ana@example.com", "bob@other.test"]
+        );
         assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), before);
     }
 
@@ -509,7 +678,13 @@ mod tests {
         let dir = TempDir::new();
         std::fs::write(dir.0.join(FILE_NAME), b"{not json").unwrap();
         let store = TrustedSenders::new(&dir.0);
-        assert!(store.list().unwrap_err().to_string().contains("trusted_senders.json is unreadable"));
+        assert!(
+            store
+                .list()
+                .unwrap_err()
+                .to_string()
+                .contains("trusted_senders.json is unreadable")
+        );
         assert!(store.add("ana@example.com").is_err());
         assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), b"{not json");
     }
