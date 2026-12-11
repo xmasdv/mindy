@@ -1,20 +1,19 @@
-// Tray Quit never abandons a pending send: pending sends are dispatched at once, and the app quits only
-// after all of them went out (quit_app); a failure keeps it open (cancel_quit) with the message restored.
+// Tray Quit refuses while a send is owned and never changes its normal undo or delivery lifecycle.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const core = vi.hoisted(() => ({ invoke: vi.fn(async () => undefined) }));
+const core = vi.hoisted(() => ({ invoke: vi.fn(async (_name: string) => undefined) }));
 vi.mock("@tauri-apps/api/core", () => core);
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
 import { connectShell, finishAndQuit, type ShellMail } from "./app-shell";
 import { takeHandoff } from "./compose-handoff";
 import { emptyDraft } from "./format";
-import { claimSend, isSendPending } from "./pending-registry";
-import { finishPendingSends, startPendingSend, type PendingSendInput } from "./pending-send";
+import { claimSend } from "./pending-registry";
+import { preparePendingSend, startPendingSend, type PendingSendInput } from "./pending-send";
 import { mail } from "./store.svelte";
 import { resetStore } from "./test-support";
 import { toasts } from "./toast.svelte";
-import { createUndoSend, UNDO_SEND_MS } from "./undo-send";
+import { UNDO_SEND_MS } from "./undo-send";
 import type { DraftRef } from "./types";
 
 const ref = (uid: number): DraftRef => ({ accountId: "a", folder: "Drafts", uidValidity: 1, uid });
@@ -47,72 +46,59 @@ afterEach(() => vi.useRealTimers());
 const undoToasts = () => toasts.items.filter((t) => t.action?.label === "Undo");
 
 describe("quit with pending sends", () => {
-  it("one pending send is dispatched at once (toast closed) and quit_app is called only after it succeeded", async () => {
-    let finish!: () => void;
-    send.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
-    begin(input());
-    expect(undoToasts()).toHaveLength(1);
-    const quitting = finishAndQuit();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(undoToasts()).toHaveLength(0);
-    expect(core.invoke).not.toHaveBeenCalled();
-    finish();
-    await quitting;
-    expect(core.invoke).toHaveBeenCalledExactlyOnceWith("quit_app");
-  });
-
-  it("two pending sends are both dispatched immediately; quit_app waits for both", async () => {
-    const finishers: (() => void)[] = [];
-    send.mockImplementation(() => new Promise<void>((resolve) => { finishers.push(resolve); }));
-    begin(input());
-    begin(input({ saved: ref(5) }));
-    const quitting = finishAndQuit();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(send).toHaveBeenCalledTimes(2);
-    finishers[0]();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(core.invoke).not.toHaveBeenCalled();
-    finishers[1]();
-    await quitting;
-    expect(core.invoke).toHaveBeenCalledExactlyOnceWith("quit_app");
-    expect(isSendPending(ref(5))).toBe(false);
-  });
-
-  it("a send already being delivered is waited for, not dispatched twice", async () => {
-    let finish!: () => void;
-    send.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
-    begin(input());
-    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
-    const quitting = finishAndQuit();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(send).toHaveBeenCalledTimes(1);
-    finish();
-    await quitting;
-    expect(core.invoke).toHaveBeenCalledExactlyOnceWith("quit_app");
-  });
-
-  it("with nothing pending, quit_app is called at once", async () => {
+  it("refuses quit while preparation is registered", async () => {
+    const preparation = preparePendingSend()!;
     await finishAndQuit();
-    expect(core.invoke).toHaveBeenCalledExactlyOnceWith("quit_app");
+    expect(core.invoke).toHaveBeenCalledWith("cancel_quit");
+    expect(core.invoke).not.toHaveBeenCalledWith("quit_app");
+    preparation.complete(null);
   });
 
-  it("a failing send does not quit: cancel_quit is called and the message is restored from memory", async () => {
+  it("keeps the undo window and warns without dispatching or scheduling exit", async () => {
+    const pending = begin(input());
+    await finishAndQuit();
+    expect(core.invoke).toHaveBeenCalledWith("cancel_quit");
+    expect(core.invoke).not.toHaveBeenCalledWith("quit_app");
+    expect(send).not.toHaveBeenCalled();
+    expect(undoToasts()).toHaveLength(1);
+    expect(toasts.items.some((t) => /5 seconds/.test(t.message))).toBe(true);
+    expect(pending.cancel()).toBe(true);
+    await pending.result;
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(core.invoke).not.toHaveBeenCalledWith("quit_app");
+  });
+
+  it("continues refusing quit while delivery is stalled, then exits only on retry", async () => {
+    let finish!: () => void;
+    send.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const pending = begin(input());
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
+    await finishAndQuit();
+    await vi.advanceTimersByTimeAsync(15000);
+    await finishAndQuit();
+    expect(core.invoke).not.toHaveBeenCalledWith("quit_app");
+    expect(send).toHaveBeenCalledTimes(1);
+    finish();
+    await pending.result;
+    await finishAndQuit();
+    expect(core.invoke).toHaveBeenCalledWith("quit_app");
+  });
+
+  it("a rejected detached send restores the message without automatically exiting", async () => {
     send.mockRejectedValue(new Error("boom"));
     const pending = begin(input());
     pending.detach();
     await finishAndQuit();
-    expect(core.invoke).toHaveBeenCalledExactlyOnceWith("cancel_quit");
-    expect(core.invoke).not.toHaveBeenCalledWith("quit_app");
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
+    await pending.result.catch(() => {});
     expect(mail.compose).toMatchObject({ subject: "Hi" });
     expect(takeHandoff()).toMatchObject({ uncertain: true });
+    expect(core.invoke).not.toHaveBeenCalledWith("quit_app");
   });
 
-  it("one failure among two keeps the app open", async () => {
-    send.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("boom"));
-    begin(input()).detach();
-    begin(input({ saved: ref(6) })).detach();
-    expect(await finishPendingSends()).toBe(false);
+  it("with nothing pending, quit_app is called at once", async () => {
+    await finishAndQuit();
+    expect(core.invoke).toHaveBeenCalledWith("quit_app");
   });
 
   it("the shell event runs the quit flow", async () => {
@@ -122,20 +108,6 @@ describe("quit with pending sends", () => {
     await connectShell(shell, async (h) => { handlers = h; return () => {}; }, async () => () => {}, quit);
     handlers!.quitRequested!();
     expect(quit).toHaveBeenCalledOnce();
-  });
-});
-
-describe("undo window flush", () => {
-  it("flush dispatches now, once, and only while waiting", async () => {
-    const transport = vi.fn(async () => {});
-    const undo = createUndoSend(transport, 5000);
-    const result = undo.start("m");
-    expect(undo.flush()).toBe(true);
-    expect(await result).toBe("sent");
-    expect(transport).toHaveBeenCalledTimes(1);
-    expect(undo.flush()).toBe(false);
-    await vi.advanceTimersByTimeAsync(6000);
-    expect(transport).toHaveBeenCalledTimes(1);
   });
 });
 

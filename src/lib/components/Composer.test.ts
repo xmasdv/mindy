@@ -292,6 +292,26 @@ describe("Send with edits not yet saved", () => {
     expect(del).not.toHaveBeenCalled();
   });
 
+  it("owns a send from the start of preparation until normal delivery settles", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    let finish!: () => void;
+    vi.spyOn(api, "saveDraft").mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ draft: ref(7), previousRemoved: true }); }));
+    const { dialog, sendButton } = await openModal();
+    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    sendButton.click();
+    const { isSendBusy } = await import("#lib/pending-send");
+    expect(isSendBusy()).toBe(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(send).not.toHaveBeenCalled();
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isSendBusy()).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(isSendBusy()).toBe(false);
+  });
+
   it("a saved draft with an attachment: the send uses the new draft's attachment source, never the removed UID", async () => {
     const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
     const save = vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: true });

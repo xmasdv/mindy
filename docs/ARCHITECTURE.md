@@ -50,7 +50,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `commands/identity.rs` | Sender identities |
 | `commands/privacy.rs` | Header index switch and erase, brand-logo switch, sender logo lookup, trusted senders |
 | `commands/settings.rs` | Language, notifications, taskbar badge |
-| `shell.rs` | Tray, autostart, `general.json`, notification clicks and the `get_general_settings` / `set_keep_in_tray` / `set_autostart` / `set_tray_unread` commands, tray Quit (`quit_app` / `cancel_quit`) |
+| `shell.rs` | Tray, autostart, `general.json`, notification clicks and settings commands; tray Quit (`quit_app` / `cancel_quit`) |
 | `message_ref.rs` | `MessageRef` / `FolderRef`: the one message identity (required UIDVALIDITY) |
 | `error.rs` | `AppError`, its typed causes and serialization to the UI |
 | `model.rs` | Shared serde types (camelCase) |
@@ -217,7 +217,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `mail:changed` | `{accountId, folder}` | The INBOX changed (new mail, flags, expunge); the UI refreshes badges and the list when it shows that INBOX or the unified view |
 | `shell:open-message` | `{kind: "message", accountId, folder, uidValidity, uid}` or `{kind: "folder", accountId, folder}` | A notification was clicked: a message (its ref flattened) or a grouped notice (the folder only) |
 | `shell:toast-action` | `{action, accountId, folder, uidValidity, uid}` | The toast's Reply button (Flag and Delete run in the backend and fail through `shell:toast-error`) |
-| `shell:quit-requested` | none | Tray Quit: finish pending sends, then `quit_app` (or `cancel_quit`); the backend exits anyway after 15 s |
+| `shell:quit-requested` | none | Tray Quit: refuse and notify while a send is owned, otherwise call `quit_app`; there is no automatic retry or forced exit |
 | `shell:toast-error` | `{action, message, error}` | A toast Flag or Delete failed; `error` is the typed error |
 
 ### Unified inbox
@@ -328,7 +328,7 @@ The UI calls `tr(en, es)` for every visible string; the locale (`en` or `es-419`
 
 ## Undo send
 
-The composer hands the validated message to `createUndoSend` (`undo-send.ts`), which waits five seconds before invoking `send_message`. Cancelling during the delay (Undo send, or closing the composer) never reaches Rust. After dispatch starts there is no cancel. The pending message exists only in memory, so quitting during the delay discards it.
+The composer registers send preparation before awaiting its draft save, then hands the snapshot to `createUndoSend` (`undo-send.ts`), which waits five seconds before invoking `send_message`. Undo cancels during the delay; closing the composer does not. Tray Quit refuses and shows a notice while preparation, the undo window or delivery is active; the user can retry after the send settles. Five seconds is not a delivery deadline. Operating-system shutdown or process termination can still discard an in-memory message.
 
 ## Folder management
 

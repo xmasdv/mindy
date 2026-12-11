@@ -143,7 +143,7 @@ Rules sort incoming mail for you, for example "move everything from this sender 
 
 ## Undo send
 
-When you press **Send**, Mindy waits **five seconds** before contacting the SMTP server ("Sending in 5 seconds"). Choose **Undo send**, or close the composer, to cancel and keep editing. Once the delay ends and sending begins, it cannot be undone. Quitting Mindy during the delay loses the unsent message, because it only exists in memory.
+When you press **Send**, Mindy waits **five seconds** before contacting the SMTP server ("Sending in 5 seconds"). Choose **Undo send** to cancel and keep editing; closing the composer does not cancel the send. Once sending begins, it cannot be undone. Tray Quit shows a notice and keeps Mindy open while a message is preparing or sending; try quitting again after it finishes. Delivery can take longer than five seconds. Operating-system shutdown or forced termination can still lose an in-memory message.
 
 ## Triage: select, move, archive, junk, delete
 

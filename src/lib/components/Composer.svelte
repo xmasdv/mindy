@@ -7,7 +7,7 @@
   import { signatureKindFor } from "#lib/signatures";
   import { addressLabel, formatFullDate, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
   import { mail } from "#lib/store.svelte";
-  import { startPendingSend, type PendingSend } from "#lib/pending-send";
+  import { preparePendingSend, QUIT_WAIT_EN, QUIT_WAIT_ES, startPendingSend, type PendingSend } from "#lib/pending-send";
   import { isSendPending, SEND_PENDING_EN, SEND_PENDING_ES } from "#lib/pending-registry";
   import { putHandoff, takeHandoff } from "#lib/compose-handoff";
   import ThemedSelect from "./ThemedSelect.svelte";
@@ -547,6 +547,8 @@
     // (which rebinds the draft reference and the attachment sources), then snapshot and claim in one step.
     // The wait is bounded by the backend, not here; a failed save never blocks the send, which then goes from memory.
     // This keeps running after an unmount: the closure owns the state.
+    const preparation = preparePendingSend();
+    if (!preparation) return;
     const html = editor.getHTML();
     const text = editor.getText();
     frozen = { html, text };
@@ -556,12 +558,19 @@
     try {
       await autosave.settle();
       if (savedKey !== null && (stateKey() !== savedKey || attachmentsStale)) await saveDraft().catch(() => {});
+    } catch (e) {
+      preparation.complete(null);
+      sending = false;
+      error = userMessage(e);
+      autosave.start();
+      return;
     } finally {
       preparing = false;
       frozen = null;
     }
     // A failed readback after the save leaves a stale attachment source: nothing is claimed or sent.
     if (attachmentsStale) {
+      preparation.complete(null);
       sending = false;
       error = tr(
         "Could not read the attachments back from the saved draft. The message was not sent.",
@@ -596,7 +605,8 @@
         signatureTouched,
         showCcBcc: showCcBcc || showCc || showBcc,
       },
-    }, () => { if (!gone) pending = false; });
+    }, () => { if (!gone) pending = false; }, true);
+    preparation.complete(handle);
     if (!handle) {
       pending = false;
       sending = false;
@@ -647,6 +657,9 @@
 </script>
 
 {#snippet extras()}
+    {#if toasts.items.some((toast) => toast.message === tr(QUIT_WAIT_EN, QUIT_WAIT_ES))}
+      <p class="note" role="status">{tr(QUIT_WAIT_EN, QUIT_WAIT_ES)}</p>
+    {/if}
     {#if files.length || forwarded.length}
       <ul class="chips" aria-label={tr("Attachments", "Archivos adjuntos")}>
         {#each forwarded as chip (chip.index)}

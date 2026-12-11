@@ -3,7 +3,6 @@ export function createUndoSend<T>(transport: (message: T) => Promise<void>, dela
   let phase: "idle" | "pending" | "sending" = "idle";
   let timer: ReturnType<typeof setTimeout>;
   let cancelPending: (() => void) | undefined;
-  let flushPending: (() => void) | undefined;
 
   return {
     start(message: T): Promise<"sent" | "cancelled"> {
@@ -20,21 +19,13 @@ export function createUndoSend<T>(transport: (message: T) => Promise<void>, dela
           clearTimeout(timer);
           phase = "sending";
           cancelPending = undefined;
-          flushPending = undefined;
           void Promise.resolve().then(() => transport(message)).then(
             () => { phase = "idle"; resolve("sent"); },
             (error: unknown) => { phase = "idle"; reject(error); },
           );
         };
-        flushPending = dispatch;
         timer = setTimeout(dispatch, delayMs);
       });
-    },
-    /** Skips the rest of the grace period: the message is dispatched now. False when not waiting. */
-    flush(): boolean {
-      if (phase !== "pending" || !flushPending) return false;
-      flushPending();
-      return true;
     },
     cancel(): boolean {
       if (phase !== "pending" || !cancelPending) return false;

@@ -33,22 +33,31 @@ export interface PendingSend {
   detach(): void;
 }
 
-/** Sends not yet finished (waiting out the undo window or being delivered), for a quit to wait on. */
-const live = new Set<{ flush(): void; settled: Promise<boolean> }>();
+/** One ownership set covers preparation, the undo window and delivery. */
+const live = new Set<object>();
+let closing = false;
+export const QUIT_WAIT_EN = "A message is sending. Wait 5 seconds and try quitting again.";
+export const QUIT_WAIT_ES = "Hay un correo saliendo. Aguarda 5 segundos e intenta salir de nuevo.";
 
-/**
- * Quit: dispatches every pending send now (the rest of the undo window is skipped, the toasts close) and
- * waits for all outcomes. True when none failed; a failed send is restored by its normal path and the
- * caller must then not quit.
- */
-export async function finishPendingSends(): Promise<boolean> {
-  const all = [...live];
-  all.forEach((entry) => entry.flush());
-  return (await Promise.all(all.map((entry) => entry.settled))).every(Boolean);
+export function isSendBusy(): boolean { return live.size > 0; }
+export function beginClosing(): boolean {
+  if (closing || isSendBusy()) return false;
+  closing = true;
+  return true;
+}
+export function endClosing(): void { closing = false; }
+
+/** Register synchronously before the first preparation await. */
+export function preparePendingSend(): { complete(handle: PendingSend | null): void } | null {
+  if (closing) return null;
+  const entry = {};
+  live.add(entry);
+  return { complete: () => { live.delete(entry); } };
 }
 
 /** Null when the draft is already claimed by another send: nothing was started. */
-export function startPendingSend(input: PendingSendInput, onDispatch: () => void = () => {}): PendingSend | null {
+export function startPendingSend(input: PendingSendInput, onDispatch: () => void = () => {}, prepared = false): PendingSend | null {
+  if (closing && !prepared) return null;
   let detached = false;
   // Claimed synchronously: from this moment the draft can be neither opened nor sent again.
   const claim = claimSend(input.saved);
@@ -67,12 +76,9 @@ export function startPendingSend(input: PendingSendInput, onDispatch: () => void
       claim.release();
     });
 
-  const entry = {
-    flush: () => { if (undo.flush()) toasts.dismiss(toast); },
-    settled: result.then(() => true, () => false),
-  };
+  const entry = {};
   live.add(entry);
-  void entry.settled.then(() => live.delete(entry));
+  void result.then(() => live.delete(entry), () => live.delete(entry));
 
   const reopen = (uncertain: boolean) => {
     mail.restoreUnsent({
