@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { discoveryPatch, emailDomain, type DiscoverField, type DiscoveredSettings } from "./autodiscover";
+import { FIELD_DEFAULTS, clearAutoFilled, discoveryPatch, emailDomain, lookupBlocksSubmit, patchFields, type DiscoverField, type DiscoverFormValues, type DiscoveredSettings, type LookupState } from "./autodiscover";
 
 const found: DiscoveredSettings = {
   source: "autoconfig",
@@ -40,5 +40,71 @@ describe("discoveryPatch", () => {
 describe("emailDomain", () => {
   it("lowercases and trims the domain", () => {
     expect(emailDomain(" Ada@Example.ORG ")).toBe("example.org");
+  });
+});
+
+describe("changing the address after a detection", () => {
+  const B = (): DiscoveredSettings => ({ ...found, source: "guess" });
+
+  function simulate() {
+    const form: DiscoverFormValues = { ...FIELD_DEFAULTS };
+    const edited = new Set<DiscoverField>();
+    const auto = new Set<DiscoverField>();
+    let state: LookupState = "idle";
+    const fill = (f: DiscoveredSettings) => {
+      const patch = discoveryPatch(f, edited);
+      Object.assign(form, patch);
+      for (const k of patchFields(patch)) auto.add(k);
+      state = "found";
+    };
+    const emailChanged = () => {
+      Object.assign(form, clearAutoFilled(auto, edited));
+      auto.clear();
+      state = "idle";
+    };
+    const type = (k: DiscoverField, v: string | number) => {
+      (form as unknown as Record<string, unknown>)[k] = v;
+      edited.add(k);
+      auto.delete(k);
+    };
+    return { form, edited, fill, emailChanged, type, setState: (s: LookupState) => (state = s), get state() { return state; } };
+  }
+
+  it("clears A's fields and blocks submit while B is pending", () => {
+    const s = simulate();
+    s.fill(found);
+    expect(s.form.imapHost).toBe("imap.example.org");
+    s.emailChanged();
+    s.setState("pending");
+    expect(s.form).toEqual(FIELD_DEFAULTS);
+    expect(lookupBlocksSubmit(s.state)).toBe(true);
+    s.setState("detecting");
+    expect(lookupBlocksSubmit(s.state)).toBe(true);
+  });
+
+  it("leaves fields empty after B fails and unblocks submit", () => {
+    const s = simulate();
+    s.fill(found);
+    s.emailChanged();
+    s.setState("failed");
+    expect(s.form.imapHost).toBe("");
+    expect(s.form.smtpHost).toBe("");
+    expect(lookupBlocksSubmit(s.state)).toBe(false);
+  });
+
+  it("keeps manual edits through the change and a later detection", () => {
+    const s = simulate();
+    s.fill(found);
+    s.type("smtpHost", "smtp.mine.org");
+    s.emailChanged();
+    expect(s.form.smtpHost).toBe("smtp.mine.org");
+    expect(s.form.imapHost).toBe("");
+    s.fill(B());
+    expect(s.form.smtpHost).toBe("smtp.mine.org");
+    expect(s.form.imapHost).toBe("imap.example.org");
+  });
+
+  it("lookupBlocksSubmit is false when idle, found or failed", () => {
+    for (const st of ["idle", "found", "failed"] as const) expect(lookupBlocksSubmit(st)).toBe(false);
   });
 });

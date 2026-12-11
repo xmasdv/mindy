@@ -5,7 +5,7 @@
   import { isValidEmail } from "#lib/format";
   import { mail } from "#lib/store.svelte";
   import type { Account, Security } from "#lib/types";
-  import { discoveryPatch, emailDomain, type DiscoverField } from "#lib/autodiscover";
+  import { clearAutoFilled, discoveryPatch, emailDomain, lookupBlocksSubmit, patchFields, type DiscoverField, type DiscoverFormValues, type LookupState } from "#lib/autodiscover";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -100,41 +100,69 @@
       .catch(() => (googleAvailable = false));
   });
 
-  function applyPreset(id: PresetId) {
+  function applyPreset(id: PresetId, explicit = false) {
     presetId = id;
     const p = PRESETS.find((x) => x.id === id);
     if (!p) return;
-    if (id !== "custom") {
+    if (id === "custom") {
+      advanced = true;
+      return;
+    }
+    if (explicit) {
+      // The user picked this provider on purpose: it replaces the server fields.
       [imapHost, imapPort, imapSecurity] = p.imap;
       [smtpHost, smtpPort, smtpSecurity] = p.smtp;
-    } else {
-      advanced = true;
+      for (const f of ALL_FIELDS) {
+        edited.add(f);
+        auto.delete(f);
+      }
+      return;
     }
+    // Chosen from the address: fills only fields the user has not edited.
+    fillFrom(
+      discoveryPatch(
+        { source: "builtin", username, imap: { host: p.imap[0], port: p.imap[1], security: p.imap[2] }, smtp: { host: p.smtp[0], port: p.smtp[1], security: p.smtp[2] } },
+        new Set<DiscoverField>([...edited, "username"]),
+      ),
+    );
   }
 
   function choosePreset(id: PresetId) {
     presetTouched = true;
-    applyPreset(id);
-    if (id !== "custom") for (const f of ALL_FIELDS) edited.add(f);
+    applyPreset(id, true);
   }
 
   // ---- Autodiscovery ----
   const ALL_FIELDS: DiscoverField[] = ["username", "imapHost", "imapPort", "imapSecurity", "smtpHost", "smtpPort", "smtpSecurity"];
-  const edited = new Set<DiscoverField>();
-  let discoverState = $state<"idle" | "detecting" | "found" | "failed">("idle");
+  const edited = new Set<DiscoverField>(); // typed or chosen by the user
+  const auto = new Set<DiscoverField>(); // filled by detection or an address-based preset
+  let discoverState = $state<LookupState>("idle");
   let discoverDomain = $state("");
   let discoverRun = 0;
   let discoverTimer: ReturnType<typeof setTimeout> | undefined;
   let lastDiscovered = "";
+  const lookupPending = $derived(lookupBlocksSubmit(discoverState));
+
+  function fillFrom(patch: Partial<DiscoverFormValues>) {
+    if (patch.username !== undefined) username = patch.username;
+    if (patch.imapHost !== undefined) imapHost = patch.imapHost;
+    if (patch.imapPort !== undefined) imapPort = patch.imapPort;
+    if (patch.imapSecurity !== undefined) imapSecurity = patch.imapSecurity;
+    if (patch.smtpHost !== undefined) smtpHost = patch.smtpHost;
+    if (patch.smtpPort !== undefined) smtpPort = patch.smtpPort;
+    if (patch.smtpSecurity !== undefined) smtpSecurity = patch.smtpSecurity;
+    for (const f of patchFields(patch)) auto.add(f);
+  }
 
   function touch(field: DiscoverField) {
     edited.add(field);
+    auto.delete(field);
   }
 
   function cancelDiscovery() {
     clearTimeout(discoverTimer);
     discoverRun++;
-    if (discoverState === "detecting") discoverState = "idle";
+    if (lookupBlocksSubmit(discoverState)) discoverState = "idle";
   }
 
   function onEmailBlur() {
@@ -143,6 +171,7 @@
     cancelDiscovery();
     const run = discoverRun;
     discoverDomain = emailDomain(address);
+    discoverState = "pending";
     discoverTimer = setTimeout(() => void runDiscovery(address, run), 300);
   }
 
@@ -161,25 +190,29 @@
       advanced = true;
       return;
     }
-    const patch = discoveryPatch(found, edited);
-    if (patch.username !== undefined) username = patch.username;
-    if (patch.imapHost !== undefined) imapHost = patch.imapHost;
-    if (patch.imapPort !== undefined) imapPort = patch.imapPort;
-    if (patch.imapSecurity !== undefined) imapSecurity = patch.imapSecurity;
-    if (patch.smtpHost !== undefined) smtpHost = patch.smtpHost;
-    if (patch.smtpPort !== undefined) smtpPort = patch.smtpPort;
-    if (patch.smtpSecurity !== undefined) smtpSecurity = patch.smtpSecurity;
+    fillFrom(discoveryPatch(found, edited));
     discoverState = "found";
   }
 
   function onEmailInput() {
     cancelDiscovery();
     lastDiscovered = "";
-    if (discoverState !== "detecting") discoverState = "idle";
+    discoverState = "idle";
+    // Nothing detected for the previous address may stay paired with this one.
+    const cleared = clearAutoFilled(auto, edited);
+    auto.clear();
+    if (cleared.username !== undefined) username = cleared.username;
+    if (cleared.imapHost !== undefined) imapHost = cleared.imapHost;
+    if (cleared.imapPort !== undefined) imapPort = cleared.imapPort;
+    if (cleared.imapSecurity !== undefined) imapSecurity = cleared.imapSecurity;
+    if (cleared.smtpHost !== undefined) smtpHost = cleared.smtpHost;
+    if (cleared.smtpPort !== undefined) smtpPort = cleared.smtpPort;
+    if (cleared.smtpSecurity !== undefined) smtpSecurity = cleared.smtpSecurity;
     if (presetTouched) return;
+    presetId = "custom";
     const domain = email.split("@")[1]?.trim().toLowerCase() ?? "";
     const detected = DOMAIN_PRESETS[domain] ?? (domain.startsWith("yahoo.") ? "yahoo" : null);
-    if (detected && detected !== presetId) applyPreset(detected);
+    if (detected) applyPreset(detected);
   }
 
   const errors = $derived.by(() => {
@@ -196,6 +229,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
+    if (lookupPending) return;
     attempted = true;
     submitError = null;
     if (Object.keys(errors).length) {
@@ -403,7 +437,7 @@
         <footer>
           <span class="hint lock"><Icon name="lock" size={14} /> {tr("Mail stays on the server; nothing is downloaded.", "El correo permanece en el servidor; no se descarga nada.")}</span>
           <button class="btn" type="button" onclick={requestClose} disabled={submitting}>{tr("Cancel", "Cancelar")}</button>
-          <button class="btn primary" type="submit" disabled={busy}>
+          <button class="btn primary" type="submit" disabled={busy || lookupPending}>
             {#if submitting}<span class="spinner"></span> {tr("Connecting…", "Conectando…")}{:else}{tr("Add account", "Agregar cuenta")}{/if}
           </button>
         </footer>
