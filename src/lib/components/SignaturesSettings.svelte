@@ -78,7 +78,7 @@
     // Continue from the canonical HTML (images embedded), so the next save never
     // downloads an image again or turns it back into its link. If the user typed
     // meanwhile, only the embedded images are merged into the current document.
-    const adopted = adoptCanonical(sent, html, saved.html);
+    const adopted = adoptCanonical(html, saved.replacements ?? []);
     if (adopted !== null && editorRef) {
       const { from, to } = editorRef.state.selection;
       editorRef.commands.setContent(adopted, { emitUpdate: false });

@@ -253,6 +253,15 @@ pub struct ImageReport {
     /// Images (remote or already stored) that were re-encoded or downscaled.
     pub optimized: usize,
     pub failures: Vec<ImageFailure>,
+    /// Every `src` of the input that now has another value, by exact original string.
+    pub replacements: Vec<ImageReplacement>,
+}
+
+/// An image whose `src` the backend changed (remote embedded, or re-encoded).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImageReplacement {
+    pub src: String,
+    pub replacement: String,
 }
 
 fn is_data_image(src: &str) -> bool {
@@ -325,8 +334,8 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
         || o[0] >= 240) // reserved
 }
 
-/// Whether the address is on the public internet. IPv4-mapped and
-/// IPv4-compatible IPv6 addresses are judged by their IPv4 address; any other
+/// Whether the address is on the public internet. IPv4-mapped IPv6
+/// addresses are judged by their IPv4 address; any other
 /// IPv6 address must be global unicast (2000::/3) outside the special-use blocks.
 fn is_public_ip(ip: IpAddr) -> bool {
     match ip {
@@ -336,11 +345,8 @@ fn is_public_ip(ip: IpAddr) -> bool {
                 return is_public_v4(v4);
             }
             let s = v6.segments();
-            if s[..6] == [0; 6] {
-                // IPv4-compatible (::/96); `::` and `::1` are not public either.
-                return !v6.is_unspecified() && !v6.is_loopback() && is_public_v4(Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8));
-            }
-            (s[0] & 0xe000) == 0x2000 // default-deny: only 2000::/3
+            (s[0] & 0xe000) == 0x2000 // default-deny: only 2000::/3 (so all of ::/96 is denied)
+                && s[0] != 0x3ffe // retired 6bone 3ffe::/16
                 && !(s[0] == 0x2001 && s[1] < 0x0200) // 2001::/23 IETF protocol assignments (Teredo, ORCHID)
                 && !(s[0] == 0x2001 && s[1] == 0x0db8) // 2001:db8::/32 documentation (outside the /23)
                 && s[0] != 0x2002 // 6to4
@@ -527,7 +533,7 @@ pub async fn embed_images(html: &str, skip: &[String]) -> ImageReport {
             }
         }
     }
-    let unchanged = |failures| ImageReport { html: html.to_string(), embedded: 0, optimized: 0, failures };
+    let unchanged = |failures| ImageReport { html: html.to_string(), embedded: 0, optimized: 0, failures, replacements: Vec::new() };
     if sources.is_empty() {
         return unchanged(failures);
     }
@@ -551,6 +557,7 @@ pub async fn embed_images(html: &str, skip: &[String]) -> ImageReport {
     let mut embedded: HashSet<String> = HashSet::new();
     let mut optimized: HashSet<String> = HashSet::new();
     let mut unfit: HashSet<String> = HashSet::new();
+    let mut replacements: Vec<ImageReplacement> = Vec::new();
     for node in images.nodes() {
         let Some(src) = node.attr("src") else { continue };
         let src = src.trim().to_string();
@@ -566,6 +573,9 @@ pub async fn embed_images(html: &str, skip: &[String]) -> ImageReport {
             }
             size = (size + uri.len()).saturating_sub(src.len());
             node.set_attr("src", &uri);
+            if !replacements.iter().any(|r| r.src == src) {
+                replacements.push(ImageReplacement { src: src.clone(), replacement: uri });
+            }
             changed = true;
             if is_remote(&src) {
                 embedded.insert(src.clone());
@@ -583,7 +593,7 @@ pub async fn embed_images(html: &str, skip: &[String]) -> ImageReport {
         return unchanged(failures);
     }
     let html = document.html_root().inner_html().to_string();
-    ImageReport { html, embedded: embedded.len(), optimized: optimized.len(), failures }
+    ImageReport { html, embedded: embedded.len(), optimized: optimized.len(), failures, replacements }
 }
 
 #[cfg(test)]
@@ -892,7 +902,7 @@ mod tests {
             "198.18.0.1", "240.0.0.1", "192.0.0.1",
             "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "febf::1", "ff02::1", "2001:db8::1",
             "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", "::ffff:100.64.0.1",
-            "::127.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::1", "fec0::1",
+            "::127.0.0.1", "::8.8.8.8", "::808:808", "3ffe::1", "3ffe:831f::1", "64:ff9b::7f00:1", "2002:7f00:1::1", "fec0::1",
         ];
         for ip in private {
             assert!(!is_public_ip(ip.parse().unwrap()), "{ip} must not be public");
@@ -913,7 +923,7 @@ mod tests {
             let ip: IpAddr = ip.parse().unwrap();
             assert!(!is_public_ip(ip), "{ip} must not be public");
         }
-        for ip in ["2000::1", "2001:200::1", "2400:cb00::1", "3ffe::1", "3fff:1000::1", "2a03:2880::1", "3fff:ffff::1"] {
+        for ip in ["2000::1", "2001:200::1", "2400:cb00::1", "3fff:1000::1", "2a03:2880::1", "3fff:ffff::1"] {
             assert!(is_public_ip(ip.parse().unwrap()), "{ip} should be public");
         }
     }

@@ -1,5 +1,5 @@
 import type { ComposeMode } from "./format";
-import type { SignatureDefaultKind } from "./types";
+import type { ImageReplacement, SignatureDefaultKind } from "./types";
 
 /** Which default applies to a compose mode: new messages, or replies and forwards. */
 export function signatureKindFor(mode: ComposeMode): SignatureDefaultKind {
@@ -116,58 +116,22 @@ function attr(tag: string, name: string): string | null {
   return match ? (match[1] ?? match[2] ?? "") : null;
 }
 
-interface Replacement {
-  src: string;
-  width: string | null;
-  height: string | null;
-}
-
 /**
- * The remote images that the saved HTML holds embedded, by their exact
- * original `src`. Both lists keep document order: an image the backend
- * dropped is skipped, so the next saved image is compared with the same one.
+ * The editor document after a save: only the <img> whose `src` exactly equals
+ * a mapped original `src` (as returned by the backend) get the new one. Nothing
+ * else is touched, no image is inferred by position, and an image the user
+ * deleted meanwhile stays deleted. Null when nothing changes.
  */
-function replacements(sent: string, canonical: string): Map<string, Replacement> {
-  const result = new Map<string, Replacement>();
-  const saved = (canonical.match(/<img\b[^>]*>/gi) ?? []).map((tag) => ({ tag, src: decode((attr(tag, "src") ?? "").trim()) }));
-  let next = 0;
-  for (const tag of sent.match(/<img\b[^>]*>/gi) ?? []) {
-    const src = decode((attr(tag, "src") ?? "").trim());
-    const candidate = saved[next];
-    if (!candidate) break;
-    if (candidate.src === src) {
-      next++;
-    } else if (/^https:\/\//i.test(src) && /^data:image\//i.test(candidate.src)) {
-      result.set(src, { src: candidate.src, width: attr(candidate.tag, "width"), height: attr(candidate.tag, "height") });
-      next++;
-    }
-  }
-  return result;
-}
-
-/**
- * The saved (canonical) HTML to put back in the editor after a save, or null
- * to leave the editor alone. When the editor still holds exactly what was sent,
- * that is the canonical HTML. When the user typed meanwhile, only the images
- * that were embedded are swapped into the CURRENT document, by exact `src`:
- * nothing typed is undone and an image deleted meanwhile does not come back.
- */
-export function adoptCanonical(sent: string, current: string, canonical: string): string | null {
-  if (current === sent) return canonical !== sent ? canonical : null;
-  const swaps = replacements(sent, canonical);
-  if (swaps.size === 0) return null;
+export function adoptCanonical(current: string, replacements: readonly ImageReplacement[]): string | null {
+  if (replacements.length === 0) return null;
+  const map = new Map(replacements.map((r) => [r.src, r.replacement]));
   const merged = current.replace(/<img\b[^>]*>/gi, (tag) => {
-    const swap = swaps.get(decode((attr(tag, "src") ?? "").trim()));
-    if (!swap) return tag;
-    let out = tag.replace(/\bsrc\s*=\s*(?:"[^"]*"|'[^']*')/i, `src="${swap.src.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`);
-    for (const [name, value] of [["width", swap.width], ["height", swap.height]] as const) {
-      if (value !== null && attr(out, name) === null) out = out.replace(/\s*\/?>$/, (end) => ` ${name}="${value}"${end}`);
-    }
-    return out;
+    const replacement = map.get(decode((attr(tag, "src") ?? "").trim()));
+    if (replacement === undefined) return tag;
+    return tag.replace(/\bsrc\s*=\s*(?:"[^"]*"|'[^']*')/i, () => `src="${replacement.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`);
   });
   return merged !== current ? merged : null;
 }
-
 
 /**
  * The distinct `http(s)` image sources still in a saved signature. The
