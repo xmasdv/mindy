@@ -181,7 +181,7 @@ fn filter_attribute<'u>(
                     "https://{}",
                     &trimmed["http://".len()..]
                 ))),
-                Images::HttpsOnly => is_https.then(|| Cow::Borrowed(trimmed)),
+                Images::HttpsOnly => is_https.then_some(Cow::Borrowed(trimmed)),
             }
         }
         ("img", "src") => None,

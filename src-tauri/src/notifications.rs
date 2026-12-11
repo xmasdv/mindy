@@ -1014,10 +1014,10 @@ impl Disc<'_> {
         if d2 > self.r * self.r {
             return Some(self.ring_color);
         }
-        if let Some(text) = self.initials {
-            if self.text_covers(text, x, y) {
-                return Some([255, 255, 255]);
-            }
+        if let Some(text) = self.initials
+            && self.text_covers(text, x, y)
+        {
+            return Some([255, 255, 255]);
         }
         Some(self.color)
     }

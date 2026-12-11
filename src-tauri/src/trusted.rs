@@ -164,13 +164,12 @@ fn dmarc_results(header: &str) -> Vec<DmarcResult> {
         let Some((method, result)) = tokens.next().and_then(|t| t.split_once('=')) else {
             continue;
         };
-        if method
+        if !method
             .split('/')
             .next()
             .unwrap_or_default()
             .trim()
-            .to_ascii_lowercase()
-            != "dmarc"
+            .eq_ignore_ascii_case("dmarc")
         {
             continue;
         }

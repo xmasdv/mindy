@@ -79,12 +79,11 @@ where
     P: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<()>>,
     F: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<T>>,
 {
-    if replay == Replay::Never {
-        if let Some(session) = slot.as_mut() {
-            if probe(session).await.is_err() {
-                *slot = None;
-            }
-        }
+    if replay == Replay::Never
+        && let Some(session) = slot.as_mut()
+        && probe(session).await.is_err()
+    {
+        *slot = None;
     }
     let mut retried = false;
     loop {
@@ -193,10 +192,10 @@ impl AppState {
     /// Saves how often an account looks for new mail (`None` = automatic).
     /// An unsupported value or a failed save leaves the setting unchanged.
     pub async fn set_check_minutes(&self, account_id: &str, minutes: Option<u32>) -> AppResult<()> {
-        if let Some(m) = minutes {
-            if !crate::model::CHECK_CHOICES.contains(&m) {
-                return Err(AppError::Invalid("Choose 1, 3, 5 or 10 minutes".into()));
-            }
+        if let Some(m) = minutes
+            && !crate::model::CHECK_CHOICES.contains(&m)
+        {
+            return Err(AppError::Invalid("Choose 1, 3, 5 or 10 minutes".into()));
         }
         let mut accounts = self.accounts.lock().await;
         let mut next = accounts.clone();
@@ -346,10 +345,10 @@ impl AppState {
         self.tokens.lock().await.remove(account_id);
         lock(&self.refreshing).remove(account_id);
         let slot = lock(&self.sessions).remove(account_id);
-        if let Some(slot) = slot {
-            if let Some(mut session) = slot.lock().await.take() {
-                let _ = session.logout().await;
-            }
+        if let Some(slot) = slot
+            && let Some(mut session) = slot.lock().await.take()
+        {
+            let _ = session.logout().await;
         }
     }
 

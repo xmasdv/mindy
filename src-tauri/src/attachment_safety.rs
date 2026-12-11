@@ -183,7 +183,7 @@ pub fn safe_attachment_name(raw: &str) -> String {
         })
         .collect();
     let mut name = cleaned
-        .trim_end_matches(|c| c == '.' || c == ' ')
+        .trim_end_matches(['.', ' '])
         .trim_start_matches(' ')
         .to_string();
     if name.is_empty() {

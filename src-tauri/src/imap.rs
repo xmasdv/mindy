@@ -982,7 +982,7 @@ pub async fn list_messages(
             .try_collect()
             .await?;
         messages = fetches.iter().filter_map(summary).collect();
-        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+        messages.sort_by_key(|a| std::cmp::Reverse(a.uid));
         attach_previews(session, &mut messages).await;
     }
     Ok(MessagePage {
@@ -1013,7 +1013,7 @@ pub async fn list_offset(
             .try_collect()
             .await?;
         messages = fetches.iter().filter_map(summary).collect();
-        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+        messages.sort_by_key(|a| std::cmp::Reverse(a.uid));
         attach_previews(session, &mut messages).await;
     }
     Ok((mailbox.exists, mailbox.uid_validity, messages))
@@ -1043,7 +1043,7 @@ async fn fetch_slice(
         }
         attach_previews(session, &mut missing).await;
         have.extend(missing);
-        have.sort_by(|a, b| b.uid.cmp(&a.uid));
+        have.sort_by_key(|a| std::cmp::Reverse(a.uid));
         messages = have;
     }
     Ok(messages)
@@ -1171,7 +1171,7 @@ async fn sync_index(
                 .join(",");
             let fetches = uid_fetch_all(session, &set, SUMMARY_ITEMS).await?;
             let mut fresh: Vec<MessageSummary> = fetches.iter().filter_map(summary).collect();
-            fresh.sort_by(|a, b| b.uid.cmp(&a.uid));
+            fresh.sort_by_key(|a| std::cmp::Reverse(a.uid));
             attach_previews(session, &mut fresh).await;
             delta.fresh = fresh;
         }
@@ -1316,10 +1316,11 @@ pub async fn folder_status(
                 unseen: mailbox.unseen.unwrap_or(0),
                 total: mailbox.exists,
             }),
-            Err(e) => match AppError::from(e) {
-                err @ AppError::Network(_) => return Err(err),
-                _ => {}
-            },
+            Err(e) => {
+                if let err @ AppError::Network(_) = AppError::from(e) {
+                    return Err(err);
+                }
+            }
         }
     }
     Ok(out)
@@ -1546,7 +1547,7 @@ pub async fn search_criteria(
             .try_collect()
             .await?;
         messages = fetches.iter().filter_map(summary).collect();
-        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+        messages.sort_by_key(|a| std::cmp::Reverse(a.uid));
     }
     Ok((found, mailbox.uid_validity, messages))
 }
@@ -1614,7 +1615,7 @@ pub async fn search(
             .try_collect()
             .await?;
         messages = fetches.iter().filter_map(summary).collect();
-        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+        messages.sort_by_key(|a| std::cmp::Reverse(a.uid));
         attach_previews(session, &mut messages).await;
     }
     Ok(MessagePage {
@@ -1780,7 +1781,7 @@ pub fn parse_message_in(
     let from = parsed_addresses(message.from());
     let trusted = from.first().is_some_and(|a| {
         let email = a.email.trim().to_lowercase();
-        trusted_senders.iter().any(|t| *t == email)
+        trusted_senders.contains(&email)
     });
     let allow = remote_images_allowed(is_junk, allow_remote_images, trusted);
     let sanitized = sanitize_html_with(&html, allow);
@@ -1802,7 +1803,7 @@ pub fn parse_message_in(
         references: message
             .references()
             .as_text_list()
-            .map(|l| l.into_iter().map(|s| s.to_string()).collect())
+            .map(|l| l.iter().map(|s| s.to_string()).collect())
             .unwrap_or_default(),
         html: sanitized.html,
         text,
@@ -3669,6 +3670,15 @@ mod special_folder_tests {
 
     // ---- spam reports and Junk remote images ----
 
+    fn at_in(folder: &str, uid: u32) -> MessageRef {
+        FolderRef {
+            account_id: "a".into(),
+            folder: folder.into(),
+            uid_validity: 1,
+        }
+        .message(uid)
+    }
+
     const REMOTE_IMG: &[u8] = b"From: Ana <Ana@Example.com>\r\nSubject: promo\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi</p><img src=\"https://img.example/p.png\">\r\n";
 
     #[test]
@@ -4037,8 +4047,9 @@ mod bound_tests {
     #[tokio::test]
     async fn reading_a_message_is_bound_and_a_peek_never_selects_writable() {
         let message = folder(7).message(5);
+        let peeked = message.clone();
         let (raw, commands) = scripted(7, BODY.len() as u32, |mut s| async move {
-            (fetch_raw(&mut s, &message, true).await, s)
+            (fetch_raw(&mut s, &peeked, true).await, s)
         })
         .await;
         assert_eq!(raw.unwrap(), BODY.as_bytes());
@@ -4051,8 +4062,9 @@ mod bound_tests {
             ]
         );
         // Opening (not a peek) marks it seen: a writable SELECT and BODY[].
+        let opened = message.clone();
         let (raw, commands) = scripted(7, BODY.len() as u32, |mut s| async move {
-            (fetch_raw(&mut s, &message, false).await, s)
+            (fetch_raw(&mut s, &opened, false).await, s)
         })
         .await;
         assert!(raw.is_ok());
@@ -4070,6 +4082,7 @@ mod bound_tests {
     async fn reading_attachments_or_a_message_of_another_generation_fetches_nothing() {
         let stale = folder(6).message(5);
         for peek in [true, false] {
+            let stale = stale.clone();
             let (result, commands) = scripted(7, 10, |mut s| async move {
                 (fetch_raw(&mut s, &stale, peek).await, s)
             })
@@ -4077,8 +4090,9 @@ mod bound_tests {
             assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
             assert!(!touches_messages(&commands), "{commands:?}");
         }
+        let one = stale.clone();
         let (result, commands) = scripted(7, 10, |mut s| async move {
-            (get_attachment(&mut s, &stale, 0).await.map(|_| ()), s)
+            (get_attachment(&mut s, &one, 0).await.map(|_| ()), s)
         })
         .await;
         assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
@@ -4094,10 +4108,11 @@ mod bound_tests {
     #[tokio::test]
     async fn a_message_above_the_size_cap_is_refused_before_its_body_is_downloaded() {
         let message = folder(7).message(5);
+        let refused = message.clone();
         let (result, commands) = scripted(
             7,
             crate::cross_move::MAX_MESSAGE_BYTES + 1,
-            |mut s| async move { (fetch_raw(&mut s, &message, false).await, s) },
+            |mut s| async move { (fetch_raw(&mut s, &refused, false).await, s) },
         )
         .await;
         assert_eq!(result.unwrap_err().kind(), ErrorKind::TooLarge);

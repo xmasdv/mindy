@@ -1794,27 +1794,27 @@ mod tests {
         let rule = bob_rule(vec![Action::Move {
             folder: "Bob".into(),
         }]);
+        let mapping = Default::default();
+        let now_env = RuleEnv {
+            account_id: "a",
+            lock: &guard,
+            mapping: &mapping,
+        };
+        let watch_env = RuleEnv {
+            account_id: "a",
+            lock: &guard,
+            mapping: &mapping,
+        };
+        let progress = Progress::default();
         let (applied, (remaining, errors)) = tokio::join!(
-            apply_now(
-                &mut now_session,
-                &RuleEnv {
-                    account_id: "a",
-                    lock: &guard,
-                    mapping: &Default::default()
-                },
-                &rule
-            ),
+            apply_now(&mut now_session, &now_env, &rule),
             apply_new(
                 &mut watch_session,
-                &RuleEnv {
-                    account_id: "a",
-                    lock: &guard,
-                    mapping: &Default::default()
-                },
+                &watch_env,
                 std::slice::from_ref(&rule),
                 vec![message(5)],
                 Some(1),
-                &Progress::default()
+                &progress
             ),
         );
         assert!(

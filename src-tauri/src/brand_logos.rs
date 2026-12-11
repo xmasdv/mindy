@@ -749,25 +749,19 @@ pub trait Source {
 pub struct NetSource;
 
 impl Source for NetSource {
-    fn find<'a>(
-        &'a self,
-        org: &'a str,
-        live: &'a AtomicBool,
-    ) -> impl Future<Output = Option<Found>> + Send + 'a {
-        async move {
-            if let Ok(Some(svg)) =
-                tokio::time::timeout(Duration::from_secs(9), bimi_logo(org, live)).await
-            {
-                return Some(Found::Svg(svg));
-            }
-            if !live.load(Ordering::Relaxed) {
-                return None;
-            }
-            tokio::time::timeout(Duration::from_secs(14), site_icon(org, live))
-                .await
-                .ok()
-                .flatten()
+    async fn find(&self, org: &str, live: &AtomicBool) -> Option<Found> {
+        if let Ok(Some(svg)) =
+            tokio::time::timeout(Duration::from_secs(9), bimi_logo(org, live)).await
+        {
+            return Some(Found::Svg(svg));
         }
+        if !live.load(Ordering::Relaxed) {
+            return None;
+        }
+        tokio::time::timeout(Duration::from_secs(14), site_icon(org, live))
+            .await
+            .ok()
+            .flatten()
     }
 }
 
@@ -1067,7 +1061,7 @@ impl BrandLogos {
         let enabled = std::fs::read(&settings_path)
             .ok()
             .and_then(|raw| serde_json::from_slice::<Settings>(&raw).ok())
-            .map_or(true, |s| s.enabled);
+            .is_none_or(|s| s.enabled);
         let secret = provider.key().ok();
         let index = match (std::fs::read(logos_dir.join(INDEX_FILE)), &secret) {
             (Ok(raw), Some(secret)) => open_index(secret, &raw)
@@ -1191,10 +1185,10 @@ impl BrandLogos {
             ),
             None => (None, None),
         };
-        if let (Some(kind), Some(logo)) = (kind, &logo) {
-            if std::fs::write(self.logo_path(org, kind), &logo.bytes).is_err() {
-                return Some(logo.clone());
-            }
+        if let (Some(kind), Some(logo)) = (kind, &logo)
+            && std::fs::write(self.logo_path(org, kind), &logo.bytes).is_err()
+        {
+            return Some(logo.clone());
         }
         let dropped = {
             let mut index = self.lock_index();
@@ -1705,7 +1699,8 @@ mod tests {
             .acquire_many(MAX_CONCURRENT as u32)
             .await
             .unwrap();
-        let waiting = logos.logo(&ok("a@slow.example"), &source);
+        let slow = ok("a@slow.example");
+        let waiting = logos.logo(&slow, &source);
         let switch = async {
             logos.set_enabled(false).unwrap();
             drop(held);
@@ -1842,10 +1837,11 @@ mod tests {
         let source = Fake::new(Some(Found::Svg(
             "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".into(),
         )));
+        let (ra, rb, rc) = (ok("a@x.example"), ok("b@x.example"), ok("c@mail.x.example"));
         let (a, b, c) = tokio::join!(
-            logos.logo(&ok("a@x.example"), &source),
-            logos.logo(&ok("b@x.example"), &source),
-            logos.logo(&ok("c@mail.x.example"), &source)
+            logos.logo(&ra, &source),
+            logos.logo(&rb, &source),
+            logos.logo(&rc, &source)
         );
         assert!(a.is_some() && b.is_some() && c.is_some());
         assert_eq!(source.calls(), 1);

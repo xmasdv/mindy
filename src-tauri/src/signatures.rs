@@ -214,18 +214,18 @@ impl SignatureStore {
         if report.html != stripped {
             // Embedding may push the signature over the limit: keep whichever
             // version loses fewer images (the embedded one on a tie).
-            if let Ok((embedded_html, embedded_dropped)) = prepare_html(&report.html) {
-                if embedded_dropped.len() <= dropped.len() {
-                    html = embedded_html;
-                    dropped = embedded_dropped;
-                    // A mapping only when EVERY occurrence of the original src was replaced and kept.
-                    let saved = image_sources(&html);
-                    replacements = report
-                        .replacements
-                        .into_iter()
-                        .filter(|r| saved.contains(&r.replacement) && !saved.contains(&r.src))
-                        .collect();
-                }
+            if let Ok((embedded_html, embedded_dropped)) = prepare_html(&report.html)
+                && embedded_dropped.len() <= dropped.len()
+            {
+                html = embedded_html;
+                dropped = embedded_dropped;
+                // A mapping only when EVERY occurrence of the original src was replaced and kept.
+                let saved = image_sources(&html);
+                replacements = report
+                    .replacements
+                    .into_iter()
+                    .filter(|r| saved.contains(&r.replacement) && !saved.contains(&r.src))
+                    .collect();
             }
         }
         failures.extend(dropped);
@@ -329,10 +329,10 @@ impl SignatureStore {
     ) -> AppResult<()> {
         let _guard = self.guard();
         let mut data = self.read()?;
-        if let Some(id) = signature_id {
-            if !data.signatures.iter().any(|s| s.id == id) {
-                return Err(not_found());
-            }
+        if let Some(id) = signature_id
+            && !data.signatures.iter().any(|s| s.id == id)
+        {
+            return Err(not_found());
         }
         let apply = |map: &mut BTreeMap<String, String>| match signature_id {
             Some(id) => {
@@ -468,10 +468,8 @@ pub(crate) fn fit_images(clean: String) -> Option<(String, Vec<ImageFailure>)> {
             break html;
         }
         // Serialization differs slightly from the estimate: drop the last kept image.
-        match keep.iter().rposition(|k| *k) {
-            Some(i) => keep[i] = false,
-            None => return None,
-        }
+        let i = keep.iter().rposition(|k| *k)?;
+        keep[i] = false;
     };
     let failures = nodes
         .iter()

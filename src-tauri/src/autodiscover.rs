@@ -284,10 +284,10 @@ async fn fetch_xml(url: &str) -> Option<Vec<u8>> {
 
 async fn from_autoconfig(email: &str, domain: &str) -> Option<Discovered> {
     for url in autoconfig_urls(domain) {
-        if let Some(body) = fetch_xml(&url).await {
-            if let Ok(found) = parse_autoconfig(&body, email) {
-                return Some(found);
-            }
+        if let Some(body) = fetch_xml(&url).await
+            && let Ok(found) = parse_autoconfig(&body, email)
+        {
+            return Some(found);
         }
     }
     None

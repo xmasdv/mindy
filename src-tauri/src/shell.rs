@@ -180,14 +180,14 @@ pub fn show_main(app: &AppHandle) {
 pub fn notification_clicked(app: &AppHandle, id: Option<i32>) {
     show_main(app);
     let target = id.and_then(|id| app.state::<NotificationTargets>().take(id));
-    if let Some(target) = target {
-        if let Err(e) = app.emit("shell:open-message", target) {
-            crate::logging::log(
-                "-",
-                "notification",
-                &format!("could not open the clicked message: {e}"),
-            );
-        }
+    if let Some(target) = target
+        && let Err(e) = app.emit("shell:open-message", target)
+    {
+        crate::logging::log(
+            "-",
+            "notification",
+            &format!("could not open the clicked message: {e}"),
+        );
     }
 }
 

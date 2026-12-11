@@ -199,10 +199,11 @@ pub async fn save_draft_in<S: Stream>(
         uid_validity,
     });
     let mut previous_removed = false;
-    if let (Some(old), Some(new)) = (previous, &draft) {
-        if old.account_id == account_id && *old != *new {
-            previous_removed = delete_in(session, &folder, old).await.unwrap_or(false);
-        }
+    if let (Some(old), Some(new)) = (previous, &draft)
+        && old.account_id == account_id
+        && *old != *new
+    {
+        previous_removed = delete_in(session, &folder, old).await.unwrap_or(false);
     }
     Ok(DraftSaved {
         draft,

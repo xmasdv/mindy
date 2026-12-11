@@ -384,7 +384,7 @@ impl<'i> QualifiedRuleParser<'i> for Rules {
     type QualifiedRule = String;
     type Error = ();
     fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<String, ParseError<()>> {
-        selectors(section(input)).ok_or_else(|| ParseError::unexpected_token())
+        selectors(section(input)).ok_or_else(ParseError::unexpected_token)
     }
     fn parse_block(
         &mut self,
@@ -393,7 +393,7 @@ impl<'i> QualifiedRuleParser<'i> for Rules {
         input: &mut Parser<'i>,
     ) -> Result<String, ParseError<()>> {
         let declarations =
-            sanitize_inline(section(input)).ok_or_else(|| ParseError::unexpected_token())?;
+            sanitize_inline(section(input)).ok_or_else(ParseError::unexpected_token)?;
         Ok(format!("{selector} {{ {declarations} }}"))
     }
 }

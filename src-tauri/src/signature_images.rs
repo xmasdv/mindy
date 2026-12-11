@@ -29,7 +29,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use base64::Engine;
-use image::{DynamicImage, ExtendedColorType, ImageEncoder, ImageFormat};
+use image::{DynamicImage, ExtendedColorType, ImageEncoder};
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
@@ -511,6 +511,7 @@ mod tests {
     }
 
     use super::*;
+    use image::ImageFormat;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

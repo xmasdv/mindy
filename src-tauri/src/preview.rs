@@ -39,10 +39,8 @@ pub fn preview_from_raw(raw: &[u8]) -> String {
         .parts
         .iter()
         .any(|part| matches!(part.body, mail_parser::PartType::Text(_)));
-    if !has_plain {
-        if let Some(html) = message.body_html(0) {
-            return clean_preview(&html);
-        }
+    if !has_plain && let Some(html) = message.body_html(0) {
+        return clean_preview(&html);
     }
     match message.body_text(0) {
         Some(text) => clean_preview(&text),
@@ -232,10 +230,10 @@ fn trim_base64(data: &[u8]) -> Vec<u8> {
 /// Drops a trailing, incomplete `=XX` escape from a quoted-printable slice.
 fn trim_qp(data: &[u8]) -> Vec<u8> {
     let mut end = data.len();
-    if let Some(p) = data.iter().rposition(|b| *b == b'=') {
-        if data.len() - p < 3 {
-            end = p;
-        }
+    if let Some(p) = data.iter().rposition(|b| *b == b'=')
+        && data.len() - p < 3
+    {
+        end = p;
     }
     data[..end].to_vec()
 }
@@ -349,8 +347,8 @@ fn strip_html(input: &str) -> String {
     let mut i = 0;
     while i < input.len() {
         let rest = &input[i..];
-        if rest.starts_with('<') {
-            let next = rest[1..].chars().next();
+        if let Some(after) = rest.strip_prefix('<') {
+            let next = after.chars().next();
             if matches!(next, Some(c) if c.is_ascii_alphabetic() || c == '/' || c == '!' || c == '?')
             {
                 let name = tag_name(&lower[i..]);

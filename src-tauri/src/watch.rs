@@ -452,7 +452,7 @@ impl IdleLearner {
 
     /// Drops are logged only every [`QUIET_DROPS`] in a row.
     pub fn should_log_drop(&self) -> bool {
-        self.consecutive_drops > 0 && self.consecutive_drops % QUIET_DROPS == 0
+        self.consecutive_drops > 0 && self.consecutive_drops.is_multiple_of(QUIET_DROPS)
     }
 }
 
@@ -554,17 +554,17 @@ async fn run(
             }
             .await
         };
-        if learner.renew() != renew_before {
-            if let Some(renew) = learner.renew() {
-                crate::logging::log(
-                    &account.id,
-                    "watch",
-                    &format!(
-                        "the server closes idle connections; renewing IDLE every {} s",
-                        renew.as_secs()
-                    ),
-                );
-            }
+        if learner.renew() != renew_before
+            && let Some(renew) = learner.renew()
+        {
+            crate::logging::log(
+                &account.id,
+                "watch",
+                &format!(
+                    "the server closes idle connections; renewing IDLE every {} s",
+                    renew.as_secs()
+                ),
+            );
         }
         match result {
             Ok(Flow::Stop) => return,
@@ -840,20 +840,20 @@ fn announce_new(app: &AppHandle, account: &Account, messages: Vec<NewMessage>) {
             let _ = notifications::show_logged(app, &account.id, id, &notice);
         }
     }
-    if !messages.is_empty() {
-        if let Err(e) = app.emit(
+    if !messages.is_empty()
+        && let Err(e) = app.emit(
             "mail:new",
             NewMailEvent {
                 account_id: account.id.clone(),
                 messages,
             },
-        ) {
-            crate::logging::log(
-                &account.id,
-                "watcher",
-                &format!("could not tell the interface: {e}"),
-            );
-        }
+        )
+    {
+        crate::logging::log(
+            &account.id,
+            "watcher",
+            &format!("could not tell the interface: {e}"),
+        );
     }
 }
 

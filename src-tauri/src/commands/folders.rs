@@ -67,16 +67,15 @@ pub async fn set_special_folders(
             .with_session(&account_id, |s| Box::pin(imap::list_folders(s)))
             .await?;
         for role in SPECIAL_ROLES {
-            if let Some(path) = mapping.get(role) {
-                if !folders
+            if let Some(path) = mapping.get(role)
+                && !folders
                     .iter()
                     .any(|f| f.path == path && f.selectable && f.role.as_deref() != Some("inbox"))
-                {
-                    return Err(AppError::rejected(
-                        invalid::SPECIAL_FOLDER_UNKNOWN,
-                        format!("“{path}” is not a folder of this account"),
-                    ));
-                }
+            {
+                return Err(AppError::rejected(
+                    invalid::SPECIAL_FOLDER_UNKNOWN,
+                    format!("“{path}” is not a folder of this account"),
+                ));
             }
         }
     }

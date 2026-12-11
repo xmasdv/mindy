@@ -263,7 +263,7 @@ impl FolderIndex {
 
     /// Newest first, one row per UID, at most `cap` rows.
     pub fn trim(&mut self, cap: usize) {
-        self.messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+        self.messages.sort_by_key(|a| std::cmp::Reverse(a.uid));
         self.messages.dedup_by_key(|m| m.uid);
         self.messages.truncate(cap);
         if let Some(first) = self.messages.first() {
