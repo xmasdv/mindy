@@ -22,13 +22,9 @@ use crate::model::{
 use crate::notifications::NotificationSettings;
 use crate::language::Language;
 use crate::oauth::{self, GoogleClient};
-<<<<<<< HEAD
+use crate::rules::{ApplyResult, Rule, RuleList, RuleStore};
 use crate::signature_images::{self, ImageFailure, LocalImage};
 use crate::signatures::{DefaultScope, OptimizeSummary, Signature, SignatureStore, Signatures};
-=======
-use crate::rules::{ApplyResult, Rule, RuleList, RuleStore};
-use crate::signatures::{DefaultScope, Signature, SignatureStore, Signatures};
->>>>>>> origin/main
 use crate::smtp;
 use crate::state::AppState;
 use crate::trusted::TrustedSenders;
