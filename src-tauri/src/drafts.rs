@@ -253,7 +253,7 @@ async fn find_by_message_id<S: Stream>(
     }
 }
 
-/// Removes exactly one draft through `imap::expunge_exact`, and only when the
+/// Removes exactly one draft through `imap::remove_exact`, and only when the
 /// ref names the given folder. `false` means it was kept for safety (another
 /// folder, or the server lacks UIDPLUS). A changed UIDVALIDITY is
 /// [`AppError::StaleFolder`] (nothing is changed) and a refused EXPUNGE is an
@@ -266,7 +266,7 @@ async fn delete_in<S: Stream>(
     if draft.uid == 0 || !same_mailbox(&draft.folder, folder) {
         return Ok(false);
     }
-    match imap::expunge_exact(session, &draft.folder_ref(), &[draft.uid]).await {
+    match imap::remove_exact(session, &draft.folder_ref(), &[draft.uid]).await {
         Ok(()) => Ok(true),
         Err(MoveError::Failed(AppError::Unsupported(Capability::Uidplus))) => Ok(false),
         Err(e) => Err(e.into()),

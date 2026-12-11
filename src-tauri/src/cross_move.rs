@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::drafts::{Stream, append_message};
 use crate::error::{AppError, AppResult, Cause, ErrorKind, detail, not_found};
-use crate::imap::{MoveError, expunge_exact, select_bound};
+use crate::imap::{MoveError, remove_exact, select_bound};
 use crate::message_ref::FolderRef;
 
 /// Largest message copied between accounts (it is held in memory).
@@ -159,7 +159,7 @@ pub async fn store_copy<S: Stream>(
     .map(|_| ())
 }
 
-/// Removes the source copy by UID through `imap::expunge_exact` (UIDPLUS and an
+/// Removes the source copy by UID through `imap::remove_exact` (UIDPLUS and an
 /// unchanged UIDVALIDITY required; the copy already exists, so a server without
 /// UIDPLUS or another generation keeps the original instead of failing). A
 /// refused STORE leaves the original untouched (an `Imap` error); a refused
@@ -170,7 +170,7 @@ pub async fn remove_source<S: Stream>(
     folder: &FolderRef,
     uid: u32,
 ) -> AppResult<Removal> {
-    match expunge_exact(session, folder, &[uid]).await {
+    match remove_exact(session, folder, &[uid]).await {
         Ok(()) => Ok(Removal::Removed),
         Err(MoveError::Failed(error @ (AppError::Unsupported(_) | AppError::StaleFolder))) => {
             Ok(Removal::Kept(Cause::of(&error)))

@@ -721,6 +721,9 @@ pub struct Executed {
     /// How many UIDs got a flag set.
     pub flagged: usize,
     pub problems: Vec<Problem>,
+    /// The error behind the first problem that stopped an action, kept typed so
+    /// a run where nothing worked can return it as it is.
+    pub first_failure: Option<AppError>,
 }
 
 /// What a triage has changed so far, readable by whoever stops it (a timeout):
@@ -804,11 +807,14 @@ pub async fn execute<S: Stream>(
         progress.begin();
         match imap::set_flag(session, inbox, &uids, flag, true).await {
             Ok(()) => done.flagged += uids.len(),
-            Err(e) => done.problems.push(
-                Problem::new(ProblemKind::SetFlag)
-                    .detail(flag.code())
-                    .caused_by(&e),
-            ),
+            Err(e) => {
+                done.problems.push(
+                    Problem::new(ProblemKind::SetFlag)
+                        .detail(flag.code())
+                        .caused_by(&e),
+                );
+                done.first_failure.get_or_insert(e);
+            }
         }
     }
     let mut targets: BTreeMap<String, Vec<u32>> = BTreeMap::new();
@@ -826,11 +832,17 @@ pub async fn execute<S: Stream>(
         match imap::list_folders_mapped(session, mapping).await {
             Ok(folders) => match imap::by_role(&folders, SpecialRole::Junk) {
                 Some(folder) => targets.entry(folder.path.clone()).or_default().extend(junk),
-                None => done.problems.push(Problem::new(ProblemKind::NoJunkFolder)),
+                None => {
+                    done.problems.push(Problem::new(ProblemKind::NoJunkFolder));
+                    done.first_failure
+                        .get_or_insert(AppError::SpecialFolderMissing(SpecialRole::Junk));
+                }
             },
-            Err(e) => done
-                .problems
-                .push(Problem::new(ProblemKind::FindJunkFolder).caused_by(&e)),
+            Err(e) => {
+                done.problems
+                    .push(Problem::new(ProblemKind::FindJunkFolder).caused_by(&e));
+                done.first_failure.get_or_insert(e);
+            }
         }
     }
     for (folder, uids) in targets {
@@ -850,9 +862,11 @@ pub async fn execute<S: Stream>(
                 );
                 done.marked_deleted.extend(uids);
             }
-            Err(imap::MoveError::Failed(e)) => done
-                .problems
-                .push(Problem::new(ProblemKind::Move).detail(folder).caused_by(&e)),
+            Err(imap::MoveError::Failed(e)) => {
+                done.problems
+                    .push(Problem::new(ProblemKind::Move).detail(folder).caused_by(&e));
+                done.first_failure.get_or_insert(e);
+            }
         }
     }
     done
@@ -979,20 +993,11 @@ pub async fn apply_now<S: Stream>(
         env.mapping,
     )
     .await;
-    if done.moved.is_empty()
-        && done.marked_deleted.is_empty()
-        && done.flagged == 0
-        && !done.problems.is_empty()
-    {
-        // The typed problems are the detail; this diagnostic is for the log.
-        return Err(AppError::Imap(format!(
-            "none of the rule's actions worked ({})",
-            done.problems
-                .iter()
-                .map(Problem::to_string)
-                .collect::<Vec<_>>()
-                .join("; ")
-        )));
+    if done.moved.is_empty() && done.marked_deleted.is_empty() && done.flagged == 0 {
+        // Nothing worked: the first failure is the error, as typed as it was raised.
+        if let Some(failure) = done.first_failure {
+            return Err(failure);
+        }
     }
     Ok(ApplyResult {
         matched,
@@ -1819,10 +1824,7 @@ mod tests {
             },
         ]);
         let result = now(&mut session, &rule).await;
-        assert!(
-            matches!(result, Err(AppError::Imap(ref m)) if m.contains(&AppError::StaleFolder.to_string())),
-            "{result:?}"
-        );
+        assert!(matches!(result, Err(AppError::StaleFolder)), "{result:?}");
         assert_eq!(server.mutations(), Vec::<String>::new());
         assert_eq!(server.inbox(), [5]);
         drop(session);

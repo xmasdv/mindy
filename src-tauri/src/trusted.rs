@@ -552,15 +552,18 @@ mod tests {
     #[test]
     fn parsing_handles_case_comments_folding_and_quotes() {
         let raw = b"Authentication-Results: MX.Example.NET (a;b) 1;\r\n\tdkim=pass;\r\n\tDMARC=PASS (p=none; dis=none) header.from=\"Example.COM\"\r\nFrom: =?utf-8?q?Ana?= <ana@Example.com>\r\n\r\nbody";
-        let c = SenderCheck::from_headers(raw, false, Some(AUTH));
+        // The header's authserv-id differs from the account's only in case.
+        let c = SenderCheck::from_headers(raw, false, Some("mx.example.net"));
         assert!(c.verified());
         assert_eq!(c.authenticated_domain(), Some("example.com"));
+        // A different authserv-id is not the account's, whatever else the header says.
+        assert!(!SenderCheck::from_headers(raw, false, Some(AUTH)).verified());
         // Organizational alignment: a subdomain on either side still aligns.
         let sub = msg(
             &["mx.example.net; dmarc=pass header.from=mail.example.com"],
             "ana@example.com",
         );
-        assert!(SenderCheck::from_headers(&sub, false, Some(AUTH)).verified());
+        assert!(SenderCheck::from_headers(&sub, false, Some("mx.example.net")).verified());
         let sub = msg(
             &["mx.google.com; dmarc=pass header.from=example.com"],
             "ana@news.example.com",

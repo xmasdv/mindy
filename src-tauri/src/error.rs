@@ -194,6 +194,16 @@ impl Capability {
             Capability::SpecialUse => "needs_special_use",
         }
     }
+
+    /// The IMAP extension(s) the action needs, for a developer-facing message.
+    pub fn requirement(self) -> &'static str {
+        match self {
+            Capability::Uidplus => "UIDPLUS",
+            Capability::Move => "MOVE",
+            Capability::MoveOrUidplus => "MOVE or UIDPLUS",
+            Capability::SpecialUse => "SPECIAL-USE",
+        }
+    }
 }
 
 /// A failure carried as data inside a result (one move of a batch, one step of
@@ -245,7 +255,7 @@ pub enum AppError {
     #[error("Could not reach the server: {0}")]
     Network(NetError),
     /// The server lacks a feature the action needs. Nothing was changed.
-    #[error("The server does not support {}", .0.code())]
+    #[error("The server does not support {}", .0.requirement())]
     Unsupported(Capability),
     /// Mindy itself holds back new connections to this host (budget used up
     /// or backing off), so the server does not block the user's IP.

@@ -586,8 +586,7 @@ pub async fn empty_folder<S: Stream>(
             "Only Trash and Junk folders can be emptied",
         ));
     }
-    require_uidplus(session).await?;
-    select_bound(session, folder, true).await?;
+    let bound = bind_for_removal(session, folder).await?;
     if max_uid == 0 {
         return Ok(0);
     }
@@ -599,7 +598,7 @@ pub async fn empty_folder<S: Stream>(
     if uids.is_empty() {
         return Ok(0);
     }
-    expunge_exact(session, folder, &uids)
+    expunge_exact(session, &bound, &uids)
         .await
         .map_err(AppError::from)?;
     Ok(uids.len() as u32)
@@ -1153,14 +1152,46 @@ pub async fn select_bound<S: Stream>(
     session: &mut Session<S>,
     folder: &FolderRef,
     writable: bool,
-) -> AppResult<Mailbox> {
+) -> AppResult<Bound> {
+    bind(session, folder, writable, false).await
+}
+
+/// Proof that a folder is selected at the generation a [`FolderRef`] names, and
+/// of what the server was already asked about it. Later steps of the same
+/// operation take `&Bound` instead of selecting or checking capabilities again.
+#[derive(Debug)]
+pub struct Bound {
+    /// The SELECT/EXAMINE response.
+    pub mailbox: Mailbox,
+    /// The server advertised UIDPLUS (checked by this operation, not assumed).
+    uidplus: bool,
+}
+
+async fn bind<S: Stream>(
+    session: &mut Session<S>,
+    folder: &FolderRef,
+    writable: bool,
+    uidplus: bool,
+) -> AppResult<Bound> {
     let mailbox = if writable {
         session.select(&folder.folder).await?
     } else {
         session.examine(&folder.folder).await?
     };
     validity_matches(folder.uid_validity, mailbox.uid_validity)?;
-    Ok(mailbox)
+    Ok(Bound { mailbox, uidplus })
+}
+
+/// The binding for removing messages by UID: UIDPLUS is checked first (a server
+/// without it is refused before anything is selected, because a plain EXPUNGE
+/// would also remove what something else marked \Deleted), then the folder is
+/// selected through the generation check. One CAPABILITY and one SELECT.
+pub async fn bind_for_removal<S: Stream>(
+    session: &mut Session<S>,
+    folder: &FolderRef,
+) -> AppResult<Bound> {
+    require_uidplus(session).await?;
+    bind(session, folder, true, true).await
 }
 
 async fn uid_fetch_all<S: Stream>(
@@ -2046,7 +2077,7 @@ pub async fn move_messages<S: Stream>(
             Capability::MoveOrUidplus,
         )));
     }
-    select_bound(session, folder, true)
+    let bound = bind(session, folder, true, caps.has_str("UIDPLUS"))
         .await
         .map_err(MoveError::Failed)?;
     if caps.has_str("MOVE") {
@@ -2059,7 +2090,7 @@ pub async fn move_messages<S: Stream>(
             .uid_copy(&set, target)
             .await
             .map_err(|e| MoveError::Failed(e.into()))?;
-        expunge_exact(session, folder, uids).await?;
+        expunge_exact(session, &bound, uids).await?;
     }
     Ok(())
 }
@@ -2077,8 +2108,9 @@ async fn require_uidplus<S: Stream>(session: &mut Session<S>) -> AppResult<()> {
 
 /// THE removal of messages by UID, used by every delete, empty, cross-account
 /// move and draft replacement: flags exactly these UIDs \Deleted and removes
-/// exactly them (UID EXPUNGE, never a mailbox-wide one), after `select_bound`
-/// has checked the folder generation and the server advertised UIDPLUS. Both
+/// exactly them (UID EXPUNGE, never a mailbox-wide one). The [`Bound`] is the
+/// proof that the folder generation was checked and UIDPLUS advertised, so
+/// nothing is selected or asked again here. Both
 /// completions are read, so a refusal is an error and never a silent skip:
 /// [`MoveError::Failed`] means nothing was removed (or the connection broke and
 /// the outcome is unknown: the error is then a `Network` one),
@@ -2086,7 +2118,7 @@ async fn require_uidplus<S: Stream>(session: &mut Session<S>) -> AppResult<()> {
 /// the EXPUNGE.
 pub async fn expunge_exact<S: Stream>(
     session: &mut Session<S>,
-    folder: &FolderRef,
+    bound: &Bound,
     uids: &[u32],
 ) -> Result<(), MoveError> {
     if uids.is_empty() {
@@ -2094,11 +2126,12 @@ pub async fn expunge_exact<S: Stream>(
             "No messages selected".into(),
         )));
     }
+    if !bound.uidplus {
+        return Err(MoveError::Failed(AppError::Unsupported(
+            Capability::Uidplus,
+        )));
+    }
     let set = uid_ranges(uids);
-    require_uidplus(session).await.map_err(MoveError::Failed)?;
-    select_bound(session, folder, true)
-        .await
-        .map_err(MoveError::Failed)?;
     // The STORE response stream hides a tagged NO; the completion is checked instead.
     session
         .run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)"))
@@ -2111,6 +2144,19 @@ pub async fn expunge_exact<S: Stream>(
             refused @ AppError::Imap(_) => MoveError::MarkedDeleted(refused),
             other => MoveError::Failed(other),
         })
+}
+
+/// [`expunge_exact`] for a caller with nothing bound yet (a draft replacement,
+/// a cross-account move's source): binds with [`bind_for_removal`] first.
+pub async fn remove_exact<S: Stream>(
+    session: &mut Session<S>,
+    folder: &FolderRef,
+    uids: &[u32],
+) -> Result<(), MoveError> {
+    let bound = bind_for_removal(session, folder)
+        .await
+        .map_err(MoveError::Failed)?;
+    expunge_exact(session, &bound, uids).await
 }
 
 /// What a delete really did, so the interface can say so.
@@ -2149,7 +2195,7 @@ pub async fn delete_messages<S: Stream>(
             if !allow_permanent {
                 return Err(AppError::ConfirmPermanent);
             }
-            expunge_exact(session, folder, uids)
+            remove_exact(session, folder, uids)
                 .await
                 .map(|()| DeleteOutcome::Deleted)
                 .map_err(AppError::from)
@@ -2234,8 +2280,12 @@ pub async fn report_spam<S: Stream>(
     spam: bool,
 ) -> AppResult<()> {
     let set = uid_set(uids)?;
-    let mailbox = select_bound(session, folder, true).await?;
-    for step in spam_plan(&set, spam, allows_junk_keywords(&mailbox.permanent_flags)) {
+    let bound = select_bound(session, folder, true).await?;
+    for step in spam_plan(
+        &set,
+        spam,
+        allows_junk_keywords(&bound.mailbox.permanent_flags),
+    ) {
         match step {
             SpamStep::Store(command) => {
                 session.run_command_and_check_ok(command).await?;
@@ -2437,8 +2487,10 @@ mod tests {
     #[test]
     fn a_notification_delete_is_refused_without_native_move() {
         assert!(require_native_move(true).is_ok());
-        let refused = require_native_move(false).unwrap_err().to_string();
-        assert!(refused.contains("no MOVE support"), "{refused}");
+        assert!(matches!(
+            require_native_move(false),
+            Err(AppError::Unsupported(Capability::Move))
+        ));
     }
 
     #[test]
@@ -2624,7 +2676,11 @@ mod tests {
     async fn move_without_capabilities_refuses_before_select_or_copy() {
         let (result, commands) = move_transcript("", false).await;
         assert!(
-            matches!(result, Err(AppError::Imap(ref message)) if message == "Moving messages requires server MOVE or UIDPLUS support")
+            matches!(
+                result,
+                Err(AppError::Unsupported(Capability::MoveOrUidplus))
+            ),
+            "{result:?}"
         );
         assert_eq!(commands, ["CAPABILITY"]);
     }
@@ -3234,8 +3290,6 @@ mod special_folder_tests {
             [
                 "SELECT \"INBOX\"",
                 "UID COPY 4,5 \"Basura vieja\"",
-                "CAPABILITY",
-                "SELECT \"INBOX\"",
                 "UID STORE 4:5 +FLAGS.SILENT (\\Deleted)",
                 "UID EXPUNGE 4:5"
             ]
@@ -3259,8 +3313,8 @@ mod special_folder_tests {
             "{result:?}"
         );
         assert_eq!(
-            AppError::ConfirmPermanent.to_string(),
-            "confirm-permanent-delete"
+            AppError::ConfirmPermanent.kind(),
+            ErrorKind::ConfirmPermanentDelete
         );
         assert!(
             !commands.iter().any(|c| c.contains("STORE")
@@ -3678,7 +3732,10 @@ mod special_folder_tests {
     #[tokio::test]
     async fn empty_only_applies_to_the_currently_resolved_trash_or_junk() {
         let (result, commands) = empty_with("UIDPLUS", "Work", 5, &SpecialFolders::default()).await;
-        assert!(matches!(result, Err(AppError::Invalid(_))), "{result:?}");
+        assert!(
+            matches!(result, Err(AppError::Rejected { code, .. }) if code == invalid::FOLDER_NOT_EMPTYABLE),
+            "{result:?}"
+        );
         assert!(
             !commands
                 .iter()
@@ -3688,7 +3745,10 @@ mod special_folder_tests {
         // The user mapped Trash to Work: the flagged \Trash folder is no longer the Trash, Work is.
         let remapped = mapping(SpecialRole::Trash, "Work");
         let (result, commands) = empty_with("UIDPLUS", "Trash", 5, &remapped).await;
-        assert!(matches!(result, Err(AppError::Invalid(_))), "{result:?}");
+        assert!(
+            matches!(result, Err(AppError::Rejected { code, .. }) if code == invalid::FOLDER_NOT_EMPTYABLE),
+            "{result:?}"
+        );
         assert!(
             !commands
                 .iter()
@@ -4147,7 +4207,7 @@ mod bound_tests {
             (
                 select_bound(&mut s, &folder(7), true)
                     .await
-                    .map(|m| m.exists),
+                    .map(|m| m.mailbox.exists),
                 s,
             )
         })
@@ -4304,7 +4364,7 @@ mod bound_tests {
     #[tokio::test]
     async fn a_refused_expunge_is_surfaced_not_hidden() {
         let (result, commands) = scripted_refusing("UID EXPUNGE", 7, 10, |mut s| async move {
-            (expunge_exact(&mut s, &folder(7), &[5, 6, 9]).await, s)
+            (remove_exact(&mut s, &folder(7), &[5, 6, 9]).await, s)
         })
         .await;
         assert!(
@@ -4323,7 +4383,7 @@ mod bound_tests {
     #[tokio::test]
     async fn a_refused_store_removes_nothing_and_another_generation_is_refused_first() {
         let (result, commands) = scripted_refusing("UID STORE", 7, 10, |mut s| async move {
-            (expunge_exact(&mut s, &folder(7), &[5]).await, s)
+            (remove_exact(&mut s, &folder(7), &[5]).await, s)
         })
         .await;
         assert!(
@@ -4335,7 +4395,7 @@ mod bound_tests {
             "{commands:?}"
         );
         let (result, commands) = scripted(8, 10, |mut s| async move {
-            (expunge_exact(&mut s, &folder(7), &[5]).await, s)
+            (remove_exact(&mut s, &folder(7), &[5]).await, s)
         })
         .await;
         assert!(
