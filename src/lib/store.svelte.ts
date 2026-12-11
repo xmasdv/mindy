@@ -40,6 +40,9 @@ import type {
 } from "./types";
 import { applyWatcherStatus } from "./types";
 
+/** Messages of one folder of one account, as the list resolved them (UIDs only mean something there). */
+interface DeleteGroup { accountId: string; folder: string; uids: number[]; rows: number[]; validity: number | null }
+
 export type UnifiedView = "all" | "unseen" | "flagged" | "search";
 
 interface Location {
@@ -1018,7 +1021,7 @@ class MailStore {
   }
 
   private selectedGroups(rows = this.selectedRows) {
-    const groups: { accountId: string; folder: string; uids: number[]; rows: number[]; validity: number | null }[] = [];
+    const groups: DeleteGroup[] = [];
     for (const row of rows) {
       const message = this.find(row);
       const loc = this.locationOf(message);
@@ -1082,8 +1085,25 @@ class MailStore {
     }
   }
 
-  /** Rows waiting for the "delete permanently" confirmation. */
-  pendingDelete = $state<number[] | null>(null);
+  /**
+   * The "delete permanently" confirmation: the rows shown, the view they came from and the exact
+   * targets (account, folder, UIDs). Confirming deletes those targets and nothing else.
+   */
+  private pendingState = $state<{ rows: number[]; view: string; groups: DeleteGroup[] } | null>(null);
+
+  /** Rows waiting for confirmation; null (and discarded) once the list moved away from where they came from. */
+  get pendingDelete(): number[] | null {
+    const pending = this.pendingState;
+    return pending && pending.view === this.viewKey() ? pending.rows : null;
+  }
+
+  set pendingDelete(value: null) {
+    this.pendingState = value;
+  }
+
+  private askPermanent(view: string, groups: DeleteGroup[]) {
+    this.pendingState = { rows: groups.flatMap((g) => g.rows), view, groups };
+  }
 
   /**
    * Delete key / context menu / toolbar: acts on the whole selection when `row` is part of it
@@ -1095,7 +1115,7 @@ class MailStore {
     if (!groups.length) return;
     // Inside the resolved Trash a delete is permanent: always ask first, even for one message.
     if (needsPermanentConfirm(groups.map((g) => this.folderRole(g.accountId, g.folder)))) {
-      this.pendingDelete = groups.flatMap((g) => g.rows);
+      this.askPermanent(this.viewKey(), groups);
       return;
     }
     if (rows.length === 1) void this.deleteMessage(rows[0]);
@@ -1114,24 +1134,32 @@ class MailStore {
   }
 
   async confirmDelete() {
-    const rows = this.pendingDelete;
-    this.pendingDelete = null;
-    if (!rows?.length) return;
-    if (rows.length === 1) await this.deleteMessage(rows[0], true);
-    else await this.deleteRows(rows, true);
+    const pending = this.pendingState;
+    this.pendingState = null;
+    // A prompt whose list is gone is dropped; the targets are never re-resolved against another view.
+    if (!pending?.rows.length || pending.view !== this.viewKey()) return;
+    await this.deleteRows(pending.rows, true, pending.groups, pending.view);
+  }
+
+  /** True while this row still is the very message of the target (same account, folder and UID). */
+  private rowIsTarget(row: number, g: DeleteGroup): boolean {
+    const m = this.find(row);
+    const loc = this.locationOf(m);
+    return !!m && !!loc && loc.accountId === g.accountId && loc.folder === g.folder && m.uid === g.uids[g.rows.indexOf(row)];
   }
 
   /** Deletes the given rows (moves to Trash, or deletes for good inside Trash). */
-  async deleteRows(rows: number[], allowPermanent = false) {
-    const view = this.viewKey();
-    const needConfirm: number[] = [];
+  async deleteRows(rows: number[], allowPermanent = false, targets?: DeleteGroup[], originView?: string) {
+    const view = originView ?? this.viewKey();
+    if (this.viewKey() !== view) return;
+    const needConfirm: DeleteGroup[] = [];
     const wasOpen = this.openUid;
     const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
     let deleted = 0;
     let failed = 0;
     let permanentCount = 0;
     let cancelled = false;
-    for (const g of this.selectedGroups(rows)) {
+    for (const g of targets ?? this.selectedGroups(rows)) {
       // Deleting needs a Trash: ask before anything leaves the list. Inside Trash it deletes for good.
       const inTrash = this.folders[g.accountId]?.find((f) => f.path === g.folder)?.role === "trash";
       if (!inTrash && !(await this.ensureRole(g.accountId, "trash", false))) {
@@ -1139,7 +1167,7 @@ class MailStore {
         continue;
       }
       if (this.viewKey() !== view) return;
-      const removed = g.rows.map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
+      const removed = g.rows.filter((row) => this.rowIsTarget(row, g)).map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
       this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
       try {
         const result = await this.withRole(g.accountId, () => (allowPermanent ? api.deleteMessages(g.accountId, g.folder, g.uids, true) : api.deleteMessages(g.accountId, g.folder, g.uids)));
@@ -1156,7 +1184,7 @@ class MailStore {
         }
         // The server decided this would delete for good: nothing changed, ask the user.
         if (isConfirmPermanent(e)) {
-          needConfirm.push(...g.rows);
+          needConfirm.push(g);
           continue;
         }
         failed += g.uids.length;
@@ -1164,13 +1192,15 @@ class MailStore {
       }
     }
     if (this.viewKey() === view && wasOpen !== null && this.openUid === null && !this.find(wasOpen)) this.openNeighbour(openIndex);
-    if (needConfirm.length && this.viewKey() === view) this.pendingDelete = needConfirm;
+    if (needConfirm.length && this.viewKey() === view) this.askPermanent(view, needConfirm);
     if (cancelled) toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
     if (deleted) {
       const trashedCount = deleted - permanentCount;
       const text = permanentCount && trashedCount
         ? { en: `${trashedCount} messages moved to Trash; ${permanentCount} deleted permanently`, es: `${trashedCount} mensajes movidos a la papelera; ${permanentCount} eliminados permanentemente` }
-        : deleteSummary(deleted, failed, permanentCount > 0);
+        : deleted === 1 && !failed
+          ? deleteToastText(permanentCount ? "deleted" : "trashed", 1)
+          : deleteSummary(deleted, failed, permanentCount > 0);
       if (failed) toasts.info(tr(text.en, text.es));
       else toasts.success(tr(text.en, text.es));
     }
@@ -1625,7 +1655,8 @@ class MailStore {
     } catch (e) {
       this.restoreLocal(view, removed);
       if (isConfirmPermanent(e)) {
-        this.pendingDelete = [row];
+        // Only while the list still is the one the message came from; the target is this exact message.
+        if (this.viewKey() === view) this.askPermanent(view, [{ accountId: loc.accountId, folder: loc.folder, uids: [uid], rows: [row], validity: m.uidValidity ?? (m.accountId ? null : this.listValidity) }]);
         return;
       }
       if (e instanceof RolePromptCancelled) {

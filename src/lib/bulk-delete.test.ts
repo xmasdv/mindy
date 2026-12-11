@@ -78,6 +78,41 @@ describe("bulk delete", () => {
     await mail.deleteRows([101, 102]);
     expect(open).toHaveBeenCalledExactlyOnceWith(103);
   });
+
+  it("drops a permanent-delete retry if the same UID is now in another account", async () => {
+    mail.unified = false;
+    mail.current = { accountId: "a", folder: "INBOX" };
+    mail.messages = [msg("a", "INBOX", 7, 7)];
+    let refuse!: (error: Error) => void;
+    const del = vi.spyOn(api, "deleteMessages")
+      .mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }))
+      .mockResolvedValue("deleted");
+    const first = mail.deleteMessage(7);
+    await vi.waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+    mail.current = { accountId: "b", folder: "Trash" };
+    mail.messages = [msg("b", "Trash", 7, 7)];
+    refuse(new Error("confirm-permanent-delete"));
+    await first;
+    expect(mail.pendingDelete).toBeNull();
+    await mail.confirmDelete();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(mail.messages).toHaveLength(1);
+  });
+
+  it("a bulk retry is dropped the same way when the list changed before confirming", async () => {
+    mail.unified = false;
+    mail.current = { accountId: "a", folder: "INBOX" };
+    mail.messages = [msg("a", "INBOX", 7, 7), msg("a", "INBOX", 8, 8)];
+    const del = vi.spyOn(api, "deleteMessages").mockRejectedValueOnce(new Error("confirm-permanent-delete")).mockResolvedValue("deleted");
+    await mail.deleteRows([7, 8]);
+    expect(mail.pendingDelete).toEqual([7, 8]);
+    mail.current = { accountId: "b", folder: "Trash" };
+    mail.messages = [msg("b", "Trash", 7, 7), msg("b", "Trash", 8, 8)];
+    expect(mail.pendingDelete).toBeNull();
+    await mail.confirmDelete();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(mail.messages).toHaveLength(2);
+  });
 });
 
 describe("bulk delete inside Trash", () => {
