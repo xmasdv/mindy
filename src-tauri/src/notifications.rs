@@ -42,6 +42,8 @@ pub struct Notice {
     pub sound: bool,
     /// The toast's circular icon.
     pub avatar: Avatar,
+    /// Sender address, to look for a cached brand logo (empty for none).
+    pub email: String,
 }
 
 /// Cuts a preview to [`MAX_NOTICE_PREVIEW`] characters, ending in an ellipsis
@@ -96,7 +98,7 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound:
                 title
             };
             let avatar = Avatar::Single(badge_for(from, &m.email));
-            Notice { uid: Some(m.uid), title: title.to_string(), body, sound, avatar }
+            Notice { uid: Some(m.uid), title: title.to_string(), body, sound, avatar, email: m.email.trim().to_string() }
         })
         .collect()
 }
@@ -139,6 +141,7 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
         uid: None,
         sound,
         avatar: if badges.len() == 1 { Avatar::Single(badges[0].clone()) } else { Avatar::Cluster(badges) },
+        email: String::new(),
     }
 }
 
@@ -151,6 +154,7 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
 /// every error). Elsewhere the notification plugin is used.
 #[cfg(windows)]
 pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice) -> Result<(), String> {
+    use tauri::Manager;
     use tauri_winrt_notification::{IconCrop, Sound, Toast};
     let (line1, line2) = split_body(&notice.body);
     let identifier = &app.config().identifier;
@@ -158,7 +162,11 @@ pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice) -> Result<(), Stri
     if let Some(line2) = line2 {
         toast = toast.text2(line2);
     }
-    if let Some(png) = cached_avatar(&avatar_dir(identifier), &notice.avatar) {
+    // A cached raster brand logo (never fetched here) replaces the initials.
+    let logo = matches!(notice.avatar, Avatar::Single(_))
+        .then(|| app.try_state::<crate::brand_logos::BrandLogos>().and_then(|l| l.cached_toast_png(&notice.email)))
+        .flatten();
+    if let Some(png) = logo.or_else(|| cached_avatar(&avatar_dir(identifier), &notice.avatar)) {
         toast = toast.icon(&png, IconCrop::Circular, &notice.title);
     }
     let handle = app.clone();

@@ -7,7 +7,7 @@ Contents: [Concepts](#concepts) · [Accounts](#accounts) · [Navigating](#naviga
 ## Concepts
 
 - **Always online.** Mindy works directly on your mail server over IMAP. Nothing is downloaded to your computer: messages live in memory while the app runs and disappear when you quit. You need a network connection to read mail.
-- **What is saved locally** is settings (your account server details, how often each account checks for new mail, signatures, identities, trusted senders, language, and the notifications switch) and, unless you turn it off, an encrypted index of message headers (sender, subject, date, read/starred/answered flags and a short preview; never recipients, sizes, bodies or attachments) that makes folders open instantly. Manage it in **Settings → Privacy and security**. Passwords and tokens go in your operating system's credential store. See the [privacy model](../README.md#privacy-model).
+- **What is saved locally** is settings (your account server details, how often each account checks for new mail, signatures, identities, trusted senders, language, and the notifications switch), the sender brand logos you have seen (see Sender logos) and, unless you turn it off, an encrypted index of message headers (sender, subject, date, read/starred/answered flags and a short preview; never recipients, sizes, bodies or attachments) that makes folders open instantly. Manage it in **Settings → Privacy and security**. Passwords and tokens go in your operating system's credential store. See the [privacy model](../README.md#privacy-model).
 - **Where to find things.** The left sidebar lists accounts and folders. The middle pane is the message list. The right pane is the reader. The gear icon in the sidebar opens Settings. Settings is a window with a category list on the left (General, Appearance, Reading, Notifications, Composing, Privacy and security, Updates) and the selected category on the right; use the arrow keys to move through the list, Esc to close, and Mindy reopens the last category you used. On narrow windows the list becomes a drop-down at the top.
 
 ## Accounts
@@ -61,6 +61,10 @@ Remote images are blocked by default so that opening a message contacts no third
 - **Always show from <sender>**: add the sender's address to your trusted senders.
 
 Manage trusted senders in **Settings → Privacy and security**: the list shows every trusted address with a **Remove** button. If the list cannot be read, images stay blocked. Even then, Mindy only loads plain `http(s)` images; CSS backgrounds, frames, fonts and other remote content stay blocked. Printing never loads remote content.
+
+## Sender logos
+
+Where a sender has a brand logo, Mindy shows it instead of the initials in the message list, the reader header and desktop notifications (notifications use a logo only once it has been saved, and only raster ones). Mindy looks for the logo once per sender domain (the BIMI record, then the website icon), saves the result on this computer and falls back to the initials when there is none. Only the domain is contacted, never your message or account; no Gravatar. In **Settings → Privacy and security → Sender logos** you can turn this off (**Mostrar logos de marca de los remitentes**; nothing is looked up and saved logos are hidden) or erase the saved logos (**Borrar logos guardados**).
 
 ## Searching
 

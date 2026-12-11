@@ -1,5 +1,6 @@
 mod attachment_open;
 mod css;
+pub mod brand_logos;
 pub mod cache;
 pub mod commands;
 pub mod compose;
@@ -157,6 +158,7 @@ pub fn run() {
                 Vec::new()
             });
             app.manage(trusted::TrustedSenders::new(&dir));
+            app.manage(brand_logos::BrandLogos::new(&dir, &brand_logos::logos_dir(&app.config().identifier)));
             app.manage(signatures::SignatureStore::new(&dir));
             app.manage(identities::IdentityStore::new(&dir));
             app.manage(rules::RuleStore::new(&dir));
@@ -234,6 +236,10 @@ pub fn run() {
             commands::get_notifications_enabled,
             commands::set_notifications_enabled,
             commands::get_notification_sound,
+            commands::get_sender_logo,
+            commands::get_brand_logos_enabled,
+            commands::set_brand_logos_enabled,
+            commands::clear_brand_logos,
             commands::set_notification_sound,
             commands::send_test_notification,
             commands::search_messages,

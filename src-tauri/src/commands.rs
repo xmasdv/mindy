@@ -449,6 +449,29 @@ pub fn set_notifications_enabled(
     settings.set_enabled(enabled)
 }
 
+/// The sender's brand logo as a data URI, or `None` (no logo, lookups off, or
+/// not a usable address). Consults the sender's domain at most once per cache
+/// lifetime; see `brand_logos`.
+#[tauri::command]
+pub async fn get_sender_logo(logos: State<'_, crate::brand_logos::BrandLogos>, email: String) -> AppResult<Option<String>> {
+    Ok(logos.logo(&email, &crate::brand_logos::NetSource).await.map(|l| l.data_uri()))
+}
+
+#[tauri::command]
+pub fn get_brand_logos_enabled(logos: State<'_, crate::brand_logos::BrandLogos>) -> bool {
+    logos.enabled()
+}
+
+#[tauri::command]
+pub fn set_brand_logos_enabled(logos: State<'_, crate::brand_logos::BrandLogos>, enabled: bool) -> AppResult<()> {
+    logos.set_enabled(enabled)
+}
+
+#[tauri::command]
+pub fn clear_brand_logos(logos: State<'_, crate::brand_logos::BrandLogos>) -> AppResult<()> {
+    logos.clear()
+}
+
 #[tauri::command]
 pub fn get_notification_sound(settings: State<'_, NotificationSettings>) -> bool {
     settings.sound()
@@ -473,7 +496,7 @@ pub fn send_test_notification(
         Locale::En => ("Mindy", "Test notification: notifications are working."),
         Locale::Es419 => ("Mindy", "Notificación de prueba: las notificaciones funcionan."),
     };
-    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None };
+    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None, email: String::new() };
     crate::notifications::show_logged(&app, "-", 0, &notice)
         .map_err(|e| AppError::Invalid(format!("Could not show the notification: {e}")))
 }
