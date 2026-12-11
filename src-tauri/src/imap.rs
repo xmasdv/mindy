@@ -2,7 +2,6 @@
 //! message headers into the encrypted local index (see `cache.rs`) when that
 //! is switched on.
 
-use std::sync::Arc;
 
 use async_imap::imap_proto::{MailboxDatum, Response, Status};
 use async_imap::types::{Fetch, Flag, Mailbox, NameAttribute};
