@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
+use async_imap::imap_proto::{MailboxDatum, Response, Status};
 use async_imap::types::{Fetch, Flag, Mailbox, NameAttribute};
+use std::cmp::Reverse;
 use async_imap::{Authenticator, Client, Session};
 use futures::TryStreamExt;
 use tokio::net::TcpStream;
@@ -614,7 +616,7 @@ pub async fn highest_uid<S: crate::drafts::Stream>(session: &mut Session<S>) -> 
 
 /// What the watcher fetches for new mail: the envelope plus the first bytes
 /// for the notification preview (`BODY.PEEK` never sets \Seen).
-pub const NEW_MAIL_ITEMS: &str = "(UID ENVELOPE BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)] BODY.PEEK[TEXT]<0.4096>)";
+pub const NEW_MAIL_ITEMS: &str = "(UID FLAGS ENVELOPE BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)] BODY.PEEK[TEXT]<0.4096>)";
 
 /// Envelopes and previews of the messages above `last_seen` in the selected folder.
 pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_seen: u32) -> AppResult<Vec<NewMessage>> {
@@ -624,6 +626,9 @@ pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_
         .iter()
         .filter_map(|f| {
             let uid = f.uid?;
+            if is_deleted(f) {
+                return None;
+            }
             let envelope = f.envelope();
             let from = addresses(envelope.and_then(|e| e.from.as_ref()));
             Some((
@@ -649,16 +654,26 @@ pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_
     Ok(fresh)
 }
 
-/// The sender, recipients and subject of messages, for evaluating rules.
+/// Whether a message is marked `\Deleted` (waiting for an expunge): rules and
+/// notifications treat it as gone.
+fn is_deleted(fetch: &Fetch) -> bool {
+    fetch.flags().any(|f| f == Flag::Deleted)
+}
+
+/// The sender, recipients and subject of messages, for evaluating rules
+/// (messages marked `\Deleted` are left out).
 pub async fn fetch_rule_facts<S: crate::drafts::Stream>(
     session: &mut Session<S>,
     uids: &[u32],
 ) -> AppResult<std::collections::HashMap<u32, crate::rules::Facts>> {
     let mut out = std::collections::HashMap::new();
     for chunk in uids.chunks(200) {
-        let fetches: Vec<Fetch> = session.uid_fetch(uid_set(chunk)?, "(UID ENVELOPE)").await?.try_collect().await?;
+        let fetches: Vec<Fetch> = session.uid_fetch(uid_set(chunk)?, "(UID FLAGS ENVELOPE)").await?.try_collect().await?;
         for f in &fetches {
             let Some(uid) = f.uid else { continue };
+            if is_deleted(f) {
+                continue;
+            }
             let envelope = f.envelope();
             out.insert(
                 uid,
@@ -686,15 +701,43 @@ pub async fn search_uids<S: crate::drafts::Stream>(
     limit: usize,
 ) -> AppResult<(Vec<u32>, Option<u32>)> {
     let mailbox = session.select(folder).await?;
-    let mut uids: Vec<u32> = session.uid_search(criteria).await?.into_iter().collect();
-    if limit == 0 {
-        uids.clear();
-    } else if uids.len() > limit {
-        uids.select_nth_unstable_by(limit - 1, |a, b| b.cmp(a));
-        uids.truncate(limit);
+    // Read the answer response by response, keeping only the newest `limit`.
+    let tag = session.run_command(format!("UID SEARCH {criteria}")).await?;
+    let mut newest = std::collections::BinaryHeap::with_capacity(limit.saturating_add(1).min(1024));
+    loop {
+        let response = session
+            .read_response()
+            .await
+            .map_err(async_imap::error::Error::Io)?
+            .ok_or(async_imap::error::Error::ConnectionLost)?;
+        match response.parsed() {
+            Response::MailboxData(MailboxDatum::Search(ids)) => {
+                ids.iter().for_each(|id| keep_newest(&mut newest, limit, *id));
+            }
+            Response::Done { tag: done, status, outcome } if *done == tag => {
+                return match status {
+                    Status::Ok => {
+                        let mut uids: Vec<u32> = newest.into_iter().map(|Reverse(uid)| uid).collect();
+                        uids.sort_unstable_by(|a, b| b.cmp(a));
+                        Ok((uids, mailbox.uid_validity))
+                    }
+                    _ => Err(AppError::Imap(outcome.information.as_deref().unwrap_or("the search was refused").to_string())),
+                };
+            }
+            _ => {}
+        }
     }
-    uids.sort_unstable_by(|a, b| b.cmp(a));
-    Ok((uids, mailbox.uid_validity))
+}
+
+/// Adds `uid` to a min-heap holding the `limit` largest UIDs seen so far.
+fn keep_newest(heap: &mut std::collections::BinaryHeap<Reverse<u32>>, limit: usize, uid: u32) {
+    if limit == 0 {
+        return;
+    }
+    heap.push(Reverse(uid));
+    if heap.len() > limit {
+        heap.pop();
+    }
 }
 
 /// Server-side search for a fixed flag keyword (`UNSEEN` or `FLAGGED`).
@@ -1048,11 +1091,8 @@ pub async fn set_flag_checked<S: crate::drafts::Stream>(
     };
     select_bound(session, folder, expected_validity).await?;
     let op = if enabled { "+FLAGS.SILENT" } else { "-FLAGS.SILENT" };
-    let _: Vec<Fetch> = session
-        .uid_store(uid_set(uids)?, format!("{op} ({flag})"))
-        .await?
-        .try_collect()
-        .await?;
+    // The STORE response stream hides a tagged NO; check the completion instead.
+    session.run_command_and_check_ok(format!("UID STORE {} {op} ({flag})", uid_set(uids)?)).await?;
     Ok(())
 }
 
@@ -1166,6 +1206,21 @@ pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> AppResult<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_newest_holds_only_the_largest_uids_while_streaming() {
+        let mut heap = std::collections::BinaryHeap::new();
+        for uid in [5, 1, 9, 3, 7, 2, 8] {
+            keep_newest(&mut heap, 3, uid);
+            assert!(heap.len() <= 3, "never more than the limit");
+        }
+        let mut kept: Vec<u32> = heap.into_iter().map(|Reverse(u)| u).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [7, 8, 9]);
+        let mut none = std::collections::BinaryHeap::new();
+        keep_newest(&mut none, 0, 4);
+        assert!(none.is_empty());
+    }
 
     async fn folder_transcript(caps: &str, list_status: &str, mutation: crate::folder_management::Mutation<'_>) -> (AppResult<()>, Vec<String>) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

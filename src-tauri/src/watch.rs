@@ -17,6 +17,7 @@ use crate::error::{AppError, AppResult};
 use crate::imap;
 use crate::model::Account;
 use crate::notifications::{self, NewMessage, NotificationSettings};
+use crate::rules::Progress;
 use crate::state::AppState;
 use crate::unified::INBOX;
 
@@ -116,10 +117,12 @@ pub trait Triage: Sync {
         session: &mut Session<S>,
         validity: Option<u32>,
         fresh: Vec<NewMessage>,
+        progress: &Progress,
     ) -> impl Future<Output = Vec<NewMessage>> + Send;
 
-    /// Called when the triage did not finish (it timed out): the batch is announced untouched.
-    fn failed(&self, _error: &AppError) {}
+    /// Called when the triage did not finish (it timed out); `announce` says
+    /// whether the untouched mail is announced now or the batch stays pending.
+    fn failed(&self, _error: &AppError, _announce: bool) {}
 }
 
 /// Applies the account's enabled rules from the rule store.
@@ -129,7 +132,13 @@ struct StoreTriage {
 }
 
 impl Triage for StoreTriage {
-    async fn triage<S: Stream>(&self, session: &mut Session<S>, validity: Option<u32>, fresh: Vec<NewMessage>) -> Vec<NewMessage> {
+    async fn triage<S: Stream>(
+        &self,
+        session: &mut Session<S>,
+        validity: Option<u32>,
+        fresh: Vec<NewMessage>,
+        progress: &Progress,
+    ) -> Vec<NewMessage> {
         let (rules, lock) = {
             let store = self.app.state::<crate::rules::RuleStore>();
             match store.enabled(&self.account_id) {
@@ -140,39 +149,63 @@ impl Triage for StoreTriage {
                 }
             }
         };
-        let (remaining, errors) = crate::rules::apply_new(session, &rules, fresh, validity, &lock).await;
+        let (remaining, errors) = crate::rules::apply_new_tracked(session, &rules, fresh, validity, &lock, progress).await;
         for error in errors {
             crate::logging::log(&self.account_id, "rules", &error);
         }
         remaining
     }
 
-    fn failed(&self, error: &AppError) {
-        crate::logging::log(&self.account_id, "rules", &format!("rules did not finish; announcing the batch as it is: {error}"));
+    fn failed(&self, error: &AppError, announce: bool) {
+        let what = if announce { "announcing the untouched mail" } else { "the batch stays pending and is retried" };
+        crate::logging::log(&self.account_id, "rules", &format!("rules did not finish; {what}: {error}"));
     }
 }
 
-/// Runs the triage within the operation time limit.
-/// What to announce for a fresh batch, and the error when the triage did not
-/// finish. A message whose move may or may not have happened is announced
-/// rather than lost; the caller advances its cursor past the batch and drops
-/// the connection (never replaying the batch).
+/// Runs the triage within the operation time limit. Returns what to announce
+/// (`None`: nothing, the batch stays pending) and the error when the triage
+/// did not finish.
+///
+/// A timeout before any mutation (for example while waiting for the account
+/// lock) keeps the batch pending: the caller leaves its cursor where it is, so
+/// the next cycle fetches the batch again (with its flags, skipping what is
+/// gone or `\Deleted`) and triages it. After [`MAX_PENDING_RETRIES`] such
+/// retries in a row the batch is announced untouched so mail is never stuck.
+/// A timeout after some mutations announces only the messages not known to
+/// have left the INBOX; the caller advances past the batch.
 async fn triaged<S: Stream, R: Triage>(
     triage: &R,
     session: &mut Session<S>,
     validity: Option<u32>,
     fresh: Vec<NewMessage>,
     limit: Duration,
-) -> (Vec<NewMessage>, Option<AppError>) {
+    retries: &mut u32,
+) -> (Option<Vec<NewMessage>>, Option<AppError>) {
     let batch = fresh.clone();
-    match bounded(limit, "rules", async { Ok::<_, AppError>(triage.triage(session, validity, fresh).await) }).await {
-        Ok(remaining) => (remaining, None),
+    let progress = Progress::default();
+    let outcome = bounded(limit, "rules", async { Ok::<_, AppError>(triage.triage(session, validity, fresh, &progress).await) }).await;
+    match outcome {
+        Ok(remaining) => {
+            *retries = 0;
+            (Some(remaining), None)
+        }
         Err(e) => {
-            triage.failed(&e);
-            (batch, Some(e))
+            let keep = !progress.mutated() && *retries < MAX_PENDING_RETRIES;
+            triage.failed(&e, !keep);
+            if keep {
+                *retries += 1;
+                return (None, Some(e));
+            }
+            *retries = 0;
+            let gone = progress.gone();
+            (Some(batch.into_iter().filter(|m| !gone.contains(&m.uid)).collect()), Some(e))
         }
     }
 }
+
+/// How many cycles in a row a batch whose triage timed out before changing
+/// anything stays pending before it is announced as it is.
+const MAX_PENDING_RETRIES: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum WatchState {
@@ -387,6 +420,7 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
     let mut attempt = 0u32;
     let mut last_seen: Option<u32> = None;
     let mut validity: Option<u32> = None;
+    let mut retries = 0u32;
     let mut learner = IdleLearner::default();
     loop {
         let e_wait: Option<Duration>;
@@ -413,7 +447,7 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
                 let session = bounded(TIMING.op, "connect", app.state::<AppState>().connect(&account)).await?;
                 if every.is_some() {
                     tokio::select! {
-                        r = check_once_with(session, &mut last_seen, &mut validity, TIMING, &triage, &mut on_new) => r.map(|()| Flow::Checked),
+                        r = check_once_with(session, &mut last_seen, &mut validity, TIMING, &triage, &mut retries, &mut on_new) => r.map(|()| Flow::Checked),
                         _ = cancel.changed() => Ok(Flow::Stop),
                     }
                 } else {
@@ -427,6 +461,7 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
                         &mut learner,
                         TIMING,
                         &triage,
+                        &mut retries,
                         &mut on_new,
                         &mut on_state,
                     )
@@ -531,7 +566,7 @@ where
     S: Stream,
     N: FnMut(Vec<NewMessage>),
 {
-    check_once_with(session, last_seen, validity, timing, &NoTriage, on_new).await
+    check_once_with(session, last_seen, validity, timing, &NoTriage, &mut 0, on_new).await
 }
 
 /// [`check_once`] with the account's rules applied before announcing.
@@ -541,6 +576,7 @@ async fn check_once_with<S, R, N>(
     validity: &mut Option<u32>,
     timing: Timing,
     triage: &R,
+    retries: &mut u32,
     on_new: &mut N,
 ) -> AppResult<()>
 where
@@ -552,9 +588,11 @@ where
     let fresh = bounded(timing.op, "fetch", imap::fetch_new(&mut session, last)).await?;
     if let Some(newest) = fresh.last().map(|m| m.uid) {
         // The cursor moves only once the batch is triaged and announced.
-        let (shown, failure) = triaged(triage, &mut session, *validity, fresh, timing.op).await;
-        on_new(shown);
-        *last_seen = Some(newest);
+        let (shown, failure) = triaged(triage, &mut session, *validity, fresh, timing.op, retries).await;
+        if let Some(shown) = shown {
+            on_new(shown);
+            *last_seen = Some(newest);
+        }
         if let Some(e) = failure {
             return Err(e);
         }
@@ -596,7 +634,7 @@ where
     N: FnMut(Vec<NewMessage>),
     T: FnMut(WatchState),
 {
-    watch_session_with(session, last_seen, validity, attempt, cancel, wake, learner, timing, &NoTriage, on_new, on_state).await
+    watch_session_with(session, last_seen, validity, attempt, cancel, wake, learner, timing, &NoTriage, &mut 0, on_new, on_state).await
 }
 
 /// [`watch_session`] with the account's rules applied before announcing.
@@ -611,6 +649,7 @@ async fn watch_session_with<S, R, N, T>(
     learner: &mut IdleLearner,
     timing: Timing,
     triage: &R,
+    retries: &mut u32,
     on_new: &mut N,
     on_state: &mut T,
 ) -> AppResult<()>
@@ -634,10 +673,12 @@ where
         let fresh = bounded(timing.op, "fetch", imap::fetch_new(&mut session, last)).await?;
         if let Some(newest) = fresh.last().map(|m| m.uid) {
             // The cursor moves only once the batch is triaged and announced.
-            let (shown, failure) = triaged(triage, &mut session, *validity, fresh, timing.op).await;
-            on_new(shown);
-            last = newest;
-            *last_seen = Some(newest);
+            let (shown, failure) = triaged(triage, &mut session, *validity, fresh, timing.op, retries).await;
+            if let Some(shown) = shown {
+                on_new(shown);
+                last = newest;
+                *last_seen = Some(newest);
+            }
             if let Some(e) = failure {
                 return Err(e);
             }
@@ -740,7 +781,7 @@ struct NoTriage;
 
 #[cfg(test)]
 impl Triage for NoTriage {
-    async fn triage<S: Stream>(&self, _session: &mut Session<S>, _validity: Option<u32>, fresh: Vec<NewMessage>) -> Vec<NewMessage> {
+    async fn triage<S: Stream>(&self, _session: &mut Session<S>, _validity: Option<u32>, fresh: Vec<NewMessage>, _progress: &Progress) -> Vec<NewMessage> {
         fresh
     }
 }
@@ -1309,9 +1350,9 @@ mod tests {
     struct FixedRules(Vec<crate::rules::Rule>);
 
     impl Triage for FixedRules {
-        async fn triage<S: Stream>(&self, session: &mut Session<S>, validity: Option<u32>, fresh: Vec<NewMessage>) -> Vec<NewMessage> {
+        async fn triage<S: Stream>(&self, session: &mut Session<S>, validity: Option<u32>, fresh: Vec<NewMessage>, progress: &Progress) -> Vec<NewMessage> {
             let lock = tokio::sync::Mutex::new(());
-            crate::rules::apply_new(session, &self.0, fresh, validity, &lock).await.0
+            crate::rules::apply_new_tracked(session, &self.0, fresh, validity, &lock, progress).await.0
         }
     }
 
@@ -1319,7 +1360,18 @@ mod tests {
     struct Hanging;
 
     impl Triage for Hanging {
-        async fn triage<S: Stream>(&self, _session: &mut Session<S>, _validity: Option<u32>, _fresh: Vec<NewMessage>) -> Vec<NewMessage> {
+        async fn triage<S: Stream>(&self, _session: &mut Session<S>, _validity: Option<u32>, _fresh: Vec<NewMessage>, _progress: &Progress) -> Vec<NewMessage> {
+            std::future::pending().await
+        }
+    }
+
+    /// A triage that moved UID 5 and then hangs.
+    struct MovedFiveThenHangs;
+
+    impl Triage for MovedFiveThenHangs {
+        async fn triage<S: Stream>(&self, _session: &mut Session<S>, _validity: Option<u32>, _fresh: Vec<NewMessage>, progress: &Progress) -> Vec<NewMessage> {
+            progress.begin();
+            progress.record_gone(&[5]);
             std::future::pending().await
         }
     }
@@ -1327,6 +1379,11 @@ mod tests {
     /// A scripted server for rules: UID 5 is from Bob, UID 6 from Carol.
     /// Every command is appended to `log`, as is whatever the test adds.
     async fn serve_rules(server: DuplexStream, log: Arc<Mutex<Vec<String>>>) {
+        serve_rules_with(server, log, Vec::new()).await
+    }
+
+    /// [`serve_rules`] where the UIDs in `deleted` carry the `\Deleted` flag.
+    async fn serve_rules_with(server: DuplexStream, log: Arc<Mutex<Vec<String>>>, deleted: Vec<u32>) {
         let (read, mut write) = tokio::io::split(server);
         let mut read = BufReader::new(read);
         loop {
@@ -1337,7 +1394,8 @@ mod tests {
             let (tag, command) = line.trim_end().split_once(' ').unwrap();
             log.lock().unwrap().push(command.to_string());
             let envelope = |uid: u32, name: &str, host: &str| {
-                format!("* {uid} FETCH (UID {uid} ENVELOPE (\"Mon, 1 Jan 2024 00:00:00 +0000\" \"Hi\" ((NIL NIL \"{name}\" \"{host}\")) NIL NIL NIL NIL NIL NIL NIL))\r\n")
+                let flags = if deleted.contains(&uid) { " FLAGS (\\Deleted)" } else { "" };
+                format!("* {uid} FETCH (UID {uid}{flags} ENVELOPE (\"Mon, 1 Jan 2024 00:00:00 +0000\" \"Hi\" ((NIL NIL \"{name}\" \"{host}\")) NIL NIL NIL NIL NIL NIL NIL))\r\n")
             };
             let response = if command == "CAPABILITY" {
                 format!("* CAPABILITY IMAP4rev1 IDLE MOVE\r\n{tag} OK capability\r\n")
@@ -1384,7 +1442,7 @@ mod tests {
             announced.extend(m);
         };
         let triage = FixedRules(vec![move_bob_rule()]);
-        check_once_with(session, &mut last_seen, &mut validity, FAST, &triage, &mut on_new).await.unwrap();
+        check_once_with(session, &mut last_seen, &mut validity, FAST, &triage, &mut 0, &mut on_new).await.unwrap();
         server.await.unwrap();
         let commands = log.lock().unwrap().clone();
         let position = |p: &dyn Fn(&String) -> bool| commands.iter().position(|c| p(c)).unwrap_or_else(|| panic!("{commands:?}"));
@@ -1439,28 +1497,87 @@ mod tests {
         let mut announced = Vec::new();
         let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
         let triage = FixedRules(vec![move_bob_rule()]);
-        check_once_with(session, &mut last_seen, &mut validity, FAST, &triage, &mut on_new).await.unwrap();
+        check_once_with(session, &mut last_seen, &mut validity, FAST, &triage, &mut 0, &mut on_new).await.unwrap();
         failing.await.unwrap();
         assert_eq!(uids(&announced), [5]);
         assert!(log.lock().unwrap().iter().any(|c| c.starts_with("UID MOVE 5 ")));
     }
 
-    #[tokio::test]
-    async fn a_triage_that_times_out_still_announces_the_batch_and_moves_the_cursor_past_it() {
+    /// One interval check against a fresh scripted server (UIDs 5 and 6 are new).
+    /// Returns the result, what was announced and the commands the server saw.
+    async fn check<R: Triage>(
+        triage: &R,
+        last_seen: &mut Option<u32>,
+        retries: &mut u32,
+        deleted: &[u32],
+    ) -> (AppResult<()>, Vec<NewMessage>, Vec<String>) {
         let log = Arc::new(Mutex::new(Vec::new()));
         let (client, server) = tokio::io::duplex(65536);
-        let server = tokio::spawn(serve_rules(server, log.clone()));
+        let server = tokio::spawn(serve_rules_with(server, log.clone(), deleted.to_vec()));
         let session = Client::new(client).login("user", "password").await.unwrap();
-        let (mut last_seen, mut validity) = (Some(4), Some(1));
+        let mut validity = Some(1);
         let mut announced = Vec::new();
         let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
-        let result = check_once_with(session, &mut last_seen, &mut validity, FAST, &Hanging, &mut on_new).await;
+        let result = check_once_with(session, last_seen, &mut validity, FAST, triage, retries, &mut on_new).await;
         server.abort();
-        assert!(matches!(result, Err(AppError::Network(_))), "the connection is rebuilt: {result:?}");
-        assert_eq!(uids(&announced), [5, 6], "the batch is not lost");
-        assert_eq!(last_seen, Some(6), "it is not replayed after reconnecting");
         let commands = log.lock().unwrap().clone();
-        assert!(commands.iter().all(|c| !c.starts_with("UID MOVE") && !c.contains("STORE")), "{commands:?}");
+        (result, announced, commands)
+    }
+
+    #[tokio::test]
+    async fn a_triage_that_times_out_before_any_change_keeps_the_batch_pending_and_gives_up_after_three_retries() {
+        let (mut last_seen, mut retries) = (Some(4), 0);
+        for attempt in 1..=MAX_PENDING_RETRIES {
+            let (result, announced, commands) = check(&Hanging, &mut last_seen, &mut retries, &[]).await;
+            assert!(matches!(result, Err(AppError::Network(_))), "the connection is rebuilt: {result:?}");
+            assert!(announced.is_empty(), "attempt {attempt}: nothing is announced yet");
+            assert_eq!(last_seen, Some(4), "attempt {attempt}: the cursor stays so the batch is fetched again");
+            assert_eq!(retries, attempt);
+            assert!(commands.iter().all(|c| !c.starts_with("UID MOVE") && !c.contains("STORE")), "{commands:?}");
+        }
+        // Still stuck: the mail is announced rather than silently held back.
+        let (result, announced, _) = check(&Hanging, &mut last_seen, &mut retries, &[]).await;
+        assert!(matches!(result, Err(AppError::Network(_))), "{result:?}");
+        assert_eq!(uids(&announced), [5, 6]);
+        assert_eq!(last_seen, Some(6), "it is not replayed after that");
+        assert_eq!(retries, 0);
+    }
+
+    #[tokio::test]
+    async fn a_pending_batch_is_triaged_on_the_next_cycle_and_a_success_resets_the_retries() {
+        let (mut last_seen, mut retries) = (Some(4), 0);
+        let (result, announced, _) = check(&Hanging, &mut last_seen, &mut retries, &[]).await;
+        assert!(result.is_err() && announced.is_empty());
+        assert_eq!((last_seen, retries), (Some(4), 1));
+        // Next cycle: UID 5 has meanwhile been marked \Deleted (by apply-now), so only 6 is handled.
+        let triage = FixedRules(vec![move_bob_rule()]);
+        let (result, announced, commands) = check(&triage, &mut last_seen, &mut retries, &[5]).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(uids(&announced), [6]);
+        assert_eq!((last_seen, retries), (Some(6), 0));
+        assert!(commands.iter().all(|c| !c.starts_with("UID MOVE") && !c.contains("COPY") && !c.contains("STORE")), "{commands:?}");
+    }
+
+    #[tokio::test]
+    async fn a_triage_that_times_out_after_moving_some_mail_announces_only_the_untouched_messages() {
+        let (mut last_seen, mut retries) = (Some(4), 0);
+        let (result, announced, _) = check(&MovedFiveThenHangs, &mut last_seen, &mut retries, &[]).await;
+        assert!(matches!(result, Err(AppError::Network(_))), "the connection is rebuilt: {result:?}");
+        assert_eq!(uids(&announced), [6], "the moved message is not announced");
+        assert_eq!(last_seen, Some(6), "the batch is not replayed");
+        assert_eq!(retries, 0);
+    }
+
+    #[tokio::test]
+    async fn mail_marked_deleted_is_neither_announced_nor_triaged() {
+        let (mut last_seen, mut retries) = (Some(4), 0);
+        let triage = FixedRules(vec![move_bob_rule()]);
+        let (result, announced, commands) = check(&triage, &mut last_seen, &mut retries, &[5]).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(uids(&announced), [6]);
+        assert_eq!(last_seen, Some(6));
+        assert!(commands.iter().all(|c| !c.starts_with("UID MOVE") && !c.contains("COPY")), "{commands:?}");
+        assert!(commands.iter().any(|c| c.starts_with("UID FETCH") && c.contains("FLAGS")), "{commands:?}");
     }
 
     #[tokio::test]
@@ -1474,7 +1591,7 @@ mod tests {
         let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
         let slow = Timing { op: Duration::from_secs(30), ..FAST };
         let outcome =
-            tokio::time::timeout(Duration::from_millis(100), check_once_with(session, &mut last_seen, &mut validity, slow, &Hanging, &mut on_new)).await;
+            tokio::time::timeout(Duration::from_millis(100), check_once_with(session, &mut last_seen, &mut validity, slow, &Hanging, &mut 0, &mut on_new)).await;
         server.abort();
         assert!(outcome.is_err(), "the check was cancelled");
         assert!(announced.is_empty());

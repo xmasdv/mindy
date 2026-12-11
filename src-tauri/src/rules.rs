@@ -303,26 +303,30 @@ fn parse_entries(raw: &[u8]) -> AppResult<Vec<Entry>> {
         .map(|value| {
             let result = serde_json::from_value::<Rule>(value.clone())
                 .map_err(|e| format!("it cannot be read: {e}"))
-                .and_then(|rule| match validate(&rule) {
-                    _ if rule.id.is_empty() => Err("it has no id".to_string()),
-                    Ok(_) => Ok(rule),
-                    Err(e) => Err(e.to_string()),
+                .and_then(|rule| {
+                    if rule.id.is_empty() {
+                        return Err("it has no id".to_string());
+                    }
+                    // The normalized rule is the one that runs.
+                    validate(&rule).map_err(|e| e.to_string())
                 });
             (result, value)
         })
         .collect();
     let mut counts: HashMap<&str, usize> = HashMap::new();
-    for (result, _) in &checked {
-        if let Ok(rule) = result {
-            *counts.entry(rule.id.as_str()).or_default() += 1;
+    // Every persisted entry counts, usable or not: all that share an id are skipped.
+    for (_, value) in &checked {
+        if let Some(id) = value.get("id").and_then(|v| v.as_str()).filter(|id| !id.is_empty()) {
+            *counts.entry(id).or_default() += 1;
         }
     }
     let duplicated: HashSet<String> = counts.into_iter().filter(|(_, n)| *n > 1).map(|(id, _)| id.to_string()).collect();
     Ok(checked
         .into_iter()
         .map(|(result, value)| {
+            let shares_id = value.get("id").and_then(|v| v.as_str()).is_some_and(|id| duplicated.contains(id));
             let result = match result {
-                Ok(rule) if duplicated.contains(&rule.id) => Err("another rule has the same id".to_string()),
+                Ok(_) if shares_id => Err("another rule has the same id".to_string()),
                 other => other,
             };
             match result {
@@ -524,7 +528,7 @@ pub fn search_criteria(rule: &Rule) -> String {
         MatchMode::All => parts.join(" "),
         MatchMode::Any => or_chain(&parts),
     };
-    format!("CHARSET UTF-8 {program}")
+    format!("CHARSET UTF-8 UNDELETED {program}")
 }
 
 fn or_chain(parts: &[String]) -> String {
@@ -548,12 +552,40 @@ pub struct Executed {
     pub errors: Vec<String>,
 }
 
+/// What a triage has changed so far, readable by whoever stops it (a timeout):
+/// whether any mutation was started, and which UIDs are no longer in the INBOX.
+#[derive(Debug, Default)]
+pub struct Progress {
+    mutated: std::sync::atomic::AtomicBool,
+    gone: Mutex<HashSet<u32>>,
+}
+
+impl Progress {
+    /// True once a flag change or move was started (it may or may not have completed).
+    pub fn mutated(&self) -> bool {
+        self.mutated.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// UIDs known to have left the INBOX (moved, or copied and marked deleted).
+    pub fn gone(&self) -> HashSet<u32> {
+        self.gone.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn begin(&self) {
+        self.mutated.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) fn record_gone(&self, uids: &[u32]) {
+        self.gone.lock().unwrap_or_else(|e| e.into_inner()).extend(uids.iter().copied());
+    }
+}
+
 /// Applies planned actions to messages in the INBOX: flags first, then one
 /// targeted UID MOVE per destination. Every mutation first re-selects the
 /// INBOX and aborts unless its UIDVALIDITY is still `validity`, the one the
 /// UIDs were read under. A failure leaves those messages where they are and
 /// is reported in `errors`.
-pub async fn execute<S: Stream>(session: &mut Session<S>, planned: &[(u32, Plan)], validity: u32) -> Executed {
+pub async fn execute<S: Stream>(session: &mut Session<S>, planned: &[(u32, Plan)], validity: u32, progress: &Progress) -> Executed {
     let mut done = Executed::default();
     let with = |pick: fn(&Plan) -> bool| -> Vec<u32> {
         planned.iter().filter(|(_, p)| pick(p)).map(|(uid, _)| *uid).collect()
@@ -562,6 +594,7 @@ pub async fn execute<S: Stream>(session: &mut Session<S>, planned: &[(u32, Plan)
         if uids.is_empty() {
             continue;
         }
+        progress.begin();
         match imap::set_flag_checked(session, INBOX, &uids, flag, true, Some(validity)).await {
             Ok(()) => done.flagged += uids.len(),
             Err(e) => done.errors.push(format!("could not set {flag}: {e}")),
@@ -586,7 +619,12 @@ pub async fn execute<S: Stream>(session: &mut Session<S>, planned: &[(u32, Plan)
         }
     }
     for (folder, uids) in targets {
-        match imap::move_messages_checked(session, INBOX, &uids, &folder, Some(validity)).await {
+        progress.begin();
+        let result = imap::move_messages_checked(session, INBOX, &uids, &folder, Some(validity)).await;
+        if matches!(result, Ok(()) | Err(imap::MoveError::MarkedDeleted(_))) {
+            progress.record_gone(&uids);
+        }
+        match result {
             Ok(()) => done.moved.extend(uids),
             Err(imap::MoveError::MarkedDeleted(e)) => {
                 done.errors.push(format!("copied to {folder} but could not remove from the INBOX (marked deleted): {e}"));
@@ -613,6 +651,19 @@ pub async fn apply_new<S: Stream>(
     validity: Option<u32>,
     lock: &tokio::sync::Mutex<()>,
 ) -> (Vec<NewMessage>, Vec<String>) {
+    apply_new_tracked(session, rules, fresh, validity, lock, &Progress::default()).await
+}
+
+/// [`apply_new`] that records in `progress` what it changed, so a caller that
+/// gives up on it (a timeout) knows which messages were not touched.
+pub async fn apply_new_tracked<S: Stream>(
+    session: &mut Session<S>,
+    rules: &[Rule],
+    fresh: Vec<NewMessage>,
+    validity: Option<u32>,
+    lock: &tokio::sync::Mutex<()>,
+    progress: &Progress,
+) -> (Vec<NewMessage>, Vec<String>) {
     if rules.is_empty() || fresh.is_empty() {
         return (fresh, Vec::new());
     }
@@ -634,7 +685,7 @@ pub async fn apply_new<S: Stream>(
     if planned.is_empty() {
         return (fresh, Vec::new());
     }
-    let done = execute(session, &planned, validity).await;
+    let done = execute(session, &planned, validity, progress).await;
     let remaining = fresh
         .into_iter()
         .filter(|m| !done.moved.contains(&m.uid) && !done.marked_deleted.contains(&m.uid))
@@ -675,7 +726,7 @@ pub async fn apply_now<S: Stream>(session: &mut Session<S>, rule: &Rule, lock: &
     if to_apply.is_empty() {
         return Ok(ApplyResult { matched, moved: 0, marked_deleted: 0, errors: Vec::new() });
     }
-    let done = execute(session, &to_apply, validity).await;
+    let done = execute(session, &to_apply, validity, &Progress::default()).await;
     if done.moved.is_empty() && done.marked_deleted.is_empty() && done.flagged == 0 && !done.errors.is_empty() {
         return Err(AppError::Imap(done.errors.join("; ")));
     }
@@ -825,14 +876,14 @@ mod tests {
             vec![cond(Field::From, Op::Contains, "a\"b"), cond(Field::To, Op::Equals, "me"), cond(Field::Subject, Op::Contains, "hi")],
             vec![Action::Flag],
         );
-        assert_eq!(search_criteria(&r), "CHARSET UTF-8 FROM \"a\\\"b\" TO \"me\" SUBJECT \"hi\"");
+        assert_eq!(search_criteria(&r), "CHARSET UTF-8 UNDELETED FROM \"a\\\"b\" TO \"me\" SUBJECT \"hi\"");
         r.match_mode = MatchMode::Any;
         assert_eq!(
             search_criteria(&r),
-            "CHARSET UTF-8 OR (FROM \"a\\\"b\") (OR (TO \"me\") (SUBJECT \"hi\"))"
+            "CHARSET UTF-8 UNDELETED OR (FROM \"a\\\"b\") (OR (TO \"me\") (SUBJECT \"hi\"))"
         );
         r.conditions.truncate(1);
-        assert_eq!(search_criteria(&r), "CHARSET UTF-8 FROM \"a\\\"b\"");
+        assert_eq!(search_criteria(&r), "CHARSET UTF-8 UNDELETED FROM \"a\\\"b\"");
     }
 
     #[test]
@@ -924,6 +975,10 @@ mod tests {
         caps: &'static str,
         fail_expunge: bool,
         fail_move: bool,
+        /// Refuses flag STOREs other than \Deleted with a tagged NO.
+        fail_store: bool,
+        /// UIDs marked \Deleted (still in the INBOX until expunged).
+        deleted: Mutex<BTreeSet<u32>>,
         /// (uid, display name, mailbox, host) of each message's sender.
         senders: Vec<(u32, Option<&'static str>, &'static str, &'static str)>,
     }
@@ -937,6 +992,8 @@ mod tests {
                 caps,
                 fail_expunge: false,
                 fail_move: false,
+                fail_store: false,
+                deleted: Mutex::new(BTreeSet::new()),
                 // 5 is Bob; 6 only has Bob's address as its display name.
                 senders: vec![(5, None, "bob", "ex.com"), (6, Some("bob@ex.com"), "evil", "x.com")],
             }
@@ -976,16 +1033,20 @@ mod tests {
                 };
                 format!("* 2 EXISTS\r\n* OK [UIDVALIDITY {validity}] ok\r\n* OK [UIDNEXT 40] next\r\n{tag} OK [READ-WRITE] done\r\n")
             } else if command.starts_with("UID SEARCH ") {
-                let hits: String = server.inbox().iter().map(|u| format!(" {u}")).collect();
+                let deleted = server.deleted.lock().unwrap().clone();
+                let undeleted = command.contains("UNDELETED");
+                let hits: String = server.inbox().iter().filter(|u| !(undeleted && deleted.contains(u))).map(|u| format!(" {u}")).collect();
                 format!("* SEARCH{hits}\r\n{tag} OK search\r\n")
             } else if command.starts_with("UID FETCH ") {
                 let inbox = server.inbox();
+                let deleted = server.deleted.lock().unwrap().clone();
                 let mut out = String::new();
                 for uid in set().into_iter().filter(|u| inbox.contains(u)) {
                     let (_, name, mailbox, host) = server.senders.iter().find(|s| s.0 == uid).copied().unwrap_or((uid, None, "anon", "ex.com"));
                     let name = name.map(|n| format!("\"{n}\"")).unwrap_or_else(|| "NIL".into());
+                    let flags = if deleted.contains(&uid) { " FLAGS (\\Deleted)" } else { "" };
                     out.push_str(&format!(
-                        "* {uid} FETCH (UID {uid} ENVELOPE (\"Mon, 1 Jan 2024 00:00:00 +0000\" \"Hi\" (({name} NIL \"{mailbox}\" \"{host}\")) NIL NIL NIL NIL NIL NIL NIL))\r\n"
+                        "* {uid} FETCH (UID {uid}{flags} ENVELOPE (\"Mon, 1 Jan 2024 00:00:00 +0000\" \"Hi\" (({name} NIL \"{mailbox}\" \"{host}\")) NIL NIL NIL NIL NIL NIL NIL))\r\n"
                     ));
                 }
                 format!("{out}{tag} OK fetch\r\n")
@@ -997,6 +1058,15 @@ mod tests {
                         server.inbox.lock().unwrap().remove(&uid);
                     }
                     format!("{tag} OK moved\r\n")
+                }
+            } else if command.starts_with("UID STORE ") {
+                if command.contains("\\Deleted") {
+                    server.deleted.lock().unwrap().extend(set());
+                    format!("{tag} OK stored\r\n")
+                } else if server.fail_store {
+                    format!("{tag} NO [CANNOT] not allowed\r\n")
+                } else {
+                    format!("{tag} OK stored\r\n")
                 }
             } else if command.starts_with("UID EXPUNGE ") {
                 if server.fail_expunge {
@@ -1059,7 +1129,7 @@ mod tests {
         assert_eq!(old.conditions[0].field, Field::From);
         let json = serde_json::to_value(cond(Field::ToAddress, Op::Equals, "a@b.c")).unwrap();
         assert_eq!(json, serde_json::json!({"field": "toAddress", "op": "equals", "value": "a@b.c"}));
-        assert_eq!(search_criteria(&rule("r", vec![cond(Field::FromAddress, Op::Equals, "a@b.c")], vec![Action::Flag])), "CHARSET UTF-8 FROM \"a@b.c\"");
+        assert_eq!(search_criteria(&rule("r", vec![cond(Field::FromAddress, Op::Equals, "a@b.c")], vec![Action::Flag])), "CHARSET UTF-8 UNDELETED FROM \"a@b.c\"");
     }
 
     #[tokio::test]
@@ -1146,10 +1216,50 @@ mod tests {
         assert!(result.errors[0].contains("marked deleted"), "{:?}", result.errors);
         assert_eq!(server.mutations(), ["UID COPY 5 \"Bob\"", "UID STORE 5 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 5"]);
 
-        // The watcher does not announce it as an untouched INBOX message either.
-        let (remaining, errors) = apply_new(&mut session, &[rule], vec![message(5)], Some(1), &lock()).await;
+        // The watcher neither announces it nor copies it again: it is \Deleted.
+        let (remaining, errors) = apply_new(&mut session, &[rule.clone()], vec![message(5)], Some(1), &lock()).await;
         assert!(remaining.is_empty(), "{remaining:?}");
-        assert_eq!(errors.len(), 1);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(server.count("UID COPY"), 1, "no second COPY: {:?}", server.log.lock().unwrap());
+        assert_eq!(server.mutations().len(), 3);
+
+        // Neither does running the rule again: the SEARCH excludes \Deleted messages.
+        let again = apply_now(&mut session, &rule, &lock()).await.unwrap();
+        assert_eq!((again.matched, again.moved, again.marked_deleted), (0, 0, 0));
+        assert!(server.log.lock().unwrap().iter().any(|c| c.starts_with("UID SEARCH") && c.contains("UNDELETED")));
+        assert_eq!(server.count("UID COPY"), 1);
+        drop(session);
+        handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_refused_mark_read_is_reported_and_the_message_stays_announced() {
+        let server = Arc::new(Server { fail_store: true, ..Server::new(&[5], &[1], "MOVE") });
+        let (mut session, handle) = connect(&server).await;
+        let rule = bob_rule(vec![Action::MarkRead]);
+        let progress = Progress::default();
+        let (remaining, errors) = apply_new_tracked(&mut session, &[rule.clone()], vec![message(5)], Some(1), &lock(), &progress).await;
+        assert_eq!(remaining.iter().map(|m| m.uid).collect::<Vec<_>>(), [5]);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("could not set seen"), "{errors:?}");
+        assert!(progress.mutated() && progress.gone().is_empty());
+        // "Apply now" fails when the only thing it planned was refused.
+        assert!(apply_now(&mut session, &rule, &lock()).await.is_err());
+        drop(session);
+        handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn progress_records_the_messages_that_left_the_inbox() {
+        let server = Arc::new(Server::new(&[5, 6], &[1], "MOVE"));
+        let (mut session, handle) = connect(&server).await;
+        let progress = Progress::default();
+        assert!(!progress.mutated());
+        let rule = bob_rule(vec![Action::Move { folder: "Bob".into() }]);
+        let (remaining, _) = apply_new_tracked(&mut session, &[rule], vec![message(5), message(6)], Some(1), &lock(), &progress).await;
+        assert_eq!(remaining.iter().map(|m| m.uid).collect::<Vec<_>>(), [6]);
+        assert!(progress.mutated());
+        assert_eq!(progress.gone(), HashSet::from([5]));
         drop(session);
         handle.await.unwrap();
     }
@@ -1188,6 +1298,41 @@ mod tests {
             "conditions": [{"field": "from", "op": "contains", "value": value}],
             "match": "all", "actions": [{"type": "move", "folder": "Bob"}], "stopProcessing": false
         })
+    }
+
+    #[test]
+    fn every_entry_sharing_an_id_is_skipped_even_when_only_one_of_them_is_usable() {
+        let dir = TempDir::new();
+        let raw = serde_json::to_vec_pretty(&serde_json::json!({"rules": [
+            rule_json("dup", "x"),
+            rule_json("dup", "  "),
+            rule_json("ok", "y"),
+        ]}))
+        .unwrap();
+        std::fs::write(dir.0.join(FILE_NAME), &raw).unwrap();
+        let store = RuleStore::new(&dir.0);
+        let listed = store.list_all("a").unwrap();
+        assert_eq!(listed.rules.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["ok"]);
+        assert_eq!(listed.invalid.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["dup", "dup"]);
+        assert!(store.enabled("a").unwrap().iter().all(|r| r.id != "dup"));
+        assert!(store.find("dup").is_err());
+        assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), raw);
+    }
+
+    #[test]
+    fn the_rule_that_runs_is_the_normalized_one() {
+        let dir = TempDir::new();
+        let mut padded = rule_json("n", "  bob  ");
+        padded["name"] = "  Spacey  ".into();
+        padded["actions"][0]["folder"] = "  Bob  ".into();
+        std::fs::write(dir.0.join(FILE_NAME), serde_json::to_vec(&serde_json::json!({"rules": [padded]})).unwrap()).unwrap();
+        let store = RuleStore::new(&dir.0);
+        let rules = store.enabled("a").unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].name, "Spacey");
+        assert_eq!(rules[0].conditions[0].value, "bob");
+        assert_eq!(rules[0].actions, vec![mv("Bob")]);
+        assert_eq!(store.find("n").unwrap(), rules[0]);
     }
 
     #[test]
