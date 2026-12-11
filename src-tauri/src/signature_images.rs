@@ -341,7 +341,8 @@ fn is_public_ip(ip: IpAddr) -> bool {
                 return !v6.is_unspecified() && !v6.is_loopback() && is_public_v4(Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8));
             }
             (s[0] & 0xe000) == 0x2000 // default-deny: only 2000::/3
-                && !(s[0] == 0x2001 && s[1] < 0x0200) // 2001::/23 IETF protocol (Teredo, ORCHID, 2001:db8::/32 documentation)
+                && !(s[0] == 0x2001 && s[1] < 0x0200) // 2001::/23 IETF protocol assignments (Teredo, ORCHID)
+                && !(s[0] == 0x2001 && s[1] == 0x0db8) // 2001:db8::/32 documentation (outside the /23)
                 && s[0] != 0x2002 // 6to4
                 && !(s[0] == 0x3fff && (s[1] & 0xf000) == 0) // 3fff::/20 documentation
         }
