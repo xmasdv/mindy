@@ -61,7 +61,7 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- svelte-ignore a11y_no_static_element_interactions -- the wrapper only delegates input and key events of the real fields inside it (chips editor) -->
 <div class="chips" {oninput} {onkeydown} onfocusout={() => commit()}>
   {#each chips as chip, i (chip + i)}
     {@const p = parts(chip)}
@@ -79,7 +79,7 @@
   .chips :global(.recipient-input) { flex: 1 1 140px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 3px; border-radius: var(--radius-pill); background: var(--surface-sunken); font-weight: 500; max-width: 100%; }
   .chip.bad { background: var(--status-danger-bg); color: var(--status-danger); }
-  .av { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 600; }
+  .av { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--avatar-text); font-size: 10px; font-weight: 600; }
   .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .x { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); }
   .x:hover:not(:disabled) { background: var(--action-quiet-hover); color: var(--text-primary); }

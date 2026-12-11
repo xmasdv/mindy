@@ -14,9 +14,11 @@ use async_imap::Session;
 use serde::{Deserialize, Serialize};
 
 use crate::drafts::Stream;
-use crate::error::{AppError, AppResult};
+use crate::error::invalid as invalid_code;
+use crate::error::{AppError, AppResult, Cause};
 use crate::imap;
-use crate::model::Address;
+use crate::message_ref::FolderRef;
+use crate::model::{Address, MessageFlag, SpecialRole};
 use crate::notifications::NewMessage;
 use crate::store::write_atomic;
 use crate::unified::INBOX;
@@ -130,10 +132,12 @@ fn address_texts(list: &[Address]) -> Vec<&str> {
 fn condition_matches(condition: &Condition, facts: &Facts) -> bool {
     let wanted = condition.value.trim().to_lowercase();
     let exact = matches!(condition.field, Field::FromAddress | Field::ToAddress);
-    candidates(condition.field, facts).into_iter().any(|text| match condition.op {
-        Op::Contains if !exact => text.to_lowercase().contains(&wanted),
-        _ => text.trim().to_lowercase() == wanted,
-    })
+    candidates(condition.field, facts)
+        .into_iter()
+        .any(|text| match condition.op {
+            Op::Contains if !exact => text.to_lowercase().contains(&wanted),
+            _ => text.trim().to_lowercase() == wanted,
+        })
 }
 
 /// Whether a rule's conditions hold (ignores `enabled`). A rule without
@@ -183,7 +187,8 @@ pub fn plan(rules: &[Rule], facts: &Facts) -> Plan {
                 Action::MarkRead => plan.mark_read = true,
                 Action::Flag => plan.flag = true,
                 Action::Move { folder } => {
-                    plan.destination.get_or_insert_with(|| Destination::Folder(folder.clone()));
+                    plan.destination
+                        .get_or_insert_with(|| Destination::Folder(folder.clone()));
                 }
                 Action::Junk => {
                     plan.destination.get_or_insert(Destination::Junk);
@@ -199,37 +204,139 @@ pub fn plan(rules: &[Rule], facts: &Facts) -> Plan {
 
 /// Checks and normalizes a rule entered by the user.
 pub fn validate(rule: &Rule) -> AppResult<Rule> {
-    let invalid = |m: &str| Err(AppError::Invalid(m.to_string()));
-    let text_ok = |s: &str| !s.is_empty() && s.chars().count() <= MAX_TEXT && !s.chars().any(char::is_control);
+    let invalid = |code: &'static str, m: &str| Err(AppError::rejected(code, m));
+    let text_ok = |s: &str| {
+        !s.is_empty() && s.chars().count() <= MAX_TEXT && !s.chars().any(char::is_control)
+    };
     let mut rule = rule.clone();
     rule.name = rule.name.trim().to_string();
     if rule.account_id.trim().is_empty() {
-        return invalid("A rule needs an account");
+        return invalid(invalid_code::RULE_ACCOUNT, "A rule needs an account");
     }
-    if rule.name.is_empty() || rule.name.chars().count() > 100 || rule.name.chars().any(char::is_control) {
-        return invalid("Give the rule a name (up to 100 characters)");
+    if rule.name.is_empty()
+        || rule.name.chars().count() > 100
+        || rule.name.chars().any(char::is_control)
+    {
+        return invalid(
+            invalid_code::RULE_NAME,
+            "Give the rule a name (up to 100 characters)",
+        );
     }
     if rule.conditions.is_empty() || rule.conditions.len() > MAX_ITEMS {
-        return invalid("A rule needs between 1 and 10 conditions");
+        return invalid(
+            invalid_code::RULE_CONDITIONS,
+            "A rule needs between 1 and 10 conditions",
+        );
     }
     for c in &mut rule.conditions {
         c.value = c.value.trim().to_string();
         if !text_ok(&c.value) {
-            return invalid("Every condition needs a value (up to 256 characters)");
+            return invalid(
+                invalid_code::RULE_CONDITION_VALUE,
+                "Every condition needs a value (up to 256 characters)",
+            );
         }
     }
     if rule.actions.is_empty() || rule.actions.len() > MAX_ITEMS {
-        return invalid("A rule needs between 1 and 10 actions");
+        return invalid(
+            invalid_code::RULE_ACTIONS,
+            "A rule needs between 1 and 10 actions",
+        );
     }
     for a in &mut rule.actions {
         if let Action::Move { folder } = a {
             *folder = folder.trim().to_string();
             if !text_ok(folder) {
-                return invalid("Choose the folder to move to");
+                return invalid(
+                    invalid_code::RULE_MOVE_FOLDER,
+                    "Choose the folder to move to",
+                );
             }
         }
     }
     Ok(rule)
+}
+
+/// What went wrong in a rule run or with a rule in the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemKind {
+    /// A flag could not be set (`detail` = the flag).
+    SetFlag,
+    /// The account has no Junk folder.
+    NoJunkFolder,
+    /// The folders could not be listed to find the Junk folder.
+    FindJunkFolder,
+    /// Messages could not be moved (`detail` = the target folder).
+    Move,
+    /// Messages were copied to `detail` but only marked deleted in the INBOX.
+    MarkedDeleted,
+    /// The new messages could not be read.
+    ReadNew,
+    /// The server reported no UIDVALIDITY, so nothing was applied.
+    NoUidValidity,
+    /// A rule in the file cannot be read.
+    Unreadable,
+    /// A rule in the file has no id.
+    NoId,
+    /// Another rule in the file has the same id.
+    DuplicateId,
+    /// A rule in the file fails validation (`detail` = the invalid code).
+    Invalid,
+}
+
+/// A problem as typed data: a kind, an optional code or identifier and, when a
+/// server or network failure caused it, that failure's kind and code. The
+/// interface words it (`src/lib/errors.ts`); no sentence travels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    pub kind: ProblemKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Cause>,
+}
+
+impl Problem {
+    pub fn new(kind: ProblemKind) -> Self {
+        Self {
+            kind,
+            detail: None,
+            cause: None,
+        }
+    }
+
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn caused_by(mut self, error: &AppError) -> Self {
+        self.cause = Some(Cause::of(error));
+        self
+    }
+}
+
+/// The log form of a problem: its codes, like the interface gets them.
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = serde_json::to_value(self.kind)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        write!(f, "{kind}")?;
+        if let Some(detail) = &self.detail {
+            write!(f, " {detail}")?;
+        }
+        if let Some(cause) = &self.cause {
+            write!(f, " ({:?}", cause.kind)?;
+            if let Some(code) = &cause.detail {
+                write!(f, " {code}")?;
+            }
+            write!(f, ")")?;
+        }
+        Ok(())
+    }
 }
 
 /// A rule in `rules.json` that Mindy does not run because it is malformed.
@@ -240,7 +347,7 @@ pub struct InvalidRule {
     pub id: String,
     pub account_id: String,
     pub name: String,
-    pub reason: String,
+    pub reason: Problem,
 }
 
 /// An account's rules as listed to the user: the usable ones in running order
@@ -295,20 +402,26 @@ fn parse_entries(raw: &[u8]) -> AppResult<Vec<Entry>> {
         #[serde(default)]
         rules: Vec<serde_json::Value>,
     }
-    let file: File =
-        serde_json::from_slice(raw).map_err(|e| AppError::Storage(format!("{FILE_NAME} is unreadable: {e}")))?;
-    let checked: Vec<(Result<Rule, String>, serde_json::Value)> = file
+    let file: File = serde_json::from_slice(raw)
+        .map_err(|e| AppError::Storage(format!("{FILE_NAME} is unreadable: {e}")))?;
+    let checked: Vec<(Result<Rule, Problem>, serde_json::Value)> = file
         .rules
         .into_iter()
         .map(|value| {
             let result = serde_json::from_value::<Rule>(value.clone())
-                .map_err(|e| format!("it cannot be read: {e}"))
+                .map_err(|_| Problem::new(ProblemKind::Unreadable))
                 .and_then(|rule| {
                     if rule.id.is_empty() {
-                        return Err("it has no id".to_string());
+                        return Err(Problem::new(ProblemKind::NoId));
                     }
                     // The normalized rule is the one that runs.
-                    validate(&rule).map_err(|e| e.to_string())
+                    validate(&rule).map_err(|e| {
+                        let problem = Problem::new(ProblemKind::Invalid);
+                        match e.detail() {
+                            Some(code) => problem.detail(code),
+                            None => problem,
+                        }
+                    })
                 });
             (result, value)
         })
@@ -316,29 +429,55 @@ fn parse_entries(raw: &[u8]) -> AppResult<Vec<Entry>> {
     let mut counts: HashMap<&str, usize> = HashMap::new();
     // Every persisted entry counts, usable or not: all that share an id are skipped.
     for (_, value) in &checked {
-        if let Some(id) = value.get("id").and_then(|v| v.as_str()).filter(|id| !id.is_empty()) {
+        if let Some(id) = value
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|id| !id.is_empty())
+        {
             *counts.entry(id).or_default() += 1;
         }
     }
-    let duplicated: HashSet<String> = counts.into_iter().filter(|(_, n)| *n > 1).map(|(id, _)| id.to_string()).collect();
+    let duplicated: HashSet<String> = counts
+        .into_iter()
+        .filter(|(_, n)| *n > 1)
+        .map(|(id, _)| id.to_string())
+        .collect();
     Ok(checked
         .into_iter()
         .map(|(result, value)| {
-            let shares_id = value.get("id").and_then(|v| v.as_str()).is_some_and(|id| duplicated.contains(id));
+            let shares_id = value
+                .get("id")
+                .and_then(|v| v.as_str())
+                .is_some_and(|id| duplicated.contains(id));
             let result = match result {
-                Ok(_) if shares_id => Err("another rule has the same id".to_string()),
+                Ok(_) if shares_id => Err(Problem::new(ProblemKind::DuplicateId)),
                 other => other,
             };
             match result {
                 Ok(rule) => Entry::Valid(rule),
                 Err(reason) => {
-                    let text = |key: &str| value.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                    let invalid = InvalidRule { id: text("id"), account_id: text("accountId"), name: text("name"), reason };
+                    let text = |key: &str| {
+                        value
+                            .get(key)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string()
+                    };
+                    let invalid = InvalidRule {
+                        id: text("id"),
+                        account_id: text("accountId"),
+                        name: text("name"),
+                        reason,
+                    };
                     Entry::Invalid(invalid, value)
                 }
             }
         })
         .collect())
+}
+
+fn rule_not_found() -> AppError {
+    AppError::rejected(invalid_code::RULE_NOT_FOUND, "Rule not found")
 }
 
 /// All accounts' rules in one file; the order within an account is the order
@@ -353,12 +492,19 @@ pub struct RuleStore {
 
 impl RuleStore {
     pub fn new(dir: &Path) -> Self {
-        Self { path: dir.join(FILE_NAME), lock: Mutex::new(()), runs: Mutex::new(HashMap::new()) }
+        Self {
+            path: dir.join(FILE_NAME),
+            lock: Mutex::new(()),
+            runs: Mutex::new(HashMap::new()),
+        }
     }
 
     /// The lock that serializes running rules on one account's mailbox.
     pub fn account_lock(&self, account_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-        self.runs.lock().unwrap_or_else(|e| e.into_inner()).entry(account_id.to_string()).or_default().clone()
+        crate::state::lock(&self.runs)
+            .entry(account_id.to_string())
+            .or_default()
+            .clone()
     }
 
     fn read(&self) -> AppResult<Vec<Entry>> {
@@ -379,12 +525,13 @@ impl RuleStore {
                 Entry::Invalid(_, raw) => Out::Raw(raw),
             })
             .collect();
-        let json = serde_json::to_vec_pretty(&OutFile { rules }).map_err(|e| AppError::Storage(e.to_string()))?;
+        let json = serde_json::to_vec_pretty(&OutFile { rules })
+            .map_err(|e| AppError::Storage(e.to_string()))?;
         write_atomic(&self.path, &json)
     }
 
     fn guard(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.lock.lock().unwrap_or_else(|e| e.into_inner())
+        crate::state::lock(&self.lock)
     }
 
     /// The usable rules of an account, in running order. Loading never writes the file.
@@ -395,7 +542,10 @@ impl RuleStore {
     /// The usable and the skipped rules of an account.
     pub fn list_all(&self, account_id: &str) -> AppResult<RuleList> {
         let _guard = self.guard();
-        let mut list = RuleList { rules: Vec::new(), invalid: Vec::new() };
+        let mut list = RuleList {
+            rules: Vec::new(),
+            invalid: Vec::new(),
+        };
         for entry in self.read()? {
             match entry {
                 Entry::Valid(r) if r.account_id == account_id => list.rules.push(r),
@@ -410,7 +560,7 @@ impl RuleStore {
         self.list(account_id)?
             .into_iter()
             .find(|r| r.id == id)
-            .ok_or_else(|| AppError::Invalid("Rule not found".into()))
+            .ok_or_else(rule_not_found)
     }
 
     /// Finds a usable rule by id in any account.
@@ -422,12 +572,16 @@ impl RuleStore {
                 Entry::Valid(r) if r.id == id => Some(r),
                 _ => None,
             })
-            .ok_or_else(|| AppError::Invalid("Rule not found".into()))
+            .ok_or_else(rule_not_found)
     }
 
     /// The enabled rules of an account, in running order.
     pub fn enabled(&self, account_id: &str) -> AppResult<Vec<Rule>> {
-        Ok(self.list(account_id)?.into_iter().filter(|r| r.enabled).collect())
+        Ok(self
+            .list(account_id)?
+            .into_iter()
+            .filter(|r| r.enabled)
+            .collect())
     }
 
     /// Adds a rule (empty id) at the end of its account's list, or replaces
@@ -437,8 +591,16 @@ impl RuleStore {
         let _guard = self.guard();
         let mut entries = self.read()?;
         if rule.id.is_empty() {
-            if entries.iter().filter(|e| e.account() == rule.account_id).count() >= MAX_RULES {
-                return Err(AppError::Invalid("Too many rules for this account".into()));
+            if entries
+                .iter()
+                .filter(|e| e.account() == rule.account_id)
+                .count()
+                >= MAX_RULES
+            {
+                return Err(AppError::rejected(
+                    invalid_code::RULE_LIMIT,
+                    "Too many rules for this account",
+                ));
             }
             rule.id = uuid::Uuid::new_v4().to_string();
             entries.push(Entry::Valid(rule.clone()));
@@ -446,7 +608,7 @@ impl RuleStore {
             let existing = entries
                 .iter_mut()
                 .find(|e| e.id() == rule.id && e.account() == rule.account_id)
-                .ok_or_else(|| AppError::Invalid("Rule not found".into()))?;
+                .ok_or_else(rule_not_found)?;
             *existing = Entry::Valid(rule.clone());
         }
         self.write(&entries)?;
@@ -459,7 +621,7 @@ impl RuleStore {
         let index = entries
             .iter()
             .position(|e| e.id() == id && e.account() == account_id)
-            .ok_or_else(|| AppError::Invalid("Rule not found".into()))?;
+            .ok_or_else(rule_not_found)?;
         entries.remove(index);
         self.write(&entries)
     }
@@ -477,11 +639,20 @@ impl RuleStore {
             })
             .collect();
         let unique: HashSet<&String> = ids.iter().collect();
-        if unique.len() != ids.len() || ids.len() != mine.len() || ids.iter().any(|id| !mine.contains_key(id)) {
-            return Err(AppError::Invalid("The new order must list every rule once".into()));
+        if unique.len() != ids.len()
+            || ids.len() != mine.len()
+            || ids.iter().any(|id| !mine.contains_key(id))
+        {
+            return Err(AppError::rejected(
+                invalid_code::RULE_ORDER,
+                "The new order must list every rule once",
+            ));
         }
         let mut ordered = ids.iter().map(|id| mine.remove(id).expect("checked above"));
-        for slot in entries.iter_mut().filter(|e| matches!(e, Entry::Valid(r) if r.account_id == account_id)) {
+        for slot in entries
+            .iter_mut()
+            .filter(|e| matches!(e, Entry::Valid(r) if r.account_id == account_id))
+        {
             *slot = Entry::Valid(ordered.next().expect("same count"));
         }
         self.write(&entries)?;
@@ -549,7 +720,10 @@ pub struct Executed {
     pub marked_deleted: HashSet<u32>,
     /// How many UIDs got a flag set.
     pub flagged: usize,
-    pub errors: Vec<String>,
+    pub problems: Vec<Problem>,
+    /// The error behind the first problem that stopped an action, kept typed so
+    /// a run where nothing worked can return it as it is.
+    pub first_failure: Option<AppError>,
 }
 
 /// What a triage has changed so far, readable by whoever stops it (a timeout):
@@ -568,75 +742,131 @@ impl Progress {
 
     /// UIDs known to have left the INBOX (moved, or copied and marked deleted).
     pub fn gone(&self) -> HashSet<u32> {
-        self.gone.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        crate::state::lock(&self.gone).clone()
     }
 
     pub(crate) fn begin(&self) {
-        self.mutated.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.mutated
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub(crate) fn record_gone(&self, uids: &[u32]) {
-        self.gone.lock().unwrap_or_else(|e| e.into_inner()).extend(uids.iter().copied());
+        crate::state::lock(&self.gone).extend(uids.iter().copied());
+    }
+}
+
+/// What a rule run is bound to: the account, its lock and its special-folder
+/// mapping. The watcher and "apply now" both build this from the account, so
+/// the Junk action resolves the folder exactly as the interface does (manual
+/// mapping > SPECIAL-USE > names), whichever path runs the rule.
+pub struct RuleEnv<'a> {
+    pub account_id: &'a str,
+    /// The account's lock, shared by "apply now" and the watcher.
+    pub lock: &'a tokio::sync::Mutex<()>,
+    pub mapping: &'a crate::model::SpecialFolders,
+}
+
+impl RuleEnv<'_> {
+    /// The INBOX at the UIDVALIDITY the UIDs were read under.
+    fn inbox(&self, uid_validity: u32) -> FolderRef {
+        FolderRef {
+            account_id: self.account_id.to_string(),
+            folder: INBOX.to_string(),
+            uid_validity,
+        }
     }
 }
 
 /// Applies planned actions to messages in the INBOX: flags first, then one
-/// targeted UID MOVE per destination. Every mutation first re-selects the
-/// INBOX and aborts unless its UIDVALIDITY is still `validity`, the one the
-/// UIDs were read under. A failure leaves those messages where they are and
-/// is reported in `errors`.
+/// targeted UID MOVE per destination. Every mutation goes through
+/// `select_bound`, which re-selects the INBOX and aborts unless its UIDVALIDITY
+/// is still the one of `inbox`, the one the UIDs were read under. A failure
+/// leaves those messages where they are and is reported in `problems`.
 pub async fn execute<S: Stream>(
     session: &mut Session<S>,
     planned: &[(u32, Plan)],
-    validity: u32,
+    inbox: &FolderRef,
     progress: &Progress,
     mapping: &crate::model::SpecialFolders,
 ) -> Executed {
     let mut done = Executed::default();
     let with = |pick: fn(&Plan) -> bool| -> Vec<u32> {
-        planned.iter().filter(|(_, p)| pick(p)).map(|(uid, _)| *uid).collect()
+        planned
+            .iter()
+            .filter(|(_, p)| pick(p))
+            .map(|(uid, _)| *uid)
+            .collect()
     };
-    for (flag, uids) in [("seen", with(|p| p.mark_read)), ("flagged", with(|p| p.flag))] {
+    for (flag, uids) in [
+        (MessageFlag::Seen, with(|p| p.mark_read)),
+        (MessageFlag::Flagged, with(|p| p.flag)),
+    ] {
         if uids.is_empty() {
             continue;
         }
         progress.begin();
-        match imap::set_flag_checked(session, INBOX, &uids, flag, true, Some(validity)).await {
+        match imap::set_flag(session, inbox, &uids, flag, true).await {
             Ok(()) => done.flagged += uids.len(),
-            Err(e) => done.errors.push(format!("could not set {flag}: {e}")),
+            Err(e) => {
+                done.problems.push(
+                    Problem::new(ProblemKind::SetFlag)
+                        .detail(flag.code())
+                        .caused_by(&e),
+                );
+                done.first_failure.get_or_insert(e);
+            }
         }
     }
     let mut targets: BTreeMap<String, Vec<u32>> = BTreeMap::new();
     let mut junk: Vec<u32> = Vec::new();
     for (uid, p) in planned {
         match &p.destination {
-            Some(Destination::Folder(folder)) if folder != INBOX => targets.entry(folder.clone()).or_default().push(*uid),
+            Some(Destination::Folder(folder)) if folder != INBOX => {
+                targets.entry(folder.clone()).or_default().push(*uid)
+            }
             Some(Destination::Junk) => junk.push(*uid),
             _ => {}
         }
     }
     if !junk.is_empty() {
         match imap::list_folders_mapped(session, mapping).await {
-            Ok(folders) => match folders.into_iter().find(|f| f.role.as_deref() == Some("junk") && f.selectable) {
-                Some(folder) => targets.entry(folder.path).or_default().extend(junk),
-                None => done.errors.push("the account has no Junk folder".into()),
+            Ok(folders) => match imap::by_role(&folders, SpecialRole::Junk) {
+                Some(folder) => targets.entry(folder.path.clone()).or_default().extend(junk),
+                None => {
+                    done.problems.push(Problem::new(ProblemKind::NoJunkFolder));
+                    done.first_failure
+                        .get_or_insert(AppError::SpecialFolderMissing(SpecialRole::Junk));
+                }
             },
-            Err(e) => done.errors.push(format!("could not find the Junk folder: {e}")),
+            Err(e) => {
+                done.problems
+                    .push(Problem::new(ProblemKind::FindJunkFolder).caused_by(&e));
+                done.first_failure.get_or_insert(e);
+            }
         }
     }
     for (folder, uids) in targets {
         progress.begin();
-        let result = imap::move_messages_checked(session, INBOX, &uids, &folder, Some(validity)).await;
+        let result =
+            imap::move_messages(session, inbox, &uids, &folder, imap::MovePolicy::Any).await;
         if matches!(result, Ok(()) | Err(imap::MoveError::MarkedDeleted(_))) {
             progress.record_gone(&uids);
         }
         match result {
             Ok(()) => done.moved.extend(uids),
             Err(imap::MoveError::MarkedDeleted(e)) => {
-                done.errors.push(format!("copied to {folder} but could not remove from the INBOX (marked deleted): {e}"));
+                done.problems.push(
+                    Problem::new(ProblemKind::MarkedDeleted)
+                        .detail(folder)
+                        .caused_by(&e),
+                );
                 done.marked_deleted.extend(uids);
             }
-            Err(imap::MoveError::Failed(e)) => done.errors.push(format!("could not move to {folder}: {e}")),
+            Err(imap::MoveError::Failed(e)) => {
+                done.problems
+                    .push(Problem::new(ProblemKind::Move).detail(folder).caused_by(&e));
+                done.first_failure.get_or_insert(e);
+            }
         }
     }
     done
@@ -645,58 +875,41 @@ pub async fn execute<S: Stream>(
 /// Runs the rules on freshly arrived INBOX messages, which were read under
 /// UIDVALIDITY `validity`. Returns the messages still in the INBOX afterwards
 /// (the ones to notify about) and any problems. Evaluation and execution hold
-/// `lock` (the account's, shared with "apply now") and read the envelopes
-/// again under it; a message that has gone meanwhile is neither handled nor
-/// announced. Never fails: an unreadable envelope, a changed UIDVALIDITY or a
-/// refused move leaves the message in the INBOX. A message copied but not
-/// expunged counts as handled (it is marked deleted).
+/// the account's lock and read the envelopes again under it; a message that
+/// has gone meanwhile is neither handled nor announced. `progress` records
+/// what was changed, so a caller that gives up on the run (a timeout) knows
+/// which messages were not touched. Never fails: an unreadable envelope, a
+/// changed UIDVALIDITY or a refused move leaves the message in the INBOX. A
+/// message copied but not expunged counts as handled (it is marked deleted).
 pub async fn apply_new<S: Stream>(
     session: &mut Session<S>,
+    env: &RuleEnv<'_>,
     rules: &[Rule],
     fresh: Vec<NewMessage>,
     validity: Option<u32>,
-    lock: &tokio::sync::Mutex<()>,
-) -> (Vec<NewMessage>, Vec<String>) {
-    apply_new_tracked(session, rules, fresh, validity, lock, &Progress::default()).await
-}
-
-/// [`apply_new`] that records in `progress` what it changed, so a caller that
-/// gives up on it (a timeout) knows which messages were not touched.
-pub async fn apply_new_tracked<S: Stream>(
-    session: &mut Session<S>,
-    rules: &[Rule],
-    fresh: Vec<NewMessage>,
-    validity: Option<u32>,
-    lock: &tokio::sync::Mutex<()>,
     progress: &Progress,
-) -> (Vec<NewMessage>, Vec<String>) {
-    apply_new_mapped(session, rules, fresh, validity, lock, progress, &crate::model::SpecialFolders::default()).await
-}
-
-/// [`apply_new_tracked`] resolving the Junk folder with the account's manual
-/// special-folder mapping (the same resolver as the interface).
-pub async fn apply_new_mapped<S: Stream>(
-    session: &mut Session<S>,
-    rules: &[Rule],
-    fresh: Vec<NewMessage>,
-    validity: Option<u32>,
-    lock: &tokio::sync::Mutex<()>,
-    progress: &Progress,
-    mapping: &crate::model::SpecialFolders,
-) -> (Vec<NewMessage>, Vec<String>) {
+) -> (Vec<NewMessage>, Vec<Problem>) {
     if rules.is_empty() || fresh.is_empty() {
         return (fresh, Vec::new());
     }
     let Some(validity) = validity else {
-        return (fresh, vec!["the server did not report UIDVALIDITY; rules were not applied".to_string()]);
+        return (fresh, vec![Problem::new(ProblemKind::NoUidValidity)]);
     };
-    let _guard = lock.lock().await;
+    let _guard = env.lock.lock().await;
     let uids: Vec<u32> = fresh.iter().map(|m| m.uid).collect();
     let facts = match imap::fetch_rule_facts(session, &uids).await {
         Ok(facts) => facts,
-        Err(e) => return (fresh, vec![format!("could not read the new messages: {e}")]),
+        Err(e) => {
+            return (
+                fresh,
+                vec![Problem::new(ProblemKind::ReadNew).caused_by(&e)],
+            );
+        }
     };
-    let fresh: Vec<NewMessage> = fresh.into_iter().filter(|m| facts.contains_key(&m.uid)).collect();
+    let fresh: Vec<NewMessage> = fresh
+        .into_iter()
+        .filter(|m| facts.contains_key(&m.uid))
+        .collect();
     let planned: Vec<(u32, Plan)> = fresh
         .iter()
         .filter_map(|m| facts.get(&m.uid).map(|f| (m.uid, plan(rules, f))))
@@ -705,12 +918,19 @@ pub async fn apply_new_mapped<S: Stream>(
     if planned.is_empty() {
         return (fresh, Vec::new());
     }
-    let done = execute(session, &planned, validity, progress, mapping).await;
+    let done = execute(
+        session,
+        &planned,
+        &env.inbox(validity),
+        progress,
+        env.mapping,
+    )
+    .await;
     let remaining = fresh
         .into_iter()
         .filter(|m| !done.moved.contains(&m.uid) && !done.marked_deleted.contains(&m.uid))
         .collect();
-    (remaining, done.errors)
+    (remaining, done.problems)
 }
 
 /// The result of running one rule on the current INBOX.
@@ -724,70 +944,80 @@ pub struct ApplyResult {
     /// Matched messages copied elsewhere but only marked deleted in the INBOX.
     pub marked_deleted: u32,
     /// What went wrong for the rest (the run is partial when this is not empty).
-    pub errors: Vec<String>,
+    pub errors: Vec<Problem>,
 }
 
 /// Runs one rule (even a disabled one) on the messages already in the INBOX.
-/// Holds `lock` (the account's, shared with the watcher) from the SEARCH on.
+/// Holds the account's lock (shared with the watcher) from the SEARCH on.
 /// Fails only when the rule matched messages and nothing it planned worked.
-pub async fn apply_now<S: Stream>(session: &mut Session<S>, rule: &Rule, lock: &tokio::sync::Mutex<()>) -> AppResult<ApplyResult> {
-    apply_now_mapped(session, rule, lock, &crate::model::SpecialFolders::default()).await
-}
-
-/// [`apply_now`] resolving the Junk folder with the account's manual mapping.
-pub async fn apply_now_mapped<S: Stream>(
+pub async fn apply_now<S: Stream>(
     session: &mut Session<S>,
+    env: &RuleEnv<'_>,
     rule: &Rule,
-    lock: &tokio::sync::Mutex<()>,
-    mapping: &crate::model::SpecialFolders,
 ) -> AppResult<ApplyResult> {
-    let _guard = lock.lock().await;
-    let (candidates, validity) = imap::search_uids(session, INBOX, &search_criteria(rule), APPLY_NOW_LIMIT).await?;
-    let validity = validity
-        .ok_or_else(|| AppError::Imap("The server did not report UIDVALIDITY; the rule was not applied".into()))?;
+    let _guard = env.lock.lock().await;
+    let (candidates, validity) =
+        imap::search_uids(session, INBOX, &search_criteria(rule), APPLY_NOW_LIMIT).await?;
+    let validity = validity.ok_or_else(|| {
+        AppError::Imap("The server did not report UIDVALIDITY; the rule was not applied".into())
+    })?;
     let facts = imap::fetch_rule_facts(session, &candidates).await?;
-    let single = Rule { enabled: true, ..rule.clone() };
+    let single = Rule {
+        enabled: true,
+        ..rule.clone()
+    };
     let planned: Vec<(u32, Plan)> = candidates
         .iter()
-        .filter_map(|uid| facts.get(uid).filter(|f| rule_matches(&single, f)).map(|f| (*uid, plan(std::slice::from_ref(&single), f))))
+        .filter_map(|uid| {
+            facts
+                .get(uid)
+                .filter(|f| rule_matches(&single, f))
+                .map(|f| (*uid, plan(std::slice::from_ref(&single), f)))
+        })
         .collect();
     let matched = planned.len() as u32;
     let to_apply: Vec<(u32, Plan)> = planned.into_iter().filter(|(_, p)| !p.is_empty()).collect();
     if to_apply.is_empty() {
-        return Ok(ApplyResult { matched, moved: 0, marked_deleted: 0, errors: Vec::new() });
+        return Ok(ApplyResult {
+            matched,
+            moved: 0,
+            marked_deleted: 0,
+            errors: Vec::new(),
+        });
     }
-    let done = execute(session, &to_apply, validity, &Progress::default(), mapping).await;
-    if done.moved.is_empty() && done.marked_deleted.is_empty() && done.flagged == 0 && !done.errors.is_empty() {
-        return Err(AppError::Imap(done.errors.join("; ")));
+    let done = execute(
+        session,
+        &to_apply,
+        &env.inbox(validity),
+        &Progress::default(),
+        env.mapping,
+    )
+    .await;
+    if done.moved.is_empty() && done.marked_deleted.is_empty() && done.flagged == 0 {
+        // Nothing worked: the first failure is the error, as typed as it was raised.
+        if let Some(failure) = done.first_failure {
+            return Err(failure);
+        }
     }
     Ok(ApplyResult {
         matched,
         moved: done.moved.len() as u32,
         marked_deleted: done.marked_deleted.len() as u32,
-        errors: done.errors,
+        errors: done.problems,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct TempDir(PathBuf);
-    impl TempDir {
-        fn new() -> Self {
-            let path = std::env::temp_dir().join(format!("mindy-rules-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_support::TempDir;
+    use crate::trusted::SenderCheck;
 
     fn addr(name: Option<&str>, email: &str) -> Address {
-        Address { name: name.map(Into::into), email: email.into() }
+        Address {
+            name: name.map(Into::into),
+            email: email.into(),
+        }
     }
 
     fn facts() -> Facts {
@@ -799,7 +1029,11 @@ mod tests {
     }
 
     fn cond(field: Field, op: Op, value: &str) -> Condition {
-        Condition { field, op, value: value.into() }
+        Condition {
+            field,
+            op,
+            value: value.into(),
+        }
     }
 
     fn rule(name: &str, conditions: Vec<Condition>, actions: Vec<Action>) -> Rule {
@@ -816,7 +1050,9 @@ mod tests {
     }
 
     fn mv(folder: &str) -> Action {
-        Action::Move { folder: folder.into() }
+        Action::Move {
+            folder: folder.into(),
+        }
     }
 
     #[test]
@@ -825,7 +1061,10 @@ mod tests {
         let m = |c: Condition| rule_matches(&rule("r", vec![c], vec![Action::Flag]), &f);
         assert!(m(cond(Field::From, Op::Contains, "BOB@example")));
         assert!(m(cond(Field::From, Op::Equals, "bob@EXAMPLE.com")));
-        assert!(m(cond(Field::From, Op::Equals, "bob builder")), "the display name counts too");
+        assert!(
+            m(cond(Field::From, Op::Equals, "bob builder")),
+            "the display name counts too"
+        );
         assert!(!m(cond(Field::From, Op::Equals, "bob@example")));
         assert!(m(cond(Field::To, Op::Contains, "mindy")));
         assert!(!m(cond(Field::To, Op::Contains, "bob")));
@@ -837,7 +1076,10 @@ mod tests {
     #[test]
     fn all_needs_every_condition_and_any_needs_one() {
         let f = facts();
-        let conditions = vec![cond(Field::From, Op::Contains, "bob"), cond(Field::Subject, Op::Contains, "invoice")];
+        let conditions = vec![
+            cond(Field::From, Op::Contains, "bob"),
+            cond(Field::Subject, Op::Contains, "invoice"),
+        ];
         let mut r = rule("r", conditions, vec![Action::Flag]);
         assert!(!rule_matches(&r, &f));
         r.match_mode = MatchMode::Any;
@@ -851,39 +1093,102 @@ mod tests {
     #[test]
     fn rules_run_in_order_and_the_first_move_wins() {
         let f = facts();
-        let a = rule("a", vec![cond(Field::From, Op::Contains, "bob")], vec![Action::MarkRead, mv("Bob")]);
-        let b = rule("b", vec![cond(Field::Subject, Op::Contains, "report")], vec![Action::Flag, mv("Reports")]);
+        let a = rule(
+            "a",
+            vec![cond(Field::From, Op::Contains, "bob")],
+            vec![Action::MarkRead, mv("Bob")],
+        );
+        let b = rule(
+            "b",
+            vec![cond(Field::Subject, Op::Contains, "report")],
+            vec![Action::Flag, mv("Reports")],
+        );
         let got = plan(&[a.clone(), b.clone()], &f);
-        assert_eq!(got, Plan { mark_read: true, flag: false, destination: Some(Destination::Folder("Bob".into())) });
+        assert_eq!(
+            got,
+            Plan {
+                mark_read: true,
+                flag: false,
+                destination: Some(Destination::Folder("Bob".into()))
+            }
+        );
         // Order matters: reversed, the other rule decides.
         let got = plan(&[b, a], &f);
-        assert_eq!(got, Plan { mark_read: false, flag: true, destination: Some(Destination::Folder("Reports".into())) });
+        assert_eq!(
+            got,
+            Plan {
+                mark_read: false,
+                flag: true,
+                destination: Some(Destination::Folder("Reports".into()))
+            }
+        );
     }
 
     #[test]
     fn stop_processing_ends_the_list_and_disabled_rules_are_skipped() {
         let f = facts();
-        let mut first = rule("first", vec![cond(Field::From, Op::Contains, "bob")], vec![Action::MarkRead]);
-        let second = rule("second", vec![cond(Field::From, Op::Contains, "bob")], vec![Action::Flag]);
-        assert_eq!(plan(&[first.clone(), second.clone()], &f), Plan { mark_read: true, flag: true, destination: None });
+        let mut first = rule(
+            "first",
+            vec![cond(Field::From, Op::Contains, "bob")],
+            vec![Action::MarkRead],
+        );
+        let second = rule(
+            "second",
+            vec![cond(Field::From, Op::Contains, "bob")],
+            vec![Action::Flag],
+        );
+        assert_eq!(
+            plan(&[first.clone(), second.clone()], &f),
+            Plan {
+                mark_read: true,
+                flag: true,
+                destination: None
+            }
+        );
         first.stop_processing = true;
-        assert_eq!(plan(&[first.clone(), second.clone()], &f), Plan { mark_read: true, flag: false, destination: None });
+        assert_eq!(
+            plan(&[first.clone(), second.clone()], &f),
+            Plan {
+                mark_read: true,
+                flag: false,
+                destination: None
+            }
+        );
         first.enabled = false;
-        assert_eq!(plan(&[first, second], &f), Plan { mark_read: false, flag: true, destination: None });
+        assert_eq!(
+            plan(&[first, second], &f),
+            Plan {
+                mark_read: false,
+                flag: true,
+                destination: None
+            }
+        );
     }
 
     #[test]
     fn junk_is_a_destination_and_nothing_matching_is_an_empty_plan() {
         let f = facts();
-        let junk = rule("j", vec![cond(Field::Subject, Op::Contains, "report")], vec![Action::Junk, mv("Later")]);
+        let junk = rule(
+            "j",
+            vec![cond(Field::Subject, Op::Contains, "report")],
+            vec![Action::Junk, mv("Later")],
+        );
         assert_eq!(plan(&[junk], &f).destination, Some(Destination::Junk));
-        let none = rule("n", vec![cond(Field::Subject, Op::Contains, "zzz")], vec![Action::Flag]);
+        let none = rule(
+            "n",
+            vec![cond(Field::Subject, Op::Contains, "zzz")],
+            vec![Action::Flag],
+        );
         assert!(plan(&[none], &f).is_empty());
     }
 
     #[test]
     fn rules_serialize_with_the_documented_shape() {
-        let mut r = rule("Bob", vec![cond(Field::From, Op::Contains, "bob@x.com")], vec![mv("Bob"), Action::MarkRead]);
+        let mut r = rule(
+            "Bob",
+            vec![cond(Field::From, Op::Contains, "bob@x.com")],
+            vec![mv("Bob"), Action::MarkRead],
+        );
         r.stop_processing = true;
         let json = serde_json::to_value(&r).unwrap();
         assert_eq!(
@@ -903,17 +1208,27 @@ mod tests {
     fn criteria_quote_values_and_nest_or_for_any() {
         let mut r = rule(
             "r",
-            vec![cond(Field::From, Op::Contains, "a\"b"), cond(Field::To, Op::Equals, "me"), cond(Field::Subject, Op::Contains, "hi")],
+            vec![
+                cond(Field::From, Op::Contains, "a\"b"),
+                cond(Field::To, Op::Equals, "me"),
+                cond(Field::Subject, Op::Contains, "hi"),
+            ],
             vec![Action::Flag],
         );
-        assert_eq!(search_criteria(&r), "CHARSET UTF-8 UNDELETED FROM \"a\\\"b\" TO \"me\" SUBJECT \"hi\"");
+        assert_eq!(
+            search_criteria(&r),
+            "CHARSET UTF-8 UNDELETED FROM \"a\\\"b\" TO \"me\" SUBJECT \"hi\""
+        );
         r.match_mode = MatchMode::Any;
         assert_eq!(
             search_criteria(&r),
             "CHARSET UTF-8 UNDELETED OR (FROM \"a\\\"b\") (OR (TO \"me\") (SUBJECT \"hi\"))"
         );
         r.conditions.truncate(1);
-        assert_eq!(search_criteria(&r), "CHARSET UTF-8 UNDELETED FROM \"a\\\"b\"");
+        assert_eq!(
+            search_criteria(&r),
+            "CHARSET UTF-8 UNDELETED FROM \"a\\\"b\""
+        );
     }
 
     #[test]
@@ -922,7 +1237,11 @@ mod tests {
         let store = RuleStore::new(&dir.0);
         let r = |name: &str, account: &str| Rule {
             account_id: account.into(),
-            ..rule(name, vec![cond(Field::From, Op::Contains, " bob ")], vec![mv(" Bob ")])
+            ..rule(
+                name,
+                vec![cond(Field::From, Op::Contains, " bob ")],
+                vec![mv(" Bob ")],
+            )
         };
         let one = store.save(r("one", "a")).unwrap();
         let two = store.save(r("two", "a")).unwrap();
@@ -936,9 +1255,14 @@ mod tests {
         assert_eq!(again.list("b").unwrap(), vec![other.clone()]);
         assert_eq!(again.find(&other.id).unwrap(), other);
 
-        let reordered = again.reorder("a", &[two.id.clone(), one.id.clone()]).unwrap();
+        let reordered = again
+            .reorder("a", &[two.id.clone(), one.id.clone()])
+            .unwrap();
         assert_eq!(reordered, vec![two.clone(), one.clone()]);
-        assert_eq!(RuleStore::new(&dir.0).list("a").unwrap(), vec![two.clone(), one.clone()]);
+        assert_eq!(
+            RuleStore::new(&dir.0).list("a").unwrap(),
+            vec![two.clone(), one.clone()]
+        );
 
         let mut off = two.clone();
         off.enabled = false;
@@ -950,35 +1274,87 @@ mod tests {
         store.forget_account("a").unwrap();
         assert!(store.list("a").unwrap().is_empty());
         assert_eq!(store.list("b").unwrap(), vec![other]);
-        let names: Vec<_> = std::fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-        assert_eq!(names, vec![FILE_NAME.to_string()], "no temporary file is left behind");
+        let names: Vec<_> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            vec![FILE_NAME.to_string()],
+            "no temporary file is left behind"
+        );
     }
 
     #[test]
     fn rejected_input_leaves_the_file_unchanged() {
         let dir = TempDir::new();
         let store = RuleStore::new(&dir.0);
-        let good = store.save(rule("good", vec![cond(Field::From, Op::Contains, "bob")], vec![mv("Bob")])).unwrap();
+        let good = store
+            .save(rule(
+                "good",
+                vec![cond(Field::From, Op::Contains, "bob")],
+                vec![mv("Bob")],
+            ))
+            .unwrap();
         let before = std::fs::read(dir.0.join(FILE_NAME)).unwrap();
 
-        let base = || rule("x", vec![cond(Field::From, Op::Contains, "bob")], vec![mv("Bob")]);
-        let mut cases: Vec<Rule> = Vec::new();
-        cases.push(Rule { name: "  ".into(), ..base() });
-        cases.push(Rule { account_id: "".into(), ..base() });
-        cases.push(Rule { conditions: vec![], ..base() });
-        cases.push(Rule { conditions: vec![cond(Field::From, Op::Contains, "  ")], ..base() });
-        cases.push(Rule { conditions: vec![cond(Field::From, Op::Contains, "a\r\nb")], ..base() });
-        cases.push(Rule { actions: vec![], ..base() });
-        cases.push(Rule { actions: vec![mv(" ")], ..base() });
-        cases.push(Rule { id: "missing".into(), ..base() });
-        cases.push(Rule { id: good.id.clone(), account_id: "other".into(), ..base() });
+        let base = || {
+            rule(
+                "x",
+                vec![cond(Field::From, Op::Contains, "bob")],
+                vec![mv("Bob")],
+            )
+        };
+        let cases: Vec<Rule> = vec![
+            Rule {
+                name: "  ".into(),
+                ..base()
+            },
+            Rule {
+                account_id: "".into(),
+                ..base()
+            },
+            Rule {
+                conditions: vec![],
+                ..base()
+            },
+            Rule {
+                conditions: vec![cond(Field::From, Op::Contains, "  ")],
+                ..base()
+            },
+            Rule {
+                conditions: vec![cond(Field::From, Op::Contains, "a\r\nb")],
+                ..base()
+            },
+            Rule {
+                actions: vec![],
+                ..base()
+            },
+            Rule {
+                actions: vec![mv(" ")],
+                ..base()
+            },
+            Rule {
+                id: "missing".into(),
+                ..base()
+            },
+            Rule {
+                id: good.id.clone(),
+                account_id: "other".into(),
+                ..base()
+            },
+        ];
         for case in cases {
             assert!(store.save(case.clone()).is_err(), "{case:?}");
             assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), before);
         }
         assert!(store.delete("other", &good.id).is_err());
         assert!(store.reorder("a", &["nope".into()]).is_err());
-        assert!(store.reorder("a", &[good.id.clone(), good.id.clone()]).is_err());
+        assert!(
+            store
+                .reorder("a", &[good.id.clone(), good.id.clone()])
+                .is_err()
+        );
         assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), before);
         assert_eq!(store.list("a").unwrap(), vec![good]);
     }
@@ -1025,17 +1401,32 @@ mod tests {
                 fail_store: false,
                 deleted: Mutex::new(BTreeSet::new()),
                 // 5 is Bob; 6 only has Bob's address as its display name.
-                senders: vec![(5, None, "bob", "ex.com"), (6, Some("bob@ex.com"), "evil", "x.com")],
+                senders: vec![
+                    (5, None, "bob", "ex.com"),
+                    (6, Some("bob@ex.com"), "evil", "x.com"),
+                ],
             }
         }
 
         fn count(&self, prefix: &str) -> usize {
-            self.log.lock().unwrap().iter().filter(|c| c.starts_with(prefix)).count()
+            self.log
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|c| c.starts_with(prefix))
+                .count()
         }
 
         fn mutations(&self) -> Vec<String> {
             let log = self.log.lock().unwrap();
-            log.iter().filter(|c| ["UID MOVE", "UID COPY", "UID STORE", "UID EXPUNGE"].iter().any(|p| c.starts_with(p))).cloned().collect()
+            log.iter()
+                .filter(|c| {
+                    ["UID MOVE", "UID COPY", "UID STORE", "UID EXPUNGE"]
+                        .iter()
+                        .any(|p| c.starts_with(p))
+                })
+                .cloned()
+                .collect()
         }
 
         fn inbox(&self) -> Vec<u32> {
@@ -1053,28 +1444,61 @@ mod tests {
             }
             let (tag, command) = line.trim_end().split_once(' ').unwrap();
             server.log.lock().unwrap().push(command.to_string());
-            let set = || -> Vec<u32> { command.split(' ').nth(2).unwrap_or("").split(',').filter_map(|u| u.parse().ok()).collect() };
+            let set = || -> Vec<u32> {
+                command
+                    .split(' ')
+                    .nth(2)
+                    .unwrap_or("")
+                    .split(',')
+                    .filter_map(|u| u.parse().ok())
+                    .collect()
+            };
             let response = if command == "CAPABILITY" {
-                format!("* CAPABILITY IMAP4rev1 {}\r\n{tag} OK capability\r\n", server.caps)
+                format!(
+                    "* CAPABILITY IMAP4rev1 {}\r\n{tag} OK capability\r\n",
+                    server.caps
+                )
             } else if command.starts_with("SELECT ") {
                 let validity = {
                     let mut queue = server.validities.lock().unwrap();
-                    if queue.len() > 1 { queue.pop_front().unwrap() } else { *queue.front().unwrap() }
+                    if queue.len() > 1 {
+                        queue.pop_front().unwrap()
+                    } else {
+                        *queue.front().unwrap()
+                    }
                 };
-                format!("* 2 EXISTS\r\n* OK [UIDVALIDITY {validity}] ok\r\n* OK [UIDNEXT 40] next\r\n{tag} OK [READ-WRITE] done\r\n")
+                format!(
+                    "* 2 EXISTS\r\n* OK [UIDVALIDITY {validity}] ok\r\n* OK [UIDNEXT 40] next\r\n{tag} OK [READ-WRITE] done\r\n"
+                )
             } else if command.starts_with("UID SEARCH ") {
                 let deleted = server.deleted.lock().unwrap().clone();
                 let undeleted = command.contains("UNDELETED");
-                let hits: String = server.inbox().iter().filter(|u| !(undeleted && deleted.contains(u))).map(|u| format!(" {u}")).collect();
+                let hits: String = server
+                    .inbox()
+                    .iter()
+                    .filter(|u| !(undeleted && deleted.contains(u)))
+                    .map(|u| format!(" {u}"))
+                    .collect();
                 format!("* SEARCH{hits}\r\n{tag} OK search\r\n")
             } else if command.starts_with("UID FETCH ") {
                 let inbox = server.inbox();
                 let deleted = server.deleted.lock().unwrap().clone();
                 let mut out = String::new();
                 for uid in set().into_iter().filter(|u| inbox.contains(u)) {
-                    let (_, name, mailbox, host) = server.senders.iter().find(|s| s.0 == uid).copied().unwrap_or((uid, None, "anon", "ex.com"));
-                    let name = name.map(|n| format!("\"{n}\"")).unwrap_or_else(|| "NIL".into());
-                    let flags = if deleted.contains(&uid) { " FLAGS (\\Deleted)" } else { "" };
+                    let (_, name, mailbox, host) = server
+                        .senders
+                        .iter()
+                        .find(|s| s.0 == uid)
+                        .copied()
+                        .unwrap_or((uid, None, "anon", "ex.com"));
+                    let name = name
+                        .map(|n| format!("\"{n}\""))
+                        .unwrap_or_else(|| "NIL".into());
+                    let flags = if deleted.contains(&uid) {
+                        " FLAGS (\\Deleted)"
+                    } else {
+                        ""
+                    };
                     out.push_str(&format!(
                         "* {uid} FETCH (UID {uid}{flags} ENVELOPE (\"Mon, 1 Jan 2024 00:00:00 +0000\" \"Hi\" (({name} NIL \"{mailbox}\" \"{host}\")) NIL NIL NIL NIL NIL NIL NIL))\r\n"
                     ));
@@ -1108,7 +1532,9 @@ mod tests {
                     format!("{tag} OK expunged\r\n")
                 }
             } else if command.starts_with("LIST ") {
-                format!("* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Basura\"\r\n{tag} OK list\r\n")
+                format!(
+                    "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Basura\"\r\n{tag} OK list\r\n"
+                )
             } else if command == "LOGOUT" {
                 format!("* BYE bye\r\n{tag} OK logout\r\n")
             } else {
@@ -1121,35 +1547,137 @@ mod tests {
     async fn connect(server: &Arc<Server>) -> (Session<DuplexStream>, tokio::task::JoinHandle<()>) {
         let (client, io) = tokio::io::duplex(65536);
         let handle = tokio::spawn(serve(io, server.clone()));
-        (Client::new(client).login("user", "password").await.unwrap(), handle)
+        (
+            Client::new(client).login("user", "password").await.unwrap(),
+            handle,
+        )
     }
 
     fn message(uid: u32) -> NewMessage {
-        NewMessage { uid, from: "x".into(), email: String::new(), subject: "Hi".into(), preview: String::new(), uid_validity: None }
+        NewMessage {
+            uid,
+            from: "x".into(),
+            email: String::new(),
+            check: SenderCheck::unverified(false),
+            subject: "Hi".into(),
+            preview: String::new(),
+            uid_validity: None,
+        }
     }
 
     fn bob_rule(actions: Vec<Action>) -> Rule {
-        Rule { id: "r1".into(), ..rule("Bob", vec![cond(Field::FromAddress, Op::Equals, "bob@ex.com")], actions) }
+        Rule {
+            id: "r1".into(),
+            ..rule(
+                "Bob",
+                vec![cond(Field::FromAddress, Op::Equals, "bob@ex.com")],
+                actions,
+            )
+        }
     }
 
     fn lock() -> tokio::sync::Mutex<()> {
         tokio::sync::Mutex::new(())
     }
 
+    /// "Apply now" with the default (automatic) special-folder mapping.
+    async fn now<S: Stream>(session: &mut Session<S>, rule: &Rule) -> AppResult<ApplyResult> {
+        apply_now(
+            session,
+            &RuleEnv {
+                account_id: "a",
+                lock: &lock(),
+                mapping: &Default::default(),
+            },
+            rule,
+        )
+        .await
+    }
+
+    /// The watcher's path: rules on new mail with the account's mapping.
+    async fn new_mail_mapped<S: Stream>(
+        session: &mut Session<S>,
+        rules: &[Rule],
+        fresh: Vec<NewMessage>,
+        validity: Option<u32>,
+        progress: &Progress,
+        mapping: &crate::model::SpecialFolders,
+    ) -> (Vec<NewMessage>, Vec<Problem>) {
+        apply_new(
+            session,
+            &RuleEnv {
+                account_id: "a",
+                lock: &lock(),
+                mapping,
+            },
+            rules,
+            fresh,
+            validity,
+            progress,
+        )
+        .await
+    }
+
+    async fn new_mail<S: Stream>(
+        session: &mut Session<S>,
+        rules: &[Rule],
+        fresh: Vec<NewMessage>,
+        validity: Option<u32>,
+        progress: &Progress,
+    ) -> (Vec<NewMessage>, Vec<Problem>) {
+        new_mail_mapped(
+            session,
+            rules,
+            fresh,
+            validity,
+            progress,
+            &Default::default(),
+        )
+        .await
+    }
+
     #[test]
     fn address_fields_match_the_mailbox_address_exactly_never_the_display_name() {
-        let r = |field: Field, op: Op, value: &str| rule("r", vec![cond(field, op, value)], vec![Action::Flag]);
-        let lookalike = Facts { from: vec![addr(Some("bob@ex.com"), "evil@x.com")], to: vec![addr(Some("me@mindy.test"), "other@x.com")], subject: String::new() };
-        let real = Facts { from: vec![addr(Some("Someone"), " Bob@Ex.com ")], to: vec![addr(None, "ME@mindy.test")], subject: String::new() };
+        let r = |field: Field, op: Op, value: &str| {
+            rule("r", vec![cond(field, op, value)], vec![Action::Flag])
+        };
+        let lookalike = Facts {
+            from: vec![addr(Some("bob@ex.com"), "evil@x.com")],
+            to: vec![addr(Some("me@mindy.test"), "other@x.com")],
+            subject: String::new(),
+        };
+        let real = Facts {
+            from: vec![addr(Some("Someone"), " Bob@Ex.com ")],
+            to: vec![addr(None, "ME@mindy.test")],
+            subject: String::new(),
+        };
         for op in [Op::Equals, Op::Contains] {
-            assert!(!rule_matches(&r(Field::FromAddress, op, "bob@ex.com"), &lookalike));
-            assert!(!rule_matches(&r(Field::ToAddress, op, "me@mindy.test"), &lookalike));
-            assert!(rule_matches(&r(Field::FromAddress, op, "BOB@ex.com"), &real));
-            assert!(rule_matches(&r(Field::ToAddress, op, "me@mindy.test"), &real));
-            assert!(!rule_matches(&r(Field::FromAddress, op, "bob@ex"), &real), "a part of the address is not the address");
+            assert!(!rule_matches(
+                &r(Field::FromAddress, op, "bob@ex.com"),
+                &lookalike
+            ));
+            assert!(!rule_matches(
+                &r(Field::ToAddress, op, "me@mindy.test"),
+                &lookalike
+            ));
+            assert!(rule_matches(
+                &r(Field::FromAddress, op, "BOB@ex.com"),
+                &real
+            ));
+            assert!(rule_matches(
+                &r(Field::ToAddress, op, "me@mindy.test"),
+                &real
+            ));
+            assert!(
+                !rule_matches(&r(Field::FromAddress, op, "bob@ex"), &real),
+                "a part of the address is not the address"
+            );
         }
         // The older sender condition keeps its meaning (the display name counts).
-        assert!(rule_matches(&r(Field::From, Op::Equals, "bob@ex.com"), &lookalike));
+        assert!(rule_matches(
+            &r(Field::From, Op::Equals, "bob@ex.com"),
+            &lookalike
+        ));
     }
 
     #[test]
@@ -1160,18 +1688,38 @@ mod tests {
         .unwrap();
         assert_eq!(old.conditions[0].field, Field::From);
         let json = serde_json::to_value(cond(Field::ToAddress, Op::Equals, "a@b.c")).unwrap();
-        assert_eq!(json, serde_json::json!({"field": "toAddress", "op": "equals", "value": "a@b.c"}));
-        assert_eq!(search_criteria(&rule("r", vec![cond(Field::FromAddress, Op::Equals, "a@b.c")], vec![Action::Flag])), "CHARSET UTF-8 UNDELETED FROM \"a@b.c\"");
+        assert_eq!(
+            json,
+            serde_json::json!({"field": "toAddress", "op": "equals", "value": "a@b.c"})
+        );
+        assert_eq!(
+            search_criteria(&rule(
+                "r",
+                vec![cond(Field::FromAddress, Op::Equals, "a@b.c")],
+                vec![Action::Flag]
+            )),
+            "CHARSET UTF-8 UNDELETED FROM \"a@b.c\""
+        );
     }
 
     #[tokio::test]
     async fn the_junk_action_uses_the_manual_mapping_and_never_guesses_without_one() {
         let rule = bob_rule(vec![Action::Junk]);
         let mut mapping = crate::model::SpecialFolders::default();
-        assert!(mapping.set("junk", Some("Basura".into())));
+        assert!(mapping.set(crate::model::SpecialRole::Junk, Some("Basura".into())));
         let server = Arc::new(Server::new(&[5], &[1], "MOVE UIDPLUS"));
         let (mut session, handle) = connect(&server).await;
-        let result = apply_now_mapped(&mut session, &rule, &lock(), &mapping).await.unwrap();
+        let result = apply_now(
+            &mut session,
+            &RuleEnv {
+                account_id: "a",
+                lock: &lock(),
+                mapping: &mapping,
+            },
+            &rule,
+        )
+        .await
+        .unwrap();
         assert_eq!((result.matched, result.moved), (1, 1), "{result:?}");
         assert_eq!(server.mutations(), ["UID MOVE 5 \"Basura\""]);
         drop(session);
@@ -1179,10 +1727,55 @@ mod tests {
         // No Junk folder known and none mapped: the message stays where it is.
         let server = Arc::new(Server::new(&[5], &[1], "MOVE UIDPLUS"));
         let (mut session, handle) = connect(&server).await;
-        let result = apply_now(&mut session, &rule, &lock()).await;
+        let result = now(&mut session, &rule).await;
         assert!(result.is_err(), "{result:?}");
         assert!(server.mutations().is_empty());
         assert_eq!(server.inbox(), [5]);
+        drop(session);
+        handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_watcher_path_resolves_junk_with_the_manual_mapping_too() {
+        // The same rule through the new-mail path: Junk is the folder the user mapped, never a default.
+        let rule = bob_rule(vec![Action::Junk]);
+        let mut mapping = crate::model::SpecialFolders::default();
+        assert!(mapping.set(crate::model::SpecialRole::Junk, Some("Basura".into())));
+        let server = Arc::new(Server::new(&[5], &[1], "MOVE UIDPLUS"));
+        let (mut session, handle) = connect(&server).await;
+        let (remaining, errors) = new_mail_mapped(
+            &mut session,
+            std::slice::from_ref(&rule),
+            vec![message(5)],
+            Some(1),
+            &Progress::default(),
+            &mapping,
+        )
+        .await;
+        assert!(
+            remaining.is_empty() && errors.is_empty(),
+            "{remaining:?} {errors:?}"
+        );
+        assert_eq!(server.mutations(), ["UID MOVE 5 \"Basura\""]);
+        drop(session);
+        handle.await.unwrap();
+        // Without a mapping and without a Junk folder on the server nothing moves and the problem is reported.
+        let server = Arc::new(Server::new(&[5], &[1], "MOVE UIDPLUS"));
+        let (mut session, handle) = connect(&server).await;
+        let (remaining, errors) = new_mail(
+            &mut session,
+            &[rule],
+            vec![message(5)],
+            Some(1),
+            &Progress::default(),
+        )
+        .await;
+        assert_eq!(remaining.len(), 1);
+        assert!(
+            errors.iter().any(|e| e.kind == ProblemKind::NoJunkFolder),
+            "{errors:?}"
+        );
+        assert!(server.mutations().is_empty());
         drop(session);
         handle.await.unwrap();
     }
@@ -1192,10 +1785,30 @@ mod tests {
         // New mail was read under UIDVALIDITY 1; by the time the move would run the INBOX says 2.
         let server = Arc::new(Server::new(&[5], &[2], "MOVE UIDPLUS"));
         let (mut session, handle) = connect(&server).await;
-        let rule = bob_rule(vec![Action::MarkRead, Action::Move { folder: "Bob".into() }]);
-        let (remaining, errors) = apply_new(&mut session, &[rule], vec![message(5)], Some(1), &lock()).await;
-        assert_eq!(remaining.iter().map(|m| m.uid).collect::<Vec<_>>(), [5], "it stays and is announced");
-        assert!(errors.iter().any(|e| e.contains("The folder changed on the server")), "{errors:?}");
+        let rule = bob_rule(vec![
+            Action::MarkRead,
+            Action::Move {
+                folder: "Bob".into(),
+            },
+        ]);
+        let (remaining, errors) = new_mail(
+            &mut session,
+            &[rule],
+            vec![message(5)],
+            Some(1),
+            &Progress::default(),
+        )
+        .await;
+        assert_eq!(
+            remaining.iter().map(|m| m.uid).collect::<Vec<_>>(),
+            [5],
+            "it stays and is announced"
+        );
+        assert!(
+            errors.iter().any(|e| e.kind == ProblemKind::Move
+                && e.cause == Some(Cause::of(&AppError::StaleFolder))),
+            "{errors:?}"
+        );
         assert_eq!(server.mutations(), Vec::<String>::new());
         assert_eq!(server.inbox(), [5]);
         drop(session);
@@ -1204,9 +1817,14 @@ mod tests {
         // "Apply now": the SELECT that finds the UIDs says 1, the one before the move says 2.
         let server = Arc::new(Server::new(&[5], &[1, 2], "MOVE UIDPLUS"));
         let (mut session, handle) = connect(&server).await;
-        let rule = bob_rule(vec![Action::MarkRead, Action::Move { folder: "Bob".into() }]);
-        let result = apply_now(&mut session, &rule, &lock()).await;
-        assert!(matches!(result, Err(AppError::Imap(ref m)) if m.contains("The folder changed on the server")), "{result:?}");
+        let rule = bob_rule(vec![
+            Action::MarkRead,
+            Action::Move {
+                folder: "Bob".into(),
+            },
+        ]);
+        let result = now(&mut session, &rule).await;
+        assert!(matches!(result, Err(AppError::StaleFolder)), "{result:?}");
         assert_eq!(server.mutations(), Vec::<String>::new());
         assert_eq!(server.inbox(), [5]);
         drop(session);
@@ -1217,10 +1835,26 @@ mod tests {
     async fn a_server_without_uidvalidity_gets_no_rule_mutations() {
         let server = Arc::new(Server::new(&[5], &[1], "MOVE"));
         let (mut session, handle) = connect(&server).await;
-        let rule = bob_rule(vec![Action::Move { folder: "Bob".into() }]);
-        let (remaining, errors) = apply_new(&mut session, &[rule], vec![message(5)], None, &lock()).await;
+        let rule = bob_rule(vec![Action::Move {
+            folder: "Bob".into(),
+        }]);
+        let (remaining, errors) = new_mail(
+            &mut session,
+            &[rule],
+            vec![message(5)],
+            None,
+            &Progress::default(),
+        )
+        .await;
         assert_eq!((remaining.len(), errors.len()), (1, 1));
-        assert!(server.log.lock().unwrap().iter().all(|c| !c.starts_with("UID ") && !c.starts_with("SELECT")));
+        assert!(
+            server
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|c| !c.starts_with("UID ") && !c.starts_with("SELECT"))
+        );
         drop(session);
         handle.await.unwrap();
     }
@@ -1229,8 +1863,23 @@ mod tests {
     async fn the_address_rule_moves_the_real_sender_and_not_the_display_name_lookalike() {
         let server = Arc::new(Server::new(&[5, 6], &[1], "MOVE"));
         let (mut session, handle) = connect(&server).await;
-        let result = apply_now(&mut session, &bob_rule(vec![Action::Move { folder: "Bob".into() }]), &lock()).await.unwrap();
-        assert_eq!(result, ApplyResult { matched: 1, moved: 1, marked_deleted: 0, errors: vec![] });
+        let result = now(
+            &mut session,
+            &bob_rule(vec![Action::Move {
+                folder: "Bob".into(),
+            }]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            result,
+            ApplyResult {
+                matched: 1,
+                moved: 1,
+                marked_deleted: 0,
+                errors: vec![]
+            }
+        );
         assert_eq!(server.inbox(), [6]);
         assert_eq!(server.mutations(), ["UID MOVE 5 \"Bob\""]);
         drop(session);
@@ -1243,18 +1892,53 @@ mod tests {
         let store_dir = TempDir::new();
         let store = RuleStore::new(&store_dir.0);
         let guard = store.account_lock("a");
-        assert!(Arc::ptr_eq(&guard, &store.account_lock("a")) && !Arc::ptr_eq(&guard, &store.account_lock("b")));
+        assert!(
+            Arc::ptr_eq(&guard, &store.account_lock("a"))
+                && !Arc::ptr_eq(&guard, &store.account_lock("b"))
+        );
         let (mut now_session, h1) = connect(&server).await;
         let (mut watch_session, h2) = connect(&server).await;
-        let rule = bob_rule(vec![Action::Move { folder: "Bob".into() }]);
+        let rule = bob_rule(vec![Action::Move {
+            folder: "Bob".into(),
+        }]);
+        let mapping = Default::default();
+        let now_env = RuleEnv {
+            account_id: "a",
+            lock: &guard,
+            mapping: &mapping,
+        };
+        let watch_env = RuleEnv {
+            account_id: "a",
+            lock: &guard,
+            mapping: &mapping,
+        };
+        let progress = Progress::default();
         let (applied, (remaining, errors)) = tokio::join!(
-            apply_now(&mut now_session, &rule, &guard),
-            apply_new(&mut watch_session, std::slice::from_ref(&rule), vec![message(5)], Some(1), &guard),
+            apply_now(&mut now_session, &now_env, &rule),
+            apply_new(
+                &mut watch_session,
+                &watch_env,
+                std::slice::from_ref(&rule),
+                vec![message(5)],
+                Some(1),
+                &progress
+            ),
         );
-        assert!(applied.is_ok() && errors.is_empty(), "{applied:?} {errors:?}");
-        assert_eq!(server.count("UID MOVE "), 1, "{:?}", server.log.lock().unwrap());
+        assert!(
+            applied.is_ok() && errors.is_empty(),
+            "{applied:?} {errors:?}"
+        );
+        assert_eq!(
+            server.count("UID MOVE "),
+            1,
+            "{:?}",
+            server.log.lock().unwrap()
+        );
         assert!(server.inbox().is_empty());
-        assert!(remaining.is_empty(), "a message that was moved is not announced");
+        assert!(
+            remaining.is_empty(),
+            "a message that was moved is not announced"
+        );
         drop((now_session, watch_session));
         h1.await.unwrap();
         h2.await.unwrap();
@@ -1262,26 +1946,70 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_expunge_after_copy_and_store_is_reported_as_marked_deleted() {
-        let server = Arc::new(Server { fail_expunge: true, ..Server::new(&[5], &[1], "UIDPLUS") });
+        let server = Arc::new(Server {
+            fail_expunge: true,
+            ..Server::new(&[5], &[1], "UIDPLUS")
+        });
         let (mut session, handle) = connect(&server).await;
-        let rule = bob_rule(vec![Action::Move { folder: "Bob".into() }]);
-        let result = apply_now(&mut session, &rule, &lock()).await.unwrap();
-        assert_eq!((result.matched, result.moved, result.marked_deleted), (1, 0, 1));
+        let rule = bob_rule(vec![Action::Move {
+            folder: "Bob".into(),
+        }]);
+        let result = now(&mut session, &rule).await.unwrap();
+        assert_eq!(
+            (result.matched, result.moved, result.marked_deleted),
+            (1, 0, 1)
+        );
         assert_eq!(result.errors.len(), 1);
-        assert!(result.errors[0].contains("marked deleted"), "{:?}", result.errors);
-        assert_eq!(server.mutations(), ["UID COPY 5 \"Bob\"", "UID STORE 5 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 5"]);
+        assert_eq!(
+            result.errors[0].kind,
+            ProblemKind::MarkedDeleted,
+            "{:?}",
+            result.errors
+        );
+        // The target folder is an identifier, never a sentence.
+        assert!(result.errors[0].detail.is_some());
+        assert_eq!(
+            server.mutations(),
+            [
+                "UID COPY 5 \"Bob\"",
+                "UID STORE 5 +FLAGS.SILENT (\\Deleted)",
+                "UID EXPUNGE 5"
+            ]
+        );
 
         // The watcher neither announces it nor copies it again: it is \Deleted.
-        let (remaining, errors) = apply_new(&mut session, &[rule.clone()], vec![message(5)], Some(1), &lock()).await;
+        let (remaining, errors) = new_mail(
+            &mut session,
+            std::slice::from_ref(&rule),
+            vec![message(5)],
+            Some(1),
+            &Progress::default(),
+        )
+        .await;
         assert!(remaining.is_empty(), "{remaining:?}");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(server.count("UID COPY"), 1, "no second COPY: {:?}", server.log.lock().unwrap());
+        assert_eq!(
+            server.count("UID COPY"),
+            1,
+            "no second COPY: {:?}",
+            server.log.lock().unwrap()
+        );
         assert_eq!(server.mutations().len(), 3);
 
         // Neither does running the rule again: the SEARCH excludes \Deleted messages.
-        let again = apply_now(&mut session, &rule, &lock()).await.unwrap();
-        assert_eq!((again.matched, again.moved, again.marked_deleted), (0, 0, 0));
-        assert!(server.log.lock().unwrap().iter().any(|c| c.starts_with("UID SEARCH") && c.contains("UNDELETED")));
+        let again = now(&mut session, &rule).await.unwrap();
+        assert_eq!(
+            (again.matched, again.moved, again.marked_deleted),
+            (0, 0, 0)
+        );
+        assert!(
+            server
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.starts_with("UID SEARCH") && c.contains("UNDELETED"))
+        );
         assert_eq!(server.count("UID COPY"), 1);
         drop(session);
         handle.await.unwrap();
@@ -1289,17 +2017,28 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_mark_read_is_reported_and_the_message_stays_announced() {
-        let server = Arc::new(Server { fail_store: true, ..Server::new(&[5], &[1], "MOVE") });
+        let server = Arc::new(Server {
+            fail_store: true,
+            ..Server::new(&[5], &[1], "MOVE")
+        });
         let (mut session, handle) = connect(&server).await;
         let rule = bob_rule(vec![Action::MarkRead]);
         let progress = Progress::default();
-        let (remaining, errors) = apply_new_tracked(&mut session, &[rule.clone()], vec![message(5)], Some(1), &lock(), &progress).await;
+        let (remaining, errors) = new_mail(
+            &mut session,
+            std::slice::from_ref(&rule),
+            vec![message(5)],
+            Some(1),
+            &progress,
+        )
+        .await;
         assert_eq!(remaining.iter().map(|m| m.uid).collect::<Vec<_>>(), [5]);
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].contains("could not set seen"), "{errors:?}");
+        assert_eq!(errors[0].kind, ProblemKind::SetFlag, "{errors:?}");
+        assert_eq!(errors[0].detail.as_deref(), Some("seen"));
         assert!(progress.mutated() && progress.gone().is_empty());
         // "Apply now" fails when the only thing it planned was refused.
-        assert!(apply_now(&mut session, &rule, &lock()).await.is_err());
+        assert!(now(&mut session, &rule).await.is_err());
         drop(session);
         handle.await.unwrap();
     }
@@ -1310,8 +2049,17 @@ mod tests {
         let (mut session, handle) = connect(&server).await;
         let progress = Progress::default();
         assert!(!progress.mutated());
-        let rule = bob_rule(vec![Action::Move { folder: "Bob".into() }]);
-        let (remaining, _) = apply_new_tracked(&mut session, &[rule], vec![message(5), message(6)], Some(1), &lock(), &progress).await;
+        let rule = bob_rule(vec![Action::Move {
+            folder: "Bob".into(),
+        }]);
+        let (remaining, _) = new_mail(
+            &mut session,
+            &[rule],
+            vec![message(5), message(6)],
+            Some(1),
+            &progress,
+        )
+        .await;
         assert_eq!(remaining.iter().map(|m| m.uid).collect::<Vec<_>>(), [6]);
         assert!(progress.mutated());
         assert_eq!(progress.gone(), HashSet::from([5]));
@@ -1321,14 +2069,32 @@ mod tests {
 
     #[tokio::test]
     async fn apply_now_reports_a_partial_success_and_fails_only_when_nothing_worked() {
-        let server = Arc::new(Server { fail_move: true, ..Server::new(&[5], &[1], "MOVE") });
+        let server = Arc::new(Server {
+            fail_move: true,
+            ..Server::new(&[5], &[1], "MOVE")
+        });
         let (mut session, handle) = connect(&server).await;
-        let both = bob_rule(vec![Action::MarkRead, Action::Move { folder: "Bob".into() }]);
-        let result = apply_now(&mut session, &both, &lock()).await.unwrap();
-        assert_eq!((result.matched, result.moved, result.marked_deleted), (1, 0, 0));
-        assert_eq!(result.errors.len(), 1, "the failed move is reported: {:?}", result.errors);
-        let only_move = bob_rule(vec![Action::Move { folder: "Bob".into() }]);
-        assert!(apply_now(&mut session, &only_move, &lock()).await.is_err());
+        let both = bob_rule(vec![
+            Action::MarkRead,
+            Action::Move {
+                folder: "Bob".into(),
+            },
+        ]);
+        let result = now(&mut session, &both).await.unwrap();
+        assert_eq!(
+            (result.matched, result.moved, result.marked_deleted),
+            (1, 0, 0)
+        );
+        assert_eq!(
+            result.errors.len(),
+            1,
+            "the failed move is reported: {:?}",
+            result.errors
+        );
+        let only_move = bob_rule(vec![Action::Move {
+            folder: "Bob".into(),
+        }]);
+        assert!(now(&mut session, &only_move).await.is_err());
         drop(session);
         handle.await.unwrap();
     }
@@ -1338,9 +2104,13 @@ mod tests {
         let all: Vec<u32> = (1..=30).collect();
         let server = Arc::new(Server::new(&all, &[7], "MOVE"));
         let (mut session, handle) = connect(&server).await;
-        let (uids, validity) = imap::search_uids(&mut session, INBOX, "ALL", 3).await.unwrap();
+        let (uids, validity) = imap::search_uids(&mut session, INBOX, "ALL", 3)
+            .await
+            .unwrap();
         assert_eq!((uids, validity), (vec![30, 29, 28], Some(7)));
-        let (uids, _) = imap::search_uids(&mut session, INBOX, "ALL", 100).await.unwrap();
+        let (uids, _) = imap::search_uids(&mut session, INBOX, "ALL", 100)
+            .await
+            .unwrap();
         assert_eq!(uids.len(), 30);
         assert_eq!(uids[0], 30);
         drop(session);
@@ -1367,8 +2137,22 @@ mod tests {
         std::fs::write(dir.0.join(FILE_NAME), &raw).unwrap();
         let store = RuleStore::new(&dir.0);
         let listed = store.list_all("a").unwrap();
-        assert_eq!(listed.rules.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["ok"]);
-        assert_eq!(listed.invalid.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["dup", "dup"]);
+        assert_eq!(
+            listed
+                .rules
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            ["ok"]
+        );
+        assert_eq!(
+            listed
+                .invalid
+                .iter()
+                .map(|i| i.id.as_str())
+                .collect::<Vec<_>>(),
+            ["dup", "dup"]
+        );
         assert!(store.enabled("a").unwrap().iter().all(|r| r.id != "dup"));
         assert!(store.find("dup").is_err());
         assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), raw);
@@ -1380,7 +2164,11 @@ mod tests {
         let mut padded = rule_json("n", "  bob  ");
         padded["name"] = "  Spacey  ".into();
         padded["actions"][0]["folder"] = "  Bob  ".into();
-        std::fs::write(dir.0.join(FILE_NAME), serde_json::to_vec(&serde_json::json!({"rules": [padded]})).unwrap()).unwrap();
+        std::fs::write(
+            dir.0.join(FILE_NAME),
+            serde_json::to_vec(&serde_json::json!({"rules": [padded]})).unwrap(),
+        )
+        .unwrap();
         let store = RuleStore::new(&dir.0);
         let rules = store.enabled("a").unwrap();
         assert_eq!(rules.len(), 1);
@@ -1410,23 +2198,103 @@ mod tests {
         let store = RuleStore::new(&dir.0);
 
         let listed = store.list_all("a").unwrap();
-        assert_eq!(listed.rules.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["good"]);
-        let invalid: Vec<(&str, &str)> = listed.invalid.iter().map(|i| (i.id.as_str(), i.name.as_str())).collect();
-        assert_eq!(invalid, [("empty", "rule empty"), ("u", "rule u"), ("dup", "rule dup"), ("dup", "rule dup"), ("", "no id")]);
-        assert!(listed.invalid.iter().all(|i| !i.reason.is_empty()));
-        assert!(listed.invalid[2].reason.contains("same id"), "{:?}", listed.invalid[2]);
+        assert_eq!(
+            listed
+                .rules
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            ["good"]
+        );
+        let invalid: Vec<(&str, &str)> = listed
+            .invalid
+            .iter()
+            .map(|i| (i.id.as_str(), i.name.as_str()))
+            .collect();
+        assert_eq!(
+            invalid,
+            [
+                ("empty", "rule empty"),
+                ("u", "rule u"),
+                ("dup", "rule dup"),
+                ("dup", "rule dup"),
+                ("", "no id")
+            ]
+        );
+        assert_eq!(listed.invalid[0].reason.kind, ProblemKind::Invalid);
+        assert_eq!(
+            listed.invalid[0].reason.detail.as_deref(),
+            Some(invalid_code::RULE_CONDITION_VALUE)
+        );
+        assert_eq!(listed.invalid[1].reason.kind, ProblemKind::Unreadable);
+        assert_eq!(listed.invalid[4].reason.kind, ProblemKind::NoId);
+        assert!(
+            listed.invalid[2].reason.kind == ProblemKind::DuplicateId,
+            "{:?}",
+            listed.invalid[2]
+        );
 
-        assert_eq!(store.enabled("a").unwrap().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["good"]);
+        assert_eq!(
+            store
+                .enabled("a")
+                .unwrap()
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            ["good"]
+        );
         assert!(store.find("empty").is_err() && store.find("dup").is_err());
         assert!(store.get("a", "u").is_err());
-        assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), raw, "loading never rewrites the file");
+        assert_eq!(
+            std::fs::read(dir.0.join(FILE_NAME)).unwrap(),
+            raw,
+            "loading never rewrites the file"
+        );
 
         // A later edit keeps the skipped rules as they were.
-        store.save(rule("new", vec![cond(Field::From, Op::Contains, "z")], vec![Action::Flag])).unwrap();
-        let written: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.0.join(FILE_NAME)).unwrap()).unwrap();
+        store
+            .save(rule(
+                "new",
+                vec![cond(Field::From, Op::Contains, "z")],
+                vec![Action::Flag],
+            ))
+            .unwrap();
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.0.join(FILE_NAME)).unwrap()).unwrap();
         let rules = written["rules"].as_array().unwrap();
         assert_eq!(rules.len(), 7);
         assert_eq!(rules[1]["conditions"][0]["value"], "  ");
         assert_eq!(rules[2]["conditions"][0]["field"], "cc");
+    }
+}
+
+#[cfg(test)]
+mod problem_tests {
+    use super::*;
+
+    #[test]
+    fn a_problem_serializes_as_codes_and_the_cause_as_kind_and_detail() {
+        let problem =
+            Problem::new(ProblemKind::Move)
+                .detail("Archive")
+                .caused_by(&AppError::Unsupported(
+                    crate::error::Capability::MoveOrUidplus,
+                ));
+        assert_eq!(
+            serde_json::to_value(&problem).unwrap(),
+            serde_json::json!({
+                "kind": "move",
+                "detail": "Archive",
+                "cause": { "kind": "refused", "detail": "needs_move_or_uidplus" }
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(Problem::new(ProblemKind::NoJunkFolder)).unwrap(),
+            serde_json::json!({ "kind": "no_junk_folder" })
+        );
+        assert_eq!(
+            problem.to_string(),
+            "move Archive (Refused needs_move_or_uidplus)"
+        );
     }
 }

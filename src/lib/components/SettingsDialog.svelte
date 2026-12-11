@@ -18,6 +18,7 @@
   import AccountsSettings from "./AccountsSettings.svelte";
 
   /** Optional category to open; otherwise the last one used this session. */
+  const uid = $props.id();
   let { onclose, category: initial }: { onclose: () => void; category?: SettingsCategory } = $props();
 
   // svelte-ignore state_referenced_locally -- the prop only seeds the initial category
@@ -50,15 +51,15 @@
   }
 </script>
 
-<Modal label={tr("Settings", "Configuración")} width="880px" onrequestclose={onclose}>
+<Modal labelledby="{uid}-title" width="880px" onrequestclose={onclose}>
   <div class="dialog">
     <header>
-      <h2>{tr("Settings", "Configuración")}</h2>
+      <h2 id="{uid}-title">{tr("Settings", "Configuración")}</h2>
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={onclose}><Icon name="x" /></button>
     </header>
     <div class="layout">
       <ThemedSelect class="compact-nav" variant="field" label={tr("Settings category", "Categoría de configuración")} value={current} options={SETTINGS_CATEGORIES.map((c) => ({ value: c, label: META[c].title() }))} onchange={(v) => select(v as SettingsCategory)} />
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the nav only adds arrow-key movement between its real buttons -->
       <nav class="nav" aria-label={tr("Settings categories", "Categorías de configuración")} onkeydown={onnavkeydown}>
         {#each SETTINGS_CATEGORIES as c (c)}
           <button

@@ -8,15 +8,18 @@ import type {
   DraftRef,
   DraftSaved,
   Folder,
+  FolderRef,
   Identity,
   MessageDetail,
   MessagePage,
-  MessageSummary,
+  MessageRef,
   NewPasswordAccount,
   OutgoingMessage,
   Rule,
   Signature,
   SignaturesData,
+  SendResult,
+  ServerRow,
   SpecialFolders,
   UnifiedPage,
 } from "./types";
@@ -24,7 +27,7 @@ import { applyMapping, SPECIAL_ROLES } from "./special-folders";
 
 type Args = Record<string, unknown>;
 
-interface MockMessage extends MessageSummary {
+interface MockMessage extends ServerRow {
   cc: Address[];
   messageId: string;
   html: string;
@@ -59,7 +62,7 @@ const identities = new Map<string, Identity[]>([
 ]);
 let nextIdentity = 0;
 function identityAccount(id: string): Identity[] {
-  if (!accounts.some((a) => a.id === id)) throw "Account not found";
+  if (!accounts.some((a) => a.id === id)) throw accountNotFound();
   return identities.get(id) ?? [];
 }
 
@@ -67,7 +70,7 @@ function identityAccount(id: string): Identity[] {
 const rules = new Map<string, Rule[]>();
 let nextRule = 0;
 function ruleAccount(id: string): Rule[] {
-  if (!accounts.some((a) => a.id === id)) throw "Account not found";
+  if (!accounts.some((a) => a.id === id)) throw accountNotFound();
   return rules.get(id) ?? [];
 }
 
@@ -79,16 +82,16 @@ function normalizeRule(input: Rule): Rule {
     conditions: input.conditions.map((c) => ({ ...c, value: c.value.trim() })),
     actions: input.actions.map((a) => (a.type === "move" ? { ...a, folder: a.folder.trim() } : { ...a })),
   };
-  if (!rule.accountId.trim()) throw "A rule needs an account";
-  if (!rule.name || rule.name.length > 100 || control.test(rule.name)) throw "Give the rule a name (up to 100 characters)";
-  if (!rule.conditions.length || rule.conditions.length > 10) throw "A rule needs between 1 and 10 conditions";
-  if (rule.conditions.some((c) => !c.value || c.value.length > 256 || control.test(c.value))) throw "Every condition needs a value (up to 256 characters)";
-  if (!rule.actions.length || rule.actions.length > 10) throw "A rule needs between 1 and 10 actions";
-  if (rule.actions.some((a) => a.type === "move" && (!a.folder || a.folder.length > 256 || control.test(a.folder)))) throw "Choose the folder to move to";
+  if (!rule.accountId.trim()) throw appError("invalid", "A rule needs an account", "rule_account");
+  if (!rule.name || rule.name.length > 100 || control.test(rule.name)) throw appError("invalid", "Give the rule a name (up to 100 characters)", "rule_name");
+  if (!rule.conditions.length || rule.conditions.length > 10) throw appError("invalid", "A rule needs between 1 and 10 conditions", "rule_conditions");
+  if (rule.conditions.some((c) => !c.value || c.value.length > 256 || control.test(c.value))) throw appError("invalid", "Every condition needs a value (up to 256 characters)", "rule_condition_value");
+  if (!rule.actions.length || rule.actions.length > 10) throw appError("invalid", "A rule needs between 1 and 10 actions", "rule_actions");
+  if (rule.actions.some((a) => a.type === "move" && (!a.folder || a.folder.length > 256 || control.test(a.folder)))) throw appError("invalid", "Choose the folder to move to", "rule_move_folder");
   return rule;
 }
 
-function ruleMatches(rule: Rule, m: MessageSummary): boolean {
+function ruleMatches(rule: Rule, m: ServerRow): boolean {
   const people = (list: Address[]) => list.flatMap((a) => (a.name?.trim() ? [a.email, a.name] : [a.email]));
   const emails = (list: Address[]) => list.map((a) => a.email);
   const texts = (field: string) => {
@@ -218,6 +221,7 @@ function makeMessages(folder: string, count: number): MockMessage[] {
       flagged: i % 9 === 2,
       answered: i % 11 === 3,
       size: 2048 + i * 13,
+      senderVerified: i % 3 !== 0,
       messageId: `<mock-${uid}@example.com>`,
       text,
       html:
@@ -253,10 +257,10 @@ function previewOf(text: string): string {
   return text.replace(/\s+/g, " ").trim().slice(0, 200);
 }
 
-function summary(m: MockMessage): MessageSummary {
-  const { uid, subject, from, to, date, seen, flagged, answered, size } = m;
+function summary(m: MockMessage): ServerRow {
+  const { uid, subject, from, to, date, seen, flagged, answered, size, senderVerified } = m;
   // Preview only: the list knows which messages carry attachments (see the detail below).
-  return { uid, subject, from, to, date, seen, flagged, answered, size, hasAttachments: uid % 4 === 0, preview: previewOf(m.text) } as MessageSummary;
+  return { uid, subject, from, to, date, seen, flagged, answered, size, senderVerified, hasAttachments: uid % 4 === 0, preview: previewOf(m.text) };
 }
 
 function sorted(list: MockMessage[]) {
@@ -276,6 +280,35 @@ function mockAddresses(list: string[]): Address[] {
 }
 
 const MOCK_UID_VALIDITY = 1;
+
+/** A typed IPC error, like the backend's `AppError` (`kind` is what the interface reads; `message` is for logs). */
+function appError(kind: string, message: string, detail?: string) {
+  return { kind, message, ...(detail === undefined ? {} : { detail }) };
+}
+
+/** The backend's `AccountNotFound` (kind `not_found`). */
+function accountNotFound() {
+  return appError("not_found", "Account not found", "account");
+}
+
+/** Like the backend's single `select_bound`: a ref needs a generation and it must be the current one. */
+function checkRef(ref: { uidValidity?: unknown } | null | undefined) {
+  if (!ref || typeof ref.uidValidity !== "number") throw appError("invalid", "A message ref needs its UIDVALIDITY");
+  if (ref.uidValidity !== MOCK_UID_VALIDITY) throw appError("stale_folder", "The folder changed on the server");
+}
+
+/** The refs of a command, all validated; they must share one folder. */
+function refsOf(args: Args): MessageRef[] {
+  const refs = args.messages as MessageRef[] | undefined;
+  if (!refs?.length) throw appError("invalid", "No messages given");
+  for (const ref of refs) checkRef(ref);
+  if (refs.some((r) => r.accountId !== refs[0].accountId || r.folder !== refs[0].folder)) throw appError("invalid", "Refs from several folders");
+  return refs;
+}
+
+function refOf(accountId: string, folder: string, uid: number): MessageRef {
+  return { accountId, folder, uidValidity: MOCK_UID_VALIDITY, uid };
+}
 
 let headerCacheEnabled = true;
 
@@ -308,7 +341,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "add_password_account": {
       const input = args.input as NewPasswordAccount;
-      if (input.password === "wrong") throw "IMAP login failed: authentication failed";
+      if (input.password === "wrong") throw appError("auth", "IMAP login failed: authentication failed");
       const account: Account = {
         id: `demo-${accounts.length + 1}-${Date.now()}`,
         displayName: input.displayName,
@@ -338,8 +371,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "update_account": {
       const input = args.input as AccountUpdateInput;
       const account = accounts.find((a) => a.id === input.id);
-      if (!account) throw "Account not found";
-      if (input.password === "wrong") throw "Sign-in failed: authentication failed";
+      if (!account) throw accountNotFound();
+      if (input.password === "wrong") throw appError("auth", "Sign-in failed: authentication failed");
       account.displayName = input.displayName;
       if (account.auth === "password") {
         account.username = input.username;
@@ -350,9 +383,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "reorder_accounts": {
       const ids = args.ids as string[];
-      if (new Set(ids).size !== ids.length) throw "Duplicate account in the new order";
-      if (ids.some((id) => !accounts.some((a) => a.id === id))) throw "Unknown account in the new order";
-      if (ids.length !== accounts.length) throw "The new order must list every account";
+      if (new Set(ids).size !== ids.length || ids.some((id) => !accounts.some((a) => a.id === id)) || ids.length !== accounts.length) {
+        throw appError("invalid", "The new order must list every account once", "account_order");
+      }
       const next = ids.map((id) => accounts.find((a) => a.id === id)!);
       accounts.splice(0, accounts.length, ...next);
       return [...accounts];
@@ -368,7 +401,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return resolvedFolders(str(args, "accountId"));
     case "get_special_folders": {
       const accountId = str(args, "accountId");
-      if (!accounts.some((a) => a.id === accountId)) throw "Account not found";
+      if (!accounts.some((a) => a.id === accountId)) throw accountNotFound();
       const detected: SpecialFolders = {};
       for (const role of SPECIAL_ROLES) {
         const found = accountFolders(accountId).find((f) => f.role === role && f.selectable);
@@ -378,13 +411,13 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "set_special_folders": {
       const accountId = str(args, "accountId");
-      if (!accounts.some((a) => a.id === accountId)) throw "Account not found";
+      if (!accounts.some((a) => a.id === accountId)) throw accountNotFound();
       const requested = (args.mapping ?? {}) as SpecialFolders;
       const next: SpecialFolders = {};
       for (const role of SPECIAL_ROLES) {
         const path = requested[role];
         if (!path) continue;
-        if (!accountFolders(accountId).some((f) => f.path === path && f.selectable && f.role !== "inbox")) throw `“${path}” is not a folder of this account`;
+        if (!accountFolders(accountId).some((f) => f.path === path && f.selectable && f.role !== "inbox")) throw appError("invalid", `“${path}” is not a folder of this account`, "special_folder_unknown");
         next[role] = path;
       }
       mockMappings.set(accountId, next);
@@ -393,7 +426,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "create_folder": {
       const accountId = str(args, "accountId");
       const name = str(args, "name");
-      if (accountFolders(accountId).some((f) => f.path === name)) throw "That folder already exists";
+      if (accountFolders(accountId).some((f) => f.path === name)) throw appError("invalid", "That folder already exists", "folder_exists");
       accountFolders(accountId).push({ path: name, name: leafOf(name), delimiter: "/", role: null, selectable: true });
       return null;
     }
@@ -413,18 +446,22 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       relocate(str(args, "accountId"), folder, parent ? `${parent}/${leafOf(folder)}` : leafOf(folder));
       return null;
     }
-    case "folder_snapshot":
-      return { count: folderMessages(str(args, "accountId"), str(args, "folder")).length, uidValidity: MOCK_UID_VALIDITY };
+    case "folder_snapshot": {
+      const list = folderMessages(str(args, "accountId"), str(args, "folder"));
+      return { count: list.length, uidValidity: MOCK_UID_VALIDITY, maxUid: list.reduce((max, m) => Math.max(max, m.uid), 0) };
+    }
     case "empty_folder": {
-      const accountId = str(args, "accountId");
-      const folder = str(args, "folder");
-      if (typeof args.expectedUidValidity !== "number") throw "The folder version is required to empty a folder";
-      if (args.expectedUidValidity !== MOCK_UID_VALIDITY) throw "The folder changed on the server; refresh the list and try again";
+      const target = args.folder as FolderRef;
+      checkRef(target);
+      const { accountId, folder } = target;
       const role = resolvedFolders(accountId).find((f) => f.path === folder)?.role;
-      if (role !== "trash" && role !== "junk") throw "Only Trash and Junk folders can be emptied";
-      const count = folderMessages(accountId, folder).length;
-      store.set(`${accountId}|${folder}`, []);
-      return count;
+      if (role !== "trash" && role !== "junk") throw appError("invalid", "Only Trash and Junk folders can be emptied");
+      // Like the backend: only up to the confirmed highest UID; mail that arrived later stays.
+      const maxUid = Number(args.maxUid);
+      const list = folderMessages(accountId, folder);
+      const doomed = list.filter((m) => m.uid <= maxUid);
+      store.set(`${accountId}|${folder}`, list.filter((m) => m.uid > maxUid));
+      return doomed.length;
     }
     case "mark_folder_read": {
       const list = folderMessages(str(args, "accountId"), str(args, "folder"));
@@ -437,7 +474,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const page = Number(args.page);
       const pageSize = Number(args.pageSize);
       const slice = list.slice(page * pageSize, page * pageSize + pageSize).map(summary);
-      return { folder: str(args, "folder"), total: list.length, page, pageSize, messages: slice } satisfies MessagePage;
+      return { folder: str(args, "folder"), total: list.length, page, pageSize, uidValidity: MOCK_UID_VALIDITY, messages: slice } satisfies MessagePage;
     }
     case "cached_messages": {
       const rows = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).map(summary);
@@ -482,7 +519,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "search_unified": {
       const criterion = str(args, "criterion");
-      if (criterion !== "unseen" && criterion !== "flagged") throw "Unknown search";
+      if (criterion !== "unseen" && criterion !== "flagged") throw appError("invalid", "Unknown search");
       const limit = args.limit ? Number(args.limit) : 100;
       const all = accounts
         .flatMap((a) =>
@@ -499,8 +536,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const q = str(args, "query").trim().toLowerCase();
       const from = (filters.from ?? "").trim().toLowerCase();
       const since = filters.since ? new Date(`${filters.since}T00:00:00`).getTime() : null;
-      if (!q && !from && since === null && !filters.hasAttachments && !filters.unread) throw "Type something to search for or choose a filter.";
-      if (since !== null && Number.isNaN(since)) throw "The date filter must look like 2025-07-01.";
+      if (!q && !from && since === null && !filters.hasAttachments && !filters.unread) throw appError("invalid", "Type something to search for or choose a filter.", "search_empty");
+      if (since !== null && Number.isNaN(since)) throw appError("invalid", "The date filter must look like 2025-07-01.", "search_date");
       const folders = scope === "all"
         ? foldersFor().filter((f) => f.selectable && f.role !== "trash" && f.role !== "junk").map((f) => f.path)
         : ["INBOX"];
@@ -529,6 +566,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       notificationsEnabled = Boolean(args.enabled);
       return null;
     case "get_sender_logo":
+      // No server is contacted: the preview has no logo artwork, so every sender keeps its initials.
+      if (!/^[^@\s]+@[^@\s]+$/.test(str(args, "email"))) throw appError("invalid", "Enter a valid email address", "email_invalid");
       return null;
     case "get_brand_logos_enabled":
       return brandLogosEnabled;
@@ -544,9 +583,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     case "set_check_interval": {
       const account = accounts.find((a) => a.id === args.accountId);
-      if (!account) throw "Account not found";
+      if (!account) throw accountNotFound();
       const minutes = args.minutes == null ? null : Number(args.minutes);
-      if (minutes !== null && ![1, 3, 5, 10].includes(minutes)) throw "Choose 1, 3, 5 or 10 minutes";
+      if (minutes !== null && ![1, 3, 5, 10].includes(minutes)) throw appError("invalid", "Choose 1, 3, 5 or 10 minutes", "check_minutes");
       account.checkMinutes = minutes;
       return null;
     }
@@ -571,36 +610,44 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
           m.text.toLowerCase().includes(q),
       );
       const messages = list.slice(0, 100).map(summary);
-      return { folder: str(args, "folder"), total: messages.length, page: 0, pageSize: 100, messages };
+      return { folder: str(args, "folder"), total: messages.length, page: 0, pageSize: 100, uidValidity: MOCK_UID_VALIDITY, messages } satisfies MessagePage;
     }
     case "list_trusted_senders":
       return [...trusted];
     case "trust_sender": {
       const email = str(args, "email").trim().toLowerCase();
-      if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw "Enter a valid email address";
+      if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw appError("invalid", "Enter a valid email address", "email_invalid");
       if (!trusted.includes(email)) trusted.push(email);
       trusted.sort();
       return null;
     }
-    case "untrust_sender": {
-      const email = str(args, "email").trim().toLowerCase();
-      const i = trusted.indexOf(email);
-      if (i >= 0) trusted.splice(i, 1);
+    case "untrust_senders": {
+      // All or none: nothing is removed when one entry is not a valid address.
+      const emails = ((args.emails as string[] | undefined) ?? []).map((e) => e.trim().toLowerCase());
+      if (emails.some((e) => !/^[^@\s]+@[^@\s]+$/.test(e))) throw appError("invalid", "Enter a valid email address", "email_invalid");
+      for (const email of emails) {
+        const i = trusted.indexOf(email);
+        if (i >= 0) trusted.splice(i, 1);
+      }
       return null;
     }
     case "get_message":
     case "get_print_message": {
-      const m = folderMessages(str(args, "accountId"), str(args, "folder")).find((x) => x.uid === args.uid);
-      if (!m) throw "Message not found";
+      const ref = args.message as MessageRef;
+      checkRef(ref);
+      const m = folderMessages(ref.accountId, ref.folder).find((x) => x.uid === ref.uid);
+      if (!m) throw appError("not_found", "Message not found");
       if (command === "get_message") m.seen = true;
       const hasRemote = /<img\b[^>]*\bsrc="https?:/i.test(m.html);
       // Like the backend: never in Junk, even for trusted senders.
-      const inJunk = resolvedFolders(str(args, "accountId")).some((f) => f.path === str(args, "folder") && f.role === "junk");
+      const inJunk = resolvedFolders(ref.accountId).some((f) => f.path === ref.folder && f.role === "junk");
       const allow = command === "get_message" && !inJunk && (args.allowRemoteImages === true || trusted.includes(m.from[0]?.email.toLowerCase() ?? ""));
       const html = hasRemote && !allow ? m.html.replace(/<img\b[^>]*\bsrc="https?:[^>]*>/gi, "") : m.html;
       return {
+        accountId: ref.accountId,
+        uidValidity: ref.uidValidity,
         uid: m.uid,
-        folder: str(args, "folder"),
+        folder: ref.folder,
         subject: m.subject,
         from: m.from,
         to: m.to,
@@ -622,8 +669,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       } satisfies MessageDetail;
     }
     case "set_flag": {
-      const list = folderMessages(str(args, "accountId"), str(args, "folder"));
-      const uids = args.uids as number[];
+      const refs = refsOf(args);
+      const list = folderMessages(refs[0].accountId, refs[0].folder);
+      const uids = refs.map((r) => r.uid);
       for (const m of list) {
         if (!uids.includes(m.uid)) continue;
         if (args.flag === "seen") m.seen = Boolean(args.enabled);
@@ -633,34 +681,31 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     }
     case "move_across_accounts": {
-      const sourceAccount = str(args, "sourceAccountId");
-      const sourceFolder = str(args, "sourceFolder");
+      const refs = refsOf(args);
+      const sourceAccount = refs[0].accountId;
+      const sourceFolder = refs[0].folder;
       const targetAccount = str(args, "targetAccountId");
       const targetFolder = str(args, "targetFolder");
       const list = folderMessages(sourceAccount, sourceFolder);
-      const uids = args.uids as number[];
+      const uids = refs.map((r) => r.uid);
       const moved = list.filter((m) => uids.includes(m.uid));
       store.set(`${sourceAccount}|${sourceFolder}`, list.filter((m) => !uids.includes(m.uid)));
       folderMessages(targetAccount, targetFolder).push(...moved.map((m) => ({ ...m, accountId: targetAccount, folder: targetFolder, uid: nextUid++ })));
-      return uids.map((uid) => ({ uid, status: "moved", reason: null }));
+      return uids.map((uid) => ({ uid, status: "moved" }));
     }
     case "move_messages":
     case "delete_messages": {
-      const accountId = str(args, "accountId");
-      const folder = str(args, "folder");
+      const refs = refsOf(args);
+      const accountId = refs[0].accountId;
+      const folder = refs[0].folder;
       const trashPath = resolvedFolders(accountId).find((f) => f.role === "trash")?.path ?? null;
       // Like the backend: with no known Trash nothing is deleted or hidden.
-      if (command === "delete_messages" && !trashPath) throw "special-folder-missing:trash";
-      if (command === "delete_messages" && folder === trashPath && args.allowPermanent !== true) throw "confirm-permanent-delete";
-      if (command === "delete_messages" && folder !== trashPath && typeof args.expectedUidValidity === "number" && args.expectedUidValidity !== MOCK_UID_VALIDITY) throw "The folder changed on the server; refresh the list and try again";
-      if (command === "delete_messages" && folder === trashPath) {
-        if (typeof args.expectedUidValidity !== "number") throw "Could not confirm that the messages are still the same ones; refresh the list and try again. Nothing was deleted.";
-        if (args.expectedUidValidity !== MOCK_UID_VALIDITY) throw "The folder changed on the server; refresh the list and try again";
-      }
+      if (command === "delete_messages" && !trashPath) throw appError("special_folder_missing", "No Trash folder", "trash");
+      if (command === "delete_messages" && folder === trashPath && args.allowPermanent !== true) throw appError("confirm_permanent_delete", "Permanent delete needs confirmation");
       const outcome = command === "delete_messages" ? (folder === trashPath ? "deleted" : "trashed") : null;
       const target = command === "delete_messages" ? (trashPath as string) : str(args, "target");
       const list = folderMessages(accountId, folder);
-      const uids = args.uids as number[];
+      const uids = refs.map((r) => r.uid);
       const moved = list.filter((m) => uids.includes(m.uid));
       store.set(
         `${accountId}|${folder}`,
@@ -674,14 +719,15 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return outcome;
     }
     case "report_spam": {
-      const accountId = str(args, "accountId");
-      const folder = str(args, "folder");
+      const refs = refsOf(args);
+      const accountId = refs[0].accountId;
+      const folder = refs[0].folder;
       const spam = args.spam === true;
       const junkPath = resolvedFolders(accountId).find((f) => f.role === "junk")?.path ?? null;
-      if (spam && !junkPath) throw "special-folder-missing:junk";
+      if (spam && !junkPath) throw appError("special_folder_missing", "No Junk folder", "junk");
       const target = spam ? (junkPath as string) : "INBOX";
       const list = folderMessages(accountId, folder);
-      const uids = args.uids as number[];
+      const uids = refs.map((r) => r.uid);
       const moved = list.filter((m) => uids.includes(m.uid));
       store.set(`${accountId}|${folder}`, list.filter((m) => !uids.includes(m.uid)));
       folderMessages(accountId, target).push(...moved.map((m) => ({ ...m, seen: spam ? true : m.seen, uid: nextUid++ })));
@@ -690,16 +736,24 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "send_message": {
       const message = args.message as OutgoingMessage;
       const available = identityAccount(message.accountId);
-      if (message.identityId && !available.some((identity) => identity.id === message.identityId)) throw "Identity not found";
-      if (!message.to.length) throw "At least one recipient is required";
+      if (message.identityId && !available.some((identity) => identity.id === message.identityId)) throw appError("not_found", "Identity not found", "identity");
+      if (!message.to.length) throw appError("invalid", "At least one recipient is required", "recipient_required");
       removeDraft(message.accountId, message.draft);
-      return null;
+      // Like the backend: a reply stores \Answered on the message it answers, bound to its generation.
+      let answered: SendResult["answered"] = "none";
+      if (message.source) {
+        checkRef(message.source);
+        const original = folderMessages(message.source.accountId, message.source.folder).find((m) => m.uid === message.source?.uid);
+        if (original) original.answered = true;
+        answered = original ? "stored" : "failed";
+      }
+      return { answered } satisfies SendResult;
     }
     case "save_draft": {
       const message = args.message as OutgoingMessage;
       const previous = (args.previous as DraftRef | null) ?? null;
       const available = identityAccount(message.accountId);
-      if (message.identityId && !available.some((identity) => identity.id === message.identityId)) throw "Identity not found";
+      if (message.identityId && !available.some((identity) => identity.id === message.identityId)) throw appError("not_found", "Identity not found", "identity");
       const uid = nextUid++;
       const html = message.html ?? "";
       // Append first; the previous draft goes only after the new one exists.
@@ -713,6 +767,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         seen: true,
         flagged: false,
         answered: false,
+        senderVerified: false,
         size: html.length,
         messageId: `<mock-draft-${uid}@example.com>`,
         text: message.body,
@@ -726,9 +781,11 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       } satisfies DraftSaved;
     }
     case "get_draft": {
-      const accountId = str(args, "accountId");
-      const m = folderMessages(accountId, "Drafts").find((x) => x.uid === args.uid);
-      if (!m) throw "Message no longer exists";
+      const draftRef = args.draft as DraftRef;
+      checkRef(draftRef);
+      const accountId = draftRef.accountId;
+      const m = folderMessages(accountId, "Drafts").find((x) => x.uid === draftRef.uid);
+      if (!m) throw appError("not_found", "Message no longer exists");
       const extra = draftExtras.get(m.uid);
       // Same consent as the reader: remote images only when approved.
       const hasRemote = /<img\b[^>]*\bsrc="https?:/i.test(m.html);
@@ -737,7 +794,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return {
         draft: { accountId, folder: "Drafts", uid: m.uid, uidValidity: MOCK_UID_VALIDITY },
         message: {
-          uid: m.uid, folder: "Drafts", subject: m.subject, from: m.from, to: m.to, cc: m.cc, replyTo: [], date: m.date,
+          ...refOf(accountId, "Drafts", m.uid),
+          subject: m.subject, from: m.from, to: m.to, cc: m.cc, replyTo: [], date: m.date,
           messageId: m.messageId, references: [], html, text: m.text, attachments: [],
           remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
         },
@@ -747,10 +805,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       } satisfies DraftDetail;
     }
     case "delete_draft": {
-      const accountId = str(args, "accountId");
       const ref = args.draft as DraftRef;
-      if (ref.accountId !== accountId) throw "That draft belongs to another account; it was kept.";
-      return removeDraft(accountId, ref);
+      checkRef(ref);
+      return removeDraft(ref.accountId, ref);
     }
     case "pick_attachments":
       return [{ path: "C:\\Users\\demo\\Documents\\notes.txt", name: "notes.txt", size: 1_234 }];
@@ -770,13 +827,13 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const email = input.email.trim();
       const replyTo = input.replyTo?.trim() || null;
       const valid = (value: string) => /^[^@\s<>]+@[^@\s<>]+$/.test(value) && !/[\x00-\x1f\x7f]/.test(value);
-      if (/[\x00-\x1f\x7f]/.test(displayName) || displayName.length > 320) throw "Invalid identity display name";
-      if (!valid(email)) throw "Invalid identity sender address";
-      if (replyTo && !valid(replyTo)) throw "Invalid identity reply-to address";
+      if (/[\x00-\x1f\x7f]/.test(displayName) || displayName.length > 320) throw appError("invalid", "Invalid identity display name", "identity_name");
+      if (!valid(email)) throw appError("invalid", "Invalid identity sender address", "identity_address");
+      if (replyTo && !valid(replyTo)) throw appError("invalid", "Invalid identity reply-to address", "identity_reply_to");
       const saved = { id: input.id || `mock-identity-${++nextIdentity}`, displayName, email, replyTo };
       if (input.id) {
         const index = list.findIndex((i) => i.id === input.id);
-        if (index < 0) throw "Identity not found";
+        if (index < 0) throw appError("not_found", "Identity not found", "identity");
         list[index] = saved;
       } else list.push(saved);
       identities.set(accountId, list);
@@ -786,7 +843,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const accountId = str(args, "accountId");
       const list = identityAccount(accountId);
       const index = list.findIndex((i) => i.id === args.id);
-      if (index < 0) throw "Identity not found";
+      if (index < 0) throw appError("not_found", "Identity not found", "identity");
       list.splice(index, 1);
       return null;
     }
@@ -801,14 +858,14 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         return structuredClone(created);
       }
       const index = list.findIndex((r) => r.id === rule.id);
-      if (index < 0) throw "Rule not found";
+      if (index < 0) throw appError("invalid", "Rule not found", "rule_not_found");
       list[index] = rule;
       return structuredClone(rule);
     }
     case "delete_rule": {
       const accountId = str(args, "accountId");
       const list = ruleAccount(accountId);
-      if (!list.some((r) => r.id === args.id)) throw "Rule not found";
+      if (!list.some((r) => r.id === args.id)) throw appError("invalid", "Rule not found", "rule_not_found");
       rules.set(accountId, list.filter((r) => r.id !== args.id));
       return null;
     }
@@ -817,7 +874,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const list = ruleAccount(accountId);
       const ids = args.ids as string[];
       if (new Set(ids).size !== ids.length || ids.length !== list.length || ids.some((id) => !list.some((r) => r.id === id))) {
-        throw "The new order must list every rule once";
+        throw appError("invalid", "The new order must list every rule once", "rule_order");
       }
       const ordered = ids.map((id) => list.find((r) => r.id === id)!);
       rules.set(accountId, ordered);
@@ -825,7 +882,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "apply_rule_now": {
       const rule = [...rules.values()].flat().find((r) => r.id === args.ruleId);
-      if (!rule) throw "Rule not found";
+      if (!rule) throw appError("invalid", "Rule not found", "rule_not_found");
       const inbox = folderMessages(rule.accountId, "INBOX");
       const hits = inbox.filter((m) => ruleMatches(rule, m));
       const move = rule.actions.find((a) => a.type === "move" || a.type === "junk");
@@ -844,14 +901,14 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return structuredClone(signatureData);
     case "save_signature": {
       const input = args.signature as Signature;
-      if (!input.name.trim()) throw "Signature name is required";
+      if (!input.name.trim()) throw appError("invalid", "Signature name is required", "signature_name_required");
       if (!input.id) {
         const created = { ...input, id: `sig-${Date.now()}`, name: input.name.trim() };
         signatureData.signatures.push(created);
         return created;
       }
       const existing = signatureData.signatures.find((s) => s.id === input.id);
-      if (!existing) throw "Signature not found";
+      if (!existing) throw appError("invalid", "Signature not found", "signature_not_found");
       Object.assign(existing, { name: input.name.trim(), html: input.html });
       return { ...existing };
     }
@@ -888,6 +945,6 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "save_attachment":
       return `C:\\Users\\demo\\Downloads\\attachment-${String(args.index)}`;
     default:
-      throw `Unknown command: ${command}`;
+      throw appError("invalid", `Unknown command: ${command}`);
   }
 }

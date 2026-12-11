@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { editErrors, formFromAccount, isOAuth, needsConnectionTest, passwordRequired, providerLine, toUpdate, type AccountEditForm } from "#lib/accounts-settings";
   import { accountColor } from "#lib/avatar";
   import { tr } from "#lib/locale.svelte";
   import { dropIds, reorderedIds } from "#lib/rules";
+  import { reorderItem } from "#lib/reorder";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import type { Account, Security } from "#lib/types";
@@ -21,6 +23,8 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
   let dragFrom = $state<number | null>(null);
+  let dragOver = $state<number | null>(null);
+  let listEl = $state<HTMLDivElement>();
   let menu = $state<{ account: Account; index: number; x: number; y: number } | null>(null);
   let deleting = $state<Account | null>(null);
   let editing = $state<Account | null>(null);
@@ -55,7 +59,7 @@
     try {
       await mail.reorderAccounts(ids);
     } catch (e) {
-      error = errorMessage(e);
+      error = userMessage(e);
     } finally {
       busy = false;
     }
@@ -99,7 +103,7 @@
       stopEdit();
     } catch (e) {
       // Nothing was changed: the stored settings and password are untouched.
-      editError = errorMessage(e);
+      editError = userMessage(e);
     } finally {
       if (form) form.password = "";
       busy = false;
@@ -197,19 +201,16 @@
         <p class="hint">{tr("This order is used by the sidebar, the combined views and the account pickers. Drag an account or use its ⋯ menu to change it.", "Este orden lo usan la barra lateral, las vistas combinadas y los selectores de cuenta. Arrastra una cuenta o usa su menú ⋯ para cambiarlo.")}</p>
       {/if}
       <Card>
+       <div class="reorder" bind:this={listEl}>
         {#each mail.accounts as account, index (account.id)}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
-            class={["item", dragFrom === index && "dragging"]}
-            draggable={!busy && mail.accounts.length > 1}
-            ondragstart={() => (dragFrom = index)}
-            ondragover={(e) => e.preventDefault()}
-            ondrop={(e) => {
-              e.preventDefault();
-              if (dragFrom !== null) void reorder(dropIds(mail.accounts, dragFrom, index));
-              dragFrom = null;
-            }}
-            ondragend={() => (dragFrom = null)}
+            data-reorder-item
+            class={["item", mail.accounts.length > 1 && "draggable", dragFrom === index && "dragging", dragOver === index && dragFrom !== index && "over"]}
+            {@attach reorderItem(index, () => listEl, {
+              enabled: () => !busy && mail.accounts.length > 1,
+              onover: (to) => { dragOver = to; dragFrom = to === null ? null : index; },
+              onmove: (from, to) => void reorder(dropIds(mail.accounts, from, to)),
+            })}
           >
             <span class="swatch" style:background={accountColor(account.id)} aria-hidden="true"></span>
             <span class="text">
@@ -220,6 +221,7 @@
             <button class="btn quiet icon" type="button" aria-label={tr(`Options for ${account.email}`, `Opciones de ${account.email}`)} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, account, index)}><Icon name="more" size={16} /></button>
           </div>
         {/each}
+       </div>
       </Card>
     {:else}
       <p class="hint">{tr("No accounts yet.", "Aún no hay cuentas.")}</p>
@@ -270,11 +272,18 @@
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
   }
-  .item[draggable="true"] {
+  .reorder > :global(* + *) {
+    border-top: 1px solid var(--border-subtle);
+  }
+  .item.draggable {
     cursor: grab;
+    touch-action: none;
   }
   .item.dragging {
     opacity: 0.5;
+  }
+  .item.over {
+    background: var(--selection-hover);
   }
   .swatch {
     flex: none;

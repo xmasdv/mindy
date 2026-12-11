@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
+  import { userMessage } from "#lib/errors";
   import { Editor } from "@tiptap/core";
   import Image from "@tiptap/extension-image";
   import StarterKit from "@tiptap/starter-kit";
@@ -172,7 +173,7 @@
       const image = await pickLocalImage();
       if (image && editor && fitsBudget(image.src)) run((c) => c.setImage({ src: image.src, alt: image.name ?? "", width: image.width, height: image.height }));
     } catch (e) {
-      imageError = e instanceof Error ? e.message : String(e);
+      imageError = userMessage(e);
     }
   }
 
@@ -316,7 +317,7 @@
     min-width: 200px;
   }
   .err {
-    color: var(--data-danger, #b42318);
+    color: var(--status-danger);
     font-size: var(--text-sm);
   }
   .pad {

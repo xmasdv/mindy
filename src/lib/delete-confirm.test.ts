@@ -31,35 +31,38 @@ import { vi } from "vitest";
 import { api } from "./api";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
+import { errorKind } from "./errors";
+import { replaceRows } from "./mail/list";
+import { select, keysOf, live, ref, resetStore, typedError } from "./test-support";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
-describe("a single permanent delete asks first", () => {
-  const row = (rowId: number, uid: number) =>
-    ({ accountId: "a", folder: "Trash", uid, rowId, uidValidity: 9, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
+const seen = (m: ReturnType<typeof live>) => ({ ...m, seen: true });
 
+describe("a single permanent delete asks first", () => {
+  let k: string[] = [];
   function seed() {
     vi.restoreAllMocks();
+    resetStore(mail);
     mail.unified = true;
     mail.current = null;
-    mail.messages = [row(101, 1), row(102, 2)];
+    mail.messages = [seen(live("a", "Trash", 1, 9)), seen(live("a", "Trash", 2, 9))];
+    k = keysOf(mail.messages);
     mail.total = 2;
-    mail.selectedRows = [];
-    mail.openUid = null;
-    mail.pendingDelete = null;
     mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
     vi.spyOn(toasts, "success").mockImplementation(() => 0);
     vi.spyOn(toasts, "error").mockImplementation(() => 0);
   }
 
-  it("shows the dialog, calls nothing, and cancel leaves the message", () => {
+  it("shows the dialog, calls nothing, and cancel leaves the message", async () => {
     seed();
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue("deleted");
-    mail.requestDelete(101, true);
-    expect(mail.pendingDelete).toEqual([101]);
+    await mail.requestDelete([k[0]]);
+    expect(mail.pendingDelete).toEqual([k[0]]);
     expect(del).not.toHaveBeenCalled();
-    mail.pendingDelete = null;
+    mail.cancelDelete();
+    expect(mail.pendingDelete).toBeNull();
     expect(mail.messages).toHaveLength(2);
     expect(del).not.toHaveBeenCalled();
   });
@@ -67,28 +70,23 @@ describe("a single permanent delete asks first", () => {
   it("confirming deletes and the toast follows the backend's answer", async () => {
     seed();
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue("trashed");
-    mail.requestDelete(101, true);
+    await mail.requestDelete([k[0]]);
     await mail.confirmDelete();
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Trash", [1], true, 9);
+    expect(del).toHaveBeenCalledExactlyOnceWith([ref("a", "Trash", 1, 9)], true);
     expect(toasts.success).toHaveBeenCalledWith("Moved to Trash");
   });
 });
 
-import { isConfirmPermanent } from "./delete-confirm";
-
 describe("the backend decides when a delete is permanent", () => {
-  const msg = (rowId: number, uid: number) =>
-    ({ accountId: "a", folder: "Work", uid, rowId, uidValidity: 9, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
-
+  let k: string[] = [];
   function seed() {
     vi.restoreAllMocks();
+    resetStore(mail);
     mail.unified = true;
     mail.current = null;
-    mail.messages = [msg(101, 1), msg(102, 2)];
+    mail.messages = [seen(live("a", "Work", 1, 9)), seen(live("a", "Work", 2, 9))];
+    k = keysOf(mail.messages);
     mail.total = 2;
-    mail.selectedRows = [];
-    mail.openUid = null;
-    mail.pendingDelete = null;
     // No Trash known yet: the user is asked and picks the very folder the messages are in.
     mail.folders = { a: [{ path: "Work", name: "Work", delimiter: "/", role: null, selectable: true }] };
     vi.spyOn(mail, "ensureRole").mockImplementation(async () => {
@@ -99,25 +97,25 @@ describe("the backend decides when a delete is permanent", () => {
     vi.spyOn(toasts, "success").mockImplementation(() => 0);
     vi.spyOn(toasts, "error").mockImplementation(() => 0);
     vi.spyOn(toasts, "info").mockImplementation(() => 0);
-    return vi.spyOn(api, "deleteMessages").mockImplementation(async (_a, _f, _u, allow) => {
-      if (!allow) throw "confirm-permanent-delete";
+    return vi.spyOn(api, "deleteMessages").mockImplementation(async (_refs, allow) => {
+      if (!allow) throw typedError("confirm_permanent_delete");
       return "deleted";
     });
   }
 
   it("recognises the typed refusal", () => {
-    expect(isConfirmPermanent("confirm-permanent-delete")).toBe(true);
-    expect(isConfirmPermanent(new Error("confirm-permanent-delete"))).toBe(true);
-    expect(isConfirmPermanent("Mail server error: no")).toBe(false);
+    expect(errorKind(typedError("confirm_permanent_delete"))).toBe("confirm_permanent_delete");
+    expect(errorKind({ kind: "confirm_permanent_delete" })).toBe("confirm_permanent_delete");
+    expect(errorKind(typedError("refused"))).toBe("refused");
   });
 
   it("single: source chosen as Trash mid-delete asks, cancel makes no second call", async () => {
     const del = seed();
-    mail.requestDelete(101, true);
-    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101]));
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Work", [1], false, 9);
-    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102]);
-    mail.pendingDelete = null; // Cancel
+    await mail.requestDelete([k[0]]);
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([k[0]]));
+    expect(del).toHaveBeenCalledExactlyOnceWith([ref("a", "Work", 1, 9)], false);
+    expect(keysOf(mail.messages)).toEqual(k);
+    mail.cancelDelete();
     await Promise.resolve();
     expect(del).toHaveBeenCalledTimes(1);
     expect(toasts.error).not.toHaveBeenCalled();
@@ -125,21 +123,21 @@ describe("the backend decides when a delete is permanent", () => {
 
   it("single: confirming calls again with permission", async () => {
     const del = seed();
-    mail.requestDelete(101, true);
-    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101]));
+    await mail.requestDelete([k[0]]);
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([k[0]]));
     await mail.confirmDelete();
-    expect(del).toHaveBeenLastCalledWith("a", "Work", [1], true, 9);
-    expect(mail.messages.map((m) => m.rowId)).toEqual([102]);
+    expect(del).toHaveBeenLastCalledWith([ref("a", "Work", 1, 9)], true);
+    expect(keysOf(mail.messages)).toEqual([k[1]]);
   });
 
   it("bulk: same flow, cancel makes no second call and keeps every message", async () => {
     const del = seed();
-    mail.selectedRows = [101, 102];
-    mail.requestDelete();
-    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101, 102]));
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Work", [1, 2], false, 9);
-    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102]);
-    mail.pendingDelete = null;
+    select(mail, [...k]);
+    await mail.requestDelete();
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual(k));
+    expect(del).toHaveBeenCalledExactlyOnceWith([ref("a", "Work", 1, 9), ref("a", "Work", 2, 9)], false);
+    expect(keysOf(mail.messages)).toEqual(k);
+    mail.cancelDelete();
     await Promise.resolve();
     expect(del).toHaveBeenCalledTimes(1);
     expect(toasts.success).not.toHaveBeenCalled();
@@ -147,20 +145,20 @@ describe("the backend decides when a delete is permanent", () => {
 
   it("bulk: confirming calls again with permission", async () => {
     const del = seed();
-    mail.selectedRows = [101, 102];
-    mail.requestDelete();
-    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101, 102]));
+    select(mail, [...k]);
+    await mail.requestDelete();
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual(k));
     await mail.confirmDelete();
-    expect(del).toHaveBeenLastCalledWith("a", "Work", [1, 2], true, 9);
+    expect(del).toHaveBeenLastCalledWith([ref("a", "Work", 1, 9), ref("a", "Work", 2, 9)], true);
     expect(mail.messages).toHaveLength(0);
   });
 
   it("without a known folder generation nothing is sent at all, and the list is refreshed", async () => {
     const del = seed();
     const load = vi.spyOn(mail, "loadList").mockResolvedValue();
-    mail.messages = [{ ...(msg(101, 1) as object), uidValidity: null } as never];
-    mail.requestDelete(101, true);
-    await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("Nothing was deleted")));
+    mail.messages = [seen(live("a", "Work", 1, null))];
+    await mail.requestDelete([rowKeyOf(mail.messages[0])]);
+    await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("nothing was changed")));
     expect(del).not.toHaveBeenCalled();
     expect(load).toHaveBeenCalled();
     expect(mail.pendingDelete).toBeNull();
@@ -170,24 +168,24 @@ describe("the backend decides when a delete is permanent", () => {
   it("a validity mismatch from the server keeps the message and refreshes the list", async () => {
     const del = seed();
     const load = vi.spyOn(mail, "loadList").mockResolvedValue();
-    del.mockImplementation(async (_a, _f, _u, allow) => {
-      if (!allow) throw "confirm-permanent-delete";
-      throw "Mail server error: The folder changed on the server; refresh the list and try again";
+    del.mockImplementation(async (_refs, allow) => {
+      if (!allow) throw typedError("confirm_permanent_delete");
+      throw typedError("stale_folder");
     });
-    mail.requestDelete(101, true);
-    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101]));
+    await mail.requestDelete([k[0]]);
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([k[0]]));
     await mail.confirmDelete();
     expect(mail.pendingDelete).toBeNull();
     expect(load).toHaveBeenCalled();
-    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102]);
+    expect(keysOf(mail.messages)).toEqual(k);
   });
 
   it("navigating away clears the prompt for good, not just hides it", async () => {
     const del = seed();
     mail.unified = false;
     mail.current = { accountId: "a", folder: "Work" };
-    mail.requestDelete(101, true);
-    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101]));
+    await mail.requestDelete([k[0]]);
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([k[0]]));
     vi.spyOn(mail, "loadList").mockResolvedValue();
     await mail.selectFolder("a", "Other");
     mail.current = { accountId: "a", folder: "Work" }; // back to the origin
@@ -197,20 +195,22 @@ describe("the backend decides when a delete is permanent", () => {
   });
 });
 
-describe("the (uid, generation) pair is fixed before the first await", () => {
-  const plain = (uid: number) => ({ uid, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
-  const setGeneration = (value: number) => ((mail as unknown as { listValidity: number | null }).listValidity = value);
+import { rowKey as rowKeyOf, uidOfRow } from "./test-support";
+
+describe("the ref is fixed before the first await", () => {
+  let k4 = "";
+  let k5 = "";
+  const inbox = (uid: number, validity: number) => seen(live("a", "INBOX", uid, validity));
 
   function seed() {
     vi.restoreAllMocks();
+    resetStore(mail);
     mail.unified = false;
     mail.current = { accountId: "a", folder: "INBOX" };
-    mail.messages = [plain(4), plain(5)];
+    mail.messages = [inbox(4, 7), inbox(5, 7)];
+    [k4, k5] = keysOf(mail.messages);
     mail.total = 2;
-    mail.selectedRows = [];
-    mail.openUid = null;
-    mail.pendingDelete = null;
-    setGeneration(7);
+    mail.listValidity = 7;
     mail.folders = {
       a: [
         { path: "INBOX", name: "INBOX", delimiter: "/", role: null, selectable: true },
@@ -223,66 +223,77 @@ describe("the (uid, generation) pair is fixed before the first await", () => {
     vi.spyOn(toasts, "error").mockImplementation(() => 0);
     vi.spyOn(toasts, "info").mockImplementation(() => 0);
   }
+  const sentGeneration8 = (del: { mock: { calls: unknown[][] } }) => del.mock.calls.some((c) => (c[0] as { uidValidity: number }[]).some((r) => r.uidValidity === 8));
 
   it("a refresh into generation 8 while the refusal is in flight drops the prompt: never (4, 8)", async () => {
     seed();
-    let refuse!: (e: string) => void;
+    let refuse!: (e: Error) => void;
     const del = vi.spyOn(api, "deleteMessages")
       .mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }))
       .mockResolvedValue("deleted");
-    const first = mail.deleteMessage(4);
+    const first = mail.deleteRows([k4]);
     await vi.waitFor(() => expect(del).toHaveBeenCalledTimes(1));
-    setGeneration(8); // same folder refreshed: other messages now own UID 4
-    mail.messages = [plain(4)];
-    refuse("confirm-permanent-delete");
+    replaceRows(mail, [inbox(4, 8)]); // same folder refreshed: other messages now own UID 4
+    refuse(typedError("confirm_permanent_delete"));
     await first;
     expect(mail.pendingDelete).toBeNull();
     await mail.confirmDelete();
     expect(del).toHaveBeenCalledTimes(1);
-    expect(del.mock.calls.some((c) => c[4] === 8)).toBe(false);
+    expect(sentGeneration8(del)).toBe(false);
   });
 
-  it("a refresh after the refusal still retries with the generation captured at the start (7)", async () => {
+  it("a refresh of the same generation after the refusal keeps the prompt and retries with the ref captured at the start (7)", async () => {
     seed();
-    const del = vi.spyOn(api, "deleteMessages").mockImplementation(async (_a, _f, _u, allow) => {
-      if (!allow) throw "confirm-permanent-delete";
+    const del = vi.spyOn(api, "deleteMessages").mockImplementation(async (_refs, allow) => {
+      if (!allow) throw typedError("confirm_permanent_delete");
       return "deleted";
     });
-    await mail.deleteMessage(4);
-    expect(mail.pendingDelete).toEqual([4]);
-    setGeneration(8);
+    await mail.deleteRows([k4]);
+    expect(mail.pendingDelete).toEqual([k4]);
+    replaceRows(mail, [inbox(5, 7), inbox(4, 7)]);
+    expect(mail.pendingDelete).toEqual([k4]);
     await mail.confirmDelete();
-    expect(del).toHaveBeenLastCalledWith("a", "INBOX", [4], true, 7);
+    expect(del).toHaveBeenLastCalledWith([ref("a", "INBOX", 4, 7)], true);
+  });
+
+  it("a refresh into generation 8 after the refusal drops the prompt", async () => {
+    seed();
+    const del = vi.spyOn(api, "deleteMessages").mockRejectedValue(typedError("confirm_permanent_delete"));
+    await mail.deleteRows([k4]);
+    expect(mail.pendingDelete).toEqual([k4]);
+    replaceRows(mail, [inbox(4, 8)]);
+    expect(mail.pendingDelete).toBeNull();
+    await mail.confirmDelete();
+    expect(del).toHaveBeenCalledTimes(1);
   });
 
   it("bulk: the same capture and drop rule", async () => {
     seed();
-    let refuse!: (e: string) => void;
+    let refuse!: (e: Error) => void;
     const del = vi.spyOn(api, "deleteMessages")
       .mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }))
       .mockResolvedValue("deleted");
-    const first = mail.deleteRows([4, 5]);
+    const first = mail.deleteRows([k4, k5]);
     await vi.waitFor(() => expect(del).toHaveBeenCalledTimes(1));
-    setGeneration(8);
-    refuse("confirm-permanent-delete");
+    replaceRows(mail, [inbox(4, 8), inbox(5, 8)]);
+    refuse(typedError("confirm_permanent_delete"));
     await first;
     expect(mail.pendingDelete).toBeNull();
-    expect(del.mock.calls.some((c) => c[4] === 8)).toBe(false);
+    expect(sentGeneration8(del)).toBe(false);
   });
 
   it("a refusal after a refresh without UID 4 neither re-inserts the old row nor prompts", async () => {
     seed();
-    let refuse!: (e: string) => void;
+    let refuse!: (e: Error) => void;
     const del = vi.spyOn(api, "deleteMessages")
       .mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }))
       .mockResolvedValue("deleted");
-    const first = mail.deleteMessage(4);
+    const first = mail.deleteRows([k4]);
     await vi.waitFor(() => expect(del).toHaveBeenCalledTimes(1));
-    setGeneration(8);
-    mail.messages = [plain(9)]; // the refreshed page has no UID 4
-    refuse("confirm-permanent-delete");
+    replaceRows(mail, [inbox(9, 8)]); // the refreshed page has no UID 4
+    refuse(typedError("confirm_permanent_delete"));
     await first;
-    expect(mail.messages.map((m) => m.uid)).toEqual([9]);
+    expect(mail.messages.map((m) => uidOfRow(m))).toEqual([9]);
     expect(mail.pendingDelete).toBeNull();
     await mail.confirmDelete();
     expect(del).toHaveBeenCalledTimes(1);
@@ -290,61 +301,60 @@ describe("the (uid, generation) pair is fixed before the first await", () => {
 
   it("bulk: a failed delete after such a refresh does not re-insert old rows either", async () => {
     seed();
-    let fail!: (e: string) => void;
+    let fail!: (e: Error) => void;
     const del = vi.spyOn(api, "deleteMessages").mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
-    const first = mail.deleteRows([4, 5]);
+    const first = mail.deleteRows([k4, k5]);
     await vi.waitFor(() => expect(del).toHaveBeenCalledTimes(1));
-    setGeneration(8);
-    mail.messages = [plain(9)];
-    fail("confirm-permanent-delete");
+    replaceRows(mail, [inbox(9, 8)]);
+    fail(typedError("confirm_permanent_delete"));
     await first;
-    expect(mail.messages.map((m) => m.uid)).toEqual([9]);
+    expect(mail.messages.map((m) => uidOfRow(m))).toEqual([9]);
     expect(mail.pendingDelete).toBeNull();
     // An ordinary failure is rolled back the same careful way.
     seed();
     const del2 = vi.spyOn(api, "deleteMessages").mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
-    const second = mail.deleteRows([4, 5]);
+    const second = mail.deleteRows([k4, k5]);
     await vi.waitFor(() => expect(del2).toHaveBeenCalledTimes(1));
-    setGeneration(8);
-    mail.messages = [plain(9)];
-    fail("Mail server error: boom");
+    replaceRows(mail, [inbox(9, 8)]);
+    fail(typedError("refused"));
     await second;
-    expect(mail.messages.map((m) => m.uid)).toEqual([9]);
+    expect(mail.messages.map((m) => uidOfRow(m))).toEqual([9]);
   });
 
   it("without a refresh the failed row is still put back", async () => {
     seed();
-    vi.spyOn(api, "deleteMessages").mockRejectedValue("Mail server error: boom");
-    await mail.deleteMessage(4);
-    expect(mail.messages.map((m) => m.uid).sort()).toEqual([4, 5]);
+    vi.spyOn(api, "deleteMessages").mockRejectedValue(typedError("refused"));
+    await mail.deleteRows([k4]);
+    expect(mail.messages.map((m) => uidOfRow(m)).sort()).toEqual([4, 5]);
   });
 
   it("entering and leaving folder search clears the prompt", async () => {
     seed();
-    vi.spyOn(api, "deleteMessages").mockRejectedValue("confirm-permanent-delete");
-    await mail.deleteMessage(4);
-    expect(mail.pendingDelete).toEqual([4]);
+    vi.spyOn(api, "deleteMessages").mockRejectedValue(typedError("confirm_permanent_delete"));
+    await mail.deleteRows([k4]);
+    expect(mail.pendingDelete).toEqual([k4]);
     vi.spyOn(api, "searchMessages").mockResolvedValue({ messages: [], total: 0 } as never);
     await mail.search("x");
+    expect(mail.pendingDelete).toBeNull();
     await mail.clearSearch();
     expect(mail.pendingDelete).toBeNull();
   });
 });
 
 describe("unified views with rows of different generations", () => {
-  const row = (uid: number, rowId: number, uidValidity: number) =>
-    ({ accountId: "a", folder: "Trash", uid, rowId, uidValidity, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
+  const row = (uid: number, validity: number) => seen(live("a", "Trash", uid, validity));
 
   function seed() {
     vi.restoreAllMocks();
+    resetStore(mail);
     mail.unified = true;
     mail.current = null;
-    mail.messages = [];
-    mail.total = 0;
-    mail.selectedRows = [];
-    mail.openUid = null;
-    mail.pendingDelete = null;
-    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    mail.folders = {
+      a: [
+        { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true },
+        { path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true },
+      ],
+    };
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
     vi.spyOn(toasts, "success").mockImplementation(() => 0);
     vi.spyOn(toasts, "error").mockImplementation(() => 0);
@@ -353,67 +363,65 @@ describe("unified views with rows of different generations", () => {
 
   it("a failed move does not bring back UID 4 (gen 7) into a list that now shows the folder at gen 8", async () => {
     seed();
-    mail.messages = [row(4, 104, 7)];
+    mail.messages = [row(4, 7)];
+    const k4 = keysOf(mail.messages)[0];
     let fail!: (e: Error) => void;
     vi.spyOn(api, "moveMessages").mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
-    const move = mail.moveMessage(104, "INBOX");
+    const move = mail.moveSelected("a", "INBOX", [k4]);
     await vi.waitFor(() => expect(api.moveMessages).toHaveBeenCalledTimes(1));
-    mail.messages = [row(9, 109, 8)]; // the search refreshed: gen 8, only UID 9
-    fail(new Error("refused"));
+    replaceRows(mail, [row(9, 8)]); // the search refreshed: gen 8, only UID 9
+    fail(typedError("refused"));
     await move;
-    expect(mail.messages.map((m) => m.uid)).toEqual([9]);
+    expect(mail.messages.map((m) => uidOfRow(m))).toEqual([9]);
 
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue("deleted");
-    mail.selectedRows = [109];
-    mail.requestDelete();
-    expect(mail.pendingDelete).toEqual([109]);
+    select(mail, keysOf(mail.messages));
+    await mail.requestDelete();
+    expect(mail.pendingDelete).toEqual([...mail.selected]);
     await mail.confirmDelete();
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Trash", [9], true, 8);
-    expect(del.mock.calls.some((c) => (c[2] as number[]).includes(4) && c[4] === 8)).toBe(false);
+    expect(del).toHaveBeenCalledExactlyOnceWith([ref("a", "Trash", 9, 8)], true);
   });
 
   it("a refresh that returns no rows of the folder leaves UID 4 absent when the pending move fails", async () => {
     seed();
-    mail.messages = [row(4, 104, 7)];
+    mail.messages = [row(4, 7)];
     let fail!: (e: Error) => void;
     const move = vi.spyOn(api, "moveMessages").mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
-    const moving = mail.moveMessage(104, "INBOX");
+    const moving = mail.moveSelected("a", "INBOX", keysOf(mail.messages));
     await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
     // The unified search is run again and comes back empty: a real list replacement.
     vi.spyOn(api, "searchAll").mockResolvedValue({ messages: [], total: 0, failures: [] } as never);
     await mail.searchAll("x", {} as never, "all" as never);
     expect(mail.messages).toEqual([]);
-    fail(new Error("refused"));
+    fail(typedError("refused"));
     await moving;
     expect(mail.messages).toEqual([]); // the stale gen-7 row is not put back
   });
 
   it("a failed delete after a real list replacement does not restore its row either", async () => {
     seed();
-    mail.messages = [row(4, 104, 7)];
+    mail.messages = [row(4, 7)];
     let fail!: (e: Error) => void;
     const del = vi.spyOn(api, "deleteMessages").mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
-    mail.unified = true;
-    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
-    const deleting = mail.deleteRows([104]);
+    const deleting = mail.deleteRows(keysOf(mail.messages));
     await vi.waitFor(() => expect(del).toHaveBeenCalledTimes(1));
-    expect(del).toHaveBeenCalledWith("a", "Trash", [4], false, 7);
+    expect(del).toHaveBeenCalledWith([ref("a", "Trash", 4, 7)], false);
     vi.spyOn(api, "searchAll").mockResolvedValue({ messages: [], total: 0, failures: [] } as never);
     await mail.searchAll("x", {} as never, "all" as never);
-    fail(new Error("Mail server error: boom"));
+    fail(typedError("refused"));
     await deleting;
     expect(mail.messages).toEqual([]);
   });
 
   it("rows of both generations in one selection are sent in their own calls, never (4, 8)", async () => {
     seed();
-    mail.messages = [row(4, 104, 7), row(9, 109, 8)];
+    mail.messages = [row(4, 7), row(9, 8)];
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue("deleted");
-    mail.selectedRows = [104, 109];
-    mail.requestDelete();
+    select(mail, keysOf(mail.messages));
+    await mail.requestDelete();
     await mail.confirmDelete();
-    expect(del).toHaveBeenCalledWith("a", "Trash", [4], true, 7);
-    expect(del).toHaveBeenCalledWith("a", "Trash", [9], true, 8);
-    expect(del.mock.calls.some((c) => (c[2] as number[]).includes(4) && c[4] === 8)).toBe(false);
+    expect(del).toHaveBeenCalledWith([ref("a", "Trash", 4, 7)], true);
+    expect(del).toHaveBeenCalledWith([ref("a", "Trash", 9, 8)], true);
+    expect(del.mock.calls.some((c) => c[0].some((r) => r.uid === 4 && r.uidValidity === 8))).toBe(false);
   });
 });

@@ -11,16 +11,17 @@
     onconfirm: () => void;
     oncancel: () => void;
   }
+  const uid = $props.id();
   let { title, message, confirmLabel, danger = false, busy = false, onconfirm, oncancel }: Props = $props();
 </script>
 
-<Modal label={title} width="400px" onrequestclose={oncancel}>
-  <div class="confirm" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
-    <h2 id="confirm-title">{title}</h2>
-    <p id="confirm-message">{message}</p>
+<Modal role="alertdialog" labelledby="{uid}-title" describedby="{uid}-message" width="400px" onrequestclose={oncancel}>
+  <div class="confirm">
+    <h2 id="{uid}-title">{title}</h2>
+    <p id="{uid}-message">{message}</p>
     <div class="actions">
       <!-- Safe default focus: Cancel comes first and receives initial focus. -->
-      <!-- svelte-ignore a11y_autofocus -->
+      <!-- svelte-ignore a11y_autofocus -- a confirmation opens on its safe choice (Cancel) so a stray Enter cannot confirm -->
       <button class="btn" type="button" onclick={oncancel} autofocus>{tr("Cancel", "Cancelar")}</button>
       <button class={["btn", danger ? "danger" : "primary"]} type="button" disabled={busy} onclick={onconfirm}>
         {#if busy}<span class="spinner"></span>{/if}

@@ -16,6 +16,8 @@ export interface ComposeHandoff {
   savedKey: string | null;
   showCcBcc: boolean;
   imagesBlocked: boolean;
+  /** The send failed with delivery unknown: the composer shows the warning and asks before sending again. */
+  uncertain?: boolean;
 }
 
 let pending: ComposeHandoff | null = null;

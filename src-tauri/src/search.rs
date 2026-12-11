@@ -7,10 +7,10 @@
 use chrono::{Datelike, NaiveDate};
 use serde::Deserialize;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::imap::quote;
-use crate::model::{Folder, MessageSummary};
-use crate::unified::{newest_first, UnifiedMessage, INBOX};
+use crate::model::{Folder, MessageSummary, SpecialRole};
+use crate::unified::{INBOX, UnifiedMessage, newest_first};
 
 /// Most results kept after merging every account and folder.
 pub const MAX_RESULTS: usize = 200;
@@ -38,13 +38,24 @@ pub struct SearchFilters {
     pub unread: bool,
 }
 
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 
 /// `2025-07-01` -> `1-Jul-2025` (IMAP date, English month regardless of locale).
 pub fn imap_date(day: &str) -> AppResult<String> {
-    let date = NaiveDate::parse_from_str(day.trim(), "%Y-%m-%d")
-        .map_err(|_| AppError::Invalid("The date filter must look like 2025-07-01.".into()))?;
-    Ok(format!("{}-{}-{}", date.day(), MONTHS[date.month0() as usize], date.year()))
+    let date = NaiveDate::parse_from_str(day.trim(), "%Y-%m-%d").map_err(|_| {
+        AppError::rejected(
+            invalid::SEARCH_DATE,
+            "The date filter must look like 2025-07-01.",
+        )
+    })?;
+    Ok(format!(
+        "{}-{}-{}",
+        date.day(),
+        MONTHS[date.month0() as usize],
+        date.year()
+    ))
 }
 
 /// The IMAP SEARCH program for a query and filters. Every user string is quoted.
@@ -54,10 +65,20 @@ pub fn build_criteria(query: &str, filters: &SearchFilters) -> AppResult<String>
     if filters.unread {
         parts.push("UNSEEN".into());
     }
-    if let Some(day) = filters.since.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+    if let Some(day) = filters
+        .since
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+    {
         parts.push(format!("SINCE {}", imap_date(day)?));
     }
-    if let Some(from) = filters.from.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+    if let Some(from) = filters
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+    {
         parts.push(format!("FROM {}", quote(from)));
     }
     if filters.has_attachments {
@@ -68,7 +89,10 @@ pub fn build_criteria(query: &str, filters: &SearchFilters) -> AppResult<String>
         parts.push(format!("TEXT {}", quote(query)));
     }
     if parts.is_empty() {
-        return Err(AppError::Invalid("Type something to search for or choose a filter.".into()));
+        return Err(AppError::rejected(
+            invalid::SEARCH_EMPTY,
+            "Type something to search for or choose a filter.",
+        ));
     }
     Ok(format!("CHARSET UTF-8 {}", parts.join(" ")))
 }
@@ -80,7 +104,13 @@ pub fn folders_to_search(folders: &[Folder], scope: SearchScope) -> Vec<String> 
         SearchScope::All => {
             let mut paths: Vec<String> = folders
                 .iter()
-                .filter(|f| f.selectable && !matches!(f.role.as_deref(), Some("trash" | "junk" | "all")))
+                .filter(|f| {
+                    f.selectable
+                        && !matches!(
+                            f.role,
+                            Some(SpecialRole::Trash | SpecialRole::Junk | SpecialRole::All)
+                        )
+                })
                 .map(|f| f.path.clone())
                 .collect();
             if !paths.iter().any(|p| p == INBOX) {
@@ -107,7 +137,13 @@ pub fn merge_hits(hits: Vec<FolderHits>, limit: usize) -> Vec<UnifiedMessage> {
     let mut all: Vec<UnifiedMessage> = hits
         .into_iter()
         .flat_map(|h| {
-            let FolderHits { account_id, folder, uid_validity, messages, .. } = h;
+            let FolderHits {
+                account_id,
+                folder,
+                uid_validity,
+                messages,
+                ..
+            } = h;
             messages.into_iter().map(move |summary| UnifiedMessage {
                 account_id: account_id.clone(),
                 folder: folder.clone(),
@@ -117,7 +153,8 @@ pub fn merge_hits(hits: Vec<FolderHits>, limit: usize) -> Vec<UnifiedMessage> {
         })
         .collect();
     all.sort_by(|a, b| {
-        newest_first(&a.summary, &a.account_id, &b.summary, &b.account_id).then_with(|| a.folder.cmp(&b.folder))
+        newest_first(&a.summary, &a.account_id, &b.summary, &b.account_id)
+            .then_with(|| a.folder.cmp(&b.folder))
     });
     all.truncate(limit);
     all
@@ -131,8 +168,14 @@ mod tests {
         SearchFilters::default()
     }
 
-    fn folder(path: &str, role: Option<&str>, selectable: bool) -> Folder {
-        Folder { path: path.into(), name: path.into(), delimiter: Some("/".into()), role: role.map(Into::into), selectable }
+    fn folder(path: &str, role: Option<SpecialRole>, selectable: bool) -> Folder {
+        Folder {
+            path: path.into(),
+            name: path.into(),
+            delimiter: Some("/".into()),
+            role,
+            selectable,
+        }
     }
 
     fn msg(uid: u32, date: &str) -> MessageSummary {
@@ -147,21 +190,41 @@ mod tests {
             answered: false,
             size: 0,
             preview: None,
+            sender_verified: false,
         }
     }
 
-    fn hits(account: &str, folder: &str, validity: u32, messages: Vec<MessageSummary>) -> FolderHits {
-        FolderHits { account_id: account.into(), folder: folder.into(), uid_validity: Some(validity), found: messages.len() as u32, messages }
+    fn hits(
+        account: &str,
+        folder: &str,
+        validity: u32,
+        messages: Vec<MessageSummary>,
+    ) -> FolderHits {
+        FolderHits {
+            account_id: account.into(),
+            folder: folder.into(),
+            uid_validity: Some(validity),
+            found: messages.len() as u32,
+            messages,
+        }
     }
 
     #[test]
     fn query_only_searches_text() {
-        assert_eq!(build_criteria("  invoice ", &filters()).unwrap(), "CHARSET UTF-8 TEXT \"invoice\"");
+        assert_eq!(
+            build_criteria("  invoice ", &filters()).unwrap(),
+            "CHARSET UTF-8 TEXT \"invoice\""
+        );
     }
 
     #[test]
     fn every_filter_is_combined_and_quoted() {
-        let f = SearchFilters { from: Some("a\"b".into()), since: Some("2025-07-01".into()), has_attachments: true, unread: true };
+        let f = SearchFilters {
+            from: Some("a\"b".into()),
+            since: Some("2025-07-01".into()),
+            has_attachments: true,
+            unread: true,
+        };
         assert_eq!(
             build_criteria("hola", &f).unwrap(),
             "CHARSET UTF-8 UNSEEN SINCE 1-Jul-2025 FROM \"a\\\"b\" HEADER Content-Type \"multipart/mixed\" TEXT \"hola\""
@@ -170,13 +233,24 @@ mod tests {
 
     #[test]
     fn filters_alone_are_enough_and_blank_ones_are_ignored() {
-        let f = SearchFilters { from: Some("  ".into()), since: Some("".into()), unread: true, ..filters() };
+        let f = SearchFilters {
+            from: Some("  ".into()),
+            since: Some("".into()),
+            unread: true,
+            ..filters()
+        };
         assert_eq!(build_criteria("", &f).unwrap(), "CHARSET UTF-8 UNSEEN");
     }
 
     #[test]
     fn nothing_to_search_is_rejected() {
-        assert!(matches!(build_criteria("  ", &filters()), Err(AppError::Invalid(_))));
+        assert!(matches!(
+            build_criteria("  ", &filters()),
+            Err(AppError::Rejected {
+                code: invalid::SEARCH_EMPTY,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -185,8 +259,14 @@ mod tests {
         assert_eq!(imap_date("2025-02-09").unwrap(), "9-Feb-2025");
         assert!(imap_date("01/07/2025").is_err());
         assert!(imap_date("2025-13-01").is_err());
-        let bad = SearchFilters { since: Some("x\" ALL".into()), ..filters() };
-        assert!(build_criteria("q", &bad).is_err(), "a date can never inject criteria");
+        let bad = SearchFilters {
+            since: Some("x\" ALL".into()),
+            ..filters()
+        };
+        assert!(
+            build_criteria("q", &bad).is_err(),
+            "a date can never inject criteria"
+        );
     }
 
     #[test]
@@ -197,46 +277,97 @@ mod tests {
 
     #[test]
     fn inbox_scope_searches_only_the_inbox() {
-        let folders = [folder("INBOX", Some("inbox"), true), folder("Work", None, true)];
+        let folders = [
+            folder("INBOX", Some(SpecialRole::Inbox), true),
+            folder("Work", None, true),
+        ];
         assert_eq!(folders_to_search(&folders, SearchScope::Inboxes), ["INBOX"]);
     }
 
     #[test]
     fn all_scope_skips_unselectable_trash_junk_and_all_mail() {
         let folders = [
-            folder("INBOX", Some("inbox"), true),
+            folder("INBOX", Some(SpecialRole::Inbox), true),
             folder("Work", None, true),
             folder("[Gmail]", None, false),
-            folder("Trash", Some("trash"), true),
-            folder("Spam", Some("junk"), true),
-            folder("[Gmail]/All Mail", Some("all"), true),
-            folder("Sent", Some("sent"), true),
+            folder("Trash", Some(SpecialRole::Trash), true),
+            folder("Spam", Some(SpecialRole::Junk), true),
+            folder("[Gmail]/All Mail", Some(SpecialRole::All), true),
+            folder("Sent", Some(SpecialRole::Sent), true),
         ];
-        assert_eq!(folders_to_search(&folders, SearchScope::All), ["INBOX", "Work", "Sent"]);
+        assert_eq!(
+            folders_to_search(&folders, SearchScope::All),
+            ["INBOX", "Work", "Sent"]
+        );
     }
 
     #[test]
     fn all_scope_always_includes_the_inbox() {
-        assert_eq!(folders_to_search(&[folder("Work", None, true)], SearchScope::All), ["INBOX", "Work"]);
+        assert_eq!(
+            folders_to_search(&[folder("Work", None, true)], SearchScope::All),
+            ["INBOX", "Work"]
+        );
     }
 
     #[test]
     fn scope_and_filters_parse_from_the_interface() {
-        assert_eq!(serde_json::from_str::<SearchScope>("\"inboxes\"").unwrap(), SearchScope::Inboxes);
-        assert_eq!(serde_json::from_str::<SearchScope>("\"all\"").unwrap(), SearchScope::All);
+        assert_eq!(
+            serde_json::from_str::<SearchScope>("\"inboxes\"").unwrap(),
+            SearchScope::Inboxes
+        );
+        assert_eq!(
+            serde_json::from_str::<SearchScope>("\"all\"").unwrap(),
+            SearchScope::All
+        );
         assert!(serde_json::from_str::<SearchScope>("\"everything\"").is_err());
-        let f: SearchFilters = serde_json::from_str(r#"{"from":"ana","hasAttachments":true}"#).unwrap();
-        assert_eq!(f, SearchFilters { from: Some("ana".into()), has_attachments: true, ..filters() });
-        assert_eq!(serde_json::from_str::<SearchFilters>("{}").unwrap(), filters());
+        let f: SearchFilters =
+            serde_json::from_str(r#"{"from":"ana","hasAttachments":true}"#).unwrap();
+        assert_eq!(
+            f,
+            SearchFilters {
+                from: Some("ana".into()),
+                has_attachments: true,
+                ..filters()
+            }
+        );
+        assert_eq!(
+            serde_json::from_str::<SearchFilters>("{}").unwrap(),
+            filters()
+        );
     }
 
     #[test]
     fn merge_orders_newest_first_across_folders_and_keeps_identity() {
         let a = hits("a", "INBOX", 7, vec![msg(2, "2025-07-01T00:00:00Z")]);
-        let b = hits("b", "Work", 9, vec![msg(5, "2025-07-03T00:00:00Z"), msg(4, "2025-06-01T00:00:00Z")]);
+        let b = hits(
+            "b",
+            "Work",
+            9,
+            vec![
+                msg(5, "2025-07-03T00:00:00Z"),
+                msg(4, "2025-06-01T00:00:00Z"),
+            ],
+        );
         let merged = merge_hits(vec![a, b], 10);
-        let ids: Vec<_> = merged.iter().map(|m| (m.account_id.as_str(), m.folder.as_str(), m.summary.uid, m.uid_validity)).collect();
-        assert_eq!(ids, [("b", "Work", 5, Some(9)), ("a", "INBOX", 2, Some(7)), ("b", "Work", 4, Some(9))]);
+        let ids: Vec<_> = merged
+            .iter()
+            .map(|m| {
+                (
+                    m.account_id.as_str(),
+                    m.folder.as_str(),
+                    m.summary.uid,
+                    m.uid_validity,
+                )
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("b", "Work", 5, Some(9)),
+                ("a", "INBOX", 2, Some(7)),
+                ("b", "Work", 4, Some(9))
+            ]
+        );
     }
 
     #[test]
@@ -252,6 +383,9 @@ mod tests {
         let a = hits("a", "INBOX", 1, vec![msg(1, "2025-07-01T00:00:00Z")]);
         let b = hits("a", "Archive", 2, vec![msg(1, "2025-07-01T00:00:00Z")]);
         let merged = merge_hits(vec![a, b], 10);
-        assert_eq!(merged.iter().map(|m| m.folder.as_str()).collect::<Vec<_>>(), ["Archive", "INBOX"]);
+        assert_eq!(
+            merged.iter().map(|m| m.folder.as_str()).collect::<Vec<_>>(),
+            ["Archive", "INBOX"]
+        );
     }
 }

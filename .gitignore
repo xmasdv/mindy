@@ -1,35 +1,17 @@
-# Local project tooling
-.atl/
-.playwright-mcp/
+# Node / SvelteKit
+node_modules/
+/build/
+/.svelte-kit/
+/package/
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+/coverage/
+/test-results/
 
-# Noncanonical market research inputs and raw deliverables
-/Mindy Market Demand Investigation.docx
-/mindy_evidence_dataset.csv
-/mindy_evidence_dataset.json
-/mindy_market_demand_report_es.md
-/mindy_research_log.csv
-
-# Vendored upstream source
-/vendor/
-
-# Build and object directories
-/obj-*/
-/objdir-*/
-**/obj-*/
-**/objdir-*/
-/_build/
-/.mozbuild/
-/.mozbuild-state/
-/_virtualenvs/
-
-# Downloaded AI runtimes and models
-/ai/runtimes/
-/ai/models/
-/runtime-downloads/
-/model-downloads/
-*.gguf
-*.onnx
-*.safetensors
+# Rust / Tauri
+/src-tauri/target/
+# Generated at build time (updater overlay config, capability schemas)
+/src-tauri/gen/
 
 # Secrets and local environment
 .env
@@ -41,13 +23,10 @@
 *.pfx
 secrets.*
 
-# Logs and generated reports
+# Logs
 *.log
-/logs/
-/coverage/
-/test-results/
 
-# Editors, operating systems, and caches
+# Editors and operating systems
 .DS_Store
 Thumbs.db
 Desktop.ini
@@ -56,20 +35,11 @@ Desktop.ini
 *~
 .idea/
 .vscode/
-.cache/
-__pycache__/
-*.py[cod]
-.DS_Store
-node_modules
-/build
-/.svelte-kit
-/package
-.env
-.env.*
-!.env.example
-vite.config.js.timestamp-*
-vite.config.ts.timestamp-*
 
-# Rust
-/src-tauri/target/
-/src-tauri/gen/
+# Local-only, never published
+/.worktrees/
+/odd/
+/design/
+/.backup/
+/.engram/
+/build-env.cmd

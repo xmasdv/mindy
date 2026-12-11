@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DiscoveredSettings } from "./autodiscover";
+import type { ApiCommand } from "./commands";
 import type { DeleteOutcome } from "./delete-confirm";
 import type {
   Account,
@@ -10,10 +11,13 @@ import type {
   FlagName,
   Folder,
   FolderSnapshot,
+  FolderRef,
   FolderStatus,
   GeneralSettings,
   MailChangedEvent,
+  MessageRef,
   MoveResult,
+  SendResult,
   MessageDetail,
   MessagePage,
   CachedPage,
@@ -50,7 +54,7 @@ export const PAGE_SIZE = 50;
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 /** Backend errors serialize to a readable string; normalize anything else. */
-export function errorMessage(error: unknown): string {
+function errorMessage(error: unknown): string {
   if (typeof error === "string") return error;
   if (error instanceof Error) return error.message;
   if (error && typeof error === "object" && "message" in error) {
@@ -63,7 +67,19 @@ export function errorMessage(error: unknown): string {
   }
 }
 
-async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+/**
+ * Typed IPC errors (`{ kind, detail?, retryAfter?, message }`) keep their fields on the thrown
+ * Error so `errorKind`/`userMessage` can read them; anything else becomes a plain Error.
+ */
+function toError(error: unknown): Error {
+  if (error && typeof error === "object" && typeof (error as { kind?: unknown }).kind === "string") {
+    const { message, ...fields } = error as { message?: unknown };
+    return Object.assign(new Error(typeof message === "string" ? message : ""), fields);
+  }
+  return new Error(errorMessage(error));
+}
+
+async function call<T>(command: ApiCommand, args?: Record<string, unknown>): Promise<T> {
   // Strip Svelte state proxies so the IPC layer receives plain data.
   const plain = args ? (JSON.parse(JSON.stringify(args)) as Record<string, unknown>) : undefined;
   try {
@@ -74,7 +90,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
       return (await mockInvoke(command, plain ?? {})) as T;
     }
   } catch (error) {
-    throw new Error(errorMessage(error));
+    throw toError(error);
   }
   throw new Error("Mindy must run inside its desktop app.");
 }
@@ -99,12 +115,14 @@ export const api = {
   renameFolder: (accountId: string, folder: string, name: string) => call<null>("rename_folder", { accountId, folder, name }),
   deleteFolder: (accountId: string, folder: string) => call<null>("delete_folder", { accountId, folder }),
   moveFolder: (accountId: string, folder: string, parent: string | null) => call<null>("move_folder", { accountId, folder, parent }),
-  /** Permanently deletes every message of a Trash or Junk folder; returns how many. */
-  /** The count and UIDVALIDITY the "empty folder" confirmation is bound to. */
+  /** The count, UIDVALIDITY and highest UID (`maxUid`) the "empty folder" confirmation is bound to. */
   folderSnapshot: (accountId: string, folder: string) => call<FolderSnapshot>("folder_snapshot", { accountId, folder }),
-  /** `expectedUidValidity` is required: the server refuses when the folder is not the one confirmed. */
-  emptyFolder: (accountId: string, folder: string, expectedUidValidity: number) =>
-    call<number>("empty_folder", { accountId, folder, expectedUidValidity }),
+  /**
+   * Permanently deletes the messages of a Trash or Junk folder; returns how many. Only the generation in
+   * `folder.uidValidity` and the UIDs up to `maxUid` (both from the snapshot the user confirmed) are touched.
+   */
+  emptyFolder: (folder: FolderRef, maxUid: number) => call<number>("empty_folder", { folder, maxUid }),
+  /** Marks every unread message of the folder as read; returns how many. Not destructive, so it takes no generation. */
   markFolderRead: (accountId: string, folder: string) => call<number>("mark_folder_read", { accountId, folder }),
   listMessages: (accountId: string, folder: string, page: number, pageSize = PAGE_SIZE) =>
     call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
@@ -128,7 +146,10 @@ export const api = {
   setTaskbarBadge: (count: number) => call<null>("set_taskbar_badge", { count }),
   getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
   setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
-  /** The sender's brand logo as a data URI (null: none, lookups off, or unusable address). */
+  /**
+   * The brand logo of an address's organisational domain as a data URI (null: none, or lookups off). No mail
+   * server is contacted: ask only for rows whose `senderVerified` is true and that are on screen.
+   */
   getSenderLogo: (email: string) => call<string | null>("get_sender_logo", { email }),
   getBrandLogosEnabled: () => call<boolean>("get_brand_logos_enabled"),
   setBrandLogosEnabled: (enabled: boolean) => call<null>("set_brand_logos_enabled", { enabled }),
@@ -144,42 +165,37 @@ export const api = {
   setTrayUnread: (count: number) => call<null>("set_tray_unread", { count }),
   searchMessages: (accountId: string, folder: string, query: string) =>
     call<MessagePage>("search_messages", { accountId, folder, query }),
-  /** `expectedUidValidity`: the server refuses when the folder was recreated since the list was read. */
-  getMessage: (accountId: string, folder: string, uid: number, allowRemoteImages = false, expectedUidValidity: number | null = null) =>
-    call<MessageDetail>("get_message", { accountId, folder, uid, allowRemoteImages, expectedUidValidity }),
-  getPrintMessage: (accountId: string, folder: string, uid: number) =>
-    call<MessageDetail>("get_print_message", { accountId, folder, uid }),
-  exportMessage: (accountId: string, folder: string, uid: number) =>
-    call<string | null>("export_message", { accountId, folder, uid }),
+  /** Every message command takes a `MessageRef`: the server refuses a stale `uidValidity` with `stale_folder`. */
+  getMessage: (message: MessageRef, allowRemoteImages = false) => call<MessageDetail>("get_message", { message, allowRemoteImages }),
+  getPrintMessage: (message: MessageRef) => call<MessageDetail>("get_print_message", { message }),
+  exportMessage: (message: MessageRef) => call<string | null>("export_message", { message }),
   listTrustedSenders: () => call<string[]>("list_trusted_senders"),
   trustSender: (email: string) => call<null>("trust_sender", { email }),
-  untrustSender: (email: string) => call<null>("untrust_sender", { email }),
-  setFlag: (accountId: string, folder: string, uids: number[], flag: FlagName, enabled: boolean) =>
-    call<null>("set_flag", { accountId, folder, uids, flag, enabled }),
-  moveMessages: (accountId: string, folder: string, uids: number[], target: string) =>
-    call<null>("move_messages", { accountId, folder, uids, target }),
-  /** Copies each message to a folder of another account, then removes the original. One result per UID. */
-  /** `expectedUidValidity`: the generation of the source list; the server refuses another one. */
-  moveAcrossAccounts: (sourceAccountId: string, sourceFolder: string, uids: number[], expectedUidValidity: number, targetAccountId: string, targetFolder: string) =>
-    call<MoveResult[]>("move_across_accounts", { sourceAccountId, sourceFolder, uids, expectedUidValidity, targetAccountId, targetFolder }),
-  /** Resolves to what the server really did: moved to Trash, or removed for good. */
-  /** `allowPermanent` is only true after the user confirmed: without it the server refuses to delete for good. */
-  /** A permanent delete also needs `expectedUidValidity` (the generation the UIDs were listed under). */
-  deleteMessages: (accountId: string, folder: string, uids: number[], allowPermanent = false, expectedUidValidity: number | null = null) =>
-    call<DeleteOutcome | null>("delete_messages", { accountId, folder, uids, allowPermanent, expectedUidValidity }),
+  /** Removes every listed sender in one step (all or none). */
+  untrustSenders: (emails: string[]) => call<null>("untrust_senders", { emails }),
+  /** All messages must be of one folder generation (one `select_bound`); `flag` is one of `seen`, `flagged`, `answered`. */
+  setFlag: (messages: MessageRef[], flag: FlagName, enabled: boolean) => call<null>("set_flag", { messages, flag, enabled }),
+  moveMessages: (messages: MessageRef[], target: string) => call<null>("move_messages", { messages, target }),
+  /** Copies each message to a folder of another account, then removes the original. One result per message. */
+  moveAcrossAccounts: (messages: MessageRef[], targetAccountId: string, targetFolder: string) =>
+    call<MoveResult[]>("move_across_accounts", { messages, targetAccountId, targetFolder }),
+  /**
+   * Resolves to what the server really did: moved to Trash, or removed for good.
+   * `allowPermanent` is only true after the user confirmed: without it the server refuses to delete for good.
+   */
+  deleteMessages: (messages: MessageRef[], allowPermanent = false) =>
+    call<DeleteOutcome | null>("delete_messages", { messages, allowPermanent }),
   /** Es spam (move to Junk, mark read, $Junk when allowed) or No es spam (back to INBOX, $NotJunk). */
-  reportSpam: (accountId: string, folder: string, uids: number[], expectedUidValidity: number, spam: boolean) =>
-    call<null>("report_spam", { accountId, folder, uids, expectedUidValidity, spam }),
-  sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
-  saveAttachment: (accountId: string, folder: string, uid: number, index: number) =>
-    call<string | null>("save_attachment", { accountId, folder, uid, index }),
-  openAttachment: (accountId: string, folder: string, uid: number, index: number, expectedUidValidity: number | null) =>
-    call<null>("open_attachment", { accountId, folder, uid, index, expectedUidValidity }),
+  reportSpam: (messages: MessageRef[], spam: boolean) => call<null>("report_spam", { messages, spam }),
+  /** Sends; with `message.source` set (a reply) the backend also stores \Answered on it and says whether it did. */
+  sendMessage: (message: OutgoingMessage) => call<SendResult>("send_message", { message }),
+  saveAttachment: (message: MessageRef, index: number) => call<string | null>("save_attachment", { message, index }),
+  openAttachment: (message: MessageRef, index: number) => call<null>("open_attachment", { message, index }),
   saveDraft: (message: OutgoingMessage, previous: DraftRef | null) =>
     call<DraftSaved>("save_draft", { message, previous }),
-  getDraft: (accountId: string, uid: number, allowRemoteImages = false) =>
-    call<DraftDetail>("get_draft", { accountId, uid, allowRemoteImages }),
-  deleteDraft: (accountId: string, draft: DraftRef) => call<boolean>("delete_draft", { accountId, draft }),
+  getDraft: (draft: DraftRef, allowRemoteImages = false) => call<DraftDetail>("get_draft", { draft, allowRemoteImages }),
+  /** `draft` is the ref of the message in the account's Drafts folder; one of another generation is refused (`stale_folder`). */
+  deleteDraft: (draft: DraftRef) => call<boolean>("delete_draft", { draft }),
   pickAttachments: () => call<AttachmentFile[]>("pick_attachments"),
   describeAttachments: (paths: string[]) => call<AttachmentFile[]>("describe_attachments", { paths }),
   listIdentities: (accountId: string) => call<Identity[]>("list_identities", { accountId }),
@@ -222,9 +238,11 @@ export async function onMailEvents(handlers: {
 export async function onShellEvents(handlers: {
   openMessage: (target: OpenMessageTarget) => void;
   compose: () => void;
+  quitRequested?: () => void;
 }): Promise<() => void> {
   if (!isTauri) return () => {};
   const offs = await Promise.all([
+    listen<null>("shell:quit-requested", () => handlers.quitRequested?.()),
     listen<OpenMessageTarget>("shell:open-message", (e) => handlers.openMessage(e.payload)),
     listen<null>("shell:compose", () => handlers.compose()),
   ]);

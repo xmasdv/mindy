@@ -2,24 +2,28 @@
 //! message headers into the encrypted local index (see `cache.rs`) when that
 //! is switched on.
 
-
 use async_imap::imap_proto::{MailboxDatum, Response, Status};
 use async_imap::types::{Fetch, Flag, Mailbox, NameAttribute};
-use std::cmp::Reverse;
 use async_imap::{Authenticator, Client, Session};
 use futures::TryStreamExt;
+use std::cmp::Reverse;
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 
-use crate::cache::{newest_new_uids, CacheSync, Delta, FlagUpdate, FolderIndex, Presence, MAX_NEW_FETCH};
+use crate::cache::{
+    CacheSync, Delta, FlagUpdate, FolderIndex, MAX_NEW_FETCH, Presence, newest_new_uids,
+};
 use crate::compose::FileAttachment;
-use crate::error::{AppError, AppResult};
+use crate::drafts::Stream;
+use crate::error::{AppError, AppResult, Capability, NetCause, invalid, not_found};
+use crate::message_ref::{FolderRef, MessageRef};
 use crate::model::{
-    Account, Address, AttachmentInfo, Folder, FolderStatus, MessageDetail, MessagePage, MessageSummary,
-    RemoteImages, Security,
+    Account, Address, AttachmentInfo, Folder, FolderSnapshot, FolderStatus, MessageDetail,
+    MessageFlag, MessagePage, MessageSummary, RemoteImages, Security, SpecialFolders, SpecialRole,
+    same_mailbox,
 };
 use crate::notifications::NewMessage;
-use crate::paging::{offset_sequence, page_sequence};
+use crate::paging::offset_sequence;
 use crate::sanitize::{sanitize_html_with, text_to_html};
 
 pub type ImapSession = Session<TlsStream<TcpStream>>;
@@ -31,7 +35,6 @@ pub enum Credential {
     Bearer(String),
 }
 
-
 struct XOAuth2(String);
 
 impl Authenticator for XOAuth2 {
@@ -42,12 +45,23 @@ impl Authenticator for XOAuth2 {
 }
 
 async fn tls_wrap(host: &str, tcp: TcpStream) -> AppResult<TlsStream<TcpStream>> {
-    let name = rustls::pki_types::ServerName::try_from(host.to_owned())
-        .map_err(|_| AppError::Invalid(format!("Invalid server name: {host}")))?;
+    let name = rustls::pki_types::ServerName::try_from(host.to_owned()).map_err(|_| {
+        AppError::rejected(
+            invalid::SERVER_NAME_INVALID,
+            format!("Invalid server name: {host}"),
+        )
+    })?;
     crate::tls::connector()
         .connect(name, tcp)
         .await
-        .map_err(|e| AppError::Network(format!("TLS with {host} failed: {e}")))
+        .map_err(|e| {
+            // A handshake that fails for want of a network keeps that cause; anything else is TLS.
+            let cause = match NetCause::of_io(e.kind()) {
+                NetCause::Other => NetCause::Tls,
+                network => network,
+            };
+            AppError::network(cause, format!("TLS with {host} failed: {e}"))
+        })
 }
 
 /// Asks the OS to probe idle connections so a silently dropped link (sleep,
@@ -67,27 +81,27 @@ pub async fn connect(account: &Account, credential: &Credential) -> AppResult<Im
         TcpStream::connect((host, account.imap.port)),
     )
     .await
-    .map_err(|_| AppError::Network(format!("{host} {}", crate::host_guard::NO_ANSWER)))??;
+    .map_err(|_| AppError::network(NetCause::NoAnswer, format!("{host} did not answer")))??;
     enable_keepalive(&tcp);
 
     let stream = match account.imap.security {
         Security::Tls => tls_wrap(host, tcp).await?,
         Security::StartTls => {
             let mut plain = Client::new(tcp);
-            plain
-                .read_response()
-                .await?
-                .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
+            plain.read_response().await?.ok_or_else(AppError::closed)?;
             plain.run_command_and_check_ok("STARTTLS", None).await?;
             tls_wrap(host, plain.into_inner()).await?
         }
     };
 
     let mut client = Client::new(stream);
-    client
-        .read_response()
-        .await?
-        .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
+    // The greeting arrives once per connection: right after the TLS handshake
+    // for implicit TLS, but before STARTTLS (already read above) otherwise. A
+    // server never sends a second one after the upgrade, so waiting for it
+    // would hang until the connect limit.
+    if greeting_follows_handshake(&account.imap.security) {
+        client.read_response().await?.ok_or_else(AppError::closed)?;
+    }
 
     let session = match credential {
         Credential::Password(password) => client
@@ -103,6 +117,12 @@ pub async fn connect(account: &Account, credential: &Credential) -> AppResult<Im
             .map_err(|(e, _)| AppError::Auth(error_text(e)))?,
     };
     Ok(session)
+}
+
+/// Whether the server's greeting is still unread once TLS is up: yes for
+/// implicit TLS, no after STARTTLS (the greeting came before the upgrade).
+fn greeting_follows_handshake(security: &Security) -> bool {
+    matches!(security, Security::Tls)
 }
 
 fn error_text(err: async_imap::error::Error) -> String {
@@ -138,18 +158,18 @@ pub fn quote(value: &str) -> String {
     format!("\"{escaped}\"")
 }
 
-fn role_of(name: &str, attributes: &[NameAttribute<'_>]) -> Option<String> {
+fn role_of(name: &str, attributes: &[NameAttribute<'_>]) -> Option<SpecialRole> {
     if name.eq_ignore_ascii_case("INBOX") {
-        return Some("inbox".into());
+        return Some(SpecialRole::Inbox);
     }
     attributes.iter().find_map(|a| match a {
-        NameAttribute::Sent => Some("sent".into()),
-        NameAttribute::Drafts => Some("drafts".into()),
-        NameAttribute::Trash => Some("trash".into()),
-        NameAttribute::Junk => Some("junk".into()),
-        NameAttribute::Archive => Some("archive".into()),
-        NameAttribute::All => Some("all".into()),
-        NameAttribute::Flagged => Some("flagged".into()),
+        NameAttribute::Sent => Some(SpecialRole::Sent),
+        NameAttribute::Drafts => Some(SpecialRole::Drafts),
+        NameAttribute::Trash => Some(SpecialRole::Trash),
+        NameAttribute::Junk => Some(SpecialRole::Junk),
+        NameAttribute::Archive => Some(SpecialRole::Archive),
+        NameAttribute::All => Some(SpecialRole::All),
+        NameAttribute::Flagged => Some(SpecialRole::Flagged),
         _ => None,
     })
 }
@@ -178,26 +198,84 @@ pub fn fold_name(value: &str) -> String {
 
 /// Common folder names per role (en, es, pt, it, fr, de, nl and provider
 /// variants). Compared through [`fold_name`], so accents and case do not matter.
-const NAME_ROLES: &[(&str, &[&str])] = &[
-    ("trash", &[
-        "Trash", "Deleted Items", "Deleted Messages", "Bin", "Papelera", "Elementos eliminados",
-        "Lixeira", "Lixo", "Itens excluídos", "Cestino", "Posta eliminata", "Corbeille",
-        "Éléments supprimés", "Papierkorb", "Gelöschte Elemente", "Prullenbak", "Verwijderde items",
-    ]),
-    ("junk", &[
-        "Junk", "Junk E-mail", "Junk Email", "Spam", "Bulk Mail", "Correo no deseado",
-        "Lixo eletrônico", "Posta indesiderata", "Courrier indésirable", "Indésirables",
-        "Junk-E-Mail", "Ongewenste e-mail",
-    ]),
-    ("drafts", &[
-        "Drafts", "Draft", "Borradores", "Rascunhos", "Bozze", "Brouillons", "Entwürfe", "Concepten",
-    ]),
-    ("sent", &[
-        "Sent", "Sent Items", "Sent Mail", "Sent Messages", "Enviados", "Elementos enviados",
-        "Itens enviados", "Posta inviata", "Inviati", "Éléments envoyés", "Envoyés",
-        "Gesendete Elemente", "Gesendet", "Verzonden items",
-    ]),
-    ("archive", &["Archive", "Archives", "Archivo", "Arquivo", "Archivio", "Archiv", "Archief"]),
+const NAME_ROLES: &[(SpecialRole, &[&str])] = &[
+    (
+        SpecialRole::Trash,
+        &[
+            "Trash",
+            "Deleted Items",
+            "Deleted Messages",
+            "Bin",
+            "Papelera",
+            "Elementos eliminados",
+            "Lixeira",
+            "Lixo",
+            "Itens excluídos",
+            "Cestino",
+            "Posta eliminata",
+            "Corbeille",
+            "Éléments supprimés",
+            "Papierkorb",
+            "Gelöschte Elemente",
+            "Prullenbak",
+            "Verwijderde items",
+        ],
+    ),
+    (
+        SpecialRole::Junk,
+        &[
+            "Junk",
+            "Junk E-mail",
+            "Junk Email",
+            "Spam",
+            "Bulk Mail",
+            "Correo no deseado",
+            "Lixo eletrônico",
+            "Posta indesiderata",
+            "Courrier indésirable",
+            "Indésirables",
+            "Junk-E-Mail",
+            "Ongewenste e-mail",
+        ],
+    ),
+    (
+        SpecialRole::Drafts,
+        &[
+            "Drafts",
+            "Draft",
+            "Borradores",
+            "Rascunhos",
+            "Bozze",
+            "Brouillons",
+            "Entwürfe",
+            "Concepten",
+        ],
+    ),
+    (
+        SpecialRole::Sent,
+        &[
+            "Sent",
+            "Sent Items",
+            "Sent Mail",
+            "Sent Messages",
+            "Enviados",
+            "Elementos enviados",
+            "Itens enviados",
+            "Posta inviata",
+            "Inviati",
+            "Éléments envoyés",
+            "Envoyés",
+            "Gesendete Elemente",
+            "Gesendet",
+            "Verzonden items",
+        ],
+    ),
+    (
+        SpecialRole::Archive,
+        &[
+            "Archive", "Archives", "Archivo", "Arquivo", "Archivio", "Archiv", "Archief",
+        ],
+    ),
 ];
 
 /// Strips a leading `prefix` + the server's advertised delimiter
@@ -215,7 +293,7 @@ fn strip_container<'a>(path: &'a str, prefix: &str, delimiter: Option<&str>) -> 
 /// The role a folder's *name* suggests, for servers that give no SPECIAL-USE
 /// flag. Only a top-level folder, one directly under `INBOX` (joined with the server's advertised delimiter) or
 /// one inside `[Gmail]`/`[Google Mail]` qualifies: "Projects/Sent" never does.
-pub fn name_role(path: &str, delimiter: Option<&str>) -> Option<&'static str> {
+pub fn name_role(path: &str, delimiter: Option<&str>) -> Option<SpecialRole> {
     let rest = ["INBOX", "[Gmail]", "[Google Mail]"]
         .iter()
         .find_map(|prefix| strip_container(path, prefix, delimiter))
@@ -235,20 +313,28 @@ pub fn name_role(path: &str, delimiter: Option<&str>) -> Option<&'static str> {
 /// when several names match one role the shallowest, then shortest, path wins.
 pub fn assign_name_roles(folders: &mut [Folder]) {
     for (role, _) in NAME_ROLES {
-        if folders.iter().any(|f| f.role.as_deref() == Some(role)) {
+        if folders.iter().any(|f| f.role == Some(*role)) {
             continue;
         }
         let best = folders
             .iter()
             .enumerate()
-            .filter(|(_, f)| f.role.is_none() && f.selectable && name_role(&f.path, f.delimiter.as_deref()) == Some(role))
+            .filter(|(_, f)| {
+                f.role.is_none()
+                    && f.selectable
+                    && name_role(&f.path, f.delimiter.as_deref()) == Some(*role)
+            })
             .min_by_key(|(_, f)| {
-                let depth = f.delimiter.as_deref().filter(|d| !d.is_empty()).map_or(0, |d| f.path.matches(d).count());
+                let depth = f
+                    .delimiter
+                    .as_deref()
+                    .filter(|d| !d.is_empty())
+                    .map_or(0, |d| f.path.matches(d).count());
                 (depth, f.path.len(), f.path.clone())
             })
             .map(|(i, _)| i);
         if let Some(i) = best {
-            folders[i].role = Some((*role).to_owned());
+            folders[i].role = Some(*role);
         }
     }
 }
@@ -257,14 +343,14 @@ pub fn assign_name_roles(folders: &mut [Folder]) {
 /// SPECIAL-USE > name table. A mapped role is taken away from whatever folder
 /// had it and given to the chosen one. A mapping that points at a folder that
 /// no longer exists, is not selectable or is the INBOX is ignored (automatic).
-pub fn apply_special_folders(folders: &mut [Folder], mapping: &crate::model::SpecialFolders) {
+pub fn apply_special_folders(folders: &mut [Folder], mapping: &SpecialFolders) {
     // Fail closed: a path the mapping gives to two or more roles serves none of
     // them, and those roles resolve as unknown (the user is asked) rather than
     // letting the last one win.
     let conflicted = mapping.conflicts();
     for (role, _) in &conflicted {
         for f in folders.iter_mut() {
-            if f.role.as_deref() == Some(*role) {
+            if f.role == Some(*role) {
                 f.role = None;
             }
         }
@@ -272,31 +358,50 @@ pub fn apply_special_folders(folders: &mut [Folder], mapping: &crate::model::Spe
     // The contested path itself serves no role at all, neither the manual
     // ones nor one the server flagged or its name suggests.
     for (_, path) in &conflicted {
-        for f in folders.iter_mut().filter(|f| crate::model::same_mailbox(&f.path, path) && f.role.as_deref() != Some("inbox")) {
+        for f in folders
+            .iter_mut()
+            .filter(|f| same_mailbox(&f.path, path) && f.role != Some(SpecialRole::Inbox))
+        {
             f.role = None;
         }
     }
-    for role in crate::model::SPECIAL_ROLES {
+    for role in SpecialRole::MAPPABLE {
         if conflicted.iter().any(|(r, _)| *r == role) {
             continue;
         }
-        let Some(path) = mapping.get(role) else { continue };
-        let Some(target) = folders.iter().position(|f| f.path == path && f.selectable && f.role.as_deref() != Some("inbox")) else { continue };
+        let Some(path) = mapping.get(role) else {
+            continue;
+        };
+        let Some(target) = folders
+            .iter()
+            .position(|f| f.path == path && f.selectable && f.role != Some(SpecialRole::Inbox))
+        else {
+            continue;
+        };
         for f in folders.iter_mut() {
-            if f.role.as_deref() == Some(role) {
+            if f.role == Some(role) {
                 f.role = None;
             }
         }
-        folders[target].role = Some(role.to_owned());
+        folders[target].role = Some(role);
     }
 }
 
 /// Refuses a source folder whose path the manual mapping gives to two or more
 /// roles: its role is unresolved, so no message action may touch it until the
 /// user fixes Carpetas especiales. Called before any SELECT or mutation.
-pub fn ensure_source_not_contested(mapping: &crate::model::SpecialFolders, folder: &str) -> AppResult<()> {
-    if mapping.conflicts().iter().any(|(_, path)| crate::model::same_mailbox(path, folder)) {
-        return Err(AppError::Invalid(format!("“{folder}” is assigned to more than one special role; fix Carpetas especiales first")));
+pub fn ensure_source_not_contested(mapping: &SpecialFolders, folder: &str) -> AppResult<()> {
+    if mapping
+        .conflicts()
+        .iter()
+        .any(|(_, path)| same_mailbox(path, folder))
+    {
+        return Err(AppError::rejected(
+            invalid::SPECIAL_FOLDER_CONTESTED,
+            format!(
+                "“{folder}” is assigned to more than one special role; fix Carpetas especiales first"
+            ),
+        ));
     }
     Ok(())
 }
@@ -310,41 +415,83 @@ pub enum DeletePlan {
     ExpungeInPlace,
 }
 
+/// THE role lookup: the selectable folder that resolved to `role` (the list
+/// comes from [`list_folders_mapped`], so manual mapping, SPECIAL-USE and names
+/// are already applied). Every action that needs a special folder asks here.
+pub fn by_role(folders: &[Folder], role: SpecialRole) -> Option<&Folder> {
+    folders
+        .iter()
+        .find(|f| f.role == Some(role) && f.selectable)
+}
+
+/// [`by_role`], or the error that makes the interface ask the user for the folder.
+pub fn require_role(folders: &[Folder], role: SpecialRole) -> AppResult<&Folder> {
+    by_role(folders, role).ok_or(AppError::SpecialFolderMissing(role))
+}
+
+/// Whether `path` resolved to the Junk role among `folders`.
+pub fn is_junk(folders: &[Folder], path: &str) -> bool {
+    role_at(folders, path) == Some(SpecialRole::Junk)
+}
+
+/// The role `path` resolved to, when it has one.
+pub fn role_at(folders: &[Folder], path: &str) -> Option<SpecialRole> {
+    folders.iter().find(|f| f.path == path).and_then(|f| f.role)
+}
+
 /// Decides where deleted mail goes. Without a known Trash nothing may happen:
 /// the caller gets [`AppError::SpecialFolderMissing`] and asks the user.
 pub fn delete_plan(folders: &[Folder], folder: &str) -> AppResult<DeletePlan> {
-    let trash = folders.iter().find(|f| f.role.as_deref() == Some("trash") && f.selectable);
-    match trash {
-        Some(t) if t.path == folder => Ok(DeletePlan::ExpungeInPlace),
-        Some(t) => Ok(DeletePlan::MoveTo(t.path.clone())),
-        None => Err(AppError::SpecialFolderMissing("trash".into())),
+    let trash = require_role(folders, SpecialRole::Trash)?;
+    if trash.path == folder {
+        Ok(DeletePlan::ExpungeInPlace)
+    } else {
+        Ok(DeletePlan::MoveTo(trash.path.clone()))
     }
 }
 
 /// The new full path for moving `folder` under `parent` (`None` = account root),
 /// keeping its own name and using the server's hierarchy delimiter.
-pub fn move_target(folder: &str, parent: Option<&str>, delimiter: Option<&str>) -> AppResult<String> {
-    let invalid = |m: &str| AppError::Invalid(m.into());
+pub fn move_target(
+    folder: &str,
+    parent: Option<&str>,
+    delimiter: Option<&str>,
+) -> AppResult<String> {
     let leaf = match delimiter.filter(|d| !d.is_empty()) {
         Some(d) => folder.rsplit(d).next().unwrap_or(folder),
         None => folder,
     };
     if leaf.trim().is_empty() {
-        return Err(invalid("Invalid folder path"));
+        return Err(AppError::rejected(
+            invalid::FOLDER_INVALID,
+            "Invalid folder path",
+        ));
     }
     let Some(parent) = parent.filter(|p| !p.is_empty()) else {
         return Ok(leaf.to_owned());
     };
-    let d = delimiter.filter(|d| !d.is_empty()).ok_or_else(|| invalid("This server has no folder hierarchy"))?;
-    if parent == folder || parent.strip_prefix(folder).is_some_and(|r| r.starts_with(d)) {
-        return Err(invalid("A folder cannot be moved into itself"));
+    let d = delimiter.filter(|d| !d.is_empty()).ok_or_else(|| {
+        AppError::rejected(
+            invalid::FOLDER_SERVER,
+            "This server has no folder hierarchy",
+        )
+    })?;
+    if parent == folder
+        || parent
+            .strip_prefix(folder)
+            .is_some_and(|r| r.starts_with(d))
+    {
+        return Err(AppError::rejected(
+            invalid::FOLDER_INTO_ITSELF,
+            "A folder cannot be moved into itself",
+        ));
     }
     Ok(format!("{parent}{d}{leaf}"))
 }
 
 /// Only Trash and Junk may be emptied.
-pub fn can_empty(role: Option<&str>) -> bool {
-    matches!(role, Some("trash" | "junk"))
+pub fn can_empty(role: Option<SpecialRole>) -> bool {
+    matches!(role, Some(SpecialRole::Trash | SpecialRole::Junk))
 }
 
 /// Compresses UIDs into IMAP ranges ("1:3,7,9:10").
@@ -361,88 +508,113 @@ pub fn uid_ranges(uids: &[u32]) -> String {
             i += 1;
             end = sorted[i];
         }
-        parts.push(if start == end { start.to_string() } else { format!("{start}:{end}") });
+        parts.push(if start == end {
+            start.to_string()
+        } else {
+            format!("{start}:{end}")
+        });
         i += 1;
     }
     parts.join(",")
 }
 
-/// A plain EXPUNGE removes every `\Deleted` message of the selected folder, so
-/// it is allowed only when a fresh SELECT shows the same UIDVALIDITY the UIDs
-/// were marked under.
-pub fn plain_expunge_allowed(marked_under: Option<u32>, now: Option<u32>) -> AppResult<()> {
-    match marked_under {
-        Some(v) => validity_matches(v, now),
-        None => Err(AppError::Imap("The server did not report UIDVALIDITY; refusing to expunge".into())),
-    }
-}
-
 /// Moves a folder under another parent (or the root) with one RENAME.
-pub async fn move_folder(session: &mut ImapSession, folder: &str, parent: Option<&str>, mapping: &crate::model::SpecialFolders) -> AppResult<()> {
+pub async fn move_folder(
+    session: &mut ImapSession,
+    folder: &str,
+    parent: Option<&str>,
+    mapping: &SpecialFolders,
+) -> AppResult<()> {
     let folders = list_folders_mapped(session, mapping).await?;
-    let delimiter = folders.iter().find(|f| f.path == folder).and_then(|f| f.delimiter.clone());
+    let delimiter = folders
+        .iter()
+        .find(|f| f.path == folder)
+        .and_then(|f| f.delimiter.clone());
     let target = move_target(folder, parent, delimiter.as_deref())?;
     if target == folder {
         return Ok(());
     }
-    mutate_folder_on(session, crate::folder_management::Mutation::Rename(folder, &target), mapping).await
+    mutate_folder(
+        session,
+        crate::folder_management::Mutation::Rename(folder, &target),
+        mapping,
+    )
+    .await
 }
 
-/// The message count and UIDVALIDITY of a folder, read without changing it
-/// (EXAMINE). The "empty folder" confirmation captures these and
-/// [`empty_folder`] refuses to run on a different mailbox generation.
-pub async fn folder_snapshot<S: crate::drafts::Stream>(session: &mut Session<S>, folder: &str) -> AppResult<(u32, Option<u32>)> {
-    let mailbox = session.examine(folder).await?;
-    Ok((mailbox.exists, mailbox.uid_validity))
-}
-
-/// Permanently deletes every message of the *currently resolved* Trash or Junk
-/// folder (manual mapping > SPECIAL-USE > names); returns how many. The
-/// UIDVALIDITY the user confirmed is required: the folder is selected again
-/// and any other generation is refused before a single flag is set.
-pub async fn empty_folder<S: crate::drafts::Stream>(
+/// The message count, UIDVALIDITY and highest UID of a folder, read without
+/// changing it (EXAMINE). The "empty folder" confirmation captures these and
+/// [`empty_folder`] only ever touches that generation and those UIDs.
+pub async fn folder_snapshot<S: Stream>(
     session: &mut Session<S>,
     folder: &str,
-    expected_validity: u32,
-    mapping: &crate::model::SpecialFolders,
+) -> AppResult<FolderSnapshot> {
+    let mailbox = session.examine(folder).await?;
+    let uid_validity = mailbox.uid_validity.ok_or_else(|| {
+        AppError::Imap("The server did not report UIDVALIDITY for this folder".into())
+    })?;
+    // Anything that arrives later gets a UID of at least UIDNEXT, above this bound.
+    let max_uid = match mailbox.uid_next {
+        Some(next) => next.saturating_sub(1),
+        None => highest_uid(session).await?,
+    };
+    Ok(FolderSnapshot {
+        count: mailbox.exists,
+        uid_validity,
+        max_uid,
+    })
+}
+
+/// Permanently deletes the messages of the *currently resolved* Trash or Junk
+/// folder (manual mapping > SPECIAL-USE > names) that the user confirmed:
+/// those with UID `1..=max_uid` of the confirmed generation. Returns how many.
+/// The folder is selected through [`select_bound`], so another generation is
+/// refused before a single flag is set, and mail that arrived after the
+/// confirmation (a higher UID) is never touched. Needs UIDPLUS: a mailbox-wide
+/// EXPUNGE could not honour that bound.
+pub async fn empty_folder<S: Stream>(
+    session: &mut Session<S>,
+    folder: &FolderRef,
+    max_uid: u32,
+    mapping: &SpecialFolders,
 ) -> AppResult<u32> {
-    if mapping.conflicts().iter().any(|(_, path)| crate::model::same_mailbox(path, folder)) {
-        return Err(AppError::Invalid("This folder is assigned to more than one special role; fix Carpetas especiales first".into()));
-    }
+    ensure_source_not_contested(mapping, &folder.folder)?;
     let folders = list_folders_mapped(session, mapping).await?;
-    let role = folders.iter().find(|f| f.path == folder).and_then(|f| f.role.as_deref());
-    if !can_empty(role) {
-        return Err(AppError::Invalid("Only Trash and Junk folders can be emptied".into()));
+    if !can_empty(role_at(&folders, &folder.folder)) {
+        return Err(AppError::rejected(
+            invalid::FOLDER_NOT_EMPTYABLE,
+            "Only Trash and Junk folders can be emptied",
+        ));
     }
-    let caps = session.capabilities().await?;
-    let mailbox = session.select(folder).await?;
-    let validity = mailbox.uid_validity;
-    validity_matches(expected_validity, validity)?;
-    let uids: Vec<u32> = session.uid_search("ALL").await?.into_iter().collect();
+    let bound = bind_for_removal(session, folder).await?;
+    if max_uid == 0 {
+        return Ok(0);
+    }
+    let uids: Vec<u32> = session
+        .uid_search(format!("UID 1:{max_uid}"))
+        .await?
+        .into_iter()
+        .collect();
     if uids.is_empty() {
         return Ok(0);
     }
-    let set = uid_ranges(&uids);
-    session.run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)")).await?;
-    if caps.has_str("UIDPLUS") {
-        session.run_command_and_check_ok(format!("UID EXPUNGE {set}")).await?;
-    } else {
-        // Emptying means removing everything, so a mailbox-wide EXPUNGE is
-        // what is wanted here, but only on the generation the user confirmed.
-        let again = session.select(folder).await?;
-        plain_expunge_allowed(validity, again.uid_validity)?;
-        session.run_command_and_check_ok("EXPUNGE").await?;
-    }
+    expunge_exact(session, &bound, &uids)
+        .await
+        .map_err(AppError::from)?;
     Ok(uids.len() as u32)
 }
 
-/// Marks every unread message of a folder as read; returns how many.
-pub async fn mark_folder_read<S: crate::drafts::Stream>(session: &mut Session<S>, folder: &str) -> AppResult<u32> {
+/// Marks every unread message of a folder as read; returns how many. The
+/// folder is named, not bound to a generation: UNSEEN is searched and stored
+/// in one selection, so only messages that are unread right now are touched.
+pub async fn mark_folder_read<S: Stream>(session: &mut Session<S>, folder: &str) -> AppResult<u32> {
     session.select(folder).await?;
     let uids: Vec<u32> = session.uid_search("UNSEEN").await?.into_iter().collect();
     for chunk in uids.chunks(500) {
         let set = uid_ranges(chunk);
-        session.run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Seen)")).await?;
+        session
+            .run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Seen)"))
+            .await?;
     }
     Ok(uids.len() as u32)
 }
@@ -450,30 +622,30 @@ pub async fn mark_folder_read<S: crate::drafts::Stream>(session: &mut Session<S>
 /// Validates a fresh server LIST, with roles resolved exactly as the interface
 /// sees them (manual mapping > SPECIAL-USE > names), before sending exactly
 /// one mutation. Every special folder, and any folder containing one, is protected.
-pub async fn mutate_folder(
-    session: &mut ImapSession,
-    mutation: crate::folder_management::Mutation<'_>,
-    mapping: &crate::model::SpecialFolders,
-) -> AppResult<()> {
-    mutate_folder_on(session, mutation, mapping).await
-}
-
-async fn mutate_folder_on<S: crate::drafts::Stream>(
+pub async fn mutate_folder<S: Stream>(
     session: &mut Session<S>,
     mutation: crate::folder_management::Mutation<'_>,
-    mapping: &crate::model::SpecialFolders,
+    mapping: &SpecialFolders,
 ) -> AppResult<()> {
     use crate::folder_management::{self, Mailbox, Mutation};
 
     let destructive = !matches!(mutation, Mutation::Create(_));
     if destructive && !session.capabilities().await?.has_str("SPECIAL-USE") {
-        return Err(AppError::Imap("Folder changes require server SPECIAL-USE support".into()));
+        return Err(AppError::Unsupported(Capability::SpecialUse));
     }
     let (folders, flagged) = list_roles(session, mapping, destructive).await?;
     let mailboxes: Vec<Mailbox> = folders
         .iter()
         .zip(flagged)
-        .map(|(f, flagged)| Mailbox { path: f.path.clone(), delimiter: f.delimiter.clone(), protected: flagged || f.role.is_some() || crate::model::SPECIAL_ROLES.iter().any(|r| mapping.get(r) == Some(f.path.as_str())) })
+        .map(|(f, flagged)| Mailbox {
+            path: f.path.clone(),
+            delimiter: f.delimiter.clone(),
+            protected: flagged
+                || f.role.is_some()
+                || SpecialRole::MAPPABLE
+                    .iter()
+                    .any(|r| mapping.get(*r) == Some(f.path.as_str())),
+        })
         .collect();
     let command = folder_management::prepare(&mailboxes, mutation)?;
     session.run_command_and_check_ok(command).await?;
@@ -485,31 +657,53 @@ async fn mutate_folder_on<S: crate::drafts::Stream>(
 /// With `special_use` the server is asked for the SPECIAL-USE attributes
 /// explicitly (RFC 6154). The flag is true for folders carrying any server attribute
 /// beyond the plain hierarchy ones.
-async fn list_raw<S: crate::drafts::Stream>(session: &mut Session<S>, special_use: bool) -> AppResult<Vec<(Folder, bool)>> {
+async fn list_raw<S: Stream>(
+    session: &mut Session<S>,
+    special_use: bool,
+) -> AppResult<Vec<(Folder, bool)>> {
     let request = session
-        .run_command(if special_use { "LIST \"\" * RETURN (SPECIAL-USE)" } else { "LIST \"\" *" })
+        .run_command(if special_use {
+            "LIST \"\" * RETURN (SPECIAL-USE)"
+        } else {
+            "LIST \"\" *"
+        })
         .await?;
     let mut listed = Vec::new();
     loop {
-        let response = session.read_response().await?
-            .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
+        let response = session
+            .read_response()
+            .await?
+            .ok_or_else(AppError::closed)?;
         match response.parsed() {
             Response::MailboxData(MailboxDatum::List(row)) => {
                 let flagged = row.name_attributes.iter().any(|attribute| match attribute {
-                    NameAttribute::NoSelect | NameAttribute::NoInferiors | NameAttribute::Marked | NameAttribute::Unmarked => false,
-                    NameAttribute::Extension(value) if value.eq_ignore_ascii_case("\\HasChildren") || value.eq_ignore_ascii_case("\\HasNoChildren") => false,
+                    NameAttribute::NoSelect
+                    | NameAttribute::NoInferiors
+                    | NameAttribute::Marked
+                    | NameAttribute::Unmarked => false,
+                    NameAttribute::Extension(value)
+                        if value.eq_ignore_ascii_case("\\HasChildren")
+                            || value.eq_ignore_ascii_case("\\HasNoChildren") =>
+                    {
+                        false
+                    }
                     _ => true,
                 });
                 let path = row.name.to_string();
                 let delimiter = row.delimiter.as_deref().map(str::to_owned);
                 let name = match &delimiter {
-                    Some(d) if !d.is_empty() => path.rsplit(d.as_str()).next().unwrap_or(&path).to_string(),
+                    Some(d) if !d.is_empty() => {
+                        path.rsplit(d.as_str()).next().unwrap_or(&path).to_string()
+                    }
                     _ => path.clone(),
                 };
                 listed.push((
                     Folder {
                         role: role_of(&path, &row.name_attributes),
-                        selectable: !row.name_attributes.iter().any(|a| matches!(a, NameAttribute::NoSelect)),
+                        selectable: !row
+                            .name_attributes
+                            .iter()
+                            .any(|a| matches!(a, NameAttribute::NoSelect)),
                         name,
                         path,
                         delimiter,
@@ -519,11 +713,16 @@ async fn list_raw<S: crate::drafts::Stream>(session: &mut Session<S>, special_us
             }
             Response::Done { tag, status, .. } if tag == &request => {
                 if *status != Status::Ok {
-                    return Err(AppError::Imap("Server refused folder metadata request".into()));
+                    return Err(AppError::Imap(
+                        "Server refused folder metadata request".into(),
+                    ));
                 }
                 break;
             }
-            Response::Data { status: Status::Bye, .. } => return Err(AppError::Network("server closed the connection".into())),
+            Response::Data {
+                status: Status::Bye,
+                ..
+            } => return Err(AppError::closed()),
             _ => {}
         }
     }
@@ -532,28 +731,29 @@ async fn list_raw<S: crate::drafts::Stream>(session: &mut Session<S>, special_us
 
 /// The single role resolver: server order kept; roles = manual mapping >
 /// SPECIAL-USE > names. The second list says which folders carry server attributes.
-async fn list_roles<S: crate::drafts::Stream>(
+async fn list_roles<S: Stream>(
     session: &mut Session<S>,
-    mapping: &crate::model::SpecialFolders,
+    mapping: &SpecialFolders,
     special_use: bool,
 ) -> AppResult<(Vec<Folder>, Vec<bool>)> {
-    let (mut folders, flagged): (Vec<Folder>, Vec<bool>) = list_raw(session, special_use).await?.into_iter().unzip();
+    let (mut folders, flagged): (Vec<Folder>, Vec<bool>) =
+        list_raw(session, special_use).await?.into_iter().unzip();
     assign_name_roles(&mut folders);
     apply_special_folders(&mut folders, mapping);
     Ok((folders, flagged))
 }
 
 /// Folders with automatic roles only (no manual mapping).
-pub async fn list_folders<S: crate::drafts::Stream>(session: &mut Session<S>) -> AppResult<Vec<Folder>> {
-    list_folders_mapped(session, &crate::model::SpecialFolders::default()).await
+pub async fn list_folders<S: Stream>(session: &mut Session<S>) -> AppResult<Vec<Folder>> {
+    list_folders_mapped(session, &SpecialFolders::default()).await
 }
 
 /// Folders with roles resolved as: manual mapping > SPECIAL-USE > name table.
 /// SPECIAL-USE attributes are requested explicitly when the server advertises
 /// SPECIAL-USE or LIST-EXTENDED, so a real \Trash beats a name guess.
-pub async fn list_folders_mapped<S: crate::drafts::Stream>(
+pub async fn list_folders_mapped<S: Stream>(
     session: &mut Session<S>,
-    mapping: &crate::model::SpecialFolders,
+    mapping: &SpecialFolders,
 ) -> AppResult<Vec<Folder>> {
     let caps = session.capabilities().await?;
     let special_use = caps.has_str("SPECIAL-USE") || caps.has_str("LIST-EXTENDED");
@@ -561,7 +761,13 @@ pub async fn list_folders_mapped<S: crate::drafts::Stream>(
         Err(AppError::Imap(_)) if special_use => list_roles(session, mapping, false).await?,
         other => other?,
     };
-    folders.sort_by_key(|f| (f.role.as_deref() != Some("inbox"), f.role.is_none(), f.path.to_lowercase()));
+    folders.sort_by_key(|f| {
+        (
+            f.role != Some(SpecialRole::Inbox),
+            f.role.is_none(),
+            f.path.to_lowercase(),
+        )
+    });
     Ok(folders)
 }
 
@@ -570,7 +776,10 @@ fn addresses(list: Option<&Vec<async_imap::imap_proto::Address<'_>>>) -> Vec<Add
         items
             .iter()
             .filter_map(|a| {
-                let mailbox = a.mailbox.as_deref().map(|m| String::from_utf8_lossy(m).into_owned())?;
+                let mailbox = a
+                    .mailbox
+                    .as_deref()
+                    .map(|m| String::from_utf8_lossy(m).into_owned())?;
                 let email = match a.host.as_deref() {
                     Some(host) => format!("{}@{}", mailbox, String::from_utf8_lossy(host)),
                     None => mailbox,
@@ -587,7 +796,89 @@ fn addresses(list: Option<&Vec<async_imap::imap_proto::Address<'_>>>) -> Vec<Add
     .unwrap_or_default()
 }
 
-fn summary(fetch: &Fetch) -> Option<MessageSummary> {
+/// How a listing judges its senders: the account's authserv-id (`None` until
+/// learned: then nobody is verified) and its special-folder mapping, which
+/// tells whether the listed folder is Junk.
+#[derive(Debug, Clone, Default)]
+pub struct Judge {
+    pub authserv: Option<String>,
+    pub mapping: SpecialFolders,
+    /// The account's folders as last listed; with them a listing tells Junk
+    /// without asking the server. `None`: the listing looks them up.
+    pub folders: Option<std::sync::Arc<Vec<Folder>>>,
+}
+
+impl Judge {
+    pub fn of(account: &Account, folders: Option<std::sync::Arc<Vec<Folder>>>) -> Self {
+        Self {
+            authserv: account.authserv_id.clone(),
+            mapping: account.special_folders.clone(),
+            folders,
+        }
+    }
+}
+
+/// What one listing needs to settle `sender_verified`, resolved once: the
+/// authserv-id in force and whether the folder is Junk. A listing never learns
+/// the authserv-id: only the watcher does, from newly delivered mail.
+struct Verdict {
+    authserv: Option<String>,
+    in_junk: bool,
+}
+
+impl Verdict {
+    /// For `folder`: its role comes from the folders the account holds, or
+    /// from the server when it holds none yet (the INBOX never needs a lookup).
+    async fn resolve<S: Stream>(
+        session: &mut Session<S>,
+        folder: &str,
+        judge: &Judge,
+    ) -> AppResult<Self> {
+        match &judge.folders {
+            Some(folders) => Ok(Self::within(judge, folders, folder)),
+            None => {
+                let in_junk = is_junk_folder(session, folder, &judge.mapping).await?;
+                Ok(Self::new(judge, in_junk))
+            }
+        }
+    }
+
+    /// For `folder` out of folders already listed (no further lookup).
+    fn within(judge: &Judge, folders: &[Folder], folder: &str) -> Self {
+        Self::new(judge, is_junk(folders, folder))
+    }
+
+    fn new(judge: &Judge, in_junk: bool) -> Self {
+        Self {
+            authserv: judge.authserv.clone(),
+            in_junk,
+        }
+    }
+
+    /// The one sender verdict (`SenderCheck`), applied to a header block and
+    /// granted only for the address the interface shows (`envelope_from`).
+    fn verified(&self, headers: &[u8], envelope_from: Option<&str>) -> bool {
+        crate::trusted::SenderCheck::from_headers(headers, self.in_junk, self.authserv.as_deref())
+            .for_displayed(envelope_from)
+            .verified()
+    }
+
+    /// The summaries of FETCH responses, each judged by the one verdict function.
+    fn summaries(&self, fetches: &[Fetch]) -> Vec<MessageSummary> {
+        fetches.iter().filter_map(|f| self.summary(f)).collect()
+    }
+
+    fn summary(&self, fetch: &Fetch) -> Option<MessageSummary> {
+        let from = addresses(fetch.envelope().and_then(|e| e.from.as_ref()));
+        let shown = from.first().map(|a| a.email.as_str());
+        summary(
+            fetch,
+            self.verified(fetch.header().unwrap_or_default(), shown),
+        )
+    }
+}
+
+fn summary(fetch: &Fetch, sender_verified: bool) -> Option<MessageSummary> {
     let uid = fetch.uid?;
     let envelope = fetch.envelope();
     let flags: Vec<Flag<'_>> = fetch.flags().collect();
@@ -605,6 +896,7 @@ fn summary(fetch: &Fetch) -> Option<MessageSummary> {
         answered: flags.contains(&Flag::Answered),
         size: fetch.size.unwrap_or(0),
         preview: None,
+        sender_verified,
     })
 }
 
@@ -615,8 +907,10 @@ fn summary(fetch: &Fetch) -> Option<MessageSummary> {
 const MAX_PREVIEW_GROUPS: usize = 32;
 
 fn part_node(bs: &async_imap::imap_proto::BodyStructure<'_>) -> crate::preview::PartNode {
-    use async_imap::imap_proto::{BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentEncoding};
     use crate::preview::PartNode;
+    use async_imap::imap_proto::{
+        BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentEncoding,
+    };
     fn leaf(common: &BodyContentCommon<'_>, other: &BodyContentSinglePart<'_>) -> PartNode {
         let charset = common
             .ty
@@ -638,13 +932,19 @@ fn part_node(bs: &async_imap::imap_proto::BodyStructure<'_>) -> crate::preview::
             charset,
             encoding,
             octets: other.octets,
-            attachment: common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment")),
+            attachment: common
+                .disposition
+                .as_ref()
+                .is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment")),
         }
     }
     match bs {
         BodyStructure::Multipart { common, bodies, .. } => PartNode::Multipart {
             subtype: common.ty.subtype.to_string(),
-            attachment: common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment")),
+            attachment: common
+                .disposition
+                .as_ref()
+                .is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment")),
             children: bodies.iter().map(part_node).collect(),
         },
         BodyStructure::Basic { common, other, .. }
@@ -656,30 +956,47 @@ fn part_node(bs: &async_imap::imap_proto::BodyStructure<'_>) -> crate::preview::
 /// Fetches `BODY.PEEK[section]<0.limit>` for each `(uid, candidate)`, one
 /// FETCH per distinct section (messages sharing a section are batched).
 /// Returns the slice read for every UID the server answered.
-async fn fetch_part_slices(
-    session: &mut ImapSession,
+async fn fetch_part_slices<S: Stream>(
+    session: &mut Session<S>,
     wanted: &[(u32, &crate::preview::Candidate)],
     limit: u32,
-) -> std::collections::HashMap<u32, Vec<u8>> {
+) -> AppResult<std::collections::HashMap<u32, Vec<u8>>> {
     use async_imap::imap_proto::SectionPath;
-    let mut groups: std::collections::BTreeMap<String, Vec<u32>> = std::collections::BTreeMap::new();
+    let mut groups: std::collections::BTreeMap<String, Vec<u32>> =
+        std::collections::BTreeMap::new();
     for (uid, c) in wanted {
         groups.entry(c.section_string()).or_default().push(*uid);
     }
     let mut out = std::collections::HashMap::new();
     for (section, uids) in groups.into_iter().take(MAX_PREVIEW_GROUPS) {
-        let Ok(set) = uid_set(&uids) else { continue };
-        let path = SectionPath::Part(section.split('.').filter_map(|n| n.parse().ok()).collect(), None);
+        let set = uid_set(&uids)?;
+        let path = SectionPath::Part(
+            section.split('.').filter_map(|n| n.parse().ok()).collect(),
+            None,
+        );
         let query = format!("(UID BODY.PEEK[{section}]<0.{limit}>)");
-        let Ok(stream) = session.uid_fetch(set, query).await else { continue };
-        let Ok(fetches) = stream.try_collect::<Vec<Fetch>>().await else { continue };
+        // A refused FETCH leaves this section unknown; a broken connection is an error.
+        let Some(fetches) = unless_refused(uid_fetch_all(session, &set, &query).await)? else {
+            continue;
+        };
         for fetch in &fetches {
             if let Some(uid) = fetch.uid {
                 out.insert(uid, fetch.section(&path).unwrap_or_default().to_vec());
             }
         }
     }
-    out
+    Ok(out)
+}
+
+/// A server refusal (NO/BAD, the connection is fine) as `None`; every other
+/// error, a broken connection above all, still fails the caller so the dead
+/// session is dropped instead of being reused.
+fn unless_refused<T>(result: AppResult<T>) -> AppResult<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(AppError::Imap(_)) => Ok(None),
+        Err(other) => Err(other),
+    }
 }
 
 /// Fills in `preview` for each message. One batched `FETCH BODYSTRUCTURE`
@@ -688,16 +1005,22 @@ async fn fetch_part_slices(
 /// part is fetched per distinct section, decoded and cleaned to text. A
 /// message with nothing safe to show gets `Some("")` (so the index does not
 /// ask again); a message the server did not answer for keeps `None`.
-/// `BODY.PEEK` never sets \Seen and nothing is stored but the snippet.
-async fn attach_previews(session: &mut ImapSession, messages: &mut [MessageSummary]) {
-    use crate::preview::{preview_from_slice, Candidate, PART_SLICE_BYTES, PART_SLICE_RETRY_BYTES};
+/// `BODY.PEEK` never sets \Seen and nothing is stored but the snippet. A server
+/// refusal leaves the previews unknown; a broken connection is an error.
+async fn attach_previews<S: Stream>(
+    session: &mut Session<S>,
+    messages: &mut [MessageSummary],
+) -> AppResult<()> {
+    use crate::preview::{Candidate, PART_SLICE_BYTES, PART_SLICE_RETRY_BYTES, preview_from_slice};
     if messages.is_empty() {
-        return;
+        return Ok(());
     }
     let uids: Vec<u32> = messages.iter().map(|m| m.uid).collect();
-    let Ok(set) = uid_set(&uids) else { return };
-    let Ok(stream) = session.uid_fetch(set, "(UID BODYSTRUCTURE)").await else { return };
-    let Ok(fetches) = stream.try_collect::<Vec<Fetch>>().await else { return };
+    let set = uid_set(&uids)?;
+    let Some(fetches) = unless_refused(uid_fetch_all(session, &set, "(UID BODYSTRUCTURE)").await)?
+    else {
+        return Ok(());
+    };
     let mut plan: std::collections::HashMap<u32, Vec<Candidate>> = std::collections::HashMap::new();
     for fetch in &fetches {
         if let (Some(uid), Some(bs)) = (fetch.uid, fetch.bodystructure()) {
@@ -706,8 +1029,11 @@ async fn attach_previews(session: &mut ImapSession, messages: &mut [MessageSumma
     }
 
     // Messages with no safe text part are settled now; the others once a slice answers.
-    let mut result: std::collections::HashMap<u32, String> =
-        plan.iter().filter(|(_, c)| c.is_empty()).map(|(uid, _)| (*uid, String::new())).collect();
+    let mut result: std::collections::HashMap<u32, String> = plan
+        .iter()
+        .filter(|(_, c)| c.is_empty())
+        .map(|(uid, _)| (*uid, String::new()))
+        .collect();
     for rank in 0..2usize {
         let mut limit = PART_SLICE_BYTES;
         let mut pending: Vec<u32> = plan
@@ -719,8 +1045,9 @@ async fn attach_previews(session: &mut ImapSession, messages: &mut [MessageSumma
             if pending.is_empty() {
                 break;
             }
-            let wanted: Vec<(u32, &Candidate)> = pending.iter().map(|uid| (*uid, &plan[uid][rank])).collect();
-            let slices = fetch_part_slices(session, &wanted, limit).await;
+            let wanted: Vec<(u32, &Candidate)> =
+                pending.iter().map(|uid| (*uid, &plan[uid][rank])).collect();
+            let slices = fetch_part_slices(session, &wanted, limit).await?;
             let mut retry = Vec::new();
             for (uid, candidate) in &wanted {
                 let Some(data) = slices.get(uid) else {
@@ -748,53 +1075,12 @@ async fn attach_previews(session: &mut ImapSession, messages: &mut [MessageSumma
     for m in messages {
         m.preview = result.remove(&m.uid);
     }
+    Ok(())
 }
 
-const SUMMARY_ITEMS: &str = "(UID FLAGS ENVELOPE INTERNALDATE RFC822.SIZE)";
-
-pub async fn list_messages(
-    session: &mut ImapSession,
-    folder: &str,
-    page: u32,
-    page_size: u32,
-) -> AppResult<MessagePage> {
-    let mailbox = session.examine(folder).await?;
-    let mut messages = Vec::new();
-    if let Some(seq) = page_sequence(mailbox.exists, page, page_size) {
-        let fetches: Vec<Fetch> = session.fetch(seq, SUMMARY_ITEMS).await?.try_collect().await?;
-        messages = fetches.iter().filter_map(summary).collect();
-        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
-        attach_previews(session, &mut messages).await;
-    }
-    Ok(MessagePage {
-        folder: folder.to_string(),
-        total: mailbox.exists,
-        page,
-        page_size,
-        uid_validity: mailbox.uid_validity,
-        messages,
-    })
-}
-
-//// Reads `count` messages newest first after skipping `skip`, returning the
-/// mailbox size and the messages. Used by the unified inbox, whose per-account
-/// cursor is a message offset rather than a page number.
-pub async fn list_offset(
-    session: &mut ImapSession,
-    folder: &str,
-    skip: u32,
-    count: u32,
-) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
-    let mailbox = session.examine(folder).await?;
-    let mut messages = Vec::new();
-    if let Some(seq) = offset_sequence(mailbox.exists, skip, count) {
-        let fetches: Vec<Fetch> = session.fetch(seq, SUMMARY_ITEMS).await?.try_collect().await?;
-        messages = fetches.iter().filter_map(summary).collect();
-        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
-        attach_previews(session, &mut messages).await;
-    }
-    Ok((mailbox.exists, mailbox.uid_validity, messages))
-}
+/// What a listing FETCHes per message. The two header fields feed the sender
+/// verdict (`From` and `Authentication-Results`); `BODY.PEEK` never sets \Seen.
+const SUMMARY_ITEMS: &str = "(UID FLAGS ENVELOPE INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM AUTHENTICATION-RESULTS)])";
 
 /// Newest-first messages `skip..skip + count` read from the server. Previews
 /// already in the index (`known`) are reused; only the others are fetched.
@@ -804,41 +1090,97 @@ async fn fetch_slice(
     skip: u32,
     count: u32,
     known: &std::collections::HashMap<u32, String>,
+    verdict: &Verdict,
 ) -> AppResult<Vec<MessageSummary>> {
-    let mut messages = Vec::new();
-    if let Some(seq) = offset_sequence(exists, skip, count) {
-        let fetches: Vec<Fetch> = session.fetch(seq, SUMMARY_ITEMS).await?.try_collect().await?;
-        let all: Vec<MessageSummary> = fetches.iter().filter_map(summary).collect();
-        let (mut have, mut missing): (Vec<MessageSummary>, Vec<MessageSummary>) =
-            all.into_iter().partition(|m| known.contains_key(&m.uid));
-        for m in &mut have {
-            m.preview = known.get(&m.uid).cloned();
-        }
-        attach_previews(session, &mut missing).await;
-        have.extend(missing);
-        have.sort_by(|a, b| b.uid.cmp(&a.uid));
-        messages = have;
+    let Some(seq) = offset_sequence(exists, skip, count) else {
+        return Ok(Vec::new());
+    };
+    let fetches: Vec<Fetch> = session
+        .fetch(seq, SUMMARY_ITEMS)
+        .await?
+        .try_collect()
+        .await?;
+    let (mut have, mut missing): (Vec<MessageSummary>, Vec<MessageSummary>) = verdict
+        .summaries(&fetches)
+        .into_iter()
+        .partition(|m| known.contains_key(&m.uid));
+    for m in &mut have {
+        m.preview = known.get(&m.uid).cloned();
     }
-    Ok(messages)
+    attach_previews(session, &mut missing).await?;
+    have.extend(missing);
+    have.sort_by_key(|a| std::cmp::Reverse(a.uid));
+    Ok(have)
 }
 
 /// Refuses a request made against another generation of the folder: UIDs are
-/// only meaningful with the UIDVALIDITY they were listed under.
+/// only meaningful with the UIDVALIDITY they were listed under. The error is
+/// the typed [`AppError::StaleFolder`], never a message the interface parses.
 pub fn validity_matches(expected: u32, actual: Option<u32>) -> AppResult<()> {
     if actual == Some(expected) {
         Ok(())
     } else {
-        Err(AppError::Imap("The folder changed on the server; refresh the list and try again".into()))
+        Err(AppError::StaleFolder)
     }
 }
 
-/// Checks the folder's current UIDVALIDITY against the one a list was read under.
-pub async fn ensure_validity(session: &mut ImapSession, folder: &str, expected: u32) -> AppResult<()> {
-    let mailbox = session.examine(folder).await?;
-    validity_matches(expected, mailbox.uid_validity)
+/// THE guard of the message-identity contract (see `message_ref.rs`): opens
+/// `folder` (SELECT when `writable`, EXAMINE otherwise) and refuses with
+/// [`AppError::StaleFolder`] unless the server's UIDVALIDITY is the one the
+/// ref carries. Every command that fetches, flags, copies, moves or expunges
+/// UIDs calls this first; nothing else in the backend selects a folder to act
+/// on UIDs it received from the interface.
+pub async fn select_bound<S: Stream>(
+    session: &mut Session<S>,
+    folder: &FolderRef,
+    writable: bool,
+) -> AppResult<Bound> {
+    bind(session, folder, writable, false).await
 }
 
-async fn uid_fetch_all(session: &mut ImapSession, set: &str, query: &str) -> AppResult<Vec<Fetch>> {
+/// Proof that a folder is selected at the generation a [`FolderRef`] names, and
+/// of what the server was already asked about it. Later steps of the same
+/// operation take `&Bound` instead of selecting or checking capabilities again.
+#[derive(Debug)]
+pub struct Bound {
+    /// The SELECT/EXAMINE response.
+    pub mailbox: Mailbox,
+    /// The server advertised UIDPLUS (checked by this operation, not assumed).
+    uidplus: bool,
+}
+
+async fn bind<S: Stream>(
+    session: &mut Session<S>,
+    folder: &FolderRef,
+    writable: bool,
+    uidplus: bool,
+) -> AppResult<Bound> {
+    let mailbox = if writable {
+        session.select(&folder.folder).await?
+    } else {
+        session.examine(&folder.folder).await?
+    };
+    validity_matches(folder.uid_validity, mailbox.uid_validity)?;
+    Ok(Bound { mailbox, uidplus })
+}
+
+/// The binding for removing messages by UID: UIDPLUS is checked first (a server
+/// without it is refused before anything is selected, because a plain EXPUNGE
+/// would also remove what something else marked \Deleted), then the folder is
+/// selected through the generation check. One CAPABILITY and one SELECT.
+pub async fn bind_for_removal<S: Stream>(
+    session: &mut Session<S>,
+    folder: &FolderRef,
+) -> AppResult<Bound> {
+    require_uidplus(session).await?;
+    bind(session, folder, true, true).await
+}
+
+async fn uid_fetch_all<S: Stream>(
+    session: &mut Session<S>,
+    set: &str,
+    query: &str,
+) -> AppResult<Vec<Fetch>> {
     let fetches: Vec<Fetch> = session.uid_fetch(set, query).await?.try_collect().await?;
     Ok(fetches)
 }
@@ -899,10 +1241,13 @@ async fn sync_index(
     mailbox: &Mailbox,
     mut index: FolderIndex,
     cap: usize,
+    verdict: &Verdict,
 ) -> AppResult<FolderIndex> {
     let mut delta = Delta::default();
 
-    let nothing_new = mailbox.uid_next.is_some_and(|next| next <= index.highest_uid.saturating_add(1));
+    let nothing_new = mailbox
+        .uid_next
+        .is_some_and(|next| next <= index.highest_uid.saturating_add(1));
     if !nothing_new && mailbox.exists > 0 {
         // Find the new UIDs first (cheap), then read envelopes of only the newest few.
         let found = session
@@ -916,11 +1261,15 @@ async fn sync_index(
             index.highest_modseq = mailbox.highest_modseq;
         }
         if !newest.is_empty() {
-            let set = newest.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+            let set = newest
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
             let fetches = uid_fetch_all(session, &set, SUMMARY_ITEMS).await?;
-            let mut fresh: Vec<MessageSummary> = fetches.iter().filter_map(summary).collect();
-            fresh.sort_by(|a, b| b.uid.cmp(&a.uid));
-            attach_previews(session, &mut fresh).await;
+            let mut fresh = verdict.summaries(&fetches);
+            fresh.sort_by_key(|a| std::cmp::Reverse(a.uid));
+            attach_previews(session, &mut fresh).await?;
             delta.fresh = fresh;
         }
     }
@@ -930,42 +1279,79 @@ async fn sync_index(
         _ => None,
     };
     if let Some((lo, hi)) = range {
-        let unchanged = mailbox.highest_modseq.is_some() && mailbox.highest_modseq == index.highest_modseq;
+        let unchanged =
+            mailbox.highest_modseq.is_some() && mailbox.highest_modseq == index.highest_modseq;
         if !unchanged {
-            let (flags, seen_modseq) = fetch_flag_updates(session, lo, hi, index.highest_modseq).await?;
+            let (flags, seen_modseq) =
+                fetch_flag_updates(session, lo, hi, index.highest_modseq).await?;
             delta.flags = flags;
             // The EXAMINE value predates the fetch, so a concurrent change is seen again next time.
-            delta.highest_modseq = mailbox.highest_modseq.or(seen_modseq.max(index.highest_modseq));
+            delta.highest_modseq = mailbox
+                .highest_modseq
+                .or(seen_modseq.max(index.highest_modseq));
         }
         let present = session.uid_search(format!("UID {lo}:*")).await?;
-        delta.presence = Some(Presence { from: lo, uids: present.into_iter().collect() });
+        delta.presence = Some(Presence {
+            from: lo,
+            uids: present.into_iter().collect(),
+        });
     }
 
     index.apply_delta(delta, cap);
     Ok(index)
 }
 
-/// Newest-first `skip..skip + count` of a folder. The local header index is
-/// synced incrementally first (new UIDs, flags, removals); the page itself is
-/// read from the server so it is always the truth, but previews already in
-/// the index are not fetched again. Returns the folder size and UIDVALIDITY.
-async fn list_slice(
+/// A newest-first slice of a folder: its size, its UIDVALIDITY and the messages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slice {
+    pub exists: u32,
+    pub uid_validity: Option<u32>,
+    pub messages: Vec<MessageSummary>,
+}
+
+impl Slice {
+    /// The slice as the page `page` of `page_size` messages of `folder`.
+    pub fn into_page(self, folder: &str, page: u32, page_size: u32) -> MessagePage {
+        MessagePage {
+            folder: folder.to_string(),
+            total: self.exists,
+            page,
+            page_size,
+            uid_validity: self.uid_validity,
+            messages: self.messages,
+        }
+    }
+}
+
+/// Newest-first `skip..skip + count` of a folder, read from the server (always
+/// the truth). With `cache` (the local header index on) the index is synced
+/// incrementally first (new UIDs, flags, removals) and previews already in it
+/// are not fetched again. The folder's role is resolved once for the whole
+/// listing, and every message carries its `sender_verified` verdict.
+pub async fn list_slice(
     session: &mut ImapSession,
     folder: &str,
     skip: u32,
     count: u32,
-    cache: &CacheSync,
-) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
+    cache: Option<CacheSync>,
+    judge: &Judge,
+) -> AppResult<Slice> {
     let mailbox = session.examine(folder).await?;
     let exists = mailbox.exists;
-    let cap = cache.store.cap();
+    let verdict = Verdict::resolve(session, folder, judge).await?;
     let none = std::collections::HashMap::new();
-    let Some(validity) = mailbox.uid_validity else {
-        // No UIDs to key the index on: read from the server only.
-        return Ok((exists, None, fetch_slice(session, exists, skip, count, &none).await?));
+    let Some((cache, validity)) = cache.as_ref().zip(mailbox.uid_validity) else {
+        // No index, or no UIDs to key it on: read from the server only.
+        let messages = fetch_slice(session, exists, skip, count, &none, &verdict).await?;
+        return Ok(Slice {
+            exists,
+            uid_validity: mailbox.uid_validity,
+            messages,
+        });
     };
+    let cap = cache.store.cap();
     let mut index = match cache.store.folder(&cache.account_id, folder, validity) {
-        Some(prior) => match sync_index(session, &mailbox, prior, cap).await {
+        Some(prior) => match sync_index(session, &mailbox, prior, cap, &verdict).await {
             Ok(index) => index,
             Err(e @ AppError::Network(_)) => return Err(e),
             // The server refused part of the sync: rebuild from its answer.
@@ -979,52 +1365,29 @@ async fn list_slice(
         .iter()
         .filter_map(|m| m.preview.clone().map(|p| (m.uid, p)))
         .collect();
-    let messages = fetch_slice(session, exists, skip, count, &known).await?;
+    let messages = fetch_slice(session, exists, skip, count, &known, &verdict).await?;
     // Rows are added only next to what the index already holds, so it always
     // covers the newest messages without holes.
     if (skip as usize) <= index.messages.len() {
         index.upsert(messages.clone(), cap);
     }
     if let Err(e) = cache.store.store_folder(&cache.account_id, folder, index) {
-        eprintln!("mindy: could not update the header index: {e}");
+        crate::logging::log_error(&cache.account_id, crate::logging::Stage::HeaderIndex, &e);
     }
-    Ok((exists, Some(validity), messages))
-}
-
-/// `list_messages`, synced with the local header index when `cache` is given.
-pub async fn list_messages_synced(
-    session: &mut ImapSession,
-    folder: &str,
-    page: u32,
-    page_size: u32,
-    cache: Option<CacheSync>,
-) -> AppResult<MessagePage> {
-    let Some(cache) = cache else {
-        return list_messages(session, folder, page, page_size).await;
-    };
-    let (total, uid_validity, messages) =
-        list_slice(session, folder, page.saturating_mul(page_size), page_size, &cache).await?;
-    Ok(MessagePage { folder: folder.to_string(), total, page, page_size, uid_validity, messages })
-}
-
-/// `list_offset`, synced with the local header index when `cache` is given.
-pub async fn list_offset_synced(
-    session: &mut ImapSession,
-    folder: &str,
-    skip: u32,
-    count: u32,
-    cache: Option<CacheSync>,
-) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
-    match cache {
-        Some(cache) => list_slice(session, folder, skip, count, &cache).await,
-        None => list_offset(session, folder, skip, count).await,
-    }
+    Ok(Slice {
+        exists,
+        uid_validity: Some(validity),
+        messages,
+    })
 }
 
 /// Unread and total counts through STATUS, which does not select the
 /// folder. Folders the server refuses (for example non-selectable ones) are
 /// left out; a broken connection is an error.
-pub async fn folder_status(session: &mut ImapSession, folders: &[String]) -> AppResult<Vec<FolderStatus>> {
+pub async fn folder_status(
+    session: &mut ImapSession,
+    folders: &[String],
+) -> AppResult<Vec<FolderStatus>> {
     let mut out = Vec::with_capacity(folders.len());
     for path in folders {
         match session.status(path, "(MESSAGES UNSEEN)").await {
@@ -1033,10 +1396,11 @@ pub async fn folder_status(session: &mut ImapSession, folders: &[String]) -> App
                 unseen: mailbox.unseen.unwrap_or(0),
                 total: mailbox.exists,
             }),
-            Err(e) => match AppError::from(e) {
-                err @ AppError::Network(_) => return Err(err),
-                _ => {}
-            },
+            Err(e) => {
+                if let err @ AppError::Network(_) = AppError::from(e) {
+                    return Err(err);
+                }
+            }
         }
     }
     Ok(out)
@@ -1045,27 +1409,43 @@ pub async fn folder_status(session: &mut ImapSession, folders: &[String]) -> App
 /// The sender as shown in notifications: the name when there is one.
 fn sender_label(from: &[Address]) -> String {
     from.first()
-        .map(|a| a.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| a.email.clone()))
+        .map(|a| {
+            a.name
+                .clone()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| a.email.clone())
+        })
         .unwrap_or_default()
 }
 
 /// The highest UID in the selected folder (0 when it is empty).
-pub async fn highest_uid<S: crate::drafts::Stream>(session: &mut Session<S>) -> AppResult<u32> {
+pub async fn highest_uid<S: Stream>(session: &mut Session<S>) -> AppResult<u32> {
     let fetches: Vec<Fetch> = session.uid_fetch("*", "(UID)").await?.try_collect().await?;
     Ok(fetches.iter().filter_map(|f| f.uid).max().unwrap_or(0))
 }
 
-/// What the watcher fetches for new mail: the envelope plus the first bytes
-/// for the notification preview (`BODY.PEEK` never sets \Seen).
-pub const NEW_MAIL_ITEMS: &str = "(UID FLAGS ENVELOPE BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)] BODY.PEEK[TEXT]<0.4096>)";
+/// What the watcher fetches for new mail: the envelope, the first bytes for
+/// the notification preview and the headers the sender check reads (`From`,
+/// `Authentication-Results`); `BODY.PEEK` never sets \Seen.
+pub const NEW_MAIL_ITEMS: &str = "(UID FLAGS ENVELOPE BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION FROM AUTHENTICATION-RESULTS)] BODY.PEEK[TEXT]<0.4096>)";
 
 /// Envelopes and previews of the messages above `last_seen` in the selected folder.
 /// `uid_validity` is what the SELECT/EXAMINE of this very selection reported;
 /// every message carries it so a notification can name the folder generation
-/// its UID belongs to.
-pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_seen: u32, uid_validity: Option<u32>) -> AppResult<Vec<NewMessage>> {
+/// its UID belongs to. `authserv` is the account's authserv-id (`None` until
+/// learned: nobody is verified).
+pub async fn fetch_new<S: Stream>(
+    session: &mut Session<S>,
+    last_seen: u32,
+    uid_validity: Option<u32>,
+    authserv: Option<&str>,
+) -> AppResult<Vec<NewMessage>> {
     let set = format!("{}:*", last_seen.saturating_add(1));
-    let fetches: Vec<Fetch> = session.uid_fetch(set, NEW_MAIL_ITEMS).await?.try_collect().await?;
+    let fetches: Vec<Fetch> = session
+        .uid_fetch(set, NEW_MAIL_ITEMS)
+        .await?
+        .try_collect()
+        .await?;
     let mut found: std::collections::HashMap<u32, NewMessage> = fetches
         .iter()
         .filter_map(|f| {
@@ -1085,7 +1465,17 @@ pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_
                         .and_then(|e| e.subject.as_deref())
                         .map(decode_header_value)
                         .unwrap_or_default(),
-                    preview: crate::preview::preview_from_parts(f.header().unwrap_or_default(), f.text().unwrap_or_default()),
+                    preview: crate::preview::preview_from_parts(
+                        f.header().unwrap_or_default(),
+                        f.text().unwrap_or_default(),
+                    ),
+                    // New mail arrives in the INBOX, which is never Junk.
+                    check: crate::trusted::SenderCheck::from_headers(
+                        f.header().unwrap_or_default(),
+                        false,
+                        authserv,
+                    )
+                    .for_displayed(from.first().map(|a| a.email.as_str())),
                     uid_validity,
                 },
             ))
@@ -1107,13 +1497,17 @@ fn is_deleted(fetch: &Fetch) -> bool {
 
 /// The sender, recipients and subject of messages, for evaluating rules
 /// (messages marked `\Deleted` are left out).
-pub async fn fetch_rule_facts<S: crate::drafts::Stream>(
+pub async fn fetch_rule_facts<S: Stream>(
     session: &mut Session<S>,
     uids: &[u32],
 ) -> AppResult<std::collections::HashMap<u32, crate::rules::Facts>> {
     let mut out = std::collections::HashMap::new();
     for chunk in uids.chunks(200) {
-        let fetches: Vec<Fetch> = session.uid_fetch(uid_set(chunk)?, "(UID FLAGS ENVELOPE)").await?.try_collect().await?;
+        let fetches: Vec<Fetch> = session
+            .uid_fetch(uid_set(chunk)?, "(UID FLAGS ENVELOPE)")
+            .await?
+            .try_collect()
+            .await?;
         for f in &fetches {
             let Some(uid) = f.uid else { continue };
             if is_deleted(f) {
@@ -1139,7 +1533,7 @@ pub async fn fetch_rule_facts<S: crate::drafts::Stream>(
 /// The newest `limit` UIDs in `folder` matching a complete SEARCH program
 /// (newest first), with the UIDVALIDITY of the selection they were found in.
 /// Only `limit` UIDs are kept and sorted, however many the server reports.
-pub async fn search_uids<S: crate::drafts::Stream>(
+pub async fn search_uids<S: Stream>(
     session: &mut Session<S>,
     folder: &str,
     criteria: &str,
@@ -1147,7 +1541,9 @@ pub async fn search_uids<S: crate::drafts::Stream>(
 ) -> AppResult<(Vec<u32>, Option<u32>)> {
     let mailbox = session.select(folder).await?;
     // Read the answer response by response, keeping only the newest `limit`.
-    let tag = session.run_command(format!("UID SEARCH {criteria}")).await?;
+    let tag = session
+        .run_command(format!("UID SEARCH {criteria}"))
+        .await?;
     let mut newest = std::collections::BinaryHeap::with_capacity(limit.saturating_add(1).min(1024));
     loop {
         let response = session
@@ -1157,16 +1553,28 @@ pub async fn search_uids<S: crate::drafts::Stream>(
             .ok_or(async_imap::error::Error::ConnectionLost)?;
         match response.parsed() {
             Response::MailboxData(MailboxDatum::Search(ids)) => {
-                ids.iter().for_each(|id| keep_newest(&mut newest, limit, *id));
+                ids.iter()
+                    .for_each(|id| keep_newest(&mut newest, limit, *id));
             }
-            Response::Done { tag: done, status, outcome } if *done == tag => {
+            Response::Done {
+                tag: done,
+                status,
+                outcome,
+            } if *done == tag => {
                 return match status {
                     Status::Ok => {
-                        let mut uids: Vec<u32> = newest.into_iter().map(|Reverse(uid)| uid).collect();
+                        let mut uids: Vec<u32> =
+                            newest.into_iter().map(|Reverse(uid)| uid).collect();
                         uids.sort_unstable_by(|a, b| b.cmp(a));
                         Ok((uids, mailbox.uid_validity))
                     }
-                    _ => Err(AppError::Imap(outcome.information.as_deref().unwrap_or("the search was refused").to_string())),
+                    _ => Err(AppError::Imap(
+                        outcome
+                            .information
+                            .as_deref()
+                            .unwrap_or("the search was refused")
+                            .to_string(),
+                    )),
                 };
             }
             _ => {}
@@ -1192,17 +1600,20 @@ pub async fn search_flag(
     folder: &str,
     keyword: &str,
     limit: usize,
+    judge: &Judge,
 ) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
-    search_criteria(session, folder, keyword, limit).await
+    let verdict = Verdict::resolve(session, folder, judge).await?;
+    search_criteria(session, folder, keyword, limit, &verdict).await
 }
 
 /// Server-side search with a complete SEARCH program (built by `search::build_criteria`).
 /// Returns the number of matches, the folder's UIDVALIDITY and the newest `limit` matches.
-pub async fn search_criteria(
+async fn search_criteria(
     session: &mut ImapSession,
     folder: &str,
     criteria: &str,
     limit: usize,
+    verdict: &Verdict,
 ) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
     let mailbox = session.examine(folder).await?;
     let mut uids: Vec<u32> = session.uid_search(criteria).await?.into_iter().collect();
@@ -1211,33 +1622,42 @@ pub async fn search_criteria(
     uids.truncate(limit);
     let mut messages = Vec::new();
     if !uids.is_empty() {
-        let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-        let fetches: Vec<Fetch> = session.uid_fetch(set, SUMMARY_ITEMS).await?.try_collect().await?;
-        messages = fetches.iter().filter_map(summary).collect();
-        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
+        let set = uids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let fetches: Vec<Fetch> = session
+            .uid_fetch(set, SUMMARY_ITEMS)
+            .await?
+            .try_collect()
+            .await?;
+        messages = verdict.summaries(&fetches);
+        messages.sort_by_key(|a| std::cmp::Reverse(a.uid));
     }
     Ok((found, mailbox.uid_validity, messages))
 }
 
 /// Runs one search over the folders chosen by `scope` in a single account.
 /// A failing INBOX fails the call; another folder failing is reported in the
-/// second element so the other folders still count.
+/// second element (its typed error) so the other folders still count.
 pub async fn search_account(
     session: &mut ImapSession,
     account_id: &str,
     scope: crate::search::SearchScope,
     criteria: &str,
     limit: usize,
-    mapping: &crate::model::SpecialFolders,
-) -> AppResult<(Vec<crate::search::FolderHits>, Vec<String>)> {
+    judge: &Judge,
+) -> AppResult<(Vec<crate::search::FolderHits>, Vec<AppError>)> {
     let folders = match scope {
         crate::search::SearchScope::Inboxes => Vec::new(),
-        crate::search::SearchScope::All => list_folders_mapped(session, mapping).await?,
+        crate::search::SearchScope::All => list_folders_mapped(session, &judge.mapping).await?,
     };
     let mut hits = Vec::new();
     let mut errors = Vec::new();
     for path in crate::search::folders_to_search(&folders, scope) {
-        match search_criteria(session, &path, criteria, limit).await {
+        let verdict = Verdict::within(judge, &folders, &path);
+        match search_criteria(session, &path, criteria, limit, &verdict).await {
             Ok((found, uid_validity, messages)) => hits.push(crate::search::FolderHits {
                 account_id: account_id.to_string(),
                 folder: path,
@@ -1245,8 +1665,10 @@ pub async fn search_account(
                 found,
                 messages,
             }),
-            Err(e) if path == crate::unified::INBOX || matches!(e, AppError::Network(_)) => return Err(e),
-            Err(e) => errors.push(format!("{path}: {e}")),
+            Err(e) if path == crate::unified::INBOX || matches!(e, AppError::Network(_)) => {
+                return Err(e);
+            }
+            Err(e) => errors.push(e),
         }
     }
     Ok((hits, errors))
@@ -1258,8 +1680,10 @@ pub async fn search(
     folder: &str,
     query: &str,
     limit: usize,
+    judge: &Judge,
 ) -> AppResult<MessagePage> {
     let mailbox = session.examine(folder).await?;
+    let verdict = Verdict::resolve(session, folder, judge).await?;
     let mut uids: Vec<u32> = session
         .uid_search(format!("CHARSET UTF-8 TEXT {}", quote(query)))
         .await?
@@ -1269,11 +1693,19 @@ pub async fn search(
     uids.truncate(limit);
     let mut messages = Vec::new();
     if !uids.is_empty() {
-        let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-        let fetches: Vec<Fetch> = session.uid_fetch(set, SUMMARY_ITEMS).await?.try_collect().await?;
-        messages = fetches.iter().filter_map(summary).collect();
-        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
-        attach_previews(session, &mut messages).await;
+        let set = uids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let fetches: Vec<Fetch> = session
+            .uid_fetch(set, SUMMARY_ITEMS)
+            .await?
+            .try_collect()
+            .await?;
+        messages = verdict.summaries(&fetches);
+        messages.sort_by_key(|a| std::cmp::Reverse(a.uid));
+        attach_previews(session, &mut messages).await?;
     }
     Ok(MessagePage {
         folder: folder.to_string(),
@@ -1285,18 +1717,38 @@ pub async fn search(
     })
 }
 
-pub async fn fetch_raw(session: &mut ImapSession, folder: &str, uid: u32, peek: bool) -> AppResult<Vec<u8>> {
-    if peek {
-        session.examine(folder).await?;
-    } else {
-        session.select(folder).await?;
+/// Reads the raw bytes of one message. The ref is checked through
+/// [`select_bound`] first (a writable SELECT when the read is meant to mark
+/// the message seen, EXAMINE for a `peek`), and the size is checked before the
+/// body is downloaded: a message above [`crate::cross_move::MAX_MESSAGE_BYTES`]
+/// is refused with [`AppError::TooLarge`] because it would be held in memory.
+pub async fn fetch_raw<S: Stream>(
+    session: &mut Session<S>,
+    message: &MessageRef,
+    peek: bool,
+) -> AppResult<Vec<u8>> {
+    select_bound(session, &message.folder_ref(), !peek).await?;
+    let uid = message.uid.to_string();
+    let metas = uid_fetch_all(session, &uid, "(UID RFC822.SIZE)").await?;
+    let size = metas
+        .iter()
+        .find(|f| f.uid == Some(message.uid))
+        .ok_or(AppError::NotFound(not_found::MESSAGE))?
+        .size
+        .ok_or_else(|| {
+            AppError::Imap(
+                "The server did not report the message size, so it was not opened".into(),
+            )
+        })?;
+    if size > crate::cross_move::MAX_MESSAGE_BYTES {
+        return Err(crate::cross_move::too_large(size));
     }
     let item = if peek { "BODY.PEEK[]" } else { "BODY[]" };
-    let fetches: Vec<Fetch> = session.uid_fetch(uid.to_string(), item).await?.try_collect().await?;
+    let fetches = uid_fetch_all(session, &uid, item).await?;
     fetches
         .iter()
         .find_map(|f| f.body().map(<[u8]>::to_vec))
-        .ok_or_else(|| AppError::Imap("Message no longer exists".into()))
+        .ok_or(AppError::NotFound(not_found::MESSAGE))
 }
 
 pub(crate) fn parsed_addresses(addr: Option<&mail_parser::Address<'_>>) -> Vec<Address> {
@@ -1313,31 +1765,24 @@ pub(crate) fn parsed_addresses(addr: Option<&mail_parser::Address<'_>>) -> Vec<A
     .unwrap_or_default()
 }
 
-/// Builds the reader view of a raw RFC 5322 message.
-///
-/// Remote images load only when `allow_remote_images` is set or the sender's
-/// address is in `trusted_senders` (lowercase).
-pub fn parse_message(
-    raw: &[u8],
-    folder: &str,
-    uid: u32,
-    allow_remote_images: bool,
-    trusted_senders: &[String],
-) -> AppResult<MessageDetail> {
-    parse_message_in(raw, folder, uid, allow_remote_images, trusted_senders, false)
-}
-
 /// Remote images of a message in the Junk folder never load, whatever the
 /// caller asked for and even for trusted senders: `is_junk` overrides both.
-pub fn remote_images_allowed(is_junk: bool, allow_remote_images: bool, sender_trusted: bool) -> bool {
+pub fn remote_images_allowed(
+    is_junk: bool,
+    allow_remote_images: bool,
+    sender_trusted: bool,
+) -> bool {
     !is_junk && (allow_remote_images || sender_trusted)
 }
 
-/// [`parse_message`] for a folder whose role is known: `is_junk` refuses remote images.
-pub fn parse_message_in(
+/// Builds the reader view of a raw RFC 5322 message that lives at `at`.
+///
+/// Remote images load only when `allow_remote_images` is set or the sender's
+/// address is in `trusted_senders` (lowercase; the caller passes only the
+/// addresses its `SenderCheck` honours) and never when `is_junk`.
+pub fn parse_message(
     raw: &[u8],
-    folder: &str,
-    uid: u32,
+    at: &MessageRef,
     allow_remote_images: bool,
     trusted_senders: &[String],
     is_junk: bool,
@@ -1349,7 +1794,10 @@ pub fn parse_message_in(
         .parse(raw)
         .ok_or_else(|| AppError::Imap("Could not read the message".into()))?;
 
-    let text = message.body_text(0).map(|t| t.into_owned()).unwrap_or_default();
+    let text = message
+        .body_text(0)
+        .map(|t| t.into_owned())
+        .unwrap_or_default();
     // Use the HTML body only when the message has a real text/html part;
     // mail-parser otherwise synthesizes HTML from the text body.
     let has_html_part = message.html_body.iter().any(|&id| {
@@ -1396,7 +1844,7 @@ pub fn parse_message_in(
     let from = parsed_addresses(message.from());
     let trusted = from.first().is_some_and(|a| {
         let email = a.email.trim().to_lowercase();
-        trusted_senders.iter().any(|t| *t == email)
+        trusted_senders.contains(&email)
     });
     let allow = remote_images_allowed(is_junk, allow_remote_images, trusted);
     let sanitized = sanitize_html_with(&html, allow);
@@ -1407,8 +1855,7 @@ pub fn parse_message_in(
     };
 
     Ok(MessageDetail {
-        uid,
-        folder: folder.to_string(),
+        message: at.clone(),
         subject: message.subject().unwrap_or_default().to_string(),
         from,
         to: parsed_addresses(message.to()),
@@ -1419,7 +1866,7 @@ pub fn parse_message_in(
         references: message
             .references()
             .as_text_list()
-            .map(|l| l.into_iter().map(|s| s.to_string()).collect())
+            .map(|l| l.iter().map(|s| s.to_string()).collect())
             .unwrap_or_default(),
         html: sanitized.html,
         text,
@@ -1428,35 +1875,21 @@ pub fn parse_message_in(
     })
 }
 
-/// Fetches and parses a message. Opening a message marks it as read, like
-/// every mail client does.
-pub async fn get_message(
-    session: &mut ImapSession,
-    folder: &str,
-    uid: u32,
-    allow_remote_images: bool,
-    trusted_senders: &[String],
-) -> AppResult<MessageDetail> {
-    let raw = fetch_raw(session, folder, uid, false).await?;
-    parse_message(&raw, folder, uid, allow_remote_images, trusted_senders)
-}
-
 /// Returns one attachment's bytes, fetched fresh from the server.
-pub async fn get_attachment(
-    session: &mut ImapSession,
-    folder: &str,
-    uid: u32,
+pub async fn get_attachment<S: Stream>(
+    session: &mut Session<S>,
+    message: &MessageRef,
     index: usize,
 ) -> AppResult<(String, Vec<u8>)> {
     use mail_parser::{MessageParser, MimeHeaders};
-    let raw = fetch_raw(session, folder, uid, true).await?;
-    let message = MessageParser::default()
+    let raw = fetch_raw(session, message, true).await?;
+    let parsed = MessageParser::default()
         .parse(&raw)
         .ok_or_else(|| AppError::Imap("Could not read the message".into()))?;
-    let part = message
+    let part = parsed
         .attachments()
         .nth(index)
-        .ok_or_else(|| AppError::Invalid("Attachment not found".into()))?;
+        .ok_or_else(attachment_not_found)?;
     let name = part
         .attachment_name()
         .map(str::to_owned)
@@ -1467,23 +1900,22 @@ pub async fn get_attachment(
 /// Returns several attachments of one message for forwarding, fetched fresh
 /// from the server in a single round trip. Indexes are the ones
 /// `get_message` reports.
-pub async fn get_attachments(
-    session: &mut ImapSession,
-    folder: &str,
-    uid: u32,
+pub async fn get_attachments<S: Stream>(
+    session: &mut Session<S>,
+    message: &MessageRef,
     indexes: &[usize],
 ) -> AppResult<Vec<FileAttachment>> {
     use mail_parser::{MessageParser, MimeHeaders};
-    let raw = fetch_raw(session, folder, uid, true).await?;
-    let message = MessageParser::default()
+    let raw = fetch_raw(session, message, true).await?;
+    let parsed = MessageParser::default()
         .parse(&raw)
         .ok_or_else(|| AppError::Imap("Could not read the message".into()))?;
     let mut files = Vec::new();
     for &index in indexes {
-        let part = message
+        let part = parsed
             .attachments()
             .nth(index)
-            .ok_or_else(|| AppError::Invalid("Attachment not found".into()))?;
+            .ok_or_else(attachment_not_found)?;
         let name = part
             .attachment_name()
             .map(str::to_owned)
@@ -1495,68 +1927,53 @@ pub async fn get_attachments(
                 None => c.ctype().to_string(),
             })
             .unwrap_or_else(|| crate::compose::content_type_for(&name));
-        files.push(FileAttachment { name, content_type, bytes: part.contents().to_vec() });
+        files.push(FileAttachment {
+            name,
+            content_type,
+            bytes: part.contents().to_vec(),
+        });
     }
     Ok(files)
 }
 
+fn attachment_not_found() -> AppError {
+    AppError::rejected(invalid::ATTACHMENT_NOT_FOUND, "Attachment not found")
+}
+
+/// The UID set of a command; an empty one is an internal precondition (the
+/// commands refuse an empty selection before they get here).
 fn uid_set(uids: &[u32]) -> AppResult<String> {
     if uids.is_empty() {
         return Err(AppError::Invalid("No messages selected".into()));
     }
-    Ok(uids.iter().map(u32::to_string).collect::<Vec<_>>().join(","))
+    Ok(uids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(","))
 }
 
-/// Adds or removes a system flag (`\Seen`, `\Flagged`, ...) on messages.
-pub async fn set_flag(
-    session: &mut ImapSession,
-    folder: &str,
-    uids: &[u32],
-    flag: &str,
-    enabled: bool,
-) -> AppResult<()> {
-    set_flag_on(session, folder, uids, flag, enabled).await
-}
-
-pub async fn set_flag_on<S: crate::drafts::Stream>(
+/// Adds or removes a system flag (`\Seen`, `\Flagged`, ...) on messages of one
+/// folder generation (checked by [`select_bound`] before any STORE).
+pub async fn set_flag<S: Stream>(
     session: &mut Session<S>,
-    folder: &str,
+    folder: &FolderRef,
     uids: &[u32],
-    flag: &str,
+    flag: MessageFlag,
     enabled: bool,
 ) -> AppResult<()> {
-    set_flag_checked(session, folder, uids, flag, enabled, None).await
-}
-
-/// Selects `folder` and, when `expected` is given, refuses to go on unless its
-/// UIDVALIDITY is still that value: the UIDs were chosen under it.
-async fn select_bound<S: crate::drafts::Stream>(session: &mut Session<S>, folder: &str, expected: Option<u32>) -> AppResult<()> {
-    let mailbox = session.select(folder).await?;
-    match expected {
-        Some(expected) => validity_matches(expected, mailbox.uid_validity),
-        None => Ok(()),
-    }
-}
-
-/// [`set_flag_on`] bound to the UIDVALIDITY the UIDs were chosen under.
-pub async fn set_flag_checked<S: crate::drafts::Stream>(
-    session: &mut Session<S>,
-    folder: &str,
-    uids: &[u32],
-    flag: &str,
-    enabled: bool,
-    expected_validity: Option<u32>,
-) -> AppResult<()> {
-    let flag = match flag {
-        "seen" => "\\Seen",
-        "flagged" => "\\Flagged",
-        "answered" => "\\Answered",
-        other => return Err(AppError::Invalid(format!("Unknown flag: {other}"))),
+    let flag = flag.imap();
+    let set = uid_set(uids)?;
+    select_bound(session, folder, true).await?;
+    let op = if enabled {
+        "+FLAGS.SILENT"
+    } else {
+        "-FLAGS.SILENT"
     };
-    select_bound(session, folder, expected_validity).await?;
-    let op = if enabled { "+FLAGS.SILENT" } else { "-FLAGS.SILENT" };
     // The STORE response stream hides a tagged NO; check the completion instead.
-    session.run_command_and_check_ok(format!("UID STORE {} {op} ({flag})", uid_set(uids)?)).await?;
+    session
+        .run_command_and_check_ok(format!("UID STORE {set} {op} ({flag})"))
+        .await?;
     Ok(())
 }
 
@@ -1566,9 +1983,7 @@ pub fn require_native_move(has_move: bool) -> AppResult<()> {
     if has_move {
         Ok(())
     } else {
-        Err(AppError::Invalid(
-            "This server has no MOVE support, so Delete from a notification is unavailable; delete the message in Mindy instead".into(),
-        ))
+        Err(AppError::Unsupported(Capability::Move))
     }
 }
 
@@ -1580,40 +1995,15 @@ pub fn native_move_plan(has_move: bool) -> AppResult<&'static [&'static str]> {
     Ok(&["SELECT", "UID MOVE"])
 }
 
-/// Moves messages with the server's `UID MOVE` and nothing else: it asks for
-/// the capabilities itself, refuses without MOVE (see [`native_move_plan`]),
-/// reselects `folder` and refuses unless its UIDVALIDITY is `expected_validity`,
-/// then issues `UID MOVE`. Never falls back to COPY + STORE + EXPUNGE.
-pub async fn move_native_checked<S: crate::drafts::Stream>(
-    session: &mut Session<S>,
-    folder: &str,
-    uids: &[u32],
-    target: &str,
-    expected_validity: u32,
-) -> AppResult<()> {
-    let set = uid_set(uids)?;
-    let caps = session.capabilities().await?;
-    native_move_plan(caps.has_str("MOVE"))?;
-    select_bound(session, folder, Some(expected_validity)).await?;
-    session.uid_mv(&set, target).await?;
-    Ok(())
-}
-
-pub async fn move_messages(
-    session: &mut ImapSession,
-    folder: &str,
-    uids: &[u32],
-    target: &str,
-) -> AppResult<()> {
-    move_messages_on(session, folder, uids, target).await
-}
-
-pub async fn move_messages_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug>(
-    session: &mut Session<S>, folder: &str, uids: &[u32], target: &str,
-) -> AppResult<()> {
-    move_messages_checked(session, folder, uids, target, None).await.map_err(|e| match e {
-        MoveError::Failed(e) | MoveError::MarkedDeleted(e) => e,
-    })
+/// How a move may be carried out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MovePolicy {
+    /// `UID MOVE` when the server has it, else COPY + STORE + a targeted UID
+    /// EXPUNGE (UIDPLUS). A mailbox-wide EXPUNGE is never used.
+    Any,
+    /// `UID MOVE` and nothing else (a toast's Delete button): refused without
+    /// MOVE, never COPY + STORE + EXPUNGE.
+    NativeOnly,
 }
 
 /// Why a move did not complete.
@@ -1626,49 +2016,120 @@ pub enum MoveError {
     MarkedDeleted(AppError),
 }
 
-/// [`move_messages_on`] bound to the UIDVALIDITY the UIDs were chosen under
-/// (checked before any COPY, STORE or MOVE). A failed EXPUNGE after a
-/// successful COPY and STORE is [`MoveError::MarkedDeleted`].
-pub async fn move_messages_checked<S: crate::drafts::Stream>(
+impl From<MoveError> for AppError {
+    fn from(error: MoveError) -> Self {
+        match error {
+            MoveError::Failed(e) | MoveError::MarkedDeleted(e) => e,
+        }
+    }
+}
+
+/// The one move operation: moves `uids` of `folder` to `target`. The folder is
+/// selected through [`select_bound`] (before any COPY, STORE or MOVE), so UIDs
+/// of another generation are refused with [`AppError::StaleFolder`]. A failed
+/// EXPUNGE after a successful COPY and STORE is [`MoveError::MarkedDeleted`].
+pub async fn move_messages<S: Stream>(
     session: &mut Session<S>,
-    folder: &str,
+    folder: &FolderRef,
     uids: &[u32],
     target: &str,
-    expected_validity: Option<u32>,
+    policy: MovePolicy,
 ) -> Result<(), MoveError> {
     let set = uid_set(uids).map_err(MoveError::Failed)?;
-    let caps = session.capabilities().await.map_err(|e| MoveError::Failed(e.into()))?;
+    let caps = session
+        .capabilities()
+        .await
+        .map_err(|e| MoveError::Failed(e.into()))?;
+    if policy == MovePolicy::NativeOnly {
+        native_move_plan(caps.has_str("MOVE")).map_err(MoveError::Failed)?;
+    }
     // Never use a mailbox-wide EXPUNGE for moves: it could delete other clients'
     // unrelated messages. Refuse before COPY if targeted expunge is unavailable.
     if !caps.has_str("MOVE") && !caps.has_str("UIDPLUS") {
-        return Err(MoveError::Failed(AppError::Imap("Moving messages requires server MOVE or UIDPLUS support".into())));
+        return Err(MoveError::Failed(AppError::Unsupported(
+            Capability::MoveOrUidplus,
+        )));
     }
-    select_bound(session, folder, expected_validity).await.map_err(MoveError::Failed)?;
+    let bound = bind(session, folder, true, caps.has_str("UIDPLUS"))
+        .await
+        .map_err(MoveError::Failed)?;
     if caps.has_str("MOVE") {
-        session.uid_mv(&set, target).await.map_err(|e| MoveError::Failed(e.into()))?;
-    } else {
-        session.uid_copy(&set, target).await.map_err(|e| MoveError::Failed(e.into()))?;
-        // uid_store's response stream does not propagate a tagged NO reliably.
-        // Check the completion before issuing the irreversible expunge.
         session
-            .run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)"))
+            .uid_mv(&set, target)
             .await
             .map_err(|e| MoveError::Failed(e.into()))?;
-        // The expunge stream hides a tagged NO as well, so check the completion.
+    } else {
         session
-            .run_command_and_check_ok(format!("UID EXPUNGE {set}"))
+            .uid_copy(&set, target)
             .await
-            .map_err(|e| MoveError::MarkedDeleted(e.into()))?;
+            .map_err(|e| MoveError::Failed(e.into()))?;
+        expunge_exact(session, &bound, uids).await?;
     }
     Ok(())
 }
 
-/// Flags exactly these UIDs \Deleted and removes exactly them (UID EXPUNGE).
-/// Both completions are checked: a refusal is an error, never a silent skip.
-async fn expunge_uids<S: crate::drafts::Stream>(session: &mut Session<S>, set: &str) -> AppResult<()> {
-    session.run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)")).await?;
-    session.run_command_and_check_ok(format!("UID EXPUNGE {set}")).await?;
-    Ok(())
+/// Refuses, before anything is selected, a server that cannot remove just the
+/// chosen UIDs: without UIDPLUS a plain EXPUNGE would also remove messages
+/// something else marked \Deleted.
+async fn require_uidplus<S: Stream>(session: &mut Session<S>) -> AppResult<()> {
+    if session.capabilities().await?.has_str("UIDPLUS") {
+        Ok(())
+    } else {
+        Err(AppError::Unsupported(Capability::Uidplus))
+    }
+}
+
+/// THE removal of messages by UID, used by every delete, empty, cross-account
+/// move and draft replacement: flags exactly these UIDs \Deleted and removes
+/// exactly them (UID EXPUNGE, never a mailbox-wide one). The [`Bound`] is the
+/// proof that the folder generation was checked and UIDPLUS advertised, so
+/// nothing is selected or asked again here. Both
+/// completions are read, so a refusal is an error and never a silent skip:
+/// [`MoveError::Failed`] means nothing was removed (or the connection broke and
+/// the outcome is unknown: the error is then a `Network` one),
+/// [`MoveError::MarkedDeleted`] means the STORE worked and the server refused
+/// the EXPUNGE.
+pub async fn expunge_exact<S: Stream>(
+    session: &mut Session<S>,
+    bound: &Bound,
+    uids: &[u32],
+) -> Result<(), MoveError> {
+    if uids.is_empty() {
+        return Err(MoveError::Failed(AppError::Invalid(
+            "No messages selected".into(),
+        )));
+    }
+    if !bound.uidplus {
+        return Err(MoveError::Failed(AppError::Unsupported(
+            Capability::Uidplus,
+        )));
+    }
+    let set = uid_ranges(uids);
+    // The STORE response stream hides a tagged NO; the completion is checked instead.
+    session
+        .run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)"))
+        .await
+        .map_err(|e| MoveError::Failed(e.into()))?;
+    session
+        .run_command_and_check_ok(format!("UID EXPUNGE {set}"))
+        .await
+        .map_err(|e| match AppError::from(e) {
+            refused @ AppError::Imap(_) => MoveError::MarkedDeleted(refused),
+            other => MoveError::Failed(other),
+        })
+}
+
+/// [`expunge_exact`] for a caller with nothing bound yet (a draft replacement,
+/// a cross-account move's source): binds with [`bind_for_removal`] first.
+pub async fn remove_exact<S: Stream>(
+    session: &mut Session<S>,
+    folder: &FolderRef,
+    uids: &[u32],
+) -> Result<(), MoveError> {
+    let bound = bind_for_removal(session, folder)
+        .await
+        .map_err(MoveError::Failed)?;
+    expunge_exact(session, &bound, uids).await
 }
 
 /// What a delete really did, so the interface can say so.
@@ -1681,70 +2142,36 @@ pub enum DeleteOutcome {
     Deleted,
 }
 
-/// Why a permanent delete is refused when the folder generation of the UIDs is unknown.
-pub const NO_VALIDITY_DELETE: &str = "Could not confirm that the messages are still the same ones; refresh the list and try again. Nothing was deleted.";
-
-/// Why a permanent delete is refused on a server without UIDPLUS.
-pub const NO_UIDPLUS_DELETE: &str = "This server does not support UIDPLUS, so Mindy cannot permanently delete just the selected messages: a plain EXPUNGE would also remove other messages that something else marked as deleted. Nothing was deleted. Move them to another folder or delete them with your mail provider's own tools.";
-
 /// Moves messages to Trash, or deletes them for good when they already are in
 /// Trash (only with UID EXPUNGE; never a mailbox-wide EXPUNGE). With no known
 /// Trash it fails with [`AppError::SpecialFolderMissing`] before touching
-/// anything: mail is never silently expunged or hidden.
-pub async fn delete_messages(
-    session: &mut ImapSession,
-    folder: &str,
-    uids: &[u32],
-    mapping: &crate::model::SpecialFolders,
-    allow_permanent: bool,
-    expected_validity: Option<u32>,
-) -> AppResult<DeleteOutcome> {
-    delete_messages_on(session, folder, uids, mapping, allow_permanent, expected_validity).await
-}
-
-pub async fn delete_messages_on<S: crate::drafts::Stream>(
+/// anything: mail is never silently expunged or hidden. Both paths go through
+/// [`select_bound`], so another folder generation is refused.
+pub async fn delete_messages<S: Stream>(
     session: &mut Session<S>,
-    folder: &str,
+    folder: &FolderRef,
     uids: &[u32],
-    mapping: &crate::model::SpecialFolders,
+    mapping: &SpecialFolders,
     allow_permanent: bool,
-    expected_validity: Option<u32>,
 ) -> AppResult<DeleteOutcome> {
-    let set = uid_set(uids)?;
-    // A contested source is refused before anything is listed or selected; the
-    // user is asked (the dialog also shows the duplicate to fix).
-    if mapping.conflicts().iter().any(|(_, path)| crate::model::same_mailbox(path, folder)) {
-        return Err(AppError::SpecialFolderMissing("trash".into()));
-    }
+    uid_set(uids)?;
+    // A contested source is refused before anything is listed or selected.
+    ensure_source_not_contested(mapping, &folder.folder)?;
     let folders = list_folders_mapped(session, mapping).await?;
-    match delete_plan(&folders, folder)? {
-        DeletePlan::MoveTo(trash) => {
-            // Moving to Trash is bound to the folder generation too: a recreated folder's UIDs are other messages.
-            let Some(expected) = expected_validity else {
-                return Err(AppError::Invalid(NO_VALIDITY_DELETE.into()));
-            };
-            move_messages_checked(session, folder, uids, &trash, Some(expected))
-                .await
-                .map(|()| DeleteOutcome::Trashed)
-                .map_err(|e| match e {
-                    MoveError::Failed(e) | MoveError::MarkedDeleted(e) => e,
-                })
-        }
+    match delete_plan(&folders, &folder.folder)? {
+        DeletePlan::MoveTo(trash) => move_messages(session, folder, uids, &trash, MovePolicy::Any)
+            .await
+            .map(|()| DeleteOutcome::Trashed)
+            .map_err(AppError::from),
         DeletePlan::ExpungeInPlace => {
             // Deleting for good needs the user's explicit say-so, decided here and not in the interface.
             if !allow_permanent {
                 return Err(AppError::ConfirmPermanent);
             }
-            // Deleting for good is bound to the folder generation the UIDs came from: without it, refuse.
-            let Some(expected) = expected_validity else {
-                return Err(AppError::Invalid(NO_VALIDITY_DELETE.into()));
-            };
-            if !session.capabilities().await?.has_str("UIDPLUS") {
-                return Err(AppError::Imap(NO_UIDPLUS_DELETE.into()));
-            }
-            // A different generation is refused before any STORE or EXPUNGE.
-            select_bound(session, folder, Some(expected)).await?;
-            expunge_uids(session, &set).await.map(|()| DeleteOutcome::Deleted)
+            remove_exact(session, folder, uids)
+                .await
+                .map(|()| DeleteOutcome::Deleted)
+                .map_err(AppError::from)
         }
     }
 }
@@ -1760,8 +2187,15 @@ pub enum SpamStep {
 /// keywords: PERMANENTFLAGS lists them or `\*` (any new keyword).
 pub fn allows_junk_keywords(permanent: &[Flag<'_>]) -> JunkKeywords {
     let wildcard = permanent.iter().any(|f| matches!(f, Flag::MayCreate));
-    let listed = |keyword: &str| permanent.iter().any(|f| matches!(f, Flag::Custom(name) if name.eq_ignore_ascii_case(keyword)));
-    JunkKeywords { junk: wildcard || listed("$Junk"), not_junk: wildcard || listed("$NotJunk") }
+    let listed = |keyword: &str| {
+        permanent
+            .iter()
+            .any(|f| matches!(f, Flag::Custom(name) if name.eq_ignore_ascii_case(keyword)))
+    };
+    JunkKeywords {
+        junk: wildcard || listed("$Junk"),
+        not_junk: wildcard || listed("$NotJunk"),
+    }
 }
 
 /// Which of the two keywords the mailbox lets us store, each decided on its own.
@@ -1772,8 +2206,14 @@ pub struct JunkKeywords {
 }
 
 impl JunkKeywords {
-    pub const NONE: JunkKeywords = JunkKeywords { junk: false, not_junk: false };
-    pub const ALL: JunkKeywords = JunkKeywords { junk: true, not_junk: true };
+    pub const NONE: JunkKeywords = JunkKeywords {
+        junk: false,
+        not_junk: false,
+    };
+    pub const ALL: JunkKeywords = JunkKeywords {
+        junk: true,
+        not_junk: true,
+    };
 }
 
 /// The steps that report `set` as spam (`spam`) or as not spam, in order:
@@ -1787,7 +2227,11 @@ pub fn spam_plan(set: &str, spam: bool, keywords: JunkKeywords) -> Vec<SpamStep>
         steps.push(store("+FLAGS.SILENT", "\\Seen"));
     }
     // Each keyword is stored only when PERMANENTFLAGS allows that very keyword (or \*).
-    let (add, remove) = if spam { (("$Junk", keywords.junk), ("$NotJunk", keywords.not_junk)) } else { (("$NotJunk", keywords.not_junk), ("$Junk", keywords.junk)) };
+    let (add, remove) = if spam {
+        (("$Junk", keywords.junk), ("$NotJunk", keywords.not_junk))
+    } else {
+        (("$NotJunk", keywords.not_junk), ("$Junk", keywords.junk))
+    };
     if add.1 {
         steps.push(store("+FLAGS.SILENT", add.0));
     }
@@ -1798,29 +2242,31 @@ pub fn spam_plan(set: &str, spam: bool, keywords: JunkKeywords) -> Vec<SpamStep>
     steps
 }
 
-/// Reports messages as spam / not spam: binds to `expected_validity`, runs
-/// [`spam_plan`] (keywords only when PERMANENTFLAGS allow them), then moves
-/// them to `target` with the usual targeted move.
-pub async fn report_spam_on<S: crate::drafts::Stream>(
+/// Reports messages as spam / not spam: binds to the folder generation through
+/// [`select_bound`], runs [`spam_plan`] (keywords only when PERMANENTFLAGS allow
+/// them), then moves them to `target` with the usual targeted move.
+pub async fn report_spam<S: Stream>(
     session: &mut Session<S>,
-    folder: &str,
+    folder: &FolderRef,
     uids: &[u32],
     target: &str,
     spam: bool,
-    expected_validity: u32,
 ) -> AppResult<()> {
     let set = uid_set(uids)?;
-    let mailbox = session.select(folder).await?;
-    validity_matches(expected_validity, mailbox.uid_validity)?;
-    for step in spam_plan(&set, spam, allows_junk_keywords(&mailbox.permanent_flags)) {
+    let bound = select_bound(session, folder, true).await?;
+    for step in spam_plan(
+        &set,
+        spam,
+        allows_junk_keywords(&bound.mailbox.permanent_flags),
+    ) {
         match step {
             SpamStep::Store(command) => {
                 session.run_command_and_check_ok(command).await?;
             }
             SpamStep::Move => {
-                move_messages_checked(session, folder, uids, target, Some(expected_validity)).await.map_err(|e| match e {
-                    MoveError::Failed(e) | MoveError::MarkedDeleted(e) => e,
-                })?;
+                move_messages(session, folder, uids, target, MovePolicy::Any)
+                    .await
+                    .map_err(AppError::from)?;
             }
         }
     }
@@ -1833,41 +2279,89 @@ pub fn spam_target(folders: &[Folder], spam: bool) -> AppResult<String> {
     if !spam {
         return Ok("INBOX".into());
     }
-    folders
-        .iter()
-        .find(|f| f.role.as_deref() == Some("junk") && f.selectable)
-        .map(|f| f.path.clone())
-        .ok_or_else(|| AppError::SpecialFolderMissing("junk".into()))
+    require_role(folders, SpecialRole::Junk).map(|f| f.path.clone())
 }
 
 /// Whether `folder` resolves to the Junk role (mapping first, then the server).
-pub async fn is_junk_folder(session: &mut ImapSession, folder: &str, mapping: &crate::model::SpecialFolders) -> AppResult<bool> {
+/// The INBOX never does (its role cannot be remapped), so it costs no lookup.
+pub async fn is_junk_folder<S: Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    mapping: &SpecialFolders,
+) -> AppResult<bool> {
+    if same_mailbox(folder, crate::unified::INBOX) {
+        return Ok(false);
+    }
     let folders = list_folders_mapped(session, mapping).await?;
-    Ok(folders.iter().any(|f| f.path == folder && f.role.as_deref() == Some("junk")))
+    Ok(is_junk(&folders, folder))
 }
 
 /// Stores a sent message in the Sent folder (manual mapping first). Gmail
 /// does this itself. Fails with [`AppError::SpecialFolderMissing`] when no
 /// Sent folder is known, so the interface can ask.
-pub async fn append_sent(session: &mut ImapSession, raw: &[u8], mapping: &crate::model::SpecialFolders) -> AppResult<()> {
+pub async fn append_sent(
+    session: &mut ImapSession,
+    raw: &[u8],
+    mapping: &SpecialFolders,
+) -> AppResult<()> {
     let folders = list_folders_mapped(session, mapping).await?;
-    let sent = folders.iter().find(|f| f.role.as_deref() == Some("sent") && f.selectable)
-        .ok_or_else(|| AppError::SpecialFolderMissing("sent".into()))?;
-    session.append(&sent.path, Some("(\\Seen)"), None, raw).await?;
+    let sent = require_role(&folders, SpecialRole::Sent)?;
+    session
+        .append(&sent.path, Some("(\\Seen)"), None, raw)
+        .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod test_support {
+    use super::*;
+
+    pub(super) fn fref(folder: &str, validity: u32) -> FolderRef {
+        FolderRef {
+            account_id: "a".into(),
+            folder: folder.into(),
+            uid_validity: validity,
+        }
+    }
+
+    pub(super) fn folder(path: &str, role: Option<SpecialRole>) -> Folder {
+        Folder {
+            path: path.into(),
+            name: path.rsplit('/').next().unwrap().into(),
+            delimiter: Some("/".into()),
+            role,
+            selectable: true,
+        }
+    }
+
+    pub(super) fn at_in(folder: &str, uid: u32) -> MessageRef {
+        fref(folder, 1).message(uid)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use async_imap::imap_proto::{
-        BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentDisposition, ContentEncoding, ContentType,
+        BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentDisposition,
+        ContentEncoding, ContentType,
     };
     use std::borrow::Cow;
 
-    fn common(ty: &'static str, subtype: &'static str, attachment: bool) -> BodyContentCommon<'static> {
+    fn common(
+        ty: &'static str,
+        subtype: &'static str,
+        attachment: bool,
+    ) -> BodyContentCommon<'static> {
         BodyContentCommon {
-            ty: ContentType { ty: Cow::Borrowed(ty), subtype: Cow::Borrowed(subtype), params: None },
-            disposition: attachment.then(|| ContentDisposition { ty: Cow::Borrowed("attachment"), params: None }),
+            ty: ContentType {
+                ty: Cow::Borrowed(ty),
+                subtype: Cow::Borrowed(subtype),
+                params: None,
+            },
+            disposition: attachment.then_some(ContentDisposition {
+                ty: Cow::Borrowed("attachment"),
+                params: None,
+            }),
             language: None,
             location: None,
         }
@@ -1888,12 +2382,23 @@ mod tests {
         }
     }
 
-    fn multipart(subtype: &'static str, attachment: bool, bodies: Vec<BodyStructure<'static>>) -> BodyStructure<'static> {
-        BodyStructure::Multipart { common: common("MULTIPART", subtype, attachment), bodies, extension: None }
+    fn multipart(
+        subtype: &'static str,
+        attachment: bool,
+        bodies: Vec<BodyStructure<'static>>,
+    ) -> BodyStructure<'static> {
+        BodyStructure::Multipart {
+            common: common("MULTIPART", subtype, attachment),
+            bodies,
+            extension: None,
+        }
     }
 
     fn sections(bs: &BodyStructure<'_>) -> Vec<String> {
-        crate::preview::candidates(&super::part_node(bs)).iter().map(|c| c.section_string()).collect()
+        crate::preview::candidates(&super::part_node(bs))
+            .iter()
+            .map(|c| c.section_string())
+            .collect()
     }
 
     #[test]
@@ -1901,33 +2406,64 @@ mod tests {
         let mixed = multipart(
             "MIXED",
             false,
-            vec![text("HTML"), multipart("ALTERNATIVE", true, vec![text("PLAIN"), text("HTML")])],
+            vec![
+                text("HTML"),
+                multipart("ALTERNATIVE", true, vec![text("PLAIN"), text("HTML")]),
+            ],
         );
         assert_eq!(sections(&mixed), vec!["1"]);
-        let only_attached = multipart("MIXED", false, vec![multipart("ALTERNATIVE", true, vec![text("PLAIN")])]);
+        let only_attached = multipart(
+            "MIXED",
+            false,
+            vec![multipart("ALTERNATIVE", true, vec![text("PLAIN")])],
+        );
         assert!(sections(&only_attached).is_empty());
         // The same layout without the attachment disposition is inline text.
-        let inline = multipart("MIXED", false, vec![multipart("ALTERNATIVE", false, vec![text("PLAIN"), text("HTML")])]);
+        let inline = multipart(
+            "MIXED",
+            false,
+            vec![multipart(
+                "ALTERNATIVE",
+                false,
+                vec![text("PLAIN"), text("HTML")],
+            )],
+        );
         assert_eq!(sections(&inline), vec!["1.1", "1.2"]);
     }
 
+    use super::test_support::{at_in, fref};
     use super::*;
+    use crate::error::ErrorKind;
+
+    fn at(uid: u32) -> MessageRef {
+        at_in("INBOX", uid)
+    }
 
     #[test]
     fn a_native_move_plan_never_includes_copy_store_or_expunge() {
         let plan = native_move_plan(true).unwrap();
         assert_eq!(plan, ["SELECT", "UID MOVE"]);
         for verb in plan {
-            assert!(!["COPY", "STORE", "EXPUNGE"].iter().any(|bad| verb.contains(bad)), "{verb}");
+            assert!(
+                !["COPY", "STORE", "EXPUNGE"]
+                    .iter()
+                    .any(|bad| verb.contains(bad)),
+                "{verb}"
+            );
         }
-        assert!(native_move_plan(false).is_err(), "no MOVE: no plan at all, so not even UIDPLUS is used");
+        assert!(
+            native_move_plan(false).is_err(),
+            "no MOVE: no plan at all, so not even UIDPLUS is used"
+        );
     }
 
     #[test]
     fn a_notification_delete_is_refused_without_native_move() {
         assert!(require_native_move(true).is_ok());
-        let refused = require_native_move(false).unwrap_err().to_string();
-        assert!(refused.contains("no MOVE support"), "{refused}");
+        assert!(matches!(
+            require_native_move(false),
+            Err(AppError::Unsupported(Capability::Move))
+        ));
     }
 
     #[test]
@@ -1945,11 +2481,26 @@ mod tests {
         assert!(none.is_empty());
     }
 
-    async fn folder_transcript(caps: &str, list_status: &str, mutation: crate::folder_management::Mutation<'_>) -> (AppResult<()>, Vec<String>) {
-        folder_transcript_with(caps, list_status, mutation, &crate::model::SpecialFolders::default()).await
+    async fn folder_transcript(
+        caps: &str,
+        list_status: &str,
+        mutation: crate::folder_management::Mutation<'_>,
+    ) -> (AppResult<()>, Vec<String>) {
+        folder_transcript_with(
+            caps,
+            list_status,
+            mutation,
+            &crate::model::SpecialFolders::default(),
+        )
+        .await
     }
 
-    pub(super) async fn folder_transcript_with(caps: &str, list_status: &str, mutation: crate::folder_management::Mutation<'_>, mapping: &crate::model::SpecialFolders) -> (AppResult<()>, Vec<String>) {
+    pub(super) async fn folder_transcript_with(
+        caps: &str,
+        list_status: &str,
+        mutation: crate::folder_management::Mutation<'_>,
+        mapping: &crate::model::SpecialFolders,
+    ) -> (AppResult<()>, Vec<String>) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let (client, server) = tokio::io::duplex(4096);
         let caps = caps.to_owned();
@@ -1960,20 +2511,26 @@ mod tests {
             let mut commands = Vec::new();
             loop {
                 let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 { break; }
+                if read.read_line(&mut line).await.unwrap() == 0 {
+                    break;
+                }
                 let (tag, command) = line.trim_end().split_once(' ').unwrap();
                 commands.push(command.to_owned());
                 let response = if command == "CAPABILITY" {
                     format!("* CAPABILITY IMAP4rev1 {caps}\r\n{tag} OK capability\r\n")
                 } else if command.starts_with("LIST ") {
-                    format!("* LIST (\\HasChildren) \"/\" \"Work\"\r\n* LIST (\\HasNoChildren) \"/\" \"Work/Notes\"\r\n* LIST (\\Sent \\HasNoChildren) \"/\" \"Special\"\r\n{tag} {list_status} list\r\n")
-                } else { format!("{tag} OK done\r\n") };
+                    format!(
+                        "* LIST (\\HasChildren) \"/\" \"Work\"\r\n* LIST (\\HasNoChildren) \"/\" \"Work/Notes\"\r\n* LIST (\\Sent \\HasNoChildren) \"/\" \"Special\"\r\n{tag} {list_status} list\r\n"
+                    )
+                } else {
+                    format!("{tag} OK done\r\n")
+                };
                 write.write_all(response.as_bytes()).await.unwrap();
             }
             commands
         });
         let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = mutate_folder_on(&mut session, mutation, mapping).await;
+        let result = mutate_folder(&mut session, mutation, mapping).await;
         drop(session);
         let mut commands = server.await.unwrap();
         assert!(commands.remove(0).starts_with("LOGIN "));
@@ -1983,10 +2540,19 @@ mod tests {
     #[tokio::test]
     async fn folder_roles_use_parsed_list_and_request_special_use() {
         use crate::folder_management::Mutation;
-        let (result, commands) = folder_transcript("SPECIAL-USE", "OK", Mutation::Rename("Work", "Projects")).await;
+        let (result, commands) =
+            folder_transcript("SPECIAL-USE", "OK", Mutation::Rename("Work", "Projects")).await;
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)", "RENAME \"Work\" \"Projects\""]);
-        let (result, commands) = folder_transcript("SPECIAL-USE", "OK", Mutation::Delete("Special")).await;
+        assert_eq!(
+            commands,
+            [
+                "CAPABILITY",
+                "LIST \"\" * RETURN (SPECIAL-USE)",
+                "RENAME \"Work\" \"Projects\""
+            ]
+        );
+        let (result, commands) =
+            folder_transcript("SPECIAL-USE", "OK", Mutation::Delete("Special")).await;
         assert!(result.is_err());
         assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
     }
@@ -1997,7 +2563,8 @@ mod tests {
         let (result, commands) = folder_transcript("", "OK", Mutation::Delete("Work")).await;
         assert!(result.is_err());
         assert_eq!(commands, ["CAPABILITY"]);
-        let (result, commands) = folder_transcript("SPECIAL-USE", "NO", Mutation::Rename("Work", "Other")).await;
+        let (result, commands) =
+            folder_transcript("SPECIAL-USE", "NO", Mutation::Rename("Work", "Other")).await;
         assert!(result.is_err());
         assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
         let (result, commands) = folder_transcript("", "OK", Mutation::Create("New")).await;
@@ -2016,11 +2583,17 @@ mod tests {
             let mut commands = Vec::new();
             loop {
                 let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 { break; }
+                if read.read_line(&mut line).await.unwrap() == 0 {
+                    break;
+                }
                 let (tag, command) = line.trim_end().split_once(' ').unwrap();
                 commands.push(command.to_owned());
                 let response = if command == "CAPABILITY" {
                     format!("* CAPABILITY IMAP4rev1 {capabilities}\r\n{tag} OK capability\r\n")
+                } else if command.starts_with("SELECT ") {
+                    format!(
+                        "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] done\r\n"
+                    )
                 } else if fail_store && command.starts_with("UID STORE ") {
                     format!("{tag} NO store failed\r\n")
                 } else {
@@ -2031,7 +2604,15 @@ mod tests {
             commands
         });
         let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = move_messages_on(&mut session, "INBOX", &[7, 9], "Archive").await;
+        let result = move_messages(
+            &mut session,
+            &fref("INBOX", 7),
+            &[7, 9],
+            "Archive",
+            MovePolicy::Any,
+        )
+        .await
+        .map_err(AppError::from);
         drop(session);
         let mut commands = server.await.unwrap();
         assert!(commands.remove(0).starts_with("LOGIN "));
@@ -2042,20 +2623,38 @@ mod tests {
     async fn move_uses_uid_move_when_available() {
         let (result, commands) = move_transcript("MOVE UIDPLUS", false).await;
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\"", "UID MOVE 7,9 \"Archive\""]);
+        assert_eq!(
+            commands,
+            ["CAPABILITY", "SELECT \"INBOX\"", "UID MOVE 7,9 \"Archive\""]
+        );
     }
 
     #[tokio::test]
     async fn move_uidplus_fallback_targets_only_selected_uids() {
         let (result, commands) = move_transcript("UIDPLUS", false).await;
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\"", "UID COPY 7,9 \"Archive\"", "UID STORE 7,9 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 7,9"]);
+        assert_eq!(
+            commands,
+            [
+                "CAPABILITY",
+                "SELECT \"INBOX\"",
+                "UID COPY 7,9 \"Archive\"",
+                "UID STORE 7,9 +FLAGS.SILENT (\\Deleted)",
+                "UID EXPUNGE 7,9"
+            ]
+        );
     }
 
     #[tokio::test]
     async fn move_without_capabilities_refuses_before_select_or_copy() {
         let (result, commands) = move_transcript("", false).await;
-        assert!(matches!(result, Err(AppError::Imap(ref message)) if message == "Moving messages requires server MOVE or UIDPLUS support"));
+        assert!(
+            matches!(
+                result,
+                Err(AppError::Unsupported(Capability::MoveOrUidplus))
+            ),
+            "{result:?}"
+        );
         assert_eq!(commands, ["CAPABILITY"]);
     }
 
@@ -2063,15 +2662,89 @@ mod tests {
     async fn move_copy_then_store_failure_does_not_replay_or_expunge() {
         let (result, commands) = move_transcript("UIDPLUS", true).await;
         assert!(result.is_err());
-        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\"", "UID COPY 7,9 \"Archive\"", "UID STORE 7,9 +FLAGS.SILENT (\\Deleted)"]);
+        assert_eq!(
+            commands,
+            [
+                "CAPABILITY",
+                "SELECT \"INBOX\"",
+                "UID COPY 7,9 \"Archive\"",
+                "UID STORE 7,9 +FLAGS.SILENT (\\Deleted)"
+            ]
+        );
+    }
+
+    // A server whose SELECT reports `validity`; records every command.
+    async fn checked_move_transcript(validity: u32, expected: u32) -> (AppResult<()>, Vec<String>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (client, server) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut read = BufReader::new(read);
+            let mut commands = Vec::new();
+            loop {
+                let mut line = String::new();
+                if read.read_line(&mut line).await.unwrap() == 0 {
+                    break;
+                }
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                commands.push(command.to_owned());
+                let response = if command == "CAPABILITY" {
+                    format!("* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n{tag} OK capability\r\n")
+                } else if command.starts_with("SELECT ") {
+                    format!(
+                        "* 3 EXISTS\r\n* OK [UIDVALIDITY {validity}] ok\r\n{tag} OK [READ-WRITE] done\r\n"
+                    )
+                } else {
+                    format!("{tag} OK done\r\n")
+                };
+                write.write_all(response.as_bytes()).await.unwrap();
+            }
+            commands
+        });
+        let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let result = move_messages(
+            &mut session,
+            &fref("INBOX", expected),
+            &[7],
+            "Archive",
+            MovePolicy::Any,
+        )
+        .await
+        .map_err(AppError::from);
+        drop(session);
+        let mut commands = server.await.unwrap();
+        assert!(commands.remove(0).starts_with("LOGIN "));
+        (result, commands)
+    }
+
+    #[tokio::test]
+    async fn move_refuses_a_changed_uidvalidity_before_any_move_or_copy() {
+        let (result, commands) = checked_move_transcript(8, 7).await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\""]);
+    }
+
+    #[tokio::test]
+    async fn move_with_the_matching_uidvalidity_proceeds() {
+        let (result, commands) = checked_move_transcript(7, 7).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            commands,
+            ["CAPABILITY", "SELECT \"INBOX\"", "UID MOVE 7 \"Archive\""]
+        );
     }
 
     #[test]
     fn a_changed_uidvalidity_refuses_the_request() {
         assert!(validity_matches(7, Some(7)).is_ok());
-        let err = validity_matches(7, Some(8)).unwrap_err();
-        assert_eq!(err.to_string(), "Mail server error: The folder changed on the server; refresh the list and try again");
-        assert!(validity_matches(7, None).is_err());
+        assert_eq!(
+            validity_matches(7, Some(8)).unwrap_err().kind(),
+            ErrorKind::StaleFolder
+        );
+        assert_eq!(
+            validity_matches(7, None).unwrap_err().kind(),
+            ErrorKind::StaleFolder
+        );
     }
 
     #[test]
@@ -2101,21 +2774,21 @@ mod tests {
 
     #[test]
     fn parses_plain_text_message_safely() {
-        let m = parse_message(SIMPLE, "INBOX", 7, false, &[]).unwrap();
+        let m = parse_message(SIMPLE, &at(7), false, &[], false).unwrap();
         assert_eq!(m.subject, "Hola");
         assert_eq!(m.from[0].email, "ana@example.com");
         assert_eq!(m.from[0].name.as_deref(), Some("Ana"));
         assert_eq!(m.message_id.as_deref(), Some("m1@example.com"));
         assert!(m.text.contains("Line one"));
         assert!(m.html.contains("&lt;b&gt;not html&lt;/b&gt;"));
-        assert_eq!(m.uid, 7);
+        assert_eq!(m.message.uid, 7);
     }
 
     const HTML_WITH_CID: &[u8] = b"From: a@example.com\r\nSubject: pic\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi</p><img src=\"cid:logo1\"><img src=\"https://track.example/x.gif\"><script>bad()</script>\r\n--b\r\nContent-Type: image/png\r\nContent-ID: <logo1>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--b--\r\n";
 
     #[test]
     fn inlines_cid_images_and_sanitizes_html() {
-        let m = parse_message(HTML_WITH_CID, "INBOX", 1, false, &[]).unwrap();
+        let m = parse_message(HTML_WITH_CID, &at(1), false, &[], false).unwrap();
         assert!(m.html.contains("data:image/png;base64,"));
         assert!(!m.html.contains("track.example"));
         assert!(!m.html.contains("bad()"));
@@ -2127,47 +2800,76 @@ mod tests {
     #[test]
     fn remote_images_are_blocked_until_allowed_or_trusted() {
         use crate::model::RemoteImages;
-        let blocked = parse_message(REMOTE_IMG, "INBOX", 1, false, &[]).unwrap();
+        let blocked = parse_message(REMOTE_IMG, &at(1), false, &[], false).unwrap();
         assert_eq!(blocked.remote_images, RemoteImages::Blocked);
         assert!(!blocked.html.contains("img.example"));
-        let shown = parse_message(REMOTE_IMG, "INBOX", 1, true, &[]).unwrap();
+        let shown = parse_message(REMOTE_IMG, &at(1), true, &[], false).unwrap();
         assert_eq!(shown.remote_images, RemoteImages::Shown);
         assert!(shown.html.contains("https://img.example/p.png"));
-        let trusted =
-            parse_message(REMOTE_IMG, "INBOX", 1, false, &["ana@example.com".to_string()]).unwrap();
+        let trusted = parse_message(
+            REMOTE_IMG,
+            &at(1),
+            false,
+            &["ana@example.com".to_string()],
+            false,
+        )
+        .unwrap();
         assert_eq!(trusted.remote_images, RemoteImages::Shown);
-        let other =
-            parse_message(REMOTE_IMG, "INBOX", 1, false, &["bob@example.com".to_string()]).unwrap();
+        let other = parse_message(
+            REMOTE_IMG,
+            &at(1),
+            false,
+            &["bob@example.com".to_string()],
+            false,
+        )
+        .unwrap();
         assert_eq!(other.remote_images, RemoteImages::Blocked);
-        let none = parse_message(SIMPLE, "INBOX", 1, true, &[]).unwrap();
+        let none = parse_message(SIMPLE, &at(1), true, &[], false).unwrap();
         assert_eq!(none.remote_images, RemoteImages::None);
     }
 }
 
 #[cfg(test)]
 mod folder_role_tests {
+    use super::test_support::folder;
     use super::*;
-
-    fn folder(path: &str, role: Option<&str>) -> Folder {
-        Folder { path: path.into(), name: path.rsplit('/').next().unwrap().into(), delimiter: Some("/".into()), role: role.map(Into::into), selectable: true }
-    }
 
     #[test]
     fn names_map_to_roles_in_many_languages_ignoring_case_and_accents() {
         let cases = [
-            ("Deleted Items", "trash"), ("PAPELERA", "trash"), ("Itens excluídos", "trash"), ("itens excluidos", "trash"),
-            ("Éléments supprimés", "trash"), ("Gelöschte Elemente", "trash"), ("Verwijderde items", "trash"), ("Bin", "trash"),
-            ("Junk E-mail", "junk"), ("Correo no deseado", "junk"), ("Courrier indésirable", "junk"), ("Junk-E-Mail", "junk"),
-            ("Drafts", "drafts"), ("Entwürfe", "drafts"), ("Concepten", "drafts"),
-            ("Sent Items", "sent"), ("Elementos enviados", "sent"), ("Envoyés", "sent"), ("Verzonden items", "sent"),
-            ("Archivo", "archive"), ("Archief", "archive"), ("Archiv", "archive"),
-            ("[Gmail]/Papelera", "trash"), ("INBOX/Sent", "sent"),
+            ("Deleted Items", SpecialRole::Trash),
+            ("PAPELERA", SpecialRole::Trash),
+            ("Itens excluídos", SpecialRole::Trash),
+            ("itens excluidos", SpecialRole::Trash),
+            ("Éléments supprimés", SpecialRole::Trash),
+            ("Gelöschte Elemente", SpecialRole::Trash),
+            ("Verwijderde items", SpecialRole::Trash),
+            ("Bin", SpecialRole::Trash),
+            ("Junk E-mail", SpecialRole::Junk),
+            ("Correo no deseado", SpecialRole::Junk),
+            ("Courrier indésirable", SpecialRole::Junk),
+            ("Junk-E-Mail", SpecialRole::Junk),
+            ("Drafts", SpecialRole::Drafts),
+            ("Entwürfe", SpecialRole::Drafts),
+            ("Concepten", SpecialRole::Drafts),
+            ("Sent Items", SpecialRole::Sent),
+            ("Elementos enviados", SpecialRole::Sent),
+            ("Envoyés", SpecialRole::Sent),
+            ("Verzonden items", SpecialRole::Sent),
+            ("Archivo", SpecialRole::Archive),
+            ("Archief", SpecialRole::Archive),
+            ("Archiv", SpecialRole::Archive),
+            ("[Gmail]/Papelera", SpecialRole::Trash),
+            ("INBOX/Sent", SpecialRole::Sent),
         ];
         for (name, role) in cases {
             assert_eq!(name_role(name, Some("/")), Some(role), "{name}");
         }
-        assert_eq!(name_role("INBOX.Sent", Some(".")), Some("sent"));
-        assert_eq!(name_role("inbox.Drafts", Some(".")), Some("drafts"));
+        assert_eq!(name_role("INBOX.Sent", Some(".")), Some(SpecialRole::Sent));
+        assert_eq!(
+            name_role("inbox.Drafts", Some(".")),
+            Some(SpecialRole::Drafts)
+        );
     }
 
     #[test]
@@ -2175,8 +2877,14 @@ mod folder_role_tests {
         assert_eq!(name_role("INBOX.Trash", Some("/")), None);
         assert_eq!(name_role("INBOX/Trash", Some(".")), None);
         assert_eq!(name_role("INBOX.Trash", None), None);
-        assert_eq!(name_role("INBOX.Trash", Some(".")), Some("trash"));
-        assert_eq!(name_role("INBOX/Trash", Some("/")), Some("trash"));
+        assert_eq!(
+            name_role("INBOX.Trash", Some(".")),
+            Some(SpecialRole::Trash)
+        );
+        assert_eq!(
+            name_role("INBOX/Trash", Some("/")),
+            Some(SpecialRole::Trash)
+        );
     }
 
     #[test]
@@ -2190,28 +2898,50 @@ mod folder_role_tests {
 
     #[test]
     fn special_use_flags_win_over_names() {
-        let mut list = vec![folder("Trash", None), folder("Bin2", Some("trash")), folder("Drafts", None), folder("Junk E-mail", None)];
+        let mut list = vec![
+            folder("Trash", None),
+            folder("Bin2", Some(SpecialRole::Trash)),
+            folder("Drafts", None),
+            folder("Junk E-mail", None),
+        ];
         assign_name_roles(&mut list);
         assert_eq!(list[0].role, None);
-        assert_eq!(list[1].role.as_deref(), Some("trash"));
-        assert_eq!(list[2].role.as_deref(), Some("drafts"));
-        assert_eq!(list[3].role.as_deref(), Some("junk"));
+        assert_eq!(list[1].role, Some(SpecialRole::Trash));
+        assert_eq!(list[2].role, Some(SpecialRole::Drafts));
+        assert_eq!(list[3].role, Some(SpecialRole::Junk));
     }
 
     #[test]
     fn several_name_matches_pick_the_root_folder() {
-        let mut list = vec![folder("INBOX/Sent", None), folder("Enviados", None), folder("Sent Items", None)];
+        let mut list = vec![
+            folder("INBOX/Sent", None),
+            folder("Enviados", None),
+            folder("Sent Items", None),
+        ];
         assign_name_roles(&mut list);
-        let sent: Vec<_> = list.iter().filter(|f| f.role.as_deref() == Some("sent")).map(|f| f.path.as_str()).collect();
+        let sent: Vec<_> = list
+            .iter()
+            .filter(|f| f.role == Some(SpecialRole::Sent))
+            .map(|f| f.path.as_str())
+            .collect();
         assert_eq!(sent, ["Enviados"]);
     }
 
     #[test]
     fn move_target_uses_the_server_delimiter() {
-        assert_eq!(move_target("A/Notes", Some("B"), Some("/")).unwrap(), "B/Notes");
-        assert_eq!(move_target("INBOX.A.Notes", Some("INBOX.B"), Some(".")).unwrap(), "INBOX.B.Notes");
+        assert_eq!(
+            move_target("A/Notes", Some("B"), Some("/")).unwrap(),
+            "B/Notes"
+        );
+        assert_eq!(
+            move_target("INBOX.A.Notes", Some("INBOX.B"), Some(".")).unwrap(),
+            "INBOX.B.Notes"
+        );
         assert_eq!(move_target("A/Notes", None, Some("/")).unwrap(), "Notes");
-        assert_eq!(move_target("A.Notes", Some(""), Some(".")).unwrap(), "Notes");
+        assert_eq!(
+            move_target("A.Notes", Some(""), Some(".")).unwrap(),
+            "Notes"
+        );
         assert!(move_target("A", Some("A"), Some("/")).is_err());
         assert!(move_target("A", Some("A/B"), Some("/")).is_err());
         assert!(move_target("A", Some("B"), None).is_err());
@@ -2220,34 +2950,34 @@ mod folder_role_tests {
 
     #[test]
     fn only_trash_and_junk_can_be_emptied() {
-        assert!(can_empty(Some("trash")));
-        assert!(can_empty(Some("junk")));
-        for role in [Some("inbox"), Some("sent"), Some("drafts"), Some("archive"), Some("all"), None] {
+        assert!(can_empty(Some(SpecialRole::Trash)));
+        assert!(can_empty(Some(SpecialRole::Junk)));
+        for role in [
+            Some(SpecialRole::Inbox),
+            Some(SpecialRole::Sent),
+            Some(SpecialRole::Drafts),
+            Some(SpecialRole::Archive),
+            Some(SpecialRole::All),
+            None,
+        ] {
             assert!(!can_empty(role));
         }
     }
 
     #[test]
-    fn uid_ranges_compress_and_expunge_is_bound_to_uidvalidity() {
+    fn uid_ranges_compress_uids() {
         assert_eq!(uid_ranges(&[9, 1, 2, 3, 7, 10, 2]), "1:3,7,9:10");
         assert_eq!(uid_ranges(&[5]), "5");
-        assert!(plain_expunge_allowed(Some(7), Some(7)).is_ok());
-        assert!(plain_expunge_allowed(Some(7), Some(8)).is_err());
-        assert!(plain_expunge_allowed(Some(7), None).is_err());
-        assert!(plain_expunge_allowed(None, None).is_err());
     }
 }
 
 #[cfg(test)]
 mod special_folder_tests {
+    use super::test_support::{at_in, folder, fref};
     use super::*;
-    use crate::model::SpecialFolders;
+    use crate::error::ErrorKind;
 
-    fn folder(path: &str, role: Option<&str>) -> Folder {
-        Folder { path: path.into(), name: path.rsplit('/').next().unwrap().into(), delimiter: Some("/".into()), role: role.map(Into::into), selectable: true }
-    }
-
-    fn mapping(role: &str, path: &str) -> SpecialFolders {
+    fn mapping(role: SpecialRole, path: &str) -> SpecialFolders {
         let mut m = SpecialFolders::default();
         assert!(m.set(role, Some(path.into())));
         m
@@ -2256,92 +2986,175 @@ mod special_folder_tests {
     #[test]
     fn manual_mapping_beats_special_use_which_beats_names() {
         // "Trash" is only a name; "Bin2" carries SPECIAL-USE; "Basura" is the manual choice.
-        let mut list = vec![folder("INBOX", Some("inbox")), folder("Trash", None), folder("Bin2", Some("trash")), folder("Basura", None)];
+        let mut list = vec![
+            folder("INBOX", Some(SpecialRole::Inbox)),
+            folder("Trash", None),
+            folder("Bin2", Some(SpecialRole::Trash)),
+            folder("Basura", None),
+        ];
         assign_name_roles(&mut list);
         apply_special_folders(&mut list, &SpecialFolders::default());
-        assert_eq!(list[2].role.as_deref(), Some("trash"), "SPECIAL-USE beats the name table");
+        assert_eq!(
+            list[2].role,
+            Some(SpecialRole::Trash),
+            "SPECIAL-USE beats the name table"
+        );
         assert_eq!(list[1].role, None);
-        apply_special_folders(&mut list, &mapping("trash", "Basura"));
-        assert_eq!(list[3].role.as_deref(), Some("trash"), "manual beats SPECIAL-USE");
-        assert_eq!(list[2].role, None, "the role is taken from the other folder");
-        assert_eq!(list.iter().filter(|f| f.role.as_deref() == Some("trash")).count(), 1);
+        apply_special_folders(&mut list, &mapping(SpecialRole::Trash, "Basura"));
+        assert_eq!(
+            list[3].role,
+            Some(SpecialRole::Trash),
+            "manual beats SPECIAL-USE"
+        );
+        assert_eq!(
+            list[2].role, None,
+            "the role is taken from the other folder"
+        );
+        assert_eq!(
+            list.iter()
+                .filter(|f| f.role == Some(SpecialRole::Trash))
+                .count(),
+            1
+        );
     }
 
     #[test]
     fn a_path_mapped_to_two_roles_serves_neither_and_stays_protected() {
-        let mut list = vec![folder("INBOX", Some("inbox")), folder("Entwürfe", Some("drafts")), folder("Trash", Some("trash")), folder("Basura", None)];
-        let mut both = mapping("trash", "Basura");
-        assert!(both.set("drafts", Some("Basura".into())));
+        let mut list = vec![
+            folder("INBOX", Some(SpecialRole::Inbox)),
+            folder("Entwürfe", Some(SpecialRole::Drafts)),
+            folder("Trash", Some(SpecialRole::Trash)),
+            folder("Basura", None),
+        ];
+        let mut both = mapping(SpecialRole::Trash, "Basura");
+        assert!(both.set(crate::model::SpecialRole::Drafts, Some("Basura".into())));
         assert_eq!(both.conflicts().len(), 2);
         assert!(both.ensure_distinct().is_err());
         apply_special_folders(&mut list, &both);
-        assert!(list.iter().all(|f| f.role.as_deref() != Some("trash") && f.role.as_deref() != Some("drafts")), "{list:?}");
+        assert!(
+            list.iter()
+                .all(|f| f.role != Some(SpecialRole::Trash) && f.role != Some(SpecialRole::Drafts)),
+            "{list:?}"
+        );
         assert_eq!(list[3].role, None);
         // A different, non-conflicting role of the same mapping still applies.
-        assert!(both.set("sent", Some("Entwürfe".into())));
+        assert!(both.set(crate::model::SpecialRole::Sent, Some("Entwürfe".into())));
         apply_special_folders(&mut list, &both);
-        assert_eq!(list[1].role.as_deref(), Some("sent"));
+        assert_eq!(list[1].role, Some(SpecialRole::Sent));
     }
 
     #[tokio::test]
     async fn a_folder_mapped_to_two_roles_cannot_be_renamed_or_deleted() {
         use crate::folder_management::Mutation;
-        let mut both = mapping("trash", "Work");
-        assert!(both.set("drafts", Some("Work".into())));
+        let mut both = mapping(SpecialRole::Trash, "Work");
+        assert!(both.set(crate::model::SpecialRole::Drafts, Some("Work".into())));
         for mutation in [Mutation::Rename("Work", "Other"), Mutation::Delete("Work")] {
-            let (result, commands) = super::tests::folder_transcript_with("SPECIAL-USE", "OK", mutation, &both).await;
+            let (result, commands) =
+                super::tests::folder_transcript_with("SPECIAL-USE", "OK", mutation, &both).await;
             assert!(result.is_err());
-            assert!(!commands.iter().any(|c| c.starts_with("RENAME") || c.starts_with("DELETE")), "{commands:?}");
+            assert!(
+                !commands
+                    .iter()
+                    .any(|c| c.starts_with("RENAME") || c.starts_with("DELETE")),
+                "{commands:?}"
+            );
         }
     }
 
     #[test]
     fn a_mapping_to_a_missing_unselectable_or_inbox_folder_is_ignored() {
-        let mut list = vec![folder("INBOX", Some("inbox")), folder("Trash", Some("trash")), folder("Container", None)];
+        let mut list = vec![
+            folder("INBOX", Some(SpecialRole::Inbox)),
+            folder("Trash", Some(SpecialRole::Trash)),
+            folder("Container", None),
+        ];
         list[2].selectable = false;
         for bad in ["Gone", "Container", "INBOX"] {
-            apply_special_folders(&mut list, &mapping("trash", bad));
-            assert_eq!(list[1].role.as_deref(), Some("trash"), "{bad}");
-            assert_eq!(list[0].role.as_deref(), Some("inbox"), "{bad}");
+            apply_special_folders(&mut list, &mapping(SpecialRole::Trash, bad));
+            assert_eq!(list[1].role, Some(SpecialRole::Trash), "{bad}");
+            assert_eq!(list[0].role, Some(SpecialRole::Inbox), "{bad}");
         }
     }
 
     #[test]
     fn unknown_roles_and_blank_paths_are_not_stored() {
         let mut m = SpecialFolders::default();
-        assert!(!m.set("inbox", Some("X".into())));
-        assert!(m.set("trash", Some("  ".into())));
+        assert!(!m.set(crate::model::SpecialRole::Inbox, Some("X".into())));
+        assert!(m.set(crate::model::SpecialRole::Trash, Some("  ".into())));
         assert!(m.is_empty());
-        assert!(m.set("sent", Some(" Enviados ".into())));
-        assert_eq!(m.get("sent"), Some("Enviados"));
-        assert!(m.set("sent", None));
+        assert!(m.set(crate::model::SpecialRole::Sent, Some(" Enviados ".into())));
+        assert_eq!(m.get(SpecialRole::Sent), Some("Enviados"));
+        assert!(m.set(crate::model::SpecialRole::Sent, None));
         assert!(m.is_empty());
     }
 
     #[test]
     fn delete_plan_moves_to_trash_expunges_inside_it_and_refuses_without_one() {
-        let with = vec![folder("INBOX", Some("inbox")), folder("Basura", Some("trash"))];
-        assert_eq!(delete_plan(&with, "INBOX").unwrap(), DeletePlan::MoveTo("Basura".into()));
-        assert_eq!(delete_plan(&with, "Basura").unwrap(), DeletePlan::ExpungeInPlace);
-        let without = vec![folder("INBOX", Some("inbox")), folder("Misc", None)];
-        assert!(matches!(delete_plan(&without, "INBOX"), Err(AppError::SpecialFolderMissing(ref r)) if r == "trash"));
-        assert_eq!(delete_plan(&without, "INBOX").unwrap_err().to_string(), "special-folder-missing:trash");
+        let with = vec![
+            folder("INBOX", Some(SpecialRole::Inbox)),
+            folder("Basura", Some(SpecialRole::Trash)),
+        ];
+        assert_eq!(
+            delete_plan(&with, "INBOX").unwrap(),
+            DeletePlan::MoveTo("Basura".into())
+        );
+        assert_eq!(
+            delete_plan(&with, "Basura").unwrap(),
+            DeletePlan::ExpungeInPlace
+        );
+        let without = vec![
+            folder("INBOX", Some(SpecialRole::Inbox)),
+            folder("Misc", None),
+        ];
+        assert!(matches!(
+            delete_plan(&without, "INBOX"),
+            Err(AppError::SpecialFolderMissing(SpecialRole::Trash))
+        ));
+        assert_eq!(
+            delete_plan(&without, "INBOX")
+                .unwrap_err()
+                .detail()
+                .as_deref(),
+            Some("trash")
+        );
     }
 
-    async fn delete_transcript(caps: &str, list: &str, mapping: &SpecialFolders) -> (AppResult<()>, Vec<String>) {
+    async fn delete_transcript(
+        caps: &str,
+        list: &str,
+        mapping: &SpecialFolders,
+    ) -> (AppResult<()>, Vec<String>) {
         delete_transcript_in("INBOX", caps, list, mapping).await
     }
 
-    async fn delete_transcript_in(folder: &str, caps: &str, list: &str, mapping: &SpecialFolders) -> (AppResult<()>, Vec<String>) {
+    async fn delete_transcript_in(
+        folder: &str,
+        caps: &str,
+        list: &str,
+        mapping: &SpecialFolders,
+    ) -> (AppResult<()>, Vec<String>) {
         delete_transcript_perm(folder, caps, list, mapping, true).await
     }
 
-    async fn delete_transcript_perm(folder: &str, caps: &str, list: &str, mapping: &SpecialFolders, allow_permanent: bool) -> (AppResult<()>, Vec<String>) {
-        delete_transcript_bound(folder, caps, list, mapping, allow_permanent, Some(7)).await
+    async fn delete_transcript_perm(
+        folder: &str,
+        caps: &str,
+        list: &str,
+        mapping: &SpecialFolders,
+        allow_permanent: bool,
+    ) -> (AppResult<()>, Vec<String>) {
+        delete_transcript_bound(folder, caps, list, mapping, allow_permanent, 7).await
     }
 
     /// The server's folders have UIDVALIDITY 7.
-    async fn delete_transcript_bound(folder: &str, caps: &str, list: &str, mapping: &SpecialFolders, allow_permanent: bool, validity: Option<u32>) -> (AppResult<()>, Vec<String>) {
+    async fn delete_transcript_bound(
+        folder: &str,
+        caps: &str,
+        list: &str,
+        mapping: &SpecialFolders,
+        allow_permanent: bool,
+        validity: u32,
+    ) -> (AppResult<()>, Vec<String>) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let (client, server) = tokio::io::duplex(4096);
         let (caps, list) = (caps.to_owned(), list.to_owned());
@@ -2351,7 +3164,9 @@ mod special_folder_tests {
             let mut commands = Vec::new();
             loop {
                 let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 { break; }
+                if read.read_line(&mut line).await.unwrap() == 0 {
+                    break;
+                }
                 let (tag, command) = line.trim_end().split_once(' ').unwrap();
                 commands.push(command.to_owned());
                 let response = if command == "CAPABILITY" {
@@ -2359,14 +3174,26 @@ mod special_folder_tests {
                 } else if command.starts_with("LIST ") {
                     format!("{list}{tag} OK list\r\n")
                 } else if command.starts_with("SELECT ") {
-                    format!("* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] select\r\n")
-                } else { format!("{tag} OK done\r\n") };
+                    format!(
+                        "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] select\r\n"
+                    )
+                } else {
+                    format!("{tag} OK done\r\n")
+                };
                 write.write_all(response.as_bytes()).await.unwrap();
             }
             commands
         });
         let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = delete_messages_on(&mut session, folder, &[4, 5], mapping, allow_permanent, validity).await.map(|_| ());
+        let result = delete_messages(
+            &mut session,
+            &fref(folder, validity),
+            &[4, 5],
+            mapping,
+            allow_permanent,
+        )
+        .await
+        .map(|_| ());
         drop(session);
         let mut commands = server.await.unwrap();
         assert!(commands.remove(0).starts_with("LOGIN "));
@@ -2377,92 +3204,255 @@ mod special_folder_tests {
 
     #[tokio::test]
     async fn delete_without_a_known_trash_fails_typed_and_changes_nothing() {
-        let (result, commands) = delete_transcript("MOVE UIDPLUS", NO_TRASH, &SpecialFolders::default()).await;
-        assert!(matches!(result, Err(AppError::SpecialFolderMissing(ref r)) if r == "trash"), "{result:?}");
-        assert!(commands.iter().all(|c| c.starts_with("LIST ") || c == "CAPABILITY"), "{commands:?}");
-        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE") || c.contains("MOVE") || c.contains("COPY") || c.starts_with("SELECT")));
+        let (result, commands) =
+            delete_transcript("MOVE UIDPLUS", NO_TRASH, &SpecialFolders::default()).await;
+        assert!(
+            matches!(
+                result,
+                Err(AppError::SpecialFolderMissing(SpecialRole::Trash))
+            ),
+            "{result:?}"
+        );
+        assert!(
+            commands
+                .iter()
+                .all(|c| c.starts_with("LIST ") || c == "CAPABILITY"),
+            "{commands:?}"
+        );
+        assert!(!commands.iter().any(|c| c.contains("STORE")
+            || c.contains("EXPUNGE")
+            || c.contains("MOVE")
+            || c.contains("COPY")
+            || c.starts_with("SELECT")));
     }
 
     #[tokio::test]
     async fn delete_with_a_mapped_trash_moves_there() {
-        let (result, commands) = delete_transcript("MOVE UIDPLUS", NO_TRASH, &mapping("trash", "Basura vieja")).await;
+        let (result, commands) = delete_transcript(
+            "MOVE UIDPLUS",
+            NO_TRASH,
+            &mapping(SpecialRole::Trash, "Basura vieja"),
+        )
+        .await;
         assert!(result.is_ok(), "{result:?}");
-        assert!(commands.iter().any(|c| c == "UID MOVE 4,5 \"Basura vieja\""), "{commands:?}");
+        assert!(
+            commands
+                .iter()
+                .any(|c| c == "UID MOVE 4,5 \"Basura vieja\""),
+            "{commands:?}"
+        );
         assert!(!commands.iter().any(|c| c.contains("EXPUNGE")));
     }
 
     #[tokio::test]
     async fn delete_without_move_copies_then_expunges_only_those_uids() {
-        let (result, commands) = delete_transcript("UIDPLUS", NO_TRASH, &mapping("trash", "Basura vieja")).await;
+        let (result, commands) = delete_transcript(
+            "UIDPLUS",
+            NO_TRASH,
+            &mapping(SpecialRole::Trash, "Basura vieja"),
+        )
+        .await;
         assert!(result.is_ok(), "{result:?}");
-        let tail: Vec<&str> = commands.iter().skip_while(|c| !c.starts_with("SELECT")).map(String::as_str).collect();
-        assert_eq!(tail, ["SELECT \"INBOX\"", "UID COPY 4,5 \"Basura vieja\"", "UID STORE 4,5 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 4,5"]);
+        let tail: Vec<&str> = commands
+            .iter()
+            .skip_while(|c| !c.starts_with("SELECT"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            tail,
+            [
+                "SELECT \"INBOX\"",
+                "UID COPY 4,5 \"Basura vieja\"",
+                "UID STORE 4:5 +FLAGS.SILENT (\\Deleted)",
+                "UID EXPUNGE 4:5"
+            ]
+        );
     }
 
     #[tokio::test]
     async fn permanent_delete_without_permission_is_refused_and_changes_nothing() {
-        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
-        let (result, commands) = delete_transcript_perm("Trash", "MOVE UIDPLUS", list, &SpecialFolders::default(), false).await;
-        assert!(matches!(result, Err(AppError::ConfirmPermanent)), "{result:?}");
-        assert_eq!(AppError::ConfirmPermanent.to_string(), "confirm-permanent-delete");
-        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE") || c.contains("MOVE") || c.contains("COPY") || c.starts_with("SELECT")), "{commands:?}");
+        let list =
+            "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let (result, commands) = delete_transcript_perm(
+            "Trash",
+            "MOVE UIDPLUS",
+            list,
+            &SpecialFolders::default(),
+            false,
+        )
+        .await;
+        assert!(
+            matches!(result, Err(AppError::ConfirmPermanent)),
+            "{result:?}"
+        );
+        assert_eq!(
+            AppError::ConfirmPermanent.kind(),
+            ErrorKind::ConfirmPermanentDelete
+        );
+        assert!(
+            !commands.iter().any(|c| c.contains("STORE")
+                || c.contains("EXPUNGE")
+                || c.contains("MOVE")
+                || c.contains("COPY")
+                || c.starts_with("SELECT")),
+            "{commands:?}"
+        );
         // A mapping that makes the source the Trash is refused the same way.
         let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Basura\"\r\n";
-        let (result, commands) = delete_transcript_perm("Basura", "MOVE UIDPLUS", list, &mapping("trash", "Basura"), false).await;
-        assert!(matches!(result, Err(AppError::ConfirmPermanent)), "{result:?}");
-        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE")), "{commands:?}");
+        let (result, commands) = delete_transcript_perm(
+            "Basura",
+            "MOVE UIDPLUS",
+            list,
+            &mapping(SpecialRole::Trash, "Basura"),
+            false,
+        )
+        .await;
+        assert!(
+            matches!(result, Err(AppError::ConfirmPermanent)),
+            "{result:?}"
+        );
+        assert!(
+            !commands
+                .iter()
+                .any(|c| c.contains("STORE") || c.contains("EXPUNGE")),
+            "{commands:?}"
+        );
         // Moving to Trash needs no permission.
-        let (result, commands) = delete_transcript_perm("INBOX", "MOVE UIDPLUS", list, &mapping("trash", "Basura"), false).await;
+        let (result, commands) = delete_transcript_perm(
+            "INBOX",
+            "MOVE UIDPLUS",
+            list,
+            &mapping(SpecialRole::Trash, "Basura"),
+            false,
+        )
+        .await;
         assert!(result.is_ok(), "{result:?}");
-        assert!(commands.iter().any(|c| c.starts_with("UID MOVE 4,5")), "{commands:?}");
+        assert!(
+            commands.iter().any(|c| c.starts_with("UID MOVE 4,5")),
+            "{commands:?}"
+        );
     }
 
     #[tokio::test]
     async fn permanent_delete_needs_the_matching_uidvalidity() {
-        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
-        let mutates = |commands: &[String]| commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE"));
-        // Missing: refused before anything is selected.
-        let (result, commands) = delete_transcript_bound("Trash", "MOVE UIDPLUS", list, &SpecialFolders::default(), true, None).await;
-        assert!(matches!(result, Err(AppError::Invalid(ref m)) if m == NO_VALIDITY_DELETE), "{result:?}");
-        assert!(!mutates(&commands) && !commands.iter().any(|c| c.starts_with("SELECT")), "{commands:?}");
-        // Mismatched: selected to compare, but no STORE or EXPUNGE.
-        let (result, commands) = delete_transcript_bound("Trash", "MOVE UIDPLUS", list, &SpecialFolders::default(), true, Some(8)).await;
-        assert!(matches!(result, Err(AppError::Imap(ref m)) if m.contains("The folder changed on the server")), "{result:?}");
+        let list =
+            "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let mutates = |commands: &[String]| {
+            commands
+                .iter()
+                .any(|c| c.contains("STORE") || c.contains("EXPUNGE"))
+        };
+        // Mismatched: selected to compare, but no STORE or EXPUNGE, and the error is the typed one.
+        let (result, commands) = delete_transcript_bound(
+            "Trash",
+            "MOVE UIDPLUS",
+            list,
+            &SpecialFolders::default(),
+            true,
+            8,
+        )
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
         assert!(!mutates(&commands), "{commands:?}");
         // Matching: proceeds with exactly those UIDs.
-        let (result, commands) = delete_transcript_bound("Trash", "MOVE UIDPLUS", list, &SpecialFolders::default(), true, Some(7)).await;
+        let (result, commands) = delete_transcript_bound(
+            "Trash",
+            "MOVE UIDPLUS",
+            list,
+            &SpecialFolders::default(),
+            true,
+            7,
+        )
+        .await;
         assert!(result.is_ok(), "{result:?}");
-        let tail: Vec<&str> = commands.iter().skip_while(|c| !c.starts_with("SELECT")).map(String::as_str).collect();
-        assert_eq!(tail, ["SELECT \"Trash\"", "UID STORE 4,5 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 4,5"]);
-        // Moving to Trash is bound too: missing or mismatched validity sends no MOVE or COPY.
-        let trash_list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
-        let moves = |commands: &[String]| commands.iter().any(|c| c.contains("MOVE") && c.starts_with("UID") || c.contains("COPY") || c.contains("EXPUNGE"));
-        let (result, commands) = delete_transcript_bound("INBOX", "MOVE UIDPLUS", trash_list, &SpecialFolders::default(), false, None).await;
-        assert!(matches!(result, Err(AppError::Invalid(ref m)) if m == NO_VALIDITY_DELETE), "{result:?}");
+        let tail: Vec<&str> = commands
+            .iter()
+            .skip_while(|c| !c.starts_with("SELECT"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            tail,
+            [
+                "SELECT \"Trash\"",
+                "UID STORE 4:5 +FLAGS.SILENT (\\Deleted)",
+                "UID EXPUNGE 4:5"
+            ]
+        );
+        // Moving to Trash is bound too: a mismatched validity sends no MOVE or COPY.
+        let trash_list =
+            "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let moves = |commands: &[String]| {
+            commands.iter().any(|c| {
+                c.contains("MOVE") && c.starts_with("UID")
+                    || c.contains("COPY")
+                    || c.contains("EXPUNGE")
+            })
+        };
+        let (result, commands) = delete_transcript_bound(
+            "INBOX",
+            "MOVE UIDPLUS",
+            trash_list,
+            &SpecialFolders::default(),
+            false,
+            8,
+        )
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
         assert!(!moves(&commands), "{commands:?}");
-        let (result, commands) = delete_transcript_bound("INBOX", "MOVE UIDPLUS", trash_list, &SpecialFolders::default(), false, Some(8)).await;
-        assert!(matches!(result, Err(AppError::Imap(ref m)) if m.contains("The folder changed on the server")), "{result:?}");
-        assert!(!moves(&commands), "{commands:?}");
-        let (result, commands) = delete_transcript_bound("INBOX", "MOVE UIDPLUS", trash_list, &SpecialFolders::default(), false, Some(7)).await;
+        let (result, commands) = delete_transcript_bound(
+            "INBOX",
+            "MOVE UIDPLUS",
+            trash_list,
+            &SpecialFolders::default(),
+            false,
+            7,
+        )
+        .await;
         assert!(result.is_ok(), "{result:?}");
-        assert!(commands.iter().any(|c| c == "UID MOVE 4,5 \"Trash\""), "{commands:?}");
+        assert!(
+            commands.iter().any(|c| c == "UID MOVE 4,5 \"Trash\""),
+            "{commands:?}"
+        );
     }
 
     #[tokio::test]
     async fn permanent_delete_in_trash_without_uidplus_is_refused_without_any_mutation() {
-        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
-        let (result, commands) = delete_transcript_in("Trash", "MOVE", list, &SpecialFolders::default()).await;
-        assert!(matches!(result, Err(AppError::Imap(ref m)) if m == NO_UIDPLUS_DELETE), "{result:?}");
-        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE") || c.starts_with("SELECT")), "{commands:?}");
-        let (result, commands) = delete_transcript_in("Trash", "UIDPLUS", list, &SpecialFolders::default()).await;
+        let list =
+            "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let (result, commands) =
+            delete_transcript_in("Trash", "MOVE", list, &SpecialFolders::default()).await;
+        assert!(
+            matches!(result, Err(AppError::Unsupported(Capability::Uidplus))),
+            "{result:?}"
+        );
+        assert!(
+            !commands
+                .iter()
+                .any(|c| c.contains("STORE") || c.contains("EXPUNGE") || c.starts_with("SELECT")),
+            "{commands:?}"
+        );
+        let (result, commands) =
+            delete_transcript_in("Trash", "UIDPLUS", list, &SpecialFolders::default()).await;
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(commands.iter().filter(|c| c.contains("EXPUNGE")).collect::<Vec<_>>(), ["UID EXPUNGE 4,5"]);
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|c| c.contains("EXPUNGE"))
+                .collect::<Vec<_>>(),
+            ["UID EXPUNGE 4:5"]
+        );
         assert!(!commands.iter().any(|c| c == "EXPUNGE"));
     }
 
     /// A scripted server: LIST returns `list`, SELECT/EXAMINE report `validity`, UID SEARCH finds UIDs 1 and 2.
     /// With `refuse_return` the extended LIST form is answered NO. Returns the commands it saw.
-    fn script_server(io: tokio::io::DuplexStream, caps: &'static str, list: &'static str, validity: u32, refuse_return: bool) -> tokio::task::JoinHandle<Vec<String>> {
+    fn script_server(
+        io: tokio::io::DuplexStream,
+        caps: &'static str,
+        list: &'static str,
+        validity: u32,
+        refuse_return: bool,
+    ) -> tokio::task::JoinHandle<Vec<String>> {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         tokio::spawn(async move {
             let (read, mut write) = tokio::io::split(io);
@@ -2470,18 +3460,26 @@ mod special_folder_tests {
             let mut commands = Vec::new();
             loop {
                 let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 { break; }
+                if read.read_line(&mut line).await.unwrap() == 0 {
+                    break;
+                }
                 let (tag, command) = line.trim_end().split_once(' ').unwrap();
                 commands.push(command.to_owned());
                 let response = if command == "CAPABILITY" {
                     format!("* CAPABILITY IMAP4rev1 {caps}\r\n{tag} OK capability\r\n")
                 } else if command.starts_with("LIST ") {
-                    if refuse_return && command.contains("RETURN") { format!("{tag} NO unsupported\r\n") } else { format!("{list}{tag} OK list\r\n") }
+                    if refuse_return && command.contains("RETURN") {
+                        format!("{tag} NO unsupported\r\n")
+                    } else {
+                        format!("{list}{tag} OK list\r\n")
+                    }
                 } else if command.starts_with("SELECT ") || command.starts_with("EXAMINE ") {
                     format!("* 2 EXISTS\r\n* OK [UIDVALIDITY {validity}] ok\r\n{tag} OK done\r\n")
                 } else if command.starts_with("UID SEARCH ") {
                     format!("* SEARCH 1 2\r\n{tag} OK search\r\n")
-                } else { format!("{tag} OK done\r\n") };
+                } else {
+                    format!("{tag} OK done\r\n")
+                };
                 write.write_all(response.as_bytes()).await.unwrap();
             }
             commands
@@ -2490,11 +3488,26 @@ mod special_folder_tests {
 
     const TRASH_AND_WORK: &str = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n* LIST (\\HasNoChildren) \"/\" \"Work\"\r\n";
 
-    async fn empty_with(caps: &'static str, folder: &str, expected: u32, mapping: &SpecialFolders) -> (AppResult<u32>, Vec<String>) {
+    async fn empty_with(
+        caps: &'static str,
+        folder: &str,
+        expected: u32,
+        mapping: &SpecialFolders,
+    ) -> (AppResult<u32>, Vec<String>) {
+        empty_bounded(caps, folder, expected, 2, mapping).await
+    }
+
+    async fn empty_bounded(
+        caps: &'static str,
+        folder: &str,
+        expected: u32,
+        max_uid: u32,
+        mapping: &SpecialFolders,
+    ) -> (AppResult<u32>, Vec<String>) {
         let (client, io) = tokio::io::duplex(4096);
         let server = script_server(io, caps, TRASH_AND_WORK, 5, false);
         let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = empty_folder(&mut session, folder, expected, mapping).await;
+        let result = empty_folder(&mut session, &fref(folder, expected), max_uid, mapping).await;
         drop(session);
         let mut commands = server.await.unwrap();
         assert!(commands.remove(0).starts_with("LOGIN "));
@@ -2503,94 +3516,218 @@ mod special_folder_tests {
 
     #[tokio::test]
     async fn empty_folder_requires_the_confirmed_uidvalidity_and_refuses_another_generation() {
-        let (result, commands) = empty_with("UIDPLUS", "Trash", 4, &SpecialFolders::default()).await;
-        assert!(matches!(result, Err(AppError::Imap(_))), "{result:?}");
-        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE") || c.starts_with("UID SEARCH")), "{commands:?}");
-        let (result, commands) = empty_with("UIDPLUS", "Trash", 5, &SpecialFolders::default()).await;
+        let (result, commands) =
+            empty_with("UIDPLUS", "Trash", 4, &SpecialFolders::default()).await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert!(
+            !commands.iter().any(|c| c.contains("STORE")
+                || c.contains("EXPUNGE")
+                || c.starts_with("UID SEARCH")),
+            "{commands:?}"
+        );
+        let (result, commands) =
+            empty_with("UIDPLUS", "Trash", 5, &SpecialFolders::default()).await;
         assert_eq!(result.unwrap(), 2);
-        assert!(commands.iter().any(|c| c == "UID STORE 1:2 +FLAGS.SILENT (\\Deleted)") && commands.iter().any(|c| c == "UID EXPUNGE 1:2"), "{commands:?}");
-        // Without UIDPLUS everything is being removed, so EXPUNGE is allowed after re-checking the generation.
+        assert!(
+            commands
+                .iter()
+                .any(|c| c == "UID STORE 1:2 +FLAGS.SILENT (\\Deleted)")
+                && commands.iter().any(|c| c == "UID EXPUNGE 1:2"),
+            "{commands:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_folder_only_looks_at_uids_up_to_the_confirmed_max_uid() {
+        // The user confirmed a folder whose highest UID was 9: the search is 1:9, so mail that
+        // arrived afterwards (UID 10 and up) can never be flagged or expunged.
+        let (result, commands) =
+            empty_bounded("UIDPLUS", "Trash", 5, 9, &SpecialFolders::default()).await;
+        assert_eq!(result.unwrap(), 2);
+        assert!(
+            commands.iter().any(|c| c == "UID SEARCH UID 1:9"),
+            "{commands:?}"
+        );
+        assert!(
+            !commands
+                .iter()
+                .any(|c| c == "UID SEARCH ALL" || c == "EXPUNGE"),
+            "{commands:?}"
+        );
+        // An empty confirmed folder (max UID 0) changes nothing.
+        let (result, commands) =
+            empty_bounded("UIDPLUS", "Trash", 5, 0, &SpecialFolders::default()).await;
+        assert_eq!(result.unwrap(), 0);
+        assert!(
+            !commands.iter().any(|c| c.contains("STORE")
+                || c.contains("EXPUNGE")
+                || c.starts_with("UID SEARCH")),
+            "{commands:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_folder_without_uidplus_is_refused_because_it_could_not_honour_the_bound() {
         let (result, commands) = empty_with("", "Trash", 5, &SpecialFolders::default()).await;
-        assert_eq!(result.unwrap(), 2);
-        assert_eq!(commands.iter().filter(|c| c.starts_with("SELECT")).count(), 2);
-        assert!(commands.iter().any(|c| c == "EXPUNGE"));
+        assert!(
+            matches!(result, Err(AppError::Unsupported(Capability::Uidplus))),
+            "{result:?}"
+        );
+        assert!(
+            !commands
+                .iter()
+                .any(|c| c.starts_with("SELECT") || c.contains("STORE") || c.contains("EXPUNGE")),
+            "{commands:?}"
+        );
     }
 
     #[tokio::test]
     async fn server_trash_cannot_be_emptied_when_its_path_has_conflicting_manual_roles() {
-        let mut both = mapping("drafts", "Trash");
-        assert!(both.set("sent", Some("Trash".into())));
+        let mut both = mapping(SpecialRole::Drafts, "Trash");
+        assert!(both.set(crate::model::SpecialRole::Sent, Some("Trash".into())));
         let (result, commands) = empty_with("UIDPLUS", "Trash", 5, &both).await;
         assert!(result.is_err(), "{result:?}");
-        assert!(!commands.iter().any(|c| c.starts_with("SELECT")
-            || c.contains("STORE") || c.contains("EXPUNGE")), "{commands:?}");
+        assert!(
+            !commands
+                .iter()
+                .any(|c| c.starts_with("SELECT") || c.contains("STORE") || c.contains("EXPUNGE")),
+            "{commands:?}"
+        );
     }
 
     #[tokio::test]
     async fn inbox_case_alias_cannot_bypass_contested_source_guards() {
         let list = "* LIST () \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
-        let mut both = mapping("drafts", "Inbox");
-        assert!(both.set("sent", Some("Inbox".into())));
+        let mut both = mapping(SpecialRole::Drafts, "Inbox");
+        assert!(both.set(crate::model::SpecialRole::Sent, Some("Inbox".into())));
         assert!(ensure_source_not_contested(&both, "INBOX").is_err());
         let (result, commands) = delete_transcript_in("INBOX", "UIDPLUS", list, &both).await;
-        assert!(matches!(result, Err(AppError::SpecialFolderMissing(ref r)) if r == "trash"));
+        assert!(matches!(
+            result,
+            Err(AppError::Rejected {
+                code: invalid::SPECIAL_FOLDER_CONTESTED,
+                ..
+            })
+        ));
         assert!(commands.iter().all(|c| c == "CAPABILITY"), "{commands:?}");
     }
 
     #[tokio::test]
     async fn delete_refuses_a_contested_source_even_with_separate_trash() {
         let list = "* LIST () \"/\" \"Work\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
-        let mut both = mapping("drafts", "Work");
-        assert!(both.set("sent", Some("Work".into())));
+        let mut both = mapping(SpecialRole::Drafts, "Work");
+        assert!(both.set(crate::model::SpecialRole::Sent, Some("Work".into())));
         let (result, commands) = delete_transcript_in("Work", "UIDPLUS", list, &both).await;
-        assert!(matches!(result, Err(AppError::SpecialFolderMissing(ref r)) if r == "trash"));
-        assert!(commands.iter().all(|c| c.starts_with("LIST ") || c == "CAPABILITY"), "{commands:?}");
+        assert!(matches!(
+            result,
+            Err(AppError::Rejected {
+                code: invalid::SPECIAL_FOLDER_CONTESTED,
+                ..
+            })
+        ));
+        assert!(
+            commands
+                .iter()
+                .all(|c| c.starts_with("LIST ") || c == "CAPABILITY"),
+            "{commands:?}"
+        );
     }
 
     #[test]
     fn moves_from_a_contested_source_are_refused_and_other_sources_pass() {
-        let mut both = mapping("drafts", "Work");
-        assert!(both.set("sent", Some("Work".into())));
+        let mut both = mapping(SpecialRole::Drafts, "Work");
+        assert!(both.set(crate::model::SpecialRole::Sent, Some("Work".into())));
         let err = ensure_source_not_contested(&both, "Work").unwrap_err();
         assert!(err.to_string().contains("fix Carpetas especiales first"));
         assert!(ensure_source_not_contested(&both, "INBOX").is_ok());
-        assert!(ensure_source_not_contested(&mapping("trash", "Work"), "Work").is_ok());
+        assert!(ensure_source_not_contested(&mapping(SpecialRole::Trash, "Work"), "Work").is_ok());
     }
 
     #[tokio::test]
     async fn delete_does_not_use_a_trash_whose_path_has_conflicting_manual_roles() {
-        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
-        let mut both = mapping("drafts", "Trash");
-        assert!(both.set("sent", Some("Trash".into())));
+        let list =
+            "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let mut both = mapping(SpecialRole::Drafts, "Trash");
+        assert!(both.set(crate::model::SpecialRole::Sent, Some("Trash".into())));
         for folder in ["INBOX", "Trash"] {
-            let (result, commands) = delete_transcript_in(folder, "MOVE UIDPLUS", list, &both).await;
-            assert!(matches!(result, Err(AppError::SpecialFolderMissing(ref r)) if r == "trash"), "{folder}: {result:?}");
-            assert!(!commands.iter().any(|c| c.contains("MOVE") && c.starts_with("UID") || c.contains("STORE") || c.contains("EXPUNGE") || c.contains("COPY") || c.starts_with("SELECT")), "{commands:?}");
+            let (result, commands) =
+                delete_transcript_in(folder, "MOVE UIDPLUS", list, &both).await;
+            // From the contested folder itself the guard answers first; from elsewhere Trash is unknown.
+            assert!(
+                match folder {
+                    "Trash" => matches!(
+                        result,
+                        Err(AppError::Rejected {
+                            code: invalid::SPECIAL_FOLDER_CONTESTED,
+                            ..
+                        })
+                    ),
+                    _ => matches!(
+                        result,
+                        Err(AppError::SpecialFolderMissing(SpecialRole::Trash))
+                    ),
+                },
+                "{folder}: {result:?}"
+            );
+            assert!(
+                !commands
+                    .iter()
+                    .any(|c| c.contains("MOVE") && c.starts_with("UID")
+                        || c.contains("STORE")
+                        || c.contains("EXPUNGE")
+                        || c.contains("COPY")
+                        || c.starts_with("SELECT")),
+                "{commands:?}"
+            );
         }
     }
 
     #[test]
     fn a_contested_path_keeps_no_detected_role_while_other_paths_keep_theirs() {
-        let mut list = vec![folder("INBOX", Some("inbox")), folder("Trash", Some("trash")), folder("Spam", Some("junk")), folder("Entwürfe", Some("drafts"))];
-        let mut both = mapping("drafts", "Trash");
-        assert!(both.set("sent", Some("Trash".into())));
+        let mut list = vec![
+            folder("INBOX", Some(SpecialRole::Inbox)),
+            folder("Trash", Some(SpecialRole::Trash)),
+            folder("Spam", Some(SpecialRole::Junk)),
+            folder("Entwürfe", Some(SpecialRole::Drafts)),
+        ];
+        let mut both = mapping(SpecialRole::Drafts, "Trash");
+        assert!(both.set(crate::model::SpecialRole::Sent, Some("Trash".into())));
         apply_special_folders(&mut list, &both);
         assert_eq!(list[1].role, None);
-        assert_eq!(list[2].role.as_deref(), Some("junk"));
-        assert_eq!(list[0].role.as_deref(), Some("inbox"));
-        assert_eq!(list[3].role, None, "the contested drafts role is unresolved, not given to another folder");
+        assert_eq!(list[2].role, Some(SpecialRole::Junk));
+        assert_eq!(list[0].role, Some(SpecialRole::Inbox));
+        assert_eq!(
+            list[3].role, None,
+            "the contested drafts role is unresolved, not given to another folder"
+        );
     }
 
     #[tokio::test]
     async fn empty_only_applies_to_the_currently_resolved_trash_or_junk() {
         let (result, commands) = empty_with("UIDPLUS", "Work", 5, &SpecialFolders::default()).await;
-        assert!(matches!(result, Err(AppError::Invalid(_))), "{result:?}");
-        assert!(!commands.iter().any(|c| c.starts_with("SELECT") || c.contains("STORE") || c.contains("EXPUNGE")), "{commands:?}");
+        assert!(
+            matches!(result, Err(AppError::Rejected { code, .. }) if code == invalid::FOLDER_NOT_EMPTYABLE),
+            "{result:?}"
+        );
+        assert!(
+            !commands
+                .iter()
+                .any(|c| c.starts_with("SELECT") || c.contains("STORE") || c.contains("EXPUNGE")),
+            "{commands:?}"
+        );
         // The user mapped Trash to Work: the flagged \Trash folder is no longer the Trash, Work is.
-        let remapped = mapping("trash", "Work");
+        let remapped = mapping(SpecialRole::Trash, "Work");
         let (result, commands) = empty_with("UIDPLUS", "Trash", 5, &remapped).await;
-        assert!(matches!(result, Err(AppError::Invalid(_))), "{result:?}");
-        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE")), "{commands:?}");
+        assert!(
+            matches!(result, Err(AppError::Rejected { code, .. }) if code == invalid::FOLDER_NOT_EMPTYABLE),
+            "{result:?}"
+        );
+        assert!(
+            !commands
+                .iter()
+                .any(|c| c.contains("STORE") || c.contains("EXPUNGE")),
+            "{commands:?}"
+        );
         let (result, _) = empty_with("UIDPLUS", "Work", 5, &remapped).await;
         assert_eq!(result.unwrap(), 2);
     }
@@ -2598,23 +3735,46 @@ mod special_folder_tests {
     #[tokio::test]
     async fn folder_mutations_protect_mapped_special_folders_and_their_ancestors() {
         use crate::folder_management::Mutation;
-        let mapped = mapping("trash", "Work/Notes");
-        for mutation in [Mutation::Rename("Work/Notes", "Other"), Mutation::Delete("Work/Notes"), Mutation::Delete("Work"), Mutation::Rename("Work", "Projects")] {
-            let (result, commands) = super::tests::folder_transcript_with("SPECIAL-USE", "OK", mutation, &mapped).await;
+        let mapped = mapping(SpecialRole::Trash, "Work/Notes");
+        for mutation in [
+            Mutation::Rename("Work/Notes", "Other"),
+            Mutation::Delete("Work/Notes"),
+            Mutation::Delete("Work"),
+            Mutation::Rename("Work", "Projects"),
+        ] {
+            let (result, commands) =
+                super::tests::folder_transcript_with("SPECIAL-USE", "OK", mutation, &mapped).await;
             assert!(result.is_err());
-            assert!(!commands.iter().any(|c| c.starts_with("RENAME") || c.starts_with("DELETE")), "{commands:?}");
+            assert!(
+                !commands
+                    .iter()
+                    .any(|c| c.starts_with("RENAME") || c.starts_with("DELETE")),
+                "{commands:?}"
+            );
         }
         // The unflagged "Work/Notes" is an ordinary folder when nothing is mapped.
-        let (result, commands) = super::tests::folder_transcript_with("SPECIAL-USE", "OK", Mutation::Rename("Work/Notes", "Work/Ideas"), &SpecialFolders::default()).await;
+        let (result, commands) = super::tests::folder_transcript_with(
+            "SPECIAL-USE",
+            "OK",
+            Mutation::Rename("Work/Notes", "Work/Ideas"),
+            &SpecialFolders::default(),
+        )
+        .await;
         assert!(result.is_ok(), "{result:?}");
         assert!(commands.iter().any(|c| c.starts_with("RENAME")));
     }
 
-    async fn roles_with(caps: &'static str, list: &'static str, refuse_return: bool) -> (Vec<Folder>, Vec<String>) {
+    async fn roles_with(
+        caps: &'static str,
+        list: &'static str,
+        refuse_return: bool,
+    ) -> (Vec<Folder>, Vec<String>) {
         let (client, io) = tokio::io::duplex(4096);
         let server = script_server(io, caps, list, 1, refuse_return);
         let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let folders = list_folders_mapped(&mut session, &SpecialFolders::default()).await.unwrap();
+        let folders = list_folders_mapped(&mut session, &SpecialFolders::default())
+            .await
+            .unwrap();
         drop(session);
         let mut commands = server.await.unwrap();
         commands.remove(0);
@@ -2627,15 +3787,36 @@ mod special_folder_tests {
         let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Trash\"\r\n* LIST (\\Trash) \"/\" \"Bin2\"\r\n";
         let (folders, commands) = roles_with("SPECIAL-USE", list, false).await;
         assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
-        assert_eq!(folders.iter().find(|f| f.role.as_deref() == Some("trash")).unwrap().path, "Bin2");
+        assert_eq!(
+            folders
+                .iter()
+                .find(|f| f.role == Some(SpecialRole::Trash))
+                .unwrap()
+                .path,
+            "Bin2"
+        );
         let (_, commands) = roles_with("LIST-EXTENDED", list, false).await;
         assert_eq!(commands[1], "LIST \"\" * RETURN (SPECIAL-USE)");
         let (_, commands) = roles_with("IMAP4rev1", list, false).await;
         assert_eq!(commands, ["CAPABILITY", "LIST \"\" *"]);
         // A server that advertises it but refuses the extended form falls back to a plain LIST.
         let (folders, commands) = roles_with("SPECIAL-USE", list, true).await;
-        assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)", "LIST \"\" *"]);
-        assert_eq!(folders.iter().find(|f| f.role.as_deref() == Some("trash")).unwrap().path, "Bin2");
+        assert_eq!(
+            commands,
+            [
+                "CAPABILITY",
+                "LIST \"\" * RETURN (SPECIAL-USE)",
+                "LIST \"\" *"
+            ]
+        );
+        assert_eq!(
+            folders
+                .iter()
+                .find(|f| f.role == Some(SpecialRole::Trash))
+                .unwrap()
+                .path,
+            "Bin2"
+        );
     }
 
     // ---- spam reports and Junk remote images ----
@@ -2646,14 +3827,17 @@ mod special_folder_tests {
     fn junk_folder_never_loads_remote_images_even_for_trusted_or_always_show() {
         use crate::model::RemoteImages;
         let trusted = ["ana@example.com".to_string()];
-        let junk = parse_message_in(REMOTE_IMG, "Junk", 1, true, &trusted, true).unwrap();
+        let junk = parse_message(REMOTE_IMG, &at_in("Junk", 1), true, &trusted, true).unwrap();
         assert_eq!(junk.remote_images, RemoteImages::Blocked);
         assert!(!junk.html.contains("img.example"));
-        let trusted_only = parse_message_in(REMOTE_IMG, "Junk", 1, false, &trusted, true).unwrap();
+        let trusted_only =
+            parse_message(REMOTE_IMG, &at_in("Junk", 1), false, &trusted, true).unwrap();
         assert_eq!(trusted_only.remote_images, RemoteImages::Blocked);
-        let inbox = parse_message_in(REMOTE_IMG, "INBOX", 1, false, &trusted, false).unwrap();
+        let inbox = parse_message(REMOTE_IMG, &at_in("INBOX", 1), false, &trusted, false).unwrap();
         assert_eq!(inbox.remote_images, RemoteImages::Shown);
-        assert!(remote_images_allowed(false, true, false) && remote_images_allowed(false, false, true));
+        assert!(
+            remote_images_allowed(false, true, false) && remote_images_allowed(false, false, true)
+        );
         assert!(!remote_images_allowed(true, true, true));
         assert!(!remote_images_allowed(false, false, false));
     }
@@ -2663,11 +3847,29 @@ mod special_folder_tests {
         use async_imap::types::Flag;
         let kw = |junk, not_junk| JunkKeywords { junk, not_junk };
         assert_eq!(allows_junk_keywords(&[]), JunkKeywords::NONE);
-        assert_eq!(allows_junk_keywords(&[Flag::Seen, Flag::Flagged, Flag::Custom("$Forwarded".into())]), JunkKeywords::NONE);
-        assert_eq!(allows_junk_keywords(&[Flag::Seen, Flag::Custom("$Junk".into())]), kw(true, false));
-        assert_eq!(allows_junk_keywords(&[Flag::Custom("$NotJunk".into())]), kw(false, true));
-        assert_eq!(allows_junk_keywords(&[Flag::Custom("$junk".into()), Flag::Custom("$notjunk".into())]), JunkKeywords::ALL);
-        assert_eq!(allows_junk_keywords(&[Flag::Seen, Flag::MayCreate]), JunkKeywords::ALL);
+        assert_eq!(
+            allows_junk_keywords(&[Flag::Seen, Flag::Flagged, Flag::Custom("$Forwarded".into())]),
+            JunkKeywords::NONE
+        );
+        assert_eq!(
+            allows_junk_keywords(&[Flag::Seen, Flag::Custom("$Junk".into())]),
+            kw(true, false)
+        );
+        assert_eq!(
+            allows_junk_keywords(&[Flag::Custom("$NotJunk".into())]),
+            kw(false, true)
+        );
+        assert_eq!(
+            allows_junk_keywords(&[
+                Flag::Custom("$junk".into()),
+                Flag::Custom("$notjunk".into())
+            ]),
+            JunkKeywords::ALL
+        );
+        assert_eq!(
+            allows_junk_keywords(&[Flag::Seen, Flag::MayCreate]),
+            JunkKeywords::ALL
+        );
     }
 
     #[test]
@@ -2683,33 +3885,68 @@ mod special_folder_tests {
                 Move
             ]
         );
-        assert_eq!(spam_plan("4,5", true, JunkKeywords::NONE), [st("UID STORE 4,5 +FLAGS.SILENT (\\Seen)"), Move]);
+        assert_eq!(
+            spam_plan("4,5", true, JunkKeywords::NONE),
+            [st("UID STORE 4,5 +FLAGS.SILENT (\\Seen)"), Move]
+        );
         assert_eq!(
             spam_plan("4", false, JunkKeywords::ALL),
-            [st("UID STORE 4 +FLAGS.SILENT ($NotJunk)"), st("UID STORE 4 -FLAGS.SILENT ($Junk)"), Move]
+            [
+                st("UID STORE 4 +FLAGS.SILENT ($NotJunk)"),
+                st("UID STORE 4 -FLAGS.SILENT ($Junk)"),
+                Move
+            ]
         );
         assert_eq!(spam_plan("4", false, JunkKeywords::NONE), [Move]);
         // Each keyword is gated on its own, in both directions.
-        let only_junk = JunkKeywords { junk: true, not_junk: false };
-        let only_not_junk = JunkKeywords { junk: false, not_junk: true };
+        let only_junk = JunkKeywords {
+            junk: true,
+            not_junk: false,
+        };
+        let only_not_junk = JunkKeywords {
+            junk: false,
+            not_junk: true,
+        };
         let seen = st("UID STORE 4 +FLAGS.SILENT (\\Seen)");
-        assert_eq!(spam_plan("4", true, only_junk), [seen.clone(), st("UID STORE 4 +FLAGS.SILENT ($Junk)"), Move]);
-        assert_eq!(spam_plan("4", true, only_not_junk), [seen, st("UID STORE 4 -FLAGS.SILENT ($NotJunk)"), Move]);
-        assert_eq!(spam_plan("4", false, only_junk), [st("UID STORE 4 -FLAGS.SILENT ($Junk)"), Move]);
-        assert_eq!(spam_plan("4", false, only_not_junk), [st("UID STORE 4 +FLAGS.SILENT ($NotJunk)"), Move]);
+        assert_eq!(
+            spam_plan("4", true, only_junk),
+            [seen.clone(), st("UID STORE 4 +FLAGS.SILENT ($Junk)"), Move]
+        );
+        assert_eq!(
+            spam_plan("4", true, only_not_junk),
+            [seen, st("UID STORE 4 -FLAGS.SILENT ($NotJunk)"), Move]
+        );
+        assert_eq!(
+            spam_plan("4", false, only_junk),
+            [st("UID STORE 4 -FLAGS.SILENT ($Junk)"), Move]
+        );
+        assert_eq!(
+            spam_plan("4", false, only_not_junk),
+            [st("UID STORE 4 +FLAGS.SILENT ($NotJunk)"), Move]
+        );
     }
 
     #[test]
     fn spam_target_is_the_resolved_junk_or_inbox_and_asks_when_missing() {
-        let with = vec![folder("INBOX", None), folder("Correo no deseado", Some("junk"))];
+        let with = vec![
+            folder("INBOX", None),
+            folder("Correo no deseado", Some(SpecialRole::Junk)),
+        ];
         assert_eq!(spam_target(&with, true).unwrap(), "Correo no deseado");
         assert_eq!(spam_target(&with, false).unwrap(), "INBOX");
         let without = vec![folder("INBOX", None)];
-        assert!(matches!(spam_target(&without, true), Err(AppError::SpecialFolderMissing(ref r)) if r == "junk"));
+        assert!(matches!(
+            spam_target(&without, true),
+            Err(AppError::SpecialFolderMissing(SpecialRole::Junk))
+        ));
         assert_eq!(spam_target(&without, false).unwrap(), "INBOX");
     }
 
-    async fn spam_transcript(select_extra: &str, spam: bool, validity: u32) -> (AppResult<()>, Vec<String>) {
+    async fn spam_transcript(
+        select_extra: &str,
+        spam: bool,
+        validity: u32,
+    ) -> (AppResult<()>, Vec<String>) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let (client, server) = tokio::io::duplex(4096);
         let select_extra = select_extra.to_owned();
@@ -2719,21 +3956,32 @@ mod special_folder_tests {
             let mut commands = Vec::new();
             loop {
                 let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 { break; }
+                if read.read_line(&mut line).await.unwrap() == 0 {
+                    break;
+                }
                 let (tag, command) = line.trim_end().split_once(" ").unwrap();
                 commands.push(command.to_owned());
                 let response = if command == "CAPABILITY" {
                     format!("* CAPABILITY IMAP4rev1 MOVE\r\n{tag} OK capability\r\n")
                 } else if command.starts_with("SELECT ") {
-                    format!("* 3 EXISTS\r\n{select_extra}* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] select\r\n")
-                } else { format!("{tag} OK done\r\n") };
+                    format!(
+                        "* 3 EXISTS\r\n{select_extra}* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] select\r\n"
+                    )
+                } else {
+                    format!("{tag} OK done\r\n")
+                };
                 write.write_all(response.as_bytes()).await.unwrap();
             }
             commands
         });
         let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let (folder, target) = if spam { ("INBOX", "Junk") } else { ("Junk", "INBOX") };
-        let result = report_spam_on(&mut session, folder, &[4, 5], target, spam, validity).await;
+        let (folder, target) = if spam {
+            ("INBOX", "Junk")
+        } else {
+            ("Junk", "INBOX")
+        };
+        let result =
+            report_spam(&mut session, &fref(folder, validity), &[4, 5], target, spam).await;
         drop(session);
         let mut commands = server.await.unwrap();
         assert!(commands.remove(0).starts_with("LOGIN "));
@@ -2742,9 +3990,14 @@ mod special_folder_tests {
 
     #[tokio::test]
     async fn spam_report_sets_keywords_before_moving_when_permanentflags_allow() {
-        let (result, commands) = spam_transcript("* OK [PERMANENTFLAGS (\\Seen \\*)] flags\r\n", true, 7).await;
+        let (result, commands) =
+            spam_transcript("* OK [PERMANENTFLAGS (\\Seen \\*)] flags\r\n", true, 7).await;
         assert!(result.is_ok(), "{result:?}");
-        let stores: Vec<&str> = commands.iter().filter(|c| c.starts_with("UID ")).map(String::as_str).collect();
+        let stores: Vec<&str> = commands
+            .iter()
+            .filter(|c| c.starts_with("UID "))
+            .map(String::as_str)
+            .collect();
         assert_eq!(
             stores,
             [
@@ -2754,29 +4007,686 @@ mod special_folder_tests {
                 "UID MOVE 4,5 \"Junk\""
             ]
         );
-        let (result, commands) = spam_transcript("* OK [PERMANENTFLAGS (\\Seen $NotJunk)] flags\r\n", false, 7).await;
+        let (result, commands) = spam_transcript(
+            "* OK [PERMANENTFLAGS (\\Seen $NotJunk)] flags\r\n",
+            false,
+            7,
+        )
+        .await;
         assert!(result.is_ok(), "{result:?}");
-        let stores: Vec<&str> = commands.iter().filter(|c| c.starts_with("UID ")).map(String::as_str).collect();
+        let stores: Vec<&str> = commands
+            .iter()
+            .filter(|c| c.starts_with("UID "))
+            .map(String::as_str)
+            .collect();
         // Only $NotJunk is advertised: $Junk is not touched.
-        assert_eq!(stores, ["UID STORE 4,5 +FLAGS.SILENT ($NotJunk)", "UID MOVE 4,5 \"INBOX\""]);
-        let (result, commands) = spam_transcript("* OK [PERMANENTFLAGS (\\Seen $Junk)] flags\r\n", true, 7).await;
+        assert_eq!(
+            stores,
+            [
+                "UID STORE 4,5 +FLAGS.SILENT ($NotJunk)",
+                "UID MOVE 4,5 \"INBOX\""
+            ]
+        );
+        let (result, commands) =
+            spam_transcript("* OK [PERMANENTFLAGS (\\Seen $Junk)] flags\r\n", true, 7).await;
         assert!(result.is_ok(), "{result:?}");
-        let stores: Vec<&str> = commands.iter().filter(|c| c.starts_with("UID ")).map(String::as_str).collect();
-        assert_eq!(stores, ["UID STORE 4,5 +FLAGS.SILENT (\\Seen)", "UID STORE 4,5 +FLAGS.SILENT ($Junk)", "UID MOVE 4,5 \"Junk\""]);
+        let stores: Vec<&str> = commands
+            .iter()
+            .filter(|c| c.starts_with("UID "))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            stores,
+            [
+                "UID STORE 4,5 +FLAGS.SILENT (\\Seen)",
+                "UID STORE 4,5 +FLAGS.SILENT ($Junk)",
+                "UID MOVE 4,5 \"Junk\""
+            ]
+        );
     }
 
     #[tokio::test]
     async fn spam_report_skips_keywords_when_permanentflags_forbid_them() {
-        let (result, commands) = spam_transcript("* OK [PERMANENTFLAGS (\\Seen \\Flagged)] flags\r\n", true, 7).await;
+        let (result, commands) = spam_transcript(
+            "* OK [PERMANENTFLAGS (\\Seen \\Flagged)] flags\r\n",
+            true,
+            7,
+        )
+        .await;
         assert!(result.is_ok(), "{result:?}");
-        let stores: Vec<&str> = commands.iter().filter(|c| c.starts_with("UID ")).map(String::as_str).collect();
-        assert_eq!(stores, ["UID STORE 4,5 +FLAGS.SILENT (\\Seen)", "UID MOVE 4,5 \"Junk\""]);
+        let stores: Vec<&str> = commands
+            .iter()
+            .filter(|c| c.starts_with("UID "))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            stores,
+            [
+                "UID STORE 4,5 +FLAGS.SILENT (\\Seen)",
+                "UID MOVE 4,5 \"Junk\""
+            ]
+        );
     }
 
     #[tokio::test]
     async fn spam_report_on_a_changed_uidvalidity_changes_nothing() {
-        let (result, commands) = spam_transcript("* OK [PERMANENTFLAGS (\\Seen \\*)] flags\r\n", true, 8).await;
-        assert!(result.is_err());
-        assert!(!commands.iter().any(|c| c.starts_with("UID ")), "{commands:?}");
+        let (result, commands) =
+            spam_transcript("* OK [PERMANENTFLAGS (\\Seen \\*)] flags\r\n", true, 8).await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert!(
+            !commands.iter().any(|c| c.starts_with("UID ")),
+            "{commands:?}"
+        );
+    }
+}
+
+/// Every operation that acts on UIDs the interface sent goes through
+/// `select_bound`: another UIDVALIDITY is refused before any FETCH, STORE,
+/// COPY, MOVE or EXPUNGE.
+#[cfg(test)]
+mod bound_tests {
+    use super::test_support::fref;
+    use super::*;
+    use crate::error::ErrorKind;
+    use tokio::io::DuplexStream;
+
+    const BODY: &str = "Subject: x\r\n\r\nbody";
+
+    fn folder(validity: u32) -> FolderRef {
+        fref("INBOX", validity)
+    }
+
+    /// A server whose folders report UIDVALIDITY `validity` and whose messages are `size` bytes.
+    async fn scripted<T, F, Fut>(validity: u32, size: u32, run: F) -> (T, Vec<String>)
+    where
+        F: FnOnce(Session<DuplexStream>) -> Fut,
+        Fut: std::future::Future<Output = (T, Session<DuplexStream>)>,
+    {
+        scripted_refusing("", validity, size, run).await
+    }
+
+    /// [`scripted`] where every command starting with `refuse` is answered NO.
+    async fn scripted_refusing<T, F, Fut>(
+        refuse: &'static str,
+        validity: u32,
+        size: u32,
+        run: F,
+    ) -> (T, Vec<String>)
+    where
+        F: FnOnce(Session<DuplexStream>) -> Fut,
+        Fut: std::future::Future<Output = (T, Session<DuplexStream>)>,
+    {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (client, io) = tokio::io::duplex(8192);
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(io);
+            let mut read = BufReader::new(read);
+            let mut commands = Vec::new();
+            loop {
+                let mut line = String::new();
+                if read.read_line(&mut line).await.unwrap() == 0 {
+                    break;
+                }
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                commands.push(command.to_owned());
+                let response = if !refuse.is_empty() && command.starts_with(refuse) {
+                    format!("{tag} NO refused\r\n")
+                } else if command == "CAPABILITY" {
+                    format!("* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n{tag} OK capability\r\n")
+                } else if command.starts_with("SELECT ") || command.starts_with("EXAMINE ") {
+                    format!(
+                        "* 3 EXISTS\r\n* OK [UIDVALIDITY {validity}] ok\r\n{tag} OK [READ-WRITE] done\r\n"
+                    )
+                } else if command.starts_with("UID FETCH ") && command.contains("RFC822.SIZE") {
+                    format!("* 1 FETCH (UID 5 RFC822.SIZE {size})\r\n{tag} OK fetch\r\n")
+                } else if command.starts_with("UID FETCH ") {
+                    format!(
+                        "* 1 FETCH (UID 5 BODY[] {{{}}}\r\n{BODY})\r\n{tag} OK fetch\r\n",
+                        BODY.len()
+                    )
+                } else if command.starts_with("LIST ") {
+                    format!(
+                        "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren \\Trash) \"/\" \"Trash\"\r\n* LIST (\\HasNoChildren \\Junk) \"/\" \"Spam\"\r\n{tag} OK list\r\n"
+                    )
+                } else if command.starts_with("UID SEARCH ") {
+                    format!("* SEARCH 5\r\n{tag} OK search\r\n")
+                } else {
+                    format!("{tag} OK done\r\n")
+                };
+                write.write_all(response.as_bytes()).await.unwrap();
+            }
+            commands
+        });
+        let session = async_imap::Client::new(client)
+            .login("user", "password")
+            .await
+            .unwrap();
+        let (result, session) = run(session).await;
+        drop(session);
+        let mut commands = server.await.unwrap();
+        assert!(commands.remove(0).starts_with("LOGIN "));
+        (result, commands)
+    }
+
+    fn touches_messages(commands: &[String]) -> bool {
+        commands
+            .iter()
+            .any(|c| c.starts_with("UID ") || c == "EXPUNGE")
+    }
+
+    #[tokio::test]
+    async fn select_bound_returns_the_mailbox_or_the_typed_stale_error() {
+        let (ok, commands) = scripted(7, 10, |mut s| async move {
+            (
+                select_bound(&mut s, &folder(7), true)
+                    .await
+                    .map(|m| m.mailbox.exists),
+                s,
+            )
+        })
+        .await;
+        assert_eq!(ok.unwrap(), 3);
+        assert_eq!(commands, ["SELECT \"INBOX\""]);
+        let (stale, commands) = scripted(8, 10, |mut s| async move {
+            (select_bound(&mut s, &folder(7), false).await.map(|_| ()), s)
+        })
+        .await;
+        assert_eq!(stale.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert_eq!(commands, ["EXAMINE \"INBOX\""]);
+    }
+
+    #[tokio::test]
+    async fn reading_a_message_is_bound_and_a_peek_never_selects_writable() {
+        let message = folder(7).message(5);
+        let peeked = message.clone();
+        let (raw, commands) = scripted(7, BODY.len() as u32, |mut s| async move {
+            (fetch_raw(&mut s, &peeked, true).await, s)
+        })
+        .await;
+        assert_eq!(raw.unwrap(), BODY.as_bytes());
+        assert_eq!(
+            commands,
+            [
+                "EXAMINE \"INBOX\"",
+                "UID FETCH 5 (UID RFC822.SIZE)",
+                "UID FETCH 5 BODY.PEEK[]"
+            ]
+        );
+        // Opening (not a peek) marks it seen: a writable SELECT and BODY[].
+        let opened = message.clone();
+        let (raw, commands) = scripted(7, BODY.len() as u32, |mut s| async move {
+            (fetch_raw(&mut s, &opened, false).await, s)
+        })
+        .await;
+        assert!(raw.is_ok());
+        assert_eq!(
+            commands,
+            [
+                "SELECT \"INBOX\"",
+                "UID FETCH 5 (UID RFC822.SIZE)",
+                "UID FETCH 5 BODY[]"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn reading_attachments_or_a_message_of_another_generation_fetches_nothing() {
+        let stale = folder(6).message(5);
+        for peek in [true, false] {
+            let stale = stale.clone();
+            let (result, commands) = scripted(7, 10, |mut s| async move {
+                (fetch_raw(&mut s, &stale, peek).await, s)
+            })
+            .await;
+            assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+            assert!(!touches_messages(&commands), "{commands:?}");
+        }
+        let one = stale.clone();
+        let (result, commands) = scripted(7, 10, |mut s| async move {
+            (get_attachment(&mut s, &one, 0).await.map(|_| ()), s)
+        })
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert!(!touches_messages(&commands), "{commands:?}");
+        let (result, commands) = scripted(7, 10, |mut s| async move {
+            (get_attachments(&mut s, &stale, &[0]).await.map(|_| ()), s)
+        })
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert!(!touches_messages(&commands), "{commands:?}");
+    }
+
+    #[tokio::test]
+    async fn a_message_above_the_size_cap_is_refused_before_its_body_is_downloaded() {
+        let message = folder(7).message(5);
+        let refused = message.clone();
+        let (result, commands) = scripted(
+            7,
+            crate::cross_move::MAX_MESSAGE_BYTES + 1,
+            |mut s| async move { (fetch_raw(&mut s, &refused, false).await, s) },
+        )
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::TooLarge);
+        assert_eq!(
+            commands,
+            ["SELECT \"INBOX\"", "UID FETCH 5 (UID RFC822.SIZE)"]
+        );
+        // Exactly at the cap is still opened.
+        let (result, _) = scripted(
+            7,
+            crate::cross_move::MAX_MESSAGE_BYTES,
+            |mut s| async move { (fetch_raw(&mut s, &message, true).await, s) },
+        )
+        .await;
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn flags_and_folder_wide_changes_are_refused_on_another_generation() {
+        let (result, commands) = scripted(8, 10, |mut s| async move {
+            (
+                set_flag(&mut s, &folder(7), &[5], MessageFlag::Seen, true).await,
+                s,
+            )
+        })
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert!(!touches_messages(&commands), "{commands:?}");
+        // The same call on the right generation stores exactly that flag.
+        let (result, commands) = scripted(7, 10, |mut s| async move {
+            (
+                set_flag(&mut s, &folder(7), &[5], MessageFlag::Flagged, false).await,
+                s,
+            )
+        })
+        .await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            commands,
+            ["SELECT \"INBOX\"", "UID STORE 5 -FLAGS.SILENT (\\Flagged)"]
+        );
+        // No UIDs is refused before anything is selected.
+        let (result, commands) = scripted(7, 10, |mut s| async move {
+            (
+                set_flag(&mut s, &folder(7), &[], MessageFlag::Seen, true).await,
+                s,
+            )
+        })
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::Invalid);
+        assert!(commands.is_empty(), "{commands:?}");
+    }
+
+    #[tokio::test]
+    async fn a_native_only_move_is_refused_on_another_generation_and_never_copies() {
+        let (result, commands) = scripted(8, 10, |mut s| async move {
+            (
+                move_messages(&mut s, &folder(7), &[5], "Trash", MovePolicy::NativeOnly)
+                    .await
+                    .map_err(AppError::from),
+                s,
+            )
+        })
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\""]);
+    }
+
+    /// A server that refuses the EXPUNGE after the STORE worked: the failure is
+    /// surfaced as "marked deleted" (never hidden), and an exact set is used.
+    #[tokio::test]
+    async fn a_refused_expunge_is_surfaced_not_hidden() {
+        let (result, commands) = scripted_refusing("UID EXPUNGE", 7, 10, |mut s| async move {
+            (remove_exact(&mut s, &folder(7), &[5, 6, 9]).await, s)
+        })
+        .await;
+        assert!(
+            matches!(result, Err(MoveError::MarkedDeleted(AppError::Imap(_)))),
+            "{result:?}"
+        );
+        assert_eq!(
+            uid_commands(&commands),
+            [
+                "UID STORE 5:6,9 +FLAGS.SILENT (\\Deleted)",
+                "UID EXPUNGE 5:6,9"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_store_removes_nothing_and_another_generation_is_refused_first() {
+        let (result, commands) = scripted_refusing("UID STORE", 7, 10, |mut s| async move {
+            (remove_exact(&mut s, &folder(7), &[5]).await, s)
+        })
+        .await;
+        assert!(
+            matches!(result, Err(MoveError::Failed(AppError::Imap(_)))),
+            "{result:?}"
+        );
+        assert!(
+            !commands.iter().any(|c| c.contains("EXPUNGE")),
+            "{commands:?}"
+        );
+        let (result, commands) = scripted(8, 10, |mut s| async move {
+            (remove_exact(&mut s, &folder(7), &[5]).await, s)
+        })
+        .await;
+        assert!(
+            matches!(result, Err(MoveError::Failed(AppError::StaleFolder))),
+            "{result:?}"
+        );
+        assert!(!touches_messages(&commands), "{commands:?}");
+    }
+
+    #[tokio::test]
+    async fn the_role_lookup_is_one_function_and_asks_when_the_role_is_unknown() {
+        let (result, _) = scripted(
+            7,
+            10,
+            |mut s| async move { (list_folders(&mut s).await, s) },
+        )
+        .await;
+        let folders = result.unwrap();
+        assert_eq!(
+            by_role(&folders, SpecialRole::Trash).map(|f| f.path.as_str()),
+            Some("Trash")
+        );
+        assert_eq!(role_at(&folders, "Spam"), Some(SpecialRole::Junk));
+        assert!(matches!(
+            require_role(&folders, SpecialRole::Sent),
+            Err(AppError::SpecialFolderMissing(SpecialRole::Sent))
+        ));
+    }
+
+    /// A broken connection while fetching previews is an error (the session
+    /// must be dropped), while a server refusal only leaves previews unknown.
+    #[tokio::test]
+    async fn previews_propagate_a_broken_connection_and_skip_a_refusal() {
+        let summary = || MessageSummary {
+            uid: 5,
+            subject: String::new(),
+            from: Vec::new(),
+            to: Vec::new(),
+            date: None,
+            seen: false,
+            flagged: false,
+            answered: false,
+            size: 0,
+            preview: None,
+            sender_verified: false,
+        };
+        let (result, _) = scripted_refusing("UID FETCH", 7, 10, |mut s| async move {
+            let mut rows = vec![summary()];
+            (attach_previews(&mut s, &mut rows).await.map(|()| rows), s)
+        })
+        .await;
+        assert_eq!(result.unwrap()[0].preview, None);
+        assert!(matches!(unless_refused::<()>(Ok(())), Ok(Some(()))));
+        assert!(matches!(
+            unless_refused::<()>(Err(AppError::Imap("NO".into()))),
+            Ok(None)
+        ));
+        assert!(matches!(
+            unless_refused::<()>(Err(AppError::closed())),
+            Err(AppError::Network(_))
+        ));
+    }
+
+    fn uid_commands(commands: &[String]) -> Vec<&str> {
+        commands
+            .iter()
+            .map(String::as_str)
+            .filter(|c| c.starts_with("UID "))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_move_and_a_spam_report_are_refused_on_another_generation_before_any_uid_command() {
+        let (result, commands) = scripted(8, 10, |mut s| async move {
+            (
+                move_messages(&mut s, &folder(7), &[5], "Trash", MovePolicy::Any)
+                    .await
+                    .map_err(AppError::from),
+                s,
+            )
+        })
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert!(uid_commands(&commands).is_empty(), "{commands:?}");
+        let (result, commands) = scripted(8, 10, |mut s| async move {
+            (report_spam(&mut s, &folder(7), &[5], "Spam", true).await, s)
+        })
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert_eq!(commands, ["SELECT \"INBOX\""]);
+        // On the right generation the same move is one UID MOVE.
+        let (result, commands) = scripted(7, 10, |mut s| async move {
+            (
+                move_messages(&mut s, &folder(7), &[5], "Trash", MovePolicy::Any)
+                    .await
+                    .map_err(AppError::from),
+                s,
+            )
+        })
+        .await;
+        assert!(result.is_ok(), "{result:?}");
+        let moves = uid_commands(&commands);
+        assert!(
+            moves.len() == 1 && moves[0].starts_with("UID MOVE 5 "),
+            "{commands:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn deleting_is_refused_on_another_generation_and_a_permanent_delete_needs_the_confirmation()
+     {
+        let mapping = &crate::model::SpecialFolders::default();
+        // INBOX -> Trash is a move: bound by select_bound before UID MOVE.
+        let (result, commands) = scripted(8, 10, |mut s| async move {
+            (
+                delete_messages(&mut s, &folder(7), &[5], mapping, false).await,
+                s,
+            )
+        })
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert!(uid_commands(&commands).is_empty(), "{commands:?}");
+        // Inside Trash it is permanent: refused without the confirmation, nothing selected.
+        let (result, commands) = scripted(7, 10, |mut s| async move {
+            (
+                delete_messages(&mut s, &fref("Trash", 7), &[5], mapping, false).await,
+                s,
+            )
+        })
+        .await;
+        assert_eq!(
+            result.unwrap_err().kind(),
+            ErrorKind::ConfirmPermanentDelete
+        );
+        assert!(
+            !commands
+                .iter()
+                .any(|c| c.starts_with("SELECT") || c.starts_with("UID ")),
+            "{commands:?}"
+        );
+        // Confirmed, but another generation: still nothing is flagged or expunged.
+        let (result, commands) = scripted(8, 10, |mut s| async move {
+            (
+                delete_messages(&mut s, &fref("Trash", 7), &[5], mapping, true).await,
+                s,
+            )
+        })
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert!(uid_commands(&commands).is_empty(), "{commands:?}");
+    }
+
+    #[tokio::test]
+    async fn emptying_a_folder_is_bound_to_its_generation_and_to_the_confirmed_max_uid() {
+        let mapping = &crate::model::SpecialFolders::default();
+        let (result, commands) = scripted(8, 10, |mut s| async move {
+            (empty_folder(&mut s, &fref("Trash", 7), 5, mapping).await, s)
+        })
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
+        assert!(uid_commands(&commands).is_empty(), "{commands:?}");
+        // Only UIDs up to the confirmed maximum are searched, flagged and expunged.
+        let (result, commands) = scripted(7, 10, |mut s| async move {
+            (empty_folder(&mut s, &fref("Trash", 7), 5, mapping).await, s)
+        })
+        .await;
+        assert_eq!(result.unwrap(), 1);
+        assert_eq!(
+            uid_commands(&commands),
+            [
+                "UID SEARCH UID 1:5",
+                "UID STORE 5 +FLAGS.SILENT (\\Deleted)",
+                "UID EXPUNGE 5"
+            ]
+        );
+        // Nothing was confirmed (an empty folder): nothing is searched or removed.
+        let (result, commands) = scripted(7, 10, |mut s| async move {
+            (empty_folder(&mut s, &fref("Trash", 7), 0, mapping).await, s)
+        })
+        .await;
+        assert_eq!(result.unwrap(), 0);
+        assert!(uid_commands(&commands).is_empty(), "{commands:?}");
+        // Only Trash and Junk can be emptied.
+        let (result, commands) = scripted(7, 10, |mut s| async move {
+            (empty_folder(&mut s, &folder(7), 5, mapping).await, s)
+        })
+        .await;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::Invalid);
+        assert!(
+            !commands.iter().any(|c| c.starts_with("SELECT")),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
+    fn starttls_waits_for_no_second_greeting_after_the_upgrade() {
+        assert!(greeting_follows_handshake(&Security::Tls));
+        assert!(!greeting_follows_handshake(&Security::StartTls));
+    }
+
+    #[tokio::test]
+    async fn folder_snapshot_reports_the_generation_and_the_highest_uid() {
+        let (snapshot, commands) = scripted(7, 10, |mut s| async move {
+            (folder_snapshot(&mut s, "INBOX").await, s)
+        })
+        .await;
+        let snapshot = snapshot.unwrap();
+        assert_eq!((snapshot.count, snapshot.uid_validity), (3, 7));
+        // Without UIDNEXT in the answer the highest UID is read from the server.
+        assert_eq!(snapshot.max_uid, 5);
+        assert_eq!(
+            commands.first().map(String::as_str),
+            Some("EXAMINE \"INBOX\"")
+        );
+    }
+}
+
+#[cfg(test)]
+mod sender_verdict_tests {
+    use super::*;
+
+    const AUTHSERV: &str = "mx.mailhost.test";
+
+    fn judge(authserv: Option<&str>) -> Judge {
+        Judge {
+            authserv: authserv.map(str::to_owned),
+            mapping: SpecialFolders::default(),
+            folders: None,
+        }
+    }
+
+    fn headers(from: &str, results: &[&str]) -> Vec<u8> {
+        let mut raw = String::new();
+        for r in results {
+            raw.push_str(&format!("Authentication-Results: {r}\r\n"));
+        }
+        raw.push_str(&format!("From: {from}\r\n\r\n"));
+        raw.into_bytes()
+    }
+
+    #[test]
+    fn a_dmarc_pass_stated_by_the_accounts_authserv_id_verifies_the_sender() {
+        let v = Verdict::new(&judge(Some(AUTHSERV)), false);
+        let pass = headers(
+            "Ana <ana@example.com>",
+            &["mx.mailhost.test; dmarc=pass header.from=example.com"],
+        );
+        assert!(v.verified(&pass, Some("ana@example.com")));
+    }
+
+    #[test]
+    fn a_verdict_never_covers_an_address_other_than_the_one_shown() {
+        let v = Verdict::new(&judge(Some(AUTHSERV)), false);
+        let pass = headers(
+            "b@other.com",
+            &["mx.mailhost.test; dmarc=pass header.from=other.com"],
+        );
+        assert!(v.verified(&pass, Some("B@Other.com")));
+        // The envelope says a@brand.com, the header verdict is for b@other.com.
+        assert!(!v.verified(&pass, Some("a@brand.com")));
+        assert!(!v.verified(&pass, None));
+    }
+
+    #[test]
+    fn a_forged_header_without_the_accounts_authserv_id_verifies_nothing() {
+        let v = Verdict::new(&judge(Some(AUTHSERV)), false);
+        let forged = headers(
+            "Ana <ana@example.com>",
+            &["evil.example.net; dmarc=pass header.from=example.com"],
+        );
+        assert!(!v.verified(&forged, Some("ana@example.com")));
+        // With the account's id still unknown nobody is verified, forged or not.
+        let unknown = Verdict::new(&judge(None), false);
+        let real = headers(
+            "Ana <ana@example.com>",
+            &["mx.mailhost.test; dmarc=pass header.from=example.com"],
+        );
+        assert!(!unknown.verified(&real, Some("ana@example.com")));
+    }
+
+    #[test]
+    fn junk_is_never_verified() {
+        let v = Verdict::new(&judge(Some(AUTHSERV)), true);
+        let pass = headers(
+            "Ana <ana@example.com>",
+            &["mx.mailhost.test; dmarc=pass header.from=example.com"],
+        );
+        assert!(!v.verified(&pass, Some("ana@example.com")));
+    }
+
+    #[test]
+    fn a_listing_never_learns_an_authserv_id_so_an_unknown_id_verifies_nobody() {
+        let page: Vec<Vec<u8>> = ["a.com", "b.com", "c.com", "a.com", "b.com", "d.com"]
+            .iter()
+            .map(|d| {
+                headers(
+                    &format!("x@{d}"),
+                    &[&format!("mx.foreign.test; dmarc=pass header.from={d}")],
+                )
+            })
+            .collect();
+        let v = Verdict::new(&judge(None), false);
+        assert_eq!(v.authserv, None);
+        assert!(page.iter().all(|raw| !v.verified(raw, Some("x@a.com"))));
+        // A known id stays what the account says, whatever the page carries.
+        let known = Verdict::new(&judge(Some("other.test")), false);
+        assert_eq!(known.authserv.as_deref(), Some("other.test"));
+        assert!(page.iter().all(|raw| !known.verified(raw, Some("x@a.com"))));
+    }
+
+    #[test]
+    fn a_folder_listed_as_junk_is_judged_as_junk() {
+        let folders = vec![
+            crate::imap::test_support::folder("INBOX", Some(SpecialRole::Inbox)),
+            crate::imap::test_support::folder("Spam", Some(SpecialRole::Junk)),
+        ];
+        let j = judge(Some(AUTHSERV));
+        assert!(Verdict::within(&j, &folders, "Spam").in_junk);
+        assert!(!Verdict::within(&j, &folders, "INBOX").in_junk);
     }
 }

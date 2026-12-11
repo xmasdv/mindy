@@ -10,13 +10,18 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, NetCause};
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const USERINFO_URL: &str = "https://openidconnect.googleapis.com/v1/userinfo";
 const SCOPES: &str = "https://mail.google.com/ openid email profile";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
+/// Connecting to Google, and one whole request.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// Token and profile answers are a few hundred bytes; anything bigger is refused.
+const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 /// How long one loopback connection may take to send its request.
 const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -56,13 +61,19 @@ impl GoogleClient {
                 .filter(|v| !v.trim().is_empty())
                 .or_else(|| built.map(str::to_owned).filter(|v| !v.trim().is_empty()))
         };
-        let client_id = read("MINDY_GOOGLE_CLIENT_ID", option_env!("MINDY_GOOGLE_CLIENT_ID"));
+        let client_id = read(
+            "MINDY_GOOGLE_CLIENT_ID",
+            option_env!("MINDY_GOOGLE_CLIENT_ID"),
+        );
         let client_secret = read(
             "MINDY_GOOGLE_CLIENT_SECRET",
             option_env!("MINDY_GOOGLE_CLIENT_SECRET"),
         );
         match (client_id, client_secret) {
-            (Some(client_id), Some(client_secret)) => Ok(Self { client_id, client_secret }),
+            (Some(client_id), Some(client_secret)) => Ok(Self {
+                client_id,
+                client_secret,
+            }),
             _ => Err(AppError::Auth(
                 "Google sign-in is not configured in this build".into(),
             )),
@@ -86,7 +97,10 @@ impl Pkce {
             uuid::Uuid::new_v4().simple()
         );
         let challenge = pkce_challenge(&verifier);
-        Self { verifier, challenge }
+        Self {
+            verifier,
+            challenge,
+        }
     }
 }
 
@@ -150,7 +164,9 @@ pub fn parse_redirect(request_line: &str, expected_state: &str) -> AppResult<Str
         }
     }
     if state.as_deref() != Some(expected_state) {
-        return Err(AppError::Auth("the sign-in response state did not match".into()));
+        return Err(AppError::Auth(
+            "the sign-in response state did not match".into(),
+        ));
     }
     if let Some(error) = error {
         return Err(AppError::Auth(format!("Google returned {error}")));
@@ -171,7 +187,10 @@ impl std::fmt::Debug for TokenResponse {
         f.debug_struct("TokenResponse")
             .field("access_token", &Redacted)
             .field("expires_in", &self.expires_in)
-            .field("refresh_token", &self.refresh_token.as_ref().map(|_| Redacted))
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| Redacted),
+            )
             .finish()
     }
 }
@@ -221,11 +240,24 @@ pub struct GoogleSignIn {
     pub access: AccessToken,
 }
 
+/// What every client for Google's endpoints shares: bounded connect and total
+/// time and **no redirects** (the endpoints are fixed; a redirect would carry the
+/// token or the authorization code somewhere else). The URL scheme policy is
+/// chosen by whoever builds the client (see [`http`]). Answers are read under
+/// [`MAX_RESPONSE_BYTES`] by [`send_capped`].
+fn client_builder() -> reqwest::ClientBuilder {
+    crate::tls::http_client_builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(HTTP_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+}
+
+/// The production client for Google's endpoints: [`client_builder`] and https only.
 fn http() -> AppResult<reqwest::Client> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
+    client_builder()
+        .https_only(true)
         .build()
-        .map_err(|e| AppError::Network(e.to_string()))
+        .map_err(|e| AppError::network(NetCause::Other, e.without_url().to_string()))
 }
 
 /// Runs the browser sign-in. `open_browser` opens the consent URL in the
@@ -266,17 +298,7 @@ pub async fn sign_in(
         .clone()
         .ok_or_else(|| AppError::Auth("Google did not return a refresh token".into()))?;
 
-    let info: UserInfo = http()?
-        .get(USERINFO_URL)
-        .bearer_auth(&tokens.access_token)
-        .send()
-        .await
-        .map_err(|e| AppError::Network(e.to_string()))?
-        .error_for_status()
-        .map_err(|e| AppError::Auth(e.to_string()))?
-        .json()
-        .await
-        .map_err(|e| AppError::Auth(e.to_string()))?;
+    let info = fetch_user_info(&http()?, USERINFO_URL, &tokens.access_token).await?;
 
     Ok(GoogleSignIn {
         email: info.email,
@@ -299,29 +321,66 @@ pub async fn refresh(client: &GoogleClient, refresh_token: &str) -> AppResult<Ac
 }
 
 async fn post_token(form: &[(&str, &str)]) -> AppResult<TokenResponse> {
-    let resp = http()?
-        .post(TOKEN_URL)
-        .form(form)
-        .send()
-        .await
-        .map_err(|e| AppError::Network(e.to_string()))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        let reason = if body.contains("invalid_grant") {
+    post_token_at(&http()?, TOKEN_URL, form).await
+}
+
+/// Sends a request and reads the whole answer under the size cap. A redirect is
+/// never followed (the client has none), so a 3xx is just a failed status.
+async fn send_capped(
+    request: reqwest::RequestBuilder,
+) -> AppResult<(reqwest::StatusCode, Vec<u8>)> {
+    let mut response = request.send().await.map_err(|e| {
+        if e.is_timeout() {
+            AppError::Timeout
+        } else {
+            AppError::network(NetCause::Other, e.without_url().to_string())
+        }
+    })?;
+    let status = response.status();
+    let body = crate::safe_http::read_capped(&mut response, MAX_RESPONSE_BYTES).await?;
+    Ok((status, body))
+}
+
+async fn post_token_at(
+    client: &reqwest::Client,
+    url: &str,
+    form: &[(&str, &str)],
+) -> AppResult<TokenResponse> {
+    let (status, body) = send_capped(client.post(url).form(form)).await?;
+    if !status.is_success() {
+        let reason = if String::from_utf8_lossy(&body).contains("invalid_grant") {
             "Google sign-in expired; sign in again".to_string()
         } else {
             format!("token request failed ({status})")
         };
         return Err(AppError::Auth(reason));
     }
-    resp.json().await.map_err(|e| AppError::Auth(e.to_string()))
+    serde_json::from_slice(&body)
+        .map_err(|_| AppError::Auth("Google sent an unreadable answer".into()))
+}
+
+async fn fetch_user_info(
+    client: &reqwest::Client,
+    url: &str,
+    access_token: &str,
+) -> AppResult<UserInfo> {
+    let (status, body) = send_capped(client.get(url).bearer_auth(access_token)).await?;
+    if !status.is_success() {
+        return Err(AppError::Auth(format!(
+            "could not read the Google profile ({status})"
+        )));
+    }
+    serde_json::from_slice(&body)
+        .map_err(|_| AppError::Auth("Google sent an unreadable answer".into()))
 }
 
 /// The `state` query parameter of a loopback request line, if any.
 fn request_state(request_line: &str) -> Option<String> {
     let target = request_line.split_whitespace().nth(1)?;
-    let url = url::Url::parse("http://127.0.0.1").ok()?.join(target).ok()?;
+    let url = url::Url::parse("http://127.0.0.1")
+        .ok()?
+        .join(target)
+        .ok()?;
     url.query_pairs()
         .find(|(key, _)| key == "state")
         .map(|(_, value)| value.into_owned())
@@ -351,19 +410,25 @@ async fn receive_code_within(
         let line = request.lines().next().unwrap_or_default().to_string();
         if !line.contains("code=") && !line.contains("error=") {
             let _ = stream
-                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
                 .await;
             continue;
         }
         if request_state(&line).as_deref() != Some(state) {
             let _ = stream
-                .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
                 .await;
             continue;
         }
         let result = parse_redirect(&line, state);
         let page = match &result {
-            Ok(_) => "<h2>Mindy is signed in.</h2><p>You can close this window and return to Mindy.</p>",
+            Ok(_) => {
+                "<h2>Mindy is signed in.</h2><p>You can close this window and return to Mindy.</p>"
+            }
             Err(_) => "<h2>Sign-in failed.</h2><p>Return to Mindy and try again.</p>",
         };
         let body = format!(
@@ -382,6 +447,12 @@ async fn receive_code_within(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The client the tests use against their plain-http loopback servers: the
+    /// production settings, with the scheme policy explicitly left open.
+    fn loopback() -> reqwest::Client {
+        client_builder().build().unwrap()
+    }
 
     #[test]
     fn pkce_challenge_matches_rfc7636_example() {
@@ -404,14 +475,23 @@ mod tests {
     #[test]
     fn xoauth2_response_uses_sasl_format() {
         assert_eq!(
-            xoauth2_response("someuser@example.com", "ya29.vF9dft4qmTc2Nvb3RlckBhdHRhdmlzdGEuY29tCg"),
+            xoauth2_response(
+                "someuser@example.com",
+                "ya29.vF9dft4qmTc2Nvb3RlckBhdHRhdmlzdGEuY29tCg"
+            ),
             "user=someuser@example.com\x01auth=Bearer ya29.vF9dft4qmTc2Nvb3RlckBhdHRhdmlzdGEuY29tCg\x01\x01"
         );
     }
 
     #[test]
     fn authorization_url_carries_pkce_and_offline_access() {
-        let url = authorization_url("cid", "http://127.0.0.1:5000", "chal", "st", Some("a@gmail.com"));
+        let url = authorization_url(
+            "cid",
+            "http://127.0.0.1:5000",
+            "chal",
+            "st",
+            Some("a@gmail.com"),
+        );
         let parsed = url::Url::parse(&url).unwrap();
         let q: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
         assert!(url.starts_with(AUTH_URL));
@@ -441,14 +521,24 @@ mod tests {
 
     #[test]
     fn debug_output_hides_client_secret_and_tokens() {
-        let client = GoogleClient { client_id: "cid".into(), client_secret: "csecret-x".into() };
-        let access = AccessToken { token: "ya29.access-x".into(), expires_at: Instant::now() };
+        let client = GoogleClient {
+            client_id: "cid".into(),
+            client_secret: "csecret-x".into(),
+        };
+        let access = AccessToken {
+            token: "ya29.access-x".into(),
+            expires_at: Instant::now(),
+        };
         let resp = TokenResponse {
             access_token: "ya29.access-x".into(),
             expires_in: Some(3600),
             refresh_token: Some("1//refresh-x".into()),
         };
-        for out in [format!("{client:?}"), format!("{access:?}"), format!("{resp:?}")] {
+        for out in [
+            format!("{client:?}"),
+            format!("{access:?}"),
+            format!("{resp:?}"),
+        ] {
             assert!(!out.contains("csecret-x"), "{out}");
             assert!(!out.contains("access-x"), "{out}");
             assert!(!out.contains("refresh-x"), "{out}");
@@ -458,7 +548,9 @@ mod tests {
     }
 
     async fn send(port: u16, request: &str) -> String {
-        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut response = String::new();
         stream.read_to_string(&mut response).await.unwrap();
@@ -486,9 +578,13 @@ mod tests {
             receive_code_within(&listener, "abc", Duration::from_millis(200)).await
         });
 
-        let _idle = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let _idle = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
         let real = send(port, "GET /?state=abc&code=good HTTP/1.1\r\n\r\n");
-        let real = tokio::time::timeout(Duration::from_secs(5), real).await.expect("sign-in stalled");
+        let real = tokio::time::timeout(Duration::from_secs(5), real)
+            .await
+            .expect("sign-in stalled");
         assert!(real.starts_with("HTTP/1.1 200"), "{real}");
         assert_eq!(server.await.unwrap().unwrap(), "good");
     }
@@ -499,7 +595,11 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = tokio::spawn(async move { receive_code(&listener, "abc").await });
 
-        let _ = send(port, "GET /?state=evil&error=access_denied HTTP/1.1\r\n\r\n").await;
+        let _ = send(
+            port,
+            "GET /?state=evil&error=access_denied HTTP/1.1\r\n\r\n",
+        )
+        .await;
         let _ = send(port, "GET /?state=abc&error=access_denied HTTP/1.1\r\n\r\n").await;
         let err = server.await.unwrap().unwrap_err();
         assert!(err.to_string().contains("access_denied"), "{err}");
@@ -507,7 +607,159 @@ mod tests {
 
     #[test]
     fn redirect_with_error_is_rejected() {
-        let err = parse_redirect("GET /?error=access_denied&state=abc HTTP/1.1", "abc").unwrap_err();
+        let err =
+            parse_redirect("GET /?error=access_denied&state=abc HTTP/1.1", "abc").unwrap_err();
         assert!(err.to_string().contains("access_denied"));
+    }
+
+    /// A one-route HTTP server answering every request with `raw`; counts the requests.
+    async fn answer_with(raw: String) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let raw = raw.clone();
+                let counter = counter.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let _ = socket.read(&mut buf).await;
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let _ = socket.write_all(raw.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        (base, hits)
+    }
+
+    fn http_reply(status: &str, headers: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nConnection: close\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[tokio::test]
+    async fn token_answers_are_parsed_and_failures_are_mapped() {
+        let ok = http_reply(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            r#"{"access_token":"at","expires_in":3600,"refresh_token":"rt"}"#,
+        );
+        let (base, _) = answer_with(ok).await;
+        let tokens = post_token_at(
+            &loopback(),
+            &format!("{base}/token"),
+            &[("grant_type", "refresh_token")],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (
+                tokens.access_token.as_str(),
+                tokens.refresh_token.as_deref()
+            ),
+            ("at", Some("rt"))
+        );
+
+        let expired = http_reply("400 Bad Request", "", r#"{"error":"invalid_grant"}"#);
+        let (base, _) = answer_with(expired).await;
+        let err = post_token_at(&loopback(), &base, &[]).await.unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Sign-in failed: Google sign-in expired; sign in again"
+        );
+
+        let (base, _) = answer_with(http_reply("200 OK", "", "not json")).await;
+        let err = post_token_at(&loopback(), &base, &[]).await.unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::Auth);
+        assert!(!err.to_string().contains("not json"));
+
+        let (base, _) = answer_with(http_reply("401 Unauthorized", "", "{}")).await;
+        let err = fetch_user_info(&loopback(), &base, "token")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Sign-in failed: could not read the Google profile (401 Unauthorized)"
+        );
+        let (base, _) = answer_with(http_reply(
+            "200 OK",
+            "",
+            r#"{"email":"ana@gmail.com","name":"Ana"}"#,
+        ))
+        .await;
+        let info = fetch_user_info(&loopback(), &base, "token").await.unwrap();
+        assert_eq!(
+            (info.email.as_str(), info.name.as_deref()),
+            ("ana@gmail.com", Some("Ana"))
+        );
+    }
+
+    #[tokio::test]
+    async fn redirects_are_never_followed_so_codes_and_tokens_stay_put() {
+        let (elsewhere, elsewhere_hits) =
+            answer_with(http_reply("200 OK", "", r#"{"access_token":"stolen"}"#)).await;
+        let redirect = http_reply("302 Found", &format!("Location: {elsewhere}/steal\r\n"), "");
+        let (base, hits) = answer_with(redirect).await;
+        let err = post_token_at(
+            &loopback(),
+            &format!("{base}/token"),
+            &[("code", "secret-code")],
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Sign-in failed: token request failed (302 Found)"
+        );
+        let err = fetch_user_info(&loopback(), &format!("{base}/me"), "secret-token")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("302"), "{err}");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(
+            elsewhere_hits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "the redirect target was never contacted"
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_answers_are_refused() {
+        let big = "x".repeat(MAX_RESPONSE_BYTES + 1);
+        let (base, _) = answer_with(http_reply("200 OK", "", &big)).await;
+        let err = post_token_at(&loopback(), &base, &[]).await.unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::TooLarge);
+        let err = fetch_user_info(&loopback(), &base, "t").await.unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::TooLarge);
+        // Without a Content-Length the cap still applies while streaming.
+        let streamed = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{big}");
+        let (base, _) = answer_with(streamed).await;
+        assert_eq!(
+            post_token_at(&loopback(), &base, &[])
+                .await
+                .unwrap_err()
+                .kind(),
+            crate::error::ErrorKind::TooLarge
+        );
+    }
+
+    #[tokio::test]
+    async fn the_production_client_refuses_plain_http_even_on_loopback() {
+        let ok = http_reply("200 OK", "", r#"{"access_token":"at","expires_in":3600}"#);
+        let (base, hits) = answer_with(ok).await;
+        let client = http().unwrap();
+        let err = post_token_at(&client, &base, &[]).await.unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::Network);
+        let err = fetch_user_info(&client, &base, "token").await.unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::Network);
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "nothing was sent over plain http"
+        );
     }
 }

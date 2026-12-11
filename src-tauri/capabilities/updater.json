@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "updater",
+  "description": "Self-update from the interface. The updater plugin is registered only when the build carries a trusted public key and an https endpoint (see lib.rs); without it these permissions have nothing to grant.",
+  "windows": ["main"],
+  "permissions": ["updater:allow-check", "updater:allow-download-and-install"]
+}

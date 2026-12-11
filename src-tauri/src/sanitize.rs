@@ -8,16 +8,73 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Formatting tags kept in message bodies.
 const TAGS: &[&str] = &[
-    "a", "abbr", "address", "b", "bdi", "bdo", "big", "blockquote", "br", "caption", "center",
-    "cite", "code", "col", "colgroup", "dd", "del", "details", "dfn", "div", "dl", "dt", "em",
-    "figcaption", "figure", "font", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "ins",
-    "kbd", "li", "mark", "ol", "p", "pre", "q", "s", "samp", "small", "span", "strike", "strong",
-    "sub", "summary", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "tt", "u", "ul",
+    "a",
+    "abbr",
+    "address",
+    "b",
+    "bdi",
+    "bdo",
+    "big",
+    "blockquote",
+    "br",
+    "caption",
+    "center",
+    "cite",
+    "code",
+    "col",
+    "colgroup",
+    "dd",
+    "del",
+    "details",
+    "dfn",
+    "div",
+    "dl",
+    "dt",
+    "em",
+    "figcaption",
+    "figure",
+    "font",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "i",
+    "img",
+    "ins",
+    "kbd",
+    "li",
+    "mark",
+    "ol",
+    "p",
+    "pre",
+    "q",
+    "s",
+    "samp",
+    "small",
+    "span",
+    "strike",
+    "strong",
+    "sub",
+    "summary",
+    "sup",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "tr",
+    "tt",
+    "u",
+    "ul",
     "var",
 ];
 
@@ -29,8 +86,23 @@ const CLEAN_CONTENT_TAGS: &[&str] = &[
 
 /// Attributes allowed on every kept tag. `rel` is set by the sanitizer.
 const GENERIC_ATTRIBUTES: &[&str] = &[
-    "align", "bgcolor", "border", "cellpadding", "cellspacing", "class", "color", "colspan",
-    "dir", "height", "id", "lang", "rowspan", "style", "title", "valign", "width",
+    "align",
+    "bgcolor",
+    "border",
+    "cellpadding",
+    "cellspacing",
+    "class",
+    "color",
+    "colspan",
+    "dir",
+    "height",
+    "id",
+    "lang",
+    "rowspan",
+    "style",
+    "title",
+    "valign",
+    "width",
 ];
 
 /// A sanitized message body and what was found in the original.
@@ -45,7 +117,7 @@ pub struct Sanitized {
 enum Images {
     /// Inline `data:` images only.
     Inline,
-    /// Absolute `http`/`https` images too: approved by the reader.
+    /// Absolute `https` images too (`http` sources are upgraded to `https`): approved by the reader.
     Remote,
     /// `https` images too: chosen by the user in HTML they write.
     HttpsOnly,
@@ -98,12 +170,19 @@ fn filter_attribute<'u>(
         // load, and only when allowed.
         ("img", "src") if lower.starts_with("http://") || lower.starts_with("https://") => {
             seen_remote.store(true, Ordering::Relaxed);
-            let allowed = match images {
-                Images::Inline => false,
-                Images::Remote => true,
-                Images::HttpsOnly => lower.starts_with("https://"),
-            };
-            allowed.then(|| Cow::Borrowed(trimmed))
+            let is_https = lower.starts_with("https://");
+            match images {
+                Images::Inline => None,
+                // The page's CSP loads https images only: an http source is
+                // upgraded (never fetched in the clear); if the host has no
+                // https the image simply does not show.
+                Images::Remote if is_https => Some(Cow::Borrowed(trimmed)),
+                Images::Remote => Some(Cow::Owned(format!(
+                    "https://{}",
+                    &trimmed["http://".len()..]
+                ))),
+                Images::HttpsOnly => is_https.then_some(Cow::Borrowed(trimmed)),
+            }
         }
         ("img", "src") => None,
         ("a", "href") if lower.starts_with("data:") => None,
@@ -123,8 +202,19 @@ fn filter_attribute<'u>(
 /// targets so the UI can open them externally.
 pub fn sanitize_html_with(html: &str, allow_remote_images: bool) -> Sanitized {
     let seen = Arc::new(AtomicBool::new(false));
-    let html = sanitize_document(html, if allow_remote_images { Images::Remote } else { Images::Inline }, seen.clone());
-    Sanitized { html, remote_images: seen.load(Ordering::Relaxed) }
+    let html = sanitize_document(
+        html,
+        if allow_remote_images {
+            Images::Remote
+        } else {
+            Images::Inline
+        },
+        seen.clone(),
+    );
+    Sanitized {
+        html,
+        remote_images: seen.load(Ordering::Relaxed),
+    }
 }
 
 /// Sanitizes untrusted message HTML with every remote resource blocked.
@@ -148,14 +238,20 @@ fn sanitize_document(html: &str, images: Images, seen: Arc<AtomicBool>) -> Strin
         let source = dom_query::Document::fragment(html);
         for node in source.select("style").nodes() {
             let css = crate::css::sanitize_stylesheet(&node.text());
-            if !css.is_empty() { styles.push(css); }
+            if !css.is_empty() {
+                styles.push(css);
+            }
         }
     }
     let clean = cleaner(images, seen).clean(html).to_string();
     let document = dom_query::Document::fragment(clean);
     document.select("img:not([src])").remove();
     let body = document.html_root().inner_html().to_string();
-    if styles.is_empty() { body } else { format!("<style>{}</style>{body}", styles.join(" ")) }
+    if styles.is_empty() {
+        body
+    } else {
+        format!("<style>{}</style>{body}", styles.join(" "))
+    }
 }
 
 /// Escapes plain text and keeps its line breaks, for text-only messages.
@@ -187,8 +283,14 @@ pub fn text_to_html(text: &str) -> String {
 mod tests {
     #[test]
     fn a_trailing_non_breaking_space_in_a_signature_image_address_is_kept() {
-        let out = super::sanitize_signature_html("<img src=\"https://cdn.example/logo.png\u{a0}\">");
-        assert!(out.contains("logo.png\u{a0}") || out.contains("logo.png&nbsp;") || out.contains("logo.png%C2%A0"), "{out}");
+        let out =
+            super::sanitize_signature_html("<img src=\"https://cdn.example/logo.png\u{a0}\">");
+        assert!(
+            out.contains("logo.png\u{a0}")
+                || out.contains("logo.png&nbsp;")
+                || out.contains("logo.png%C2%A0"),
+            "{out}"
+        );
     }
 
     use super::*;
@@ -248,16 +350,23 @@ mod tests {
         for case in cases {
             let out = sanitize_html(case);
             assert!(!out.contains("x.example"), "{case} -> {out}");
-            assert!(!out.to_ascii_lowercase().contains("javascript"), "{case} -> {out}");
+            assert!(
+                !out.to_ascii_lowercase().contains("javascript"),
+                "{case} -> {out}"
+            );
             assert!(!out.contains("onerror"), "{case} -> {out}");
         }
     }
 
     #[test]
     fn stylesheet_is_kept_for_mail_but_not_signatures() {
-        let html = r#"<style>.note { color: red }</style><p class="note" style="color: red">Hello</p>"#;
+        let html =
+            r#"<style>.note { color: red }</style><p class="note" style="color: red">Hello</p>"#;
         let received = sanitize_html(html);
-        assert!(received.contains("<style>.note { color: red }</style>"), "{received}");
+        assert!(
+            received.contains("<style>.note { color: red }</style>"),
+            "{received}"
+        );
         let signature = sanitize_signature_html(html);
         assert_eq!(signature, r#"<p class="note" style="color: red">Hello</p>"#);
     }
@@ -268,13 +377,42 @@ mod tests {
             r#"<p onclick="x()">Hi <b>there</b></p><script>alert(1)</script><img src="https://ok.example/logo.png" alt="logo"><img src="data:image/png;base64,AAAA"><img src="http://plain.example/a.png"><img src="javascript:alert(1)"><p style="background:url(https://x.example/a.png)">t</p><iframe src="https://x.example"></iframe>"#,
         );
         assert!(out.contains("<b>there</b>"), "{out}");
-        assert!(out.contains(r#"src="https://ok.example/logo.png""#), "{out}");
+        assert!(
+            out.contains(r#"src="https://ok.example/logo.png""#),
+            "{out}"
+        );
         assert!(out.contains("data:image/png;base64,AAAA"), "{out}");
         assert!(!out.contains("plain.example"), "{out}");
         assert!(!out.contains("script"), "{out}");
         assert!(!out.contains("onclick"), "{out}");
         assert!(!out.contains("x.example"), "{out}");
         assert!(!out.contains("iframe"), "{out}");
+    }
+
+    #[test]
+    fn approved_remote_images_never_keep_a_plain_http_source() {
+        let out = sanitize_html_with(
+            r#"<img src="http://cdn.example/a.png"><img src="https://cdn.example/b.png">"#,
+            true,
+        );
+        assert!(out.remote_images);
+        assert!(
+            out.html.contains(r#"src="https://cdn.example/a.png""#),
+            "{}",
+            out.html
+        );
+        assert!(
+            out.html.contains(r#"src="https://cdn.example/b.png""#),
+            "{}",
+            out.html
+        );
+        assert!(!out.html.contains("http://"), "{}", out.html);
+        let blocked = sanitize_html_with(r#"<img src="http://cdn.example/a.png">"#, false);
+        assert!(
+            blocked.remote_images && !blocked.html.contains("cdn.example"),
+            "{}",
+            blocked.html
+        );
     }
 
     #[test]
@@ -301,8 +439,16 @@ mod tests {
     fn remote_images_are_kept_with_no_referrer_when_allowed() {
         let html = r#"<img src="https://img.example/p.png" alt="logo">"#;
         let allowed = sanitize_html_with(html, true);
-        assert!(allowed.html.contains("https://img.example/p.png"), "{}", allowed.html);
-        assert!(allowed.html.contains(r#"referrerpolicy="no-referrer""#), "{}", allowed.html);
+        assert!(
+            allowed.html.contains("https://img.example/p.png"),
+            "{}",
+            allowed.html
+        );
+        assert!(
+            allowed.html.contains(r#"referrerpolicy="no-referrer""#),
+            "{}",
+            allowed.html
+        );
         assert!(allowed.remote_images);
         let blocked = sanitize_html_with(html, false);
         assert!(!blocked.html.contains("img.example"), "{}", blocked.html);
@@ -336,14 +482,18 @@ mod tests {
     #[test]
     fn detects_remote_images_in_the_original() {
         assert!(!sanitize_html_with("<p>text src=\"https://a.example\"</p>", false).remote_images);
-        assert!(!sanitize_html_with(r#"<img src="data:image/png;base64,AAAA">"#, false).remote_images);
+        assert!(
+            !sanitize_html_with(r#"<img src="data:image/png;base64,AAAA">"#, false).remote_images
+        );
         assert!(!sanitize_html_with(r#"<a href="https://a.example">x</a>"#, false).remote_images);
         assert!(sanitize_html_with(r#"<img src=" HTTP://a.example/x.gif">"#, false).remote_images);
     }
 
     #[test]
     fn keeps_simple_selectors_and_width_media_queries() {
-        let out = sanitize_html("<style>#main { color: red } @media (min-width: 400px) { .box { width: 100% } }</style><div id=\"main\" class=\"box\">Text</div>");
+        let out = sanitize_html(
+            "<style>#main { color: red } @media (min-width: 400px) { .box { width: 100% } }</style><div id=\"main\" class=\"box\">Text</div>",
+        );
         assert!(out.contains("#main { color: red }"), "{out}");
         assert!(out.contains("@media (min-width: 400px)"), "{out}");
         assert!(out.contains(".box { width: 100% }"), "{out}");
@@ -352,10 +502,17 @@ mod tests {
 
     #[test]
     fn removes_images_without_approved_sources_but_reports_remote_images() {
-        let out = sanitize_html_with(r#"<img><img src="https://img.example/p.png"><img src="data:image/png;base64,AAAA">"#, false);
+        let out = sanitize_html_with(
+            r#"<img><img src="https://img.example/p.png"><img src="data:image/png;base64,AAAA">"#,
+            false,
+        );
         assert!(out.remote_images);
         assert_eq!(out.html.matches("<img").count(), 1, "{}", out.html);
-        assert!(out.html.contains("data:image/png;base64,AAAA"), "{}", out.html);
+        assert!(
+            out.html.contains("data:image/png;base64,AAAA"),
+            "{}",
+            out.html
+        );
     }
 
     #[test]
@@ -363,7 +520,16 @@ mod tests {
         let out = sanitize_html(
             r#"<table style="width:600px;border:1px solid #ccc;border-collapse:collapse"><tr><td style="padding:8px 12px;color:#333;font:14px/1.4 Arial,sans-serif;text-align:center;background-color:#f6f8fa;white-space:nowrap">Status</td></tr></table>"#,
         );
-        for needle in ["width: 600px", "padding: 8px 12px", "border: 1px solid #ccc", "color: #333", "font: 14px/1.4 Arial,sans-serif", "text-align: center", "background-color: #f6f8fa", "border-collapse: collapse"] {
+        for needle in [
+            "width: 600px",
+            "padding: 8px 12px",
+            "border: 1px solid #ccc",
+            "color: #333",
+            "font: 14px/1.4 Arial,sans-serif",
+            "text-align: center",
+            "background-color: #f6f8fa",
+            "border-collapse: collapse",
+        ] {
             assert!(out.contains(needle), "missing {needle}: {out}");
         }
     }
@@ -380,7 +546,15 @@ mod tests {
         assert!(out.contains("@media"), "{out}");
         assert!(out.contains("width: 100%"), "{out}");
         assert!(out.contains("height: 2px"), "{out}");
-        for bad in ["fixed", "sticky", "behavior", "binding", "expression", "url(", "x.htc"] {
+        for bad in [
+            "fixed",
+            "sticky",
+            "behavior",
+            "binding",
+            "expression",
+            "url(",
+            "x.htc",
+        ] {
             assert!(!out.contains(bad), "{bad} survived: {out}");
         }
     }
@@ -392,7 +566,13 @@ mod tests {
             true,
         );
         assert!(!out.html.contains("x.example"), "{}", out.html);
-        assert!(!out.html.contains("@import") && !out.html.contains("@font-face") && !out.html.contains("@namespace"), "{}", out.html);
+        assert!(
+            !out.html.contains("@import")
+                && !out.html.contains("@font-face")
+                && !out.html.contains("@namespace"),
+            "{}",
+            out.html
+        );
         assert!(out.html.contains("color: red"), "{}", out.html);
         assert!(out.html.contains("width: 10px"), "{}", out.html);
     }
@@ -437,16 +617,23 @@ mod tests {
 
     #[test]
     fn style_attribute_keeps_safe_declarations_only() {
-        let out = sanitize_html(r#"<p style="color:red;position:fixed;background:url(https://x.example/a.png);margin:0 auto">t</p>"#);
+        let out = sanitize_html(
+            r#"<p style="color:red;position:fixed;background:url(https://x.example/a.png);margin:0 auto">t</p>"#,
+        );
         assert!(out.contains("color: red"), "{out}");
         assert!(out.contains("margin: 0 auto"), "{out}");
-        assert!(!out.contains("fixed") && !out.contains("x.example"), "{out}");
+        assert!(
+            !out.contains("fixed") && !out.contains("x.example"),
+            "{out}"
+        );
     }
 
     const GITHUB: &str = include_str!("../tests/fixtures/github_actions.html");
     const NEWSLETTER: &str = include_str!("../tests/fixtures/newsletter.html");
 
-    fn flat(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
+    fn flat(s: &str) -> String {
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
 
     #[test]
     fn github_actions_mail_keeps_button_card_and_title_styles() {
@@ -475,10 +662,30 @@ mod tests {
         let out = sanitize_html_with(GITHUB, false);
         assert!(out.remote_images);
         let lower = out.html.to_ascii_lowercase();
-        for bad in ["tracker.example", "evil.example", "githubassets", "beacon", "onclick", "position", "100vw", "100vh", "behavior", "url(", "@import", "@font-face", "hover", "<title", "<meta"] {
+        for bad in [
+            "tracker.example",
+            "evil.example",
+            "githubassets",
+            "beacon",
+            "onclick",
+            "position",
+            "100vw",
+            "100vh",
+            "behavior",
+            "url(",
+            "@import",
+            "@font-face",
+            "hover",
+            "<title",
+            "<meta",
+        ] {
             assert!(!lower.contains(bad), "{bad} survived: {}", out.html);
         }
-        assert!(lower.contains(".hidden-preview { display: none; max-height: 0 }"), "{}", out.html);
+        assert!(
+            lower.contains(".hidden-preview { display: none; max-height: 0 }"),
+            "{}",
+            out.html
+        );
     }
 
     #[test]
@@ -501,13 +708,23 @@ mod tests {
     #[test]
     fn newsletter_drops_unsupported_selectors_and_remote_resources() {
         let out = sanitize_html(NEWSLETTER);
-        for bad in ["hover", "data-x", "* {", "td + td", "cdn.example", "news.example/open.gif", "url("] {
+        for bad in [
+            "hover",
+            "data-x",
+            "* {",
+            "td + td",
+            "cdn.example",
+            "news.example/open.gif",
+            "url(",
+        ] {
             assert!(!out.contains(bad), "{bad} survived: {out}");
         }
         assert!(out.contains("https://news.example/unsub"), "{out}");
     }
 
-    fn rules(css: &str) -> String { sanitize_html(&format!("<style>{css}</style><p>t</p>")) }
+    fn rules(css: &str) -> String {
+        sanitize_html(&format!("<style>{css}</style><p>t</p>"))
+    }
 
     #[test]
     fn every_rejected_value_class_is_dropped_in_blocks_and_attributes() {
@@ -540,9 +757,18 @@ mod tests {
         ];
         for declaration in bad {
             let block = rules(&format!(".a {{ {declaration} }}"));
-            assert!(!block.contains("<style>"), "block kept {declaration}: {block}");
-            let attribute = sanitize_html(&format!("<p style=\"{}\">t</p>", declaration.replace('"', "&quot;")));
-            assert!(!attribute.contains("style="), "attribute kept {declaration}: {attribute}");
+            assert!(
+                !block.contains("<style>"),
+                "block kept {declaration}: {block}"
+            );
+            let attribute = sanitize_html(&format!(
+                "<p style=\"{}\">t</p>",
+                declaration.replace('"', "&quot;")
+            ));
+            assert!(
+                !attribute.contains("style="),
+                "attribute kept {declaration}: {attribute}"
+            );
         }
         let long = format!("font-family: {}", "a".repeat(300));
         assert!(!rules(&format!(".a {{ {long} }}")).contains("<style>"));
@@ -550,16 +776,29 @@ mod tests {
 
     #[test]
     fn at_rules_other_than_width_media_are_dropped() {
-        let out = rules("@import 'a.css'; @font-face { font-family: F } @keyframes k { from { color: red } } @page { margin: 0 } @media print { .a { color: red } } @media (max-width: 1px) { .b { color: blue } } @supports (display: grid) { .c { color: red } }");
+        let out = rules(
+            "@import 'a.css'; @font-face { font-family: F } @keyframes k { from { color: red } } @page { margin: 0 } @media print { .a { color: red } } @media (max-width: 1px) { .b { color: blue } } @supports (display: grid) { .c { color: red } }",
+        );
         assert!(out.contains(".b { color: blue }"), "{out}");
-        for bad in ["@import", "@font-face", "@keyframes", "@page", "print", ".a", ".c", "@supports"] {
+        for bad in [
+            "@import",
+            "@font-face",
+            "@keyframes",
+            "@page",
+            "print",
+            ".a",
+            ".c",
+            "@supports",
+        ] {
             assert!(!out.contains(bad), "{bad}: {out}");
         }
     }
 
     #[test]
     fn selectors_are_simple_and_cannot_target_outside_the_message() {
-        let out = rules("a.b#c > d e, :root, html:hover, .x::before, [href], *, a + b, a ~ b, > p, p >, a { color: red } .ok, a[x] { color: blue } body { color: green } .q<img> { color: red }");
+        let out = rules(
+            "a.b#c > d e, :root, html:hover, .x::before, [href], *, a + b, a ~ b, > p, p >, a { color: red } .ok, a[x] { color: blue } body { color: green } .q<img> { color: red }",
+        );
         assert!(out.contains("a.b#c > d e, a { color: red }"), "{out}");
         assert!(out.contains(".ok { color: blue }"), "{out}");
         assert!(out.contains("body { color: green }"), "{out}");
@@ -570,8 +809,25 @@ mod tests {
 
     #[test]
     fn accepted_values_are_normalized_and_important_is_kept() {
-        let out = flat(&sanitize_html("<p style=\"COLOR: RGBA(1, 2, 3, 0.5) !IMPORTANT; Display: Inline-Block; border-radius: 4px 8px; font-weight: 600; font-style: italic; vertical-align: middle; width: 50%; min-width: 10px; max-width: 600px; height: 2em; line-height: 24px; letter-spacing: 1px; white-space: nowrap; font-family: Arial, 'Helvetica Neue'\">t</p>"));
-        for needle in ["color: rgba(1, 2, 3, 0.5) !important", "display: inline-block", "border-radius: 4px 8px", "font-weight: 600", "font-style: italic", "vertical-align: middle", "width: 50%", "min-width: 10px", "max-width: 600px", "height: 2em", "line-height: 24px", "letter-spacing: 1px", "white-space: nowrap", "font-family: Arial, 'Helvetica Neue'"] {
+        let out = flat(&sanitize_html(
+            "<p style=\"COLOR: RGBA(1, 2, 3, 0.5) !IMPORTANT; Display: Inline-Block; border-radius: 4px 8px; font-weight: 600; font-style: italic; vertical-align: middle; width: 50%; min-width: 10px; max-width: 600px; height: 2em; line-height: 24px; letter-spacing: 1px; white-space: nowrap; font-family: Arial, 'Helvetica Neue'\">t</p>",
+        ));
+        for needle in [
+            "color: rgba(1, 2, 3, 0.5) !important",
+            "display: inline-block",
+            "border-radius: 4px 8px",
+            "font-weight: 600",
+            "font-style: italic",
+            "vertical-align: middle",
+            "width: 50%",
+            "min-width: 10px",
+            "max-width: 600px",
+            "height: 2em",
+            "line-height: 24px",
+            "letter-spacing: 1px",
+            "white-space: nowrap",
+            "font-family: Arial, 'Helvetica Neue'",
+        ] {
             assert!(out.contains(needle), "missing {needle}: {out}");
         }
     }

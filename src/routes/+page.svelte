@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
+  import { modals } from "#lib/modal-state.svelte";
   import AddAccountDialog from "#lib/components/AddAccountDialog.svelte";
   import Composer from "#lib/components/Composer.svelte";
   import MessageList from "#lib/components/MessageList.svelte";
@@ -14,6 +15,8 @@
   import { blocksWebViewDefault, matchShortcut } from "#lib/shortcuts";
   import { keyboard } from "#lib/keyboard.svelte";
   import { actionRows } from "#lib/list-actions";
+  import { permanentDeleteText } from "#lib/delete-confirm";
+  import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
   import { mail } from "#lib/store.svelte";
   import { ui } from "#lib/ui.svelte";
   import { view } from "#lib/view.svelte";
@@ -28,8 +31,8 @@
   let searchInput = $state<HTMLInputElement>();
 
   // Hidden reading pane: the reader replaces the list while a message is open.
-  const showList = $derived(view.pane !== "hidden" || mail.openUid === null);
-  const showReader = $derived(view.pane !== "hidden" || mail.openUid !== null);
+  const showList = $derived(view.pane !== "hidden" || mail.openKey === null);
+  const showReader = $derived(view.pane !== "hidden" || mail.openKey !== null);
   // Below this window width the sidebar becomes an icon rail (expandable).
   const NARROW_BELOW = 1150;
   const RAIL_WIDTH = 48;
@@ -113,8 +116,8 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
-    const modalOpen =
-      !!mail.compose || mail.addAccountOpen || ui.settingsOpen || ui.shortcutsOpen || !!ui.ruleSeed || !!document.querySelector("dialog[open]");
+    // Every dialog is a Modal, which owns the open-modal state; an inline reply is not one but still owns the keyboard.
+    const modalOpen = modals.open || !!mail.compose;
     const target = event.target as HTMLElement | null;
     const typing = isEditable(target);
     const match = matchShortcut(event, { typing, modalOpen }, keyboard.preset);
@@ -130,13 +133,13 @@
     if (!modified) {
       const onControl = !!target?.closest?.("button, a, summary, [role=slider]");
       const activation = match.id === "open" || (onControl && event.key.startsWith("Arrow"));
-      if (target?.closest?.("[role=menu]") || (onControl && activation)) return;
+      if (modals.menuOpen || (onControl && activation)) return;
     }
     // Never let the WebView act on Ctrl+R (reload), Ctrl+F (find), Ctrl+N (new window), F5, …
     if (modified || match.run) event.preventDefault();
     if (!match.run) return;
 
-    const cursor = mail.cursorUid ?? mail.openUid;
+    const cursor = mail.cursorKey ?? mail.openKey;
     switch (match.id) {
       case "newMessage":
         mail.startCompose("new");
@@ -155,30 +158,30 @@
         searchInput?.select();
         break;
       case "refresh":
-        if (mail.current) void mail.refresh();
+        if (mail.current || mail.unified) void mail.refresh();
         break;
       case "toggleRead":
-        if (cursor !== null) mail.toggleRead(cursor);
+        if (cursor !== null) void mail.toggleRead(actionRows(cursor, mail.selected));
         break;
       case "markRead":
       case "markUnread":
-        if (cursor !== null) for (const row of actionRows(cursor, mail.selectedRows)) void mail.setSeen(row, match.id === "markRead");
+        if (cursor !== null) void mail.setSeen(actionRows(cursor, mail.selected), match.id === "markRead");
         break;
       case "toggleStar":
-        if (cursor !== null) void mail.toggleFlag(cursor);
+        if (cursor !== null) void mail.toggleFlagged(actionRows(cursor, mail.selected));
         break;
       case "archive":
-        if (cursor !== null) void mail.moveToSpecial("archive", actionRows(cursor, mail.selectedRows));
+        if (cursor !== null) void mail.moveToSpecial("archive", actionRows(cursor, mail.selected));
         break;
       case "move":
         // The message list opens its "Move to…" menu on the cursor row.
-        if (cursor !== null) window.dispatchEvent(new CustomEvent("mindy:move"));
+        if (cursor !== null) mail.requestMoveMenu();
         break;
       case "toggleSelect":
-        if (mail.cursorUid !== null) mail.selectRow(mail.cursorUid, true, false);
+        if (mail.cursorKey !== null) mail.selectRow(mail.cursorKey, true, false);
         break;
       case "delete":
-        if (cursor !== null) mail.requestDelete(cursor);
+        if (cursor !== null) void mail.requestDelete(actionRows(cursor, mail.selected));
         break;
       case "next":
         mail.moveCursor(1);
@@ -187,13 +190,13 @@
         mail.moveCursor(-1);
         break;
       case "open":
-        if (mail.cursorUid !== null) void mail.open(mail.cursorUid);
+        if (mail.cursorKey !== null) void mail.open(mail.cursorKey);
         break;
       case "help":
         ui.shortcutsOpen = true;
         break;
       case "closeDialog":
-        if (mail.openUid !== null) mail.closeReader();
+        if (mail.openKey !== null) mail.closeReader();
         break;
     }
   }
@@ -208,8 +211,7 @@
 {:else}
   <div class="shell" style:grid-template-columns={gridColumns} style:grid-template-rows={gridRows}>
     <div class="slot" style:grid-column="1" style:grid-row="1 / -1"><Sidebar {rail} collapsible={narrow} ontoggle={() => (navOpen = !navOpen)} /></div>
-    <!-- Focusable window splitter (ARIA separator pattern). -->
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- a focusable window splitter (ARIA separator pattern): arrow keys resize, the pointer drags -->
     <div
       class={["splitter", rail && "off"]}
       role="separator"
@@ -226,7 +228,7 @@
     ></div>
     <div class="slot" style:grid-column="3" style:grid-row="1" style:display={showList ? null : "none"}><MessageList bind:searchInput /></div>
     {#if view.pane === "right"}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- a focusable window splitter (ARIA separator pattern): arrow keys resize, the pointer drags -->
     <div
       class="splitter"
       style:grid-column="4"
@@ -279,6 +281,18 @@
   {#key mail.specialDialog}
     <SpecialFoldersDialog accountId={mail.specialDialog.accountId} focus={mail.specialDialog.focus} asking={mail.specialDialog.asking} onclose={(saved) => mail.closeSpecialFolders(saved)} />
   {/key}
+{/if}
+
+{#if mail.pendingDeleteCounts}
+  {@const text = permanentDeleteText(mail.pendingDeleteCounts.permanent, mail.pendingDeleteCounts.moved)}
+  <ConfirmDialog
+    title={tr(text.title.en, text.title.es)}
+    message={tr(text.message.en, text.message.es)}
+    confirmLabel={tr(text.confirm.en, text.confirm.es)}
+    danger
+    onconfirm={() => void mail.confirmDelete()}
+    oncancel={() => mail.cancelDelete()}
+  />
 {/if}
 
 <Toasts />

@@ -2,24 +2,90 @@
 
 All notable changes to Mindy are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it leaves preview. Until 1.0, minor versions may include breaking changes.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0 onward.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-11
+## [1.0.0] - 2026-12-12
 
-### Changed
+First stable release.
 
-- **Redesign in a native Windows 11 style:** larger 14 px text and clearer hierarchy, contrast that meets WCAG AA in both themes, one accent color, unread shown by a dot and bold text, and the open message with its own background.
-- **Message list:** title and search in one header, filters as a compact segmented control, and the selection actions replace the header instead of pushing the list down.
-- **Sidebar:** Compose on top, Favorites (All inboxes, Unread, Flagged), then each account once with its folders; notifications are a bell in the footer. Below 1150 px the sidebar becomes an icon rail.
-- **Light theme** uses white and neutral surfaces; the dark theme keeps its colors.
-- **Composer:** account and identity combined in From, Attach in the formatting toolbar, Send and Discard in the footer, and undo send as a notice with a 5-second countdown.
+### Highlights
 
-### Added
+- **Redesigned in a native Windows 11 style**, with a clearer text hierarchy, AA contrast in both themes and a theme picker that includes the new **Brisa** theme.
+- **Safer by default:** confirmation before permanent deletes, warnings for deceptive links, safer attachments and no remote images in Junk.
+- **Manage everything in the app:** accounts, folders, special-folder mapping, rules and signatures.
+- **Drag and drop** messages onto folders, including folders of another account.
 
-- **Reply inside the reader:** Reply, Reply all and Forward open an inline composer below the message header; Open in window moves the draft to a separate window without losing anything.
-- A visible **Open** button on each attachment.
+### Mail & folders
+
+- **Reply inside the reader:** Reply, Reply all and Forward open an inline composer; Open in window moves the draft without losing anything.
+- **Message list:** title and search in one header, compact filters, selection actions in the header, and a spinning refresh button instead of a "Syncing" banner.
+- **Account chip** in unified views (All inboxes, Unread, Flagged, search) so you can tell which account a message belongs to.
+- **Previews for every message type** (HTML-only, multipart, base64 and quoted-printable, other charsets), shown as safe text.
+- **Newsletters look closer to other clients:** more safe CSS is supported, tables keep their columns and the reader uses the full pane width.
+- **Folder management:** New folder, New subfolder, Rename, Move, Mark all as read, Empty Trash/Junk and Delete, from the right-click menu or the ⋯ button.
+- **Special folders** (Trash, Junk, Drafts, Sent, Archive) are recognized in many languages and provider naming styles, can be mapped per account, and Mindy asks when it cannot tell.
+- **Drag and drop** messages to folders, including across accounts, with visible drag feedback and a highlighted drop target.
+- **Report spam / Not spam:** moves a message to Junk or back to the Inbox, sets or clears the junk flags when the server allows it, and marks spam as read.
+- **Rules** applied by Mindy.
+- **Signatures and identities** redesigned; signature images are embedded inline.
+- Composer with account and identity combined in From, Attach in the toolbar and undo send with a 5-second countdown. A visible **Open** button on each attachment.
+
+### Accounts
+
+- **Settings → Accounts:** edit name, server, port, security, username and password; delete; and reorder accounts (the order is used in the sidebar, unified lists and pickers).
+- **Server autodiscovery** when adding an account: host, port, security and username are filled in from the email address.
+- **Sender brand logos** (BIMI and site icon) looked up once per organisational domain, cached, with initials as fallback; only for messages the server verified; can be turned off in Privacy. No Gravatar.
+
+### Security & privacy
+
+- **Server certificates** are verified with the Windows certificate store, so mail servers behind corporate or antivirus certificates installed in Windows work; there is no "trust anyway" option and hostnames are always checked.
+- **Confirmation before any permanent delete:** deleting inside Trash, emptying Trash and Shift+Delete.
+- **Deceptive link warning:** Mindy warns before opening a link whose visible address differs from its real destination or points to an IP address, and names the real host.
+- **Safe attachments:** hidden direction and format characters are removed from file names, reserved Windows device names are renamed, saved files are marked as downloaded from the internet, and risky types (such as .exe, .scr, .js, .vbs, .lnk, .bat, .ps1, .msi, .iso, and double extensions) ask for confirmation.
+- **Windows security scanning:** saving an attachment goes through the Windows Attachment Manager, so your antivirus and Windows policy can block it. A blocked file is not kept and Mindy tells you.
+- **No remote images in Junk**, even for trusted senders.
+- The trusted senders list is searchable and compact, with undo and Remove all.
+- **Sender verification is decided once, when a folder is listed:** a message counts as verified only when your own mail server vouched for it with `dmarc=pass` for the sender's domain (not in Junk). Mindy learns which server name to believe for each account instead of trusting any `Authentication-Results` header, so a header written by a sender cannot unlock remote images for a trusted address or show a brand logo. Without a learned server name nothing is treated as verified. The limit of this rule is documented in `docs/SECURITY.md`.
+- **Exported `.eml` files** go through Windows security scanning like saved attachments.
+- Signature images are downloaded over HTTPS only, through the same vetted fetcher as brand logos and autodiscovery.
+- The documentation now has one list of every network destination Mindy contacts (`docs/SECURITY.md`).
+
+### Appearance
+
+- **Theme system** with swatches in Settings → Appearance and the new **Brisa** theme; the light theme uses white and neutral surfaces.
+- Sidebar with Compose on top, Favorites, and each account with its folders; it becomes an icon rail below 1150 px. Long folder names show a tooltip.
+- Themed dropdowns everywhere, a crisper multi-size app icon that reads on dark taskbars, and Language moved into General.
+
+### Notifications
+
+- Windows-style toasts with the sender's avatar, the account as a secondary line, grouped notifications and **Reply**, **Flag** and **Delete** buttons.
+
+### Reliability
+
+- **Clearer errors:** failures are reported with specific, localized messages (the server is not answering, the folder changed, certificate or sign-in problems) instead of generic text, and moves between accounts, rules and signature images explain why something was skipped.
+- **Answered state:** replying to a message marks the original as answered on the server after the send succeeds, and tells you if that could not be stored.
+- **Trusted senders:** removing several senders at once is a single, all-or-nothing change.
+
+### Fixed
+
+- **Deleted mail is no longer lost silently:** earlier versions could permanently delete mail when no Trash folder was detected. Mindy now moves mail to a known Trash or asks you to choose one.
+- The reader no longer breaks table columns into one letter per line.
+- Message previews no longer show raw HTML entities or invisible filler characters, and appear consistently.
+- Composer pickers and toolbar colors follow the theme.
+
+### Under the hood
+
+- One identity for every message (account, folder, UIDVALIDITY and UID) is required by every read and action, so a stale list can never act on another message.
+- The interface and the backend share a checked command contract; the architecture document's command table is verified against it.
+- CI and the release workflow run the same strict gates (formatting, lints as errors, ESLint, tests, `cargo deny` for advisories, licenses and duplicate crates), and a release build now fails when the tag, the versions, the changelog date or the updater configuration do not match.
+
+### Known limitations
+
+- Rules run only while Mindy is open.
+- Calendar and contacts for Gmail OAuth accounts are not available yet.
+- A mail server that adds no `Authentication-Results` header never gets verified senders, so no brand logos and no automatic remote images for trusted senders on that account.
 
 ## [0.1.5] - 2026-12-10
 
@@ -51,7 +117,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The app icon now shows the white M of the Mindy logo on a navy square.
 - The open message has its own background in the list, distinct from unread messages.
-
 - **License changed to MIT.** Mindy is an independent project written from scratch; the name and logo are not covered by the license.
 - **Documentation aligned with the current app:** server drafts, the encrypted header index, notification clicks and the signed updater are described as shipped; issue and pull request templates explain that comments are not a discussion channel; references to Discussions and the Wiki removed.
 
@@ -160,5 +225,11 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/commits/main
-[0.1.0]: https://github.com/xmasdv/mindy/releases
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/xmasdv/mindy/releases/tag/v1.0.0
+[0.1.5]: https://github.com/xmasdv/mindy/releases/tag/v0.1.5
+[0.1.4]: https://github.com/xmasdv/mindy/releases/tag/v0.1.4
+[0.1.3]: https://github.com/xmasdv/mindy/releases/tag/v0.1.3
+[0.1.2]: https://github.com/xmasdv/mindy/releases/tag/v0.1.2
+[0.1.1]: https://github.com/xmasdv/mindy/releases/tag/v0.1.1
+[0.1.0]: https://github.com/xmasdv/mindy/releases/tag/v0.1.0

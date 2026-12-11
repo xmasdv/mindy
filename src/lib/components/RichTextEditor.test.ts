@@ -1,0 +1,71 @@
+// @vitest-environment happy-dom
+import { cleanup, render, screen } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
+import { tick } from "svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import RichTextEditor from "./RichTextEditor.svelte";
+
+vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
+
+afterEach(cleanup);
+
+const IMAGE = "data:image/png;base64,AAAA";
+const picked = { src: IMAGE, width: 120, height: 40, name: "logo.png" };
+
+async function setup(props: Record<string, unknown> = {}) {
+  const onchange = vi.fn();
+  const view = render(RichTextEditor, { content: "<p>Ana</p>", label: "Signature", onchange, ...props });
+  await tick();
+  return { onchange, ...view };
+}
+const insertButton = () => screen.getByRole("button", { name: "Insert image" });
+
+describe("RichTextEditor image insertion", () => {
+  it("with a native picker, inserts the optimized image it returns and never opens the file input", async () => {
+    const pickImage = vi.fn().mockResolvedValue(picked);
+    const { onchange, container } = await setup({ pickImage });
+    const fileClick = vi.spyOn(container.querySelector<HTMLInputElement>("input[type=file]")!, "click");
+    await userEvent.setup().click(insertButton());
+    await vi.waitFor(() => expect(onchange).toHaveBeenCalled());
+    expect(pickImage).toHaveBeenCalledOnce();
+    expect(fileClick).not.toHaveBeenCalled();
+    const html = onchange.mock.calls.at(-1)![0] as string;
+    expect(html).toContain(`src="${IMAGE}"`);
+    expect(html).toContain('width="120"');
+  });
+
+  it("a cancelled native picker inserts nothing", async () => {
+    const pickImage = vi.fn().mockResolvedValue(null);
+    const { onchange } = await setup({ pickImage });
+    await userEvent.setup().click(insertButton());
+    await vi.waitFor(() => expect(pickImage).toHaveBeenCalled());
+    await tick();
+    expect(onchange.mock.calls.some(([html]) => String(html).includes("<img"))).toBe(false);
+  });
+
+  it("without a native picker, the button falls back to the image file input", async () => {
+    const { container } = await setup();
+    const input = container.querySelector<HTMLInputElement>("input[type=file]")!;
+    expect(input.accept).toBe("image/*");
+    const click = vi.spyOn(input, "click");
+    await userEvent.setup().click(insertButton());
+    expect(click).toHaveBeenCalledOnce();
+  });
+
+  it("refuses, with a message, an image that does not fit in the space left (both pickers)", async () => {
+    const big = { ...picked, src: "data:image/png;base64," + "A".repeat(5000) };
+    const { onchange } = await setup({ pickImage: vi.fn().mockResolvedValue(big), maxHtmlBytes: 1000 });
+    await userEvent.setup().click(insertButton());
+    expect((await screen.findByRole("alert")).textContent).toContain("does not fit in the space left");
+    expect(onchange.mock.calls.some(([html]) => String(html).includes("<img"))).toBe(false);
+  });
+
+  it("a file chosen in the fallback input is refused the same way when it does not fit", async () => {
+    const { onchange, container } = await setup({ maxHtmlBytes: 1000 });
+    const input = container.querySelector<HTMLInputElement>("input[type=file]")!;
+    const file = new File(["x".repeat(5000)], "big.png", { type: "image/png" });
+    await userEvent.setup().upload(input, file);
+    expect((await screen.findByRole("alert")).textContent).toContain("does not fit in the space left");
+    expect(onchange.mock.calls.some(([html]) => String(html).includes("<img"))).toBe(false);
+  });
+});

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { problemMessage, userMessage } from "#lib/errors";
   import { tr } from "#lib/locale.svelte";
     import { appliedPartially, appliedText, describeRule, dropIds, emptyRule, MAX_RULE_ITEMS, reorderedIds, ruleFolderLabel, ruleProblem, targetFolders } from "#lib/rules";
+  import { reorderItem } from "#lib/reorder";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import type { InvalidRule, Rule, RuleAction } from "#lib/types";
@@ -23,6 +25,8 @@
   let editorError = $state<string | null>(null);
   let deleting = $state<Rule | null>(null);
   let dragFrom = $state<number | null>(null);
+  let dragOver = $state<number | null>(null);
+  let listEl = $state<HTMLDivElement>();
   let menu = $state<{ rule: Rule; index: number; x: number; y: number } | null>(null);
   let token = 0;
 
@@ -60,7 +64,7 @@
         invalid = list.invalid;
       }
     } catch (e) {
-      if (mine === token) error = errorMessage(e);
+      if (mine === token) error = userMessage(e);
     } finally {
       if (mine === token) loading = false;
     }
@@ -77,7 +81,7 @@
     try {
       await work();
     } catch (e) {
-      error = errorMessage(e);
+      error = userMessage(e);
     } finally {
       busy = false;
     }
@@ -128,7 +132,7 @@
     if (!editing || busy) return;
     const problem = ruleProblem(editing);
     if (problem) {
-      editorError = problem;
+      editorError = userMessage(problem);
       return;
     }
     busy = true;
@@ -144,11 +148,11 @@
           toasts[appliedPartially(result) ? "error" : "success"](appliedText(result));
           if (result.matched) void mail.refresh();
         } catch (e) {
-          toasts.error(tr(`Could not apply the rule to existing mail: ${errorMessage(e)}`, `No se pudo aplicar la regla al correo existente: ${errorMessage(e)}`));
+          toasts.error(tr(`Could not apply the rule to existing mail: ${userMessage(e)}`, `No se pudo aplicar la regla al correo existente: ${userMessage(e)}`));
         }
       }
     } catch (e) {
-      editorError = errorMessage(e);
+      editorError = userMessage(e);
     } finally {
       busy = false;
     }
@@ -196,19 +200,16 @@
     {:else if rules.length}
       <p class="hint">{tr("Rules run from top to bottom on each new message in the Inbox. Drag a rule or use its ⋯ menu to change the order.", "Las reglas se ejecutan de arriba abajo en cada mensaje nuevo de la bandeja de entrada. Arrastra una regla o usa su menú ⋯ para cambiar el orden.")}</p>
       <Card>
+       <div class="reorder" bind:this={listEl}>
         {#each rules as rule, index (rule.id)}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
-            class={["item", dragFrom === index && "dragging"]}
-            draggable={!busy}
-            ondragstart={() => (dragFrom = index)}
-            ondragover={(e) => e.preventDefault()}
-            ondrop={(e) => {
-              e.preventDefault();
-              if (dragFrom !== null) void reorder(dropIds(rules, dragFrom, index));
-              dragFrom = null;
-            }}
-            ondragend={() => (dragFrom = null)}
+            data-reorder-item
+            class={["item", rules.length > 1 && "draggable", dragFrom === index && "dragging", dragOver === index && dragFrom !== index && "over"]}
+            {@attach reorderItem(index, () => listEl, {
+              enabled: () => !busy && rules.length > 1,
+              onover: (to) => { dragOver = to; dragFrom = to === null ? null : index; },
+              onmove: (from, to) => void reorder(dropIds(rules, from, to)),
+            })}
           >
             <div class="rrow">
               <Switch checked={rule.enabled} disabled={busy} label={tr(`Enable rule ${rule.name}`, `Activar la regla ${rule.name}`)} onchange={(v) => setEnabled(rule, v)} />
@@ -217,6 +218,7 @@
             </div>
           </div>
         {/each}
+       </div>
       </Card>
     {:else}
       <p class="hint empty">{tr("No rules for this account yet. Right-click a message and choose “Create rule…”, or add one here.", "Aún no hay reglas para esta cuenta. Haz clic derecho en un mensaje y elige “Crear regla…”, o agrega una aquí.")}</p>
@@ -228,7 +230,7 @@
         <ul class="skipped">
           {#each invalid as item, i (i)}
             <li>
-              <span>{item.name || tr("(unnamed rule)", "(regla sin nombre)")} — {item.reason}</span>
+              <span>{item.name || tr("(unnamed rule)", "(regla sin nombre)")} — {problemMessage(item.reason)}</span>
               {#if item.id}
                 <button class="btn quiet small" type="button" disabled={busy} onclick={() => guarded(async () => { await api.deleteRule(accountId, item.id); invalid = invalid.filter((x) => x !== item); })}>{tr("Delete", "Eliminar")}</button>
               {/if}
@@ -391,7 +393,14 @@
   .hint {
     margin: 0;
   }
-  .item[draggable="true"] {
+  .reorder > :global(* + *) {
+    border-top: 1px solid var(--border-subtle);
+  }
+  .item.over {
+    background: var(--selection-hover);
+  }
+  .item.draggable {
+    touch-action: none;
     cursor: grab;
   }
   .item.dragging {

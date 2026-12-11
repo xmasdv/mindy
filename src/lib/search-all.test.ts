@@ -49,7 +49,7 @@ describe("filter model", () => {
 });
 
 const row = (accountId: string, uid: number, folder = "INBOX") => ({
-  uid, subject: "x", from: [], to: [], date: null, seen: false, flagged: false, answered: false, size: 1, accountId, folder, uidValidity: 7,
+  uid, subject: "x", from: [], to: [], date: null, seen: false, flagged: false, answered: false, size: 1, senderVerified: false, accountId, folder, uidValidity: 7,
 });
 const page = (messages: UnifiedPage["messages"] = [], failures: UnifiedPage["failures"] = []): UnifiedPage => ({ messages, cursor: null, failures, total: messages.length });
 
@@ -63,7 +63,7 @@ describe("store: search across accounts", () => {
   });
 
   it("opens the Search results view with account-tagged rows and per-account failures", async () => {
-    const search = vi.spyOn(api, "searchAll").mockResolvedValue(page([row("a", 1), row("b", 1, "Work")], [{ accountId: "c", error: "offline" }]));
+    const search = vi.spyOn(api, "searchAll").mockResolvedValue(page([row("a", 1), row("b", 1, "Work")], [{ accountId: "c", error: "offline", kind: "network" }]));
     const list = vi.spyOn(api, "listUnifiedInbox");
     await mail.searchAll(" hola ", { ...none, unread: true }, "all");
     expect(search).toHaveBeenCalledWith("hola", { ...none, unread: true }, "all");
@@ -74,9 +74,9 @@ describe("store: search across accounts", () => {
     expect(mail.searchActive).toBe(true);
     expect(mail.messages).toHaveLength(2);
     // Same uid in two accounts/folders stays two distinct rows.
-    expect(new Set(mail.messages.map((m) => mail.rowId(m))).size).toBe(2);
-    expect(mail.messages.every((m) => m.accountId && m.folder && m.uidValidity === 7)).toBe(true);
-    expect(mail.unifiedFailures).toEqual([{ accountId: "c", error: "offline" }]);
+    expect(new Set(mail.messages.map((m) => m.id)).size).toBe(2);
+    expect(mail.messages.every((m) => m.state === "live" && m.ref.accountId && m.ref.folder && m.ref.uidValidity === 7)).toBe(true);
+    expect(mail.unifiedFailures).toEqual([{ accountId: "c", error: "offline", kind: "network" }]);
     expect(mail.hasMore).toBe(false);
   });
 
@@ -108,9 +108,9 @@ describe("store: search across accounts", () => {
   });
 
   it("shows the error state when every call fails", async () => {
-    vi.spyOn(api, "searchAll").mockRejectedValue(new Error("boom"));
+    vi.spyOn(api, "searchAll").mockRejectedValue(Object.assign(new Error("boom"), { kind: "timeout" }));
     await mail.searchAll("x", none, "inboxes");
-    expect(mail.listError).toBe("boom");
+    expect(mail.listError).toBe("The server took too long to answer. Try again.");
   });
 });
 
@@ -150,6 +150,6 @@ describe("browser preview search_all", () => {
   });
 
   it("rejects an empty search", async () => {
-    await expect(search("  ")).rejects.toBe("Type something to search for or choose a filter.");
+    await expect(search("  ")).rejects.toMatchObject({ kind: "invalid", detail: "search_empty" });
   });
 });

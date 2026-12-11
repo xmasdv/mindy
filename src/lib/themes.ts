@@ -1,5 +1,7 @@
 // Theme registry (S2). A UI preference in localStorage, never mail data (S4).
-// Adding a theme = one entry in THEMES + one `:root[data-palette="<id>"]` block in app.css.
+// Adding a theme = one entry in THEMES + one `[data-palette="<id>"]` block in app.css. The picker's
+// swatches read that theme's own tokens (a swatch element carries data-theme + data-palette), so no
+// colour is repeated here.
 export type Scheme = "light" | "dark";
 export type ThemePref = "system" | (typeof THEMES)[number]["id"];
 
@@ -7,16 +9,12 @@ export interface ThemeDef {
   id: string;
   label: { en: string; es: string };
   scheme: Scheme;
-  /** Optional dark counterpart; absent means the stock dark tokens apply. */
-  dark?: string;
-  /** Preview colors for the picker: [surface, accent]. */
-  swatch: [string, string];
 }
 
 export const THEMES = [
-  { id: "light", label: { en: "Light", es: "Claro" }, scheme: "light", swatch: ["#ffffff", "#0a7f7d"] },
-  { id: "dark", label: { en: "Dark", es: "Oscuro" }, scheme: "dark", swatch: ["#0f1828", "#0ea5a4"] },
-  { id: "brisa", label: { en: "Brisa", es: "Brisa" }, scheme: "light", swatch: ["#f5f6f8", "#1a69d6"] },
+  { id: "light", label: { en: "Light", es: "Claro" }, scheme: "light" },
+  { id: "dark", label: { en: "Dark", es: "Oscuro" }, scheme: "dark" },
+  { id: "brisa", label: { en: "Brisa", es: "Brisa" }, scheme: "light" },
 ] as const satisfies readonly ThemeDef[];
 
 export const SYSTEM_LABEL = { en: "System", es: "Sistema" };

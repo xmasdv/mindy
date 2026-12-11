@@ -1,0 +1,249 @@
+//! Writing mail: sending, server drafts and the composer's file pickers.
+//! Forwarded attachments and drafts are named by a [`MessageRef`]
+//! (`imap::get_attachments` / `drafts::read_draft_in` check it with
+//! `select_bound`), so a stale UID can never attach or open another message.
+
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+
+use super::{GMAIL_IMAP_HOST, note_index};
+use crate::cache::CacheStore;
+use crate::compose::{self, FileAttachment};
+use crate::drafts::{self, DraftDetail, DraftSaved};
+use crate::error::{AppError, AppResult, invalid};
+use crate::identities::IdentityStore;
+use crate::imap;
+use crate::logging::Stage;
+use crate::model::{
+    AnsweredOutcome, AttachmentFile, DraftRef, MessageFlag, OutgoingMessage, SendOutcome,
+};
+use crate::smtp;
+use crate::state::AppState;
+
+/// Every file a message carries: the ones picked on disk plus the forwarded
+/// attachments of the original, fetched fresh from the server (nothing is
+/// cached on disk). The original is bound to its folder generation.
+async fn collect_files(
+    state: &AppState,
+    message: &OutgoingMessage,
+) -> AppResult<Vec<FileAttachment>> {
+    let mut files = compose::load_attachments(&message.attachments).await?;
+    if let Some(forward) = message
+        .forward_attachments
+        .as_ref()
+        .filter(|f| !f.indexes.is_empty())
+    {
+        let fetched = state
+            .with_session(&forward.message.account_id, |s| {
+                let (original, indexes) = (forward.message.clone(), forward.indexes.clone());
+                Box::pin(async move { imap::get_attachments(s, &original, &indexes).await })
+            })
+            .await?;
+        files.extend(fetched);
+    }
+    Ok(files)
+}
+
+#[tauri::command]
+pub async fn send_message(
+    state: State<'_, AppState>,
+    identities: State<'_, IdentityStore>,
+    cache: State<'_, CacheStore>,
+    message: OutgoingMessage,
+) -> AppResult<SendOutcome> {
+    let account = state.account(&message.account_id).await?;
+    // Reject unknown or foreign identity ids before accessing credentials or mail.
+    let identity = identities.resolve(&account.id, message.identity_id.as_deref())?;
+    let credential = state.credential(&account).await?;
+    let files = collect_files(&state, &message).await?;
+    // One counted attempt on the SMTP server's own limits (see `AppState::smtp_attempt`).
+    let raw = state
+        .smtp_attempt(
+            &account,
+            smtp::send(&account, &credential, &message, &files, identity.as_ref()),
+        )
+        .await?;
+    // The draft is only removed once the server accepted the message. A failure
+    // here is reported, never turned into a send error that invites a duplicate.
+    if let Some(draft) = message.draft.clone() {
+        let removed = state
+            .with_session_once(&account.id, |s| {
+                let (account_id, draft, mapping) = (
+                    account.id.clone(),
+                    draft.clone(),
+                    account.special_folders.clone(),
+                );
+                Box::pin(async move {
+                    let folder = drafts::drafts_folder_for(s, &mapping).await?;
+                    drafts::delete_draft_in(s, &folder, &account_id, &draft).await
+                })
+            })
+            .await;
+        if let Err(e) = removed {
+            crate::logging::log_error(&account.id, Stage::Send, &e);
+        }
+    }
+    // Gmail files sent mail itself; other servers need the copy appended.
+    if !account.imap.host.eq_ignore_ascii_case(GMAIL_IMAP_HOST) {
+        let appended = state
+            .with_session_once(&account.id, |s| {
+                let (raw, mapping) = (raw.clone(), account.special_folders.clone());
+                Box::pin(async move { imap::append_sent(s, &raw, &mapping).await })
+            })
+            .await;
+        if let Err(e) = appended {
+            // The message is already sent; failing here would invite a
+            // duplicate send, so the missing Sent copy is only reported.
+            crate::logging::log_error(&account.id, Stage::Send, &e);
+        }
+    }
+    let answered = mark_answered(&state, &cache, message.source.as_ref()).await;
+    Ok(SendOutcome { answered })
+}
+
+/// Stores \Answered on the message that was answered, through `select_bound`
+/// (the ref's folder generation), after the send succeeded. The send stays a
+/// success whatever happens here; the outcome says whether the flag is stored.
+async fn mark_answered(
+    state: &AppState,
+    cache: &CacheStore,
+    source: Option<&crate::message_ref::MessageRef>,
+) -> AnsweredOutcome {
+    let Some(source) = source else {
+        return AnsweredOutcome::None;
+    };
+    let folder = source.folder_ref();
+    let uid = source.uid;
+    let stored = state
+        .with_session(&source.account_id, |s| {
+            let folder = folder.clone();
+            Box::pin(async move {
+                imap::set_flag(s, &folder, &[uid], MessageFlag::Answered, true).await
+            })
+        })
+        .await;
+    match stored {
+        Ok(()) => {
+            note_index(
+                &source.account_id,
+                cache.set_flag(&folder, &[uid], MessageFlag::Answered, true),
+            );
+            AnsweredOutcome::Stored
+        }
+        Err(e) => {
+            crate::logging::log_error(&source.account_id, Stage::Send, &e);
+            AnsweredOutcome::Failed
+        }
+    }
+}
+
+/// Replaces the account's server draft. The previous draft (if any) is removed
+/// only after the new one was appended.
+#[tauri::command]
+pub async fn save_draft(
+    state: State<'_, AppState>,
+    identities: State<'_, IdentityStore>,
+    message: OutgoingMessage,
+    previous: Option<DraftRef>,
+) -> AppResult<DraftSaved> {
+    let account = state.account(&message.account_id).await?;
+    let identity = identities.resolve(&account.id, message.identity_id.as_deref())?;
+    let files = collect_files(&state, &message).await?;
+    let raw = smtp::build_draft(&account, &message, &files, identity.as_ref())?;
+    let message_id = mail_parser::MessageParser::default()
+        .parse(&raw)
+        .and_then(|m| m.message_id().map(str::to_owned))
+        .ok_or_else(|| AppError::Invalid("Could not build the draft".into()))?;
+    // APPEND is not idempotent: never replayed.
+    state
+        .with_session_once(&account.id, |s| {
+            let (raw, message_id, previous, account_id, mapping) = (
+                raw.clone(),
+                message_id.clone(),
+                previous.clone(),
+                account.id.clone(),
+                account.special_folders.clone(),
+            );
+            Box::pin(async move {
+                let folder = drafts::drafts_folder_for(s, &mapping).await?;
+                drafts::save_draft_in(
+                    s,
+                    &folder,
+                    &account_id,
+                    &raw,
+                    &message_id,
+                    previous.as_ref(),
+                )
+                .await
+            })
+        })
+        .await
+}
+
+/// Opens a draft for editing. `draft` is the ref of the message in the
+/// account's Drafts folder, with the UIDVALIDITY it was listed under.
+#[tauri::command]
+pub async fn get_draft(
+    state: State<'_, AppState>,
+    draft: DraftRef,
+    allow_remote_images: Option<bool>,
+) -> AppResult<DraftDetail> {
+    // A draft is the user's own message: no receiving server vouched for it, so
+    // no trusted sender applies and images load only when approved.
+    let allow = allow_remote_images.unwrap_or(false);
+    let mapping = state.account(&draft.account_id).await?.special_folders;
+    state
+        .with_session(&draft.account_id, |s| {
+            let (draft, mapping) = (draft.clone(), mapping.clone());
+            Box::pin(async move {
+                let folder = drafts::drafts_folder_for(s, &mapping).await?;
+                drafts::read_draft_in(s, &folder, &draft, allow).await
+            })
+        })
+        .await
+}
+
+/// Deletes a draft; false when it was kept (no UIDPLUS, or another folder). A
+/// draft of another folder generation is refused (`stale_folder`).
+#[tauri::command]
+pub async fn delete_draft(state: State<'_, AppState>, draft: DraftRef) -> AppResult<bool> {
+    let mapping = state.account(&draft.account_id).await?.special_folders;
+    state
+        .with_session_once(&draft.account_id, |s| {
+            let (draft, mapping) = (draft.clone(), mapping.clone());
+            Box::pin(async move {
+                let folder = drafts::drafts_folder_for(s, &mapping).await?;
+                drafts::delete_draft_in(s, &folder, &draft.account_id, &draft).await
+            })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn pick_attachments(app: AppHandle) -> AppResult<Vec<AttachmentFile>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_files(move |picked| {
+        let _ = tx.send(picked);
+    });
+    let Some(picked) = rx.await.ok().flatten() else {
+        return Ok(Vec::new());
+    };
+    picked
+        .into_iter()
+        .map(|p| {
+            let path = p.into_path().map_err(|_| {
+                AppError::rejected(invalid::ATTACHMENT_UNREADABLE, "Cannot attach that file")
+            })?;
+            compose::attachment_file(&path)
+        })
+        .collect()
+}
+
+/// Name and size of files dropped on the composer.
+#[tauri::command]
+pub fn describe_attachments(paths: Vec<String>) -> AppResult<Vec<AttachmentFile>> {
+    paths
+        .iter()
+        .map(|p| compose::attachment_file(std::path::Path::new(p)))
+        .collect()
+}

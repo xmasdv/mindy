@@ -3,6 +3,7 @@ import { api } from "./api";
 import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, resumedDraft, saveBeforeClose, validRecipients } from "./drafts";
 import { mail } from "./store.svelte";
 import type { DraftDetail, DraftRef, Folder, MessageDetail } from "./types";
+import { live, resetStore, typedError } from "./test-support";
 
 describe("draft autosave", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -105,13 +106,13 @@ describe("draft contents", () => {
     expect(validRecipients("")).toEqual([]);
   });
 
+  const ref: DraftRef = { accountId: "acc", folder: "Drafts", uid: 9, uidValidity: 3 };
   const message: MessageDetail = {
-    uid: 9, folder: "Drafts", subject: "Plan", from: [], to: [{ name: "Bob", email: "bob@example.com" }],
+    ...ref, subject: "Plan", from: [], to: [{ name: "Bob", email: "bob@example.com" }],
     cc: [{ name: null, email: "c@example.com" }], replyTo: [], date: null, messageId: "m@x", references: ["r@x"],
     html: "<p>Hi</p>", text: "Hi", remoteImages: "none",
     attachments: [{ index: 0, filename: "a.pdf", contentType: "application/pdf", size: 10 }],
   };
-  const ref: DraftRef = { accountId: "acc", folder: "Drafts", uid: 9, uidValidity: 3 };
   const detail: DraftDetail = { draft: ref, message, bcc: [{ name: null, email: "h@example.com" }], inReplyTo: "o@x", identityId: "alias-1" };
 
   it("resumes recipients, subject, HTML, identity and attachments from the draft", () => {
@@ -120,7 +121,7 @@ describe("draft contents", () => {
       mode: "new", accountId: "acc", to: "Bob <bob@example.com>", cc: "c@example.com", bcc: "h@example.com",
       subject: "Plan", inReplyTo: "o@x", references: ["r@x"], quote: "",
       resume: { draft: ref, html: "<p>Hi</p>", identityId: "alias-1", remoteImages: "none" },
-      forward: { accountId: "acc", folder: "Drafts", uid: 9, attachments: [{ index: 0, filename: "a.pdf", size: 10 }] },
+      forward: { ref, attachments: [{ index: 0, filename: "a.pdf", size: 10 }] },
     });
     expect(resumedDraft("acc", { ...detail, message: { ...message, attachments: [] } }).forward).toBeNull();
   });
@@ -133,18 +134,21 @@ describe("opening from Drafts", () => {
     mail.compose = null;
     mail.folders = { acc: [folder("INBOX", "inbox"), folder("Entwürfe", "drafts")] };
     mail.current = { accountId: "acc", folder: "Entwürfe" };
-    mail.messages = [{ uid: 9, subject: "Plan", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 1 }];
+    resetStore(mail);
+    mail.folders = { acc: [folder("INBOX", "inbox"), folder("Entwürfe", "drafts")] };
+    mail.current = { accountId: "acc", folder: "Entwürfe" };
+    mail.messages = [live("acc", "Entwürfe", 9, 3, { subject: "Plan", seen: true, size: 1 })];
   });
 
   it("resumes a message from the Drafts folder in the composer instead of the reader", async () => {
     const getDraft = vi.spyOn(api, "getDraft").mockResolvedValue({
       draft: { accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 },
-      message: { uid: 9, folder: "Entwürfe", subject: "Plan", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null, references: [], html: "<p>x</p>", text: "x", attachments: [], remoteImages: "none" },
+      message: { accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3, subject: "Plan", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null, references: [], html: "<p>x</p>", text: "x", attachments: [], remoteImages: "none" },
       bcc: [], inReplyTo: null, identityId: null,
     });
     const getMessage = vi.spyOn(api, "getMessage");
-    await mail.open(mail.messages[0].uid);
-    expect(getDraft).toHaveBeenCalledExactlyOnceWith("acc", 9, false);
+    await mail.open(mail.messages[0].id);
+    expect(getDraft).toHaveBeenCalledExactlyOnceWith({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 }, false);
     expect(getMessage).not.toHaveBeenCalled();
     expect(mail.compose?.resume?.draft).toEqual({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });
     expect(mail.compose?.subject).toBe("Plan");
@@ -152,18 +156,18 @@ describe("opening from Drafts", () => {
   });
 
   it("does not replace a message being written, and reports a failed open", async () => {
-    const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(new Error("gone"));
-    await mail.resumeDraft("acc", 9);
+    const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(typedError("not_found"));
+    await mail.resumeDraft({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });
     expect(mail.compose).toBeNull();
     mail.compose = { mode: "new", accountId: "acc", to: "", cc: "", bcc: "", subject: "mine", quote: "", inReplyTo: null, references: [], forward: null };
     getDraft.mockClear();
-    await mail.resumeDraft("acc", 9);
+    await mail.resumeDraft({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });
     expect(getDraft).not.toHaveBeenCalled();
     expect(mail.compose.subject).toBe("mine");
   });
 
   it("passes the draft UID to send so the backend removes it after delivery", async () => {
-    const send = vi.spyOn(api, "sendMessage").mockResolvedValue(null);
+    const send = vi.spyOn(api, "sendMessage").mockResolvedValue({ answered: "none" });
     vi.spyOn(mail, "draftsChanged").mockResolvedValue();
     vi.spyOn(mail, "ensureRole").mockResolvedValue(true);
     const draft = { mode: "new" as const, accountId: "acc", to: "", cc: "", bcc: "", subject: "s", quote: "", inReplyTo: null, references: [], forward: null };
@@ -253,7 +257,7 @@ describe("closing while a save is in flight", () => {
   });
 
   it("reports failure and does not claim success when the final save fails", async () => {
-    let content = "B";
+    const content = "B";
     const save = vi.fn(async () => { throw new Error("no Drafts folder"); });
     const autosave = createAutosave(save, 1000, () => {});
     const ok = await saveBeforeClose(autosave, () => content, () => "A");

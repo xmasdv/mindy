@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { tr } from "#lib/locale.svelte";
   import { mail } from "#lib/store.svelte";
   import { duplicateError, mappableFolders, roleLabel, roleQuestion, SPECIAL_ROLES, withRole } from "#lib/special-folders";
@@ -16,6 +17,7 @@
     /** The dialog closed; `saved` is true only when a mapping was stored. */
     onclose: (saved: boolean) => void;
   }
+  const uid = $props.id();
   let { accountId, focus = null, asking = false, onclose }: Props = $props();
 
   const account = $derived(mail.accounts.find((a) => a.id === accountId));
@@ -37,7 +39,7 @@
         folders = mappableFolders(list);
         draft = { ...loaded.mapping };
       },
-      (error) => { loadError = errorMessage(error); },
+      (error) => { loadError = userMessage(error); },
     );
   });
 
@@ -66,16 +68,16 @@
       if (changed) await mail.saveSpecialFolders(accountId, draft);
       onclose(true);
     } catch (error) {
-      saveError = errorMessage(error);
+      saveError = userMessage(error);
     } finally {
       saving = false;
     }
   }
 </script>
 
-<Modal label={tr("Special folders", "Carpetas especiales")} width="540px" onrequestclose={() => !saving && onclose(false)}>
+<Modal labelledby="{uid}-title" width="540px" onrequestclose={() => !saving && onclose(false)}>
   <form class="special" onsubmit={(event) => { event.preventDefault(); void save(); }}>
-    <h2>{tr("Special folders", "Carpetas especiales")}</h2>
+    <h2 id="{uid}-title">{tr("Special folders", "Carpetas especiales")}</h2>
     <p class="who">{account?.email ?? ""}</p>
     {#if asking && focus}
       <p class="ask" role="status">{roleQuestion(focus, account?.email ?? "")}</p>
@@ -118,10 +120,10 @@
   h2 { margin: 0 0 var(--space-1); font-size: var(--text-lg); }
   .who { margin: 0 0 var(--space-3); color: var(--text-secondary); font-size: var(--text-sm); }
   .hint { color: var(--text-secondary); font-size: var(--text-sm); }
-  .ask { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md, 8px); background: var(--surface-2, rgba(127, 127, 127, 0.12)); }
+  .ask { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-subtle); }
   .error { color: var(--status-danger); font-size: var(--text-sm); }
   .rows { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
-  .row { display: grid; grid-template-columns: 9rem 1fr; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-2); border-radius: var(--radius-md, 8px); }
-  .row.focus { outline: 2px solid var(--accent, currentColor); outline-offset: 0; }
+  .row { display: grid; grid-template-columns: 9rem 1fr; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-2); border-radius: var(--radius-md); }
+  .row.focus { outline: 2px solid var(--border-focus); outline-offset: 0; }
   .actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
 </style>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { tr } from "#lib/locale.svelte";
   import { mail } from "#lib/store.svelte";
   import Card from "./settings/Card.svelte";
@@ -26,7 +27,7 @@
       logosEnabled = next;
       resetSenderLogos();
     } catch (e) {
-      toasts.error(tr(`Could not change this setting: ${errorMessage(e)}`, `No se pudo cambiar esta opción: ${errorMessage(e)}`));
+      toasts.error(tr(`Could not change this setting: ${userMessage(e)}`, `No se pudo cambiar esta opción: ${userMessage(e)}`));
     } finally {
       logosBusy = false;
     }
@@ -39,7 +40,7 @@
       resetSenderLogos();
       toasts.success(tr("Saved logos deleted", "Logos guardados borrados"));
     } catch (e) {
-      toasts.error(tr(`Could not delete the logos: ${errorMessage(e)}`, `No se pudieron borrar los logos: ${errorMessage(e)}`));
+      toasts.error(tr(`Could not delete the logos: ${userMessage(e)}`, `No se pudieron borrar los logos: ${userMessage(e)}`));
     } finally {
       logosBusy = false;
     }
@@ -51,7 +52,7 @@
 
   async function removeSender(email: string) {
     removing = email;
-    await mail.untrustSender(email);
+    await mail.untrustSenders([email]);
     removing = null;
     if (mail.trustedSenders.includes(email)) return;
     toasts.countdown(
@@ -63,7 +64,7 @@
           try {
             await api.trustSender(email);
           } catch (e) {
-            toasts.error(tr(`Could not restore sender: ${errorMessage(e)}`, `No se pudo restaurar el remitente: ${errorMessage(e)}`));
+            toasts.error(tr(`Could not restore sender: ${userMessage(e)}`, `No se pudo restaurar el remitente: ${userMessage(e)}`));
           }
           await mail.loadTrustedSenders();
         },
@@ -76,12 +77,8 @@
     if (!all.length) return;
     busy = true;
     try {
-      for (const email of all.slice(0, -1)) await api.untrustSender(email);
-      // The store method also drops cached message details and reloads the list.
-      await mail.untrustSender(all[all.length - 1]);
-    } catch (e) {
-      toasts.error(tr(`Could not remove senders: ${errorMessage(e)}`, `No se pudieron quitar los remitentes: ${errorMessage(e)}`));
-      await mail.loadTrustedSenders();
+      // One call for all of them (it reports its own failure); the store method also drops the cached message details.
+      await mail.untrustSenders(all);
     } finally {
       busy = false;
       confirmingAll = false;
@@ -111,7 +108,7 @@
       enabled = next;
       if (!next) toasts.success(tr("Local header index turned off and erased", "Índice local de cabeceras desactivado y borrado"));
     } catch (e) {
-      toasts.error(tr(`Could not change this setting: ${errorMessage(e)}`, `No se pudo cambiar esta opción: ${errorMessage(e)}`));
+      toasts.error(tr(`Could not change this setting: ${userMessage(e)}`, `No se pudo cambiar esta opción: ${userMessage(e)}`));
     } finally {
       busy = false;
     }
@@ -124,7 +121,7 @@
       toasts.success(tr("Local header index erased", "Índice local borrado"));
       confirming = false;
     } catch (e) {
-      toasts.error(tr(`Could not erase the index: ${errorMessage(e)}`, `No se pudo borrar el índice: ${errorMessage(e)}`));
+      toasts.error(tr(`Could not erase the index: ${userMessage(e)}`, `No se pudo borrar el índice: ${userMessage(e)}`));
     } finally {
       busy = false;
     }
@@ -267,11 +264,11 @@
     cursor: pointer;
   }
   .x:hover:not(:disabled) {
-    background: var(--bg-hover, var(--border-subtle));
-    color: var(--text-primary, inherit);
+    background: var(--selection-rest);
+    color: var(--text-primary);
   }
   .x:focus-visible {
-    outline: 2px solid var(--accent, currentColor);
+    outline: 2px solid var(--border-focus);
     outline-offset: 1px;
   }
   .x:disabled {

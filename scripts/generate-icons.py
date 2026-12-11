@@ -1,4 +1,7 @@
-"""Regenerate Mindy's app icons (src-tauri/icons) + scripts/icon-preview.png.
+"""Regenerate Mindy's app icons (src-tauri/icons) and a contact sheet.
+
+The contact sheet (16-48 px at 8x, light and dark backgrounds) is written to build/icon-preview.png,
+which is git-ignored; it is only for checking the small sizes by eye.
 
 Usage: python scripts/generate-icons.py   (needs Pillow)
 
@@ -140,7 +143,9 @@ def main():
             big = get(n).resize((n * 8, n * 8), Image.NEAREST)
             prev.paste(big, (x, row * (48 * 8 + 2 * pad) + pad), big)
             x += n * 8 + pad
-    prev.save(ROOT / "scripts" / "icon-preview.png")
+    sheet = ROOT / "build" / "icon-preview.png"
+    sheet.parent.mkdir(exist_ok=True)
+    prev.save(sheet)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::model::{AttachmentFile, AttachmentRef};
 
 /// Largest total size of attachments on one message (most servers refuse more).
@@ -51,7 +51,10 @@ pub fn html_to_text(html: &str) -> String {
             rest = after.find("-->").map_or("", |end| &after[end + 3..]);
             continue;
         }
-        let looks_like_tag = rest[1..].chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '/');
+        let looks_like_tag = rest[1..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '/');
         let Some(end) = looks_like_tag.then(|| tag_end(rest)).flatten() else {
             // A stray "<": plain text.
             if skipping.is_none() {
@@ -64,7 +67,9 @@ pub fn html_to_text(html: &str) -> String {
         rest = &rest[end + 1..];
         let closing = inner.starts_with('/');
         let inner = inner.trim_start_matches('/');
-        let name_len = inner.find(|c: char| c.is_whitespace() || c == '/').unwrap_or(inner.len());
+        let name_len = inner
+            .find(|c: char| c.is_whitespace() || c == '/')
+            .unwrap_or(inner.len());
         let name = inner[..name_len].to_ascii_lowercase();
         let attrs = &inner[name_len..];
 
@@ -77,8 +82,12 @@ pub fn html_to_text(html: &str) -> String {
         match (name.as_str(), closing) {
             ("script" | "style" | "head" | "title", false) => skipping = Some(name),
             ("br", _) => out.line_break(),
-            ("p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "figure" | "table", _) => out.ensure_break(2),
-            ("div" | "tr" | "address" | "section" | "article" | "header" | "footer", _) => out.ensure_break(1),
+            ("p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "figure" | "table", _) => {
+                out.ensure_break(2)
+            }
+            ("div" | "tr" | "address" | "section" | "article" | "header" | "footer", _) => {
+                out.ensure_break(1)
+            }
             ("hr", _) => {
                 out.ensure_break(1);
                 out.raw("---");
@@ -123,7 +132,9 @@ pub fn html_to_text(html: &str) -> String {
                 out.raw(&format!("{indent}{marker}"));
             }
             ("li", true) => out.ensure_break(1),
-            ("a", false) => links.push((attribute(attrs, "href").unwrap_or_default(), out.buf.len())),
+            ("a", false) => {
+                links.push((attribute(attrs, "href").unwrap_or_default(), out.buf.len()))
+            }
             ("a", true) => {
                 if let Some((href, start)) = links.pop() {
                     let shown = out.buf.get(start..).unwrap_or_default().trim();
@@ -166,7 +177,9 @@ fn attribute(attrs: &str, name: &str) -> Option<String> {
         from = at + name.len();
         let boundary = at == 0 || lower[..at].ends_with(|c: char| c.is_whitespace());
         let after = attrs[from..].trim_start();
-        let Some(value) = after.strip_prefix('=').filter(|_| boundary) else { continue };
+        let Some(value) = after.strip_prefix('=').filter(|_| boundary) else {
+            continue;
+        };
         let value = value.trim_start();
         let raw = match value.chars().next() {
             Some(q @ ('"' | '\'')) => value[1..].split(q).next().unwrap_or_default(),
@@ -279,7 +292,11 @@ impl TextOut {
         while let Some(before) = rest.strip_suffix('\n') {
             count += 1;
             let line_start = before.rfind('\n').map_or(0, |p| p + 1);
-            if before[line_start..].trim_matches(|c| c == '>' || c == ' ').is_empty() && line_start > 0 {
+            if before[line_start..]
+                .trim_matches(|c| c == '>' || c == ' ')
+                .is_empty()
+                && line_start > 0
+            {
                 rest = &before[..line_start];
             } else {
                 break;
@@ -306,7 +323,11 @@ impl TextOut {
         let mut text = self.buf.trim_end().to_string();
         loop {
             let line_start = text.rfind('\n').map_or(0, |p| p + 1);
-            if line_start > 0 && text[line_start..].trim_matches(|c| c == '>' || c == ' ').is_empty() {
+            if line_start > 0
+                && text[line_start..]
+                    .trim_matches(|c| c == '>' || c == ' ')
+                    .is_empty()
+            {
                 text.truncate(line_start);
                 text.truncate(text.trim_end().len());
             } else {
@@ -337,22 +358,33 @@ pub fn extract_inline_images(html: &str) -> (String, Vec<InlineImage>) {
             let mime = meta.strip_suffix(";base64")?.to_ascii_lowercase();
             let valid_mime = mime.starts_with("image/")
                 && mime.len() > 6
-                && mime.chars().all(|c| c.is_ascii_alphanumeric() || "/+-.".contains(c));
+                && mime
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "/+-.".contains(c));
             if !valid_mime {
                 return None;
             }
             let compact: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
-            let bytes = base64::engine::general_purpose::STANDARD.decode(compact).ok()?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(compact)
+                .ok()?;
             Some((mime, bytes, uri.len()))
         })();
         out.push_str(before);
         match parsed {
             Some((content_type, bytes, uri_len)) => {
-                let cid = match images.iter().find(|i| i.content_type == content_type && i.bytes == bytes) {
+                let cid = match images
+                    .iter()
+                    .find(|i| i.content_type == content_type && i.bytes == bytes)
+                {
                     Some(existing) => existing.cid.clone(),
                     None => {
                         let cid = format!("{}@mindy.inline", uuid::Uuid::new_v4().simple());
-                        images.push(InlineImage { cid: cid.clone(), content_type, bytes });
+                        images.push(InlineImage {
+                            cid: cid.clone(),
+                            content_type,
+                            bytes,
+                        });
                         cid
                     }
                 };
@@ -373,24 +405,35 @@ pub fn extract_inline_images(html: &str) -> (String, Vec<InlineImage>) {
 /// Fails when attachments together exceed [`MAX_ATTACHMENT_BYTES`].
 pub fn enforce_size_limit(total: usize) -> AppResult<()> {
     if total > MAX_ATTACHMENT_BYTES {
-        return Err(AppError::Invalid(format!(
-            "Attachments total {:.1} MB; the limit is {} MB",
-            total as f64 / (1024.0 * 1024.0),
-            MAX_ATTACHMENT_BYTES / (1024 * 1024)
-        )));
+        return Err(AppError::rejected(
+            invalid::ATTACHMENTS_TOO_BIG,
+            format!(
+                "Attachments total {:.1} MB; the limit is {} MB",
+                total as f64 / (1024.0 * 1024.0),
+                MAX_ATTACHMENT_BYTES / (1024 * 1024)
+            ),
+        ));
     }
     Ok(())
 }
 
 /// The MIME type for a file name, from its extension.
 pub fn content_type_for(name: &str) -> String {
-    mime_guess::from_path(name).first_or_octet_stream().essence_str().to_string()
+    mime_guess::from_path(name)
+        .first_or_octet_stream()
+        .essence_str()
+        .to_string()
 }
 
 /// Name and size of a file the user picked to attach.
 pub fn attachment_file(path: &Path) -> AppResult<AttachmentFile> {
     let name = file_name(path);
-    let unreadable = |e: &dyn std::fmt::Display| AppError::Invalid(format!("Cannot read attachment {name}: {e}"));
+    let unreadable = |e: &dyn std::fmt::Display| {
+        AppError::rejected(
+            invalid::ATTACHMENT_UNREADABLE,
+            format!("Cannot read attachment {name}: {e}"),
+        )
+    };
     let metadata = std::fs::metadata(path).map_err(|e| unreadable(&e))?;
     if !metadata.is_file() {
         return Err(unreadable(&"it is not a file"));
@@ -422,10 +465,17 @@ pub async fn load_attachments(refs: &[AttachmentRef]) -> AppResult<Vec<FileAttac
     for r in refs {
         let path = Path::new(&r.path);
         let name = file_name(path);
-        let bytes = tokio::fs::read(path)
-            .await
-            .map_err(|e| AppError::Invalid(format!("Cannot read attachment {name}: {e}")))?;
-        files.push(FileAttachment { content_type: content_type_for(&name), name, bytes });
+        let bytes = tokio::fs::read(path).await.map_err(|e| {
+            AppError::rejected(
+                invalid::ATTACHMENT_UNREADABLE,
+                format!("Cannot read attachment {name}: {e}"),
+            )
+        })?;
+        files.push(FileAttachment {
+            content_type: content_type_for(&name),
+            name,
+            bytes,
+        });
     }
     Ok(files)
 }
@@ -433,23 +483,7 @@ pub async fn load_attachments(refs: &[AttachmentRef]) -> AppResult<Vec<FileAttac
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_support::TempDir;
 
     #[test]
     fn text_alternative_keeps_paragraphs_and_line_breaks() {
@@ -476,7 +510,9 @@ mod tests {
 
     #[test]
     fn text_alternative_prefixes_quotes() {
-        let text = html_to_text("<p>Reply</p><blockquote><p>On Monday, Bob wrote:</p><p>Hi</p></blockquote>");
+        let text = html_to_text(
+            "<p>Reply</p><blockquote><p>On Monday, Bob wrote:</p><p>Hi</p></blockquote>",
+        );
         assert_eq!(text, "Reply\n\n> On Monday, Bob wrote:\n>\n> Hi");
     }
 
@@ -500,7 +536,11 @@ mod tests {
         assert_eq!(image.content_type, "image/png");
         assert_eq!(image.bytes, vec![0, 1, 2]);
         assert!(!out.contains("data:"), "{out}");
-        assert_eq!(out.matches(&format!("src=\"cid:{}\"", image.cid)).count(), 2, "{out}");
+        assert_eq!(
+            out.matches(&format!("src=\"cid:{}\"", image.cid)).count(),
+            2,
+            "{out}"
+        );
         assert!(out.contains(r#"alt="logo""#));
     }
 
@@ -516,14 +556,20 @@ mod tests {
     fn size_limit_accepts_the_limit_and_names_the_excess() {
         enforce_size_limit(MAX_ATTACHMENT_BYTES).unwrap();
         let err = enforce_size_limit(26 * 1024 * 1024 + 512 * 1024).unwrap_err();
-        assert_eq!(err.to_string(), "Attachments total 26.5 MB; the limit is 25 MB");
+        assert_eq!(
+            err.to_string(),
+            "Attachments total 26.5 MB; the limit is 25 MB"
+        );
     }
 
     #[test]
     fn content_types_come_from_the_extension() {
         assert_eq!(content_type_for("report.pdf"), "application/pdf");
         assert_eq!(content_type_for("photo.JPG"), "image/jpeg");
-        assert_eq!(content_type_for("data.unknownext"), "application/octet-stream");
+        assert_eq!(
+            content_type_for("data.unknownext"),
+            "application/octet-stream"
+        );
         assert_eq!(content_type_for("noextension"), "application/octet-stream");
     }
 
@@ -552,18 +598,32 @@ mod tests {
         for name in ["a.bin", "b.bin"] {
             let path = dir.0.join(name);
             // A sparse file: the size counts, nothing is written.
-            std::fs::File::create(&path).unwrap().set_len(13 * 1024 * 1024).unwrap();
-            refs.push(AttachmentRef { path: path.to_string_lossy().into_owned() });
+            std::fs::File::create(&path)
+                .unwrap()
+                .set_len(13 * 1024 * 1024)
+                .unwrap();
+            refs.push(AttachmentRef {
+                path: path.to_string_lossy().into_owned(),
+            });
         }
         let err = load_attachments(&refs).await.unwrap_err();
-        assert_eq!(err.to_string(), "Attachments total 26.0 MB; the limit is 25 MB");
+        assert_eq!(
+            err.to_string(),
+            "Attachments total 26.0 MB; the limit is 25 MB"
+        );
     }
 
     #[tokio::test]
     async fn missing_file_is_a_clear_error() {
         let dir = TempDir::new();
         let path = dir.0.join("gone.txt").to_string_lossy().into_owned();
-        let err = load_attachments(&[AttachmentRef { path }]).await.unwrap_err();
-        assert!(err.to_string().starts_with("Cannot read attachment gone.txt"), "{err}");
+        let err = load_attachments(&[AttachmentRef { path }])
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("Cannot read attachment gone.txt"),
+            "{err}"
+        );
     }
 }

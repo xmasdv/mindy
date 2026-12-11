@@ -1,19 +1,22 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { imageFailureMessage, userMessage } from "#lib/errors";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { adoptCanonical, createAutosave, previewHtml, remoteImageUrls, SIGNATURE_MAX_HTML_BYTES, type AutosaveState } from "#lib/signatures";
   import type { Editor } from "@tiptap/core";
   import type { OptimizeSummary, Signature, SignatureDefaultKind } from "#lib/types";
   import { onDestroy, onMount } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import Modal from "./Modal.svelte";
   import RichTextEditor from "./RichTextEditor.svelte";
   import Card from "./settings/Card.svelte";
 
+  const uid = $props.id();
   // Images picked from disk are optimized by the backend; this only limits the browser fallback.
   const MAX_IMAGE_BYTES = 300_000;
 
@@ -28,7 +31,7 @@
     try {
       optimizeSummary = await mail.optimizeSignatures();
     } catch (e) {
-      optimizeError = errorMessage(e);
+      optimizeError = userMessage(e);
     } finally {
       optimizing = false;
     }
@@ -43,7 +46,7 @@
   let error = $state<string | null>(null);
   let editorRef: Editor | null = null;
   /** Remote images that failed to embed while this sheet is open: not fetched again. */
-  let failedImages = new Set<string>();
+  let failedImages = new SvelteSet<string>();
   let imageProblems = $state<string[]>([]);
   let defaultError = $state<string | null>(null);
   let menu = $state<{ x: number; y: number; items: MenuItem[]; label: string } | null>(null);
@@ -52,7 +55,7 @@
     save: persist,
     onState: (state, e) => {
       saveState = state;
-      error = state === "error" ? errorMessage(e) : null;
+      error = state === "error" ? userMessage(e) : null;
     },
   });
 
@@ -75,7 +78,7 @@
     selectedId = saved.id;
     // What is still a link was not embedded: do not try it again in this session.
     for (const url of remoteImageUrls(saved.html)) failedImages.add(url);
-    imageProblems = (saved.imageFailures ?? []).map((f) => `${f.url ? `${f.url}: ` : ""}${f.reason}`);
+    imageProblems = (saved.imageFailures ?? []).map((f) => `${f.url ? `${f.url}: ` : ""}${imageFailureMessage(f)}`);
     // Continue from the canonical HTML (images embedded), so the next save never
     // downloads an image again or turns it back into its link. If the user typed
     // meanwhile, only the embedded images are merged into the current document.
@@ -98,7 +101,7 @@
     initialHtml = signature?.html ?? "<p></p>";
     saveState = "idle";
     error = null;
-    failedImages = new Set();
+    failedImages = new SvelteSet();
     imageProblems = [];
   }
 
@@ -120,7 +123,7 @@
     try {
       await mail.saveSignature({ id: "", name: tr(`${signature.name} (copy)`, `${signature.name} (copia)`).slice(0, 80), html: signature.html });
     } catch (e) {
-      toasts.error(tr(`Could not duplicate signature: ${errorMessage(e)}`, `No se pudo duplicar la firma: ${errorMessage(e)}`));
+      toasts.error(tr(`Could not duplicate signature: ${userMessage(e)}`, `No se pudo duplicar la firma: ${userMessage(e)}`));
     }
   }
 
@@ -143,7 +146,7 @@
     try {
       await mail.setDefaultSignature(accountId, signatureId || null, kind);
     } catch (e) {
-      defaultError = errorMessage(e);
+      defaultError = userMessage(e);
     }
   }
 
@@ -173,8 +176,8 @@
       <span>{tr(`${optimizeSummary.embedded} images embedded, ${optimizeSummary.optimized} optimized, ${optimizeSummary.failed.length} failed.`, `${optimizeSummary.embedded} imágenes incrustadas, ${optimizeSummary.optimized} optimizadas, ${optimizeSummary.failed.length} con error.`)}</span>
       {#if optimizeSummary.failed.length}
         <ul>
-          {#each optimizeSummary.failed as f}
-            <li>{f.signature}{f.url ? ` — ${f.url}` : ""}: {f.reason}</li>
+          {#each optimizeSummary.failed as f (`${f.signature}\u0000${f.url}`)}
+            <li>{f.signature}{f.url ? ` — ${f.url}` : ""}: {imageFailureMessage(f)}</li>
           {/each}
         </ul>
       {/if}
@@ -193,6 +196,7 @@
             <button type="button" class="icon-btn" aria-haspopup="menu" aria-label={tr(`Actions for ${s.name}`, `Acciones para ${s.name}`)} onclick={(e) => openMenu(e, s)}><Icon name="more" size={16} /></button>
           </div>
           <button type="button" class="preview" tabindex="-1" aria-hidden="true" onclick={() => openSheet(s)}>
+            <!-- eslint-disable-next-line svelte/no-at-html-tags -- signatures are sanitized by the backend when saved, and previewHtml drops every remote image -->
             {@html previewHtml(s.html)}
           </button>
         </li>
@@ -240,10 +244,10 @@
 {/if}
 
 {#if selectedId !== null}
-  <Modal label={selectedId ? tr("Edit signature", "Editar firma") : tr("New signature", "Nueva firma")} width="620px" onrequestclose={done}>
+  <Modal labelledby="{uid}-title" width="620px" onrequestclose={done}>
     <div class="sheet">
       <header class="sheet-head">
-        <h3>{selectedId ? tr("Edit signature", "Editar firma") : tr("New signature", "Nueva firma")}</h3>
+        <h3 id="{uid}-title">{selectedId ? tr("Edit signature", "Editar firma") : tr("New signature", "Nueva firma")}</h3>
         <span class="status" role="status" aria-live="polite">{statusText}</span>
       </header>
       <label class="field">
@@ -260,7 +264,7 @@
         <div class="summary" role="status">
           <span>{tr("Some images could not be embedded; your text was saved.", "No se pudieron incrustar algunas imágenes; tu texto se guardó.")}</span>
           <ul>
-            {#each imageProblems as problem}
+            {#each imageProblems as problem, i (i)}
               <li>{problem}</li>
             {/each}
           </ul>

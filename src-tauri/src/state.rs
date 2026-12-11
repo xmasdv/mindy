@@ -10,19 +10,29 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use tokio::sync::Mutex;
 
-use crate::error::{AppError, AppResult};
-use crate::host_guard::{self, HostGuard};
+use crate::error::{AppError, AppResult, NetCause, invalid};
+use crate::host_guard::HostGuard;
 use crate::imap::{self, Credential, ImapSession};
-use crate::model::{Account, AccountUpdate, AuthMethod};
-use crate::oauth::{self, AccessToken, GoogleClient};
 use crate::keychain::SecretStore;
+use crate::model::{Account, AccountUpdate, AuthMethod, Folder};
+use crate::oauth::{self, AccessToken, GoogleClient};
 use crate::store::AccountStore;
 
 /// A whole connect (TCP, TLS, login) that takes longer counts as no answer.
 const CONNECT_LIMIT: Duration = Duration::from_secs(45);
 
-fn trimmed(server: crate::model::ServerConfig) -> crate::model::ServerConfig {
-    crate::model::ServerConfig { host: server.host.trim().to_string(), ..server }
+/// The default limit for one operation on an account's session, the wait for
+/// the session and a reconnect included. When it fires the session is
+/// evicted (see [`run_bounded`]); callers with slower or faster work pass
+/// their own limit through `with_session_for` / `with_session_once_for`.
+pub const OP_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Locks a std mutex, taking the data back if a panicking holder poisoned it:
+/// the data these mutexes guard (maps, counters) stays consistent between
+/// statements, so poisoning must not turn into a second panic. The one helper
+/// used everywhere instead of `lock().unwrap()`.
+pub fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 type SessionSlot = Arc<Mutex<Option<ImapSession>>>;
@@ -33,7 +43,13 @@ pub struct AppState {
     secret_store: Arc<dyn SecretStore>,
     sessions: std::sync::Mutex<HashMap<String, SessionSlot>>,
     tokens: Mutex<HashMap<String, AccessToken>>,
+    /// One lock per account so concurrent callers share a single token refresh.
+    refreshing: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     guard: HostGuard,
+    /// Each account's folders as last listed, roles resolved with its mapping:
+    /// what judging a message's folder (Junk or not) reads instead of asking the
+    /// server again. Dropped whenever the folders or the mapping may change.
+    folders: std::sync::Mutex<HashMap<String, Arc<Vec<Folder>>>>,
 }
 
 /// Errors after which a cached session is broken. Server refusals (NO/BAD)
@@ -67,12 +83,11 @@ where
     P: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<()>>,
     F: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<T>>,
 {
-    if replay == Replay::Never {
-        if let Some(session) = slot.as_mut() {
-            if probe(session).await.is_err() {
-                *slot = None;
-            }
-        }
+    if replay == Replay::Never
+        && let Some(session) = slot.as_mut()
+        && probe(session).await.is_err()
+    {
+        *slot = None;
     }
     let mut retried = false;
     loop {
@@ -94,16 +109,91 @@ where
     }
 }
 
+/// [`run_on_session`] under the central time limit: waiting for the slot, a
+/// reconnect and the operation together may take at most `limit`. When it
+/// runs out while holding the session the session is EVICTED (the slot is
+/// emptied), because the operation was cut off in the middle of an exchange
+/// and the stream may hold half-read responses that would desynchronise the
+/// next command; the next operation reconnects. Failing to even get the slot in
+/// time evicts nothing (somebody else owns that session).
+async fn run_bounded<'c, S, T, C, P, F>(
+    slot: &Mutex<Option<S>>,
+    limit: Duration,
+    connect: C,
+    probe: P,
+    op: F,
+    replay: Replay,
+) -> AppResult<T>
+where
+    C: FnMut() -> BoxFuture<'c, AppResult<S>>,
+    P: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<()>>,
+    F: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<T>>,
+{
+    let started = tokio::time::Instant::now();
+    let Ok(mut guard) = tokio::time::timeout(limit, slot.lock()).await else {
+        return Err(AppError::Timeout);
+    };
+    let left = limit.saturating_sub(started.elapsed());
+    let outcome =
+        tokio::time::timeout(left, run_on_session(&mut guard, connect, probe, op, replay)).await;
+    match outcome {
+        Ok(result) => result,
+        Err(_) => {
+            *guard = None;
+            Err(AppError::Timeout)
+        }
+    }
+}
+
 impl AppState {
-    pub fn new(store: AccountStore, accounts: Vec<Account>, secret_store: Arc<dyn SecretStore>) -> Self {
+    pub fn new(
+        store: AccountStore,
+        accounts: Vec<Account>,
+        secret_store: Arc<dyn SecretStore>,
+    ) -> Self {
         Self {
             store,
             accounts: Mutex::new(accounts),
             secret_store,
             sessions: Default::default(),
             tokens: Default::default(),
+            refreshing: Default::default(),
             guard: HostGuard::default(),
+            folders: Default::default(),
         }
+    }
+
+    /// Keeps the folder list an account just got from its server.
+    pub fn remember_folders(&self, account_id: &str, folders: &[Folder]) {
+        lock(&self.folders).insert(account_id.to_owned(), Arc::new(folders.to_vec()));
+    }
+
+    /// Forgets the account's folder list (a folder was created, renamed or
+    /// deleted, or the mapping changed): the next reader lists again.
+    pub fn forget_folders(&self, account_id: &str) {
+        lock(&self.folders).remove(account_id);
+    }
+
+    /// How listings and reads of `account` judge their senders: its authserv-id,
+    /// its mapping and, when known, its folders (so no LIST is needed to tell Junk).
+    pub fn judge(&self, account: &Account) -> imap::Judge {
+        imap::Judge::of(account, lock(&self.folders).get(&account.id).cloned())
+    }
+
+    /// The account's folders: as last listed, or listed once now and kept.
+    pub async fn folders(&self, account: &Account) -> AppResult<Arc<Vec<Folder>>> {
+        if let Some(known) = lock(&self.folders).get(&account.id).cloned() {
+            return Ok(known);
+        }
+        let mapping = account.special_folders.clone();
+        let listed = self
+            .with_session(&account.id, |s| {
+                let mapping = mapping.clone();
+                Box::pin(async move { imap::list_folders_mapped(s, &mapping).await })
+            })
+            .await?;
+        self.remember_folders(&account.id, &listed);
+        Ok(Arc::new(listed))
     }
 
     pub async fn accounts(&self) -> Vec<Account> {
@@ -140,14 +230,40 @@ impl AppState {
     /// Saves how often an account looks for new mail (`None` = automatic).
     /// An unsupported value or a failed save leaves the setting unchanged.
     pub async fn set_check_minutes(&self, account_id: &str, minutes: Option<u32>) -> AppResult<()> {
-        if let Some(m) = minutes {
-            if !crate::model::CHECK_CHOICES.contains(&m) {
-                return Err(AppError::Invalid("Choose 1, 3, 5 or 10 minutes".into()));
-            }
+        if let Some(m) = minutes
+            && !crate::model::CHECK_CHOICES.contains(&m)
+        {
+            return Err(AppError::rejected(
+                invalid::CHECK_MINUTES,
+                "Choose 1, 3, 5 or 10 minutes",
+            ));
         }
         let mut accounts = self.accounts.lock().await;
         let mut next = accounts.clone();
-        next.iter_mut().find(|a| a.id == account_id).ok_or(AppError::AccountNotFound)?.check_minutes = minutes;
+        next.iter_mut()
+            .find(|a| a.id == account_id)
+            .ok_or(AppError::AccountNotFound)?
+            .check_minutes = minutes;
+        self.store.save(&next)?;
+        *accounts = next;
+        Ok(())
+    }
+
+    /// Adopts the authserv-id the watcher learned (see `trusted::AuthservLearner`),
+    /// unless one is already known. `listed` is the account as the listing saw
+    /// it: when its mail server has been edited since, the id belongs to the old
+    /// server and is dropped.
+    pub async fn learn_authserv(&self, listed: &Account, authserv: &str) -> AppResult<()> {
+        let mut accounts = self.accounts.lock().await;
+        let mut next = accounts.clone();
+        let account = next
+            .iter_mut()
+            .find(|a| a.id == listed.id)
+            .ok_or(AppError::AccountNotFound)?;
+        if account.authserv_id.is_some() || account.imap != listed.imap {
+            return Ok(());
+        }
+        account.authserv_id = Some(authserv.to_owned());
         self.store.save(&next)?;
         *accounts = next;
         Ok(())
@@ -155,13 +271,21 @@ impl AppState {
 
     /// Saves the account's manual special-folder mapping (`None` per role =
     /// automatic). Unknown accounts are refused and nothing is written.
-    pub async fn set_special_folders(&self, account_id: &str, mapping: crate::model::SpecialFolders) -> AppResult<()> {
+    pub async fn set_special_folders(
+        &self,
+        account_id: &str,
+        mapping: crate::model::SpecialFolders,
+    ) -> AppResult<()> {
         mapping.ensure_distinct()?;
         let mut accounts = self.accounts.lock().await;
         let mut next = accounts.clone();
-        next.iter_mut().find(|a| a.id == account_id).ok_or(AppError::AccountNotFound)?.special_folders = mapping;
+        next.iter_mut()
+            .find(|a| a.id == account_id)
+            .ok_or(AppError::AccountNotFound)?
+            .special_folders = mapping;
         self.store.save(&next)?;
         *accounts = next;
+        self.forget_folders(account_id);
         Ok(())
     }
 
@@ -174,7 +298,11 @@ impl AppState {
     /// account and the credential. If the stored login settings or credential
     /// version changed meanwhile (another edit saved first), the edit is
     /// rejected as stale without writing anything.
-    pub async fn update_account<F, Fut>(&self, update: AccountUpdate, verify: F) -> AppResult<Account>
+    pub async fn update_account<F, Fut>(
+        &self,
+        update: AccountUpdate,
+        verify: F,
+    ) -> AppResult<Account>
     where
         F: FnOnce(Account, Account, Credential) -> Fut,
         Fut: std::future::Future<Output = AppResult<()>>,
@@ -185,17 +313,23 @@ impl AppState {
         updated.display_name = update.display_name.trim().to_string();
         if old.auth == AuthMethod::Password {
             updated.username = update.username.trim().to_string();
-            updated.imap = trimmed(update.imap);
-            updated.smtp = trimmed(update.smtp);
+            updated.imap = update.imap.trimmed();
+            updated.smtp = update.smtp.trimmed();
         } else if password.is_some() {
-            return Err(AppError::Invalid("Google accounts sign in with Google".into()));
+            return Err(AppError::rejected(
+                invalid::GOOGLE_SIGN_IN,
+                "Google accounts sign in with Google",
+            ));
         }
         crate::store::validate_update(&self.accounts().await, &updated)?;
         // Pointing an account at another server must not send the stored
         // password there: it has to be typed again. Checked before the stored
         // secret is read or any connection is opened.
         if password.is_none() && crate::store::server_host_changed(&old, &updated) {
-            return Err(AppError::Invalid("Enter the password again to use a different server".into()));
+            return Err(AppError::rejected(
+                invalid::PASSWORD_AGAIN,
+                "Enter the password again to use a different server",
+            ));
         }
 
         if crate::store::needs_connection_test(&old, &updated, password.is_some()) {
@@ -212,14 +346,25 @@ impl AppState {
         // saved settings point at a secret that exists.
         let (saved, stale_key) = {
             let mut accounts = self.accounts.lock().await;
-            let slot = accounts.iter().position(|a| a.id == updated.id).ok_or(AppError::AccountNotFound)?;
+            let slot = accounts
+                .iter()
+                .position(|a| a.id == updated.id)
+                .ok_or(AppError::AccountNotFound)?;
             let current = accounts[slot].clone();
             if crate::store::login_settings_changed(&old, &current) {
-                return Err(AppError::Invalid("This account was changed meanwhile; review and save again".into()));
+                return Err(AppError::rejected(
+                    invalid::ACCOUNT_CHANGED,
+                    "This account was changed meanwhile; review and save again",
+                ));
             }
             updated.credential_version = current.credential_version;
             updated.check_minutes = current.check_minutes;
             updated.special_folders = current.special_folders.clone();
+            // The id names the old mail server's own header; another server needs learning again.
+            updated.authserv_id = current
+                .authserv_id
+                .clone()
+                .filter(|_| updated.imap == current.imap);
             let mut new_key = None;
             if let Some(new_secret) = &password {
                 updated.credential_version = current.credential_version + 1;
@@ -241,7 +386,7 @@ impl AppState {
         if let Some(key) = stale_key {
             // The settings already use the new entry; a leftover old one is harmless.
             if let Err(e) = self.secret_store.delete(&key) {
-                eprintln!("mindy: could not remove a replaced credential entry: {e}");
+                crate::logging::log_error(&saved.id, crate::logging::Stage::Credentials, &e);
             }
         }
         self.drop_connections(&saved.id).await;
@@ -261,11 +406,13 @@ impl AppState {
     /// in again with its current settings.
     async fn drop_connections(&self, account_id: &str) {
         self.tokens.lock().await.remove(account_id);
-        let slot = self.sessions.lock().unwrap().remove(account_id);
-        if let Some(slot) = slot {
-            if let Some(mut session) = slot.lock().await.take() {
-                let _ = session.logout().await;
-            }
+        lock(&self.refreshing).remove(account_id);
+        self.forget_folders(account_id);
+        let slot = lock(&self.sessions).remove(account_id);
+        if let Some(slot) = slot
+            && let Some(mut session) = slot.lock().await.take()
+        {
+            let _ = session.logout().await;
         }
     }
 
@@ -275,14 +422,19 @@ impl AppState {
     pub async fn remove_account(&self, account_id: &str) -> AppResult<()> {
         {
             let mut accounts = self.accounts.lock().await;
-            if !accounts.iter().any(|a| a.id == account_id) {
-                return Err(AppError::AccountNotFound);
-            }
-            let account = accounts.iter().find(|a| a.id == account_id).cloned().ok_or(AppError::AccountNotFound)?;
+            let account = accounts
+                .iter()
+                .find(|a| a.id == account_id)
+                .cloned()
+                .ok_or(AppError::AccountNotFound)?;
             let key = account.secret_key();
             let previous = self.secret_store.get(&key).ok().flatten();
             self.secret_store.delete(&key)?;
-            let next: Vec<Account> = accounts.iter().filter(|a| a.id != account_id).cloned().collect();
+            let next: Vec<Account> = accounts
+                .iter()
+                .filter(|a| a.id != account_id)
+                .cloned()
+                .collect();
             if let Err(e) = self.store.save(&next) {
                 // Keep the account usable when its settings could not change.
                 if let Some(secret) = previous {
@@ -308,7 +460,10 @@ impl AppState {
 
     /// Keeps a fresh access token, such as the one from a Google sign-in.
     pub async fn cache_token(&self, account_id: &str, token: AccessToken) {
-        self.tokens.lock().await.insert(account_id.to_string(), token);
+        self.tokens
+            .lock()
+            .await
+            .insert(account_id.to_string(), token);
     }
 
     /// Resolves what an account signs in with. Google access tokens are
@@ -320,25 +475,67 @@ impl AppState {
                 AppError::Auth("No saved password; remove the account and add it again".into())
             }),
             AuthMethod::GoogleOauth => {
-                let mut tokens = self.tokens.lock().await;
-                if let Some(token) = tokens.get(&account.id).filter(|t| t.is_valid()) {
-                    return Ok(Credential::Bearer(token.token.clone()));
-                }
-                let refresh_token = secret.ok_or_else(|| {
-                    AppError::Auth("Google sign-in expired; remove the account and add it again".into())
-                })?;
-                let token = oauth::refresh(&GoogleClient::from_env()?, &refresh_token).await?;
-                let bearer = token.token.clone();
-                tokens.insert(account.id.clone(), token);
+                let bearer = self
+                    .bearer(&account.id, || async move {
+                        let refresh_token = secret.ok_or_else(|| {
+                            AppError::Auth(
+                                "Google sign-in expired; remove the account and add it again"
+                                    .into(),
+                            )
+                        })?;
+                        oauth::refresh(&GoogleClient::from_env()?, &refresh_token).await
+                    })
+                    .await?;
                 Ok(Credential::Bearer(bearer))
             }
         }
     }
 
-    fn slot(&self, account_id: &str) -> SessionSlot {
-        self.sessions
+    /// The account's valid access token, calling `refresh` only when there is
+    /// none. The refresh is single-flight per account (callers that arrive
+    /// meanwhile wait for it and reuse its token) and the shared `tokens` map
+    /// is NOT locked while it runs, so one slow token endpoint never stalls
+    /// the other accounts.
+    async fn bearer<F, Fut>(&self, account_id: &str, refresh: F) -> AppResult<String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = AppResult<AccessToken>>,
+    {
+        if let Some(token) = self
+            .tokens
             .lock()
-            .unwrap()
+            .await
+            .get(account_id)
+            .filter(|t| t.is_valid())
+        {
+            return Ok(token.token.clone());
+        }
+        let flight = lock(&self.refreshing)
+            .entry(account_id.to_string())
+            .or_default()
+            .clone();
+        let _single = flight.lock().await;
+        // Another caller may have refreshed while this one waited its turn.
+        if let Some(token) = self
+            .tokens
+            .lock()
+            .await
+            .get(account_id)
+            .filter(|t| t.is_valid())
+        {
+            return Ok(token.token.clone());
+        }
+        let token = refresh().await?;
+        let bearer = token.token.clone();
+        self.tokens
+            .lock()
+            .await
+            .insert(account_id.to_string(), token);
+        Ok(bearer)
+    }
+
+    fn slot(&self, account_id: &str) -> SessionSlot {
+        lock(&self.sessions)
             .entry(account_id.to_string())
             .or_default()
             .clone()
@@ -353,9 +550,9 @@ impl AppState {
 
     /// The server's identity for connection limits: its first resolved
     /// address, so accounts on different names of one server share limits.
-    async fn host_key(account: &Account) -> String {
-        let host = account.imap.host.to_lowercase();
-        let lookup = tokio::net::lookup_host((host.clone(), account.imap.port));
+    async fn host_key(host: &str, port: u16) -> String {
+        let host = host.trim().to_lowercase();
+        let lookup = tokio::net::lookup_host((host.clone(), port));
         let resolved = match tokio::time::timeout(Duration::from_secs(5), lookup).await {
             Ok(Ok(addrs)) => addrs.map(|a| a.ip().to_string()).min(),
             _ => None,
@@ -365,19 +562,41 @@ impl AppState {
 
     /// How long Mindy will not open connections for this account's server.
     pub async fn host_wait(&self, account: &Account) -> Option<Duration> {
-        self.guard.wait(&Self::host_key(account).await)
+        self.guard
+            .wait(&Self::host_key(&account.imap.host, account.imap.port).await)
+    }
+
+    /// Runs one SMTP attempt (connect, sign in, send or test) as a counted
+    /// attempt on the SMTP server's own limits: a server that does not answer
+    /// backs its host off, and a paused host is not contacted at all. The key
+    /// is separate from the IMAP one, so sending never uses up the IMAP budget.
+    pub async fn smtp_attempt<T>(
+        &self,
+        account: &Account,
+        attempt: impl std::future::Future<Output = AppResult<T>>,
+    ) -> AppResult<T> {
+        let host = account.smtp.host.trim();
+        let key = format!("smtp:{}", Self::host_key(host, account.smtp.port).await);
+        self.guard.run(&key, host, attempt).await
     }
 
     /// Every new IMAP connection goes through here: it is counted against
     /// the host's hourly budget and backs the whole host off when the server
     /// does not answer.
-    pub async fn connect_with(&self, account: &Account, credential: &Credential) -> AppResult<ImapSession> {
-        let key = Self::host_key(account).await;
+    pub async fn connect_with(
+        &self,
+        account: &Account,
+        credential: &Credential,
+    ) -> AppResult<ImapSession> {
+        let key = Self::host_key(&account.imap.host, account.imap.port).await;
         let attempt = async {
             tokio::time::timeout(CONNECT_LIMIT, imap::connect(account, credential))
                 .await
                 .unwrap_or_else(|_| {
-                    Err(AppError::Network(format!("{} {}", account.imap.host, host_guard::NO_ANSWER)))
+                    Err(AppError::network(
+                        NetCause::NoAnswer,
+                        format!("{} did not answer", account.imap.host),
+                    ))
                 })
         };
         let result = self.guard.run(&key, &account.imap.host, attempt).await;
@@ -390,33 +609,66 @@ impl AppState {
 
     /// Runs a read or idempotent operation on the account's IMAP session. A
     /// broken session is dropped, reopened once, and the operation retried
-    /// once.
+    /// once. Bounded by [`OP_TIMEOUT`].
     pub async fn with_session<T, F>(&self, account_id: &str, op: F) -> AppResult<T>
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
-        self.run(account_id, op, Replay::Allowed).await
+        self.run(account_id, op, Replay::Allowed, OP_TIMEOUT).await
+    }
+
+    /// [`with_session`](Self::with_session) with another time limit.
+    pub async fn with_session_for<T, F>(
+        &self,
+        account_id: &str,
+        limit: Duration,
+        op: F,
+    ) -> AppResult<T>
+    where
+        F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
+    {
+        self.run(account_id, op, Replay::Allowed, limit).await
     }
 
     /// Runs an operation that must not happen twice, such as a move, delete,
     /// or append. A cached session that no longer answers is replaced before
-    /// starting; once the operation has begun it is never repeated.
+    /// starting; once the operation has begun it is never repeated. Bounded by
+    /// [`OP_TIMEOUT`].
     pub async fn with_session_once<T, F>(&self, account_id: &str, op: F) -> AppResult<T>
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
-        self.run(account_id, op, Replay::Never).await
+        self.run(account_id, op, Replay::Never, OP_TIMEOUT).await
     }
 
-    async fn run<T, F>(&self, account_id: &str, op: F, replay: Replay) -> AppResult<T>
+    /// [`with_session_once`](Self::with_session_once) with another time limit.
+    pub async fn with_session_once_for<T, F>(
+        &self,
+        account_id: &str,
+        limit: Duration,
+        op: F,
+    ) -> AppResult<T>
+    where
+        F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
+    {
+        self.run(account_id, op, Replay::Never, limit).await
+    }
+
+    async fn run<T, F>(
+        &self,
+        account_id: &str,
+        op: F,
+        replay: Replay,
+        limit: Duration,
+    ) -> AppResult<T>
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
         let account = self.account(account_id).await?;
         let slot = self.slot(account_id);
-        let mut guard = slot.lock().await;
-        run_on_session(
-            &mut guard,
+        run_bounded(
+            &*slot,
+            limit,
             || Box::pin(self.connect(&account)),
             |s| Box::pin(async move { s.noop().await.map_err(AppError::from) }),
             op,
@@ -429,25 +681,10 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Security, ServerConfig};
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use crate::keychain::MemoryStore;
-
-    struct TempDir(std::path::PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::model::{Security, ServerConfig};
+    use crate::test_support::TempDir;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn account(id: &str, email: &str) -> Account {
         Account {
@@ -455,10 +692,21 @@ mod tests {
             display_name: "Ana".into(),
             email: email.into(),
             username: email.into(),
-            imap: ServerConfig { host: "imap.example.com".into(), port: 993, security: Security::Tls },
-            smtp: ServerConfig { host: "smtp.example.com".into(), port: 465, security: Security::Tls },
+            imap: ServerConfig {
+                host: "imap.example.com".into(),
+                port: 993,
+                security: Security::Tls,
+            },
+            smtp: ServerConfig {
+                host: "smtp.example.com".into(),
+                port: 465,
+                security: Security::Tls,
+            },
             auth: AuthMethod::Password,
-            check_minutes: None, special_folders: Default::default(), credential_version: 0,
+            check_minutes: None,
+            special_folders: Default::default(),
+            credential_version: 0,
+            authserv_id: None,
         }
     }
 
@@ -472,10 +720,17 @@ mod tests {
     async fn adding_and_removing_an_account_keeps_store_and_keychain_in_step() {
         let dir = TempDir::new();
         let (state, memory) = state(&dir);
-        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        state
+            .add_account(account("a1", "ana@example.com"), "pw")
+            .await
+            .unwrap();
         assert_eq!(memory.get("a1").unwrap().as_deref(), Some("pw"));
         assert_eq!(AccountStore::new(&dir.0).load().unwrap().len(), 1);
-        match state.credential(&account("a1", "ana@example.com")).await.unwrap() {
+        match state
+            .credential(&account("a1", "ana@example.com"))
+            .await
+            .unwrap()
+        {
             Credential::Password(p) => assert_eq!(p, "pw"),
             Credential::Bearer(_) => panic!("expected a password"),
         }
@@ -490,10 +745,16 @@ mod tests {
     async fn duplicate_account_is_rejected_without_side_effects() {
         let dir = TempDir::new();
         let (state, memory) = state(&dir);
-        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        state
+            .add_account(account("a1", "ana@example.com"), "pw")
+            .await
+            .unwrap();
         let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
 
-        let err = state.add_account(account("a2", "Ana@Example.com"), "other").await.unwrap_err();
+        let err = state
+            .add_account(account("a2", "Ana@Example.com"), "other")
+            .await
+            .unwrap_err();
         assert_eq!(err.to_string(), "Ana@Example.com is already added");
         assert_eq!(memory.get("a2").unwrap(), None);
         assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
@@ -501,11 +762,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_learned_authserv_id_is_saved_once_and_only_for_the_server_it_was_learned_from() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let listed = account("a1", "ana@example.com");
+        state.add_account(listed.clone(), "pw").await.unwrap();
+        assert_eq!(state.account("a1").await.unwrap().authserv_id, None);
+
+        state
+            .learn_authserv(&listed, "mx.mailhost.test")
+            .await
+            .unwrap();
+        assert_eq!(
+            state.account("a1").await.unwrap().authserv_id.as_deref(),
+            Some("mx.mailhost.test")
+        );
+        assert_eq!(
+            AccountStore::new(&dir.0).load().unwrap()[0]
+                .authserv_id
+                .as_deref(),
+            Some("mx.mailhost.test")
+        );
+        // A known id is never replaced.
+        state.learn_authserv(&listed, "other.test").await.unwrap();
+        assert_eq!(
+            state.account("a1").await.unwrap().authserv_id.as_deref(),
+            Some("mx.mailhost.test")
+        );
+        // An unknown account saves nothing.
+        let ghost = account("zz", "zz@example.com");
+        assert!(matches!(
+            state.learn_authserv(&ghost, "x").await,
+            Err(AppError::AccountNotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_id_learned_from_a_server_since_edited_is_dropped() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let mut moved = account("a1", "ana@example.com");
+        state.add_account(moved.clone(), "pw").await.unwrap();
+        // The listing saw another IMAP host than the one now saved.
+        moved.imap.host = "imap.elsewhere.test".into();
+        state.learn_authserv(&moved, "mx.old.test").await.unwrap();
+        assert_eq!(state.account("a1").await.unwrap().authserv_id, None);
+    }
+
+    #[tokio::test]
     async fn the_check_interval_is_saved_per_account_and_validated() {
         let dir = TempDir::new();
         let (state, _) = state(&dir);
-        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
-        state.add_account(account("a2", "bob@example.com"), "pw").await.unwrap();
+        state
+            .add_account(account("a1", "ana@example.com"), "pw")
+            .await
+            .unwrap();
+        state
+            .add_account(account("a2", "bob@example.com"), "pw")
+            .await
+            .unwrap();
 
         state.set_check_minutes("a1", Some(3)).await.unwrap();
         let saved = AccountStore::new(&dir.0).load().unwrap();
@@ -515,8 +830,20 @@ mod tests {
 
         let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
         let err = state.set_check_minutes("a1", Some(2)).await.unwrap_err();
-        assert_eq!(err.to_string(), "Choose 1, 3, 5 or 10 minutes");
-        assert!(matches!(state.set_check_minutes("zz", Some(1)).await, Err(AppError::AccountNotFound)));
+        assert!(
+            matches!(
+                err,
+                AppError::Rejected {
+                    code: invalid::CHECK_MINUTES,
+                    ..
+                }
+            ),
+            "{err}"
+        );
+        assert!(matches!(
+            state.set_check_minutes("zz", Some(1)).await,
+            Err(AppError::AccountNotFound)
+        ));
         assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
         assert_eq!(state.account("a1").await.unwrap().check_minutes, Some(3));
 
@@ -528,19 +855,34 @@ mod tests {
     async fn special_folder_mapping_persists_and_unknown_account_changes_nothing() {
         let dir = TempDir::new();
         let (state, _memory) = state(&dir);
-        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        state
+            .add_account(account("a1", "ana@example.com"), "pw")
+            .await
+            .unwrap();
         let mut mapping = crate::model::SpecialFolders::default();
-        assert!(mapping.set("trash", Some("Basura".into())));
-        state.set_special_folders("a1", mapping.clone()).await.unwrap();
+        assert!(mapping.set(crate::model::SpecialRole::Trash, Some("Basura".into())));
+        state
+            .set_special_folders("a1", mapping.clone())
+            .await
+            .unwrap();
         assert_eq!(state.account("a1").await.unwrap().special_folders, mapping);
-        assert_eq!(AccountStore::new(&dir.0).load().unwrap()[0].special_folders, mapping);
+        assert_eq!(
+            AccountStore::new(&dir.0).load().unwrap()[0].special_folders,
+            mapping
+        );
         let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
-        assert!(matches!(state.set_special_folders("zz", Default::default()).await, Err(AppError::AccountNotFound)));
+        assert!(matches!(
+            state.set_special_folders("zz", Default::default()).await,
+            Err(AppError::AccountNotFound)
+        ));
         // One folder for two roles is refused and the stored mapping stays as it was.
         let mut twice = mapping.clone();
-        assert!(twice.set("drafts", Some("Basura".into())));
+        assert!(twice.set(crate::model::SpecialRole::Drafts, Some("Basura".into())));
         let err = state.set_special_folders("a1", twice).await.unwrap_err();
-        assert!(matches!(err, AppError::Invalid(ref m) if m.contains("Basura") && m.contains("more than one role")), "{err}");
+        assert!(
+            matches!(err, AppError::Rejected { code: invalid::SPECIAL_FOLDER_DUPLICATE, ref message } if message.contains("Basura") && message.contains("more than one role")),
+            "{err}"
+        );
         assert_eq!(state.account("a1").await.unwrap().special_folders, mapping);
         assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
     }
@@ -569,7 +911,10 @@ mod tests {
     async fn update_persists_validates_and_keeps_the_stored_password() {
         let dir = TempDir::new();
         let (state, memory) = state(&dir);
-        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        state
+            .add_account(account("a1", "ana@example.com"), "pw")
+            .await
+            .unwrap();
 
         // Name-only edit: no connection test (a failing verifier is never called).
         let mut rename = edit("a1");
@@ -586,7 +931,10 @@ mod tests {
         let seen = std::sync::Mutex::new(None);
         state
             .update_account(moved, |_, acc, cred| {
-                *seen.lock().unwrap() = Some((acc.smtp.port, matches!(&cred, Credential::Password(p) if p == "pw")));
+                *seen.lock().unwrap() = Some((
+                    acc.smtp.port,
+                    matches!(&cred, Credential::Password(p) if p == "pw"),
+                ));
                 async { Ok(()) }
             })
             .await
@@ -607,15 +955,28 @@ mod tests {
         state.update_account(pw, ok_verify).await.unwrap();
         assert_eq!(memory.get("a1#v1").unwrap().as_deref(), Some("new"));
         assert_eq!(memory.get("a1").unwrap(), None);
-        assert_eq!(AccountStore::new(&dir.0).load().unwrap()[0].credential_version, 1);
+        assert_eq!(
+            AccountStore::new(&dir.0).load().unwrap()[0].credential_version,
+            1
+        );
         assert_eq!(password_of(&state, "a1").await, "new");
 
         // Invalid input is rejected and nothing changes.
         let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
         let mut bad = edit("a1");
         bad.display_name = " ".into();
-        assert_eq!(state.update_account(bad, ok_verify).await.unwrap_err().to_string(), "Display name is required");
-        assert!(matches!(state.update_account(edit("zz"), ok_verify).await, Err(AppError::AccountNotFound)));
+        assert_eq!(
+            state
+                .update_account(bad, ok_verify)
+                .await
+                .unwrap_err()
+                .to_string(),
+            "Display name is required"
+        );
+        assert!(matches!(
+            state.update_account(edit("zz"), ok_verify).await,
+            Err(AppError::AccountNotFound)
+        ));
         assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
     }
 
@@ -623,25 +984,40 @@ mod tests {
     async fn failed_connection_test_leaves_file_and_keychain_untouched() {
         let dir = TempDir::new();
         let (state, memory) = state(&dir);
-        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        state
+            .add_account(account("a1", "ana@example.com"), "pw")
+            .await
+            .unwrap();
         let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
 
         let mut change = edit("a1");
         change.imap.host = "other.example.com".into();
         change.password = Some("new".into());
-        let err = state.update_account(change, failing_verify).await.unwrap_err();
+        let err = state
+            .update_account(change, failing_verify)
+            .await
+            .unwrap_err();
         assert_eq!(err.to_string(), "Sign-in failed: rejected");
         assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
         assert_eq!(memory.get("a1").unwrap().as_deref(), Some("pw"));
-        assert_eq!(state.account("a1").await.unwrap().imap.host, "imap.example.com");
+        assert_eq!(
+            state.account("a1").await.unwrap().imap.host,
+            "imap.example.com"
+        );
     }
 
     #[tokio::test]
     async fn host_change_without_a_password_is_rejected_before_anything_runs() {
-        for (imap_host, smtp_host) in [(Some("other.example.com"), None), (None, Some("smtp2.example.com"))] {
+        for (imap_host, smtp_host) in [
+            (Some("other.example.com"), None),
+            (None, Some("smtp2.example.com")),
+        ] {
             let dir = TempDir::new();
             let (state, memory) = state(&dir);
-            state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+            state
+                .add_account(account("a1", "ana@example.com"), "pw")
+                .await
+                .unwrap();
             let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
 
             let mut change = edit("a1");
@@ -661,7 +1037,10 @@ mod tests {
                     })
                     .await
                     .unwrap_err();
-                assert_eq!(err.to_string(), "Enter the password again to use a different server");
+                assert_eq!(
+                    err.to_string(),
+                    "Enter the password again to use a different server"
+                );
                 assert!(!called.load(Ordering::SeqCst), "the verifier must not run");
                 assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
                 assert_eq!(memory.get("a1").unwrap().as_deref(), Some("pw"));
@@ -682,7 +1061,11 @@ mod tests {
     }
 
     async fn password_of(state: &AppState, id: &str) -> String {
-        match state.credential(&state.account(id).await.unwrap()).await.unwrap() {
+        match state
+            .credential(&state.account(id).await.unwrap())
+            .await
+            .unwrap()
+        {
             Credential::Password(p) => p,
             Credential::Bearer(_) => panic!("expected a password"),
         }
@@ -692,7 +1075,10 @@ mod tests {
     async fn crash_after_keychain_write_before_file_save_keeps_the_old_password() {
         let dir = TempDir::new();
         let (state, memory) = state(&dir);
-        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        state
+            .add_account(account("a1", "ana@example.com"), "pw")
+            .await
+            .unwrap();
         // The new version was written, then the app died before saving the settings.
         memory.set("a1#v1", "new").unwrap();
         let after_restart = restarted(&dir, memory.clone());
@@ -700,7 +1086,10 @@ mod tests {
         // The next password change reuses that version safely.
         let mut change = edit("a1");
         change.password = Some("newer".into());
-        after_restart.update_account(change, ok_verify).await.unwrap();
+        after_restart
+            .update_account(change, ok_verify)
+            .await
+            .unwrap();
         assert_eq!(password_of(&after_restart, "a1").await, "newer");
     }
 
@@ -709,12 +1098,19 @@ mod tests {
         let dir = TempDir::new();
         let stuck = Arc::new(StuckStore::default());
         let state = AppState::new(AccountStore::new(&dir.0), Vec::new(), stuck.clone());
-        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        state
+            .add_account(account("a1", "ana@example.com"), "pw")
+            .await
+            .unwrap();
         let mut change = edit("a1");
         change.password = Some("new".into());
         // Deleting the old entry fails (as if the app died right there): the update still succeeds.
         state.update_account(change, ok_verify).await.unwrap();
-        assert_eq!(stuck.get("a1").unwrap().as_deref(), Some("pw"), "the old entry is left behind");
+        assert_eq!(
+            stuck.get("a1").unwrap().as_deref(),
+            Some("pw"),
+            "the old entry is left behind"
+        );
         assert_eq!(password_of(&state, "a1").await, "new");
         let after_restart = restarted(&dir, stuck.clone());
         assert_eq!(password_of(&after_restart, "a1").await, "new");
@@ -724,7 +1120,10 @@ mod tests {
     async fn removing_a_versioned_account_deletes_the_active_and_legacy_keys() {
         let dir = TempDir::new();
         let (state, memory) = state(&dir);
-        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        state
+            .add_account(account("a1", "ana@example.com"), "pw")
+            .await
+            .unwrap();
         let mut change = edit("a1");
         change.password = Some("new".into());
         state.update_account(change, ok_verify).await.unwrap();
@@ -738,7 +1137,10 @@ mod tests {
     async fn stale_port_edit_cannot_pair_old_host_with_new_password() {
         let dir = TempDir::new();
         let (state, memory) = state(&dir);
-        state.add_account(account("a1", "ana@example.com"), "old-pw").await.unwrap();
+        state
+            .add_account(account("a1", "ana@example.com"), "old-pw")
+            .await
+            .unwrap();
 
         let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
         let (resume_tx, resume_rx) = tokio::sync::oneshot::channel::<()>();
@@ -764,7 +1166,10 @@ mod tests {
 
         let (first_result, ()) = tokio::join!(first, second);
         let err = first_result.unwrap_err();
-        assert_eq!(err.to_string(), "This account was changed meanwhile; review and save again");
+        assert_eq!(
+            err.to_string(),
+            "This account was changed meanwhile; review and save again"
+        );
 
         // Only the second commit is on disk, and it survives a restart intact.
         let after_second = std::fs::read(dir.0.join("accounts.json")).unwrap();
@@ -773,10 +1178,20 @@ mod tests {
         assert_eq!(reloaded[0].smtp.port, 465);
         assert_eq!(reloaded[0].credential_version, 1);
         let after_restart = restarted(&dir, memory.clone());
-        assert_eq!(after_restart.account("a1").await.unwrap().imap.host, "new.example.com");
+        assert_eq!(
+            after_restart.account("a1").await.unwrap().imap.host,
+            "new.example.com"
+        );
         assert_eq!(password_of(&after_restart, "a1").await, "new-pw");
-        assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), after_second);
-        assert_eq!(memory.get("a1#v2").unwrap(), None, "the stale edit staged no key");
+        assert_eq!(
+            std::fs::read(dir.0.join("accounts.json")).unwrap(),
+            after_second
+        );
+        assert_eq!(
+            memory.get("a1#v2").unwrap(),
+            None,
+            "the stale edit staged no key"
+        );
     }
 
     #[tokio::test]
@@ -801,12 +1216,23 @@ mod tests {
     async fn reorder_persists_and_rejects_bad_lists() {
         let dir = TempDir::new();
         let (state, _) = state(&dir);
-        state.add_account(account("a", "a@example.com"), "pw").await.unwrap();
-        state.add_account(account("b", "b@example.com"), "pw").await.unwrap();
+        state
+            .add_account(account("a", "a@example.com"), "pw")
+            .await
+            .unwrap();
+        state
+            .add_account(account("b", "b@example.com"), "pw")
+            .await
+            .unwrap();
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
 
         state.reorder_accounts(&ids(&["b", "a"])).await.unwrap();
-        let saved: Vec<_> = AccountStore::new(&dir.0).load().unwrap().into_iter().map(|a| a.id).collect();
+        let saved: Vec<_> = AccountStore::new(&dir.0)
+            .load()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
         assert_eq!(saved, vec!["b", "a"]);
         let live: Vec<_> = state.accounts().await.into_iter().map(|a| a.id).collect();
         assert_eq!(live, vec!["b", "a"]);
@@ -820,7 +1246,10 @@ mod tests {
     #[test]
     fn server_refusals_are_not_connection_errors() {
         assert!(!is_connection_error(&AppError::Imap("over quota".into())));
-        assert!(is_connection_error(&AppError::Network("reset".into())));
+        assert!(is_connection_error(&AppError::network(
+            crate::error::NetCause::Reset,
+            "reset"
+        )));
     }
 
     /// A credential store whose deletions fail.
@@ -844,7 +1273,10 @@ mod tests {
         let dir = TempDir::new();
         let stuck = Arc::new(StuckStore::default());
         let state = AppState::new(AccountStore::new(&dir.0), Vec::new(), stuck.clone());
-        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        state
+            .add_account(account("a1", "ana@example.com"), "pw")
+            .await
+            .unwrap();
         let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
 
         let err = state.remove_account("a1").await.unwrap_err();
@@ -858,7 +1290,10 @@ mod tests {
     async fn removing_an_account_forgets_its_token_and_session_slot() {
         let dir = TempDir::new();
         let (state, _) = state(&dir);
-        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        state
+            .add_account(account("a1", "ana@example.com"), "pw")
+            .await
+            .unwrap();
         let token = AccessToken {
             token: "tok".into(),
             expires_at: std::time::Instant::now() + std::time::Duration::from_secs(600),
@@ -896,7 +1331,11 @@ mod tests {
             |s| {
                 let alive = s.alive;
                 Box::pin(async move {
-                    if alive { Ok(()) } else { Err(AppError::Network("closed".into())) }
+                    if alive {
+                        Ok(())
+                    } else {
+                        Err(AppError::network(crate::error::NetCause::Reset, "closed"))
+                    }
                 })
             },
             |_s| {
@@ -910,15 +1349,26 @@ mod tests {
     }
 
     fn counters() -> Counters {
-        Counters { connects: AtomicUsize::new(0), runs: AtomicUsize::new(0) }
+        Counters {
+            connects: AtomicUsize::new(0),
+            runs: AtomicUsize::new(0),
+        }
     }
 
     #[tokio::test]
     async fn reads_are_retried_once_on_a_fresh_session_after_a_dropped_connection() {
         let c = counters();
-        let results = std::sync::Mutex::new(vec![Err(AppError::Network("reset".into())), Ok(7)]);
+        let results = std::sync::Mutex::new(vec![
+            Err(AppError::network(crate::error::NetCause::Reset, "reset")),
+            Ok(7),
+        ]);
         let mut slot = Some(FakeSession { alive: true });
-        assert_eq!(run_fake(&mut slot, Replay::Allowed, &c, &results).await.unwrap(), 7);
+        assert_eq!(
+            run_fake(&mut slot, Replay::Allowed, &c, &results)
+                .await
+                .unwrap(),
+            7
+        );
         assert_eq!(c.runs.load(Ordering::SeqCst), 2);
         assert_eq!(c.connects.load(Ordering::SeqCst), 1);
     }
@@ -926,9 +1376,14 @@ mod tests {
     #[tokio::test]
     async fn non_idempotent_operations_are_never_replayed() {
         let c = counters();
-        let results = std::sync::Mutex::new(vec![Err(AppError::Network("reset".into())), Ok(7)]);
+        let results = std::sync::Mutex::new(vec![
+            Err(AppError::network(crate::error::NetCause::Reset, "reset")),
+            Ok(7),
+        ]);
         let mut slot = Some(FakeSession { alive: true });
-        let err = run_fake(&mut slot, Replay::Never, &c, &results).await.unwrap_err();
+        let err = run_fake(&mut slot, Replay::Never, &c, &results)
+            .await
+            .unwrap_err();
         assert_eq!(err.to_string(), "Could not reach the server: reset");
         assert_eq!(c.runs.load(Ordering::SeqCst), 1);
         assert_eq!(c.connects.load(Ordering::SeqCst), 0);
@@ -940,7 +1395,12 @@ mod tests {
         let c = counters();
         let results = std::sync::Mutex::new(vec![Ok(7)]);
         let mut slot = Some(FakeSession { alive: false });
-        assert_eq!(run_fake(&mut slot, Replay::Never, &c, &results).await.unwrap(), 7);
+        assert_eq!(
+            run_fake(&mut slot, Replay::Never, &c, &results)
+                .await
+                .unwrap(),
+            7
+        );
         assert_eq!(c.runs.load(Ordering::SeqCst), 1);
         assert_eq!(c.connects.load(Ordering::SeqCst), 1);
     }
@@ -953,7 +1413,11 @@ mod tests {
         for replay in [Replay::Allowed, Replay::Never, Replay::Allowed] {
             run_fake(&mut slot, replay, &c, &results).await.unwrap();
         }
-        assert_eq!(c.connects.load(Ordering::SeqCst), 0, "the account's one session serves every operation");
+        assert_eq!(
+            c.connects.load(Ordering::SeqCst),
+            0,
+            "the account's one session serves every operation"
+        );
     }
 
     #[tokio::test]
@@ -961,18 +1425,132 @@ mod tests {
         let c = counters();
         let results = std::sync::Mutex::new(vec![Err(AppError::Imap("over quota".into())), Ok(7)]);
         let mut slot = Some(FakeSession { alive: true });
-        let err = run_fake(&mut slot, Replay::Allowed, &c, &results).await.unwrap_err();
+        let err = run_fake(&mut slot, Replay::Allowed, &c, &results)
+            .await
+            .unwrap_err();
         assert_eq!(err.to_string(), "Mail server error: over quota");
         assert_eq!(c.runs.load(Ordering::SeqCst), 1);
         assert_eq!(c.connects.load(Ordering::SeqCst), 0);
         assert!(slot.is_some());
     }
 
+    #[test]
+    fn operations_have_a_central_default_limit_of_one_minute() {
+        assert_eq!(OP_TIMEOUT, Duration::from_secs(60));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hung_operation_times_out_evicts_the_session_and_the_next_one_reconnects() {
+        let c = counters();
+        let slot = Mutex::new(Some(FakeSession { alive: true }));
+        // The server stops answering in the middle of an exchange.
+        let hung: AppResult<u32> = run_bounded(
+            &slot,
+            OP_TIMEOUT,
+            || {
+                c.connects.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Ok(FakeSession { alive: true }) })
+            },
+            |_s| Box::pin(async { Ok(()) }),
+            |_s| Box::pin(std::future::pending()),
+            Replay::Allowed,
+        )
+        .await;
+        assert!(matches!(hung, Err(AppError::Timeout)), "{hung:?}");
+        assert_eq!(hung.unwrap_err().kind(), crate::error::ErrorKind::Timeout);
+        assert!(
+            slot.lock().await.is_none(),
+            "the half-read session must not be reused"
+        );
+        assert_eq!(c.connects.load(Ordering::SeqCst), 0);
+        // The next operation opens a fresh session and works.
+        let next: AppResult<u32> = run_bounded(
+            &slot,
+            OP_TIMEOUT,
+            || {
+                c.connects.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Ok(FakeSession { alive: true }) })
+            },
+            |_s| Box::pin(async { Ok(()) }),
+            |_s| Box::pin(async { Ok(7) }),
+            Replay::Allowed,
+        )
+        .await;
+        assert_eq!(next.unwrap(), 7);
+        assert_eq!(c.connects.load(Ordering::SeqCst), 1);
+        assert!(slot.lock().await.is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_too_long_for_a_busy_session_times_out_without_evicting_it() {
+        let slot = Mutex::new(Some(FakeSession { alive: true }));
+        let busy = slot.lock().await; // another operation owns the session
+        let waited: AppResult<u32> = run_bounded(
+            &slot,
+            Duration::from_secs(5),
+            || Box::pin(async { Ok(FakeSession { alive: true }) }),
+            |_s| Box::pin(async { Ok(()) }),
+            |_s| Box::pin(async { Ok(1) }),
+            Replay::Allowed,
+        )
+        .await;
+        assert!(matches!(waited, Err(AppError::Timeout)), "{waited:?}");
+        drop(busy);
+        assert!(
+            slot.lock().await.is_some(),
+            "the owner's session is untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_token_refresh_does_not_hold_the_tokens_lock_and_is_single_flight() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let calls = AtomicUsize::new(0);
+        let refresh = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let state = &state;
+            async move {
+                // The shared map stays free while the (slow) network call runs.
+                assert!(
+                    state.tokens.try_lock().is_ok(),
+                    "tokens locked during the refresh"
+                );
+                tokio::task::yield_now().await;
+                Ok(AccessToken {
+                    token: "fresh".into(),
+                    expires_at: std::time::Instant::now() + Duration::from_secs(600),
+                })
+            }
+        };
+        let (a, b) = tokio::join!(state.bearer("a1", refresh), state.bearer("a1", refresh));
+        assert_eq!(
+            (a.unwrap().as_str(), b.unwrap().as_str()),
+            ("fresh", "fresh")
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "the second caller reused the first one's token"
+        );
+        // A valid cached token needs no refresh at all.
+        assert_eq!(
+            state
+                .bearer("a1", || async { panic!("must not refresh") })
+                .await
+                .unwrap(),
+            "fresh"
+        );
+    }
+
     #[tokio::test]
     async fn unknown_account_is_reported() {
         let dir = TempDir::new();
         let (state, _) = state(&dir);
-        assert_eq!(state.remove_account("nope").await.unwrap_err().to_string(), "Account not found");
+        assert_eq!(
+            state.remove_account("nope").await.unwrap_err().to_string(),
+            "Account not found"
+        );
         let err = state
             .with_session("nope", |s| Box::pin(imap::list_folders(s)))
             .await

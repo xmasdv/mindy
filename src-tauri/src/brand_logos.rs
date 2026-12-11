@@ -1,7 +1,20 @@
 //! Sender brand logos. The message list, the reader and the desktop toast show
 //! a sender's logo instead of their initials when one is known.
 //!
-//! Where a logo comes from, in order (one lookup per registrable domain):
+//! When a logo may be shown or looked up: only for a message whose receiving
+//! server vouched for the sender (`Authentication-Results: dmarc=pass` for the
+//! `From` domain, stated by the account's authserv-id) and that is not in the
+//! Junk folder. That verdict is computed once, when the list is fetched
+//! (`senderVerified` on the message row, see [`SenderCheck`]); the interface
+//! asks for a logo only for such rows, so a forged `From: someone@bank.example`
+//! never gets the bank's logo and Junk mail cannot trigger a lookup. This module
+//! is told an address and does no mail access at all: [`BrandLogos::logo`]
+//! looks up the address's organisational domain. The desktop toast has no row
+//! and gates the cached logo with the message's [`SenderCheck`]
+//! ([`BrandLogos::cached_toast_png`]).
+//!
+//! Where a logo comes from, in order (one lookup per **registrable** domain,
+//! never the full host):
 //! 1. BIMI: the DNS TXT record `default._bimi.<domain>` (`v=BIMI1; l=<https URL>`)
 //!    points at an SVG, which is downloaded (64 KB, 3 s) and strictly sanitized.
 //! 2. The site icon: `<link rel="icon">` / `apple-touch-icon` from
@@ -12,16 +25,24 @@
 //! There is no SVG rasterizer in the build, so an SVG logo is shown in the
 //! interface only (as a sanitized `data:` URI); desktop toasts use raster logos.
 //!
-//! Safety: every request goes through the same public-destination checks as
-//! signature images (`signature_images::vet`: resolved by Mindy, every address
-//! public, pinned, redirects re-checked, no user info, no proxy), is https only,
-//! and carries no cookies or credentials. Lookups run at most four at a time and
-//! concurrent requests for one domain share a single lookup.
+//! Safety: every request goes through [`crate::safe_http`], which alone decides
+//! what an address may be (https only, no user info, every hop resolved and
+//! vetted as a public address, pinned, redirects re-checked and kept inside the
+//! domain, no proxy, no cookies or credentials); nothing here re-checks that.
+//! Mindy is Windows-only, so the BIMI TXT lookup is the Windows DNS API.
+//! Lookups run at most four at a time and concurrent requests for one domain
+//! share a single lookup.
 //!
-//! Cache: `%LOCALAPPDATA%\<identifier>\logos\` with an `index.json`. A found logo
-//! is kept 30 days, "no logo" 7 days; at most 500 domains (least recently used
-//! are dropped). When the setting is off nothing is looked up and cached logos
-//! are not shown. The setting lives in `brand_logos.json` in the config folder.
+//! Cache: `%LOCALAPPDATA%\<identifier>\logos\`. `index.json` is encrypted
+//! (AES-256-GCM with the same credential-store key as the header cache, random
+//! nonce per write) so the sender domains a user hears from are not readable
+//! from disk, and the logo file names are derived from that key and the domain,
+//! not from the domain alone. An index that cannot be decrypted (an older plain
+//! one, tampering, a lost key) is discarded together with the cached logos.
+//! A found logo is kept 30 days, "no logo" 7 days; at most 500 domains (least
+//! recently used are dropped). When the setting is off nothing is looked up and
+//! cached logos are not shown. The setting lives in `brand_logos.json` in the
+//! config folder and is on by default (see `docs/SECURITY.md`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
@@ -31,13 +52,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::cache::KeyProvider;
 use crate::error::{AppError, AppResult};
+use crate::safe_http::{self, ImageKind, Policy, Scope, registrable_domain};
 use crate::store::write_atomic;
+use crate::trusted::SenderCheck;
+
+const KEY_LEN: usize = 32;
+const NONCE_LEN: usize = 12;
+const TAG_LEN: usize = 16;
+const INDEX_MAGIC: &[u8] = b"MDYL1";
+/// Authenticated with the index so it cannot be swapped for another file type.
+const INDEX_AAD: &[u8] = b"brand-logos-index";
 
 const SETTINGS_FILE: &str = "brand_logos.json";
 const INDEX_FILE: &str = "index.json";
@@ -57,97 +90,13 @@ const LOGO_PX: u32 = 128;
 const MAX_SOURCE_PX: u32 = 2048;
 
 // ---------------------------------------------------------------------------
-// Domains
-// ---------------------------------------------------------------------------
-
-/// The registrable ("organizational") domain of a host by the public suffix
-/// list, private suffixes included (`tenant.github.io` stays `tenant.github.io`,
-/// `mail.example.com.ar` is `example.com.ar`). `None` for anything that is not a
-/// plain ASCII host name, an IP address or a bare public suffix.
-pub fn registrable_domain(host: &str) -> Option<String> {
-    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    if host.is_empty() || host.len() > 253 {
-        return None;
-    }
-    if !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') {
-        return None;
-    }
-    let labels: Vec<&str> = host.split('.').collect();
-    if labels.len() < 2
-        || labels.iter().any(|l| l.is_empty() || l.len() > 63 || l.starts_with('-') || l.ends_with('-'))
-    {
-        return None;
-    }
-    let tld = labels[labels.len() - 1];
-    if tld.chars().all(|c| c.is_ascii_digit()) {
-        return None; // an IPv4 literal
-    }
-    psl::domain_str(&host).map(str::to_string)
-}
-
-/// Whether `host` is `domain` itself or one of its subdomains.
-fn within_domain(host: &str, domain: &str) -> bool {
-    host == domain || host.strip_suffix(domain).is_some_and(|rest| rest.ends_with('.'))
-}
-
-/// Which hosts a fetch may contact, checked before any DNS resolution.
-#[derive(Clone, Copy)]
-enum Scope<'a> {
-    /// The registrable domain or its subdomains (site icons).
-    Within(&'a str),
-    /// Exactly this host (a BIMI logo URL published by the domain owner).
-    Host(&'a str),
-}
-
-impl Scope<'_> {
-    fn allows(self, url: &url::Url) -> bool {
-        let Some(host) = url.host_str() else { return false };
-        let host = host.trim_end_matches('.');
-        match self {
-            // Same registrable domain, not just a textual suffix: a private
-            // suffix nested under the sender (tenant.s3.amazonaws.com under
-            // amazonaws.com) belongs to someone else.
-            Scope::Within(domain) => {
-                within_domain(host, domain)
-                    && registrable_domain(host).is_some_and(|d| d.eq_ignore_ascii_case(domain))
-            }
-            Scope::Host(only) => host == only,
-        }
-    }
-}
-
-/// The destination of a redirect, if it may be followed: https, inside the scope
-/// and within the redirect budget.
-fn next_hop(current: &url::Url, location: &str, redirects: usize, scope: Scope<'_>) -> Result<url::Url, String> {
-    let next = current.join(location).map_err(|_| "a redirect to an invalid address".to_string())?;
-    if redirects >= crate::signature_images::MAX_REDIRECTS {
-        return Err("too many redirects".into());
-    }
-    if next.scheme() != "https" {
-        return Err("a redirect to http is not allowed".into());
-    }
-    if !scope.allows(&next) {
-        return Err("a redirect to another site is not allowed".into());
-    }
-    Ok(next)
-}
-
-/// The sender's full domain and its registrable domain.
-pub fn email_domains(email: &str) -> Option<(String, String)> {
-    let email = email.trim().trim_matches(|c| c == '<' || c == '>');
-    let (_, host) = email.rsplit_once('@')?;
-    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    let org = registrable_domain(&host)?;
-    Some((host, org))
-}
-
-// ---------------------------------------------------------------------------
 // BIMI
 // ---------------------------------------------------------------------------
 
-/// The logo URL of a BIMI record (`v=BIMI1; l=https://...`). `None` when the
-/// record is not BIMI, the location is empty (the domain declined) or it is not
-/// a plain https URL.
+/// The logo URL of a BIMI record (`v=BIMI1; l=<url>`). `None` when the record
+/// is not BIMI or the location is empty or not an absolute URL (the domain
+/// declined). What the address may be (https, no user info, a public host) is
+/// decided where it is fetched, by [`crate::safe_http`].
 pub fn parse_bimi(record: &str) -> Option<String> {
     let mut tags = record.split(';').map(str::trim).filter(|t| !t.is_empty());
     let version = tags.next()?;
@@ -156,14 +105,13 @@ pub fn parse_bimi(record: &str) -> Option<String> {
         return None;
     }
     for tag in tags {
-        let Some((key, value)) = tag.split_once('=') else { continue };
+        let Some((key, value)) = tag.split_once('=') else {
+            continue;
+        };
         if key.trim().eq_ignore_ascii_case("l") {
-            let value = value.trim();
-            let url = url::Url::parse(value).ok()?;
-            if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
-                return None;
-            }
-            return Some(url.to_string());
+            return url::Url::parse(value.trim())
+                .ok()
+                .map(|url| url.to_string());
         }
     }
     None
@@ -264,7 +212,8 @@ fn parse_tag(input: &str, mut i: usize) -> Option<(Tag, usize)> {
         i += 1;
     }
     let start = i;
-    while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b':' | b'-' | b'_' | b'.')) {
+    while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b':' | b'-' | b'_' | b'.'))
+    {
         i += 1;
     }
     if i == start {
@@ -275,15 +224,36 @@ fn parse_tag(input: &str, mut i: usize) -> Option<(Tag, usize)> {
     loop {
         i = skip_ws(b, i);
         match b.get(i)? {
-            b'>' => return Some((Tag { name, closing, self_closing: false, attrs }, i + 1)),
+            b'>' => {
+                return Some((
+                    Tag {
+                        name,
+                        closing,
+                        self_closing: false,
+                        attrs,
+                    },
+                    i + 1,
+                ));
+            }
             b'/' if !closing && b.get(i + 1) == Some(&b'>') => {
-                return Some((Tag { name, closing, self_closing: true, attrs }, i + 2));
+                return Some((
+                    Tag {
+                        name,
+                        closing,
+                        self_closing: true,
+                        attrs,
+                    },
+                    i + 2,
+                ));
             }
             _ if closing => return None,
             _ => {}
         }
         let name_start = i;
-        while i < b.len() && !b[i].is_ascii_whitespace() && !matches!(b[i], b'=' | b'>' | b'/' | b'"' | b'\'' | b'<') {
+        while i < b.len()
+            && !b[i].is_ascii_whitespace()
+            && !matches!(b[i], b'=' | b'>' | b'/' | b'"' | b'\'' | b'<')
+        {
             i += 1;
         }
         if i == name_start {
@@ -315,19 +285,36 @@ fn parse_tag(input: &str, mut i: usize) -> Option<(Tag, usize)> {
 }
 
 fn is_ident(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128 && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
 }
 
 /// Whether an attribute value may be kept. `url(...)` survives only as a bare
 /// reference to a local id in `fill`/`stroke`; nothing external ever does.
 fn safe_value(attr: &str, value: &str) -> bool {
-    if value.len() > MAX_ATTR_VALUE || value.chars().any(|c| matches!(c, '<' | '>' | '&' | '\\') || c.is_control()) {
+    if value.len() > MAX_ATTR_VALUE
+        || value
+            .chars()
+            .any(|c| matches!(c, '<' | '>' | '&' | '\\') || c.is_control())
+    {
         return false;
     }
     let lower = value.to_ascii_lowercase();
-    if ["javascript:", "vbscript:", "data:", "expression(", "@import", "http:", "https:", "//"]
-        .iter()
-        .any(|bad| lower.contains(bad))
+    if [
+        "javascript:",
+        "vbscript:",
+        "data:",
+        "expression(",
+        "@import",
+        "http:",
+        "https:",
+        "//",
+    ]
+    .iter()
+    .any(|bad| lower.contains(bad))
     {
         return false;
     }
@@ -336,7 +323,10 @@ fn safe_value(attr: &str, value: &str) -> bool {
             return false;
         }
         let v = value.trim();
-        return v.strip_prefix("url(#").and_then(|r| r.strip_suffix(')')).is_some_and(is_ident);
+        return v
+            .strip_prefix("url(#")
+            .and_then(|r| r.strip_suffix(')'))
+            .is_some_and(is_ident);
     }
     match attr {
         "id" => is_ident(value),
@@ -346,7 +336,10 @@ fn safe_value(attr: &str, value: &str) -> bool {
 }
 
 fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// Rebuilds an SVG keeping only the allowed shapes, gradients and attributes.
@@ -403,7 +396,10 @@ pub fn sanitize_svg(input: &str) -> Option<String> {
             }
             continue;
         }
-        let canonical = SVG_ELEMENTS.iter().find(|(l, _)| *l == tag.name).map(|(_, c)| *c);
+        let canonical = SVG_ELEMENTS
+            .iter()
+            .find(|(l, _)| *l == tag.name)
+            .map(|(_, c)| *c);
         if tag.closing {
             let canonical = canonical?;
             if stack.pop() != Some(canonical) {
@@ -414,7 +410,13 @@ pub fn sanitize_svg(input: &str) -> Option<String> {
             out.push('>');
             continue;
         }
-        let keep = canonical.filter(|c| if *c == "svg" { !root_seen } else { root_seen && !stack.is_empty() });
+        let keep = canonical.filter(|c| {
+            if *c == "svg" {
+                !root_seen
+            } else {
+                root_seen && !stack.is_empty()
+            }
+        });
         let Some(canonical) = keep else {
             if !root_seen && canonical != Some("svg") {
                 return None; // the root must be <svg>
@@ -433,7 +435,9 @@ pub fn sanitize_svg(input: &str) -> Option<String> {
         let mut seen: Vec<&str> = Vec::new();
         for (name, value) in &tag.attrs {
             let name = name.strip_prefix("xlink:").unwrap_or(name);
-            let Some((lower, canon)) = SVG_ATTRIBUTES.iter().find(|(l, _)| *l == name) else { continue };
+            let Some((lower, canon)) = SVG_ATTRIBUTES.iter().find(|(l, _)| *l == name) else {
+                continue;
+            };
             if seen.contains(lower) || !safe_value(lower, value.trim()) {
                 continue;
             }
@@ -475,32 +479,46 @@ fn declared_size(sizes: &str) -> u32 {
             if s.eq_ignore_ascii_case("any") {
                 return 512;
             }
-            let (w, h) = s.to_ascii_lowercase().split_once('x').map(|(w, h)| (w.to_string(), h.to_string())).unwrap_or_default();
-            w.parse::<u32>().unwrap_or(0).max(h.parse::<u32>().unwrap_or(0))
+            let (w, h) = s
+                .to_ascii_lowercase()
+                .split_once('x')
+                .map(|(w, h)| (w.to_string(), h.to_string()))
+                .unwrap_or_default();
+            w.parse::<u32>()
+                .unwrap_or(0)
+                .max(h.parse::<u32>().unwrap_or(0))
         })
         .max()
         .unwrap_or(0)
 }
 
-/// The icon links of a page, resolved against `base`, https only, best first:
-/// declared 64 px or more, then undeclared, then smaller; Apple touch icons win ties.
+/// The icon links of a page, resolved against `base`, best first: declared 64 px
+/// or more, then undeclared, then smaller; Apple touch icons win ties. Which
+/// addresses may be fetched is [`crate::safe_http`]'s decision, not this list's.
 pub fn icon_links(html: &str, base: &url::Url) -> Vec<IconLink> {
     let document = dom_query::Document::from(html);
     let mut found: Vec<(u8, bool, IconLink)> = Vec::new();
     for node in document.select("link").nodes() {
-        let (Some(rel), Some(href)) = (node.attr("rel"), node.attr("href")) else { continue };
+        let (Some(rel), Some(href)) = (node.attr("rel"), node.attr("href")) else {
+            continue;
+        };
         let rel = rel.to_ascii_lowercase();
         let tokens: Vec<&str> = rel.split_whitespace().collect();
         let apple = tokens.iter().any(|t| t.starts_with("apple-touch-icon"));
         if !apple && !tokens.contains(&"icon") {
             continue;
         }
-        let Ok(url) = base.join(href.trim()) else { continue };
-        if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        let Ok(url) = base.join(href.trim()) else {
             continue;
-        }
+        };
         let size = node.attr("sizes").map(|s| declared_size(&s)).unwrap_or(0);
-        let bucket = if size >= PREFERRED_PX { 0 } else if size == 0 { 1 } else { 2 };
+        let bucket = if size >= PREFERRED_PX {
+            0
+        } else if size == 0 {
+            1
+        } else {
+            2
+        };
         let url = url.to_string();
         if found.iter().any(|(_, _, l)| l.url == url) {
             continue;
@@ -515,23 +533,18 @@ pub fn icon_links(html: &str, base: &url::Url) -> Vec<IconLink> {
 // Raster processing
 // ---------------------------------------------------------------------------
 
+/// Raster formats a logo may be: the shared sniffer's, minus GIF.
 fn sniff_raster(bytes: &[u8]) -> Option<ImageFormat> {
-    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        Some(ImageFormat::Png)
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some(ImageFormat::Jpeg)
-    } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some(ImageFormat::WebP)
-    } else if bytes.starts_with(&[0, 0, 1, 0]) {
-        Some(ImageFormat::Ico)
-    } else {
-        None
-    }
+    ImageKind::sniff(bytes)
+        .filter(|k| *k != ImageKind::Gif)
+        .map(ImageKind::format)
 }
 
 fn encode_png(image: &DynamicImage) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    image.write_to(&mut Cursor::new(&mut out), ImageFormat::Png).ok()?;
+    image
+        .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
+        .ok()?;
     Some(out)
 }
 
@@ -539,7 +552,9 @@ fn encode_png(image: &DynamicImage) -> Option<Vec<u8>> {
 /// 128 px, with its original longest side. `None` when it is not a sane image.
 fn normalize_raster(bytes: &[u8]) -> Option<(u32, Vec<u8>)> {
     let format = sniff_raster(bytes)?;
-    let (w, h) = image::ImageReader::with_format(Cursor::new(bytes), format).into_dimensions().ok()?;
+    let (w, h) = image::ImageReader::with_format(Cursor::new(bytes), format)
+        .into_dimensions()
+        .ok()?;
     if w.max(h) > MAX_SOURCE_PX || w.max(h) < 8 {
         return None;
     }
@@ -548,14 +563,19 @@ fn normalize_raster(bytes: &[u8]) -> Option<(u32, Vec<u8>)> {
     if side > LOGO_PX {
         image = image.resize(LOGO_PX, LOGO_PX, image::imageops::FilterType::Lanczos3);
     }
-    Some((side, encode_png(&DynamicImage::ImageRgba8(image.to_rgba8()))?))
+    Some((
+        side,
+        encode_png(&DynamicImage::ImageRgba8(image.to_rgba8()))?,
+    ))
 }
 
 /// The logo contained on a white square, for the toast's circular crop.
 fn toast_png(png: &[u8]) -> Option<Vec<u8>> {
     let image = image::load_from_memory_with_format(png, ImageFormat::Png).ok()?;
     let inner = LOGO_PX * 3 / 4;
-    let fitted = image.resize(inner, inner, image::imageops::FilterType::Lanczos3).to_rgba8();
+    let fitted = image
+        .resize(inner, inner, image::imageops::FilterType::Lanczos3)
+        .to_rgba8();
     let mut canvas = RgbaImage::from_pixel(LOGO_PX, LOGO_PX, Rgba([255, 255, 255, 255]));
     let x = (LOGO_PX - fitted.width()) / 2;
     let y = (LOGO_PX - fitted.height()) / 2;
@@ -583,169 +603,90 @@ fn process_icon(bytes: &[u8], content_type: &str) -> Option<(u32, Found)> {
 // Network
 // ---------------------------------------------------------------------------
 
-struct Fetched {
-    bytes: Vec<u8>,
-    content_type: String,
-    url: url::Url,
-}
-
-/// One bounded https GET. Redirects are followed by hand so that each hop is
-/// vetted and pinned (`signature_images::vet`); no cookies, no credentials.
-async fn fetch(url: &str, max_bytes: usize, accept: &str, scope: Scope<'_>) -> Result<Fetched, String> {
-    tokio::time::timeout(FETCH_TIMEOUT, fetch_inner(url, max_bytes, accept, scope))
-        .await
-        .unwrap_or_else(|_| Err("timed out after 3 seconds".into()))
-}
-
-async fn fetch_inner(url: &str, max_bytes: usize, accept: &str, scope: Scope<'_>) -> Result<Fetched, String> {
-    crate::install_tls_provider();
-    let mut current = url::Url::parse(url).map_err(|_| "invalid address".to_string())?;
-    if current.scheme() != "https" {
-        return Err("only https addresses are supported".into());
-    }
-    let mut redirects = 0;
-    let mut response = loop {
-        // Before any DNS resolution: the first request and every hop stay in scope.
-        if !scope.allows(&current) {
-            return Err("the address is outside the sender's domain".into());
-        }
-        let pinned = crate::signature_images::vet(&current).await?;
-        let mut builder = reqwest::Client::builder()
-            .timeout(FETCH_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .user_agent("Mindy");
-        if let Some((host, addr)) = pinned {
-            builder = builder.resolve(&host, addr);
-        }
-        let client = builder.build().map_err(|e| e.to_string())?;
-        let response = client.get(current.clone()).header("Accept", accept).send().await.map_err(|e| e.without_url().to_string())?;
-        if !response.status().is_redirection() {
-            break response;
-        }
-        let location = response
-            .headers()
-            .get(reqwest::header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string)
-            .ok_or("a redirect without a destination")?;
-        let next = next_hop(&current, &location, redirects, scope)?;
-        redirects += 1;
-        current = next;
-    };
-    if !response.status().is_success() {
-        return Err(format!("the server answered HTTP {}", response.status().as_u16()));
-    }
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.split(';').next().unwrap_or_default().trim().to_ascii_lowercase())
-        .unwrap_or_default();
-    if response.content_length().is_some_and(|n| n > max_bytes as u64) {
-        return Err("too large".into());
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url().to_string())? {
-        if bytes.len() + chunk.len() > max_bytes {
-            return Err("too large".into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(Fetched { bytes, content_type, url: current })
+/// One bounded https GET under the shared outbound policy ([`crate::safe_http`]).
+async fn fetch(
+    url: &str,
+    max_bytes: usize,
+    accept: &'static str,
+    scope: Scope,
+) -> AppResult<safe_http::Response> {
+    let mut policy = Policy::new(max_bytes, FETCH_TIMEOUT);
+    policy.scope = scope;
+    policy.accept = accept;
+    safe_http::get(url, &policy).await
 }
 
 /// TXT records (each record's strings joined) of a name; empty on any failure.
 async fn dns_txt(name: &str) -> Vec<String> {
     let name = name.to_string();
     let task = tokio::task::spawn_blocking(move || dns::txt(&name));
-    tokio::time::timeout(FETCH_TIMEOUT, task).await.ok().and_then(Result::ok).unwrap_or_default()
+    tokio::time::timeout(FETCH_TIMEOUT, task)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default()
 }
 
-#[cfg(windows)]
+/// The BIMI TXT lookup through the Windows DNS API.
 mod dns {
-    //! `DnsQuery_W` from dnsapi.dll, declared here (layouts of DNS_RECORDW and
-    //! its TXT data) so no extra crate or feature is needed.
-    use std::ffi::c_void;
+    use windows::Win32::NetworkManagement::Dns::{
+        DNS_QUERY_STANDARD, DNS_RECORDA, DNS_RECORDW, DNS_TYPE_TEXT, DnsFree, DnsFreeRecordList,
+        DnsQuery_W,
+    };
+    use windows::core::HSTRING;
 
-    const DNS_TYPE_TEXT: u16 = 16;
-    const DNS_FREE_RECORD_LIST: i32 = 1;
     const MAX_STRINGS: u32 = 16;
     const MAX_RECORDS: usize = 64;
     const MAX_CHARS: usize = 1024;
 
-    #[repr(C)]
-    #[allow(dead_code)]
-    struct DnsRecordW {
-        next: *mut DnsRecordW,
-        name: *mut u16,
-        kind: u16,
-        data_length: u16,
-        flags: u32,
-        ttl: u32,
-        reserved: u32,
-        string_count: u32,
-        strings: [*mut u16; 1],
-    }
-
-    #[link(name = "dnsapi")]
-    unsafe extern "system" {
-        fn DnsQuery_W(
-            name: *const u16,
-            kind: u16,
-            options: u32,
-            extra: *mut c_void,
-            results: *mut *mut DnsRecordW,
-            reserved: *mut *mut c_void,
-        ) -> i32;
-        fn DnsFree(data: *mut c_void, free_type: i32);
-    }
-
+    /// The TXT records of `name` (each record's strings joined); empty on any failure.
     pub fn txt(name: &str) -> Vec<String> {
-        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        let mut list: *mut DnsRecordW = std::ptr::null_mut();
+        let name = HSTRING::from(name);
+        let mut list: *mut DNS_RECORDA = std::ptr::null_mut();
         let mut records = Vec::new();
-        // SAFETY: `wide` is NUL-terminated; on success `list` is a record list
-        // owned by dnsapi that is only read while linked and freed once below.
+        // SAFETY: `name` is a NUL-terminated wide string that outlives the call; on
+        // success `list` is a record list owned by dnsapi, read only while linked
+        // (the W and A record layouts only differ in their string pointer types, and
+        // DnsQuery_W fills wide ones) and released exactly once with DnsFree.
         unsafe {
-            if DnsQuery_W(wide.as_ptr(), DNS_TYPE_TEXT, 0, std::ptr::null_mut(), &mut list, std::ptr::null_mut()) != 0 || list.is_null() {
+            let status = DnsQuery_W(
+                &name,
+                DNS_TYPE_TEXT,
+                DNS_QUERY_STANDARD,
+                None,
+                &mut list,
+                None,
+            );
+            if status.0 != 0 || list.is_null() {
                 return records;
             }
-            let mut record = list;
+            let mut record = list.cast::<DNS_RECORDW>().cast_const();
             let mut walked = 0;
             while !record.is_null() && walked < MAX_RECORDS {
                 walked += 1;
-                if (*record).kind == DNS_TYPE_TEXT {
-                    let count = (*record).string_count.min(MAX_STRINGS) as usize;
-                    let first = std::ptr::addr_of!((*record).strings) as *const *mut u16;
+                let current = &*record;
+                if current.wType == DNS_TYPE_TEXT.0 {
+                    let txt = &current.Data.TXT;
+                    let count = txt.dwStringCount.min(MAX_STRINGS) as usize;
+                    let first = txt.pStringArray.as_ptr();
                     let mut joined = String::new();
                     for n in 0..count {
-                        let mut p = *first.add(n) as *const u16;
-                        if p.is_null() {
+                        let string = *first.add(n);
+                        if string.is_null() {
                             continue;
                         }
-                        let mut units = Vec::new();
-                        while *p != 0 && units.len() < MAX_CHARS {
-                            units.push(*p);
-                            p = p.add(1);
-                        }
-                        joined.push_str(&String::from_utf16_lossy(&units));
+                        let wide = string.as_wide();
+                        joined.push_str(&String::from_utf16_lossy(
+                            &wide[..wide.len().min(MAX_CHARS)],
+                        ));
                     }
                     records.push(joined);
                 }
-                record = (*record).next;
+                record = current.pNext.cast_const();
             }
-            DnsFree(list as *mut c_void, DNS_FREE_RECORD_LIST);
+            DnsFree(Some(list.cast_const().cast()), DnsFreeRecordList);
         }
         records
-    }
-}
-
-#[cfg(not(windows))]
-mod dns {
-    /// No resolver binding off Windows: BIMI is skipped, site icons still work.
-    pub fn txt(_name: &str) -> Vec<String> {
-        Vec::new()
     }
 }
 
@@ -758,59 +699,89 @@ pub enum Found {
 
 /// Where logos come from. The real one is [`NetSource`]; tests use fakes.
 pub trait Source {
-    /// Looks a domain up (`host` is the sender's full domain, `org` its registrable domain).
-    /// `live` turns false when the user switches logos off: stop making requests.
-    fn find<'a>(&'a self, org: &'a str, host: &'a str, live: &'a AtomicBool) -> impl Future<Output = Option<Found>> + Send + 'a;
+    /// Looks a registrable domain up. `live` turns false when the user switches
+    /// logos off: stop making requests.
+    fn find<'a>(
+        &'a self,
+        org: &'a str,
+        live: &'a AtomicBool,
+    ) -> impl Future<Output = Option<Found>> + Send + 'a;
 }
 
 pub struct NetSource;
 
 impl Source for NetSource {
-    fn find<'a>(&'a self, org: &'a str, host: &'a str, live: &'a AtomicBool) -> impl Future<Output = Option<Found>> + Send + 'a {
-        async move {
-            if let Ok(Some(svg)) = tokio::time::timeout(Duration::from_secs(9), bimi_logo(org, host, live)).await {
-                return Some(Found::Svg(svg));
-            }
-            if !live.load(Ordering::Relaxed) {
-                return None;
-            }
-            tokio::time::timeout(Duration::from_secs(14), site_icon(org, live)).await.ok().flatten()
+    async fn find(&self, org: &str, live: &AtomicBool) -> Option<Found> {
+        if let Ok(Some(svg)) =
+            tokio::time::timeout(Duration::from_secs(9), bimi_logo(org, live)).await
+        {
+            return Some(Found::Svg(svg));
         }
-    }
-}
-
-async fn bimi_logo(org: &str, host: &str, live: &AtomicBool) -> Option<String> {
-    let mut names = vec![host.to_string()];
-    if host != org {
-        names.push(org.to_string());
-    }
-    for name in names {
         if !live.load(Ordering::Relaxed) {
             return None;
         }
-        for record in dns_txt(&format!("default._bimi.{name}")).await {
-            let Some(url) = parse_bimi(&record) else { continue };
-            // The domain owner published this URL in its own DNS: any public https
-            // host is fine, but redirects may not leave that host.
-            let Some(logo_host) = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)) else { continue };
-            if !live.load(Ordering::Relaxed) {
-                return None;
-            }
-            let Ok(file) = fetch(&url, MAX_BIMI_SVG, "image/svg+xml", Scope::Host(&logo_host)).await else { continue };
-            if let Some(svg) = std::str::from_utf8(&file.bytes).ok().and_then(sanitize_svg) {
-                return Some(svg);
-            }
+        tokio::time::timeout(Duration::from_secs(14), site_icon(org, live))
+            .await
+            .ok()
+            .flatten()
+    }
+}
+
+/// The DNS name of a domain's BIMI record. Only the registrable domain is ever
+/// asked about, never the sender's full host.
+pub fn bimi_name(org: &str) -> String {
+    format!("default._bimi.{org}")
+}
+
+async fn bimi_logo(org: &str, live: &AtomicBool) -> Option<String> {
+    if !live.load(Ordering::Relaxed) {
+        return None;
+    }
+    for record in dns_txt(&bimi_name(org)).await {
+        let Some(url) = parse_bimi(&record) else {
+            continue;
+        };
+        // The domain owner published this URL in its own DNS: any public https
+        // host is fine, but redirects may not leave that host.
+        let Some(logo_host) = url::Url::parse(&url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+        else {
+            continue;
+        };
+        if !live.load(Ordering::Relaxed) {
+            return None;
+        }
+        let Ok(file) = fetch(
+            &url,
+            MAX_BIMI_SVG,
+            "image/svg+xml",
+            Scope::ExactHost(logo_host),
+        )
+        .await
+        else {
+            continue;
+        };
+        if let Some(svg) = std::str::from_utf8(&file.bytes).ok().and_then(sanitize_svg) {
+            return Some(svg);
         }
     }
     None
 }
 
 async fn site_icon(domain: &str, live: &AtomicBool) -> Option<Found> {
-    let scope = Scope::Within(domain);
+    let scope = Scope::Within(domain.to_string());
     let home = format!("https://{domain}/");
     let mut base = url::Url::parse(&home).ok()?;
     let mut candidates = Vec::new();
-    if let Ok(page) = fetch(&home, MAX_HTML, "text/html,application/xhtml+xml", scope).await {
+    if let Ok(page) = fetch(
+        &home,
+        MAX_HTML,
+        "text/html,application/xhtml+xml",
+        scope.clone(),
+    )
+    .await
+    {
         base = page.url.clone();
         candidates = icon_links(&String::from_utf8_lossy(&page.bytes), &base);
     }
@@ -819,7 +790,10 @@ async fn site_icon(domain: &str, live: &AtomicBool) -> Option<Found> {
     if let Ok(favicon) = base.join("/favicon.ico") {
         let favicon = favicon.to_string();
         if !candidates.iter().any(|c| c.url == favicon) {
-            candidates.push(IconLink { url: favicon, size: 0 });
+            candidates.push(IconLink {
+                url: favicon,
+                size: 0,
+            });
         }
     }
     candidates.truncate(MAX_CANDIDATES);
@@ -828,8 +802,10 @@ async fn site_icon(domain: &str, live: &AtomicBool) -> Option<Found> {
         if !live.load(Ordering::Relaxed) {
             return None;
         }
-        let Ok(file) = fetch(&candidate.url, MAX_ICON, "image/png,image/x-icon,image/vnd.microsoft.icon,image/webp,image/jpeg,image/svg+xml,*/*;q=0.1", scope).await else { continue };
-        let Some((side, found)) = process_icon(&file.bytes, &file.content_type) else { continue };
+        let Ok(file) = fetch(&candidate.url, MAX_ICON, "image/png,image/x-icon,image/vnd.microsoft.icon,image/webp,image/jpeg,image/svg+xml,*/*;q=0.1", scope.clone()).await else { continue };
+        let Some((side, found)) = process_icon(&file.bytes, &file.content_type) else {
+            continue;
+        };
         if best.as_ref().is_none_or(|(b, _)| side > *b) {
             best = Some((side, found));
         }
@@ -887,7 +863,11 @@ impl Index {
     /// The entry when still inside its time to live (30 days found, 7 days not).
     fn fresh(&self, domain: &str, now: u64) -> Option<&Entry> {
         let entry = self.entries.get(domain)?;
-        let ttl = if entry.kind.is_some() { HIT_TTL } else { MISS_TTL };
+        let ttl = if entry.kind.is_some() {
+            HIT_TTL
+        } else {
+            MISS_TTL
+        };
         (now.saturating_sub(entry.fetched) < ttl).then_some(entry)
     }
 
@@ -900,7 +880,14 @@ impl Index {
     /// Adds or replaces an entry and drops the least recently used ones beyond
     /// `max`; returns the dropped domains.
     fn insert(&mut self, domain: &str, kind: Option<Kind>, now: u64, max: usize) -> Vec<String> {
-        self.entries.insert(domain.to_string(), Entry { kind, fetched: now, used: now });
+        self.entries.insert(
+            domain.to_string(),
+            Entry {
+                kind,
+                fetched: now,
+                used: now,
+            },
+        );
         let mut dropped = Vec::new();
         while self.entries.len() > max {
             let oldest = self
@@ -917,18 +904,18 @@ impl Index {
     }
 }
 
-fn file_stem(domain: &str) -> String {
-    let digest = Sha256::digest(domain.as_bytes());
-    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
-}
-
 fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// `%LOCALAPPDATA%\<identifier>\logos` (the system temp folder without it).
 pub fn logos_dir(identifier: &str) -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
     base.join(identifier).join("logos")
 }
 
@@ -941,7 +928,11 @@ pub struct Logo {
 
 impl Logo {
     pub fn data_uri(&self) -> String {
-        format!("data:{};base64,{}", self.mime, base64::engine::general_purpose::STANDARD.encode(&self.bytes))
+        format!(
+            "data:{};base64,{}",
+            self.mime,
+            base64::engine::general_purpose::STANDARD.encode(&self.bytes)
+        )
     }
 }
 
@@ -954,29 +945,100 @@ pub struct BrandLogos {
     dir: PathBuf,
     settings_path: PathBuf,
     enabled: AtomicBool,
+    /// The credential-store secret (also encrypts the header cache). `None`
+    /// when the store is unavailable: nothing is cached or shown, so nothing
+    /// is looked up either.
+    secret: Option<[u8; KEY_LEN]>,
     index: Mutex<Index>,
     /// One gate per domain being looked up, so concurrent requests share one lookup.
     gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     permits: tokio::sync::Semaphore,
 }
 
+/// `INDEX_MAGIC | nonce | ciphertext+tag`, AES-256-GCM.
+fn seal_index(secret: &[u8; KEY_LEN], plain: &[u8]) -> AppResult<Vec<u8>> {
+    let storage = |m: &str| AppError::Storage(m.to_string());
+    let cipher =
+        Aes256Gcm::new_from_slice(secret).map_err(|_| storage("invalid logo index secret"))?;
+    let mut nonce = [0u8; NONCE_LEN];
+    getrandom::fill(&mut nonce).map_err(|e| AppError::Secret(format!("no random numbers: {e}")))?;
+    let sealed = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce),
+            Payload {
+                msg: plain,
+                aad: INDEX_AAD,
+            },
+        )
+        .map_err(|_| storage("could not encrypt the logo index"))?;
+    let mut out = Vec::with_capacity(INDEX_MAGIC.len() + NONCE_LEN + sealed.len());
+    out.extend_from_slice(INDEX_MAGIC);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&sealed);
+    Ok(out)
+}
+
+/// `None` for anything that is not a valid, untampered index made with this secret.
+fn open_index(secret: &[u8; KEY_LEN], file: &[u8]) -> Option<Vec<u8>> {
+    let rest = file.strip_prefix(INDEX_MAGIC)?;
+    if rest.len() < NONCE_LEN + TAG_LEN {
+        return None;
+    }
+    let (nonce, sealed) = rest.split_at(NONCE_LEN);
+    Aes256Gcm::new_from_slice(secret)
+        .ok()?
+        .decrypt(
+            Nonce::from_slice(nonce),
+            Payload {
+                msg: sealed,
+                aad: INDEX_AAD,
+            },
+        )
+        .ok()
+}
+
+/// Deletes every file Mindy keeps in the logos folder (logos and the index).
+fn wipe_files(dir: &Path) {
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|x| x == "png" || x == "svg" || x == "json")
+            {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
 impl BrandLogos {
     /// `config_dir` holds the setting; `logos_dir` the cache. A missing or
-    /// unreadable setting means on; an unreadable index starts empty.
-    pub fn new(config_dir: &Path, logos_dir: &Path) -> Self {
+    /// unreadable setting means on. An index that is missing starts empty; one
+    /// that cannot be decrypted (older plain format, tampering, lost secret) is
+    /// discarded with the logos it described.
+    pub fn new(config_dir: &Path, logos_dir: &Path, provider: Arc<dyn KeyProvider>) -> Self {
         let settings_path = config_dir.join(SETTINGS_FILE);
         let enabled = std::fs::read(&settings_path)
             .ok()
             .and_then(|raw| serde_json::from_slice::<Settings>(&raw).ok())
-            .map_or(true, |s| s.enabled);
-        let index = std::fs::read(logos_dir.join(INDEX_FILE))
-            .ok()
-            .and_then(|raw| serde_json::from_slice::<Index>(&raw).ok())
-            .unwrap_or_default();
+            .is_none_or(|s| s.enabled);
+        let secret = provider.key().ok();
+        let index = match (std::fs::read(logos_dir.join(INDEX_FILE)), &secret) {
+            (Ok(raw), Some(secret)) => open_index(secret, &raw)
+                .and_then(|plain| serde_json::from_slice::<Index>(&plain).ok())
+                .unwrap_or_else(|| {
+                    wipe_files(logos_dir);
+                    Index::default()
+                }),
+            _ => Index::default(),
+        };
         Self {
             dir: logos_dir.to_path_buf(),
             settings_path,
             enabled: AtomicBool::new(enabled),
+            secret,
             index: Mutex::new(index),
             gates: Mutex::new(HashMap::new()),
             permits: tokio::sync::Semaphore::new(MAX_CONCURRENT),
@@ -989,66 +1051,118 @@ impl BrandLogos {
 
     /// Saves first; the live value only changes once the file is written.
     pub fn set_enabled(&self, enabled: bool) -> AppResult<()> {
-        let json = serde_json::to_vec_pretty(&Settings { enabled }).map_err(|e| AppError::Storage(e.to_string()))?;
+        let json = serde_json::to_vec_pretty(&Settings { enabled })
+            .map_err(|e| AppError::Storage(e.to_string()))?;
         write_atomic(&self.settings_path, &json)?;
         self.enabled.store(enabled, Ordering::Relaxed);
         Ok(())
     }
 
-    fn path(&self, domain: &str, suffix: &str) -> PathBuf {
-        self.dir.join(format!("{}{suffix}", file_stem(domain)))
+    /// File name stem of a domain: derived from the secret, so the folder does
+    /// not reveal which domains were looked up.
+    fn stem(secret: &[u8; KEY_LEN], domain: &str) -> String {
+        let mut hash = Sha256::new();
+        hash.update(secret);
+        hash.update(b"|logo|");
+        hash.update(domain.as_bytes());
+        hash.finalize()
+            .iter()
+            .take(12)
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 
-    fn logo_path(&self, domain: &str, kind: Kind) -> PathBuf {
-        self.path(domain, &format!(".{}", kind.extension()))
+    fn path(&self, secret: &[u8; KEY_LEN], domain: &str, suffix: &str) -> PathBuf {
+        self.dir
+            .join(format!("{}{suffix}", Self::stem(secret, domain)))
+    }
+
+    fn logo_path(&self, secret: &[u8; KEY_LEN], domain: &str, kind: Kind) -> PathBuf {
+        self.path(secret, domain, &format!(".{}", kind.extension()))
     }
 
     fn lock_index(&self) -> std::sync::MutexGuard<'_, Index> {
-        self.index.lock().unwrap_or_else(|e| e.into_inner())
+        crate::state::lock(&self.index)
+    }
+
+    /// The organisational domain of a host, when logos can be cached at all
+    /// (the credential-store secret is available).
+    fn org_of(&self, host: &str) -> Option<String> {
+        self.secret?;
+        registrable_domain(host)
+    }
+
+    /// The organisational domain of the message's authenticated sender (a
+    /// verified message outside Junk); `None` for anything else.
+    fn org_for(&self, check: &SenderCheck) -> Option<String> {
+        self.org_of(check.authenticated_domain()?)
     }
 
     /// `None`: look it up. `Some(None)`: known to have no logo. `Some(Some)`: cached.
     fn cached(&self, org: &str, now: u64) -> Option<Option<Logo>> {
+        let secret = self.secret.as_ref()?;
         let mut index = self.lock_index();
         let kind = index.fresh(org, now)?.kind;
         let Some(kind) = kind else { return Some(None) };
-        let bytes = std::fs::read(self.logo_path(org, kind)).ok()?;
+        let bytes = std::fs::read(self.logo_path(secret, org, kind)).ok()?;
         index.touch(org, now);
-        Some(Some(Logo { mime: kind.mime(), bytes }))
+        Some(Some(Logo {
+            mime: kind.mime(),
+            bytes,
+        }))
     }
 
     fn save_index(&self, index: &Index) {
-        if let Ok(json) = serde_json::to_vec(index) {
-            if let Err(e) = write_atomic(&self.dir.join(INDEX_FILE), &json) {
-                eprintln!("mindy: could not save the logo index: {e}");
-            }
+        let Some(secret) = &self.secret else { return };
+        let result = serde_json::to_vec(index)
+            .map_err(|e| AppError::Storage(e.to_string()))
+            .and_then(|json| seal_index(secret, &json))
+            .and_then(|sealed| write_atomic(&self.dir.join(INDEX_FILE), &sealed));
+        if let Err(e) = result {
+            crate::logging::log_error("-", crate::logging::Stage::Logos, &e);
         }
     }
 
     fn remove_files(&self, domain: &str) {
+        let Some(secret) = self.secret.as_ref() else {
+            return;
+        };
         for suffix in [".png", ".toast.png", ".svg"] {
-            let _ = std::fs::remove_file(self.path(domain, suffix));
+            let _ = std::fs::remove_file(self.path(secret, domain, suffix));
         }
     }
 
     /// Records the outcome of a lookup (a miss too) and returns the logo.
     fn store(&self, org: &str, found: Option<Found>, now: u64) -> Option<Logo> {
+        let secret = self.secret.as_ref()?;
         let _ = std::fs::create_dir_all(&self.dir);
         self.remove_files(org);
         let (kind, logo) = match found {
             Some(Found::Raster(png)) => {
                 if let Some(toast) = toast_png(&png) {
-                    let _ = std::fs::write(self.path(org, ".toast.png"), toast);
+                    let _ = std::fs::write(self.path(secret, org, ".toast.png"), toast);
                 }
-                (Some(Kind::Png), Some(Logo { mime: Kind::Png.mime(), bytes: png }))
+                (
+                    Some(Kind::Png),
+                    Some(Logo {
+                        mime: Kind::Png.mime(),
+                        bytes: png,
+                    }),
+                )
             }
-            Some(Found::Svg(svg)) => (Some(Kind::Svg), Some(Logo { mime: Kind::Svg.mime(), bytes: svg.into_bytes() })),
+            Some(Found::Svg(svg)) => (
+                Some(Kind::Svg),
+                Some(Logo {
+                    mime: Kind::Svg.mime(),
+                    bytes: svg.into_bytes(),
+                }),
+            ),
             None => (None, None),
         };
-        if let (Some(kind), Some(logo)) = (kind, &logo) {
-            if std::fs::write(self.logo_path(org, kind), &logo.bytes).is_err() {
-                return Some(logo.clone());
-            }
+        if let (Some(kind), Some(logo)) = (kind, &logo)
+            && std::fs::write(self.logo_path(secret, org, kind), &logo.bytes).is_err()
+        {
+            return Some(logo.clone());
         }
         let dropped = {
             let mut index = self.lock_index();
@@ -1062,19 +1176,23 @@ impl BrandLogos {
         logo
     }
 
-    /// The sender's logo, looking the domain up at most once per cache lifetime.
-    /// `None` when the setting is off (nothing is looked up or shown), the
-    /// address has no usable domain or the domain has no logo.
+    /// The logo for a sender address, looking its organisational domain up at
+    /// most once per cache lifetime. `None` (initials) when the setting is off,
+    /// when the address has no usable domain, when the credential store is
+    /// unavailable or when the domain has no logo; in the first three cases
+    /// nothing is looked up and the cache is not consulted. Whether the sender
+    /// was verified is the caller's gate (the row's `senderVerified`).
     pub async fn logo<S: Source>(&self, email: &str, source: &S) -> Option<Logo> {
         if !self.enabled() {
             return None;
         }
-        let (host, org) = email_domains(email)?;
+        let (_, host) = email.trim().rsplit_once('@')?;
+        let org = self.org_of(host)?;
         if let Some(known) = self.cached(&org, now_secs()) {
             return known;
         }
         let gate = {
-            let mut gates = self.gates.lock().unwrap_or_else(|e| e.into_inner());
+            let mut gates = crate::state::lock(&self.gates);
             gates.entry(org.clone()).or_default().clone()
         };
         let result = {
@@ -1088,31 +1206,36 @@ impl BrandLogos {
                 let _permit = self.permits.acquire().await.ok()?;
                 // The setting may have been switched off while waiting for a turn.
                 if self.enabled() {
-                    let found = source.find(&org, &host, &self.enabled).await;
-                    if self.enabled() { self.store(&org, found, now_secs()) } else { None }
+                    let found = source.find(&org, &self.enabled).await;
+                    if self.enabled() {
+                        self.store(&org, found, now_secs())
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
             }
         };
-        let mut gates = self.gates.lock().unwrap_or_else(|e| e.into_inner());
+        let mut gates = crate::state::lock(&self.gates);
         if gates.get(&org).is_some_and(|g| Arc::strong_count(g) <= 2) {
             gates.remove(&org);
         }
         result
     }
 
-    /// Path of the cached raster logo prepared for a toast; never fetches.
-    pub fn cached_toast_png(&self, email: &str) -> Option<PathBuf> {
+    /// Path of the cached raster logo prepared for a toast; never fetches, and
+    /// only for a verified, non-Junk message like [`logo`](Self::logo).
+    pub fn cached_toast_png(&self, check: &SenderCheck) -> Option<PathBuf> {
         if !self.enabled() {
             return None;
         }
-        let (_, org) = email_domains(email)?;
+        let org = self.org_for(check)?;
         let kind = self.lock_index().fresh(&org, now_secs())?.kind;
         if kind != Some(Kind::Png) {
             return None;
         }
-        let path = self.path(&org, ".toast.png");
+        let path = self.path(self.secret.as_ref()?, &org, ".toast.png");
         path.is_file().then_some(path)
     }
 
@@ -1123,14 +1246,7 @@ impl BrandLogos {
         for domain in &domains {
             self.remove_files(domain);
         }
-        if let Ok(entries) = std::fs::read_dir(&self.dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() && path.extension().is_some_and(|x| x == "png" || x == "svg" || x == "json") {
-                    let _ = std::fs::remove_file(path);
-                }
-            }
-        }
+        wipe_files(&self.dir);
         *index = Index::default();
         Ok(())
     }
@@ -1138,42 +1254,17 @@ impl BrandLogos {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn site_icons_cannot_cross_a_nested_private_suffix() {
-        let scope = Scope::Within("amazonaws.com");
-        let home = url::Url::parse("https://amazonaws.com/").unwrap();
-        let icon = url::Url::parse("https://tenant.s3.amazonaws.com/icon.png").unwrap();
-        assert_eq!(
-            registrable_domain(icon.host_str().unwrap()).as_deref(),
-            Some("tenant.s3.amazonaws.com")
-        );
-        assert!(!scope.allows(&icon));
-        assert!(next_hop(&home, icon.as_str(), 0, scope).is_err());
-        let ok = url::Url::parse("https://www.amazonaws.com/favicon.ico").unwrap();
-        assert!(scope.allows(&ok));
-    }
-
     use super::*;
+    use crate::test_support::TempDir;
     use std::sync::atomic::AtomicUsize;
 
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-logos-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     fn png(w: u32, h: u32) -> Vec<u8> {
-        encode_png(&DynamicImage::ImageRgba8(RgbaImage::from_pixel(w, h, Rgba([200, 30, 30, 255])))).unwrap()
+        encode_png(&DynamicImage::ImageRgba8(RgbaImage::from_pixel(
+            w,
+            h,
+            Rgba([200, 30, 30, 255]),
+        )))
+        .unwrap()
     }
 
     struct Fake {
@@ -1183,7 +1274,10 @@ mod tests {
 
     impl Fake {
         fn new(result: Option<Found>) -> Self {
-            Self { calls: AtomicUsize::new(0), result }
+            Self {
+                calls: AtomicUsize::new(0),
+                result,
+            }
         }
         fn calls(&self) -> usize {
             self.calls.load(Ordering::SeqCst)
@@ -1191,31 +1285,269 @@ mod tests {
     }
 
     impl Source for Fake {
-        fn find<'a>(&'a self, _org: &'a str, _host: &'a str, _live: &'a AtomicBool) -> impl Future<Output = Option<Found>> + Send + 'a {
-            async move {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                tokio::task::yield_now().await;
-                self.result.clone()
-            }
+        async fn find(&self, _org: &str, _live: &AtomicBool) -> Option<Found> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            self.result.clone()
         }
     }
 
+    struct Fixed([u8; KEY_LEN]);
+
+    impl KeyProvider for Fixed {
+        fn key(&self) -> AppResult<[u8; KEY_LEN]> {
+            Ok(self.0)
+        }
+    }
+
+    struct Unavailable;
+
+    impl KeyProvider for Unavailable {
+        fn key(&self) -> AppResult<[u8; KEY_LEN]> {
+            Err(AppError::Secret("credential store unavailable".into()))
+        }
+    }
+
+    fn fixed(byte: u8) -> Arc<dyn KeyProvider> {
+        Arc::new(Fixed([byte; KEY_LEN]))
+    }
+
     fn logos(dir: &TempDir) -> BrandLogos {
-        BrandLogos::new(&dir.0, &dir.0.join("logos"))
+        BrandLogos::new(&dir.0, &dir.0.join("logos"), fixed(7))
+    }
+
+    /// The authserv-id the test account has learned.
+    const AUTHSERV: &str = "mx.test";
+
+    /// A message the receiving server authenticated for the address's domain.
+    fn ok(email: &str) -> SenderCheck {
+        let host = email.rsplit_once('@').map_or("", |(_, h)| h);
+        let raw = format!(
+            "Authentication-Results: mx.test; dmarc=pass header.from={host}\r\nFrom: {email}\r\n\r\n"
+        );
+        SenderCheck::from_headers(raw.as_bytes(), false, Some(AUTHSERV))
+    }
+
+    /// The same message sitting in the Junk folder.
+    fn junk(email: &str) -> SenderCheck {
+        let host = email.rsplit_once('@').map_or("", |(_, h)| h);
+        let raw = format!(
+            "Authentication-Results: mx.test; dmarc=pass header.from={host}\r\nFrom: {email}\r\n\r\n"
+        );
+        SenderCheck::from_headers(raw.as_bytes(), true, Some(AUTHSERV))
+    }
+
+    /// A spoofed message: the server says the sender failed DMARC.
+    fn spoofed(email: &str) -> SenderCheck {
+        let host = email.rsplit_once('@').map_or("", |(_, h)| h);
+        let raw = format!(
+            "Authentication-Results: mx.test; dmarc=fail header.from={host}\r\nAuthentication-Results: mx.test; dmarc=pass header.from={host}\r\nFrom: {email}\r\n\r\n"
+        );
+        SenderCheck::from_headers(raw.as_bytes(), false, Some(AUTHSERV))
+    }
+
+    #[tokio::test]
+    async fn the_toast_logo_is_gated_by_the_message_verdict_and_never_fetches() {
+        let dir = TempDir::new();
+        let logos = logos(&dir);
+        let source = Fake::new(Some(Found::Raster(png(64, 64))));
+        let email = "billing@bank.example";
+        let unverified = [
+            ("spoofed", spoofed(email)),
+            ("junk", junk(email)),
+            ("header unavailable", SenderCheck::unverified(false)),
+            (
+                "no authentication results",
+                SenderCheck::from_headers(
+                    format!("From: {email}\r\n\r\n").as_bytes(),
+                    false,
+                    Some(AUTHSERV),
+                ),
+            ),
+            (
+                "authserv-id not learned",
+                SenderCheck::from_headers(
+                    format!(
+                        "Authentication-Results: mx.test; dmarc=pass header.from=bank.example\r\nFrom: {email}\r\n\r\n"
+                    )
+                    .as_bytes(),
+                    false,
+                    None,
+                ),
+            ),
+        ];
+        for (label, check) in &unverified {
+            assert!(logos.cached_toast_png(check).is_none(), "{label}");
+        }
+        assert_eq!(source.calls(), 0, "a toast never looks anything up");
+        // The row's gate (senderVerified) let this address through: the lookup is
+        // by organisational domain and the logo is cached for it...
+        assert!(logos.logo(email, &source).await.is_some());
+        assert_eq!(source.calls(), 1);
+        assert!(logos.cached_toast_png(&ok(email)).is_some());
+        // ...but the toast still gets it only for a verified message outside Junk.
+        for (label, check) in &unverified {
+            assert!(logos.cached_toast_png(check).is_none(), "{label}");
+        }
+        assert_eq!(source.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn lookups_use_the_registrable_domain_only() {
+        struct Spy(Mutex<Vec<String>>);
+        impl Source for Spy {
+            async fn find(&self, org: &str, _live: &AtomicBool) -> Option<Found> {
+                self.0.lock().unwrap().push(org.to_string());
+                None
+            }
+        }
+        let dir = TempDir::new();
+        let logos = logos(&dir);
+        let spy = Spy(Mutex::new(Vec::new()));
+        logos.logo("alerts@mail.eu.shop.example.com", &spy).await;
+        logos.logo("x@tenant.github.io", &spy).await;
+        assert_eq!(
+            *spy.0.lock().unwrap(),
+            vec!["example.com", "tenant.github.io"]
+        );
+        assert_eq!(bimi_name("example.com"), "default._bimi.example.com");
+    }
+
+    #[tokio::test]
+    async fn the_index_on_disk_is_encrypted_and_hides_the_domains() {
+        let dir = TempDir::new();
+        let logos = logos(&dir);
+        let source = Fake::new(Some(Found::Raster(png(64, 64))));
+        assert!(logos.logo("a@secret-bank.example", &source).await.is_some());
+        let folder = dir.0.join("logos");
+        let index = std::fs::read(folder.join(INDEX_FILE)).unwrap();
+        assert!(index.starts_with(INDEX_MAGIC));
+        assert!(
+            serde_json::from_slice::<serde_json::Value>(&index).is_err(),
+            "not JSON"
+        );
+        let needle = b"secret-bank";
+        assert!(
+            !index.windows(needle.len()).any(|w| w == needle),
+            "domain readable in the index"
+        );
+        // File names do not reveal the domain either: they differ with the secret.
+        let names = |d: &Path| -> Vec<String> {
+            let mut v: Vec<String> = std::fs::read_dir(d)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        let other = TempDir::new();
+        let other_logos = BrandLogos::new(&other.0, &other.0.join("logos"), fixed(9));
+        assert!(
+            other_logos
+                .logo("a@secret-bank.example", &source)
+                .await
+                .is_some()
+        );
+        assert_ne!(names(&folder), names(&other.0.join("logos")));
+        let plain_stem: String = Sha256::digest(b"secret-bank.example")
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert!(!names(&folder).iter().any(|n| n.starts_with(&plain_stem)));
+    }
+
+    #[tokio::test]
+    async fn a_plain_tampered_or_foreign_index_is_discarded_with_its_logos() {
+        let dir = TempDir::new();
+        let source = Fake::new(Some(Found::Raster(png(64, 64))));
+        let first = logos(&dir);
+        assert!(first.logo("a@one.example", &source).await.is_some());
+        let folder = dir.0.join("logos");
+        let index_path = folder.join(INDEX_FILE);
+        let populated = || std::fs::read_dir(&folder).unwrap().flatten().count();
+        assert!(populated() >= 3, "index, logo and toast logo");
+
+        // Another secret cannot read it: starts empty and wipes.
+        let foreign = BrandLogos::new(&dir.0, &folder, fixed(9));
+        assert_eq!(populated(), 0);
+        assert!(foreign.lock_index().entries.is_empty());
+
+        // A tampered file fails authentication.
+        let again = logos(&dir);
+        assert!(again.logo("a@one.example", &source).await.is_some());
+        let mut tampered = std::fs::read(&index_path).unwrap();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 1;
+        std::fs::write(&index_path, &tampered).unwrap();
+        let after = logos(&dir);
+        assert!(after.lock_index().entries.is_empty());
+        assert_eq!(populated(), 0);
+
+        // The older plain-JSON index is not trusted or read.
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            &index_path,
+            br#"{"entries":{"one.example":{"kind":"png","fetched":1,"used":1}}}"#,
+        )
+        .unwrap();
+        std::fs::write(folder.join("0123456789abcdef.png"), b"old").unwrap();
+        let upgraded = logos(&dir);
+        assert!(upgraded.lock_index().entries.is_empty());
+        assert_eq!(populated(), 0);
+    }
+
+    #[tokio::test]
+    async fn without_the_credential_store_nothing_is_cached_shown_or_looked_up() {
+        let dir = TempDir::new();
+        let logos = BrandLogos::new(&dir.0, &dir.0.join("logos"), Arc::new(Unavailable));
+        let source = Fake::new(Some(Found::Raster(png(64, 64))));
+        assert!(logos.logo("a@one.example", &source).await.is_none());
+        assert!(logos.cached_toast_png(&ok("a@one.example")).is_none());
+        assert_eq!(source.calls(), 0);
+        assert!(!dir.0.join("logos").exists());
     }
 
     #[test]
     fn domains_reduce_to_the_registrable_domain() {
-        assert_eq!(registrable_domain("mail.github.com").as_deref(), Some("github.com"));
-        assert_eq!(registrable_domain("GitHub.com.").as_deref(), Some("github.com"));
-        assert_eq!(registrable_domain("a.b.c.example.org").as_deref(), Some("example.org"));
-        assert_eq!(registrable_domain("bancos.galicia.com.ar").as_deref(), Some("galicia.com.ar"));
-        assert_eq!(registrable_domain("news.bbc.co.uk").as_deref(), Some("bbc.co.uk"));
-        assert_eq!(registrable_domain("mail.example.com.ar").as_deref(), Some("example.com.ar"));
-        assert_eq!(registrable_domain("example.co.uk").as_deref(), Some("example.co.uk"));
+        assert_eq!(
+            registrable_domain("mail.github.com").as_deref(),
+            Some("github.com")
+        );
+        assert_eq!(
+            registrable_domain("GitHub.com.").as_deref(),
+            Some("github.com")
+        );
+        assert_eq!(
+            registrable_domain("a.b.c.example.org").as_deref(),
+            Some("example.org")
+        );
+        assert_eq!(
+            registrable_domain("bancos.galicia.com.ar").as_deref(),
+            Some("galicia.com.ar")
+        );
+        assert_eq!(
+            registrable_domain("news.bbc.co.uk").as_deref(),
+            Some("bbc.co.uk")
+        );
+        assert_eq!(
+            registrable_domain("mail.example.com.ar").as_deref(),
+            Some("example.com.ar")
+        );
+        assert_eq!(
+            registrable_domain("example.co.uk").as_deref(),
+            Some("example.co.uk")
+        );
         // Private suffixes: tenants are separate registrants.
-        assert_eq!(registrable_domain("tenant.github.io").as_deref(), Some("tenant.github.io"));
-        assert_eq!(registrable_domain("www.tenant.github.io").as_deref(), Some("tenant.github.io"));
+        assert_eq!(
+            registrable_domain("tenant.github.io").as_deref(),
+            Some("tenant.github.io")
+        );
+        assert_eq!(
+            registrable_domain("www.tenant.github.io").as_deref(),
+            Some("tenant.github.io")
+        );
         assert_eq!(registrable_domain("github.io"), None);
         assert_eq!(registrable_domain("com.ar"), None);
         assert_eq!(registrable_domain("co.uk"), None);
@@ -1228,21 +1560,23 @@ mod tests {
     }
 
     #[test]
-    fn email_domains_take_the_part_after_the_last_at() {
-        assert_eq!(email_domains(" <No.Reply@Mail.GitHub.com> "), Some(("mail.github.com".into(), "github.com".into())));
-        assert_eq!(email_domains("x@y@shop.example.com"), Some(("shop.example.com".into(), "example.com".into())));
-        assert_eq!(email_domains("nobody"), None);
-        assert_eq!(email_domains("me@localhost"), None);
-    }
-
-    #[test]
     fn bimi_records_are_parsed() {
-        assert_eq!(parse_bimi("v=BIMI1; l=https://x.example/logo.svg; a=https://x.example/vmc.pem").as_deref(), Some("https://x.example/logo.svg"));
-        assert_eq!(parse_bimi(" V=bimi1 ;L=https://x.example/a.svg;").as_deref(), Some("https://x.example/a.svg"));
+        assert_eq!(
+            parse_bimi("v=BIMI1; l=https://x.example/logo.svg; a=https://x.example/vmc.pem")
+                .as_deref(),
+            Some("https://x.example/logo.svg")
+        );
+        assert_eq!(
+            parse_bimi(" V=bimi1 ;L=https://x.example/a.svg;").as_deref(),
+            Some("https://x.example/a.svg")
+        );
         assert_eq!(parse_bimi("v=BIMI1; l="), None); // the domain declined
-        assert_eq!(parse_bimi("v=BIMI1; l=http://x.example/a.svg"), None);
-        assert_eq!(parse_bimi("v=BIMI1; l=https://user@x.example/a.svg"), None);
-        assert_eq!(parse_bimi("v=BIMI1; l=data:image/svg+xml,<svg/>"), None);
+        assert_eq!(parse_bimi("v=BIMI1; l=not a url"), None);
+        // Whether an address may be fetched is safe_http's decision (see its tests).
+        assert_eq!(
+            parse_bimi("v=BIMI1; l=http://x.example/a.svg").as_deref(),
+            Some("http://x.example/a.svg")
+        );
         assert_eq!(parse_bimi("l=https://x.example/a.svg; v=BIMI1"), None);
         assert_eq!(parse_bimi("v=spf1 -all"), None);
         assert_eq!(parse_bimi("v=BIMI1; a=https://x.example/vmc.pem"), None);
@@ -1253,7 +1587,14 @@ mod tests {
         let svg = r##"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" baseProfile="tiny-ps"><title>Acme</title><defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></defs><g fill="url(#g)"><path d="M0 0h10v10z" fill-rule="evenodd"/><circle cx="5" cy="5" r="3" stroke="#000"/></g></svg>"##;
         let clean = sanitize_svg(svg).unwrap();
         assert!(clean.starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" baseProfile="tiny-ps">"#), "{clean}");
-        for kept in ["<title>Acme</title>", "<linearGradient id=\"g\">", "<stop offset=\"0\" stop-color=\"#fff\"/>", "fill=\"url(#g)\"", "<path d=\"M0 0h10v10z\" fill-rule=\"evenodd\"/>", "<circle cx=\"5\""] {
+        for kept in [
+            "<title>Acme</title>",
+            "<linearGradient id=\"g\">",
+            "<stop offset=\"0\" stop-color=\"#fff\"/>",
+            "fill=\"url(#g)\"",
+            "<path d=\"M0 0h10v10z\" fill-rule=\"evenodd\"/>",
+            "<circle cx=\"5\"",
+        ] {
             assert!(clean.contains(kept), "{kept} missing from {clean}");
         }
         assert!(clean.ends_with("</svg>"));
@@ -1275,12 +1616,31 @@ mod tests {
             <linearGradient id="m" href="http://evil.example/g"/>
         </svg>"##;
         let clean = sanitize_svg(svg).unwrap();
-        for bad in ["script", "foreignObject", "alert", "evil", "style", "<image", "<use", "<a ", "onload", "onclick", "javascript", "div", "xlink", "&#", "id=\"a b\""] {
+        for bad in [
+            "script",
+            "foreignObject",
+            "alert",
+            "evil",
+            "style",
+            "<image",
+            "<use",
+            "<a ",
+            "onload",
+            "onclick",
+            "javascript",
+            "div",
+            "xlink",
+            "&#",
+            "id=\"a b\"",
+        ] {
             assert!(!clean.contains(bad), "{bad} survived in {clean}");
         }
         assert!(clean.contains("stroke=\"url(#ok)\""), "{clean}");
         assert!(clean.contains("<rect width=\"5\" height=\"5\""), "{clean}");
-        assert!(clean.contains("<linearGradient id=\"l\" href=\"#other\"/>"), "{clean}");
+        assert!(
+            clean.contains("<linearGradient id=\"l\" href=\"#other\"/>"),
+            "{clean}"
+        );
         assert!(clean.contains("<linearGradient id=\"m\"/>"), "{clean}");
     }
 
@@ -1290,45 +1650,20 @@ mod tests {
         assert_eq!(sanitize_svg("<svg><g></svg>"), None);
         assert_eq!(sanitize_svg("<svg><g></g>"), None);
         assert_eq!(sanitize_svg("not xml"), None);
-        assert_eq!(sanitize_svg("<!DOCTYPE svg [<!ENTITY x \"y\">]><svg/>"), None);
-        assert_eq!(sanitize_svg(&format!("<svg>{}</svg>", " ".repeat(200 * 1024))), None);
+        assert_eq!(
+            sanitize_svg("<!DOCTYPE svg [<!ENTITY x \"y\">]><svg/>"),
+            None
+        );
+        assert_eq!(
+            sanitize_svg(&format!("<svg>{}</svg>", " ".repeat(200 * 1024))),
+            None
+        );
         // A second root and content after it never reach the output.
         let clean = sanitize_svg("<svg><rect/></svg><svg><circle/></svg><rect/>").unwrap();
-        assert_eq!(clean, "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>");
-    }
-
-    #[test]
-    fn fetches_stay_inside_the_senders_domain() {
-        let url = |s: &str| url::Url::parse(s).unwrap();
-        let site = Scope::Within("example.com.ar");
-        assert!(site.allows(&url("https://example.com.ar/favicon.ico")));
-        assert!(site.allows(&url("https://www.example.com.ar/a.png")));
-        assert!(!site.allows(&url("https://evilexample.com.ar/a.png")));
-        assert!(!site.allows(&url("https://example.com.ar.evil.test/a.png")));
-        assert!(!site.allows(&url("https://com.ar/a.png")));
-        assert!(!site.allows(&url("https://cdn.other.com/a.png")));
-        assert!(!site.allows(&url("https://203.0.113.9/a.png")));
-        assert!(!Scope::Within("tenant.github.io").allows(&url("https://other.github.io/a.png")));
-        assert!(Scope::Within("tenant.github.io").allows(&url("https://tenant.github.io/a.png")));
-        // A site's own redirect inside the domain is followed; one leaving it is not.
-        let here = url("https://example.com.ar/");
-        assert_eq!(next_hop(&here, "https://www.example.com.ar/home", 0, site).unwrap().as_str(), "https://www.example.com.ar/home");
-        assert_eq!(next_hop(&here, "/x", 0, site).unwrap().as_str(), "https://example.com.ar/x");
-        assert!(next_hop(&here, "https://evil.test/", 0, site).is_err());
-        assert!(next_hop(&here, "https://example.com.ar.evil.test/", 0, site).is_err());
-        assert!(next_hop(&here, "http://example.com.ar/", 0, site).is_err());
-        assert!(next_hop(&here, "/x", crate::signature_images::MAX_REDIRECTS, site).is_err());
-    }
-
-    #[test]
-    fn a_bimi_logo_url_may_be_anywhere_but_its_redirects_stay_on_its_host() {
-        let logo = url::Url::parse("https://assets.cdn-host.test/bimi/logo.svg").unwrap();
-        let scope = Scope::Host("assets.cdn-host.test");
-        assert!(scope.allows(&logo));
-        assert!(next_hop(&logo, "/other.svg", 0, scope).is_ok());
-        assert!(next_hop(&logo, "https://elsewhere.test/logo.svg", 0, scope).is_err());
-        assert!(next_hop(&logo, "https://sub.assets.cdn-host.test/logo.svg", 0, scope).is_err());
-        assert!(next_hop(&logo, "https://cdn-host.test/logo.svg", 0, scope).is_err());
+        assert_eq!(
+            clean,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>"
+        );
     }
 
     #[tokio::test]
@@ -1336,7 +1671,11 @@ mod tests {
         let dir = TempDir::new();
         let logos = logos(&dir);
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
-        let held = logos.permits.acquire_many(MAX_CONCURRENT as u32).await.unwrap();
+        let held = logos
+            .permits
+            .acquire_many(MAX_CONCURRENT as u32)
+            .await
+            .unwrap();
         let waiting = logos.logo("a@slow.example", &source);
         let switch = async {
             logos.set_enabled(false).unwrap();
@@ -1345,7 +1684,7 @@ mod tests {
         let (result, ()) = tokio::join!(waiting, switch);
         assert!(result.is_none());
         assert_eq!(source.calls(), 0);
-        assert!(logos.cached_toast_png("a@slow.example").is_none());
+        assert!(logos.cached_toast_png(&ok("a@slow.example")).is_none());
     }
 
     #[test]
@@ -1362,13 +1701,22 @@ mod tests {
             <link rel="icon" href="/big.png" sizes="96x96">
             </head></html>"#;
         let base = url::Url::parse("https://www.example.com/app/").unwrap();
-        let links: Vec<(String, u32)> = icon_links(html, &base).into_iter().map(|l| (l.url, l.size)).collect();
+        let links: Vec<(String, u32)> = icon_links(html, &base)
+            .into_iter()
+            .map(|l| (l.url, l.size))
+            .collect();
         assert_eq!(
             links,
             vec![
                 ("https://cdn.example.com/apple.png".to_string(), 180),
                 ("https://www.example.com/big.png".to_string(), 96),
-                ("https://www.example.com/app/favicon-plain.ico".to_string(), 0),
+                (
+                    "https://www.example.com/app/favicon-plain.ico".to_string(),
+                    0
+                ),
+                // Not filtered here: safe_http refuses these when they are fetched.
+                ("http://example.com/insecure.png".to_string(), 0),
+                ("data:image/png;base64,AAAA".to_string(), 0),
                 ("https://www.example.com/small.png".to_string(), 16),
             ]
         );
@@ -1387,7 +1735,13 @@ mod tests {
         assert!(normalize_raster(b"<html>not an image</html>").is_none());
         let toast = image::load_from_memory(&toast_png(&small).unwrap()).unwrap();
         assert_eq!((toast.width(), toast.height()), (128, 128));
-        assert!(matches!(process_icon(b"<svg xmlns='http://www.w3.org/2000/svg'><rect/></svg>", "image/svg+xml"), Some((_, Found::Svg(_)))));
+        assert!(matches!(
+            process_icon(
+                b"<svg xmlns='http://www.w3.org/2000/svg'><rect/></svg>",
+                "image/svg+xml"
+            ),
+            Some((_, Found::Svg(_)))
+        ));
         assert!(process_icon(b"<html></html>", "text/html").is_none());
     }
 
@@ -1410,9 +1764,18 @@ mod tests {
         index.insert("b.com", None, 20, 3);
         index.insert("c.com", Some(Kind::Svg), 30, 3);
         index.touch("a.com", 40);
-        assert_eq!(index.insert("d.com", None, 50, 3), vec!["b.com".to_string()]);
-        assert_eq!(index.entries.keys().cloned().collect::<Vec<_>>(), ["a.com", "c.com", "d.com"]);
-        assert_eq!(index.insert("e.com", None, 60, 3), vec!["c.com".to_string()]);
+        assert_eq!(
+            index.insert("d.com", None, 50, 3),
+            vec!["b.com".to_string()]
+        );
+        assert_eq!(
+            index.entries.keys().cloned().collect::<Vec<_>>(),
+            ["a.com", "c.com", "d.com"]
+        );
+        assert_eq!(
+            index.insert("e.com", None, 60, 3),
+            vec!["c.com".to_string()]
+        );
     }
 
     #[tokio::test]
@@ -1425,9 +1788,9 @@ mod tests {
         assert!(first.data_uri().starts_with("data:image/png;base64,"));
         assert!(logos.logo("b@example.com", &source).await.is_some());
         assert_eq!(source.calls(), 1);
-        assert!(logos.cached_toast_png("c@example.com").is_some());
+        assert!(logos.cached_toast_png(&ok("c@example.com")).is_some());
         // A new process reads the same cache.
-        let again = BrandLogos::new(&dir.0, &dir.0.join("logos"));
+        let again = BrandLogos::new(&dir.0, &dir.0.join("logos"), fixed(7));
         assert!(again.logo("a@example.com", &source).await.is_some());
         assert_eq!(source.calls(), 1);
     }
@@ -1440,14 +1803,16 @@ mod tests {
         assert!(logos.logo("a@nologo.example", &source).await.is_none());
         assert!(logos.logo("a@nologo.example", &source).await.is_none());
         assert_eq!(source.calls(), 1);
-        assert!(logos.cached_toast_png("a@nologo.example").is_none());
+        assert!(logos.cached_toast_png(&ok("a@nologo.example")).is_none());
     }
 
     #[tokio::test]
     async fn concurrent_requests_for_one_domain_share_one_lookup() {
         let dir = TempDir::new();
         let logos = logos(&dir);
-        let source = Fake::new(Some(Found::Svg("<svg xmlns=\"http://www.w3.org/2000/svg\"/>".into())));
+        let source = Fake::new(Some(Found::Svg(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".into(),
+        )));
         let (a, b, c) = tokio::join!(
             logos.logo("a@x.example", &source),
             logos.logo("b@x.example", &source),
@@ -1457,7 +1822,7 @@ mod tests {
         assert_eq!(source.calls(), 1);
         assert_eq!(a.unwrap().mime, "image/svg+xml");
         // SVG logos are for the interface only.
-        assert!(logos.cached_toast_png("a@x.example").is_none());
+        assert!(logos.cached_toast_png(&ok("a@x.example")).is_none());
     }
 
     #[tokio::test]
@@ -1470,10 +1835,10 @@ mod tests {
         assert!(!logos.enabled());
         assert!(logos.logo("a@one.example", &source).await.is_none());
         assert!(logos.logo("a@two.example", &source).await.is_none());
-        assert!(logos.cached_toast_png("a@one.example").is_none());
+        assert!(logos.cached_toast_png(&ok("a@one.example")).is_none());
         assert_eq!(source.calls(), 1);
         // The choice survives a restart, and turning it on shows the cache again.
-        let restarted = BrandLogos::new(&dir.0, &dir.0.join("logos"));
+        let restarted = BrandLogos::new(&dir.0, &dir.0.join("logos"), fixed(7));
         assert!(!restarted.enabled());
         restarted.set_enabled(true).unwrap();
         assert!(restarted.logo("a@one.example", &source).await.is_some());
@@ -1487,7 +1852,10 @@ mod tests {
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
         assert!(logos.logo("a@one.example", &source).await.is_some());
         logos.clear().unwrap();
-        let left: Vec<_> = std::fs::read_dir(dir.0.join("logos")).unwrap().flatten().collect();
+        let left: Vec<_> = std::fs::read_dir(dir.0.join("logos"))
+            .unwrap()
+            .flatten()
+            .collect();
         assert!(left.is_empty(), "{left:?}");
         assert!(logos.logo("a@one.example", &source).await.is_some());
         assert_eq!(source.calls(), 2);

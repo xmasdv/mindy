@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { userMessage } from "./errors";
 import { mockInvoke } from "./mock";
 import {
   appliedPartially,
@@ -34,14 +35,14 @@ describe("create rule dialog prefill", () => {
     const from = [{ name: "Grace", email: "grace@navy.example" }];
     const to = [{ name: null, email: "me@mindy.test" }];
     expect(seedFromMessage({ from, to }, "demo-1")).toEqual({ accountId: "demo-1", from: "grace@navy.example", to: "me@mindy.test" });
-    // Rows of a combined view carry their own account.
-    expect(seedFromMessage({ from, accountId: "demo-2" }, "demo-1")).toEqual({ accountId: "demo-2", from: "grace@navy.example", to: null });
+    // The seed's account is the row's own, never the open folder's (a combined view has none).
+    expect(seedFromMessage({ from }, "demo-2")).toEqual({ accountId: "demo-2", from: "grace@navy.example", to: null });
   });
 
   it("offers no rule for a message without addresses or account", () => {
     expect(seedFromMessage({ from: [] }, "demo-1")).toBeNull();
     expect(seedFromMessage({ from: [{ name: null, email: " " }], to: [] }, "demo-1")).toBeNull();
-    expect(seedFromMessage({ from: [{ name: null, email: "a@b.c" }] }, null)).toBeNull();
+    expect(seedFromMessage({ from: [{ name: null, email: "a@b.c" }] }, "")).toBeNull();
   });
 
   it("starts on the sender ('Remitente'), offers the recipient too, and prefills the matching address", () => {
@@ -106,12 +107,14 @@ describe("rule editor and list helpers", () => {
   it("validates a rule being edited", () => {
     const ok: Rule = { ...emptyRule("a"), name: "N", conditions: [{ field: "from", op: "contains", value: "x" }], actions: [{ type: "move", folder: "F" }] };
     expect(ruleProblem(ok)).toBeNull();
-    expect(ruleProblem({ ...ok, name: " " })).toBe("Give the rule a name.");
-    expect(ruleProblem({ ...ok, conditions: [{ field: "from", op: "contains", value: " " }] })).toBe("Every condition needs a value.");
-    expect(ruleProblem({ ...ok, actions: [] })).toBe("Add at least one action.");
-    expect(ruleProblem({ ...ok, actions: [{ type: "move", folder: "" }] })).toBe("Choose the folder to move to.");
+    // Problems are typed (the backend's own codes) and worded only by errors.ts.
+    expect(ruleProblem({ ...ok, name: " " })).toEqual({ kind: "invalid", detail: "rule_name" });
+    expect(ruleProblem({ ...ok, conditions: [{ field: "from", op: "contains", value: " " }] })).toEqual({ kind: "invalid", detail: "rule_condition_value" });
+    expect(ruleProblem({ ...ok, conditions: [] })).toEqual({ kind: "invalid", detail: "rule_conditions" });
+    expect(ruleProblem({ ...ok, actions: [] })).toEqual({ kind: "invalid", detail: "rule_actions" });
+    expect(ruleProblem({ ...ok, actions: [{ type: "move", folder: "" }] })).toEqual({ kind: "invalid", detail: "rule_move_folder" });
     locale.value = "es-419";
-    expect(ruleProblem({ ...ok, name: "" })).toBe("Ponle un nombre a la regla.");
+    expect(userMessage(ruleProblem({ ...ok, name: "" }))).toBe("Ponle un nombre a la regla (hasta 100 caracteres).");
   });
 
   it("reorders with the arrows and by dropping, refusing impossible moves", () => {
@@ -151,11 +154,11 @@ describe("rule editor and list helpers", () => {
   });
 
   it("reports a partial run and copied-but-not-removed messages", () => {
-    const partial = { matched: 3, moved: 1, markedDeleted: 1, errors: ["could not move to Bob: NO"] };
+    const partial = { matched: 3, moved: 1, markedDeleted: 1, errors: [{ kind: "move" as const, cause: { kind: "refused" as const } }] };
     expect(appliedPartially(partial)).toBe(true);
     expect(appliedPartially({ errors: [] })).toBe(false);
     expect(appliedText(partial)).toBe(
-      "Rule applied to 3 existing messages (1 moved). 1 copied but still marked as deleted in the Inbox. Some actions failed: could not move to Bob: NO",
+      "Rule applied to 3 existing messages (1 moved). 1 copied but still marked as deleted in the Inbox. Some actions failed: Couldn't move the messages: The server refused the request.",
     );
     expect(appliedText({ matched: 1, moved: 1, markedDeleted: 0, errors: [] })).toBe("Rule applied to 1 existing message (1 moved).");
   });
@@ -186,12 +189,12 @@ describe("browser preview rules (settings list)", () => {
   it("rejects invalid input and leaves the stored list unchanged", async () => {
     const saved = (await mockInvoke("save_rule", { rule: quick("demo-1", "keep@x.com", "Receipts") })) as Rule;
     const before = await mockInvoke("list_rules", { accountId: "demo-1" });
-    await expect(mockInvoke("save_rule", { rule: { ...saved, name: " " } })).rejects.toBe("Give the rule a name (up to 100 characters)");
-    await expect(mockInvoke("save_rule", { rule: { ...saved, conditions: [] } })).rejects.toBe("A rule needs between 1 and 10 conditions");
-    await expect(mockInvoke("save_rule", { rule: { ...saved, actions: [{ type: "move", folder: " " }] } })).rejects.toBe("Choose the folder to move to");
-    await expect(mockInvoke("save_rule", { rule: { ...saved, id: "nope" } })).rejects.toBe("Rule not found");
-    await expect(mockInvoke("reorder_rules", { accountId: "demo-1", ids: ["nope"] })).rejects.toBe("The new order must list every rule once");
-    await expect(mockInvoke("delete_rule", { accountId: "demo-1", id: "nope" })).rejects.toBe("Rule not found");
+    await expect(mockInvoke("save_rule", { rule: { ...saved, name: " " } })).rejects.toMatchObject({ kind: "invalid", detail: "rule_name" });
+    await expect(mockInvoke("save_rule", { rule: { ...saved, conditions: [] } })).rejects.toMatchObject({ kind: "invalid", detail: "rule_conditions" });
+    await expect(mockInvoke("save_rule", { rule: { ...saved, actions: [{ type: "move", folder: " " }] } })).rejects.toMatchObject({ kind: "invalid", detail: "rule_move_folder" });
+    await expect(mockInvoke("save_rule", { rule: { ...saved, id: "nope" } })).rejects.toMatchObject({ kind: "invalid", detail: "rule_not_found" });
+    await expect(mockInvoke("reorder_rules", { accountId: "demo-1", ids: ["nope"] })).rejects.toMatchObject({ kind: "invalid", detail: "rule_order" });
+    await expect(mockInvoke("delete_rule", { accountId: "demo-1", id: "nope" })).rejects.toMatchObject({ kind: "invalid", detail: "rule_not_found" });
     expect(await mockInvoke("list_rules", { accountId: "demo-1" })).toEqual(before);
     await mockInvoke("delete_rule", { accountId: "demo-1", id: saved.id });
   });

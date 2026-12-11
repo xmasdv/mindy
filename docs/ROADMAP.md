@@ -4,28 +4,26 @@ Phases are ordered by dependency, not dates. Items in later phases are intention
 
 | Phase | Status | Theme |
 |---|---|---|
-| 1. MVP preview | Built | Usable always-online multi-account IMAP client |
-| 2. Hardening | Next | Trust, distribution and real-world testing |
+| 1.0 | Current | Usable, safe-by-default, always-online multi-account IMAP client |
+| 2. Hardening | Next (1.1: code-signing certificate) | Trust, distribution and real-world testing |
 | 3. Next features | Planned | Google Calendar and Contacts (with contact photos), more providers |
 | 4. Later | Ideas | Unscheduled |
 
-## Phase 1: MVP preview (built)
+## Released in 1.0
 
 Implemented and documented in the [user guide](USER_GUIDE.md):
 
-- Generic IMAP/SMTP password accounts and Gmail OAuth (PKCE loopback, XOAUTH2); credentials in the OS credential store.
-- Folder tree with unread badges, unified **All inboxes**, paged lists, server-side search, sanitized reader, newsletter-safe CSS.
-- Remote images blocked by default, per-message approval and trusted senders.
-- Rich-text composer with HTML and plain-text parts, attachments (25 MB), forwards with original attachments; server drafts autosaved to the IMAP Drafts folder.
-- Multiple HTML signatures with per-account defaults; sender identities (aliases).
-- Undo send (five-second delay), in-memory recipient suggestions.
-- Multi-select, drag to folder, archive, junk, move, delete; folder create/rename/delete with protected roles.
-- Print / Save PDF and `.eml` export.
-- IMAP IDLE desktop notifications; clicking one opens the message.
-- Optional encrypted local header index so folders open instantly (headers only, erasable).
-- Light, dark and system themes; English and Español (Latinoamérica); keyboard shortcuts.
-- Signed updater: official releases since 0.1.1 check for updates and install only after you confirm.
-- Unsigned Windows installer built by CI.
+- **Accounts:** generic IMAP/SMTP password accounts and Gmail OAuth (PKCE loopback, XOAUTH2); credentials in the OS credential store; server autodiscovery; edit, delete and reorder accounts in Settings → Accounts.
+- **Reading:** folder tree with unread badges, unified **All inboxes** (Unread, Flagged, search across accounts, with an account chip), paged lists, previews for every message type, server-side search, a sanitized reader that uses the full pane width, newsletter-safe CSS, reply inside the reader.
+- **Folders:** create, rename, move, delete, empty and **Mark all as read**; Trash, Junk, Drafts, Sent and Archive recognized in many languages and mappable per account.
+- **Writing:** rich-text composer with HTML and plain-text parts, attachments (25 MB), forwards with original attachments, server drafts, undo send, in-memory recipient suggestions, several HTML signatures with inline images and sender identities (aliases).
+- **Triage:** multi-select, drag to folders (also across accounts), archive, **Report spam / Not spam**, move, delete with confirmation before any permanent delete, and message rules applied by Mindy while it is open.
+- **Safety:** remote images blocked by default (never in Junk), trusted senders honored only for messages the server verified, warning before deceptive links, attachment name cleaning, risky-type confirmation and Windows security scanning of saved files, sender brand logos (BIMI and site icon) for verified senders only.
+- **Notifications:** IMAP IDLE Windows toasts with Reply, Flag and Delete, an unread badge on the taskbar icon, and clicking one opens the message.
+- **Local data:** optional encrypted header index so folders open instantly (headers only, erasable).
+- **Look and language:** light, dark, system and Brisa themes; English and Español (Latinoamérica); keyboard presets.
+- **Distribution:** server certificates checked with the Windows certificate store; signed updater (official releases check for updates and install only after you confirm); Windows installer built by CI (not yet Authenticode-signed).
+- **Print / Save PDF** and `.eml` export.
 
 ## Phase 2: Hardening
 
@@ -33,9 +31,8 @@ Implemented and documented in the [user guide](USER_GUIDE.md):
 - **Signed releases:** Windows Authenticode signing so SmartScreen stops warning (see [RELEASING.md](RELEASING.md)).
 - **Google OAuth verification** to lift the 100-test-user and 7-day refresh-token limits.
 - **macOS and Linux builds** in CI and official bundles (today they can be built from source but the repository only configures the Windows NSIS target and CI runs on Windows).
-- Run `npm test` in CI (CI currently runs check, build and `cargo test`).
-- Native review of the security-sensitive modules before a stable release.
-- UIDVALIDITY handling in the background watchers.
+- Independent external review of the security-sensitive modules.
+- **AMSI pre-scan** of saved attachments (1.0 hands files to the Windows Attachment Manager; the AMSI pre-scan was deferred).
 
 ## Phase 3: Next
 
@@ -43,7 +40,7 @@ Implemented and documented in the [user guide](USER_GUIDE.md):
 - **Google Calendar** (view and respond to invitations, basic agenda) via Google OAuth.
 - **Google Contacts**, including **contact photos**, feeding recipient suggestions and sender avatars. Contacts would be fetched on demand and held in memory, consistent with the always-online model.
 - **Microsoft OAuth** (Outlook, Microsoft 365).
-- Mark all as read, richer unified views (other folders), and conversation threading, subject to design review.
+- Richer unified views (other folders) and conversation threading, subject to design review.
 
 All Google Calendar and Contacts work depends on a Google Cloud OAuth client and verification for sensitive scopes. See [Gmail testing-mode limits in PRODUCT.md](PRODUCT.md#known-limits).
 

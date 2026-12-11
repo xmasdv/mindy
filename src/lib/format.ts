@@ -1,5 +1,5 @@
 import { tr, currentLocale } from "#lib/locale.svelte";
-import type { Account, Address, DraftRef, Folder, MessageDetail, RemoteImages } from "./types";
+import { refOf, type Account, type Address, type DraftRef, type Folder, type MessageDetail, type MessageRef, type RemoteImages } from "./types";
 
 // ---------- Dates ----------
 
@@ -209,7 +209,9 @@ export interface ComposeDraft {
   inReplyTo: string | null;
   references: string[];
   /** The forwarded message and its attachments; null unless forwarding. */
-  forward: { accountId: string; folder: string; uid: number; attachments: ForwardChip[] } | null;
+  forward: { ref: MessageRef; attachments: ForwardChip[] } | null;
+  /** The message being answered (reply and reply all); its answered flag is set after sending. */
+  source?: MessageRef | null;
   /** Set when the composer resumes a server draft: where it lives, its HTML body, identity and image state. */
   resume?: { draft: DraftRef; html: string; identityId: string | null; remoteImages: RemoteImages } | null;
 }
@@ -283,6 +285,7 @@ export function replyDraft(account: Account, msg: MessageDetail, all: boolean): 
     inReplyTo: msg.messageId,
     references: msg.messageId ? [...msg.references, msg.messageId] : [...msg.references],
     forward: null,
+    source: refOf(msg),
   };
 }
 
@@ -308,9 +311,7 @@ export function forwardDraft(account: Account, msg: MessageDetail): ComposeDraft
     inReplyTo: null,
     references: [],
     forward: {
-      accountId: account.id,
-      folder: msg.folder,
-      uid: msg.uid,
+      ref: refOf(msg),
       attachments: msg.attachments.map((a) => ({ index: a.index, filename: a.filename, size: a.size })),
     },
   };

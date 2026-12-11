@@ -54,7 +54,23 @@ pub struct UnifiedMessage {
 #[serde(rename_all = "camelCase")]
 pub struct UnifiedFailure {
     pub account_id: String,
+    /// English diagnostic for logs; the interface words `kind` and `detail`.
     pub error: String,
+    pub kind: crate::error::ErrorKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl UnifiedFailure {
+    /// The failure of one account, typed like any other IPC error.
+    pub fn of(account_id: String, error: &crate::error::AppError) -> Self {
+        Self {
+            account_id,
+            error: error.to_string(),
+            kind: error.kind(),
+            detail: error.detail(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -88,12 +104,20 @@ pub struct Merged {
 }
 
 fn timestamp(summary: &MessageSummary) -> Option<DateTime<FixedOffset>> {
-    summary.date.as_deref().and_then(|d| DateTime::parse_from_rfc3339(d).ok())
+    summary
+        .date
+        .as_deref()
+        .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
 }
 
 /// Newest first: later date, then higher UID, then account id for a stable
 /// order. Messages without a date count as the oldest.
-pub(crate) fn newest_first(a: &MessageSummary, a_account: &str, b: &MessageSummary, b_account: &str) -> Ordering {
+pub(crate) fn newest_first(
+    a: &MessageSummary,
+    a_account: &str,
+    b: &MessageSummary,
+    b_account: &str,
+) -> Ordering {
     timestamp(b)
         .cmp(&timestamp(a))
         .then_with(|| b.uid.cmp(&a.uid))
@@ -131,7 +155,11 @@ pub fn merge(pages: Vec<AccountPage>, limit: usize) -> Merged {
         more |= offset < page.total;
         offsets.insert(page.account_id.clone(), offset);
     }
-    Merged { messages, offsets, more }
+    Merged {
+        messages,
+        offsets,
+        more,
+    }
 }
 
 /// The cursor for the next call. Accounts that failed keep their previous
@@ -153,14 +181,28 @@ mod tests {
     fn criteria_map_to_fixed_keywords_and_parse_lowercase() {
         assert_eq!(Criterion::Unseen.keyword(), "UNSEEN");
         assert_eq!(Criterion::Flagged.keyword(), "FLAGGED");
-        assert_eq!(serde_json::from_str::<Criterion>("\"unseen\"").unwrap(), Criterion::Unseen);
-        assert_eq!(serde_json::from_str::<Criterion>("\"flagged\"").unwrap(), Criterion::Flagged);
+        assert_eq!(
+            serde_json::from_str::<Criterion>("\"unseen\"").unwrap(),
+            Criterion::Unseen
+        );
+        assert_eq!(
+            serde_json::from_str::<Criterion>("\"flagged\"").unwrap(),
+            Criterion::Flagged
+        );
         assert!(serde_json::from_str::<Criterion>("\"all\"").is_err());
     }
 
     #[test]
     fn search_results_merge_newest_first_and_respect_the_limit() {
-        let a = page("a", 0, 2, vec![msg(5, Some("2025-07-03T00:00:00Z")), msg(1, Some("2025-07-01T00:00:00Z"))]);
+        let a = page(
+            "a",
+            0,
+            2,
+            vec![
+                msg(5, Some("2025-07-03T00:00:00Z")),
+                msg(1, Some("2025-07-01T00:00:00Z")),
+            ],
+        );
         let b = page("b", 0, 1, vec![msg(9, Some("2025-07-02T00:00:00Z"))]);
         let merged = merge(vec![a, b], 2);
         assert_eq!(ids(&merged), ["a:5", "b:9"]);
@@ -178,31 +220,56 @@ mod tests {
             answered: false,
             size: 0,
             preview: None,
+            sender_verified: false,
         }
     }
 
     fn page(id: &str, offset: u32, total: u32, messages: Vec<MessageSummary>) -> AccountPage {
-        AccountPage { account_id: id.into(), offset, total, uid_validity: Some(7), messages }
+        AccountPage {
+            account_id: id.into(),
+            offset,
+            total,
+            uid_validity: Some(7),
+            messages,
+        }
     }
 
     #[test]
     fn every_unified_message_carries_its_folders_uidvalidity() {
         let a = page("a", 0, 1, vec![msg(1, Some("2025-07-01T00:00:00Z"))]);
-        let b = AccountPage { uid_validity: Some(42), ..page("b", 0, 1, vec![msg(2, Some("2025-07-02T00:00:00Z"))]) };
+        let b = AccountPage {
+            uid_validity: Some(42),
+            ..page("b", 0, 1, vec![msg(2, Some("2025-07-02T00:00:00Z"))])
+        };
         let merged = merge(vec![a, b], 10);
-        let validity: Vec<_> = merged.messages.iter().map(|m| (m.account_id.as_str(), m.uid_validity)).collect();
+        let validity: Vec<_> = merged
+            .messages
+            .iter()
+            .map(|m| (m.account_id.as_str(), m.uid_validity))
+            .collect();
         assert_eq!(validity, [("b", Some(42)), ("a", Some(7))]);
         let json = serde_json::to_value(&merged.messages[0]).unwrap();
         assert_eq!(json["uidValidity"], 42);
     }
 
     fn ids(m: &Merged) -> Vec<String> {
-        m.messages.iter().map(|x| format!("{}:{}", x.account_id, x.summary.uid)).collect()
+        m.messages
+            .iter()
+            .map(|x| format!("{}:{}", x.account_id, x.summary.uid))
+            .collect()
     }
 
     #[test]
     fn merges_accounts_newest_first_across_time_zones() {
-        let a = page("a", 0, 2, vec![msg(2, Some("2025-07-01T12:00:00+00:00")), msg(1, Some("2025-07-01T08:00:00+00:00"))]);
+        let a = page(
+            "a",
+            0,
+            2,
+            vec![
+                msg(2, Some("2025-07-01T12:00:00+00:00")),
+                msg(1, Some("2025-07-01T08:00:00+00:00")),
+            ],
+        );
         // 11:00 at -02:00 is 13:00 UTC: newer than a:2.
         let b = page("b", 0, 1, vec![msg(9, Some("2025-07-01T11:00:00-02:00"))]);
         let merged = merge(vec![a, b], 10);
@@ -212,8 +279,25 @@ mod tests {
 
     #[test]
     fn stops_at_the_limit_and_counts_what_each_account_gave() {
-        let a = page("a", 0, 3, vec![msg(3, Some("2025-07-03T00:00:00Z")), msg(2, Some("2025-07-02T00:00:00Z")), msg(1, Some("2025-07-01T00:00:00Z"))]);
-        let b = page("b", 0, 2, vec![msg(6, Some("2025-07-02T12:00:00Z")), msg(5, Some("2025-06-01T00:00:00Z"))]);
+        let a = page(
+            "a",
+            0,
+            3,
+            vec![
+                msg(3, Some("2025-07-03T00:00:00Z")),
+                msg(2, Some("2025-07-02T00:00:00Z")),
+                msg(1, Some("2025-07-01T00:00:00Z")),
+            ],
+        );
+        let b = page(
+            "b",
+            0,
+            2,
+            vec![
+                msg(6, Some("2025-07-02T12:00:00Z")),
+                msg(5, Some("2025-06-01T00:00:00Z")),
+            ],
+        );
         let merged = merge(vec![a, b], 3);
         assert_eq!(ids(&merged), ["a:3", "b:6", "a:2"]);
         assert_eq!(merged.offsets.get("a"), Some(&2));
@@ -238,7 +322,15 @@ mod tests {
 
     #[test]
     fn offsets_start_from_each_accounts_own_offset() {
-        let a = page("a", 40, 42, vec![msg(2, Some("2025-07-01T00:00:00Z")), msg(1, Some("2025-06-01T00:00:00Z"))]);
+        let a = page(
+            "a",
+            40,
+            42,
+            vec![
+                msg(2, Some("2025-07-01T00:00:00Z")),
+                msg(1, Some("2025-06-01T00:00:00Z")),
+            ],
+        );
         let merged = merge(vec![a], 50);
         assert_eq!(merged.offsets.get("a"), Some(&42));
         assert!(!merged.more, "everything was delivered");
@@ -261,8 +353,14 @@ mod tests {
     #[test]
     fn load_more_walks_every_account_to_the_end_without_repeats() {
         let day = |d: u32| Some(format!("2025-07-{d:02}T00:00:00Z"));
-        let a: Vec<_> = (1..=5).rev().map(|d| msg(d, day(d * 2).as_deref())).collect(); // days 10,8,6,4,2
-        let b: Vec<_> = (1..=4).rev().map(|d| msg(d + 10, day(d * 3).as_deref())).collect(); // days 12,9,6,3
+        let a: Vec<_> = (1..=5)
+            .rev()
+            .map(|d| msg(d, day(d * 2).as_deref()))
+            .collect(); // days 10,8,6,4,2
+        let b: Vec<_> = (1..=4)
+            .rev()
+            .map(|d| msg(d + 10, day(d * 3).as_deref()))
+            .collect(); // days 12,9,6,3
 
         let mut cursor = Cursor::new();
         let mut seen = Vec::new();
@@ -281,13 +379,21 @@ mod tests {
         unique.dedup();
         assert_eq!(unique.len(), 9, "no repeats: {seen:?}");
         // Overall order is newest first (the two day-6 messages tie by uid).
-        assert_eq!(seen, ["b:14", "a:5", "b:13", "a:4", "b:12", "a:3", "a:2", "b:11", "a:1"]
-            .map(String::from));
+        assert_eq!(
+            seen,
+            [
+                "b:14", "a:5", "b:13", "a:4", "b:12", "a:3", "a:2", "b:11", "a:1"
+            ]
+            .map(String::from)
+        );
     }
 
     #[test]
     fn unified_messages_serialize_flat_with_account_and_folder() {
-        let merged = merge(vec![page("a", 0, 1, vec![msg(3, Some("2025-07-01T00:00:00Z"))])], 10);
+        let merged = merge(
+            vec![page("a", 0, 1, vec![msg(3, Some("2025-07-01T00:00:00Z"))])],
+            10,
+        );
         let json = serde_json::to_value(&merged.messages[0]).unwrap();
         assert_eq!(json["accountId"], "a");
         assert_eq!(json["folder"], "INBOX");
@@ -305,7 +411,14 @@ mod tests {
     #[test]
     fn failed_accounts_keep_their_previous_offset() {
         let previous: Cursor = [("a".to_string(), 50), ("down".to_string(), 30)].into();
-        let a = page("a", 50, 200, (0..50).map(|i| msg(150 - i, Some("2025-07-01T00:00:00Z"))).collect());
+        let a = page(
+            "a",
+            50,
+            200,
+            (0..50)
+                .map(|i| msg(150 - i, Some("2025-07-01T00:00:00Z")))
+                .collect(),
+        );
         let merged = merge(vec![a], 50);
         let next = next_cursor(&previous, &merged).expect("a has more");
         assert_eq!(next.get("a"), Some(&100));

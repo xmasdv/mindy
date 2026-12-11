@@ -30,6 +30,7 @@ updates:
           - minor
           - patch
 
+  # Actions are pinned to full commit SHAs with a `# vX.Y.Z` comment; Dependabot updates both.
   - package-ecosystem: github-actions
     directory: /
     schedule:

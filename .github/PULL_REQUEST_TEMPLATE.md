@@ -21,8 +21,11 @@ Paste exact results; do not tick a box for a check you did not run.
 
 - [ ] `npm test`
 - [ ] `npm run check`
+- [ ] `npm run lint`
 - [ ] `npm run build`
-- [ ] `cargo test --manifest-path src-tauri/Cargo.toml`
+- [ ] `cargo fmt --check --manifest-path src-tauri/Cargo.toml`
+- [ ] `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`
+- [ ] `cargo test --locked --manifest-path src-tauri/Cargo.toml`
 - [ ] Tests were written first (red, then green), or I explain below why none apply.
 
 ```text
@@ -34,8 +37,9 @@ Paste exact results; do not tick a box for a check you did not run.
 - [ ] Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
 - [ ] New user-visible strings use `tr(en, es)` in both languages.
 - [ ] Docs updated (README, USER_GUIDE, ARCHITECTURE) and `CHANGELOG.md` has an entry under **Unreleased**.
-- [ ] New or changed Tauri commands are registered in `lib.rs`, wrapped in `api.ts`, mocked in `mock.ts` and listed in `docs/ARCHITECTURE.md`.
+- [ ] New or changed Tauri commands are registered in `lib.rs`, listed in `src/lib/commands.ts`, wrapped in `api.ts`, mocked in `mock.ts` and listed in the command table of `docs/ARCHITECTURE.md`.
 - [ ] Non-idempotent server operations (move, delete, append) use `with_session_once`.
+- [ ] No `#[allow]`, `svelte-ignore` or `eslint-disable` without a one-line reason on the same line.
 - [ ] No credentials, tokens, personal addresses or mailbox content appear in code, fixtures, logs or screenshots.
 - [ ] Keyboard, screen-reader, contrast and focus impacts were considered where relevant.
 - [ ] License notices and third-party attribution are preserved.

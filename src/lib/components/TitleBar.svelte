@@ -83,7 +83,7 @@
   .ctl:disabled { opacity: 0.45; pointer-events: none; }
   .ctl:hover { background: var(--surface-sunken); }
   .ctl:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
-  .ctl.close:hover { background: #e81123; color: #fff; }
+  .ctl.close:hover { background: var(--window-close-bg); color: var(--window-close-text); }
 
   /* Keep the reader's header content clear of the three controls (3 x 46px). */
   :global(html[data-window-controls] .reader > .toolbar) {

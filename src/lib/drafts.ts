@@ -1,7 +1,7 @@
 // Server drafts: debounced autosave and resuming a draft in the composer.
 // Nothing is stored locally; the IMAP Drafts folder is the only copy.
 import { extractEmail, formatAddressList, invalidRecipients, isValidEmail, parseAddressList, type ComposeDraft } from "./format";
-import type { DraftDetail, DraftRef } from "./types";
+import { refOf, type DraftDetail, type DraftRef } from "./types";
 
 export const AUTOSAVE_DELAY_MS = 4000;
 
@@ -100,9 +100,7 @@ export function resumedDraft(accountId: string, detail: DraftDetail): ComposeDra
     // the same way a forwarded message's attachments are.
     forward: message.attachments.length
       ? {
-          accountId,
-          folder: message.folder,
-          uid: message.uid,
+          ref: refOf(message),
           attachments: message.attachments.map((a) => ({ index: a.index, filename: a.filename, size: a.size })),
         }
       : null,

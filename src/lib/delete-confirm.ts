@@ -1,20 +1,9 @@
 // Pure helpers for permanent deletes: when to ask, what to say, and what the
-// backend actually did. Nothing here touches the DOM or the store.
+// backend actually did. Nothing here touches the DOM or the store. (The backend
+// refusing to delete for good, or a stale folder, are typed errors: see `errorKind`.)
 
 /** What the backend did: moved to Trash, or removed for good. */
 export type DeleteOutcome = "trashed" | "deleted";
-
-/** The backend refused to delete for good without the user's say-so (nothing was changed). */
-export function isConfirmPermanent(error: unknown): boolean {
-  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  return text.includes("confirm-permanent-delete");
-}
-
-/** The backend found the folder is no longer the generation the UIDs were listed under. */
-export function isStaleFolder(error: unknown): boolean {
-  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  return text.includes("The folder changed on the server");
-}
 
 /** Deleting inside the (resolved) Trash is permanent; Shift+Delete elsewhere is not supported. */
 export function needsPermanentConfirm(roles: (string | null | undefined)[]): boolean {
@@ -22,12 +11,12 @@ export function needsPermanentConfirm(roles: (string | null | undefined)[]): boo
 }
 
 /** The confirmation text. */
-export function permanentDeleteText(count: number): { title: { en: string; es: string }; message: { en: string; es: string }; confirm: { en: string; es: string } } {
+export function permanentDeleteText(count: number, moved = 0): { title: { en: string; es: string }; message: { en: string; es: string }; confirm: { en: string; es: string } } {
   return {
     title: { en: "Delete permanently?", es: "¿Eliminar definitivamente?" },
     message: {
-      en: `Permanently delete ${count} ${count === 1 ? "message" : "messages"}. This can't be undone.`,
-      es: `Eliminar definitivamente ${count} ${count === 1 ? "correo" : "correos"}. No se puede deshacer.`,
+      en: `Permanently delete ${count} ${count === 1 ? "message" : "messages"}. This can't be undone.${moved ? ` The other ${moved} will be moved to Trash.` : ""}`,
+      es: `Eliminar definitivamente ${count} ${count === 1 ? "correo" : "correos"}. No se puede deshacer.${moved ? ` ${moved === 1 ? "El otro se moverá" : `Los otros ${moved} se moverán`} a la papelera.` : ""}`,
     },
     confirm: { en: `Delete ${count}`, es: `Eliminar ${count}` },
   };

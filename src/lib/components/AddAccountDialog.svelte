@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { SvelteSet } from "svelte/reactivity";
   import { tr } from "#lib/locale.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { isValidEmail } from "#lib/format";
   import { mail } from "#lib/store.svelte";
   import type { Account, Security } from "#lib/types";
@@ -62,6 +64,7 @@
     "fastmail.fm": "fastmail",
   };
 
+  const uid = $props.id();
   let { onclose }: { onclose: () => void } = $props();
 
   let googleAvailable = $state(false);
@@ -147,9 +150,8 @@
   }
 
   // ---- Autodiscovery ----
-  const ALL_FIELDS: DiscoverField[] = ["username", "imapHost", "imapPort", "imapSecurity", "smtpHost", "smtpPort", "smtpSecurity"];
-  const edited = new Set<DiscoverField>(); // typed or chosen by the user
-  const auto = new Set<DiscoverField>(); // filled by detection or an address-based preset
+  const edited = new SvelteSet<DiscoverField>(); // typed or chosen by the user
+  const auto = new SvelteSet<DiscoverField>(); // filled by detection or an address-based preset
   let discoverState = $state<LookupState>("idle");
   let discoverDomain = $state("");
   let discoverRun = 0;
@@ -265,7 +267,7 @@
       password = "";
       await finish(account);
     } catch (e) {
-      submitError = errorMessage(e);
+      submitError = userMessage(e);
     } finally {
       submitting = false;
     }
@@ -279,7 +281,7 @@
       const account = await api.addGoogleAccount(hint);
       await finish(account);
     } catch (e) {
-      googleError = errorMessage(e);
+      googleError = userMessage(e);
     } finally {
       googleWaiting = false;
     }
@@ -297,10 +299,10 @@
   }
 </script>
 
-<Modal label={tr("Add account", "Agregar cuenta")} width="520px" onrequestclose={requestClose}>
+<Modal labelledby="{uid}-title" width="520px" onrequestclose={requestClose}>
   <div class="dialog">
     <header>
-      <h2>{tr("Add account", "Agregar cuenta")}</h2>
+      <h2 id="{uid}-title">{tr("Add account", "Agregar cuenta")}</h2>
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={requestClose} disabled={submitting}>
         <Icon name="x" />
       </button>

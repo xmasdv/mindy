@@ -10,8 +10,7 @@ pub const MAX_PREVIEW_CHARS: usize = 200;
 /// so a long DKIM/ARC/Received block cannot cut off the multipart boundary)
 /// and the first bytes of the body. The server answers
 /// `BODY[HEADER.FIELDS (...)]`, which async-imap exposes via `Fetch::header()`.
-pub const PREVIEW_ITEMS: &str =
-    "(UID BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)] BODY.PEEK[TEXT]<0.4096>)";
+pub const PREVIEW_ITEMS: &str = "(UID BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)] BODY.PEEK[TEXT]<0.4096>)";
 
 /// Builds a preview from a partial header block and a partial body.
 ///
@@ -19,7 +18,10 @@ pub const PREVIEW_ITEMS: &str =
 /// transfer encoding; a truncated body is fine.
 pub fn preview_from_parts(header: &[u8], text: &[u8]) -> String {
     let mut raw = Vec::with_capacity(header.len() + text.len() + 4);
-    let trimmed_len = header.iter().rposition(|b| !matches!(b, b'\r' | b'\n')).map_or(0, |i| i + 1);
+    let trimmed_len = header
+        .iter()
+        .rposition(|b| !matches!(b, b'\r' | b'\n'))
+        .map_or(0, |i| i + 1);
     raw.extend_from_slice(&header[..trimmed_len]);
     raw.extend_from_slice(b"\r\n\r\n");
     raw.extend_from_slice(text);
@@ -33,11 +35,12 @@ pub fn preview_from_raw(raw: &[u8]) -> String {
     };
     // HTML-only mail: strip the HTML ourselves. mail_parser's own HTML-to-text
     // conversion glues adjacent blocks together ("WelcomeYour order").
-    let has_plain = message.parts.iter().any(|part| matches!(part.body, mail_parser::PartType::Text(_)));
-    if !has_plain {
-        if let Some(html) = message.body_html(0) {
-            return clean_preview(&html);
-        }
+    let has_plain = message
+        .parts
+        .iter()
+        .any(|part| matches!(part.body, mail_parser::PartType::Text(_)));
+    if !has_plain && let Some(html) = message.body_html(0) {
+        return clean_preview(&html);
     }
     match message.body_text(0) {
         Some(text) => clean_preview(&text),
@@ -55,8 +58,19 @@ pub const PART_SLICE_RETRY_BYTES: u32 = 32768;
 /// Built from IMAP `BODYSTRUCTURE`; nothing here touches the network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PartNode {
-    Multipart { subtype: String, attachment: bool, children: Vec<PartNode> },
-    Leaf { ty: String, subtype: String, charset: Option<String>, encoding: String, octets: u32, attachment: bool },
+    Multipart {
+        subtype: String,
+        attachment: bool,
+        children: Vec<PartNode>,
+    },
+    Leaf {
+        ty: String,
+        subtype: String,
+        charset: Option<String>,
+        encoding: String,
+        octets: u32,
+        attachment: bool,
+    },
 }
 
 /// A body part worth fetching for a preview.
@@ -73,7 +87,11 @@ pub struct Candidate {
 impl Candidate {
     /// The IMAP section string (`1.2`).
     pub fn section_string(&self) -> String {
-        self.section.iter().map(u32::to_string).collect::<Vec<_>>().join(".")
+        self.section
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(".")
     }
 }
 
@@ -89,9 +107,18 @@ pub fn candidates(root: &PartNode) -> Vec<Candidate> {
     plain.into_iter().chain(html).collect()
 }
 
-fn walk(node: &PartNode, path: &mut Vec<u32>, plain: &mut Option<Candidate>, html: &mut Option<Candidate>) {
+fn walk(
+    node: &PartNode,
+    path: &mut Vec<u32>,
+    plain: &mut Option<Candidate>,
+    html: &mut Option<Candidate>,
+) {
     match node {
-        PartNode::Multipart { subtype, attachment, children } => {
+        PartNode::Multipart {
+            subtype,
+            attachment,
+            children,
+        } => {
             if *attachment || subtype.eq_ignore_ascii_case("encrypted") {
                 return;
             }
@@ -101,7 +128,14 @@ fn walk(node: &PartNode, path: &mut Vec<u32>, plain: &mut Option<Candidate>, htm
                 path.pop();
             }
         }
-        PartNode::Leaf { ty, subtype, charset, encoding, octets, attachment } => {
+        PartNode::Leaf {
+            ty,
+            subtype,
+            charset,
+            encoding,
+            octets,
+            attachment,
+        } => {
             if *attachment || *octets == 0 || !ty.eq_ignore_ascii_case("text") {
                 return;
             }
@@ -111,7 +145,11 @@ fn walk(node: &PartNode, path: &mut Vec<u32>, plain: &mut Option<Candidate>, htm
             }
             let slot = if is_html { html } else { plain };
             if slot.is_none() {
-                let section = if path.is_empty() { vec![1] } else { path.clone() };
+                let section = if path.is_empty() {
+                    vec![1]
+                } else {
+                    path.clone()
+                };
                 *slot = Some(Candidate {
                     section,
                     html: is_html,
@@ -146,7 +184,11 @@ pub fn preview_from_slice(candidate: &Candidate, data: &[u8], truncated: bool) -
     let mut raw = format!(
         "Content-Type: text/{}{}\r\nContent-Transfer-Encoding: {}\r\n\r\n",
         if candidate.html { "html" } else { "plain" },
-        if charset.is_empty() { String::new() } else { format!("; charset=\"{charset}\"") },
+        if charset.is_empty() {
+            String::new()
+        } else {
+            format!("; charset=\"{charset}\"")
+        },
         encoding,
     )
     .into_bytes();
@@ -162,15 +204,25 @@ pub fn preview_from_slice(candidate: &Candidate, data: &[u8], truncated: bool) -
         .or_else(|| message.body_html(0).map(|h| h.into_owned()))
         .or_else(|| message.body_text(0).map(|t| t.into_owned()))
         .unwrap_or_default();
-    let text = if truncated { drop_partial_entity(&text) } else { text.as_str() };
-    clean_preview(text).trim_end_matches('\u{FFFD}').trim_end().to_string()
+    let text = if truncated {
+        drop_partial_entity(&text)
+    } else {
+        text.as_str()
+    };
+    clean_preview(text)
+        .trim_end_matches('\u{FFFD}')
+        .trim_end()
+        .to_string()
 }
 
 /// Keeps only base64 characters and drops an incomplete final quantum, so a
 /// slice cut mid-way still decodes everything before the cut.
 fn trim_base64(data: &[u8]) -> Vec<u8> {
-    let mut clean: Vec<u8> =
-        data.iter().copied().filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')).collect();
+    let mut clean: Vec<u8> = data
+        .iter()
+        .copied()
+        .filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+        .collect();
     clean.truncate(clean.len() / 4 * 4);
     clean
 }
@@ -178,10 +230,10 @@ fn trim_base64(data: &[u8]) -> Vec<u8> {
 /// Drops a trailing, incomplete `=XX` escape from a quoted-printable slice.
 fn trim_qp(data: &[u8]) -> Vec<u8> {
     let mut end = data.len();
-    if let Some(p) = data.iter().rposition(|b| *b == b'=') {
-        if data.len() - p < 3 {
-            end = p;
-        }
+    if let Some(p) = data.iter().rposition(|b| *b == b'=')
+        && data.len() - p < 3
+    {
+        end = p;
     }
     data[..end].to_vec()
 }
@@ -200,7 +252,11 @@ fn drop_partial_entity(s: &str) -> &str {
 /// Turns body text into a preview: HTML stripped, whitespace collapsed,
 /// at most [`MAX_PREVIEW_CHARS`] characters.
 pub fn clean_preview(input: &str) -> String {
-    let stripped = if input.contains('<') { strip_html(input) } else { input.to_string() };
+    let stripped = if input.contains('<') {
+        strip_html(input)
+    } else {
+        input.to_string()
+    };
     let stripped = strip_invisible(&decode_entities(&strip_mime_noise(&stripped)));
     if stripped.split_whitespace().any(looks_like_base64) {
         return String::new();
@@ -229,12 +285,17 @@ fn strip_mime_noise(input: &str) -> String {
         .filter(|line| {
             let t = line.trim();
             let lower = t.to_ascii_lowercase();
-            let is_boundary = t.len() > 2 && t.starts_with("--") && !t.contains(char::is_whitespace);
+            let is_boundary =
+                t.len() > 2 && t.starts_with("--") && !t.contains(char::is_whitespace);
             let is_preamble = lower.starts_with("this is a multi-part message in mime format")
                 || lower.starts_with("this is a multipart message in mime format");
-            let is_part_header = ["content-type:", "content-transfer-encoding:", "content-disposition:"]
-                .iter()
-                .any(|h| lower.starts_with(h));
+            let is_part_header = [
+                "content-type:",
+                "content-transfer-encoding:",
+                "content-disposition:",
+            ]
+            .iter()
+            .any(|h| lower.starts_with(h));
             !(is_boundary || is_preamble || is_part_header)
         })
         .collect::<Vec<_>>()
@@ -243,19 +304,41 @@ fn strip_mime_noise(input: &str) -> String {
 
 /// A long run of base64 characters with no spaces is not readable text.
 fn looks_like_base64(word: &str) -> bool {
-    word.len() >= 60 && word.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    word.len() >= 60
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
 }
 
 /// Tag name of the tag starting at `lower` (which begins with `<`), lowercase.
 fn tag_name(lower: &str) -> &str {
     let s = lower[1..].trim_start_matches('/');
-    let end = s.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(s.len());
+    let end = s
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(s.len());
     &s[..end]
 }
 
 /// Tags that sit inside a word or line and must not add a space.
 fn is_inline_tag(name: &str) -> bool {
-    matches!(name, "a" | "b" | "i" | "u" | "em" | "strong" | "span" | "font" | "small" | "big" | "sub" | "sup" | "abbr" | "code" | "mark" | "s")
+    matches!(
+        name,
+        "a" | "b"
+            | "i"
+            | "u"
+            | "em"
+            | "strong"
+            | "span"
+            | "font"
+            | "small"
+            | "big"
+            | "sub"
+            | "sup"
+            | "abbr"
+            | "code"
+            | "mark"
+            | "s"
+    )
 }
 
 fn strip_html(input: &str) -> String {
@@ -264,9 +347,10 @@ fn strip_html(input: &str) -> String {
     let mut i = 0;
     while i < input.len() {
         let rest = &input[i..];
-        if rest.starts_with('<') {
-            let next = rest[1..].chars().next();
-            if matches!(next, Some(c) if c.is_ascii_alphabetic() || c == '/' || c == '!' || c == '?') {
+        if let Some(after) = rest.strip_prefix('<') {
+            let next = after.chars().next();
+            if matches!(next, Some(c) if c.is_ascii_alphabetic() || c == '/' || c == '!' || c == '?')
+            {
                 let name = tag_name(&lower[i..]);
                 let closing = lower[i..].starts_with("</");
                 // Drop whole style/script/head elements, content included
@@ -295,7 +379,10 @@ fn strip_html(input: &str) -> String {
 
 /// Invisible filler characters newsletters use to pad preheaders.
 fn is_invisible(c: char) -> bool {
-    matches!(c, '\u{034F}' | '\u{200B}'..='\u{200D}' | '\u{2007}' | '\u{00AD}' | '\u{FEFF}' | '\u{2060}')
+    matches!(
+        c,
+        '\u{034F}' | '\u{200B}'..='\u{200D}' | '\u{2007}' | '\u{00AD}' | '\u{FEFF}' | '\u{2060}'
+    )
 }
 
 fn strip_invisible(s: &str) -> String {
@@ -338,19 +425,25 @@ fn decode_entities(s: &str) -> String {
     while let Some(pos) = rest.find('&') {
         out.push_str(&rest[..pos]);
         let after = &rest[pos + 1..];
-        let decoded = after.as_bytes().iter().take(11).position(|&b| b == b';').filter(|&end| end > 0).and_then(|end| {
-            let body = &after[..end];
-            let ch = if let Some(num) = body.strip_prefix('#') {
-                let code = match num.strip_prefix(['x', 'X']) {
-                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
-                    None => num.parse::<u32>().ok(),
+        let decoded = after
+            .as_bytes()
+            .iter()
+            .take(11)
+            .position(|&b| b == b';')
+            .filter(|&end| end > 0)
+            .and_then(|end| {
+                let body = &after[..end];
+                let ch = if let Some(num) = body.strip_prefix('#') {
+                    let code = match num.strip_prefix(['x', 'X']) {
+                        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                        None => num.parse::<u32>().ok(),
+                    };
+                    code.and_then(char::from_u32)
+                } else {
+                    named_entity(body)
                 };
-                code.and_then(char::from_u32)
-            } else {
-                named_entity(body)
-            };
-            ch.map(|c| (c, end))
-        });
+                ch.map(|c| (c, end))
+            });
         match decoded {
             Some((c, end)) => {
                 out.push(c);
@@ -378,18 +471,27 @@ mod tests {
 
     #[test]
     fn decodes_entities_without_markup_and_keeps_unknown() {
-        assert_eq!(clean_preview("Tom &amp; Jerry &unknown; AT&T"), "Tom & Jerry &unknown; AT&T");
+        assert_eq!(
+            clean_preview("Tom &amp; Jerry &unknown; AT&T"),
+            "Tom & Jerry &unknown; AT&T"
+        );
         assert_eq!(clean_preview("&amp;lt;"), "&lt;");
     }
 
     #[test]
     fn strips_raw_invisible_characters() {
-        assert_eq!(clean_preview("A\u{34F}\u{200B}\u{2007}\u{AD}\u{FEFF}\u{2060}B  C"), "AB C");
+        assert_eq!(
+            clean_preview("A\u{34F}\u{200B}\u{2007}\u{AD}\u{FEFF}\u{2060}B  C"),
+            "AB C"
+        );
     }
 
     #[test]
     fn collapses_whitespace() {
-        assert_eq!(clean_preview("  Hola\r\n\r\n  mundo\t\tqué   tal \n"), "Hola mundo qué tal");
+        assert_eq!(
+            clean_preview("  Hola\r\n\r\n  mundo\t\tqué   tal \n"),
+            "Hola mundo qué tal"
+        );
     }
 
     #[test]
@@ -427,7 +529,10 @@ mod tests {
     #[test]
     fn quoted_printable_body_is_decoded() {
         let header = b"Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n";
-        assert_eq!(preview_from_parts(header, b"Caf=C3=A9 con le=\r\nche"), "Café con leche");
+        assert_eq!(
+            preview_from_parts(header, b"Caf=C3=A9 con le=\r\nche"),
+            "Café con leche"
+        );
     }
 
     #[test]
@@ -440,14 +545,20 @@ mod tests {
     #[test]
     fn html_only_message_is_stripped() {
         let header = b"Content-Type: text/html; charset=utf-8\r\n\r\n";
-        let p = preview_from_parts(header, b"<div>\r\n<style>.a{}</style>\r\n<h1>Welcome</h1>\r\n<p>Your   order</p>\r\n</div>");
+        let p = preview_from_parts(
+            header,
+            b"<div>\r\n<style>.a{}</style>\r\n<h1>Welcome</h1>\r\n<p>Your   order</p>\r\n</div>",
+        );
         assert_eq!(p, "Welcome Your order");
     }
 
     #[test]
     fn base64_body_is_decoded() {
         let header = b"Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n";
-        assert_eq!(preview_from_parts(header, b"SGVsbG8gd29ybGQ="), "Hello world");
+        assert_eq!(
+            preview_from_parts(header, b"SGVsbG8gd29ybGQ="),
+            "Hello world"
+        );
     }
 
     #[test]
@@ -463,7 +574,10 @@ mod tests {
         // Fields-only block, as returned by BODY[HEADER.FIELDS (...)].
         let fields = b"Content-Type: multipart/alternative; boundary=\"b1_44Gx\"\r\nMIME-Version: 1.0\r\n\r\n";
         assert_eq!(preview_from_parts(fields, text), "Hello plain");
-        assert!(PREVIEW_ITEMS.contains("HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)"));
+        assert!(
+            PREVIEW_ITEMS
+                .contains("HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)")
+        );
         assert!(!PREVIEW_ITEMS.contains("<0.4096> BODY"));
     }
 
@@ -486,24 +600,41 @@ mod tests {
     }
 
     fn multi(subtype: &str, children: Vec<PartNode>) -> PartNode {
-        PartNode::Multipart { subtype: subtype.into(), attachment: false, children }
+        PartNode::Multipart {
+            subtype: subtype.into(),
+            attachment: false,
+            children,
+        }
     }
 
     fn cand(html: bool, charset: &str, encoding: &str) -> Candidate {
-        Candidate { section: vec![1], html, charset: Some(charset.into()), encoding: encoding.into() }
+        Candidate {
+            section: vec![1],
+            html,
+            charset: Some(charset.into()),
+            encoding: encoding.into(),
+        }
     }
 
     #[test]
     fn html_only_base64_slice() {
         // "<html><head><style>p{}</style></head><body><h1>Hola</h1><p>mundo nuevo</p></body></html>"
         let b64 = "PGh0bWw+PGhlYWQ+PHN0eWxlPnB7fTwvc3R5bGU+PC9oZWFkPjxib2R5PjxoMT5Ib2xhPC9oMT48cD5tdW5kbyBudWV2bzwvcD48L2JvZHk+PC9odG1sPg==";
-        let wrapped: String = b64.as_bytes().chunks(20).map(|c| format!("{}\r\n", std::str::from_utf8(c).unwrap())).collect();
-        assert_eq!(preview_from_slice(&cand(true, "utf-8", "base64"), wrapped.as_bytes(), false), "Hola mundo nuevo");
+        let wrapped: String = b64
+            .as_bytes()
+            .chunks(20)
+            .map(|c| format!("{}\r\n", std::str::from_utf8(c).unwrap()))
+            .collect();
+        assert_eq!(
+            preview_from_slice(&cand(true, "utf-8", "base64"), wrapped.as_bytes(), false),
+            "Hola mundo nuevo"
+        );
     }
 
     #[test]
     fn quoted_printable_html_with_soft_breaks() {
-        let qp = b"<p style=3D\"color:red\">Hola, esto es un men=\r\nsaje largo con acci=C3=B3n</p>";
+        let qp =
+            b"<p style=3D\"color:red\">Hola, esto es un men=\r\nsaje largo con acci=C3=B3n</p>";
         assert_eq!(
             preview_from_slice(&cand(true, "utf-8", "quoted-printable"), qp, false),
             "Hola, esto es un mensaje largo con acción"
@@ -520,18 +651,37 @@ mod tests {
 
     #[test]
     fn truncated_quoted_printable_escape_and_entity_are_dropped() {
-        let p = preview_from_slice(&cand(false, "utf-8", "quoted-printable"), b"Hola caf=C3=A9 y m=C", true);
+        let p = preview_from_slice(
+            &cand(false, "utf-8", "quoted-printable"),
+            b"Hola caf=C3=A9 y m=C",
+            true,
+        );
         assert_eq!(p, "Hola café y m");
-        let p = preview_from_slice(&cand(true, "utf-8", "7bit"), b"<p>Tom &amp; Jerry &am", true);
+        let p = preview_from_slice(
+            &cand(true, "utf-8", "7bit"),
+            b"<p>Tom &amp; Jerry &am",
+            true,
+        );
         assert_eq!(p, "Tom & Jerry");
     }
 
     #[test]
     fn latin1_and_windows_1252_charsets() {
-        assert_eq!(preview_from_slice(&cand(false, "ISO-8859-1", "8bit"), b"Informaci\xf3n de env\xedo", false), "Información de envío");
+        assert_eq!(
+            preview_from_slice(
+                &cand(false, "ISO-8859-1", "8bit"),
+                b"Informaci\xf3n de env\xedo",
+                false
+            ),
+            "Información de envío"
+        );
         // 0x80 is the euro sign and 0x93/0x94 curly quotes in windows-1252.
         assert_eq!(
-            preview_from_slice(&cand(true, "windows-1252", "quoted-printable"), b"<p>Total: =80 10 =93ok=94</p>", false),
+            preview_from_slice(
+                &cand(true, "windows-1252", "quoted-printable"),
+                b"<p>Total: =80 10 =93ok=94</p>",
+                false
+            ),
             "Total: \u{20AC} 10 \u{201C}ok\u{201D}"
         );
     }
@@ -539,18 +689,30 @@ mod tests {
     #[test]
     fn preheader_keeps_text_and_drops_zwnj_spacers() {
         let html = b"<html><head><style>.x{}</style></head><body><div style=\"display:none;max-height:0\">Tu resumen semanal &zwnj;&nbsp;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</div><table><tr><td>Hola</td></tr></table></body></html>";
-        assert_eq!(preview_from_slice(&cand(true, "utf-8", "7bit"), html, false), "Tu resumen semanal Hola");
+        assert_eq!(
+            preview_from_slice(&cand(true, "utf-8", "7bit"), html, false),
+            "Tu resumen semanal Hola"
+        );
     }
 
     #[test]
     fn html_header_element_is_not_treated_as_head() {
-        assert_eq!(clean_preview("<header>Brand</header><p>Body</p>"), "Brand Body");
+        assert_eq!(
+            clean_preview("<header>Brand</header><p>Body</p>"),
+            "Brand Body"
+        );
         assert_eq!(clean_preview("Wel<b>come</b> back"), "Welcome back");
     }
 
     #[test]
     fn multipart_alternative_prefers_plain_then_html() {
-        let tree = multi("alternative", vec![leaf("text", "plain", "7bit", 10, false), leaf("text", "html", "7bit", 90, false)]);
+        let tree = multi(
+            "alternative",
+            vec![
+                leaf("text", "plain", "7bit", 10, false),
+                leaf("text", "html", "7bit", 90, false),
+            ],
+        );
         let c = candidates(&tree);
         assert_eq!(c.len(), 2);
         assert_eq!((c[0].section_string(), c[0].html), ("1".to_string(), false));
@@ -562,13 +724,22 @@ mod tests {
         let tree = multi(
             "mixed",
             vec![
-                multi("alternative", vec![leaf("text", "plain", "base64", 100, false), leaf("text", "html", "base64", 400, false)]),
+                multi(
+                    "alternative",
+                    vec![
+                        leaf("text", "plain", "base64", 100, false),
+                        leaf("text", "html", "base64", 400, false),
+                    ],
+                ),
                 leaf("text", "plain", "base64", 50, true),
                 leaf("application", "pdf", "base64", 5000, true),
             ],
         );
         let c = candidates(&tree);
-        assert_eq!(c.iter().map(Candidate::section_string).collect::<Vec<_>>(), vec!["1.1", "1.2"]);
+        assert_eq!(
+            c.iter().map(Candidate::section_string).collect::<Vec<_>>(),
+            vec!["1.1", "1.2"]
+        );
         assert_eq!(c[0].encoding, "base64");
     }
 
@@ -584,16 +755,25 @@ mod tests {
     fn encrypted_signed_binary_and_attachment_only_get_no_preview() {
         let encrypted = multi(
             "encrypted",
-            vec![leaf("application", "pgp-encrypted", "7bit", 11, false), leaf("text", "plain", "7bit", 900, false)],
+            vec![
+                leaf("application", "pgp-encrypted", "7bit", 11, false),
+                leaf("text", "plain", "7bit", 900, false),
+            ],
         );
         assert!(candidates(&encrypted).is_empty());
         assert!(candidates(&leaf("application", "pkcs7-mime", "base64", 4000, false)).is_empty());
         let signed_only = multi(
             "signed",
-            vec![leaf("application", "octet-stream", "base64", 900, false), leaf("application", "pkcs7-signature", "base64", 300, false)],
+            vec![
+                leaf("application", "octet-stream", "base64", 900, false),
+                leaf("application", "pkcs7-signature", "base64", 300, false),
+            ],
         );
         assert!(candidates(&signed_only).is_empty());
-        let attachment_only = multi("mixed", vec![leaf("application", "pdf", "base64", 9000, true)]);
+        let attachment_only = multi(
+            "mixed",
+            vec![leaf("application", "pdf", "base64", 9000, true)],
+        );
         assert!(candidates(&attachment_only).is_empty());
         assert!(candidates(&leaf("text", "plain", "7bit", 0, false)).is_empty());
     }
@@ -601,8 +781,23 @@ mod tests {
     #[test]
     fn many_ampersands_without_semicolon_stay_literal() {
         let input = "&a ".repeat(5000);
-        assert_eq!(clean_preview(&input), "&a ".repeat(5000).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_PREVIEW_CHARS).collect::<String>().trim_end().to_string());
-        assert_eq!(decode_entities("&&&&&&&&&&&&&&&&&&&&;"), "&&&&&&&&&&&&&&&&&&&&;");
+        assert_eq!(
+            clean_preview(&input),
+            "&a "
+                .repeat(5000)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(MAX_PREVIEW_CHARS)
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        );
+        assert_eq!(
+            decode_entities("&&&&&&&&&&&&&&&&&&&&;"),
+            "&&&&&&&&&&&&&&&&&&&&;"
+        );
         assert_eq!(decode_entities("&amp;&0123456789ab;x"), "&&0123456789ab;x");
     }
 
@@ -620,14 +815,23 @@ mod tests {
                 },
             ],
         };
-        assert_eq!(candidates(&tree).iter().map(Candidate::section_string).collect::<Vec<_>>(), vec!["1"]);
+        assert_eq!(
+            candidates(&tree)
+                .iter()
+                .map(Candidate::section_string)
+                .collect::<Vec<_>>(),
+            vec!["1"]
+        );
     }
 
     #[test]
     fn signed_text_message_still_previews() {
         let tree = multi(
             "signed",
-            vec![leaf("text", "plain", "7bit", 40, false), leaf("application", "pkcs7-signature", "base64", 300, false)],
+            vec![
+                leaf("text", "plain", "7bit", 40, false),
+                leaf("application", "pkcs7-signature", "base64", 300, false),
+            ],
         );
         assert_eq!(candidates(&tree)[0].section_string(), "1");
     }
@@ -636,6 +840,9 @@ mod tests {
     fn base64_looking_content_is_empty() {
         let blob = "SGVsbG8gd29ybGQgdGhpcyBpcyBhIGxvbmcgYmFzZTY0IGJsb2Igd2l0aG91dCBhbnkgc3BhY2VzIGF0IGFsbA==";
         assert_eq!(clean_preview(blob), "");
-        assert_eq!(clean_preview(&format!("Content-Type: text/plain\r\n\r\n{blob}")), "");
+        assert_eq!(
+            clean_preview(&format!("Content-Type: text/plain\r\n\r\n{blob}")),
+            ""
+        );
     }
 }

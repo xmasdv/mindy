@@ -1,20 +1,21 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
   import type { Editor } from "@tiptap/core";
-  import { api, errorMessage, isTauri } from "#lib/api";
+  import { api, isTauri } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { applySignature, composeHtml } from "#lib/editor/extensions";
   import { signatureKindFor } from "#lib/signatures";
   import { addressLabel, formatFullDate, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
   import { mail } from "#lib/store.svelte";
-  import { createUndoSend, UNDO_SEND_MS } from "#lib/undo-send";
-  import { showUndoSendToast } from "#lib/compose-undo";
+  import { preparePendingSend, QUIT_WAIT_EN, QUIT_WAIT_ES, startPendingSend, type PendingSend } from "#lib/pending-send";
+  import { isSendPending, SEND_PENDING_EN, SEND_PENDING_ES } from "#lib/pending-registry";
   import { putHandoff, takeHandoff } from "#lib/compose-handoff";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { parseSender, senderOptions, senderValue, showSender } from "#lib/compose-sender";
   import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, saveBeforeClose, validRecipients } from "#lib/drafts";
   import { toasts } from "#lib/toast.svelte";
   import { IdentitySelection, type IdentitySelectionState } from "#lib/identity-selection";
-  import type { AttachmentFile, OutgoingMessage } from "#lib/types";
+  import { refOf, type AttachmentFile, type DraftRef, type OutgoingMessage } from "#lib/types";
   import { onMount, untrack } from "svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
@@ -28,6 +29,7 @@
   /** Same limit the backend enforces on the attachments of one message. */
   const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
+  const uid = $props.id();
   let { draft: initial, inline = false, cmdTarget = null }: { draft: ComposeDraft; inline?: boolean; cmdTarget?: HTMLElement | null } = $props();
 
   // The page mounts one composer for every draft; while the reply is inline in the
@@ -48,13 +50,16 @@
   let menu = $state<{ x: number; y: number; label: string; items: MenuItem[] } | null>(null);
   let sending = $state(false);
   let pending = $state(false);
-  let uncertain = $state(false);
+  let uncertain = $state(handoff?.uncertain ?? false);
   let confirmRetry = $state(false);
-  const delayedSend = createUndoSend(async (dispatch: () => Promise<void>) => {
-    pending = false;
-    await dispatch();
-  }, UNDO_SEND_MS);
-  let error = $state<string | null>(null);
+  /** The send waiting out its undo window; it outlives this component (see pending-send.ts). */
+  let pendingSend: PendingSend | null = null;
+  let gone = false;
+  let preparing = $state(false);
+  /** Body captured when Send was pressed: the editor may be destroyed while the pre-send save is in flight. */
+  let frozen: { html: string; text: string } | null = null;
+  const uncertainWarning = () => tr("Delivery may have succeeded. Check Sent before retrying.", "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.");
+  let error = $state<string | null>(handoff?.uncertain ? uncertainWarning() : null);
   let toEl = $state<HTMLInputElement>();
   let identityState = $state<IdentitySelectionState>({ accountId: "", selectedId: "", identities: [], error: null, loading: false });
   const identities = new IdentitySelection(api.listIdentities, (state) => { identityState = state; });
@@ -182,7 +187,8 @@
         if (!finished && !done && !sending) void autosave.flush().catch(() => {});
       }
       autosave.stop();
-      delayedSend.cancel();
+      gone = true;
+      pendingSend?.detach();
       unlisten?.();
       // Never leave a composer registered that no longer has a screen.
       if (inline && !finished) mail.closeCompose();
@@ -196,6 +202,7 @@
     savedKey = handoff ? (handoff.savedKey ?? "") : stateKey();
     // Replies start in the body (before the quote); others in To.
     requestAnimationFrame(() => {
+      if (ed.isDestroyed) return;
       if (handoff) ed.commands.focus("end");
       else if (start.mode === "reply" || start.mode === "replyAll") ed.commands.focus("start");
       else toEl?.focus();
@@ -271,6 +278,7 @@
       savedKey,
       showCcBcc: showCcBcc || showCc || showBcc,
       imagesBlocked,
+      ...(uncertain ? { uncertain } : {}),
     });
     finished = true;
     mail.popOutCompose({ ...snapshot, resume: null });
@@ -285,13 +293,13 @@
       cc: validRecipients(draft.cc),
       bcc: validRecipients(draft.bcc),
       subject: draft.subject,
-      body: editor?.getText() ?? "",
-      html: editor?.getHTML() ?? "",
+      body: frozen?.text ?? editor?.getText() ?? "",
+      html: frozen?.html ?? editor?.getHTML() ?? "",
       inReplyTo: draft.inReplyTo,
       references: [...draft.references],
       attachments: files.map((f) => ({ path: f.path })),
       forwardAttachments: forward && forwarded.length
-        ? { accountId: forward.accountId, folder: forward.folder, uid: forward.uid, indexes: forwarded.map((f) => f.index) }
+        ? { message: forward.ref, indexes: forwarded.map((f) => f.index) }
         : undefined,
     };
   }
@@ -301,11 +309,11 @@
    * back from it (the same mechanism as forwarded attachments) and later saves
    * copy them from there. Files added meanwhile are kept as files.
    */
-  async function adoptDraftAttachments(uid: number, savedPaths: Set<string>) {
-    const detail = await api.getDraft(draft.accountId, uid);
+  async function adoptDraftAttachments(saved: DraftRef, savedPaths: Set<string>) {
+    const detail = await api.getDraft(saved);
     const attachments = detail.message.attachments;
     draft.forward = attachments.length
-      ? { accountId: draft.accountId, folder: detail.message.folder, uid, attachments: [] }
+      ? { ref: refOf(detail.message), attachments: [] }
       : null;
     forwarded = attachments.map((a) => ({ index: a.index, filename: a.filename, size: a.size }));
     files = files.filter((f) => !savedPaths.has(f.path));
@@ -313,7 +321,7 @@
   }
 
   async function saveDraft() {
-    if (done || sending || !editor || !editorReady) return;
+    if (done || !editor || !editorReady) return;
     if (imagesBlocked) {
       const reason = tr(
         "Remote images in this draft are hidden. Show them or remove them to save.",
@@ -326,10 +334,10 @@
     const current = binding.forAccount(draft.accountId);
     if (attachmentsStale && current) {
       try {
-        await adoptDraftAttachments(current.uid, new Set(files.map((f) => f.path)));
+        await adoptDraftAttachments(current, new Set(files.map((f) => f.path)));
       } catch (e) {
         draftStatus = "error";
-        draftError = errorMessage(e);
+        draftError = userMessage(e);
         throw e;
       }
     }
@@ -365,13 +373,13 @@
       void mail.draftsChanged(draft.accountId);
       if (hadAttachments && saved.draft !== null) {
         attachmentsStale = true;
-        await adoptDraftAttachments(saved.draft.uid, savedPaths);
+        await adoptDraftAttachments(saved.draft, savedPaths);
       }
       // Edits (or a change that reverted to an older text) made during the save.
       if (stateKey() !== savedKey) autosave.touch();
     } catch (e) {
       draftStatus = "error";
-      draftError = errorMessage(e);
+      draftError = userMessage(e);
       throw e;
     }
   }
@@ -379,7 +387,8 @@
   /** Closing keeps the work: the draft is saved to the server first. */
   async function requestClose() {
     if (pending) {
-      delayedSend.cancel();
+      // Closing never cancels a send; only Undo does. The send carries on without this composer.
+      close();
       return;
     }
     if (sending || closing) return;
@@ -402,7 +411,7 @@
     const accountId = draft.accountId;
     try {
       // Only this account's own draft is ever deleted.
-      const outcome = await discardDraft(binding, accountId, (saved) => api.deleteDraft(accountId, saved));
+      const outcome = await discardDraft(binding, accountId, (saved) => api.deleteDraft(saved));
       if (outcome === "kept") {
         toasts.info(tr(
           "The saved draft was kept in Drafts: the server lacks UIDPLUS or the folder changed.",
@@ -411,7 +420,7 @@
       }
       if (outcome !== "none") void mail.draftsChanged(accountId);
     } catch (e) {
-      error = tr(`Could not delete the draft: ${errorMessage(e)}`, `No se pudo eliminar el borrador: ${errorMessage(e)}`);
+      error = tr(`Could not delete the draft: ${userMessage(e)}`, `No se pudo eliminar el borrador: ${userMessage(e)}`);
       autosave.start();
       return;
     }
@@ -424,13 +433,13 @@
     imagesBusy = true;
     error = null;
     try {
-      const detail = await api.getDraft(draft.accountId, current.uid, true);
+      const detail = await api.getDraft(current, true);
       editor.commands.setContent(detail.message.html);
       editorHtml = editor.getHTML();
       savedKey = stateKey();
       imagesBlocked = false;
     } catch (e) {
-      error = errorMessage(e);
+      error = userMessage(e);
     } finally {
       imagesBusy = false;
     }
@@ -484,7 +493,7 @@
       await autosave.settle();
       addFiles(picked);
     } catch (e) {
-      error = errorMessage(e);
+      error = userMessage(e);
     }
   }
 
@@ -495,12 +504,17 @@
       await autosave.settle();
       addFiles(described);
     } catch (e) {
-      error = errorMessage(e);
+      error = userMessage(e);
     }
   }
 
   async function send(retryConfirmed = false) {
     if (sending) return;
+    const claimed = binding.forAccount(draft.accountId);
+    if (claimed && isSendPending(claimed)) {
+      error = tr(SEND_PENDING_EN, SEND_PENDING_ES);
+      return;
+    }
     if (uncertain && !retryConfirmed) {
       confirmRetry = true;
       return;
@@ -529,40 +543,100 @@
       error = tr(`Attachments total ${formatSize(attachmentBytes)}; the limit is 25 MB.`, `Los archivos adjuntos suman ${formatSize(attachmentBytes)}; el límite es 25 MB.`);
       return;
     }
-    // No autosave may rewrite the draft while the message is on its way.
+    // Sequential: freeze what was pressed, let the last edits reach Drafts through the normal save path
+    // (which rebinds the draft reference and the attachment sources), then snapshot and claim in one step.
+    // The wait is bounded by the backend, not here; a failed save never blocks the send, which then goes from memory.
+    // This keeps running after an unmount: the closure owns the state.
+    const preparation = preparePendingSend();
+    if (!preparation) return;
+    const html = editor.getHTML();
+    const text = editor.getText();
+    frozen = { html, text };
     sending = true;
+    preparing = true;
     autosave.stop();
-    await autosave.settle();
+    try {
+      await autosave.settle();
+      if (savedKey !== null && (stateKey() !== savedKey || attachmentsStale)) await saveDraft().catch(() => {});
+    } catch (e) {
+      preparation.complete(null);
+      sending = false;
+      error = userMessage(e);
+      autosave.start();
+      return;
+    } finally {
+      preparing = false;
+      frozen = null;
+    }
+    // A failed readback after the save leaves a stale attachment source: nothing is claimed or sent.
+    if (attachmentsStale) {
+      preparation.complete(null);
+      sending = false;
+      error = tr(
+        "Could not read the attachments back from the saved draft. The message was not sent.",
+        "No se pudieron leer los adjuntos del borrador guardado. El mensaje no se envió.",
+      );
+      toasts.error(error);
+      autosave.start();
+      return;
+    }
+    // From here to the outcome nothing saves or replaces the draft.
     const forward = draft.forward;
-    const snapshot = $state.snapshot(draft) as ComposeDraft;
+    const snapshot = { ...($state.snapshot(draft) as ComposeDraft), resume: null };
     const content = {
-      html: editor.getHTML(),
-      text: editor.getText(),
+      html,
+      text,
       attachments: files.map((f) => ({ path: f.path })),
       forward: forward && forwarded.length
-        ? { accountId: forward.accountId, folder: forward.folder, uid: forward.uid, indexes: forwarded.map((f) => f.index) }
+        ? { message: forward.ref, indexes: forwarded.map((f) => f.index) }
         : null,
     };
     pending = true;
-    const undoToast = showUndoSendToast(() => delayedSend.cancel());
+    const handle = startPendingSend({
+      draft: snapshot,
+      recipients: { to, cc, bcc },
+      content,
+      identityId: identityState.selectedId || null,
+      saved: binding.forAccount(snapshot.accountId),
+      restore: {
+        files: $state.snapshot(files) as AttachmentFile[],
+        forwarded: $state.snapshot(forwarded) as ForwardChip[],
+        signatureId,
+        signatureTouched,
+        showCcBcc: showCcBcc || showCc || showBcc,
+      },
+    }, () => { if (!gone) pending = false; }, true);
+    preparation.complete(handle);
+    if (!handle) {
+      pending = false;
+      sending = false;
+      toasts.error(tr(SEND_PENDING_EN, SEND_PENDING_ES));
+      autosave.start();
+      return;
+    }
+    pendingSend = handle;
+    if (gone) handle.detach();
     try {
-      const identityId = identityState.selectedId || null;
       // The backend removes the server draft once the message has been accepted.
-      const result = await delayedSend.start(() => mail.send(snapshot, { to, cc, bcc }, content, identityId, binding.forAccount(snapshot.accountId)));
-      if (result === "sent") {
+      const result = await handle.result;
+      if (!gone && result === "sent") {
         done = true;
         close();
       }
     } catch (e) {
-      uncertain = true;
-      error = `${tr("Delivery may have succeeded. Check Sent before retrying.", "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.")} ${errorMessage(e)}`;
+      if (!gone) {
+        uncertain = true;
+        error = `${uncertainWarning()} ${userMessage(e)}`;
+      }
     } finally {
-      toasts.dismiss(undoToast);
-      pending = false;
-      sending = false;
-      if (!done) {
-        autosave.start();
-        if (savedKey !== null && stateKey() !== savedKey) autosave.touch();
+      pendingSend = null;
+      if (!gone) {
+        pending = false;
+        sending = false;
+        if (!done) {
+          autosave.start();
+          if (savedKey !== null && stateKey() !== savedKey) autosave.touch();
+        }
       }
     }
   }
@@ -583,6 +657,9 @@
 </script>
 
 {#snippet extras()}
+    {#if toasts.items.some((toast) => toast.message === tr(QUIT_WAIT_EN, QUIT_WAIT_ES))}
+      <p class="note" role="status">{tr(QUIT_WAIT_EN, QUIT_WAIT_ES)}</p>
+    {/if}
     {#if files.length || forwarded.length}
       <ul class="chips" aria-label={tr("Attachments", "Archivos adjuntos")}>
         {#each forwarded as chip (chip.index)}
@@ -620,7 +697,7 @@
 {/snippet}
 
 {#snippet form()}
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the form only catches Ctrl+Enter and Escape that bubble up from its fields (no pointer action) -->
   <form
     class="composer"
     onsubmit={(e) => {
@@ -630,7 +707,7 @@
     {onkeydown}
   >
     <header>
-      <h2>{titles[draft.mode]}</h2>
+      <h2 id="{uid}-title">{titles[draft.mode]}</h2>
       <span class="grow"></span>
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={requestClose} disabled={(sending && !pending) || closing}><Icon name="x" /></button>
     </header>
@@ -689,14 +766,14 @@
 
     {#if pending && !inline}
       <!-- A modal makes the page (and its toasts) inert, so it keeps its own undo. -->
-      <p class="note" role="status">{tr("Sending in 5 seconds. Undo or close to cancel and keep editing.", "Se enviará en 5 segundos. Deshaz el envío o cierra para cancelarlo y seguir editando.")}</p>
+      <p class="note" role="status">{tr("Sending in 5 seconds. Undo to cancel and keep editing.", "Se enviará en 5 segundos. Deshaz el envío para cancelarlo y seguir editando.")}</p>
     {/if}
     <footer>
       <button class="btn primary" type="submit" disabled={sending || !editorReady || overLimit}>
-        {#if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={15} /> {tr("Send", "Enviar")}{/if}
+        {#if preparing}<span class="spinner"></span> {tr("Saving draft…", "Guardando borrador…")}{:else if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={15} /> {tr("Send", "Enviar")}{/if}
       </button>
       <button class="btn quiet" type="button" onclick={() => (confirm = "discard")} disabled={sending || closing}>{tr("Discard", "Descartar")}</button>
-      {#if pending && !inline}<button class="btn" type="button" onclick={() => delayedSend.cancel()}>{tr("Undo send", "Deshacer envío")}</button>{/if}
+      {#if pending && !inline}<button class="btn" type="button" onclick={() => pendingSend?.cancel()}>{tr("Undo send", "Deshacer envío")}</button>{/if}
       <span class="hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
       <span class="grow"></span>
       <span class="draft-status" role="status" aria-live="polite">
@@ -715,10 +792,10 @@
 {#snippet inlineForm()}
   <div class="inline-composer" role="region" aria-label={titles[draft.mode]}>
     {#if cmdTarget}
-      <!-- svelte-ignore a11y_interactive_supports_focus, a11y_no_noninteractive_element_interactions -->
+      <!-- svelte-ignore a11y_interactive_supports_focus, a11y_no_noninteractive_element_interactions -- the toolbar only forwards the composer's shortcut keys (onkeydown) and is itself a labelled toolbar -->
       <div class="cmdbar" role="toolbar" aria-label={tr("Compose commands", "Comandos de redacción")} use:portal={cmdTarget} {onkeydown}>
         <button class="cmd primary" type="button" onclick={() => void send()} disabled={sending || !editorReady || overLimit}>
-          {#if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={16} /> {tr("Send", "Enviar")}{/if}
+          {#if preparing}<span class="spinner"></span> {tr("Saving draft…", "Guardando borrador…")}{:else if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={16} /> {tr("Send", "Enviar")}{/if}
         </button>
         <span class="sep" aria-hidden="true"></span>
         <button class="cmd" type="button" onclick={attach} disabled={sending} title={tr("Attach files", "Adjuntar archivos")}><Icon name="paperclip" size={16} /> <span class="lbl">{tr("Attach", "Adjuntar")}</span></button>
@@ -735,7 +812,7 @@
       </div>
     {/if}
 
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the panel form only catches the composer's shortcut keys that bubble up from its fields -->
     <form class="panel" onsubmit={(e) => { e.preventDefault(); void send(); }} {onkeydown}>
       <input class="subject-line" bind:value={draft.subject} disabled={sending} aria-label={tr("Subject", "Asunto")} />
       {#if senderShown}
@@ -804,7 +881,7 @@
   {#if inline}
     {@render inlineForm()}
   {:else}
-    <Modal label={titles[draft.mode]} width="760px" onrequestclose={requestClose}>{@render form()}</Modal>
+    <Modal labelledby="{uid}-title" width="760px" onrequestclose={requestClose}>{@render form()}</Modal>
   {/if}
 {/if}
 
@@ -1191,7 +1268,7 @@
     pointer-events: none;
   }
   .warn {
-    color: #b42318;
+    color: var(--status-danger);
   }
   .note {
     display: flex;

@@ -30,7 +30,7 @@
     border-left: 1px solid var(--border-default);
   }
   .opt:hover {
-    background: var(--surface-hover, var(--selection-rest));
+    background: var(--selection-rest);
   }
   .opt.selected {
     background: var(--selection-rest);

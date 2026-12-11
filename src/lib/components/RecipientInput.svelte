@@ -55,7 +55,7 @@
     <ul id={listId} role="listbox" aria-label={tr(`${label} suggestions`, `Sugerencias para ${label}`)}>
       {#each matches as address, i (address.email)}
         <li id={`${listId}-${i}`} role="option" aria-selected={i === active} onpointerdown={(event) => { event.preventDefault(); void choose(address); }}>
-          {#if address.name}<strong>{address.name}</strong> {/if}{address.email}
+          {#if address.name}<strong class="name">{address.name}</strong>{/if}<span class="address">{address.email}</span>
         </li>
       {/each}
     </ul>
@@ -65,7 +65,9 @@
 <style>
   .recipient-input { position: relative; flex: 1; min-width: 0; }
   input { width: 100%; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }
-  ul { position: absolute; z-index: 20; top: 100%; left: 0; right: 0; margin: 0; padding: 4px; list-style: none; background: var(--surface, #282828); color: var(--text, white); border: 1px solid #888; border-radius: 4px; max-height: 220px; overflow: auto; }
-  li { padding: 6px 8px; cursor: pointer; }
-  li[aria-selected="true"], li:hover { background: #526687; color: white; }
+  ul { position: absolute; z-index: 20; top: 100%; left: 0; right: 0; margin: 0; padding: 4px; list-style: none; background: var(--surface-overlay); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); box-shadow: var(--overlay-shadow); max-height: 220px; overflow: auto; }
+  li { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 6px 8px; cursor: pointer; }
+  .name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .address { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+  li[aria-selected="true"], li:hover { background: var(--selection-rest); color: var(--text-primary); }
 </style>

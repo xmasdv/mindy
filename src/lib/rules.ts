@@ -1,6 +1,7 @@
 // Pure helpers for mail rules: the quick "create rule" dialog, the settings editor and the list.
 import { folderLabel } from "./format";
 import { tr } from "./locale.svelte";
+import { problemMessage, type ErrorReason } from "./errors";
 import type { Address, ApplyRuleResult, Folder, Rule, RuleAction, RuleCondition, RuleField } from "./types";
 
 export const MAX_RULE_ITEMS = 10;
@@ -23,14 +24,10 @@ export function firstAddress(list: Address[] | undefined): string | null {
   return email ? email : null;
 }
 
-/** Seed for "Create rule…" on a message: its account (unified rows carry one) and addresses. */
-export function seedFromMessage(
-  message: { accountId?: string; from: Address[]; to?: Address[] },
-  currentAccountId: string | null,
-): RuleSeed | null {
+/** Seed for "Create rule…" on a message: the message's own account (its ref's) and its addresses. */
+export function seedFromMessage(message: { from: Address[]; to?: Address[] }, accountId: string): RuleSeed | null {
   const from = firstAddress(message.from);
   const to = firstAddress(message.to);
-  const accountId = message.accountId ?? currentAccountId;
   return (from || to) && accountId ? { accountId, from, to } : null;
 }
 
@@ -105,14 +102,15 @@ export function emptyRule(accountId: string): Rule {
   };
 }
 
-/** A message for the first thing wrong with a rule being edited, or null. */
-export function ruleProblem(rule: Rule): string | null {
-  if (!rule.name.trim()) return tr("Give the rule a name.", "Ponle un nombre a la regla.");
-  if (!rule.conditions.length || rule.conditions.some((c) => !c.value.trim())) {
-    return tr("Every condition needs a value.", "Cada condición necesita un valor.");
-  }
-  if (!rule.actions.length) return tr("Add at least one action.", "Agrega al menos una acción.");
-  if (rule.actions.some((a) => a.type === "move" && !a.folder.trim())) return tr("Choose the folder to move to.", "Elige la carpeta de destino.");
+const invalid = (detail: string): ErrorReason => ({ kind: "invalid", detail });
+
+/** The first thing wrong with a rule being edited (the same codes the backend refuses with), or null. Worded by `errors.ts`. */
+export function ruleProblem(rule: Rule): ErrorReason | null {
+  if (!rule.name.trim()) return invalid("rule_name");
+  if (!rule.conditions.length) return invalid("rule_conditions");
+  if (rule.conditions.some((c) => !c.value.trim())) return invalid("rule_condition_value");
+  if (!rule.actions.length) return invalid("rule_actions");
+  if (rule.actions.some((a) => a.type === "move" && !a.folder.trim())) return invalid("rule_move_folder");
   return null;
 }
 
@@ -186,7 +184,7 @@ export function appliedText(result: Pick<ApplyRuleResult, "matched" | "moved"> &
     );
   }
   const errors = result.errors ?? [];
-  if (errors.length) text += tr(` Some actions failed: ${errors[0]}`, ` Algunas acciones fallaron: ${errors[0]}`);
+  if (errors.length) text += tr(` Some actions failed: ${problemMessage(errors[0])}`, ` Algunas acciones fallaron: ${problemMessage(errors[0])}`);
   return text;
 }
 

@@ -10,7 +10,8 @@ describe("folder management", () => {
     const create = vi.spyOn(api, "createFolder").mockResolvedValue(null);
     const rename = vi.spyOn(api, "renameFolder").mockResolvedValue(null);
     const remove = vi.spyOn(api, "deleteFolder").mockResolvedValue(null);
-    const refresh = vi.spyOn(mail, "loadFolders").mockResolvedValue([]);
+    const refresh = vi.spyOn(api, "listFolders").mockResolvedValue([]);
+    vi.spyOn(api, "folderStatus").mockResolvedValue([]);
     await mail.createFolder("a", "Work");
     await mail.renameFolder("a", "Work", "Projects");
     await mail.deleteFolder("a", "Projects");
@@ -22,7 +23,7 @@ describe("folder management", () => {
 
   it("does not refresh or retry a mutation whose outcome is uncertain", async () => {
     const remove = vi.spyOn(api, "deleteFolder").mockRejectedValue(new Error("connection lost"));
-    const refresh = vi.spyOn(mail, "loadFolders").mockResolvedValue([]);
+    const refresh = vi.spyOn(api, "listFolders").mockResolvedValue([]);
     await expect(mail.deleteFolder("a", "Work")).rejects.toThrow("connection lost");
     expect(remove).toHaveBeenCalledTimes(1);
     expect(refresh).not.toHaveBeenCalled();

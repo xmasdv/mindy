@@ -1,12 +1,13 @@
 <script lang="ts">
   import { buildFolderTree, folderLabel } from "#lib/format";
   import { tr } from "#lib/locale.svelte";
-  import { canMoveToRoot, childPath, deletionMessage, deleteIfConfirmed, emptyBinding, emptyMessage, folderLeaf, folderMenuEntries, folderNameError, hasSubfolders, moveTargets, renamedPath } from "#lib/folder-actions";
-  import { api, errorMessage } from "#lib/api";
+  import { canMoveToRoot, childPath, deletionMessage, deleteIfConfirmed, emptyMessage, folderLeaf, folderMenuEntries, folderNameError, hasSubfolders, moveTargets, renamedPath } from "#lib/folder-actions";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { toasts } from "#lib/toast.svelte";
   import { mail } from "#lib/store.svelte";
   import { ui } from "#lib/ui.svelte";
-  import type { Account, Folder } from "#lib/types";
+  import type { Account, Folder, FolderSnapshot } from "#lib/types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import FolderTree from "./FolderTree.svelte";
   import Icon from "./Icon.svelte";
@@ -17,6 +18,7 @@
   import Modal from "./Modal.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
 
+  const uid = $props.id();
   let { rail = false, collapsible = false, ontoggle }: { rail?: boolean; collapsible?: boolean; ontoggle?: () => void } = $props();
 
   let menu = $state<{ x: number; y: number; account: Account } | null>(null);
@@ -27,7 +29,7 @@
   let folderName = $state("");
   let folderFormError = $state("");
   let confirmFolder = $state<{ account: Account; folder: Folder } | null>(null);
-  let confirmEmpty = $state<{ account: Account; folder: Folder; count: number; uidValidity: number } | null>(null);
+  let confirmEmpty = $state<{ account: Account; folder: Folder; snapshot: FolderSnapshot } | null>(null);
   let moveForm = $state<{ account: Account; folder: Folder; parent: string } | null>(null);
   let folderBusy = $state(false);
 
@@ -41,16 +43,11 @@
   }
 
   async function askEmpty(account: Account, folder: Folder) {
-    // The confirmation is bound to this exact mailbox generation and count.
+    // The confirmation is bound to this exact mailbox generation, count and highest UID.
     try {
-      const bound = emptyBinding(await api.folderSnapshot(account.id, folder.path));
-      if (!bound) {
-        toasts.error(tr("The server did not report a folder version, so it cannot be emptied safely.", "El servidor no informó la versión de la carpeta, así que no se puede vaciar de forma segura."));
-        return;
-      }
-      confirmEmpty = { account, folder, ...bound };
+      confirmEmpty = { account, folder, snapshot: await api.folderSnapshot(account.id, folder.path) };
     } catch (error) {
-      toasts.error(tr(`Could not read the folder: ${errorMessage(error)}`, `No se pudo leer la carpeta: ${errorMessage(error)}`));
+      toasts.error(tr(`Could not read the folder: ${userMessage(error)}`, `No se pudo leer la carpeta: ${userMessage(error)}`));
     }
   }
 
@@ -59,7 +56,7 @@
       const count = await mail.markFolderRead(account.id, folder.path);
       toasts.success(tr(`Marked ${count} as read`, `${count} marcados como leídos`));
     } catch (error) {
-      toasts.error(tr(`Could not mark as read: ${errorMessage(error)}`, `No se pudo marcar como leído: ${errorMessage(error)}`));
+      toasts.error(tr(`Could not mark as read: ${userMessage(error)}`, `No se pudo marcar como leído: ${userMessage(error)}`));
     }
   }
 
@@ -88,7 +85,7 @@
       toasts.success(mode === "create" ? tr("Folder created", "Carpeta creada") : tr("Folder renamed", "Nombre de carpeta cambiado"));
       folderForm = null;
     } catch (error) {
-      toasts.error(tr(`Could not ${mode} folder: ${errorMessage(error)}`, `No se pudo ${mode === "create" ? "crear la carpeta" : "cambiar el nombre de la carpeta"}: ${errorMessage(error)}`));
+      toasts.error(tr(`Could not ${mode} folder: ${userMessage(error)}`, `No se pudo ${mode === "create" ? "crear la carpeta" : "cambiar el nombre de la carpeta"}: ${userMessage(error)}`));
     } finally { folderBusy = false; }
   }
 
@@ -101,20 +98,20 @@
       toasts.success(tr("Folder moved", "Carpeta movida"));
       moveForm = null;
     } catch (error) {
-      toasts.error(tr(`Could not move folder: ${errorMessage(error)}`, `No se pudo mover la carpeta: ${errorMessage(error)}`));
+      toasts.error(tr(`Could not move folder: ${userMessage(error)}`, `No se pudo mover la carpeta: ${userMessage(error)}`));
     } finally { folderBusy = false; }
   }
 
   async function emptyIt() {
     if (!confirmEmpty || folderBusy) return;
-    const { account, folder, uidValidity } = confirmEmpty;
+    const { account, folder, snapshot } = confirmEmpty;
     folderBusy = true;
     try {
-      const count = await mail.emptyFolder(account.id, folder.path, uidValidity);
+      const count = await mail.emptyFolder(account.id, folder.path, snapshot);
       toasts.success(tr(`Deleted ${count} message(s)`, `Se eliminaron ${count} mensaje(s)`));
       confirmEmpty = null;
     } catch (error) {
-      toasts.error(tr(`Could not empty folder: ${errorMessage(error)}`, `No se pudo vaciar la carpeta: ${errorMessage(error)}`));
+      toasts.error(tr(`Could not empty folder: ${userMessage(error)}`, `No se pudo vaciar la carpeta: ${userMessage(error)}`));
     } finally { folderBusy = false; }
   }
 
@@ -127,7 +124,7 @@
       toasts.success(tr("Folder deleted", "Carpeta eliminada"));
       confirmFolder = null;
     } catch (error) {
-      toasts.error(tr(`Could not delete folder: ${errorMessage(error)}`, `No se pudo eliminar la carpeta: ${errorMessage(error)}`));
+      toasts.error(tr(`Could not delete folder: ${userMessage(error)}`, `No se pudo eliminar la carpeta: ${userMessage(error)}`));
     } finally { folderBusy = false; }
   }
 
@@ -330,15 +327,15 @@
 {/if}
 
 {#if folderForm}
-  <Modal label={folderForm.mode === "create" ? tr("New folder", "Nueva carpeta") : tr("Rename folder", "Cambiar nombre de carpeta")} onrequestclose={() => !folderBusy && (folderForm = null)}>
+  <Modal labelledby="{uid}-folder-title" onrequestclose={() => !folderBusy && (folderForm = null)}>
     <form class="folder-form" onsubmit={(event) => { event.preventDefault(); void saveFolder(); }}>
-      <h2>{folderForm.mode === "create" ? tr("New folder", "Nueva carpeta") : tr("Rename folder", "Cambiar nombre de carpeta")}</h2>
+      <h2 id="{uid}-folder-title">{folderForm.mode === "create" ? tr("New folder", "Nueva carpeta") : tr("Rename folder", "Cambiar nombre de carpeta")}</h2>
       <p>{tr("Account", "Cuenta")}: {folderForm.account.email}</p>
       {#if folderForm.mode === "create"}
         <p class="folder-hint">{folderForm.parent ? tr(`Inside: ${folderLabel(folderForm.parent)}`, `Dentro de: ${folderLabel(folderForm.parent)}`) : tr("At the account root", "En la raíz de la cuenta")}</p>
       {/if}
       <label class="field" for="folder-name">{tr("Folder name", "Nombre de la carpeta")}</label>
-      <!-- svelte-ignore a11y_autofocus -->
+      <!-- svelte-ignore a11y_autofocus -- the folder-name form just opened on user request and the name is the only field -->
       <input id="folder-name" class="input" bind:value={folderName} oninput={() => (folderFormError = "")} required disabled={folderBusy} autocomplete="off" autofocus />
       {#if folderFormError}<p class="folder-error-text" role="alert">{folderFormError}</p>{/if}
       <div class="folder-actions">
@@ -351,9 +348,9 @@
 
 {#if moveForm}
   {@const targets = moveTargets(moveForm.folder, mail.folders[moveForm.account.id] ?? [])}
-  <Modal label={tr("Move folder", "Mover carpeta")} onrequestclose={() => !folderBusy && (moveForm = null)}>
+  <Modal labelledby="{uid}-move-title" onrequestclose={() => !folderBusy && (moveForm = null)}>
     <form class="folder-form" onsubmit={(event) => { event.preventDefault(); void saveMove(); }}>
-      <h2>{tr("Move folder", "Mover carpeta")}</h2>
+      <h2 id="{uid}-move-title">{tr("Move folder", "Mover carpeta")}</h2>
       <p>{folderLabel(moveForm.folder)} · {moveForm.account.email}</p>
       <label class="field" for="move-parent">{tr("Move under", "Mover dentro de")}</label>
       <ThemedSelect
@@ -377,7 +374,7 @@
 {/if}
 
 {#if confirmEmpty}
-  <ConfirmDialog title={tr("Empty folder?", "¿Vaciar carpeta?")} message={emptyMessage(confirmEmpty.account.email, folderLabel(confirmEmpty.folder), confirmEmpty.count)} confirmLabel={tr("Empty folder", "Vaciar carpeta")} danger busy={folderBusy} onconfirm={emptyIt} oncancel={() => !folderBusy && (confirmEmpty = null)} />
+  <ConfirmDialog title={tr("Empty folder?", "¿Vaciar carpeta?")} message={emptyMessage(confirmEmpty.account.email, folderLabel(confirmEmpty.folder), confirmEmpty.snapshot.count)} confirmLabel={tr("Empty folder", "Vaciar carpeta")} danger busy={folderBusy} onconfirm={emptyIt} oncancel={() => !folderBusy && (confirmEmpty = null)} />
 {/if}
 
 {#if confirmFolder}

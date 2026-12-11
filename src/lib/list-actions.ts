@@ -24,8 +24,8 @@ export function filterMessages<T extends FilterableMessage>(messages: T[], filte
 }
 
 /** Rows a context-menu action applies to: the selection if the clicked row is in it, else the clicked row. */
-export function actionRows(clicked: number, selected: number[]): number[] {
-  return selected.includes(clicked) ? [...selected] : [clicked];
+export function actionRows(clicked: string, selected: ReadonlySet<string>): string[] {
+  return selected.has(clicked) ? [...selected] : [clicked];
 }
 
 /** Whether deleting these folders' messages is permanent (the Trash itself). */

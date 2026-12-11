@@ -4,9 +4,9 @@ import { sveltekit } from "@sveltejs/kit/vite";
 // so we use adapter-static with a fallback to index.html to put the site in SPA mode
 // See: https://svelte.dev/docs/kit/single-page-apps
 // See: https://v2.tauri.app/start/frontend/sveltekit/ for more info
+import { svelteTesting } from "@testing-library/svelte/vite";
 import adapter from "@sveltejs/adapter-static";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
-// @ts-ignore -- node types exist only when a dev dependency pulls in @types/node
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 
@@ -19,6 +19,8 @@ export default defineConfig(() => ({
         fallback: "index.html",
       }),
     }),
+    // Component tests: browser build of Svelte + automatic DOM cleanup (no-op outside Vitest).
+    svelteTesting(),
   ],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

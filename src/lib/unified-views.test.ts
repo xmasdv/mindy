@@ -32,7 +32,7 @@ describe("unified views", () => {
   ] as const)("opens the %s view through the unified search", async (view, title) => {
     const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(page());
     const search = vi.spyOn(api, "searchUnified").mockResolvedValue(page([
-      { uid: 1, subject: "x", from: [], to: [], date: null, seen: false, flagged: true, answered: false, size: 1, accountId: "a", folder: "INBOX" },
+      { uid: 1, subject: "x", from: [], to: [], date: null, seen: false, flagged: true, answered: false, size: 1, senderVerified: false, uidValidity: 1, accountId: "a", folder: "INBOX" },
     ]));
     await mail.selectUnified(view);
     expect(search).toHaveBeenCalledWith(view);
@@ -67,6 +67,6 @@ describe("browser preview search_unified", () => {
     const result = (await mockInvoke("search_unified", { criterion: "flagged" })) as UnifiedPage;
     expect(result.messages.length).toBeGreaterThan(0);
     expect(result.messages.every((m) => m.flagged)).toBe(true);
-    await expect(mockInvoke("search_unified", { criterion: "all" })).rejects.toBe("Unknown search");
+    await expect(mockInvoke("search_unified", { criterion: "all" })).rejects.toMatchObject({ kind: "invalid" });
   });
 });

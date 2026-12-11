@@ -8,9 +8,9 @@
 
   let menu = $state<{ x: number; y: number } | null>(null);
 
-  const count = $derived(mail.selectedRows.length);
+  const count = $derived(mail.selected.size);
   const busy = $derived(mail.batchBusy || mail.specialBusy);
-  const spam = $derived(spamActions(mail.selectedRows.map((r) => mail.roleOfRow(r))));
+  const spam = $derived(spamActions([...mail.selected].map((r) => mail.roleOfRow(r))));
   // Folders of every account, grouped by account (a heading only when there are several).
   const moveItems = $derived.by((): MenuItem[] => {
     const groups = moveGroups(mail.accounts, mail.folders);
@@ -37,8 +37,8 @@
   {#if spam.notSpam}
     <button class="tb" type="button" title={tr("Not spam", "No es spam")} disabled={busy} onclick={() => mail.reportSpam(false)}><Icon name="junk" size={16} /><span class="lbl">{tr("Not spam", "No es spam")}</span></button>
   {/if}
-  <button class="tb" type="button" title={tr("Mark as read", "Marcar como leído")} aria-label={tr("Mark as read", "Marcar como leído")} disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(true)}><Icon name="check" size={16} /><span class="lbl">{tr("Read", "Leído")}</span></button>
-  <button class="tb" type="button" title={tr("Mark as unread", "Marcar como no leído")} aria-label={tr("Mark as unread", "Marcar como no leído")} disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(false)}><Icon name="mail" size={16} /><span class="lbl">{tr("Unread", "No leído")}</span></button>
+  <button class="tb" type="button" title={tr("Mark as read", "Marcar como leído")} aria-label={tr("Mark as read", "Marcar como leído")} disabled={mail.batchBusy} onclick={() => mail.setSeen([...mail.selected], true)}><Icon name="check" size={16} /><span class="lbl">{tr("Read", "Leído")}</span></button>
+  <button class="tb" type="button" title={tr("Mark as unread", "Marcar como no leído")} aria-label={tr("Mark as unread", "Marcar como no leído")} disabled={mail.batchBusy} onclick={() => mail.setSeen([...mail.selected], false)}><Icon name="mail" size={16} /><span class="lbl">{tr("Unread", "No leído")}</span></button>
   <button class="tb" type="button" title={tr("Move to…", "Mover a…")} aria-label={tr("Move to…", "Mover a…")} aria-haspopup="menu" disabled={mail.batchBusy} onclick={openMove}><Icon name="move" size={16} /><span class="lbl">{tr("Move to…", "Mover a…")}</span></button>
   <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} aria-label={tr("Delete", "Eliminar")} disabled={mail.batchBusy} onclick={() => mail.requestDelete()}><Icon name="trash" size={16} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
   <button class="tb" type="button" title={tr("Clear selection (Esc)", "Quitar selección (Esc)")} aria-label={tr("Clear selection", "Quitar selección")} onclick={() => mail.clearSelection()}><Icon name="x" size={16} /></button>

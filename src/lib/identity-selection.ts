@@ -1,4 +1,5 @@
 import type { Identity } from "./types";
+import { userMessage } from "./errors";
 
 export interface IdentitySelectionState {
   accountId: string;
@@ -22,7 +23,7 @@ export class IdentitySelection {
       const identities = await this.load(accountId);
       if (token === this.token) this.publish({ ...this.state, identities, loading: false });
     } catch (error) {
-      if (token === this.token) this.publish({ ...this.state, error: error instanceof Error ? error.message : String(error), loading: false });
+      if (token === this.token) this.publish({ ...this.state, error: userMessage(error), loading: false });
     }
   }
   select(id: string): void {

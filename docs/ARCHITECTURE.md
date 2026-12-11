@@ -5,20 +5,23 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 ```text
 +---------------------------+   Tauri IPC (invoke / events)   +-------------------------------+
 | Webview: Svelte 5 UI      | <-----------------------------> | Rust core (src-tauri/)        |
-| src/  (no network access) |   camelCase args, string errors | IMAP, SMTP, OAuth, keychain,  |
+| src/  (no network access) |   camelCase args, typed errors  | IMAP, SMTP, OAuth, keychain,  |
 | sandboxed iframe for mail |                                 | sanitizer, watchers, settings |
 +---------------------------+                                 +---------------+---------------+
-                                                                              | TLS (rustls)
-                                                                      your IMAP / SMTP servers,
-                                                                      Google sign-in (optional)
+                                                                              | TLS (rustls, Windows
+                                                                              | certificate store)
+                                                                      mail servers and the other
+                                                                      destinations in SECURITY.md
 ```
+
+Every host Mindy contacts is listed once, in [SECURITY.md → Network destinations](SECURITY.md#network-destinations); this document does not repeat that list.
 
 This document is for contributors. For end-user behavior see the [user guide](USER_GUIDE.md); to contribute see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Design rules
 
 - **Always online:** no message bodies or attachments on disk. State that outlives a request is in memory (`state.rs`), a small settings file, or the optional encrypted header index (`cache.rs`, see [Local header index](#local-header-index)).
-- **Rust owns secrets and the network.** The webview CSP allows `connect-src` only to IPC; the UI cannot fetch anything itself.
+- **Rust owns secrets and the network.** The webview CSP allows `connect-src` only to IPC; the UI cannot fetch anything itself. The one thing the webview loads from the network is a remote image the user approved, which the sanitizer limits to `https`.
 - **Untrusted mail is sanitized in Rust** before it reaches the UI, and the UI renders it in a sandboxed iframe without scripts.
 - **Fail closed:** a sanitizer, settings or connection error produces an error or the safest default (for example remote images stay blocked), never raw content.
 
@@ -28,7 +31,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 |---|---|
 | Rust core (`src-tauri/`) | IMAP, SMTP, OAuth, keychain, sanitizing; owns all secrets and network access |
 | Webview UI (`src/`) | Svelte 5 interface; no direct network access (CSP `connect-src` allows only IPC) |
-| IPC | The UI calls Rust through Tauri commands; arguments are camelCase, errors arrive as readable strings |
+| IPC | The UI calls Rust through Tauri commands; arguments are camelCase, errors arrive as typed `{ kind, detail?, retryAfter?, message }` objects (see [Typed errors](#typed-errors)) |
 
 ## Module map
 
@@ -36,113 +39,186 @@ This document is for contributors. For end-user behavior see the [user guide](US
 
 | File | Responsibility |
 |---|---|
-| `lib.rs` | App setup, plugin and command registration |
-| `commands.rs` | Tauri command handlers (the IPC surface) |
-| `state.rs` | In-memory state: accounts, cached IMAP sessions, access tokens |
-| `cache.rs` | Encrypted local header index: AES-256-GCM files, key provider, per-folder merge/cap, on/off setting |
-| `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append, STATUS, new-message envelopes, incremental sync into the header index |
-| `unified.rs` | Unified inbox: pure merge of per-account pages and the per-account cursor |
-| `host_guard.rs` | Per-server politeness: shared connect backoff (1/5/15/30 min) and an hourly connection budget, keyed by resolved IP |
-| `watch.rs` | Background INBOX watchers (IMAP IDLE with learned renewal, or interval checks), backoff schedule, clock-jump detector, new-UID diff, `mail:*` events |
-| `notifications.rs` | Desktop notification text and grouping; the on/off setting (`notifications.json`) |
+| `lib.rs` | App setup, plugin and command registration, the `updater_configured` command |
+| `commands.rs` | Shared constants and helpers of the command modules (`fan_out`, `note_index`) and the module list |
+| `commands/accounts.rs` | Sign-in, autodiscovery, edit, reorder, remove, check interval |
+| `commands/folders.rs` | Folder list, special-folder mapping, create/rename/move/delete, snapshot, empty, mark read, status |
+| `commands/messages.rs` | Lists, unified lists and search, open, flags, move, cross-account move, delete, spam |
+| `commands/outgoing.rs` | Send, server drafts, composer file pickers |
+| `commands/attachments.rs` | Save, open and export (every file goes through `attachment_safety`) |
+| `commands/rules.rs`, `commands/signatures.rs` | Rules and signatures |
+| `commands/identity.rs` | Sender identities |
+| `commands/privacy.rs` | Header index switch and erase, brand-logo switch, sender logo lookup, trusted senders |
+| `commands/settings.rs` | Language, notifications, taskbar badge |
+| `shell.rs` | Tray, autostart, `general.json`, notification clicks and settings commands; tray Quit (`quit_app` / `cancel_quit`) |
+| `message_ref.rs` | `MessageRef` / `FolderRef`: the one message identity (required UIDVALIDITY) |
+| `error.rs` | `AppError`, its typed causes and serialization to the UI |
+| `model.rs` | Shared serde types (camelCase) |
+| `state.rs` | In-memory state: accounts, cached IMAP sessions, access tokens; `AppState::run`, the central operation timeout |
+| `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append, STATUS, `select_bound`, incremental sync into the header index, the sender-verified verdict at list time |
 | `smtp.rs` | SMTP sending and message building (MIME tree: mixed, alternative, related) |
 | `compose.rs` | Outgoing helpers: HTML to plain text, `data:` images to `cid:` parts, attachment loading and the 25 MB limit |
-| `signatures.rs` | `signatures.json` settings: signatures and default per account |
-| `signature_images.rs` | Embeds signature images at save time: safe one-time download (reqwest), magic-byte checks, optimization with the `image` crate (png, jpeg, gif, webp features only), `data:` URI + width/height; also the local-file picker path |
-| `oauth.rs` | Google OAuth 2.0 PKCE loopback flow, XOAUTH2 strings |
-| `keychain.rs` | OS credential store access |
-| `store.rs` | `accounts.json` settings persistence; `write_atomic` shared by settings files |
-| `trusted.rs` | `trusted_senders.json`: senders whose remote images load without asking |
-| `sanitize.rs` | HTML sanitizing (ammonia allowlist, remote content removal; optional approved remote images; a variant for user-written HTML that keeps `https` images) |
-| `paging.rs` | Newest-first paging over IMAP sequence numbers (by page or by offset) |
-| `css.rs` | Conservative CSS parsing and serialization (cssparser): inline declarations and `<style>` blocks reduced to a resource-free allowlist |
+| `drafts.rs` | Server drafts: identity of a saved draft, replace-by-UID |
+| `cross_move.rs` | Copy-then-remove move between accounts |
 | `folder_management.rs` | Validation and planning for create/rename/delete folder mutations against a fresh server LIST, including protected-role checks |
+| `unified.rs`, `paging.rs`, `search.rs` | Unified inbox merge and cursor; newest-first paging over sequence numbers; search criteria |
+| `preview.rs` | Plain-text previews from any MIME structure (HTML-only, multipart, base64 / quoted-printable, other charsets) |
+| `rules.rs` | `rules.json`: per-account rules, their validation and execution |
+| `host_guard.rs` | Per-server politeness: shared connect backoff (1/5/15/30 min) and an hourly connection budget, keyed by resolved IP; IMAP and SMTP both go through it |
+| `watch.rs` | Background INBOX watchers (IMAP IDLE with learned renewal, or interval checks), backoff schedule, clock-jump detector, new-UID diff, `mail:*` events |
+| `notifications.rs` | Windows toast text, buttons and grouping; the on/off setting (`notifications.json`) |
+| `taskbar_badge.rs` | Unread count overlay on the taskbar icon |
+| `cache.rs` | Encrypted local header index: AES-256-GCM files, key provider, per-folder merge/cap, on/off setting |
+| `store.rs` | `accounts.json` settings persistence; `write_atomic` shared by settings files |
+| `keychain.rs` | OS credential store access |
+| `oauth.rs` | Google OAuth 2.0 PKCE loopback flow, XOAUTH2 strings |
+| `tls.rs` | The one TLS client configuration (rustls with the platform verifier) and the one HTTPS client builder |
+| `safe_http.rs` | The one HTTP fetcher (https only, size and time caps, destination vetting, pinned addresses, no redirects off the scope); used by autodiscovery, signature images and brand logos |
+| `autodiscover.rs` | Account autodiscovery: built-in providers, autoconfig XML, verified host guesses |
+| `brand_logos.rs` | Sender brand logos (BIMI and site icon) cached per organisational domain in an encrypted index |
+| `trusted.rs` | `trusted_senders.json` and the sender-verified verdict (`Authentication-Results`, authserv-id) |
+| `attachment_safety.rs`, `attachment_open.rs` | Attachment name sanitizer, one risk classifier, Windows Attachment Manager scan and Mark-of-the-Web; staging for "Open" |
+| `sanitize.rs`, `css.rs` | HTML sanitizing (ammonia allowlist, remote content removal; a variant for user-written HTML that keeps `https` images); conservative CSS parsing and serialization (cssparser) |
+| `signatures.rs`, `signature_images.rs` | `signatures.json` (signatures and default per account); embeds signature images at save time (safe one-time download, magic-byte checks, optimization with the `image` crate, `data:` URI) |
 | `identities.rs` | `identities.json`: sender aliases per account, validated on save and again at send time |
 | `language.rs` | `language.json`: UI locale (`en` or `es-419`) shared with native strings such as the export dialog filter and notifications |
-| `model.rs` | Shared serde types (camelCase) |
-| `error.rs` | `AppError` and serialization to the UI |
+| `logging.rs` | `mindy.log`: content-free diagnostics built only from fixed stages, kinds and reasons |
 
-### UI (`src/lib/`)
+### UI (`src/`)
 
 | File | Responsibility |
 |---|---|
-| `api.ts` | Typed wrappers over Tauri `invoke` |
-| `store.svelte.ts` | Reactive app state (Svelte 5 runes) |
-| `types.ts`, `format.ts`, `toast.svelte.ts`, `mock.ts` | Types, formatting, notifications, browser-preview mock |
-| `shortcuts.ts` | Keyboard shortcut map and pure matcher (`shortcuts.test.ts`, run with `npm test`) |
-| `editor/extensions.ts` | TipTap helpers: signature and quote blocks, paste sanitizing, signature insertion |
-| `locale.svelte.ts` | `tr(en, es)` translation helper, current locale, persistence (native `set_language`/`read_language` or browser `localStorage`); see [TRANSLATING.md](TRANSLATING.md) |
-| `selection.ts`, `message-actions.ts`, `folder-actions.ts`, `identity-selection.ts`, `recipient-suggestions.ts`, `undo-send.ts` | Pure, unit-tested helpers: multi-select, print/export, folder rules, identity choice, recipient matching, the undo-send timer |
-| `update.ts`, `update-service.ts`, `update-client.ts` | Updater state machine, service and Tauri transport (fail closed when unconfigured) |
-| `theme.svelte.ts`, `ui.svelte.ts` | Theme preference (light, dark, system; `localStorage`) and dialog open state (`ui.settingsOpen`) |
-| `components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `Composer`, `RichTextEditor` (TipTap), `AddAccountDialog`, `SettingsDialog` (appearance, privacy/trusted senders, signatures), `SignaturesSettings`, `ShortcutsDialog`, `Welcome`, `TitleBar` (integrated window chrome: the main window has `decorations: false`; no separate bar. The sidebar brand row and list/reader toolbars carry `data-tauri-drag-region` on empty areas (double-click toggles maximize), and floating minimize/maximize/close controls sit top-right over the reader header; inert in the browser preview), dialogs and menus |
+| `routes/+page.svelte`, `routes/+layout.svelte` | The single page and the global layout |
+| `lib/api.ts` | Typed wrappers over Tauri `invoke` |
+| `lib/commands.ts` | The one list of command names (`API_COMMANDS`, `SHELL_COMMANDS`); `commands.test.ts` checks it against Rust, `api.ts`, the mock and the [command table](#command-contract) |
+| `lib/errors.ts` | Typed IPC errors and `userMessage(e)`, the only place error text lives (English and Spanish via `tr`); no string parsing |
+| `lib/types.ts` | Types mirroring `model.rs`: `MessageRef`, `FolderRef`, summaries, details, `refKey` |
+| `lib/store.svelte.ts` | Reactive app state (Svelte 5 runes) and a thin facade over the modules below |
+| `lib/mail/*.ts` | The mail logic behind the store: `accounts` (accounts, folders, unread counts, live events), `list` (pages, search, unified views, header-index head start, the one `replaceRows`), `rows` (row identity), `selection`, `drag`, `actions` (flags, delete, move, spam, archive), `reader` (open message and body cache), `compose`, `signatures`, `prefs` |
+| `lib/mock.ts`, `lib/test-support.ts` | Browser-preview mock (throws the same typed errors as the backend) and test builders |
+| `lib/shortcuts.ts`, `lib/keyboard.svelte.ts` | Keyboard shortcut map, presets and the pure matcher |
+| `lib/editor/extensions.ts` | TipTap helpers: signature and quote blocks, paste sanitizing, signature insertion |
+| `lib/locale.svelte.ts` | `tr(en, es)` translation helper, current locale, persistence (native `set_language`/`read_language` or browser `localStorage`); see [TRANSLATING.md](TRANSLATING.md) |
+| `lib/update.ts`, `update-service.ts`, `update-client.ts` | Updater state machine, service and Tauri transport (fail closed when unconfigured) |
+| `lib/theme.svelte.ts`, `themes.ts`, `ui.svelte.ts`, `view.svelte.ts` | Theme registry and preference (light, dark, system, Brisa; `localStorage`), dialog open state, list density and pane position |
+| `lib/*.ts` (pure helpers) | Unit-tested helpers next to their `*.test.ts`: selection, list actions, folder actions, delete confirmation, attachment risk, link safety, special folders, autodiscovery, sender logos, accounts settings, identity selection, recipient suggestions, undo send, taskbar badge… |
+| `lib/components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `Composer`, `InlineComposer`, `RichTextEditor` (TipTap), `SettingsDialog` and one component per settings category, `AddAccountDialog`, `SpecialFoldersDialog`, `LinkWarningDialog`, `ConfirmDialog`, `Menu`, `ThemedSelect`, `Modal`, `TitleBar` (integrated window chrome: the main window has `decorations: false`; empty areas carry `data-tauri-drag-region`, double-click toggles maximize, and floating window controls sit top-right; inert in the browser preview) |
+
+## Message identity and IPC contract
+
+One identity everywhere: `MessageRef { accountId, folder, uidValidity, uid }` (Rust `message_ref.rs`, TS `types.ts`; `FolderRef` is the same without `uid`).
+
+- **No ref without `uidValidity`.** It is required on every read or mutation of a message (open, flags, move, delete, forward/draft attachments, print, export, notification and toast targets). A bare UID never crosses IPC.
+- **Server-side `select_bound`.** One function selects the folder and compares the server's UIDVALIDITY with the ref's before any command runs. Mismatch → `stale_folder`, nothing changed. Bulk actions such as emptying a folder are also bound to the max UID seen.
+- **Row id = `refKey(ref)`.** List rows, selection, cursor, open message, menus, drag and pending actions hold refs, and the reader cache is keyed by `refKey`. `MessageDetail` carries its ref.
+- **One reconcile rule.** Every list replacement goes through a single `reconcile(prev, next)`; refs from a different folder generation are dropped, never reinterpreted.
+- **Typed errors.** See [Typed errors](#typed-errors).
+
+## Typed errors
+
+`AppError` (`error.rs`) serializes as `{ kind, detail?, retryAfter?, message }`. `kind` is a stable snake_case code (`ErrorKind`; `AppErrorKind` in `src/lib/errors.ts`). `message` is English for logs only; the interface never parses it, and neither does the backend: decisions are made on the variant, never on error text.
+
+- **Network failures carry a typed cause** (`NoAnswer`, `Refused`, `Reset`, `Tls`, `Other`) derived from `io::ErrorKind` and timeouts at the point of failure. `host_guard.rs` and logging read that cause.
+- **Every user-visible refusal is a `Rejected{code}` or a dedicated variant**; `Invalid(String)` is only for internal preconditions. `detail` holds codes and identifiers only, never server text.
+- **Typed payloads instead of strings** where a result carries a reason: `MoveResult.reason`, rule-run problems and signature-image failures are `{ kind, detail? }` objects. `userMessage(e)` and its siblings in `errors.ts` turn them into English or Spanish text through `tr`.
+- **SMTP errors** map to `auth`, `network`, `timeout` or `refused`, and SMTP connections go through `HostGuard` like IMAP.
+- The browser-preview mock throws the same typed payloads.
 
 ## Command contract
 
-Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.rs`, implemented in `commands.rs` (except `updater_configured`, defined in `lib.rs`) and wrapped in `src/lib/api.ts`. Arguments are camelCase; errors are `AppError` values serialized as readable strings.
+Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.rs`, implemented in a `src-tauri/src/commands/` module (or `shell.rs`) and wrapped in `src/lib/api.ts`. The names live once in `src/lib/commands.ts`; `commands.test.ts` checks them, and every argument name, against the Rust signatures and the browser-preview mock, and checks that this table lists exactly `API_COMMANDS`. Arguments are camelCase. A message-addressing argument is always typed: `message` / `messages` are `MessageRef` / `MessageRef[]`, `draft` / `previous` a `DraftRef` (= `MessageRef`), a `folder` that names a generation a `FolderRef`; a bare UID never crosses IPC. Errors are typed (see [Typed errors](#typed-errors)). Five more commands, `read_language`, `set_language`, `updater_configured`, `quit_app` and `cancel_quit`, are invoked directly by the desktop shell code (`SHELL_COMMANDS`: language, updater and quit) and are not in this table. Quit (tray) first emits `shell:quit-requested`: the interface dispatches every pending send at once and calls `quit_app` when all succeeded (immediately when none is pending), or `cancel_quit` when one failed (it is restored on screen); the backend exits by itself 15 s after the request unless cancelled.
 
-| Command | Returns |
+`MessageSummary` carries `senderVerified: boolean`, the verdict described in [SECURITY.md](SECURITY.md#authentication-of-the-sender); `OutgoingMessage` carries `source?` (the `MessageRef` being answered), `identityId?` (an alias owned by the same account), `html?`, `attachments?: {path}[]` (read at send time), `forwardAttachments?: {message: MessageRef, indexes}` (re-fetched from the server at send time) and `draft?: DraftRef`.
+
+| Command | Purpose |
 |---|---|
-| `updater_configured` | `bool`: true only when a valid minisign public key and HTTPS endpoint(s) are embedded (see [Updater trust](#updater-trust)) |
-| `create_folder(accountId, name)` | creates a mailbox after validating against a fresh LIST |
-| `rename_folder(accountId, folder, name)` | renames an ordinary mailbox |
-| `delete_folder(accountId, folder)` | deletes an ordinary mailbox (may permanently remove its contents) |
-| `read_language` / `set_language(locale)` | current locale string / persists `en` or `es-419` |
-| `get_print_message(accountId, folder, uid)` | `MessageDetail` with remote content blocked even for trusted senders; does not mark as read |
-| `export_message(accountId, folder, uid)` | saves the original RFC 822 bytes to a path chosen in a save dialog; `null` if cancelled |
-| `list_identities(accountId)` | `Identity[]` for that account |
-| `save_identity(accountId, identity)` | `Identity` (created when `id` is empty; validated) |
-| `delete_identity(accountId, id)` | removes the alias |
-| `list_accounts` | `Account[]` |
-| `google_sign_in_available` | `bool` |
-| `add_password_account(input)` | `Account` (logs in before saving) |
-| `add_google_account(loginHint?)` | `Account` (browser PKCE sign-in) |
-| `remove_account(accountId)` | settings and keychain secret removed |
-| `list_folders(accountId)` | `Folder[]` |
-| `list_messages(accountId, folder, page, pageSize)` | `MessagePage` (page 0 = newest) |
-| `search_messages(accountId, folder, query)` | `MessagePage` (server-side, newest 100) |
-| `get_message(accountId, folder, uid, allowRemoteImages?)` | `MessageDetail` (marks read; HTML already sanitized). `remoteImages` is `none`, `blocked`, or `shown`; images load only when `allowRemoteImages` is true or the sender is trusted |
+| `list_accounts` | `Account[]` in the user's order (each with its optional `authservId`) |
+| `google_sign_in_available` | `bool`: whether this build embeds a Google OAuth client |
+| `discover_mail_settings` | Server settings for an email address: built-in provider table, then the provider's autoconfig, then verified host guesses (see [Network destinations](SECURITY.md#network-destinations)) |
+| `add_password_account` | `Account`; logs in before saving; the password goes to the credential store |
+| `add_google_account` | `Account` after the browser PKCE sign-in (`loginHint?`) |
+| `update_account` | Edits name, servers, security, username and optionally the password of an account; verifies the login before saving |
+| `reorder_accounts` | Saves the account order used by the sidebar, unified lists and pickers |
+| `remove_account` | Removes the account, its secret, its header index file and its watcher |
+| `set_check_interval` | `accountId, minutes \| null`: how often the account looks for new mail (1, 3, 5, 10 or automatic); restarts its watcher |
+| `list_folders` | `Folder[]` with their resolved special role |
+| `get_special_folders` | The manual special-folder mapping and the resolved roles of an account |
+| `set_special_folders` | Saves the manual mapping (Trash, Junk, Drafts, Sent, Archive); refuses one folder for two roles |
+| `create_folder` | Creates a mailbox after validating the name against a fresh LIST |
+| `rename_folder` | Renames an ordinary mailbox |
+| `delete_folder` | Deletes an ordinary mailbox (may permanently remove its contents); protected roles are refused |
+| `move_folder` | Moves a mailbox under another parent |
+| `folder_snapshot` | `{count, uidValidity, maxUid}`: what "empty folder" is bound to |
+| `empty_folder` | Permanently deletes the Trash/Junk messages of that folder generation up to `maxUid`; returns how many |
+| `mark_folder_read` | `accountId, folder`: marks every unread message of the folder as read; returns how many |
+| `folder_status` | `{path, unseen, total}[]` through IMAP STATUS; folders the server refuses are omitted |
+| `list_messages` | `MessagePage` (page 0 = newest); each summary carries `senderVerified` |
+| `cached_messages` | The header index rows of a folder and its UIDVALIDITY, with no network access |
+| `list_unified_inbox` | `{messages, cursor, failures, total}`: the INBOX of every account merged newest first |
+| `search_unified` | Flagged / Unread unified views searched on the server across accounts |
+| `search_all` | Search across all accounts (inboxes or all folders) with sender, date, attachment and unread filters |
+| `search_messages` | Server-side search in one folder (newest 100) |
+| `get_header_cache_enabled` | `bool`: whether the encrypted header index is on |
+| `set_header_cache_enabled` | Turns the header index on or off (off erases it) |
+| `clear_header_cache` | Erases the header index |
+| `get_notifications_enabled` | `bool` |
+| `set_notifications_enabled` | Saves the notifications switch and applies it |
+| `get_notification_sound` | `bool`: whether toasts play the Windows sound |
+| `set_notification_sound` | Saves the sound switch |
+| `send_test_notification` | Shows a native test toast |
+| `set_taskbar_badge` | Turns the unread badge on the taskbar icon on or off |
+| `get_sender_logo` | `email`: the brand logo data URI of the sender's organisational domain, or `null`; no IMAP access (see [SECURITY.md](SECURITY.md#sender-brand-logos)) |
+| `get_brand_logos_enabled` | `bool` |
+| `set_brand_logos_enabled` | Turns brand-logo lookups on or off |
+| `clear_brand_logos` | Erases the cached logos |
+| `get_general_settings` | General settings (keep in tray, start with Windows, tray unread badge); implemented in `shell.rs` |
+| `set_keep_in_tray` | Keeps Mindy in the system tray when the window closes; implemented in `shell.rs` |
+| `set_autostart` | Starts Mindy with Windows; implemented in `shell.rs` |
+| `set_tray_unread` | Shows the unread count on the tray icon; implemented in `shell.rs` |
+| `get_message` | `MessageDetail` (its ref flattened into it; marks read per the setting; HTML sanitized; refused above the size cap). Remote images load only when `allowRemoteImages` is true, or the sender is trusted **and** the message is sender-verified, and never in Junk |
+| `get_print_message` | `MessageDetail` with remote content blocked even for trusted senders; does not mark as read |
+| `export_message` | Saves the original RFC 822 bytes to the path chosen in a save dialog, scanned and marked by Windows; `null` if cancelled |
 | `list_trusted_senders` | `string[]` (lowercase emails, sorted) |
-| `trust_sender(email)` | adds the address (case-insensitive, deduplicated); invalid email is rejected and nothing changes |
-| `untrust_sender(email)` | removes the address |
-| `set_flag(accountId, folder, uids, flag, enabled)` | flag: `seen`, `flagged`, `answered` |
-| `move_messages(accountId, folder, uids, target)` | moves messages |
-| `delete_messages(accountId, folder, uids)` | to Trash; permanent when already in Trash |
-| `send_message(message)` | SMTP send; copy appended to Sent except on Gmail |
-| `save_attachment(accountId, folder, uid, index)` | saved path, or null if cancelled |
-| `pick_attachments()` | `{path, name, size}[]` from the native file picker (empty if cancelled) |
-| `describe_attachments(paths)` | `{path, name, size}[]` for files dropped on the composer |
-| `list_signatures()` | `{signatures: Signature[], defaults: Record<accountId, signatureId>}` |
-| `save_signature(signature)` | `Signature`; created when `id` is empty; HTML sanitized on save |
-| `save_signature` image step | Before sanitizing, `save_with_images` embeds the signature's images (`signature_images::embed_images`); failures are logged and leave the link |
-| `pick_signature_image()` | `{src, width, height, name} \| null`: native file dialog, optimized `data:` image |
-| `optimize_signatures()` | `{updated, embedded, optimized, failed[{signature,url,reason}]}`: runs the same pipeline over all saved signatures |
-| `delete_signature(id)` | removes it and clears the defaults pointing at it |
-| `set_default_signature(accountId, signatureId \| null)` | sets or clears an account's default |
-| `folder_status(accountId, folders)` | `{path, unseen, total}[]` through IMAP STATUS; folders the server refuses are omitted |
-| `list_unified_inbox(pageSize, cursor?)` | `{messages, cursor, failures, total}`; messages carry `accountId` and `folder` |
-| `get_notifications_enabled()` | `bool` |
-| `set_notifications_enabled(enabled)` | saves the switch, then applies it |
-| `set_check_interval(accountId, minutes \| null)` | saves how often the account looks for new mail (1, 3, 5, 10 or automatic) and restarts its watcher |
-
-`OutgoingMessage` also carries `identityId?` (an alias owned by the same account; unknown or foreign ids are rejected before credentials are touched). Fields beyond the basics: `html?` (rich body), `attachments?: {path}[]` (files read at send time), `forwardAttachments?: {accountId, folder, uid, indexes}` (re-fetched from the server at send time). `Signature` is `{id, name, html}`.
-
-## Message building
-
-`send_message` builds the MIME tree in `smtp.rs`:
-
-- Plain `body` only: a single `text/plain` part (previous behavior).
-- With `html`: the HTML is sanitized again, the text part is derived from it (`compose::html_to_text`), and the message is `multipart/alternative` (text, then HTML).
-- `data:` images in the HTML become `cid:` references; the HTML then sits in `multipart/related` with the images as inline parts (`Content-ID`).
-- Attachments wrap everything in `multipart/mixed`. File content types come from the extension (`mime_guess`); forwarded attachments keep the original's type.
-- Attachments from disk and from the forwarded message together may not exceed 25 MB; the check runs on file sizes before anything is read, and again when the message is built.
+| `trust_sender` | Adds the address (case-insensitive, deduplicated); an invalid email is rejected and nothing changes |
+| `untrust_senders` | `emails: string[]`: removes all of them in one atomic write |
+| `set_flag` | `messages, flag, enabled`: `flag` is `seen`, `flagged` or `answered`; each folder generation is bound by its own `select_bound` |
+| `move_messages` | Moves messages of one folder generation to a folder of the same account |
+| `move_across_accounts` | `MoveResult[]`: copies to the other account, then removes the original, one message at a time; refusals are typed `{kind, detail?}` reasons |
+| `delete_messages` | `"trashed"` or `"deleted"`: to Trash; permanent only when already in Trash **and** `allowPermanent` (the user confirmed), else `confirm_permanent_delete` |
+| `report_spam` | "Report spam" (to Junk, read, `$Junk` when the server allows) / "Not spam" (back to INBOX) |
+| `send_message` | SMTP send through the account; stores `\Answered` on `message.source` after success and returns `{answered: "stored" \| "failed" \| "none"}`; the copy is appended to Sent except on Gmail |
+| `save_attachment` | Saved path, or `null` if cancelled; the effective name is classified, a risky one is confirmed, and the file is scanned and marked by Windows |
+| `open_attachment` | Stages the attachment in Mindy's temp folder, scans it and opens it with the default app; risky types are refused |
+| `pick_attachments` | `{path, name, size}[]` from the native file picker (empty if cancelled) |
+| `describe_attachments` | `{path, name, size}[]` for files dropped on the composer |
+| `save_draft` | `DraftSaved {draft, previousRemoved}`: appends to the Drafts folder, then removes `previous` |
+| `get_draft` | `DraftDetail {draft, message, bcc, inReplyTo, identityId}` |
+| `delete_draft` | `bool`: false when kept (no UIDPLUS, or another folder) |
+| `list_identities` | `Identity[]` of an account |
+| `save_identity` | `Identity` (created when `id` is empty; validated) |
+| `delete_identity` | Removes the alias |
+| `list_rules` | `Rule[]` of an account, plus rules that cannot run |
+| `save_rule` | Creates or updates a rule (validated) |
+| `delete_rule` | Removes a rule |
+| `reorder_rules` | Saves the rule order |
+| `apply_rule_now` | Applies one rule to the Inbox now; returns matched, moved and typed problems |
+| `list_signatures` | `{signatures, defaults}` |
+| `save_signature` | `Signature`; created when `id` is empty; HTML sanitized, images embedded (`signature_images::embed_images`; failures are typed and leave the link) |
+| `delete_signature` | Removes it and clears the defaults pointing at it |
+| `pick_signature_image` | `{src, width, height, name} \| null`: native file dialog, optimized `data:` image |
+| `optimize_signatures` | `{updated, embedded, optimized, failed[]}`: runs the same pipeline over all saved signatures |
+| `set_default_signature` | `accountId, signatureId \| null, kind` (`new`, `reply` or `both`) |
 
 ### Events (backend to UI)
 
 | Event | Payload | Sent when |
 |---|---|---|
-| `mail:new` | `{accountId, messages: [{uid, from, subject}]}` | New INBOX messages arrived (UID above the last one seen) |
+| `mail:new` | `{accountId}` | New INBOX messages arrived (UID above the last one seen); the interface refreshes the list, which carries the new rows |
 | `mail:changed` | `{accountId, folder}` | The INBOX changed (new mail, flags, expunge); the UI refreshes badges and the list when it shows that INBOX or the unified view |
+| `shell:open-message` | `{kind: "message", accountId, folder, uidValidity, uid}` or `{kind: "folder", accountId, folder}` | A notification was clicked: a message (its ref flattened) or a grouped notice (the folder only) |
+| `shell:toast-action` | `{action, accountId, folder, uidValidity, uid}` | The toast's Reply button (Flag and Delete run in the backend and fail through `shell:toast-error`) |
+| `shell:quit-requested` | none | Tray Quit: refuse and notify while a send is owned, otherwise call `quit_app`; there is no automatic retry or forced exit |
+| `shell:toast-error` | `{action, message, error}` | A toast Flag or Delete failed; `error` is the typed error |
 
 ### Unified inbox
 
@@ -178,38 +254,46 @@ Any new content path must go through the sanitizer; the CSP alone cannot block r
 2. The command gets (or opens) the account's IMAP session from `state.rs`, using the credential from the keychain or a refreshed OAuth token.
 3. `imap.rs` performs the operation on the server; results map to `model.rs` types.
 4. `get_message` runs HTML through `sanitize.rs` before returning, with remote images blocked unless approved for that call or the sender is trusted.
-5. The UI updates `store.svelte.ts`; `MessageFrame` renders the sanitized HTML in a sandboxed iframe.
+5. The UI updates the store (`store.svelte.ts` and `src/lib/mail/*`); `MessageFrame` renders the sanitized HTML in a sandboxed iframe.
 
 ## What is persisted
 
+Settings files are JSON in the app config directory, written atomically through `store::write_atomic`. None of them holds mail.
+
 | Data | Where |
 |---|---|
-| Account settings (server, port, display name, new-mail check interval) | `accounts.json` in the app config directory |
-| Trusted senders (email addresses) | `trusted_senders.json` in the app config directory |
-| Theme choice | `localStorage` in the webview (UI preference, no mail data) |
-| Signatures and the default signature per account | `signatures.json` in the app config directory (settings, not mail; written atomically) |
-| Notifications on/off | `notifications.json` in the app config directory (atomic write) |
-| Sender identities (display name, address, Reply-To) | `identities.json` in the app config directory (atomic write) |
-| UI language | `language.json` in the app config directory (desktop); `localStorage` in the browser preview |
+| Account settings (server, port, security, username, display name, order, new-mail check interval, manual special-folder mapping, learned authserv-id) | `accounts.json` |
+| Trusted senders (email addresses) | `trusted_senders.json` |
+| Message rules (per account, only what the user entered) | `rules.json` |
+| Signatures and the default signature per account | `signatures.json` |
+| Sender identities (display name, address, Reply-To) | `identities.json` |
+| Notifications on/off and sound | `notifications.json` |
+| Keep in tray, taskbar badge | `general.json` ("Start with Windows" is the OS autostart entry, not a Mindy file) |
+| UI language | `language.json` (desktop); `localStorage` in the browser preview |
+| Brand-logo switch | `brand_logos.json` |
+| Theme, list density and pane position, keyboard preset, reader zoom | `localStorage` in the webview (UI preferences) |
 | Passwords, OAuth refresh tokens | OS credential store |
-| Attachments | Only where the user chooses to save them; files to send are read from their original location at send time, forwarded ones are fetched from the server and never cached |
-| Message headers (sender, subject, date, flags, preview; no recipients or sizes) | Encrypted index `cache/<account id>.bin` in the app data directory; on by default, erasable in Settings → Privacy and security |
-| Header index on/off | `cache-settings.json` in the app data directory |
-| Index encryption key | OS credential store, entry `cache-key` of service `app.mindy.mail` |
-| Message bodies, attachments, folder lists, sessions, access tokens | Memory only; gone on exit |
+| Message headers (sender, subject, date, flags, preview, sender-verified verdict; no recipients or sizes) | Encrypted index `cache/<account id>.bin` in the app data directory; on by default, erasable in Settings → Privacy and security |
+| Header index on/off; accounts whose index file could not be removed yet | `cache-settings.json`, `cache-pending-removal.json` in the app data directory |
+| Index and logo-index encryption keys | OS credential store (`cache-key` of service `app.mindy.mail`, and the logo key) |
+| Brand-logo cache (encrypted index and logo files) | `%LOCALAPPDATA%\app.mindy.mail\logos\`; erasable in Settings → Privacy and security |
+| Toast avatars and button icons | `%LOCALAPPDATA%\app.mindy.mail\avatars` and `toast-icons` (small image files, at most 200 avatars) |
+| Diagnostics (no mail data) | `mindy.log` and `mindy.log.1` in the app log directory, 1 MB each |
+| Attachments | Only where the user chooses to save them, plus the temporary copy of "Open" (wiped at start and exit); files to send are read from their original location at send time, forwarded ones are fetched from the server and never cached |
+| Message bodies, folder lists, sessions, access tokens | Memory only; gone on exit |
 
 ## Local header index
 
 Supersedes the earlier "nothing stored locally" rule **for headers only**; bodies and attachments are still never written.
 
-- **Format** (`cache.rs`): `MDYC1` magic, a 12-byte random nonce, then the AES-256-GCM ciphertext of a JSON document `{folders: {path: {uidValidity, highestUid, highestModseq, messages: [...]}}}`. A message row (`StoredRow`) holds **only** `uid`, `from`, `subject`, `date`, `seen`, `flagged`, `answered` and `preview`; recipients, size and attachment information are never persisted (a regression test decrypts a file and checks the exact key set). The account id is bound as associated data, so a file moved to another account fails authentication. Writes go through `store::write_atomic` (temporary file, then rename).
+- **Format** (`cache.rs`): `MDYC1` magic, a 12-byte random nonce, then the AES-256-GCM ciphertext of a JSON document `{folders: {path: {uidValidity, highestUid, highestModseq, messages: [...]}}}`. A message row (`StoredRow`) holds **only** `uid`, `from`, `subject`, `date`, `seen`, `flagged`, `answered`, `preview` and the `senderVerified` verdict; recipients, size and attachment information are never persisted (a regression test decrypts a file and checks the exact key set). The account id is bound as associated data, so a file moved to another account fails authentication. Writes go through `store::write_atomic` (temporary file, then rename).
 - **Key:** 32 random bytes from the OS, base64 in the credential store under `cache-key` (created on first use through the `SecretStore` abstraction, like passwords). Tests inject a fixed `KeyProvider` and never touch the real keychain.
 - **Discard and rebuild:** an unreadable, tampered, wrong-key or mismatched file is deleted and treated as empty; a folder whose UIDVALIDITY differs from the server's is dropped and rebuilt.
 - **Cap and bounds:** newest 2,000 messages per folder. A sync fetches envelopes of at most the newest 200 UIDs above the watermark (found with `UID SEARCH`, which returns every new UID as plain integers before the 200-envelope cap is applied; only envelopes are limited); a bigger gap rebuilds the index from the newest rows and older rows are added on demand as pages are read adjacent to what the index holds.
 - **One writer:** the app is single-instance (`tauri-plugin-single-instance`, registered first in `lib.rs`): a second launch focuses/shows the existing window and exits, except the `--minimized` autostart launch, which stays hidden. This guarantees one process writes the cache files, so erase/disable and account removal cannot race another instance's sync.
 - **Concurrency:** every read/write takes the store lock and re-reads the persisted on/off setting inside it, so no write follows a successful disable or erase (also from a second app instance). Accounts removed in this run are tombstoned so an in-flight sync cannot recreate their file. If deleting an account's file fails, the error reaches the UI, the id is recorded in `cache-pending-removal.json` and retried (failures logged) by `retain_accounts` at startup.
 - **Commands:** `cached_messages(accountId, folder)` returns the cached rows and their UIDVALIDITY (`CachedPage`) without any network access. `list_messages` and `list_unified_inbox` stay server truth: with the index on they run `imap::list_slice`, which EXAMINEs the folder, fetches only UIDs above the highest cached one (with previews), refreshes flags for the cached UID range (`UID FETCH lo:hi (UID FLAGS) (CHANGEDSINCE m)` when the server advertises CONDSTORE and a MODSEQ is known, otherwise all flags in the range), removes UIDs missing from `UID SEARCH UID lo:*`, reads the requested page from the server (reusing cached previews so only new messages need a body-prefix fetch), saves the index and returns the folder's UIDVALIDITY with the page. `set_flag`, `move_messages`, `delete_messages` and `get_message` mirror their effect into the index. `get_header_cache_enabled`, `set_header_cache_enabled` (off erases) and `clear_header_cache` serve Settings → Privacy and security; `remove_account` deletes the account's file and startup removes files of unknown accounts.
-- **Frontend:** opening a folder (or the unified views) first shows `cachedMessages` as display-only rows (`cached: true`: opening, flagging, moving, deleting and the context menu are refused), marked "Sincronizando…", and replaces them with the server result. If the server fails first or the cache arrives late, the cached rows are still shown with an error banner and Retry. In the unified list, accounts that failed keep their cached rows. `get_message` receives the list's UIDVALIDITY (`expectedUidValidity`) and the server refuses on mismatch. Unread and flagged unified views filter the cached inboxes until the server search returns.
+- **Frontend:** opening a folder (or the unified views) first shows `cachedMessages` as display-only rows (`cached: true`: opening, flagging, moving, deleting and the context menu are refused), marked "Syncing…", and replaces them with the server result. If the server fails first or the cache arrives late, the cached rows are still shown with an error banner and Retry. In the unified list, accounts that failed keep their cached rows. Opening a message sends the row's `MessageRef`, whose `uidValidity` the server checks (`select_bound`) and refuses on mismatch. Unread and flagged unified views filter the cached inboxes until the server search returns.
 
 ## State and session model
 
@@ -229,8 +313,8 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 Shared hosting firewalls (cPanel CSF/LFD) block IPs that connect too often or keep retrying a silent server. `AppState::connect_with` resolves the IMAP host and uses the first resolved IP as the key, so accounts on different names of one server share a `HostGuard` entry:
 
 - **Shared backoff.** A connect timeout (no answer within 45 s) or a refused/aborted connection backs off *all* accounts on that host: 1, 5, 15, then 30 minutes (capped), reset by any connection that reaches the server. After the pause only one probe connects; the others wait for its result. A server that answers but rejects the login counts as reachable.
-- **Warning.** After 3 consecutive timeouts the error becomes "El servidor no responde. Puede que tu IP esté bloqueada por el firewall del hosting." (shown as the account's red "!" and returned by UI actions).
-- **Budget.** At most 30 new connections per rolling hour per host, across watchers and on-demand sessions. When used up, new connections fail with "Mindy pausó las conexiones a <host> para no ser bloqueado por el servidor; reintenta en X min"; watchers sleep until the pause ends, at most 10 minutes at a time, and keep polling that way.
+- **Warning.** After 3 consecutive timeouts the error becomes the typed `host_unresponsive` ("The server isn't responding. Your IP may be blocked by the host's firewall."), shown as the account's red "!" and returned by UI actions.
+- **Budget.** At most 30 new connections per rolling hour per host, across watchers and on-demand sessions. When used up, new connections fail with the typed `host_paused` error (Mindy paused connections to the host so the server does not block it, with the minutes to wait in `retryAfter`); watchers sleep until the pause ends, at most 10 minutes at a time, and keep polling that way.
 - Pauses are logged once per pause (`mindy.log`, stage `host`), not per attempt. Tests use the paused tokio clock.
 - Background watchers do not share this session; each has its own connection (see above), so a long IDLE never blocks a command.
 
@@ -244,7 +328,7 @@ The UI calls `tr(en, es)` for every visible string; the locale (`en` or `es-419`
 
 ## Undo send
 
-The composer hands the validated message to `createUndoSend` (`undo-send.ts`), which waits five seconds before invoking `send_message`. Cancelling during the delay (Undo send, or closing the composer) never reaches Rust. After dispatch starts there is no cancel. The pending message exists only in memory, so quitting during the delay discards it.
+The composer registers send preparation before awaiting its draft save, then hands the snapshot to `createUndoSend` (`undo-send.ts`), which waits five seconds before invoking `send_message`. Undo cancels during the delay; closing the composer does not. Tray Quit refuses and shows a notice while preparation, the undo window or delivery is active; the user can retry after the send settles. Five seconds is not a delivery deadline. Operating-system shutdown or process termination can still discard an in-memory message.
 
 ## Folder management
 
@@ -256,20 +340,34 @@ The updater plugin is registered at startup only if `updater_trusted` accepts th
 
 ## TLS
 
-IMAP and SMTP use TLS through rustls with the `ring` crypto provider.
+Every TLS connection (IMAP, SMTP, autodiscovery probes and HTTPS fetches) verifies the server with the operating system's certificate store through rustls and `rustls-platform-verifier` (on Windows, CryptoAPI), with the `ring` crypto provider. `tls.rs` holds the one client configuration and the one HTTPS client builder; lettre (SMTP) and reqwest use the same verifier through their own features. Hostname verification is always on and there is no option to skip verification: if the platform verifier cannot start, the connector is built with an empty root store and every handshake fails instead of falling back to weaker trust. A root CA that a company or an antivirus installed in Windows is therefore accepted without a list of Mindy's own.
 
 ## Build toolchain
 
-- Rust stable, Node 20+, Tauri prerequisites.
-- On Windows, cargo needs the MSVC environment: Git Bash's coreutils `link` shadows the MSVC linker. Run commands through `build-env.cmd` (for example `build-env.cmd npm run tauri dev`) or from PowerShell.
+- Rust stable, Node 20+ (CI uses 22), Tauri prerequisites.
+- On Windows, cargo needs the MSVC environment. Git Bash's coreutils `link` shadows the MSVC linker, so run cargo and Tauri from PowerShell or from a shell where `vcvars64.bat` of the Visual Studio 2022 Build Tools has been loaded.
 
-## Testing layers
+## Dependencies worth a note
 
-- Rust unit tests: `cargo test --manifest-path src-tauri/Cargo.toml`.
-- UI type and Svelte checks: `npm run check`.
-- UI unit tests (shortcut matcher, selection, undo send, recipient suggestions, identities, locale, updater state): `npm test`.
-- Frontend build: `npm run build`.
-- Live-server testing is still planned (see [ROADMAP.md](ROADMAP.md)).
+- `@tiptap/pm` is listed on purpose although no source file imports it: it is the required peer dependency (pinned to the same version) of `@tiptap/core`, which provides the ProseMirror packages the editor runs on. npm 7+ would install it automatically, but declaring it keeps the version under our control and the lockfile explicit; removing it would leave that version to implicit resolution.
+- Rust duplicate crate versions are checked by `cargo deny`; `src-tauri/deny.toml` lists every tolerated duplicate with the upstream crate that causes it. Mindy's own direct dependencies are kept on the newest version.
+
+## Testing and CI
+
+CI ([`ci.yml`](../.github/workflows/ci.yml)) and the release workflow run exactly these gates; run them locally before a pull request:
+
+| Command | Checks |
+|---|---|
+| `npm test` | Frontend unit and component tests (Vitest), including the IPC contract test `commands.test.ts` |
+| `npm run check` | Svelte and TypeScript checks |
+| `npm run lint` | ESLint, no warnings allowed |
+| `npm run build` | Production frontend build |
+| `cargo fmt --check --manifest-path src-tauri/Cargo.toml` | Rust formatting |
+| `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | Rust lints, warnings are errors |
+| `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Backend tests |
+| `cargo deny --manifest-path src-tauri/Cargo.toml check advisories licenses bans sources` | Dependency advisories, licenses, duplicates and sources (a CI job; needs `cargo-deny`) |
+
+There is no automated test for visual CSS regressions, and live-server testing is still planned (see [ROADMAP.md](ROADMAP.md)).
 
 ## Related documents
 

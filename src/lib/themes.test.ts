@@ -15,9 +15,6 @@ describe("theme registry", () => {
     }
     expect(getTheme("brisa")?.scheme).toBe("light");
   });
-  it("dark companions, when declared, exist and are dark", () => {
-    for (const t of THEMES as readonly { dark?: string }[]) if (t.dark) expect(getTheme(t.dark)?.scheme).toBe("dark");
-  });
 });
 
 describe("parse / resolve", () => {

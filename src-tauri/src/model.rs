@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
+pub use crate::message_ref::MessageRef;
 
 /// How a mail server connection is secured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +20,16 @@ pub struct ServerConfig {
     pub host: String,
     pub port: u16,
     pub security: Security,
+}
+
+impl ServerConfig {
+    /// The same server with the host's surrounding whitespace removed.
+    pub fn trimmed(self) -> Self {
+        Self {
+            host: self.host.trim().to_string(),
+            ..self
+        }
+    }
 }
 
 /// How Mindy signs in to an account. Secrets never live here.
@@ -56,6 +67,12 @@ pub struct Account {
     /// writes the next version before the settings point at it.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub credential_version: u32,
+    /// The authserv-id under which this account's mail server writes its
+    /// `Authentication-Results` header. Learned from new INBOX mail the watcher sees, never guessed per
+    /// message (see `trusted::AuthservLearner`); until it is known no sender counts
+    /// as verified. Reset when the servers change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authserv_id: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -65,7 +82,11 @@ fn is_zero(n: &u32) -> bool {
 impl Account {
     /// The credential-store key of this account's secret at `version`.
     pub fn secret_key_at(&self, version: u32) -> String {
-        if version == 0 { self.id.clone() } else { format!("{}#v{version}", self.id) }
+        if version == 0 {
+            self.id.clone()
+        } else {
+            format!("{}#v{version}", self.id)
+        }
     }
 
     /// The credential-store key of the active secret.
@@ -74,8 +95,74 @@ impl Account {
     }
 }
 
-/// The roles a user may map by hand, in display order.
-pub const SPECIAL_ROLES: [&str; 5] = ["trash", "junk", "drafts", "sent", "archive"];
+/// What a folder is for: the one role vocabulary of backend and interface
+/// (`inbox`, `sent`, ... on the wire).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpecialRole {
+    Inbox,
+    Sent,
+    Drafts,
+    Trash,
+    Junk,
+    Archive,
+    All,
+    Flagged,
+}
+
+impl SpecialRole {
+    /// The roles a user may map by hand, in display order.
+    pub const MAPPABLE: [SpecialRole; 5] = [
+        SpecialRole::Trash,
+        SpecialRole::Junk,
+        SpecialRole::Drafts,
+        SpecialRole::Sent,
+        SpecialRole::Archive,
+    ];
+
+    /// The wire name (also the `detail` of a missing-folder error).
+    pub fn code(self) -> &'static str {
+        match self {
+            SpecialRole::Inbox => "inbox",
+            SpecialRole::Sent => "sent",
+            SpecialRole::Drafts => "drafts",
+            SpecialRole::Trash => "trash",
+            SpecialRole::Junk => "junk",
+            SpecialRole::Archive => "archive",
+            SpecialRole::All => "all",
+            SpecialRole::Flagged => "flagged",
+        }
+    }
+}
+
+/// A system flag a message action may set or clear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageFlag {
+    Seen,
+    Flagged,
+    Answered,
+}
+
+impl MessageFlag {
+    /// The wire name (also what a problem report names).
+    pub fn code(self) -> &'static str {
+        match self {
+            MessageFlag::Seen => "seen",
+            MessageFlag::Flagged => "flagged",
+            MessageFlag::Answered => "answered",
+        }
+    }
+
+    /// The IMAP system flag.
+    pub fn imap(self) -> &'static str {
+        match self {
+            MessageFlag::Seen => "\\Seen",
+            MessageFlag::Flagged => "\\Flagged",
+            MessageFlag::Answered => "\\Answered",
+        }
+    }
+}
 
 /// Manual special-folder mapping of one account: full IMAP paths, `None` = automatic.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,27 +182,34 @@ pub struct SpecialFolders {
 
 impl SpecialFolders {
     pub fn is_empty(&self) -> bool {
-        SPECIAL_ROLES.iter().all(|r| self.get(r).is_none())
+        SpecialRole::MAPPABLE.iter().all(|r| self.get(*r).is_none())
     }
 
     /// The mapped path of `role`, if the user chose one.
-    pub fn get(&self, role: &str) -> Option<&str> {
+    pub fn get(&self, role: SpecialRole) -> Option<&str> {
         match role {
-            "trash" => self.trash.as_deref(),
-            "junk" => self.junk.as_deref(),
-            "drafts" => self.drafts.as_deref(),
-            "sent" => self.sent.as_deref(),
-            "archive" => self.archive.as_deref(),
+            SpecialRole::Trash => self.trash.as_deref(),
+            SpecialRole::Junk => self.junk.as_deref(),
+            SpecialRole::Drafts => self.drafts.as_deref(),
+            SpecialRole::Sent => self.sent.as_deref(),
+            SpecialRole::Archive => self.archive.as_deref(),
             _ => None,
         }
     }
 
     /// The roles whose manual path is also the manual path of another role, with that path.
-    pub fn conflicts(&self) -> Vec<(&'static str, String)> {
-        let chosen: Vec<(&'static str, &str)> = SPECIAL_ROLES.iter().filter_map(|r| self.get(r).map(|p| (*r, p))).collect();
+    pub fn conflicts(&self) -> Vec<(SpecialRole, String)> {
+        let chosen: Vec<(SpecialRole, &str)> = SpecialRole::MAPPABLE
+            .iter()
+            .filter_map(|r| self.get(*r).map(|p| (*r, p)))
+            .collect();
         chosen
             .iter()
-            .filter(|(role, path)| chosen.iter().any(|(other, p)| other != role && same_mailbox(p, path)))
+            .filter(|(role, path)| {
+                chosen
+                    .iter()
+                    .any(|(other, p)| other != role && same_mailbox(p, path))
+            })
             .map(|(role, path)| (*role, (*path).to_owned()))
             .collect()
     }
@@ -125,21 +219,32 @@ impl SpecialFolders {
         match self.conflicts().first() {
             None => Ok(()),
             Some((_, path)) => {
-                let roles: Vec<&str> = self.conflicts().iter().filter(|(_, p)| same_mailbox(p, path)).map(|(r, _)| *r).collect();
-                Err(AppError::Invalid(format!("“{path}” cannot be used for more than one role ({}); choose a different folder for each", roles.join(", "))))
+                let roles: Vec<&str> = self
+                    .conflicts()
+                    .iter()
+                    .filter(|(_, p)| same_mailbox(p, path))
+                    .map(|(r, _)| r.code())
+                    .collect();
+                Err(AppError::rejected(
+                    invalid::SPECIAL_FOLDER_DUPLICATE,
+                    format!(
+                        "“{path}” cannot be used for more than one role ({}); choose a different folder for each",
+                        roles.join(", ")
+                    ),
+                ))
             }
         }
     }
 
-    /// Sets or clears (`None` or blank) one role; false for an unknown role.
-    pub fn set(&mut self, role: &str, path: Option<String>) -> bool {
+    /// Sets or clears (`None` or blank) one role; false for a role that cannot be mapped.
+    pub fn set(&mut self, role: SpecialRole, path: Option<String>) -> bool {
         let path = path.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty());
         let slot = match role {
-            "trash" => &mut self.trash,
-            "junk" => &mut self.junk,
-            "drafts" => &mut self.drafts,
-            "sent" => &mut self.sent,
-            "archive" => &mut self.archive,
+            SpecialRole::Trash => &mut self.trash,
+            SpecialRole::Junk => &mut self.junk,
+            SpecialRole::Drafts => &mut self.drafts,
+            SpecialRole::Sent => &mut self.sent,
+            SpecialRole::Archive => &mut self.archive,
             _ => return false,
         };
         *slot = path;
@@ -218,8 +323,8 @@ pub struct Folder {
     /// Last path segment, for display.
     pub name: String,
     pub delimiter: Option<String>,
-    /// Special-use role: inbox, sent, drafts, trash, junk, archive, all.
-    pub role: Option<String>,
+    /// Special-use role, when the folder has one.
+    pub role: Option<SpecialRole>,
     pub selectable: bool,
 }
 
@@ -245,6 +350,11 @@ pub struct MessageSummary {
     /// Plain-text snippet of the body (≤ 200 chars); absent when it could not be fetched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+    /// The receiving server vouched for the sender (`dmarc=pass` for the From
+    /// organisation, stated by the account's authserv-id) and the folder is not
+    /// Junk. Settled once, when the listing is fetched, by `SenderCheck`.
+    #[serde(default)]
+    pub sender_verified: bool,
 }
 
 /// Unread and total message counts of a folder, from IMAP STATUS.
@@ -256,13 +366,15 @@ pub struct FolderStatus {
     pub total: u32,
 }
 
-/// Message count and UIDVALIDITY of a folder at one moment.
+/// What the "empty folder" confirmation is bound to: the folder generation
+/// (`uidValidity`) and the highest UID (`maxUid`) at confirmation time. The
+/// server never reports a folder without UIDVALIDITY here, so both are required.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderSnapshot {
     pub count: u32,
-    /// `None` when the server did not report one (emptying is then refused).
-    pub uid_validity: Option<u32>,
+    pub uid_validity: u32,
+    pub max_uid: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -301,8 +413,10 @@ pub enum RemoteImages {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDetail {
-    pub uid: u32,
-    pub folder: String,
+    /// The message's identity (`accountId`, `folder`, `uidValidity`, `uid`), flattened
+    /// into the object so the interface keeps one ref with the content it read.
+    #[serde(flatten)]
+    pub message: MessageRef,
     pub subject: String,
     pub from: Vec<Address>,
     pub to: Vec<Address>,
@@ -352,18 +466,34 @@ pub struct OutgoingMessage {
     /// Server draft to remove after a successful send; ignored unless it belongs to `account_id`.
     #[serde(default)]
     pub draft: Option<DraftRef>,
+    /// The message this one answers (a reply or reply-all): after a successful
+    /// send it gets \Answered on the server, bound to its folder generation.
+    #[serde(default)]
+    pub source: Option<MessageRef>,
 }
 
-/// A draft on the server. The UID alone is meaningless: it only identifies a
-/// message within one account's folder while UIDVALIDITY is unchanged.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DraftRef {
-    pub account_id: String,
-    pub folder: String,
-    pub uid: u32,
-    pub uid_validity: u32,
+/// Whether the answered message got its `\Answered` flag after a send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnsweredOutcome {
+    /// The flag was stored on the server.
+    Stored,
+    /// The message was sent but the flag could not be stored.
+    Failed,
+    /// The message answers nothing.
+    None,
 }
+
+/// What `send_message` returns once the message is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SendOutcome {
+    pub answered: AnsweredOutcome,
+}
+
+/// A draft on the server: a message ref into the account's Drafts folder (the
+/// UID alone is meaningless, it only identifies a message while UIDVALIDITY is
+/// unchanged).
+pub type DraftRef = MessageRef;
 
 /// A file on disk to attach.
 #[derive(Debug, Clone, Deserialize)]
@@ -379,15 +509,20 @@ pub struct AttachmentFile {
     pub size: u64,
 }
 
-/// Attachments to carry over when forwarding.
+/// Attachments to carry over when forwarding: the original message (bound to
+/// its folder generation, so another message is never forwarded by mistake)
+/// and the attachment indexes as reported by `get_message`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForwardAttachments {
-    pub account_id: String,
-    pub folder: String,
-    pub uid: u32,
-    /// Attachment indexes as reported by `get_message`.
+    pub message: MessageRef,
     pub indexes: Vec<usize>,
+}
+
+/// Whether two mailbox paths name the same mailbox: byte-equal, or both the
+/// reserved INBOX name, which IMAP treats case-insensitively.
+pub fn same_mailbox(a: &str, b: &str) -> bool {
+    a == b || (a.eq_ignore_ascii_case("INBOX") && b.eq_ignore_ascii_case("INBOX"))
 }
 
 #[cfg(test)]
@@ -395,8 +530,77 @@ mod tests {
     use super::*;
 
     #[test]
+    fn roles_and_flags_use_one_wire_vocabulary() {
+        for role in [
+            SpecialRole::Inbox,
+            SpecialRole::Sent,
+            SpecialRole::Drafts,
+            SpecialRole::Trash,
+            SpecialRole::Junk,
+            SpecialRole::Archive,
+            SpecialRole::All,
+            SpecialRole::Flagged,
+        ] {
+            assert_eq!(serde_json::to_value(role).unwrap(), role.code());
+        }
+        assert_eq!(MessageFlag::Answered.imap(), "\\Answered");
+        for (text, flag) in [
+            ("seen", MessageFlag::Seen),
+            ("flagged", MessageFlag::Flagged),
+            ("answered", MessageFlag::Answered),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<MessageFlag>(&format!("\"{text}\"")).unwrap(),
+                flag
+            );
+            assert_eq!(flag.code(), text);
+        }
+        // An unknown flag does not even deserialize: no string is ever matched at runtime.
+        assert!(serde_json::from_str::<MessageFlag>("\"deleted\"").is_err());
+    }
+
+    #[test]
+    fn only_the_mappable_roles_can_be_set_by_hand() {
+        let mut mapping = SpecialFolders::default();
+        assert!(!mapping.set(SpecialRole::Inbox, Some("X".into())));
+        assert!(!mapping.set(SpecialRole::All, Some("X".into())));
+        for role in SpecialRole::MAPPABLE {
+            assert!(mapping.set(role, Some(format!("F-{}", role.code()))));
+            assert_eq!(
+                mapping.get(role),
+                Some(format!("F-{}", role.code()).as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn a_summary_carries_the_sender_verdict_to_the_interface() {
+        let summary = MessageSummary {
+            uid: 1,
+            subject: String::new(),
+            from: Vec::new(),
+            to: Vec::new(),
+            date: None,
+            seen: false,
+            flagged: false,
+            answered: false,
+            size: 0,
+            preview: None,
+            sender_verified: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&summary).unwrap()["senderVerified"],
+            true
+        );
+    }
+
+    #[test]
     fn debug_output_hides_the_password() {
-        let server = ServerConfig { host: "h".into(), port: 993, security: Security::Tls };
+        let server = ServerConfig {
+            host: "h".into(),
+            port: 993,
+            security: Security::Tls,
+        };
         let input = NewPasswordAccount {
             display_name: "Ana".into(),
             email: "ana@example.com".into(),
@@ -410,10 +614,4 @@ mod tests {
         assert!(out.contains("<redacted>"), "{out}");
         assert!(out.contains("ana@example.com"), "{out}");
     }
-}
-
-/// Whether two mailbox paths name the same mailbox: byte-equal, or both the
-/// reserved INBOX name, which IMAP treats case-insensitively.
-pub fn same_mailbox(a: &str, b: &str) -> bool {
-    a == b || (a.eq_ignore_ascii_case("INBOX") && b.eq_ignore_ascii_case("INBOX"))
 }

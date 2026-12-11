@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { tr } from "#lib/locale.svelte";
   import { appliedPartially, appliedText, buildQuickRule, defaultQuickField, quickAddress, quickFields, ruleFolderLabel, targetFolders, type QuickField, type RuleSeed } from "#lib/rules";
   import { mail } from "#lib/store.svelte";
@@ -9,6 +10,7 @@
   import ThemedSelect from "./ThemedSelect.svelte";
   import Segmented from "./settings/Segmented.svelte";
 
+  const uid = $props.id();
   let { seed, onclose }: { seed: RuleSeed; onclose: () => void } = $props();
 
   // svelte-ignore state_referenced_locally -- the seed is fixed while the dialog is open
@@ -45,19 +47,19 @@
           toasts[appliedPartially(result) ? "error" : "success"](appliedText(result));
           if (result.moved || result.matched) void mail.refresh();
         } catch (e) {
-          toasts.error(tr(`Could not apply the rule to existing mail: ${errorMessage(e)}`, `No se pudo aplicar la regla al correo existente: ${errorMessage(e)}`));
+          toasts.error(tr(`Could not apply the rule to existing mail: ${userMessage(e)}`, `No se pudo aplicar la regla al correo existente: ${userMessage(e)}`));
         }
       }
     } catch (e) {
-      error = errorMessage(e);
+      error = userMessage(e);
       busy = false;
     }
   }
 </script>
 
-<Modal label={tr("Create rule", "Crear regla")} width="460px" onrequestclose={onclose}>
+<Modal labelledby="{uid}-title" width="460px" onrequestclose={onclose}>
   <form class="rule-dialog" onsubmit={(e) => { e.preventDefault(); void save(); }}>
-    <h2>{tr("Create rule", "Crear regla")}</h2>
+    <h2 id="{uid}-title">{tr("Create rule", "Crear regla")}</h2>
     <div class="field">
       <span class="field-label">{tr("Match the address of the", "Coincidir con la dirección del")}</span>
       <Segmented options={fieldOptions} name="rule-field" label={tr("Sender or recipient", "Remitente o destinatario")} value={field} onchange={(f) => (field = f)} />

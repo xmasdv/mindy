@@ -5,12 +5,34 @@
 //! trusted. Hostname verification stays on, and there is deliberately no way to
 //! skip verification. lettre (SMTP) and reqwest (HTTPS) use the same
 //! `rustls-platform-verifier` through their own features.
+//!
+//! This module is the only place allowed to build an HTTPS client or a rustls
+//! client config, and nothing may turn verification off: `clippy.toml`
+//! (`disallowed-methods`) makes clippy refuse `reqwest::Client::builder`,
+//! `reqwest::Client::new`, `danger_accept_invalid_certs`,
+//! `rustls::ClientConfig::builder` and `ConfigBuilder::dangerous` anywhere
+//! else, so the rule is enforced on the code itself, not on its text.
 
 use std::sync::Arc;
 
 use rustls_platform_verifier::BuilderVerifierExt;
 
+/// The only way to start an HTTPS client: it installs the TLS provider first,
+/// so no caller can build a client before one exists.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the one sanctioned way to start a reqwest client (see clippy.toml)"
+)]
+pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
+    crate::install_tls_provider();
+    reqwest::Client::builder()
+}
+
 /// A rustls client config that verifies servers with the platform verifier.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the one sanctioned rustls client config, built on the platform verifier (see clippy.toml)"
+)]
 pub(crate) fn client_config() -> Result<rustls::ClientConfig, rustls::Error> {
     crate::install_tls_provider();
     Ok(rustls::ClientConfig::builder()
@@ -28,6 +50,10 @@ pub(crate) fn connector() -> tokio_rustls::TlsConnector {
 }
 
 /// A config with an empty root store: every server is rejected.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the sanctioned reject-everything fallback config (see clippy.toml)"
+)]
 fn failing_config() -> rustls::ClientConfig {
     crate::install_tls_provider();
     rustls::ClientConfig::builder()
@@ -51,28 +77,27 @@ mod tests {
     }
 
     #[test]
-    fn imap_and_autodiscover_use_the_shared_platform_connector() {
-        for source in [include_str!("imap.rs"), include_str!("autodiscover.rs")] {
-            let production = source.split("#[cfg(test)]").next().unwrap();
-            assert!(production.contains("crate::tls::connector()"));
-            assert!(!production.contains("webpki_roots"));
-            assert!(!production.contains("dangerous_accept"));
-        }
+    fn the_http_client_builder_installs_the_provider_and_builds() {
+        assert!(http_client_builder().build().is_ok());
     }
 
-    #[test]
-    fn smtp_and_http_clients_have_no_custom_trust() {
-        let manifest = include_str!("../Cargo.toml");
-        assert!(manifest.contains("\"rustls-platform-verifier\", \"hostname\""));
-        assert!(!manifest.contains("webpki-roots ="));
-        for source in [
-            include_str!("smtp.rs"),
-            include_str!("signature_images.rs"),
-            include_str!("brand_logos.rs"),
-        ] {
-            let production = source.split("#[cfg(test)]").next().unwrap();
-            assert!(!production.contains("danger_accept"));
-            assert!(!production.contains("dangerous_accept"));
-        }
+    #[tokio::test]
+    async fn the_fallback_config_trusts_no_server_and_the_connector_never_panics() {
+        // An empty root store cannot verify anything: a handshake against a
+        // peer that is not a TLS server fails instead of succeeding or hanging.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                use tokio::io::AsyncWriteExt;
+                let _ = socket.write_all(b"not tls\r\n").await;
+            }
+        });
+        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let name = rustls::pki_types::ServerName::try_from("example.test").unwrap();
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(failing_config()));
+        assert!(connector.connect(name, tcp).await.is_err());
     }
 }

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { selectRow } from "./selection";
+import { indexMap, selectRow } from "./selection";
 import { api } from "./api";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
-import type { MessageSummary } from "./types";
+import { refKey, refOf, type UnifiedRow } from "./types";
+import { select, cachedRow, detailOf, keysOf, live, raw, ref, refOfRow, resetStore, rowKey, typedError, uidOfRow, unifiedRaw } from "./test-support";
+
 
 const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
 vi.mock("#lib/locale.svelte", () => ({
@@ -11,61 +13,79 @@ vi.mock("#lib/locale.svelte", () => ({
   currentLocale: () => locale.value,
 }));
 
+const offline = () => typedError("network", "offline");
+const OFFLINE_EN = "Could not reach the server. Check your connection.";
+
 describe("message selection", () => {
-  const rows = [10, 20, 30, 40];
+  const rows = ["r10", "r20", "r30", "r40"];
+  const set = (...ids: string[]) => new Set(ids);
   it("replaces the selection on an ordinary click", () => {
-    expect(selectRow(rows, [10, 20], 10, 30, false, false)).toEqual({ selected: [30], anchor: 30 });
+    expect(selectRow(rows, set("r10", "r20"), "r10", "r30", false, false)).toEqual({ selected: set("r30"), anchor: "r30" });
   });
   it("toggles rows without changing the others", () => {
-    expect(selectRow(rows, [10], 10, 30, true, false)).toEqual({ selected: [10, 30], anchor: 30 });
-    expect(selectRow(rows, [10, 30], 30, 10, true, false)).toEqual({ selected: [30], anchor: 10 });
+    expect(selectRow(rows, set("r10"), "r10", "r30", true, false)).toEqual({ selected: set("r10", "r30"), anchor: "r30" });
+    expect(selectRow(rows, set("r10", "r30"), "r30", "r10", true, false)).toEqual({ selected: set("r30"), anchor: "r10" });
   });
   it("selects an inclusive range in either direction", () => {
-    expect(selectRow(rows, [20], 20, 40, false, true)).toEqual({ selected: [20, 30, 40], anchor: 20 });
-    expect(selectRow(rows, [40], 40, 20, false, true)).toEqual({ selected: [20, 30, 40], anchor: 40 });
+    expect([...selectRow(rows, set("r20"), "r20", "r40", false, true).selected]).toEqual(["r20", "r30", "r40"]);
+    expect(selectRow(rows, set("r40"), "r40", "r20", false, true).anchor).toBe("r40");
+    expect([...selectRow(rows, set("r40"), "r40", "r20", false, true).selected]).toEqual(["r20", "r30", "r40"]);
   });
   it("does not select nonexistent rows and recovers from a missing anchor", () => {
-    expect(selectRow(rows, [10], 10, 99, false, false)).toEqual({ selected: [10], anchor: 10 });
-    expect(selectRow(rows, [], 99, 20, false, true)).toEqual({ selected: [20], anchor: 20 });
+    expect(selectRow(rows, set("r10"), "r10", "r99", false, false)).toEqual({ selected: set("r10"), anchor: "r10" });
+    expect(selectRow(rows, set(), "r99", "r20", false, true)).toEqual({ selected: set("r20"), anchor: "r20" });
   });
-});
-
-const row = (accountId: string, folder: string, uid: number, rowId: number): MessageSummary => ({
-  accountId, folder, uid, rowId, subject: `Message ${rowId}`, from: [], to: [], date: null,
-  seen: false, flagged: false, answered: false, size: 0,
+  it("takes positions from an index map built once, not by searching the rows", () => {
+    const index = indexMap(rows);
+    expect(index.get("r30")).toBe(2);
+    expect([...selectRow(rows, set(), "r10", "r30", false, true, index).selected]).toEqual(["r10", "r20", "r30"]);
+  });
 });
 
 describe("shared selection actions", () => {
+  let k1: string, k2: string, k3: string, k4: string;
+  const r1 = ref("a", "INBOX", 1);
+  const r2 = ref("b", "INBOX", 1);
+  const r3 = ref("a", "Other", 2);
+  const r4 = ref("a", "INBOX", 3);
+
   beforeEach(() => {
     vi.restoreAllMocks();
     locale.value = "en";
+    resetStore(mail);
     mail.unified = true;
     mail.current = null;
-    mail.messages = [row("a", "INBOX", 1, 101), row("b", "INBOX", 1, 102), row("a", "Other", 2, 103), row("a", "INBOX", 3, 104)];
+    mail.messages = [live("a", "INBOX", 1), live("b", "INBOX", 1), live("a", "Other", 2), live("a", "INBOX", 3)];
+    [k1, k2, k3, k4] = keysOf(mail.messages);
     mail.total = 4;
-    mail.selectedRows = [];
-    mail.selectionAnchor = null;
     mail.folders = { a: [{ path: "Target", name: "Target", delimiter: "/", role: null, selectable: true }] };
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
     vi.spyOn(toasts, "error").mockImplementation(() => 0);
   });
 
+  it("gives every ingested row the id of its ref, so the same message always has the same id", () => {
+    expect(mail.messages.map((m) => (m.state === "live" ? m.ref : null))).toEqual([r1, r2, r3, r4]);
+    expect(rowKey(live("a", "INBOX", 1))).toBe(k1);
+    expect(rowKey(live("a", "INBOX", 1, 2))).not.toBe(k1); // another generation is another message
+    expect(mail.messages[0].id).toBe(k1);
+  });
+
   it("reports notification failures in Spanish and restores the setting", async () => {
     locale.value = "es-419";
     mail.notificationsEnabled = true;
-    vi.spyOn(api, "setNotificationsEnabled").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "setNotificationsEnabled").mockRejectedValue(offline());
     await mail.setNotifications(false);
     expect(mail.notificationsEnabled).toBe(true);
-    expect(toasts.error).toHaveBeenCalledWith("No se pudieron cambiar las notificaciones: offline");
+    expect(toasts.error).toHaveBeenCalledWith("No se pudieron cambiar las notificaciones: No se pudo conectar con el servidor. Revisa tu conexión.");
   });
 
   it("reports sound failures in Spanish and restores the setting", async () => {
     locale.value = "es-419";
     mail.notificationSound = true;
-    vi.spyOn(api, "setNotificationSound").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "setNotificationSound").mockRejectedValue(offline());
     await mail.setNotificationSound(false);
     expect(mail.notificationSound).toBe(true);
-    expect(toasts.error).toHaveBeenCalledWith("No se pudo cambiar el sonido de las notificaciones: offline");
+    expect(toasts.error).toHaveBeenCalledWith("No se pudo cambiar el sonido de las notificaciones: No se pudo conectar con el servidor. Revisa tu conexión.");
   });
 
   it("saves the sound setting and defaults to on", async () => {
@@ -81,13 +101,13 @@ describe("shared selection actions", () => {
 
   it("distinguishes clicks and drags and clears cancelled pointers", async () => {
     const move = vi.spyOn(mail, "moveSelected").mockResolvedValue();
-    mail.beginPointerMove(101, 1, 0, 0);
+    mail.beginPointerMove(k1, 1, 0, 0);
     expect(mail.updatePointerMove(1, 3, 0)).toBe(false);
     await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
     expect(move).not.toHaveBeenCalled();
-    mail.beginPointerMove(101, 2, 0, 0);
+    mail.beginPointerMove(k1, 2, 0, 0);
     expect(mail.updatePointerMove(2, 10, 0)).toBe(true);
-    expect(mail.dragRows).toEqual([101]);
+    expect(mail.dragRows).toEqual([k1]);
     mail.cancelPointerMove(2);
     expect(mail.dragRows).toEqual([]);
     await mail.endPointerMove(2, { accountId: "a", folder: "Target" });
@@ -98,52 +118,52 @@ describe("shared selection actions", () => {
     const move = vi.spyOn(mail, "moveSelected").mockResolvedValue();
     mail.folders = { ...mail.folders, b: [{ path: "NoSelect", name: "NoSelect", delimiter: "/", role: null, selectable: false }] };
     for (const target of [null, { accountId: "b", folder: "NoSelect" }, { accountId: "c", folder: "Target" }, { accountId: "a", folder: "Missing" }]) {
-      mail.beginPointerMove(101, 1, 0, 0);
+      mail.beginPointerMove(k1, 1, 0, 0);
       mail.updatePointerMove(1, 10, 0);
       await mail.endPointerMove(1, target);
     }
     expect(move).not.toHaveBeenCalled();
-    mail.selectedRows = [101, 102];
-    mail.beginPointerMove(101, 1, 0, 0);
+    select(mail, [k1, k2]);
+    mail.beginPointerMove(k1, 1, 0, 0);
     mail.updatePointerMove(1, 10, 0);
     await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
-    expect(move).toHaveBeenCalledExactlyOnceWith("a", "Target", [101, 102]);
+    expect(move).toHaveBeenCalledExactlyOnceWith("a", "Target", [k1, k2]);
     move.mockClear();
-    mail.selectedRows = [101];
-    mail.beginPointerMove(101, 1, 0, 0);
+    select(mail, [k1]);
+    mail.beginPointerMove(k1, 1, 0, 0);
     mail.updatePointerMove(1, 10, 0);
     await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
-    expect(move).toHaveBeenCalledExactlyOnceWith("a", "Target", [101]);
+    expect(move).toHaveBeenCalledExactlyOnceWith("a", "Target", [k1]);
     expect(mail.dragRows).toEqual([]);
   });
 
   it("ordinary click opens the row without starting a multi-selection", () => {
-    const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openUid = row; });
-    mail.clickRow(101, false, false);
-    expect(mail.selectedRows).toEqual([]);
-    expect(open).toHaveBeenCalledExactlyOnceWith(101);
-    mail.clickRow(102, true, false);
-    expect(mail.selectedRows).toEqual([101, 102]);
+    const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openKey = row; });
+    mail.clickRow(k1, false, false);
+    expect([...mail.selected]).toEqual([]);
+    expect(open).toHaveBeenCalledExactlyOnceWith(k1);
+    mail.clickRow(k2, true, false);
+    expect([...mail.selected]).toEqual([k1, k2]);
     expect(open).toHaveBeenCalledTimes(1);
-    mail.clickRow(104, false, true);
-    expect(mail.selectedRows).toEqual([102, 103, 104]);
+    mail.clickRow(k4, false, true);
+    expect([...mail.selected]).toEqual([k2, k3, k4]);
     expect(open).toHaveBeenCalledTimes(1);
   });
 
   it("marks grouped identities, reports failures and leaves unrelated rows unchanged", async () => {
-    const flag = vi.spyOn(api, "setFlag").mockImplementation(async (account) => {
-      if (account === "b") throw new Error("offline");
+    const flag = vi.spyOn(api, "setFlag").mockImplementation(async (refs) => {
+      if (refs[0].accountId === "b") throw offline();
       return null;
     });
-    mail.selectedRows = [101, 102, 103];
-    await mail.setSelectedSeen(true);
-    expect(flag).toHaveBeenCalledWith("a", "INBOX", [1], "seen", true);
-    expect(flag).toHaveBeenCalledWith("b", "INBOX", [1], "seen", true);
-    expect(flag).toHaveBeenCalledWith("a", "Other", [2], "seen", true);
+    select(mail, [k1, k2, k3]);
+    await mail.setSeen([...mail.selected], true);
+    expect(flag).toHaveBeenCalledWith([r1], "seen", true);
+    expect(flag).toHaveBeenCalledWith([r2], "seen", true);
+    expect(flag).toHaveBeenCalledWith([r3], "seen", true);
     expect(mail.messages.map((m) => m.seen)).toEqual([true, false, true, false]);
-    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("offline"));
-    await mail.setSelectedSeen(false);
-    expect(flag).toHaveBeenCalledWith("a", "INBOX", [1], "seen", false);
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining(OFFLINE_EN));
+    await mail.setSeen([...mail.selected], false);
+    expect(flag).toHaveBeenCalledWith([r1], "seen", false);
   });
 
   it.each(["archive", "junk"] as const)("moves selected same-UID messages to each account's advertised %s folder", async (role) => {
@@ -152,13 +172,13 @@ describe("shared selection actions", () => {
       a: [{ path: "A special", name: "A", delimiter: null, role, selectable: true }],
       b: [{ path: "B special", name: "B", delimiter: null, role, selectable: true }],
     };
-    mail.selectedRows = [101, 102];
+    select(mail, [k1, k2]);
     await mail.moveToSpecial(role);
     expect(move).toHaveBeenCalledTimes(2);
-    expect(move).toHaveBeenCalledWith("a", "INBOX", [1], "A special");
-    expect(move).toHaveBeenCalledWith("b", "INBOX", [1], "B special");
-    expect(mail.messages.map((m) => m.rowId)).toEqual([103, 104]);
-    expect(mail.selectedRows).toEqual([]);
+    expect(move).toHaveBeenCalledWith([r1], "A special");
+    expect(move).toHaveBeenCalledWith([r2], "B special");
+    expect(keysOf(mail.messages)).toEqual([k3, k4]);
+    expect([...mail.selected]).toEqual([]);
     expect(mail.total).toBe(2);
   });
 
@@ -169,37 +189,37 @@ describe("shared selection actions", () => {
       b: [{ path: "named like a target", name: "Archive", delimiter: null, role: null, selectable: true }],
     };
     const ask = vi.spyOn(mail, "askForRole").mockResolvedValue(false);
-    mail.selectedRows = [101, 102];
+    select(mail, [k1, k2]);
     await mail.moveToSpecial(role);
     // The user is asked which folder it is; cancelling leaves that account's mail untouched.
     expect(ask).toHaveBeenCalledExactlyOnceWith("b", role);
-    expect(move).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], "A special");
-    expect(mail.messages.map((m) => m.rowId)).toEqual([102, 103, 104]);
-    expect(mail.selectedRows).toEqual([102]);
+    expect(move).toHaveBeenCalledExactlyOnceWith([r1], "A special");
+    expect(keysOf(mail.messages)).toEqual([k2, k3, k4]);
+    expect([...mail.selected]).toEqual([k2]);
     expect(mail.total).toBe(3);
   });
 
   it("reports folder discovery failure distinctly without moving or changing the selection", async () => {
-    vi.spyOn(api, "listFolders").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "listFolders").mockRejectedValue(offline());
     const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
-    mail.selectedRows = [102];
+    select(mail, [k2]);
     await mail.moveToSpecial("archive");
     expect(move).not.toHaveBeenCalled();
-    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102, 103, 104]);
-    expect(mail.selectedRows).toEqual([102]);
+    expect(keysOf(mail.messages)).toEqual([k1, k2, k3, k4]);
+    expect([...mail.selected]).toEqual([k2]);
     expect(mail.total).toBe(4);
-    expect(toasts.error).toHaveBeenCalledWith("Could not load folders for account b: offline. Retry loading folders.");
+    expect(toasts.error).toHaveBeenCalledWith(`Could not load folders for account b: ${OFFLINE_EN} Retry loading folders.`);
   });
 
   it("reports folder discovery failure in Spanish without changing selection", async () => {
     locale.value = "es-419";
-    vi.spyOn(api, "listFolders").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "listFolders").mockRejectedValue(offline());
     const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
-    mail.selectedRows = [102];
+    select(mail, [k2]);
     await mail.moveToSpecial("archive");
     expect(move).not.toHaveBeenCalled();
-    expect(mail.selectedRows).toEqual([102]);
-    expect(toasts.error).toHaveBeenCalledWith("No se pudieron cargar las carpetas de la cuenta b: offline. Intenta cargar las carpetas nuevamente.");
+    expect([...mail.selected]).toEqual([k2]);
+    expect(toasts.error).toHaveBeenCalledWith("No se pudieron cargar las carpetas de la cuenta b: No se pudo conectar con el servidor. Revisa tu conexión. Intenta cargar las carpetas nuevamente.");
   });
 
   it.each([false, true])("cancels deferred discovery after navigation (return to original: %s)", async (returnToOriginal) => {
@@ -207,18 +227,18 @@ describe("shared selection actions", () => {
     vi.spyOn(api, "listFolders").mockReturnValue(new Promise((done) => { resolve = done; }));
     vi.spyOn(mail, "loadList").mockResolvedValue();
     const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
-    mail.selectedRows = [102];
+    select(mail, [k2]);
     const pending = mail.moveToSpecial("archive");
     await mail.selectFolder("b", "Other");
     if (returnToOriginal) await mail.selectUnified();
-    mail.messages = [row("b", "INBOX", 1, 102)];
-    mail.selectedRows = [102];
+    mail.messages = [live("b", "INBOX", 1)];
+    select(mail, [k2]);
     mail.total = 1;
     resolve([{ path: "Archive", name: "Archive", delimiter: null, role: "archive", selectable: true }]);
     await pending;
     expect(move).not.toHaveBeenCalled();
-    expect(mail.messages.map((m) => m.rowId)).toEqual([102]);
-    expect(mail.selectedRows).toEqual([102]);
+    expect(keysOf(mail.messages)).toEqual([k2]);
+    expect([...mail.selected]).toEqual([k2]);
     expect(mail.total).toBe(1);
     expect(toasts.error).not.toHaveBeenCalled();
   });
@@ -229,26 +249,26 @@ describe("shared selection actions", () => {
       { path: "Spam", name: "Spam", delimiter: null, role: "junk", selectable: true },
     ]);
     const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
-    mail.selectedRows = [102];
+    select(mail, [k2]);
     await mail.moveToSpecial("junk");
     expect(list).toHaveBeenCalledExactlyOnceWith("b");
-    expect(move).toHaveBeenCalledExactlyOnceWith("b", "INBOX", [1], "Spam");
+    expect(move).toHaveBeenCalledExactlyOnceWith([r2], "Spam");
   });
 
   it("moves only the opened row when one is explicitly supplied", async () => {
     const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
     mail.folders = { b: [{ path: "B archive", name: "B", delimiter: null, role: "archive", selectable: true }] };
-    mail.selectedRows = [101, 102];
-    await mail.moveToSpecial("archive", [102]);
-    expect(move).toHaveBeenCalledExactlyOnceWith("b", "INBOX", [1], "B archive");
-    expect(mail.selectedRows).toEqual([101]);
-    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 103, 104]);
+    select(mail, [k1, k2]);
+    await mail.moveToSpecial("archive", [k2]);
+    expect(move).toHaveBeenCalledExactlyOnceWith([r2], "B archive");
+    expect([...mail.selected]).toEqual([k1]);
+    expect(keysOf(mail.messages)).toEqual([k1, k3, k4]);
   });
 
   it("rejects a move to an unknown or unselectable folder before transport", async () => {
     const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
     const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
-    mail.selectedRows = [101, 102];
+    select(mail, [k1, k2]);
     await mail.moveSelected("a", "Missing");
     expect(move).not.toHaveBeenCalled();
     expect(across).not.toHaveBeenCalled();
@@ -257,94 +277,90 @@ describe("shared selection actions", () => {
   });
 
   it("removes only successful move groups and keeps failed selections", async () => {
-    const move = vi.spyOn(api, "moveMessages").mockImplementation(async (_a, folder) => {
-      if (folder === "Other") throw new Error("refused");
+    const move = vi.spyOn(api, "moveMessages").mockImplementation(async (refs) => {
+      if (refs[0].folder === "Other") throw typedError("refused");
       return null;
     });
-    mail.selectedRows = [101, 103];
+    select(mail, [k1, k3]);
     await mail.moveSelected("a", "Target");
-    expect(move).toHaveBeenCalledWith("a", "INBOX", [1], "Target");
-    expect(move).toHaveBeenCalledWith("a", "Other", [2], "Target");
-    expect(mail.messages.map((m) => m.rowId)).toEqual([102, 103, 104]);
-    expect(mail.selectedRows).toEqual([103]);
+    expect(move).toHaveBeenCalledWith([r1], "Target");
+    expect(move).toHaveBeenCalledWith([r3], "Target");
+    expect(keysOf(mail.messages)).toEqual([k2, k3, k4]);
+    expect([...mail.selected]).toEqual([k3]);
     expect(mail.total).toBe(3);
-    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("refused"));
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("The server refused the request."));
   });
 });
 
 describe("open the next message after removing the open one", () => {
-  it("deleting the open message opens the one that took its place", async () => {
-    const { mail } = await import("./store.svelte");
-    const { api } = await import("./api");
+  const seed = (uids: number[], openUid: number) => {
+    resetStore(mail);
     mail.unified = false;
     mail.current = { accountId: "a", folder: "INBOX" };
-    mail.messages = [1, 2, 3].map((uid) => ({ uid, seen: true, flagged: false, subject: `m${uid}`, from: [], to: [], date: null, size: 0, hasAttachments: false } as never));
-    mail.total = 3;
-    mail.openUid = 2;
-    (mail as unknown as { listValidity: number | null }).listValidity = 5;
-    const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openUid = row; });
-    mail.folders = { ...mail.folders, a: [...(mail.folders.a ?? []), { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    mail.messages = uids.map((uid) => live("a", "INBOX", uid, 5, { seen: true }));
+    mail.total = uids.length;
+    const open = mail.messages.find((m) => uidOfRow(m) === openUid)!;
+    mail.openKey = rowKey(open);
+    mail.openRef = refOfRow(open);
+    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    return keysOf(mail.messages);
+  };
+
+  it("deleting the open message opens the one that took its place", async () => {
+    const [, k2, k3] = seed([1, 2, 3], 2);
+    const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openKey = row; });
     vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
-    await mail.deleteMessage(2);
-    expect(open).toHaveBeenCalledExactlyOnceWith(3);
-    expect(mail.messages.map((m) => m.uid)).toEqual([1, 3]);
+    await mail.deleteRows([k2]);
+    expect(open).toHaveBeenCalledExactlyOnceWith(k3);
+    expect(mail.messages.map((m) => uidOfRow(m))).toEqual([1, 3]);
   });
 
   it("deleting the last open message opens the previous one", async () => {
-    const { mail } = await import("./store.svelte");
-    const { api } = await import("./api");
-    mail.unified = false;
-    mail.current = { accountId: "a", folder: "INBOX" };
-    mail.messages = [1, 2].map((uid) => ({ uid, seen: true, flagged: false, subject: `m${uid}`, from: [], to: [], date: null, size: 0, hasAttachments: false } as never));
-    mail.total = 2;
-    mail.openUid = 2;
-    (mail as unknown as { listValidity: number | null }).listValidity = 5;
-    const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openUid = row; });
-    mail.folders = { ...mail.folders, a: [...(mail.folders.a ?? []), { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    const [k1, k2] = seed([1, 2], 2);
+    const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openKey = row; });
     vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
-    await mail.deleteMessage(2);
-    expect(open).toHaveBeenCalledExactlyOnceWith(1);
+    await mail.deleteRows([k2]);
+    expect(open).toHaveBeenCalledExactlyOnceWith(k1);
   });
 });
 
 describe("quick filters and list keys", () => {
+  let keys: string[];
   beforeEach(() => {
     vi.restoreAllMocks();
+    resetStore(mail);
     mail.unified = false;
     mail.current = { accountId: "a", folder: "INBOX" };
     mail.messages = [
-      { uid: 1, seen: false, flagged: false }, { uid: 2, seen: true, flagged: true },
-      { uid: 3, seen: false, flagged: true, hasAttachments: true }, { uid: 4, seen: true, flagged: false },
-    ].map((m) => ({ ...m, subject: "s", from: [], to: [], date: null, answered: false, size: 0 }) as never);
+      live("a", "INBOX", 1, 5, { seen: false, flagged: false }), live("a", "INBOX", 2, 5, { seen: true, flagged: true }),
+      live("a", "INBOX", 3, 5, { seen: false, flagged: true, hasAttachments: true }), live("a", "INBOX", 4, 5, { seen: true, flagged: false }),
+    ];
+    keys = keysOf(mail.messages);
     mail.total = 4;
-    mail.selectedRows = [];
-    mail.selectionAnchor = null;
-    mail.openUid = null;
-    mail.quickFilter = "all";
   });
 
   it("filters the loaded list client-side without touching the loaded messages", () => {
     mail.setQuickFilter("unread");
-    expect(mail.visibleMessages.map((m) => m.uid)).toEqual([1, 3]);
+    expect(mail.visibleMessages.map((m) => uidOfRow(m))).toEqual([1, 3]);
     mail.setQuickFilter("flagged");
-    expect(mail.visibleMessages.map((m) => m.uid)).toEqual([2, 3]);
+    expect(mail.visibleMessages.map((m) => uidOfRow(m))).toEqual([2, 3]);
     mail.setQuickFilter("attachments");
-    expect(mail.visibleMessages.map((m) => m.uid)).toEqual([3]);
+    expect(mail.visibleMessages.map((m) => uidOfRow(m))).toEqual([3]);
     expect(mail.messages).toHaveLength(4);
     expect(mail.total).toBe(4);
   });
 
   it("keeps the open message visible under the unread filter", () => {
     mail.setQuickFilter("unread");
-    mail.openUid = 4;
-    expect(mail.visibleMessages.map((m) => m.uid)).toEqual([1, 3, 4]);
+    mail.openKey = keys[3];
+    expect(mail.visibleMessages.map((m) => uidOfRow(m))).toEqual([1, 3, 4]);
   });
 
   it("resets when changing folder or view and drops hidden selections when filtering", async () => {
     vi.spyOn(mail, "loadList").mockResolvedValue();
-    mail.selectedRows = [1, 2];
+    select(mail, [keys[0], keys[1]]);
     mail.setQuickFilter("unread");
-    expect(mail.selectedRows).toEqual([1]);
+    expect([...mail.selected]).toEqual([keys[0]]);
     await mail.selectFolder("a", "Sent");
     expect(mail.quickFilter).toBe("all");
     mail.setQuickFilter("flagged");
@@ -355,57 +371,62 @@ describe("quick filters and list keys", () => {
   it("selects all visible rows only, and clears the selection", () => {
     mail.setQuickFilter("flagged");
     mail.selectAllVisible();
-    expect(mail.selectedRows).toEqual([2, 3]);
+    expect([...mail.selected]).toEqual([keys[1], keys[2]]);
     mail.clearSelection();
-    expect(mail.selectedRows).toEqual([]);
+    expect([...mail.selected]).toEqual([]);
     expect(mail.selectionAnchor).toBeNull();
   });
 
   it("ranges and cursor movement use the visible rows", () => {
     mail.setQuickFilter("flagged");
-    mail.selectRow(2, false, false);
-    mail.selectRow(3, false, true);
-    expect(mail.selectedRows).toEqual([2, 3]);
-    mail.cursorUid = 2;
+    mail.selectRow(keys[1], false, false);
+    mail.selectRow(keys[2], false, true);
+    expect([...mail.selected]).toEqual([keys[1], keys[2]]);
+    mail.cursorKey = keys[1];
     mail.moveCursor(1);
-    expect(mail.cursorUid).toBe(3);
+    expect(mail.cursorKey).toBe(keys[2]);
   });
 
   it("applies bulk flag and delete to the given rows only", async () => {
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
     const flag = vi.spyOn(api, "setFlag").mockResolvedValue(null);
-    await mail.setRowsFlagged([1, 4], true);
-    expect(flag).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 4], "flagged", true);
+    await mail.setFlagged([keys[0], keys[3]], true);
+    expect(flag).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 1, 5), ref("a", "INBOX", 4, 5)], "flagged", true);
     expect(mail.messages.map((m) => m.flagged)).toEqual([true, true, true, true]);
-    mail.folders = { ...mail.folders, a: [...(mail.folders.a ?? []), { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
-    mail.messages = mail.messages.map((m) => ({ ...m, uidValidity: 5 }));
+    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
-    await mail.deleteRows([1, 2]);
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 2], false, 5);
-    expect(mail.messages.map((m) => m.uid)).toEqual([3, 4]);
+    await mail.deleteRows([keys[0], keys[1]]);
+    expect(del).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 1, 5), ref("a", "INBOX", 2, 5)], false);
+    expect(mail.messages.map((m) => uidOfRow(m))).toEqual([3, 4]);
     expect(mail.total).toBe(2);
   });
 
   it("marks only the given rows read or unread", async () => {
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
     const flag = vi.spyOn(api, "setFlag").mockResolvedValue(null);
-    mail.selectedRows = [1, 3];
-    await mail.setSelectedSeen(true, [4]);
-    expect(flag).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [4], "seen", true);
+    select(mail, [keys[0], keys[2]]);
+    await mail.setSeen([keys[3]], true);
+    expect(flag).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 4, 5)], "seen", true);
+  });
+
+  it("the mark-read shortcut path (setSeen on the selection) is one batch call", async () => {
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+    const flag = vi.spyOn(api, "setFlag").mockResolvedValue(null);
+    select(mail, [keys[0], keys[2]]);
+    await mail.setSeen([...mail.selected], true);
+    expect(flag).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 1, 5), ref("a", "INBOX", 3, 5)], "seen", true);
   });
 });
 
 describe("mark as read setting in open()", () => {
-  const detail = { uid: 1, folder: "INBOX", subject: "s", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null, references: [], html: "", text: "", attachments: [{ name: "a.txt" }], remoteImages: {} } as never;
+  let k1: string, k2: string;
   const seed = () => {
+    resetStore(mail);
     mail.unified = false;
     mail.current = { accountId: "a", folder: "INBOX" };
     mail.folders = { a: [{ path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true }] };
-    mail.messages = [1, 2].map((uid) => ({ uid, seen: false, flagged: false, subject: "s", from: [], to: [], date: null, answered: false, size: 0 }) as never);
-    mail.openUid = null;
-    mail.detail = null;
-    (mail as unknown as { detailCache: Map<string, unknown> }).detailCache.clear();
-    mail.quickFilter = "all";
+    mail.messages = [1, 2].map((uid) => live("a", "INBOX", uid, 1, { seen: false }));
+    [k1, k2] = keysOf(mail.messages);
   };
   let flag: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
@@ -413,37 +434,37 @@ describe("mark as read setting in open()", () => {
     vi.useFakeTimers();
     seed();
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
-    vi.spyOn(api, "getMessage").mockImplementation(async (_a, _f, uid) => ({ ...(detail as object), uid }) as never);
+    vi.spyOn(api, "getMessage").mockImplementation(async (r) => detailOf(r, { attachments: [{ name: "a.txt" }] as never }));
     flag = vi.spyOn(api, "setFlag").mockResolvedValue(null) as never;
   });
   afterEach(() => { vi.useRealTimers(); mail.closeReader(); mail.reading = { mode: "open", seconds: 2 }; });
 
   it("marks read immediately when set to open (previous behaviour)", async () => {
     mail.reading = { mode: "open", seconds: 2 };
-    await mail.open(1);
+    await mail.open(k1);
     expect(mail.messages[0].seen).toBe(true);
     expect(flag).not.toHaveBeenCalled();
   });
 
   it("marks read after N seconds and cancels when another message opens", async () => {
     mail.reading = { mode: "delay", seconds: 2 };
-    await mail.open(1);
+    await mail.open(k1);
     expect(mail.messages[0].seen).toBe(false);
-    expect(flag).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], "seen", false); // undoes the server-side read of get_message
+    expect(flag).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 1)], "seen", false); // undoes the server-side read of get_message
     await vi.advanceTimersByTimeAsync(1500);
-    await mail.open(2);
+    await mail.open(k2);
     await vi.advanceTimersByTimeAsync(1999);
     expect(mail.messages[0].seen).toBe(false);
     expect(mail.messages[1].seen).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(mail.messages[1].seen).toBe(true);
     expect(mail.messages[0].seen).toBe(false);
-    expect(flag).toHaveBeenLastCalledWith("a", "INBOX", [2], "seen", true);
+    expect(flag).toHaveBeenLastCalledWith([ref("a", "INBOX", 2)], "seen", true);
   });
 
   it("does not mark read when the reader closes before the delay", async () => {
     mail.reading = { mode: "delay", seconds: 2 };
-    await mail.open(1);
+    await mail.open(k1);
     mail.closeReader();
     await vi.advanceTimersByTimeAsync(5000);
     expect(mail.messages[0].seen).toBe(false);
@@ -452,20 +473,468 @@ describe("mark as read setting in open()", () => {
 
   it("never marks read when manual", async () => {
     mail.reading = { mode: "manual", seconds: 2 };
-    await mail.open(1);
+    await mail.open(k1);
     await vi.advanceTimersByTimeAsync(60000);
     expect(mail.messages[0].seen).toBe(false);
-    expect(flag).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], "seen", false);
+    expect(flag).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 1)], "seen", false);
   });
 
   it("records that the opened message has attachments", async () => {
+    await mail.open(k1);
+    expect(mail.messages[0].hasAttachments).toBe(true);
+  });
 
-    await mail.open(1);
-    expect((mail.messages[0] as { hasAttachments?: boolean }).hasAttachments).toBe(true);
+  it("opening sets the ref and the detail carries the same ref", async () => {
+    await mail.open(k1);
+    expect(mail.openRef).toEqual(ref("a", "INBOX", 1));
+    expect(mail.detail && refOf(mail.detail)).toEqual(ref("a", "INBOX", 1));
+    expect([...mail.detailCache.keys()]).toEqual([refKey(ref("a", "INBOX", 1))]);
   });
 
   it("persists reading changes through setReading", () => {
     mail.setReading({ mode: "delay", seconds: 500 });
     expect(mail.reading).toEqual({ mode: "delay", seconds: 60 });
+  });
+});
+
+describe("drag from cached rows and across accounts", () => {
+  const archiveFolders = () => {
+    mail.folders = { ...mail.folders, a: [...mail.folders.a, { path: "Archive", name: "Archive", delimiter: "/", role: "archive", selectable: true }] };
+  };
+  const inbox = { path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox" as const, selectable: true };
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    resetStore(mail);
+    mail.unified = false;
+    mail.current = { accountId: "a", folder: "INBOX" };
+    mail.folders = {
+      a: [{ path: "Target", name: "Target", delimiter: "/", role: null, selectable: true }],
+      b: [{ path: "Other", name: "Other", delimiter: "/", role: null, selectable: true }],
+    };
+    mail.accounts = [{ id: "a", email: "a@x" }, { id: "b", email: "b@x" }] as never;
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+    vi.spyOn(toasts, "error").mockImplementation(() => 0);
+  });
+
+  it("starts a drag on a cached row, refreshes, then moves the live row of the same generation", async () => {
+    mail.messages = [cachedRow("a", "INBOX", 7, 5)];
+    mail.total = 1;
+    const k = rowKey(mail.messages[0]);
+    const refresh = vi.spyOn(mail, "loadList").mockImplementation(async () => {
+      mail.messages = [live("a", "INBOX", 7, 5)];
+    });
+    vi.spyOn(toasts, "success").mockImplementation(() => 0);
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    mail.beginPointerMove(k, 1, 0, 0);
+    expect(mail.updatePointerMove(1, 20, 0)).toBe(true);
+    expect(mail.dragRows).toEqual([k]);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
+    expect(refresh).toHaveBeenCalledOnce();
+    // The row id of the index row is the live row's: the drop moves the live message of the same generation.
+    expect(move).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 7, 5)], "Target");
+  });
+
+  it("never moves cached rows when the server cannot confirm them or the generation changed", async () => {
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    mail.messages = [cachedRow("a", "INBOX", 7, 5)];
+    vi.spyOn(mail, "loadList").mockResolvedValue(); // still display-only (offline)
+    mail.beginPointerMove(rowKey(mail.messages[0]), 1, 0, 0);
+    mail.updatePointerMove(1, 20, 0);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
+    expect(move).not.toHaveBeenCalled();
+    expect(toasts.error).toHaveBeenCalledTimes(1);
+
+    mail.messages = [cachedRow("a", "INBOX", 7, 5)];
+    vi.spyOn(mail, "loadList").mockImplementation(async () => {
+      mail.messages = [live("a", "INBOX", 7, 6)];
+    });
+    mail.beginPointerMove(rowKey(mail.messages[0]), 2, 0, 0);
+    mail.updatePointerMove(2, 20, 0);
+    await mail.endPointerMove(2, { accountId: "a", folder: "Target" });
+    expect(move).not.toHaveBeenCalled();
+    expect(toasts.error).toHaveBeenCalledTimes(2);
+  });
+
+  it("dropping a unified row on another account's folder uses the cross-account move", async () => {
+    mail.unified = true;
+    mail.current = null;
+    mail.messages = [live("a", "INBOX", 1, 9)];
+    const k = rowKey(mail.messages[0]);
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([{ uid: 1, status: "moved" } as never]);
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    vi.spyOn(toasts, "show").mockImplementation(() => 0);
+    vi.spyOn(toasts, "success").mockImplementation(() => 0);
+    mail.beginPointerMove(k, 1, 0, 0);
+    mail.updatePointerMove(1, 20, 0);
+    await mail.endPointerMove(1, { accountId: "b", folder: "Other" });
+    expect(across).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 1, 9)], "b", "Other");
+    expect(same).not.toHaveBeenCalled();
+    expect(toasts.success).toHaveBeenCalled();
+  });
+
+  it("highlights only valid folders and Escape (cancel) clears the drag and the highlight", () => {
+    mail.messages = [live("a", "INBOX", 7, 5)];
+    mail.beginPointerMove(rowKey(mail.messages[0]), 1, 0, 0);
+    mail.updateDragHover({ accountId: "a", folder: "Target" });
+    expect(mail.dragHover).toBeNull(); // not dragging yet
+    mail.updatePointerMove(1, 20, 0);
+    mail.updateDragHover({ accountId: "a", folder: "Target" });
+    expect(mail.dragHover).toEqual({ accountId: "a", folder: "Target" });
+    mail.updateDragHover({ accountId: "a", folder: "Missing" });
+    expect(mail.dragHover).toBeNull();
+    mail.updateDragHover({ accountId: "b", folder: "Other" });
+    mail.cancelPointerMove();
+    expect(mail.dragRows).toEqual([]);
+    expect(mail.dragHover).toBeNull();
+  });
+
+  it("a search that replaces the list without the dragged message cancels the drag: no move API is called", async () => {
+    mail.messages = [live("a", "INBOX", 7, 5)];
+    vi.spyOn(api, "searchMessages").mockResolvedValue({ messages: [raw(8, { subject: "other message" })], total: 1, uidValidity: 5 } as never);
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    mail.beginPointerMove(rowKey(mail.messages[0]), 1, 0, 0);
+    mail.updatePointerMove(1, 20, 0);
+    await mail.search("hello");
+    expect(mail.dragRows).toEqual([]);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
+    expect(across).not.toHaveBeenCalled();
+    expect(same).not.toHaveBeenCalled();
+  });
+
+  it("a list replaced by another folder's rows with a reused UID is refused with a toast", async () => {
+    mail.messages = [live("a", "INBOX", 7, 5)];
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    mail.beginPointerMove(rowKey(mail.messages[0]), 1, 0, 0);
+    mail.updatePointerMove(1, 20, 0);
+    // Replaced without going through a cancelling path: the drop still compares identities.
+    mail.messages = [live("b", "Other", 7, 5)];
+    await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
+    expect(same).not.toHaveBeenCalled();
+    expect(toasts.error).toHaveBeenCalledOnce();
+  });
+
+  it("same-account drag sends the verified generation and shows the backend refusal", async () => {
+    mail.messages = [live("a", "INBOX", 7, 5)];
+    const k = rowKey(mail.messages[0]);
+    const same = vi.spyOn(api, "moveMessages").mockRejectedValue(typedError("stale_folder", "The folder changed on the server"));
+    vi.spyOn(mail, "loadList").mockResolvedValue();
+    mail.folders = { ...mail.folders, a: [...mail.folders.a, inbox] };
+    mail.beginPointerMove(k, 1, 0, 0);
+    mail.updatePointerMove(1, 20, 0);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
+    expect(same).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 7, 5)], "Target");
+    expect(toasts.error).toHaveBeenCalledOnce();
+    expect(String((toasts.error as unknown as { mock: { calls: string[][] } }).mock.calls[0][0])).toContain("The folder changed on the server");
+    expect(mail.find(k)).toBeDefined();
+  });
+
+  it("does not highlight the source folder, and Escape before the threshold disarms the gesture", async () => {
+    mail.messages = [live("a", "INBOX", 7, 5)];
+    const k = rowKey(mail.messages[0]);
+    mail.folders = { ...mail.folders, a: [...mail.folders.a, inbox] };
+    mail.beginPointerMove(k, 1, 0, 0);
+    mail.updatePointerMove(1, 20, 0);
+    mail.updateDragHover({ accountId: "a", folder: "INBOX" });
+    expect(mail.dragHover).toBeNull();
+    mail.updateDragHover({ accountId: "a", folder: "Target" });
+    expect(mail.dragHover).toEqual({ accountId: "a", folder: "Target" });
+    mail.cancelPointerMove();
+
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    mail.beginPointerMove(k, 2, 0, 0);
+    expect(mail.pointerArmed).toBe(true);
+    mail.cancelPointerMove(); // what Escape does
+    expect(mail.pointerArmed).toBe(false);
+    expect(mail.updatePointerMove(2, 40, 0)).toBe(false);
+    await mail.endPointerMove(2, { accountId: "a", folder: "Target" });
+    expect(same).not.toHaveBeenCalled();
+  });
+
+  it("menu moves without a known generation sync the list first and are refused when it still has none", async () => {
+    mail.messages = [live("a", "INBOX", 7, null)];
+    const k = rowKey(mail.messages[0]);
+    expect(mail.messages[0].state).toBe("display"); // display-only: no identity
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    const refresh = vi.spyOn(mail, "loadList").mockResolvedValue();
+    await mail.moveSelected("a", "Target", [k]);
+    expect(same).not.toHaveBeenCalled();
+    expect(toasts.error).toHaveBeenCalledOnce();
+    expect(String((toasts.error as unknown as { mock: { calls: string[][] } }).mock.calls[0][0])).toContain("nothing was changed");
+    expect(refresh).toHaveBeenCalledOnce(); // the one "sync first" step
+    expect(mail.find(k)).toBeDefined();
+  });
+
+  it("moving one message sends its ref", async () => {
+    mail.messages = [live("a", "INBOX", 7, 5)];
+    vi.spyOn(toasts, "success").mockImplementation(() => 0);
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    await mail.moveSelected("a", "Target", [rowKey(mail.messages[0])]);
+    expect(same).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 7, 5)], "Target");
+  });
+
+  it("a unified row replaced by the same UID of another generation between pointer-down and threshold is never dragged or moved", async () => {
+    mail.unified = true;
+    mail.current = null;
+    archiveFolders();
+    mail.messages = [live("a", "INBOX", 7, 5)];
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    mail.beginPointerMove(rowKey(mail.messages[0]), 1, 0, 0);
+    // A refresh swaps in UID 7 of generation 6: another message, another id.
+    mail.messages = [live("a", "INBOX", 7, 6)];
+    expect(mail.updatePointerMove(1, 20, 0)).toBe(false);
+    expect(mail.dragRows).toEqual([]);
+    mail.updateDragHover({ accountId: "a", folder: "Archive" });
+    expect(mail.dragHover).toBeNull();
+    await mail.endPointerMove(1, { accountId: "a", folder: "Archive" });
+    expect(across).not.toHaveBeenCalled();
+    expect(same).not.toHaveBeenCalled();
+  });
+
+  it("a whole selection is snapshotted at pointer-down: one replaced row cancels the drag", async () => {
+    mail.unified = true;
+    mail.current = null;
+    mail.messages = [live("a", "INBOX", 7, 5), live("a", "INBOX", 8, 5)];
+    select(mail, keysOf(mail.messages));
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    mail.beginPointerMove([...mail.selected][0], 1, 0, 0);
+    mail.messages = [live("a", "INBOX", 7, 5), live("a", "INBOX", 8, 6)];
+    expect(mail.updatePointerMove(1, 20, 0)).toBe(false);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
+    expect(same).not.toHaveBeenCalled();
+  });
+
+  it("a refresh that changes a snapshotted row's generation cancels an armed gesture", async () => {
+    mail.unified = true;
+    mail.current = null;
+    mail.messages = [live("a", "INBOX", 7, 5)];
+    vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({ messages: [unifiedRaw("a", "INBOX", 7, 6)], total: 1, cursor: null, failures: [] } as never);
+    mail.beginPointerMove(rowKey(mail.messages[0]), 1, 0, 0);
+    expect(mail.pointerArmed).toBe(true);
+    await mail.loadList();
+    expect(mail.pointerArmed).toBe(false);
+    expect(mail.updatePointerMove(1, 20, 0)).toBe(false);
+  });
+
+  it("a refresh that keeps the very same message keeps the armed gesture", async () => {
+    mail.unified = true;
+    mail.current = null;
+    mail.messages = [live("a", "INBOX", 7, 5)];
+    vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({ messages: [unifiedRaw("a", "INBOX", 7, 5, { seen: true })], total: 1, cursor: null, failures: [] } as never);
+    mail.beginPointerMove(rowKey(mail.messages[0]), 1, 0, 0);
+    await mail.loadList();
+    expect(mail.pointerArmed).toBe(true);
+  });
+
+  it("rejects a drag whose rows come from one folder under two generations: nothing moves, the list refreshes", async () => {
+    mail.unified = true;
+    mail.current = null;
+    archiveFolders();
+    mail.messages = [live("a", "INBOX", 7, 5), live("a", "INBOX", 8, 6)];
+    const [k7, k8] = keysOf(mail.messages);
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    const refresh = vi.spyOn(mail, "loadList").mockResolvedValue();
+    select(mail, [k8, k7]);
+    mail.beginPointerMove(k8, 1, 0, 0);
+    mail.updatePointerMove(1, 20, 0);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Archive" });
+    expect(across).not.toHaveBeenCalled();
+    expect(same).not.toHaveBeenCalled();
+    expect(toasts.error).toHaveBeenCalledWith("The list changed; refresh and try again.");
+    expect(refresh).toHaveBeenCalledOnce();
+
+    // The Move menu path is refused the same way.
+    await mail.moveSelected("a", "Archive", [k8, k7]);
+    expect(same).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("load more with a newer generation of a shown folder reloads instead of keeping stale rows next to new ones", async () => {
+    mail.unified = true;
+    mail.current = null;
+    archiveFolders();
+    mail.messages = [live("a", "INBOX", 7, 5)];
+    mail.unifiedCursor = { a: 1 } as never;
+    const page = (...ms: UnifiedRow[]) => ({ messages: ms, total: ms.length, cursor: null, failures: [] }) as never;
+    const list = vi.spyOn(api, "listUnifiedInbox")
+      .mockResolvedValueOnce(page(unifiedRaw("a", "INBOX", 8, 6)))
+      .mockResolvedValue(page(unifiedRaw("a", "INBOX", 8, 6), unifiedRaw("a", "INBOX", 7, 6)));
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    await mail.loadMore();
+    expect(list).toHaveBeenCalledTimes(2);
+    // Every visible row of that folder now has the new generation; the stale UID 7 gen 5 is gone.
+    expect(mail.messages.map((m) => [uidOfRow(m), m.state === "live" ? m.ref.uidValidity : null])).toEqual([[8, 6], [7, 6]]);
+    expect(across).not.toHaveBeenCalled();
+    expect(same).not.toHaveBeenCalled();
+  });
+
+  it("a generation-changing reload of the unified list clears selection, cursor and reader; Move then reaches no message", async () => {
+    mail.accounts = [{ id: "a", email: "a@x" }] as never;
+    archiveFolders();
+    vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+    vi.spyOn(api, "folderStatus").mockResolvedValue([]);
+    const unified = (validity: number) => ({ messages: [unifiedRaw("a", "INBOX", 7, validity)], total: 1, cursor: null, failures: [] }) as never;
+    const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(unified(5));
+    await mail.selectUnified("all");
+    const firstRow = mail.messages[0].id;
+    select(mail, [firstRow]);
+    mail.cursorKey = firstRow;
+    mail.openKey = firstRow;
+    mail.openRef = refOfRow(mail.messages[0]);
+
+    list.mockResolvedValue(unified(6)); // the folder was recreated: UID 7 is another message
+    await mail.loadList();
+    expect(mail.messages[0].id).not.toBe(firstRow);
+    expect([...mail.selected]).toEqual([]);
+    expect(mail.cursorKey).toBeNull();
+    expect(mail.openKey).toBeNull();
+    expect(mail.openRef).toBeNull();
+
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    await mail.moveSelected("a", "Archive");
+    expect(same).not.toHaveBeenCalled();
+    expect(across).not.toHaveBeenCalled();
+  });
+
+  it("a folder-search refresh cannot move a replacement through the old reader", async () => {
+    const page = (uidValidity: number, subject: string) => ({ messages: [raw(7, { subject })], total: 1, uidValidity });
+    vi.spyOn(api, "searchMessages")
+      .mockResolvedValueOnce(page(5, "old message") as never)
+      .mockResolvedValueOnce(page(6, "replacement") as never);
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    await mail.search("message");
+    const k = mail.messages[0].id;
+    select(mail, [k]);
+    mail.cursorKey = k;
+    mail.openKey = k;
+    await mail.refresh();
+    if (mail.openKey !== null) await mail.moveSelected("a", "Target", [mail.openKey]);
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.openKey).toBeNull();
+    expect(mail.cursorKey).toBeNull();
+    expect([...mail.selected]).toEqual([]);
+  });
+
+  it("cannot move a replacement after an unbound search page and clearSearch", async () => {
+    const page = (subject: string, uidValidity?: number) => ({ messages: [raw(7, { subject })], total: 1, uidValidity });
+    vi.spyOn(api, "searchMessages")
+      .mockResolvedValueOnce(page("old message", 5) as never)
+      .mockResolvedValueOnce(page("unbound result") as never);
+    vi.spyOn(api, "listMessages").mockResolvedValueOnce(page("replacement", 6) as never);
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    await mail.search("message");
+    mail.openKey = mail.messages[0].id;
+    await mail.refresh();
+    expect(mail.messages[0].state).toBe("display"); // unbound: display-only
+    await mail.clearSearch();
+    if (mail.openKey !== null) await mail.moveSelected("a", "Target", [mail.openKey]);
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.openKey).toBeNull();
+  });
+
+  it("does not offer Reader Move on a replacement while displaying the old body", async () => {
+    const uid = 7021;
+    const page = (uidValidity: number, subject: string) => ({ uidValidity, total: 1, messages: [raw(uid, { seen: true, subject })] }) as never;
+    vi.spyOn(api, "listMessages")
+      .mockResolvedValueOnce(page(5, "old"))
+      .mockResolvedValueOnce(page(6, "replacement"));
+    vi.spyOn(api, "getMessage")
+      .mockResolvedValueOnce(detailOf(ref("a", "INBOX", uid, 5), { subject: "old" }))
+      .mockResolvedValueOnce(detailOf(ref("a", "INBOX", uid, 6), { subject: "replacement" }));
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    await mail.loadList();
+    await mail.open(mail.messages[0].id);
+    expect(mail.detail?.subject).toBe("old");
+    await mail.loadList();
+    expect(mail.openKey).toBeNull();
+    expect(mail.detail).toBeNull();
+    await mail.open(mail.messages[0].id);
+    if (mail.detail?.subject === "old" && mail.openKey !== null) {
+      await mail.moveSelected("a", "Target", [mail.openKey]);
+    }
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.detail?.subject).toBe("replacement");
+  });
+
+  it("folder pagination of another generation reloads instead of appending", async () => {
+    const list = vi.spyOn(api, "listMessages")
+      .mockResolvedValueOnce({ uidValidity: 5, total: 60, messages: [raw(2)] } as never)
+      .mockResolvedValueOnce({ uidValidity: 6, total: 2, messages: [raw(9)] } as never) // page 1: other generation
+      .mockResolvedValueOnce({ uidValidity: 6, total: 2, messages: [raw(8), raw(7)] } as never); // the reload
+    await mail.loadList();
+    select(mail, keysOf(mail.messages));
+    await mail.loadMore();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(mail.messages.map((m) => uidOfRow(m))).toEqual([8, 7]);
+    expect([...mail.selected]).toEqual([]);
+    expect(mail.listValidity).toBe(6);
+  });
+
+  describe("unified reader against a folder that advanced its generation", () => {
+    const stale = typedError("stale_folder", "The folder changed on the server");
+    const unifiedPage = (validity: number) => ({
+      messages: [unifiedRaw("a", "INBOX", 7, validity, { seen: true })],
+      total: 1, cursor: null, failures: [],
+    }) as never;
+    const setup = async () => {
+      mail.accounts = [{ id: "a", email: "a@x" }] as never;
+      vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+      vi.spyOn(api, "folderStatus").mockResolvedValue([]);
+      const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(unifiedPage(5));
+      await mail.selectUnified("all");
+      vi.spyOn(toasts, "error").mockImplementation(() => 0);
+      return list;
+    };
+
+    it("open sends the row's ref, shows no body when refused, refreshes and closes the reader", async () => {
+      const list = await setup();
+      const get = vi.spyOn(api, "getMessage").mockImplementation(async (r) => {
+        if (r.uidValidity === 5) throw stale; // the backend has advanced to 6
+        return detailOf(r, { subject: "new" });
+      });
+      list.mockResolvedValue(unifiedPage(6));
+      await mail.open(mail.messages[0].id);
+      expect(get).toHaveBeenCalledExactlyOnceWith(ref("a", "INBOX", 7, 5), false);
+      expect(mail.detail).toBeNull();
+      expect(mail.openKey).toBeNull();
+      expect(toasts.error).toHaveBeenCalledWith("The message changed on the server; the list was refreshed.");
+      await vi.waitFor(() => expect(refOfRow(mail.messages[0])?.uidValidity).toBe(6));
+    });
+
+    it("showRemoteImages uses the open message's ref and a refusal refreshes without showing a body", async () => {
+      const list = await setup();
+      const get = vi.spyOn(api, "getMessage").mockResolvedValueOnce(detailOf(ref("a", "INBOX", 7, 5), { subject: "old", remoteImages: "blocked" as never }));
+      await mail.open(mail.messages[0].id);
+      expect(mail.detail?.subject).toBe("old");
+      get.mockRejectedValueOnce(stale);
+      list.mockResolvedValue(unifiedPage(6));
+      await mail.showRemoteImages();
+      expect(get).toHaveBeenLastCalledWith(ref("a", "INBOX", 7, 5), true);
+      expect(mail.detail).toBeNull();
+      expect(mail.openKey).toBeNull();
+      await vi.waitFor(() => expect(refOfRow(mail.messages[0])?.uidValidity).toBe(6));
+    });
+
+    it("a showRemoteImages response for a row that changed generation meanwhile is not shown and never serves the new row", async () => {
+      const list = await setup();
+      const old = ref("a", "INBOX", 7, 5);
+      const get = vi.spyOn(api, "getMessage").mockResolvedValueOnce(detailOf(old, { subject: "old" }));
+      await mail.open(mail.messages[0].id);
+      let release!: (v: never) => void;
+      get.mockImplementationOnce(() => new Promise((r) => { release = r as never; }));
+      expect(mail.detail?.subject).toBe("old");
+      const pending = mail.showRemoteImages();
+      list.mockResolvedValue(unifiedPage(6));
+      await mail.loadList();
+      release(detailOf(old, { subject: "late old" }) as never);
+      await pending;
+      expect(mail.detail?.subject).not.toBe("late old");
+      expect(mail.detailCache.get(refKey(ref("a", "INBOX", 7, 6)))).toBeUndefined();
+    });
   });
 });

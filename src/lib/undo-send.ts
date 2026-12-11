@@ -15,14 +15,16 @@ export function createUndoSend<T>(transport: (message: T) => Promise<void>, dela
           cancelPending = undefined;
           resolve("cancelled");
         };
-        timer = setTimeout(() => {
+        const dispatch = () => {
+          clearTimeout(timer);
           phase = "sending";
           cancelPending = undefined;
           void Promise.resolve().then(() => transport(message)).then(
             () => { phase = "idle"; resolve("sent"); },
             (error: unknown) => { phase = "idle"; reject(error); },
           );
-        }, delayMs);
+        };
+        timer = setTimeout(dispatch, delayMs);
       });
     },
     cancel(): boolean {

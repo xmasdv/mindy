@@ -2,18 +2,19 @@ import { describe, expect, it, vi } from "vitest";
 import { printDocument, printMessage } from "./message-actions";
 import type { MessageDetail } from "./types";
 
+const target = { accountId: "account-b", folder: "Archive", uidValidity: 4, uid: 42 };
 const detail: MessageDetail = {
-  uid: 42, folder: "Archive", subject: "<hello>", from: [{ name: null, email: "a@example.test" }],
+  ...target, subject: "<hello>", from: [{ name: null, email: "a@example.test" }],
   to: [], cc: [], replyTo: [], date: null, messageId: null, references: [],
   html: "<p>safe message</p>", text: "", attachments: [], remoteImages: "blocked",
 };
 
 describe("print message", () => {
-  it("fetches the exact location and prints only the message in a network-blocked document", async () => {
+  it("fetches the exact ref and prints only the message in a network-blocked document", async () => {
     const fetch = vi.fn().mockResolvedValue(detail);
     const print = vi.fn();
-    await printMessage({ accountId: "account-b", folder: "Archive", uid: 42 }, fetch, print);
-    expect(fetch).toHaveBeenCalledWith("account-b", "Archive", 42);
+    await printMessage(target, fetch, print);
+    expect(fetch).toHaveBeenCalledWith(target);
     expect(print).toHaveBeenCalledOnce();
     const html = print.mock.calls[0][0] as string;
     expect(html).toContain("default-src 'none'");
@@ -39,7 +40,7 @@ describe("print message", () => {
 
   it("does not open print when the message fetch fails", async () => {
     const print = vi.fn();
-    await expect(printMessage({ accountId: "a", folder: "INBOX", uid: 1 }, vi.fn().mockRejectedValue(new Error("offline")), print)).rejects.toThrow("offline");
+    await expect(printMessage({ accountId: "a", folder: "INBOX", uidValidity: 1, uid: 1 }, vi.fn().mockRejectedValue(new Error("offline")), print)).rejects.toThrow("offline");
     expect(print).not.toHaveBeenCalled();
   });
 });

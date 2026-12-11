@@ -7,9 +7,10 @@ vi.mock("#lib/locale.svelte", () => ({
 }));
 
 import {
-  allowsFrameContextMenu, allowsNativeContextMenu, canMoveToRoot, childPath, deletionMessage, emptyMessage,
+  allowsNativeContextMenu, canMoveToRoot, childPath, deletionMessage, emptyMessage,
   folderLeaf, folderMenuEntries, folderNameError, hasSubfolders, moveTargets, renamedPath,
 } from "./folder-actions";
+import { allowsFrameContextMenu, blocksFrameContextMenu } from "./frame-menu";
 
 const f = (path: string, role: string | null = null, delimiter: string | null = "/"): Folder => ({ path, name: path, role, delimiter, selectable: true });
 const actions = (folder: Folder, all: Folder[]) => folderMenuEntries(folder, all).map((e) => e.action);
@@ -92,23 +93,23 @@ describe("context menu suppression", () => {
   it("keeps the native menu inside the message frame only with selected text", () => {
     expect(allowsFrameContextMenu("hello")).toBe(true);
     expect(allowsFrameContextMenu("  ")).toBe(false);
+    // A link never gets the native menu, even with text selected (it would bypass the deceptive-link check).
+    const link = { closest: (s: string) => (s.includes("a") ? {} : null) } as unknown as Element;
+    const plain = { closest: () => null } as unknown as Element;
+    expect(blocksFrameContextMenu(link, "hello")).toBe(true);
+    expect(blocksFrameContextMenu(plain, "hello")).toBe(false);
+    expect(blocksFrameContextMenu(plain, "")).toBe(true);
   });
 });
 
 describe("empty folder confirmation binding", () => {
-  it("captures the count and UIDVALIDITY, and refuses a folder without a UIDVALIDITY", async () => {
-    const { emptyBinding } = await import("./folder-actions");
-    expect(emptyBinding({ count: 4, uidValidity: 9 })).toEqual({ count: 4, uidValidity: 9 });
-    expect(emptyBinding({ count: 4, uidValidity: null })).toBeNull();
-  });
-
-  it("sends the confirmed UIDVALIDITY with the empty request", async () => {
+  it("sends the confirmed UIDVALIDITY and highest UID with the empty request", async () => {
     const { api } = await import("./api");
     const { mail } = await import("./store.svelte");
     const { vi } = await import("vitest");
     const empty = vi.spyOn(api, "emptyFolder").mockResolvedValue(4);
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
-    await mail.emptyFolder("a", "Trash", 9);
-    expect(empty).toHaveBeenCalledExactlyOnceWith("a", "Trash", 9);
+    await mail.emptyFolder("a", "Trash", { count: 4, uidValidity: 9, maxUid: 120 });
+    expect(empty).toHaveBeenCalledExactlyOnceWith({ accountId: "a", folder: "Trash", uidValidity: 9 }, 120);
   });
 });

@@ -1,21 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import { applyMapping, duplicateChoices, duplicateError, folderForRole, mappableFolders, missingRole, RolePromptCancelled, roleQuestion, withRole, withRolePrompt } from "./special-folders";
 import type { Folder } from "./types";
+import { typedError } from "./test-support";
 
 const folder = (path: string, role: string | null = null, selectable = true): Folder => ({ path, name: path, delimiter: "/", role, selectable });
 
 describe("missingRole", () => {
   it("reads the typed backend error and ignores everything else", () => {
-    expect(missingRole(new Error("special-folder-missing:trash"))).toBe("trash");
-    expect(missingRole("special-folder-missing:archive")).toBe("archive");
-    expect(missingRole(new Error("special-folder-missing:inbox"))).toBeNull();
+    expect(missingRole(typedError("special_folder_missing", "", "trash"))).toBe("trash");
+    expect(missingRole({ kind: "special_folder_missing", detail: "archive" })).toBe("archive");
+    expect(missingRole(typedError("special_folder_missing", "", "inbox"))).toBeNull();
+    // Text is never parsed: only the typed kind counts.
+    expect(missingRole(new Error("special-folder-missing:trash"))).toBeNull();
     expect(missingRole(new Error("Mail server error: no"))).toBeNull();
     expect(missingRole(undefined)).toBeNull();
   });
 });
 
 describe("withRolePrompt", () => {
-  const missing = () => new Error("special-folder-missing:trash");
+  const missing = () => typedError("special_folder_missing", "No trash folder is known", "trash");
 
   it("does not ask when the action works", async () => {
     const ask = vi.fn();
@@ -42,7 +45,7 @@ describe("withRolePrompt", () => {
   it("never loops: a second failure after the retry is returned as is", async () => {
     const run = vi.fn().mockRejectedValue(missing());
     const ask = vi.fn().mockResolvedValue(true);
-    await expect(withRolePrompt(run, ask)).rejects.toThrow("special-folder-missing:trash");
+    await expect(withRolePrompt(run, ask)).rejects.toThrow("No trash folder is known");
     expect(run).toHaveBeenCalledTimes(2);
     expect(ask).toHaveBeenCalledOnce();
   });

@@ -1,4 +1,5 @@
-//! Notification text and the notification setting.
+//! Notification text and the notification setting. Mindy is Windows-only: the
+//! toast is built and shown through WinRT with no stand-in for other platforms.
 //!
 //! The only thing stored on disk is the on/off switch, in
 //! `notifications.json` in the app config directory.
@@ -10,6 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::language::Locale;
+use crate::logging::{Stage, log_error, log_note};
+pub use crate::message_ref::MessageRef;
+use crate::trusted::SenderCheck;
 
 const FILE_NAME: &str = "notifications.json";
 
@@ -34,6 +38,11 @@ pub struct NewMessage {
     /// (`None` when the server gave none). Never sent to the interface.
     #[serde(skip)]
     pub uid_validity: Option<u32>,
+    /// What the receiving server vouched for about the sender (`dmarc=pass`
+    /// for the From domain); gates the brand logo on the toast. Never sent to
+    /// the interface.
+    #[serde(skip)]
+    pub check: SenderCheck,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,8 +61,8 @@ pub struct Notice {
     pub attribution: Option<String>,
     /// Labels of the Reply / Flag / Delete buttons; `None` (a grouped notice) has no buttons.
     pub labels: Option<ActionLabels>,
-    /// Sender address, to look for a cached brand logo (empty for none).
-    pub email: String,
+    /// The sender check of the message (verified senders only get a cached brand logo).
+    pub check: SenderCheck,
 }
 
 /// Button labels of a single-message toast.
@@ -66,8 +75,16 @@ pub struct ActionLabels {
 
 pub fn action_labels(locale: Locale) -> ActionLabels {
     match locale {
-        Locale::En => ActionLabels { reply: "Reply", flag: "Flag", delete: "Delete" },
-        Locale::Es419 => ActionLabels { reply: "Responder", flag: "Destacar", delete: "Eliminar" },
+        Locale::En => ActionLabels {
+            reply: "Reply",
+            flag: "Flag",
+            delete: "Delete",
+        },
+        Locale::Es419 => ActionLabels {
+            reply: "Responder",
+            flag: "Destacar",
+            delete: "Eliminar",
+        },
     }
 }
 
@@ -87,7 +104,12 @@ fn short_preview(preview: &str) -> String {
 /// The desktop notifications for a batch of new messages: one per message
 /// (title = sender, then subject, then a short preview), or a single summary
 /// above [`GROUP_AFTER`] (title = count, then the account, then the senders).
-pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound: bool) -> Vec<Notice> {
+pub fn plan(
+    account_label: &str,
+    messages: &[NewMessage],
+    locale: Locale,
+    sound: bool,
+) -> Vec<Notice> {
     if messages.is_empty() {
         return Vec::new();
     }
@@ -113,7 +135,11 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound:
                 body.push('\n');
                 body.push_str(&preview);
             }
-            let title = if from.is_empty() { m.email.trim() } else { from };
+            let title = if from.is_empty() {
+                m.email.trim()
+            } else {
+                from
+            };
             let title = if title.is_empty() {
                 match locale {
                     Locale::En => "Unknown sender",
@@ -133,7 +159,7 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound:
                 avatar,
                 attribution,
                 labels: Some(action_labels(locale)),
-                email: m.email.trim().to_string(),
+                check: m.check.clone(),
             }
         })
         .collect()
@@ -144,7 +170,12 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound:
 fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: bool) -> Notice {
     let mut senders: Vec<(String, &NewMessage)> = Vec::new();
     for m in messages {
-        let key = (if m.email.trim().is_empty() { m.from.trim() } else { m.email.trim() }).to_lowercase();
+        let key = (if m.email.trim().is_empty() {
+            m.from.trim()
+        } else {
+            m.email.trim()
+        })
+        .to_lowercase();
         if !senders.iter().any(|(k, _)| *k == key) {
             senders.push((key, m));
         }
@@ -154,7 +185,11 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
         .take(3)
         .map(|(_, m)| {
             let name = m.from.trim();
-            if name.is_empty() { m.email.trim() } else { name }
+            if name.is_empty() {
+                m.email.trim()
+            } else {
+                name
+            }
         })
         .filter(|n| !n.is_empty())
         .collect();
@@ -166,7 +201,11 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
             Locale::Es419 => format!(" y {more} más"),
         });
     }
-    let badges: Vec<Badge> = senders.iter().take(3).map(|(_, m)| badge_for(m.from.trim(), &m.email)).collect();
+    let badges: Vec<Badge> = senders
+        .iter()
+        .take(3)
+        .map(|(_, m)| badge_for(m.from.trim(), &m.email))
+        .collect();
     let title = match locale {
         Locale::En => format!("{} new emails", messages.len()),
         Locale::Es419 => format!("{} correos nuevos", messages.len()),
@@ -177,10 +216,14 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
         uid: None,
         uid_validity: None,
         sound,
-        avatar: if badges.len() == 1 { Avatar::Single(badges[0].clone()) } else { Avatar::Cluster(badges) },
+        avatar: if badges.len() == 1 {
+            Avatar::Single(badges[0].clone())
+        } else {
+            Avatar::Cluster(badges)
+        },
         attribution: None,
         labels: None,
-        email: String::new(),
+        check: SenderCheck::unverified(false),
     }
 }
 
@@ -191,37 +234,58 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
 /// On Windows the toast is built as XML and shown synchronously through WinRT
 /// (so a failure is returned; the notification plugin drops every error). A
 /// single-message toast carries Reply / Flag / Delete buttons when `target`
-/// names the message. Elsewhere the notification plugin is used.
-#[cfg(windows)]
-pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice, target: Option<&ToastTarget>) -> Result<(), String> {
-    use windows::core::{HSTRING, IInspectable};
+/// names the message.
+pub fn show(
+    app: &tauri::AppHandle,
+    id: i32,
+    notice: &Notice,
+    target: Option<&ToastTarget>,
+) -> Result<(), String> {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    use windows::core::{HSTRING, IInspectable};
 
     use tauri::Manager;
     let identifier = app.config().identifier.clone();
     // A cached raster brand logo (never fetched here) replaces the initials.
     let logo = matches!(notice.avatar, Avatar::Single(_))
-        .then(|| app.try_state::<crate::brand_logos::BrandLogos>().and_then(|l| l.cached_toast_png(&notice.email)))
+        .then(|| {
+            app.try_state::<crate::brand_logos::BrandLogos>()
+                .and_then(|l| l.cached_toast_png(&notice.check))
+        })
         .flatten();
     let assets = ToastAssets {
-        avatar_uri: logo.or_else(|| cached_avatar(&avatar_dir(&identifier), &notice.avatar)).map(|p| file_uri(&p)),
+        avatar_uri: logo
+            .or_else(|| cached_avatar(&avatar_dir(&identifier), &notice.avatar))
+            .map(|p| file_uri(&p)),
         icon_uris: target
             .filter(|_| notice.labels.is_some())
             .and_then(|_| toast_icons_dir(std::env::var_os("LOCALAPPDATA"), &identifier))
             .and_then(|dir| ensure_button_icons(&dir, windows_uses_light_theme()))
-            .map(|paths| [file_uri(&paths[0]), file_uri(&paths[1]), file_uri(&paths[2])]),
+            .map(|paths| {
+                [
+                    file_uri(&paths[0]),
+                    file_uri(&paths[1]),
+                    file_uri(&paths[2]),
+                ]
+            }),
     };
     let xml = toast_xml(notice, target, &assets);
     let doc = XmlDocument::new().map_err(|e| e.to_string())?;
-    doc.LoadXml(&HSTRING::from(xml)).map_err(|e| e.to_string())?;
+    doc.LoadXml(&HSTRING::from(xml))
+        .map_err(|e| e.to_string())?;
     let toast = ToastNotification::CreateToastNotification(&doc).map_err(|e| e.to_string())?;
     let handle = app.clone();
     // The activation handler owns the target this toast was issued for.
     let issued = target.cloned();
     let handler = TypedEventHandler::<ToastNotification, IInspectable>::new(move |_, insp| {
-        activated(&handle, id, activated_arguments(&insp).as_deref(), issued.as_ref());
+        activated(
+            &handle,
+            id,
+            activated_arguments(&insp).as_deref(),
+            issued.as_ref(),
+        );
         Ok(())
     });
     toast.Activated(&handler).map_err(|e| e.to_string())?;
@@ -231,22 +295,14 @@ pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice, target: Option<&To
 }
 
 /// The `arguments` of the clicked toast or button; `None` when empty.
-#[cfg(windows)]
 fn activated_arguments(insp: &Option<windows::core::IInspectable>) -> Option<String> {
     use windows::core::Interface;
-    let args = insp.as_ref()?.cast::<windows::UI::Notifications::ToastActivatedEventArgs>().ok()?;
+    let args = insp
+        .as_ref()?
+        .cast::<windows::UI::Notifications::ToastActivatedEventArgs>()
+        .ok()?;
     let text = args.Arguments().ok()?.to_string();
     (!text.is_empty()).then_some(text)
-}
-
-#[cfg(not(windows))]
-pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice, _target: Option<&ToastTarget>) -> Result<(), String> {
-    use tauri_plugin_notification::NotificationExt;
-    let mut toast = app.notification().builder().id(id).title(notice.title.clone()).body(notice.body.clone());
-    if notice.sound {
-        toast = toast.sound("default");
-    }
-    toast.show().map_err(|e| e.to_string())
 }
 
 /// Splits a notice body into the toast's first line and an optional second line.
@@ -258,36 +314,44 @@ fn split_body(body: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// Shows a notice and records the outcome in the diagnostics log (account id
-/// and ok/error only, never the notification text).
-pub fn show_logged(app: &tauri::AppHandle, account_id: &str, id: i32, notice: &Notice) -> Result<(), String> {
+/// Shows a notice and records a failure in the diagnostics log (account id
+/// only, never the notification text).
+pub fn show_logged(
+    app: &tauri::AppHandle,
+    account_id: &str,
+    id: i32,
+    notice: &Notice,
+) -> Result<(), String> {
     let target = target_for(account_id, notice);
     let result = show(app, id, notice, target.as_ref());
-    crate::logging::log(account_id, "notification", &outcome_text(&result));
+    if result.is_err() {
+        log_note(
+            account_id,
+            Stage::Notification,
+            "the toast could not be shown",
+        );
+    }
     result
 }
 
 /// The message a single-message toast is issued for, with the UIDVALIDITY
-/// captured when it was fetched (used verbatim). `None` for a grouped or
-/// plain notice.
+/// captured when it was fetched (used verbatim). `None` for a grouped or plain
+/// notice, and for a message whose folder generation the server did not
+/// report: such a toast has no buttons rather than unbound ones.
 pub fn target_for(account_id: &str, notice: &Notice) -> Option<ToastTarget> {
     let uid = notice.uid?;
     notice.labels.as_ref()?;
-    Some(ToastTarget { account_id: account_id.to_string(), folder: "INBOX".into(), uid, uid_validity: notice.uid_validity })
-}
-
-/// The log text of a notification attempt: `ok` or `error: ...`.
-pub fn outcome_text(result: &Result<(), String>) -> String {
-    match result {
-        Ok(()) => "ok".to_string(),
-        Err(e) => format!("error: {e}"),
-    }
+    Some(ToastTarget {
+        account_id: account_id.to_string(),
+        folder: "INBOX".into(),
+        uid,
+        uid_validity: notice.uid_validity?,
+    })
 }
 
 /// Registers Mindy's AppUserModelID (the bundle identifier) for the current
 /// user so Windows attributes toasts to "Mindy" and keeps them in the Action
 /// Center even without a Start-menu shortcut carrying the ID.
-#[cfg(windows)]
 pub fn register_app_id(identifier: &str) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -301,8 +365,12 @@ pub fn register_app_id(identifier: &str) {
             .args(["add", &key, "/v", name, "/t", "REG_SZ", "/d", &value, "/f"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
-        if let Err(e) = result {
-            eprintln!("mindy: could not register the notification app id: {e}");
+        if result.is_err() {
+            log_note(
+                "-",
+                Stage::Notification,
+                "could not register the notification app id",
+            );
             return;
         }
     }
@@ -318,7 +386,10 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { notifications_enabled: true, sound_enabled: true }
+        Self {
+            notifications_enabled: true,
+            sound_enabled: true,
+        }
     }
 }
 
@@ -328,7 +399,9 @@ pub struct SettingsStore {
 
 impl SettingsStore {
     pub fn new(dir: &Path) -> Self {
-        Self { path: dir.join(FILE_NAME) }
+        Self {
+            path: dir.join(FILE_NAME),
+        }
     }
 
     /// Loads the settings; a missing file means the defaults.
@@ -344,8 +417,8 @@ impl SettingsStore {
 
     /// Replaces the settings atomically.
     pub fn save(&self, settings: &Settings) -> AppResult<()> {
-        let json = serde_json::to_vec_pretty(settings)
-            .map_err(|e| AppError::Storage(e.to_string()))?;
+        let json =
+            serde_json::to_vec_pretty(settings).map_err(|e| AppError::Storage(e.to_string()))?;
         crate::store::write_atomic(&self.path, &json)
     }
 }
@@ -361,7 +434,7 @@ impl NotificationSettings {
     /// Starts from the saved value; an unreadable file means the default.
     pub fn new(store: SettingsStore) -> Self {
         let settings = store.load().unwrap_or_else(|e| {
-            eprintln!("mindy: using default notification settings: {e}");
+            log_error("-", Stage::Notification, &e);
             Settings::default()
         });
         Self {
@@ -377,7 +450,10 @@ impl NotificationSettings {
 
     /// Saves first; the live value only changes once the file is written.
     pub fn set_enabled(&self, enabled: bool) -> AppResult<()> {
-        self.store.save(&Settings { notifications_enabled: enabled, sound_enabled: self.sound() })?;
+        self.store.save(&Settings {
+            notifications_enabled: enabled,
+            sound_enabled: self.sound(),
+        })?;
         self.enabled.store(enabled, Ordering::Relaxed);
         Ok(())
     }
@@ -388,239 +464,15 @@ impl NotificationSettings {
 
     /// Saves first; the live value only changes once the file is written.
     pub fn set_sound(&self, sound: bool) -> AppResult<()> {
-        self.store.save(&Settings { notifications_enabled: self.enabled(), sound_enabled: sound })?;
+        self.store.save(&Settings {
+            notifications_enabled: self.enabled(),
+            sound_enabled: sound,
+        })?;
         self.sound.store(sound, Ordering::Relaxed);
         Ok(())
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    pub(super) struct TempDir(pub(super) PathBuf);
-
-    impl TempDir {
-        pub(super) fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn new_message(uid: u32, from: &str, subject: &str) -> NewMessage {
-        NewMessage { uid, from: from.into(), email: String::new(), subject: subject.into(), preview: String::new(), uid_validity: None }
-    }
-
-    fn with_preview(uid: u32, from: &str, subject: &str, preview: &str) -> NewMessage {
-        NewMessage { preview: preview.into(), ..new_message(uid, from, subject) }
-    }
-
-    #[test]
-    fn up_to_three_messages_get_one_notification_each() {
-        let batch = vec![new_message(1, "Ana", "Lunch?"), new_message(2, "Bob", "Invoice")];
-        let notices = plan("me@example.com", &batch, Locale::En, true);
-        assert_eq!(notices.len(), 2);
-        assert_eq!((notices[0].title.as_str(), notices[0].body.as_str(), notices[0].uid), ("Ana", "Lunch?", Some(1)));
-        assert_eq!((notices[1].title.as_str(), notices[1].body.as_str(), notices[1].uid), ("Bob", "Invoice", Some(2)));
-        assert!(notices.iter().all(|n| n.sound));
-        assert_eq!(notices[0].avatar, Avatar::Single(badge_for("Ana", "")));
-        let three = [new_message(1, "A", "s"), new_message(2, "B", "s"), new_message(3, "C", "s")];
-        assert_eq!(plan("x", &three, Locale::En, true).len(), 3);
-    }
-
-    #[test]
-    fn the_body_is_the_subject_then_the_preview_on_a_second_line() {
-        let batch = [with_preview(1, "Ana", "Lunch?", "  Are you free\n at   noon? ")];
-        let notices = plan("me@example.com", &batch, Locale::En, true);
-        assert_eq!(notices[0].title, "Ana");
-        assert_eq!(notices[0].body, "Lunch?\nAre you free at noon?");
-    }
-
-    #[test]
-    fn a_missing_preview_leaves_only_the_subject_line() {
-        let notices = plan("a", &[with_preview(1, "Ana", "Hi", "   ")], Locale::En, true);
-        assert_eq!(notices[0].body, "Hi");
-    }
-
-    #[test]
-    fn a_long_preview_is_cut_to_one_hundred_twenty_characters() {
-        let long = "á".repeat(250);
-        let notices = plan("a", &[with_preview(1, "Ana", "Hi", &long)], Locale::En, true);
-        let preview = notices[0].body.split('\n').nth(1).unwrap();
-        assert_eq!(preview.chars().count(), 120);
-        assert!(preview.ends_with('\u{2026}'));
-        let exact = "b".repeat(120);
-        let notices = plan("a", &[with_preview(1, "Ana", "Hi", &exact)], Locale::En, true);
-        assert_eq!(notices[0].body.split('\n').nth(1).unwrap(), exact);
-    }
-
-    fn from_email(uid: u32, name: &str, email: &str) -> NewMessage {
-        NewMessage { email: email.into(), ..new_message(uid, name, "Hi") }
-    }
-
-    #[test]
-    fn more_than_three_messages_are_grouped_with_account_and_senders() {
-        let batch = vec![
-            from_email(1, "Grace Hopper", "grace@x.org"),
-            from_email(2, "Grace Hopper", "GRACE@x.org"),
-            from_email(3, "DV Distribuidora", "dv@x.org"),
-            from_email(4, "", "gas@x.org"),
-        ];
-        let en = &plan("me@example.com", &batch, Locale::En, true)[0];
-        assert_eq!(en.title, "4 new emails");
-        assert_eq!(en.body, "me@example.com\nGrace Hopper, DV Distribuidora, gas@x.org");
-        assert_eq!(en.uid, None);
-        match &en.avatar {
-            Avatar::Cluster(badges) => assert_eq!(badges.len(), 3),
-            other => panic!("expected a cluster, got {other:?}"),
-        }
-        let es = &plan("me@example.com", &batch, Locale::Es419, true)[0];
-        assert_eq!(es.title, "4 correos nuevos");
-    }
-
-    #[test]
-    fn a_group_names_three_senders_then_counts_the_rest() {
-        let batch: Vec<_> = (1..=6).map(|i| from_email(i, &format!("S{i}"), &format!("s{i}@x.org"))).collect();
-        assert_eq!(plan("a@x.org", &batch, Locale::Es419, true)[0].body, "a@x.org\nS1, S2, S3 y 3 más");
-        assert_eq!(plan("a@x.org", &batch, Locale::En, true)[0].body, "a@x.org\nS1, S2, S3 and 3 more");
-    }
-
-    #[test]
-    fn a_group_from_one_sender_gets_a_single_avatar() {
-        let batch: Vec<_> = (1..=4).map(|i| from_email(i, "Ana Ruiz", "ana@x.org")).collect();
-        let notice = &plan("a@x.org", &batch, Locale::En, true)[0];
-        assert_eq!(notice.body, "a@x.org\nAna Ruiz");
-        assert_eq!(notice.avatar, Avatar::Single(badge_for("Ana Ruiz", "ana@x.org")));
-    }
-
-    #[test]
-    fn the_sound_flag_reaches_single_and_grouped_notices() {
-        let one = plan("a", &[new_message(1, "Ana", "Hi")], Locale::En, false);
-        assert!(!one[0].sound);
-        let batch: Vec<_> = (1..=4).map(|i| new_message(i, "Ana", "Hi")).collect();
-        assert!(!plan("a", &batch, Locale::En, false)[0].sound);
-        assert!(plan("a", &batch, Locale::En, true)[0].sound);
-    }
-
-    #[test]
-    fn blank_sender_and_subject_get_readable_fallbacks() {
-        let notices = plan("me@example.com", &[new_message(1, "  ", "")], Locale::En, true);
-        assert_eq!(notices[0].title, "Unknown sender");
-        assert_eq!(notices[0].body, "(No subject)");
-        let notices = plan("me@example.com", &[from_email(1, " ", "ana@x.org")], Locale::En, true);
-        assert_eq!(notices[0].title, "ana@x.org");
-    }
-
-    #[test]
-    fn a_body_splits_into_two_toast_lines() {
-        assert_eq!(split_body("Subject"), ("Subject", None));
-        assert_eq!(split_body("Subject\nPreview"), ("Subject", Some("Preview")));
-        assert_eq!(split_body("Subject\n  "), ("Subject", None));
-    }
-
-    #[test]
-    fn the_log_text_of_an_attempt_is_ok_or_the_error() {
-        assert_eq!(outcome_text(&Ok(())), "ok");
-        assert_eq!(outcome_text(&Err("boom".into())), "error: boom");
-    }
-
-    #[test]
-    fn no_messages_means_no_notifications() {
-        assert!(plan("me@example.com", &[], Locale::En, true).is_empty());
-    }
-
-    #[test]
-    fn spanish_notices_translate_only_authored_text() {
-        let notice = plan("cuenta", &[new_message(1, "", "")], Locale::Es419, true);
-        assert_eq!(notice[0].title, "Remitente desconocido");
-        assert_eq!(notice[0].body, "(Sin asunto)");
-        let notice = plan("cuenta", &[with_preview(1, "Alice", "Subject", "Hola")], Locale::Es419, true);
-        assert_eq!(notice[0].title, "Alice");
-        assert_eq!(notice[0].body, "Subject\nHola");
-        let batch: Vec<_> = (1..=4).map(|i| new_message(i, "Alice", "Subject")).collect();
-        assert_eq!(plan("cuenta", &batch, Locale::Es419, true)[0].title, "4 correos nuevos");
-    }
-
-    #[test]
-    fn sound_defaults_on_and_persists_with_the_other_setting() {
-        let dir = TempDir::new();
-        let settings = NotificationSettings::new(SettingsStore::new(&dir.0));
-        assert!(settings.sound());
-        settings.set_sound(false).unwrap();
-        settings.set_enabled(false).unwrap();
-        let reloaded = NotificationSettings::new(SettingsStore::new(&dir.0));
-        assert!(!reloaded.sound());
-        assert!(!reloaded.enabled());
-        reloaded.set_enabled(true).unwrap();
-        assert!(!NotificationSettings::new(SettingsStore::new(&dir.0)).sound());
-    }
-
-    #[test]
-    fn an_old_settings_file_without_sound_keeps_sound_on() {
-        let dir = TempDir::new();
-        std::fs::write(dir.0.join("notifications.json"), br#"{"notificationsEnabled": false}"#).unwrap();
-        let settings = SettingsStore::new(&dir.0).load().unwrap();
-        assert!(!settings.notifications_enabled);
-        assert!(settings.sound_enabled);
-    }
-
-    #[test]
-    fn settings_default_to_enabled_when_the_file_is_missing() {
-        let dir = TempDir::new();
-        assert!(SettingsStore::new(&dir.0).load().unwrap().notifications_enabled);
-        assert!(NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
-    }
-
-    #[test]
-    fn settings_round_trip_through_the_file() {
-        let dir = TempDir::new();
-        let store = SettingsStore::new(&dir.0);
-        store.save(&Settings { notifications_enabled: false, sound_enabled: false }).unwrap();
-        assert!(!store.load().unwrap().notifications_enabled);
-        let raw = std::fs::read_to_string(dir.0.join("notifications.json")).unwrap();
-        assert!(raw.contains("\"notificationsEnabled\""), "{raw}");
-        assert!(raw.contains("\"soundEnabled\""), "{raw}");
-        let leftovers: Vec<_> = std::fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name()).collect();
-        assert_eq!(leftovers.len(), 1, "no temporary file stays behind: {leftovers:?}");
-    }
-
-    #[test]
-    fn switching_notifications_persists_across_restarts() {
-        let dir = TempDir::new();
-        let settings = NotificationSettings::new(SettingsStore::new(&dir.0));
-        settings.set_enabled(false).unwrap();
-        assert!(!settings.enabled());
-        assert!(!NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
-        settings.set_enabled(true).unwrap();
-        assert!(NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
-    }
-
-    #[test]
-    fn unreadable_settings_fall_back_to_enabled() {
-        let dir = TempDir::new();
-        std::fs::write(dir.0.join("notifications.json"), b"{not json").unwrap();
-        assert!(SettingsStore::new(&dir.0).load().is_err());
-        assert!(NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
-    }
-
-    #[test]
-    fn a_failed_save_leaves_the_live_value_unchanged() {
-        let dir = TempDir::new();
-        // A directory where the file should go makes the rename fail.
-        std::fs::create_dir(dir.0.join("notifications.json")).unwrap();
-        let settings = NotificationSettings::new(SettingsStore::new(&dir.0));
-        assert!(settings.enabled());
-        assert!(settings.set_enabled(false).is_err());
-        assert!(settings.enabled());
-    }
-}
 // ---------------------------------------------------------------------------
 // Toast avatars
 //
@@ -633,9 +485,18 @@ mod tests {
 
 /// Same palette as `PALETTE` in `src/lib/avatar.ts`.
 const PALETTE: [[u8; 3]; 12] = [
-    [0x0a, 0x7f, 0x7d], [0x3b, 0x6f, 0xd4], [0x8a, 0x4f, 0xd0], [0xc2, 0x41, 0x7a],
-    [0xc4, 0x57, 0x2b], [0xa1, 0x74, 0x0c], [0x4f, 0x8a, 0x1e], [0x1f, 0x8a, 0x5b],
-    [0x2a, 0x7f, 0xa8], [0x6b, 0x5b, 0xd2], [0xb1, 0x3e, 0x3e], [0x5f, 0x6f, 0x7e],
+    [0x0a, 0x7f, 0x7d],
+    [0x3b, 0x6f, 0xd4],
+    [0x8a, 0x4f, 0xd0],
+    [0xc2, 0x41, 0x7a],
+    [0xc4, 0x57, 0x2b],
+    [0xa1, 0x74, 0x0c],
+    [0x4f, 0x8a, 0x1e],
+    [0x1f, 0x8a, 0x5b],
+    [0x2a, 0x7f, 0xa8],
+    [0x6b, 0x5b, 0xd2],
+    [0xb1, 0x3e, 0x3e],
+    [0x5f, 0x6f, 0x7e],
 ];
 
 /// Backdrop of the grouped avatar (the 03 mockup's grey).
@@ -681,15 +542,23 @@ pub fn avatar_color(email: &str) -> [u8; 3] {
 /// One or two uppercase letters: first and last word of the name, else of the
 /// address' local part; `?` when nothing usable. Mirrors `initials` in the UI.
 pub fn initials(name: &str, email: &str) -> String {
-    let cleaned: String = name.chars().map(|c| if "\"<>()".contains(c) { ' ' } else { c }).collect();
+    let cleaned: String = name
+        .chars()
+        .map(|c| if "\"<>()".contains(c) { ' ' } else { c })
+        .collect();
     let source = if cleaned.trim().is_empty() {
         let local = email.split('@').next().unwrap_or("");
-        local.chars().map(|c| if "._+-".contains(c) { ' ' } else { c }).collect()
+        local
+            .chars()
+            .map(|c| if "._+-".contains(c) { ' ' } else { c })
+            .collect()
     } else {
         cleaned
     };
-    let letters: Vec<char> =
-        source.split_whitespace().filter_map(|w| w.chars().find(|c| c.is_alphanumeric())).collect();
+    let letters: Vec<char> = source
+        .split_whitespace()
+        .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
+        .collect();
     match letters.as_slice() {
         [] => "?".to_string(),
         [one] => one.to_uppercase().collect(),
@@ -701,8 +570,15 @@ pub fn initials(name: &str, email: &str) -> String {
 /// there is none), the letters from the display name.
 pub fn badge_for(name: &str, email: &str) -> Badge {
     let key = if email.trim().is_empty() { name } else { email };
-    let name = if name.trim().eq_ignore_ascii_case(email.trim()) { "" } else { name };
-    Badge { initials: initials(name, key), color: avatar_color(key) }
+    let name = if name.trim().eq_ignore_ascii_case(email.trim()) {
+        ""
+    } else {
+        name
+    };
+    Badge {
+        initials: initials(name, key),
+        color: avatar_color(key),
+    }
 }
 
 /// 5x7 glyphs, one byte per row, bit 4 = leftmost column.
@@ -786,10 +662,10 @@ impl Disc<'_> {
         if d2 > self.r * self.r {
             return Some(self.ring_color);
         }
-        if let Some(text) = self.initials {
-            if self.text_covers(text, x, y) {
-                return Some([255, 255, 255]);
-            }
+        if let Some(text) = self.initials
+            && self.text_covers(text, x, y)
+        {
+            return Some([255, 255, 255]);
         }
         Some(self.color)
     }
@@ -823,8 +699,15 @@ impl Disc<'_> {
 
 fn single(b: &Badge) -> Disc<'_> {
     Disc {
-        cx: 24.0, cy: 24.0, r: 24.0, color: b.color, ring: 0.0, ring_color: b.color,
-        initials: Some(&b.initials), text_height: 19.0, bold: false,
+        cx: 24.0,
+        cy: 24.0,
+        r: 24.0,
+        color: b.color,
+        ring: 0.0,
+        ring_color: b.color,
+        initials: Some(&b.initials),
+        text_height: 19.0,
+        bold: false,
     }
 }
 
@@ -842,8 +725,15 @@ fn rasterize(avatar: &Avatar, size: u32) -> Vec<u8> {
         }
         Avatar::Cluster(badges) => {
             shapes.push(Disc {
-                cx: 24.0, cy: 24.0, r: 24.0, color: CLUSTER_BACKGROUND, ring: 0.0,
-                ring_color: CLUSTER_BACKGROUND, initials: None, text_height: 0.0, bold: false,
+                cx: 24.0,
+                cy: 24.0,
+                r: 24.0,
+                color: CLUSTER_BACKGROUND,
+                ring: 0.0,
+                ring_color: CLUSTER_BACKGROUND,
+                initials: None,
+                text_height: 0.0,
+                bold: false,
             });
             let spots: &[(f32, f32)] = if badges.len() == 2 {
                 &[(15.5, 24.0), (32.5, 24.0)]
@@ -852,8 +742,15 @@ fn rasterize(avatar: &Avatar, size: u32) -> Vec<u8> {
             };
             for (badge, (cx, cy)) in badges.iter().zip(spots) {
                 shapes.push(Disc {
-                    cx: *cx, cy: *cy, r: 10.5, color: badge.color, ring: 1.5,
-                    ring_color: CLUSTER_BACKGROUND, initials: Some(&badge.initials), text_height: 7.0, bold: false,
+                    cx: *cx,
+                    cy: *cy,
+                    r: 10.5,
+                    color: badge.color,
+                    ring: 1.5,
+                    ring_color: CLUSTER_BACKGROUND,
+                    initials: Some(&badge.initials),
+                    text_height: 7.0,
+                    bold: false,
                 });
             }
         }
@@ -886,7 +783,10 @@ pub(crate) fn render(shapes: &[Disc], size: u32) -> Vec<u8> {
             } else {
                 let alpha = (covered * 255 + SUB * SUB / 2) / (SUB * SUB);
                 out.extend_from_slice(&[
-                    (sum[0] / covered) as u8, (sum[1] / covered) as u8, (sum[2] / covered) as u8, alpha as u8,
+                    (sum[0] / covered) as u8,
+                    (sum[1] / covered) as u8,
+                    (sum[2] / covered) as u8,
+                    alpha as u8,
                 ]);
             }
         }
@@ -894,58 +794,18 @@ pub(crate) fn render(shapes: &[Disc], size: u32) -> Vec<u8> {
     out
 }
 
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xffff_ffffu32;
-    for b in bytes {
-        crc ^= u32::from(*b);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
-        }
-    }
-    !crc
-}
-
-fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    let mut body = kind.to_vec();
-    body.extend_from_slice(data);
-    out.extend_from_slice(&body);
-    out.extend_from_slice(&crc32(&body).to_be_bytes());
-}
-
-/// Encodes RGBA8 pixels as a PNG, using uncompressed ("stored") deflate blocks:
-/// a few tens of KB per avatar, and no compression dependency.
+/// Encodes RGBA8 pixels (`size` x `size`) as a PNG with the image crate, the
+/// one PNG encoder in the app. The buffers are drawn by Mindy at exactly that
+/// size, so encoding to memory cannot fail; a mismatch would yield an empty
+/// vector (caught by the debug assertion and by every test that decodes the result).
 pub(crate) fn encode_png(rgba: &[u8], size: u32) -> Vec<u8> {
-    let stride = size as usize * 4;
-    let mut raw = Vec::with_capacity(rgba.len() + size as usize);
-    for row in rgba.chunks(stride) {
-        raw.push(0); // filter: none
-        raw.extend_from_slice(row);
-    }
-    let mut z = vec![0x78, 0x01];
-    let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
-    for (i, block) in blocks.iter().enumerate() {
-        z.push(u8::from(i + 1 == blocks.len()));
-        z.extend_from_slice(&(block.len() as u16).to_le_bytes());
-        z.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
-        z.extend_from_slice(block);
-    }
-    let (mut a, mut b) = (1u32, 0u32);
-    for byte in &raw {
-        a = (a + u32::from(*byte)) % 65_521;
-        b = (b + a) % 65_521;
-    }
-    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
-
-    let mut header = Vec::new();
-    header.extend_from_slice(&size.to_be_bytes());
-    header.extend_from_slice(&size.to_be_bytes());
-    header.extend_from_slice(&[8, 6, 0, 0, 0]); // 8 bit, RGBA
-    let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-    png_chunk(&mut png, b"IHDR", &header);
-    png_chunk(&mut png, b"IDAT", &z);
-    png_chunk(&mut png, b"IEND", &[]);
-    png
+    use image::ImageEncoder;
+    debug_assert_eq!(rgba.len(), size as usize * size as usize * 4);
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(rgba, size, size, image::ExtendedColorType::Rgba8)
+        .map(|()| png)
+        .unwrap_or_default()
 }
 
 /// The avatar as PNG bytes of `size` x `size` pixels; `None` for no avatar.
@@ -961,9 +821,16 @@ fn cache_name(avatar: &Avatar) -> Option<String> {
         Avatar::Single(b) => vec![b],
         Avatar::Cluster(bs) => bs.iter().collect(),
     };
-    let mut key = format!("v1|{}|{}", matches!(avatar, Avatar::Cluster(_)), AVATAR_SIZE);
+    let mut key = format!(
+        "v1|{}|{}",
+        matches!(avatar, Avatar::Cluster(_)),
+        AVATAR_SIZE
+    );
     for b in badges {
-        key.push_str(&format!("|{}:{:02x}{:02x}{:02x}", b.initials, b.color[0], b.color[1], b.color[2]));
+        key.push_str(&format!(
+            "|{}:{:02x}{:02x}{:02x}",
+            b.initials, b.color[0], b.color[1], b.color[2]
+        ));
     }
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in key.bytes() {
@@ -975,12 +842,21 @@ fn cache_name(avatar: &Avatar) -> Option<String> {
 
 /// Removes the oldest `.png` files in `dir` beyond `keep`.
 pub fn prune_avatars(dir: &Path, keep: usize) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "png"))
-        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), p))
+        .map(|p| {
+            (
+                std::fs::metadata(&p)
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH),
+                p,
+            )
+        })
         .collect();
     if files.len() <= keep {
         return;
@@ -994,7 +870,6 @@ pub fn prune_avatars(dir: &Path, keep: usize) {
 
 /// Writes the avatar PNG into `dir` unless cached, prunes the cache and returns
 /// the file path (`None` for no avatar or when it cannot be written).
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn cached_avatar(dir: &Path, avatar: &Avatar) -> Option<PathBuf> {
     let path = dir.join(cache_name(avatar)?);
     if !path.exists() {
@@ -1007,112 +882,11 @@ pub fn cached_avatar(dir: &Path, avatar: &Avatar) -> Option<PathBuf> {
 }
 
 /// `%LOCALAPPDATA%\<identifier>\avatars` (the system temp folder without it).
-#[cfg_attr(not(windows), allow(dead_code))]
 fn avatar_dir(identifier: &str) -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
     base.join(identifier).join("avatars")
-}
-
-#[cfg(test)]
-mod avatar_tests {
-    use super::tests::TempDir;
-    use super::*;
-
-    #[test]
-    fn avatar_colors_are_deterministic_and_mirror_the_interface() {
-        assert_eq!(avatar_color("ana@x.org"), avatar_color("  ANA@x.org "));
-        assert!(PALETTE.contains(&avatar_color("someone@else.org")));
-        // FNV-1a of "a" is 0xe40c292c; 0xe40c292c % 12 = 4 (src/lib/avatar.ts).
-        assert_eq!(hash_utf16("a"), 0xe40c_292c);
-        assert_eq!(avatar_color("a"), PALETTE[4]);
-    }
-
-    #[test]
-    fn initials_follow_the_interface_rules() {
-        assert_eq!(initials("Grace Brewster Hopper", "g@x.org"), "GH");
-        assert_eq!(initials("ana", "a@x.org"), "A");
-        assert_eq!(initials("  ", "maria.lopez@x.org"), "ML");
-        assert_eq!(initials("\"Óscar\"", "o@x.org"), "Ó");
-        assert_eq!(initials("", ""), "?");
-        assert_eq!(badge_for("ana@x.org", "ana@x.org").initials, "A");
-    }
-
-    fn png_size(png: &[u8]) -> (u32, u32) {
-        (u32::from_be_bytes(png[16..20].try_into().unwrap()), u32::from_be_bytes(png[20..24].try_into().unwrap()))
-    }
-
-    #[test]
-    fn a_single_avatar_is_a_valid_png_of_the_requested_size() {
-        let avatar = Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"));
-        let png = avatar_png(&avatar, 64).unwrap();
-        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
-        assert_eq!(&png[12..16], b"IHDR");
-        assert_eq!(png_size(&png), (64, 64));
-        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
-        assert_eq!(&png[png.len() - 12..png.len() - 8], &[0, 0, 0, 0]);
-        assert_eq!(png_size(&avatar_png(&avatar, 96).unwrap()), (96, 96));
-        assert!(avatar_png(&Avatar::None, 64).is_none());
-    }
-
-    #[test]
-    fn the_rendered_circle_is_colored_inside_and_transparent_in_the_corners() {
-        let badge = badge_for("Ana Ruiz", "ana@x.org");
-        let pixels = rasterize(&Avatar::Single(badge.clone()), 48);
-        assert_eq!(pixels.len(), 48 * 48 * 4);
-        assert_eq!(pixels[3], 0, "corner is transparent");
-        // Left edge of the circle at mid height: solid and in the sender's color.
-        let mid = (24 * 48 + 3) * 4;
-        assert_eq!(&pixels[mid..mid + 4], &[badge.color[0], badge.color[1], badge.color[2], 255]);
-        // Some pixel is the white of the initials.
-        assert!(pixels.chunks(4).any(|p| p == [255, 255, 255, 255]));
-    }
-
-    #[test]
-    fn a_cluster_draws_a_grey_backdrop_with_the_senders_circles() {
-        let badges = vec![badge_for("A B", "a@x.org"), badge_for("C D", "c@x.org"), badge_for("E F", "e@x.org")];
-        let png = avatar_png(&Avatar::Cluster(badges.clone()), 96).unwrap();
-        assert_eq!(png_size(&png), (96, 96));
-        let pixels = rasterize(&Avatar::Cluster(badges.clone()), 96);
-        let at = |x: usize, y: usize| &pixels[(y * 96 + x) * 4..(y * 96 + x) * 4 + 4];
-        assert_eq!(at(2, 48)[..3].to_vec(), CLUSTER_BACKGROUND.to_vec());
-        // The first circle's centre (17,19 of 48) is not covered by its initials' gap row.
-        assert!(badges.iter().any(|b| (0..96).any(|x| at(x, 38)[..3] == b.color[..])));
-    }
-
-    #[test]
-    fn avatars_are_cached_by_content_and_pruned_to_the_newest() {
-        let dir = TempDir::new();
-        let avatars = dir.0.join("avatars");
-        let one = Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"));
-        let path = cached_avatar(&avatars, &one).unwrap();
-        assert_eq!(cached_avatar(&avatars, &one).unwrap(), path);
-        assert_eq!(&std::fs::read(&path).unwrap()[..4], &[0x89, b'P', b'N', b'G']);
-        assert_ne!(cached_avatar(&avatars, &Avatar::Single(badge_for("Bob Z", "bob@x.org"))).unwrap(), path);
-        assert!(cached_avatar(&avatars, &Avatar::None).is_none());
-
-        let old = std::time::SystemTime::UNIX_EPOCH;
-        for i in 0..5u64 {
-            let p = avatars.join(format!("old{i}.png"));
-            std::fs::write(&p, b"x").unwrap();
-            let file = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
-            file.set_modified(old + std::time::Duration::from_secs(i + 1)).unwrap();
-        }
-        std::fs::write(avatars.join("keep.txt"), b"x").unwrap();
-        prune_avatars(&avatars, 3);
-        let mut left: Vec<String> = std::fs::read_dir(&avatars)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".png"))
-            .collect();
-        left.sort();
-        assert_eq!(left.len(), 3);
-        for gone in ["old0.png", "old1.png", "old2.png", "old3.png"] {
-            assert!(!left.contains(&gone.to_string()), "{gone} is the oldest and is removed");
-        }
-        assert!(left.contains(&"old4.png".to_string()));
-        assert!(avatars.join("keep.txt").exists());
-        assert!(path.exists(), "the newest files survive");
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1151,16 +925,11 @@ impl ToastActionKind {
     }
 }
 
-/// The message a toast announces. `uid_validity` is the folder generation the
-/// UID was read under (`None` when it could not be read: actions that change
-/// mail then refuse to run).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToastTarget {
-    pub account_id: String,
-    pub folder: String,
-    pub uid: u32,
-    pub uid_validity: Option<u32>,
-}
+/// The message a toast announces: a [`MessageRef`], so its UIDVALIDITY (the
+/// folder generation the UID was read under) is required. A toast is only
+/// issued for a message whose generation is known; every action it triggers
+/// is checked against that generation by `select_bound`.
+pub type ToastTarget = MessageRef;
 
 /// The `arguments` string of a button: `action=reply&account=...&folder=...&uid=7&validity=3`
 /// (values percent-encoded).
@@ -1169,10 +938,8 @@ pub fn encode_action(kind: ToastActionKind, target: &ToastTarget) -> String {
     out.append_pair("action", kind.as_str())
         .append_pair("account", &target.account_id)
         .append_pair("folder", &target.folder)
-        .append_pair("uid", &target.uid.to_string());
-    if let Some(validity) = target.uid_validity {
-        out.append_pair("validity", &validity.to_string());
-    }
+        .append_pair("uid", &target.uid.to_string())
+        .append_pair("validity", &target.uid_validity.to_string());
     out.finish()
 }
 
@@ -1180,7 +947,8 @@ pub fn encode_action(kind: ToastActionKind, target: &ToastTarget) -> String {
 /// click (`action=open`), an unknown action, a missing or repeated field, a
 /// UID or UIDVALIDITY that is not a positive number, or an empty account/folder.
 pub fn parse_action(arguments: &str) -> Option<(ToastActionKind, ToastTarget)> {
-    let (mut action, mut account, mut folder, mut uid, mut validity) = (None, None, None, None, None);
+    let (mut action, mut account, mut folder, mut uid, mut validity) =
+        (None, None, None, None, None);
     for (key, value) in url::form_urlencoded::parse(arguments.as_bytes()) {
         let slot = match key.as_ref() {
             "action" => &mut action,
@@ -1199,22 +967,26 @@ pub fn parse_action(arguments: &str) -> Option<(ToastActionKind, ToastTarget)> {
     let account_id = account.filter(|a| !a.is_empty())?;
     let folder = folder.filter(|f| !f.is_empty())?;
     let uid = number(uid?)?;
-    let uid_validity = match validity {
-        Some(text) => Some(number(text)?),
-        None => None,
-    };
-    Some((kind, ToastTarget { account_id, folder, uid, uid_validity }))
+    let uid_validity = number(validity?)?;
+    Some((
+        kind,
+        ToastTarget {
+            account_id,
+            folder,
+            uid,
+            uid_validity,
+        },
+    ))
 }
 
-/// The buttons a toast is issued with: Reply always; Flag and Delete only when
-/// the folder generation of the message is known (they change mail, so they
-/// must be bound to it).
-pub fn offered_actions(target: &ToastTarget) -> Vec<ToastActionKind> {
-    let mut actions = vec![ToastActionKind::Reply];
-    if target.uid_validity.is_some() {
-        actions.extend([ToastActionKind::Flag, ToastActionKind::Delete]);
-    }
-    actions
+/// The buttons a toast is issued with. Every target carries its folder
+/// generation, so all three are bound to it (Flag and Delete change mail).
+pub fn offered_actions(_target: &ToastTarget) -> Vec<ToastActionKind> {
+    vec![
+        ToastActionKind::Reply,
+        ToastActionKind::Flag,
+        ToastActionKind::Delete,
+    ]
 }
 
 /// What a toast activation does.
@@ -1236,15 +1008,23 @@ pub fn authorize_activation(arguments: Option<&str>, issued: Option<&ToastTarget
         None | Some("") | Some("action=open") => return Activation::Open,
         Some(_) => {}
     }
-    let (Some(arguments), Some(issued)) = (arguments, issued) else { return Activation::Rejected };
+    let (Some(arguments), Some(issued)) = (arguments, issued) else {
+        return Activation::Rejected;
+    };
     match parse_action(arguments) {
-        Some((kind, target)) if target == *issued && offered_actions(issued).contains(&kind) => Activation::Run(kind),
+        Some((kind, target)) if target == *issued && offered_actions(issued).contains(&kind) => {
+            Activation::Run(kind)
+        }
         _ => Activation::Rejected,
     }
 }
 
 /// Runs `execute` for an authorized button click and for nothing else.
-pub fn activate<F: FnMut(ToastActionKind, &ToastTarget)>(arguments: Option<&str>, issued: Option<&ToastTarget>, mut execute: F) -> Activation {
+pub fn activate<F: FnMut(ToastActionKind, &ToastTarget)>(
+    arguments: Option<&str>,
+    issued: Option<&ToastTarget>,
+    mut execute: F,
+) -> Activation {
     let decision = authorize_activation(arguments, issued);
     if let (Activation::Run(kind), Some(target)) = (decision, issued) {
         execute(kind, target);
@@ -1281,9 +1061,14 @@ pub fn xml_escape(text: &str) -> String {
 /// The toast as XML: avatar, title, subject, preview, attribution and, for a
 /// single message with a `target`, the three action buttons.
 pub fn toast_xml(notice: &Notice, target: Option<&ToastTarget>, assets: &ToastAssets) -> String {
-    let mut xml = String::from(r#"<toast activationType="foreground" launch="action=open"><visual><binding template="ToastGeneric">"#);
+    let mut xml = String::from(
+        r#"<toast activationType="foreground" launch="action=open"><visual><binding template="ToastGeneric">"#,
+    );
     if let Some(uri) = &assets.avatar_uri {
-        xml.push_str(&format!(r#"<image placement="appLogoOverride" hint-crop="circle" src="{}"/>"#, xml_escape(uri)));
+        xml.push_str(&format!(
+            r#"<image placement="appLogoOverride" hint-crop="circle" src="{}"/>"#,
+            xml_escape(uri)
+        ));
     }
     xml.push_str(&format!("<text>{}</text>", xml_escape(&notice.title)));
     let (first, second) = split_body(&notice.body);
@@ -1291,8 +1076,16 @@ pub fn toast_xml(notice: &Notice, target: Option<&ToastTarget>, assets: &ToastAs
     if let Some(second) = second {
         xml.push_str(&format!("<text>{}</text>", xml_escape(second)));
     }
-    if let Some(account) = notice.attribution.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
-        xml.push_str(&format!(r#"<text placement="attribution">{}</text>"#, xml_escape(account)));
+    if let Some(account) = notice
+        .attribution
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+    {
+        xml.push_str(&format!(
+            r#"<text placement="attribution">{}</text>"#,
+            xml_escape(account)
+        ));
     }
     xml.push_str("</binding></visual>");
     if let (Some(labels), Some(target)) = (&notice.labels, target) {
@@ -1330,7 +1123,9 @@ pub fn file_uri(path: &Path) -> String {
     let mut out = String::from("file:///");
     for byte in text.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => out.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => {
+                out.push(byte as char)
+            }
             other => out.push_str(&format!("%{other:02X}")),
         }
     }
@@ -1356,7 +1151,11 @@ const ICON_COLOR_ON_DARK: [u8; 3] = [0xff, 0xff, 0xff];
 fn segment_distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let length2 = dx * dx + dy * dy;
-    let t = if length2 == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / length2).clamp(0.0, 1.0) };
+    let t = if length2 == 0.0 {
+        0.0
+    } else {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / length2).clamp(0.0, 1.0)
+    };
     ((p.0 - (a.0 + t * dx)).powi(2) + (p.1 - (a.1 + t * dy)).powi(2)).sqrt()
 }
 
@@ -1389,7 +1188,16 @@ fn icon_covers(icon: ButtonIcon, x: f32, y: f32) -> bool {
         }
         ButtonIcon::Flag => {
             thick_line(p, (5.5, 3.0), (5.5, 21.0), 2.4)
-                || in_polygon(&[(5.5, 4.0), (19.5, 4.0), (15.5, 8.5), (19.5, 13.0), (5.5, 13.0)], p)
+                || in_polygon(
+                    &[
+                        (5.5, 4.0),
+                        (19.5, 4.0),
+                        (15.5, 8.5),
+                        (19.5, 13.0),
+                        (5.5, 13.0),
+                    ],
+                    p,
+                )
         }
         ButtonIcon::Delete => {
             let outer = in_polygon(&[(6.5, 8.5), (17.5, 8.5), (16.6, 21.0), (7.4, 21.0)], p);
@@ -1430,7 +1238,11 @@ fn rasterize_icon(icon: ButtonIcon, size: u32, color: [u8; 3]) -> Vec<u8> {
 
 /// The icon as PNG bytes; dark ink for a light Windows theme, white for a dark one.
 pub fn icon_png(icon: ButtonIcon, size: u32, light_theme: bool) -> Vec<u8> {
-    let color = if light_theme { ICON_COLOR_ON_LIGHT } else { ICON_COLOR_ON_DARK };
+    let color = if light_theme {
+        ICON_COLOR_ON_LIGHT
+    } else {
+        ICON_COLOR_ON_DARK
+    };
     encode_png(&rasterize_icon(icon, size, color), size)
 }
 
@@ -1440,7 +1252,10 @@ fn icon_file_name(icon: ButtonIcon, light_theme: bool) -> String {
         ButtonIcon::Flag => "flag",
         ButtonIcon::Delete => "delete",
     };
-    format!("{name}-{}-v1.png", if light_theme { "light" } else { "dark" })
+    format!(
+        "{name}-{}-v1.png",
+        if light_theme { "light" } else { "dark" }
+    )
 }
 
 /// Writes the three button icons for a theme into `dir` unless already there,
@@ -1460,7 +1275,10 @@ pub fn ensure_button_icons(dir: &Path, light_theme: bool) -> Option<[PathBuf; 3]
 
 /// `%LOCALAPPDATA%\<identifier>\toast-icons`; `None` without a (non-empty)
 /// `LOCALAPPDATA`: no temp-folder fallback, the toast then has no button icons.
-pub fn toast_icons_dir(local_app_data: Option<std::ffi::OsString>, identifier: &str) -> Option<PathBuf> {
+pub fn toast_icons_dir(
+    local_app_data: Option<std::ffi::OsString>,
+    identifier: &str,
+) -> Option<PathBuf> {
     let base = local_app_data.filter(|b| !b.is_empty())?;
     Some(PathBuf::from(base).join(identifier).join("toast-icons"))
 }
@@ -1468,7 +1286,9 @@ pub fn toast_icons_dir(local_app_data: Option<std::ffi::OsString>, identifier: &
 /// Reads `SystemUsesLightTheme` out of `reg query` output: `Some(true)` for
 /// `0x1`, `Some(false)` for `0x0`, `None` when the value is absent or odd.
 pub fn parse_uses_light_theme(output: &str) -> Option<bool> {
-    let line = output.lines().find(|l| l.contains("SystemUsesLightTheme"))?;
+    let line = output
+        .lines()
+        .find(|l| l.contains("SystemUsesLightTheme"))?;
     match line.split_whitespace().last()? {
         "0x1" => Some(true),
         "0x0" => Some(false),
@@ -1477,12 +1297,16 @@ pub fn parse_uses_light_theme(output: &str) -> Option<bool> {
 }
 
 /// Whether Windows (the taskbar and toasts) uses the light theme; light when unreadable.
-#[cfg(windows)]
 fn windows_uses_light_theme() -> bool {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     std::process::Command::new("reg")
-        .args(["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "/v", "SystemUsesLightTheme"])
+        .args([
+            "query",
+            "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            "/v",
+            "SystemUsesLightTheme",
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .ok()
@@ -1495,13 +1319,26 @@ fn windows_uses_light_theme() -> bool {
 /// A click on a toast. The body opens the message as before. A button runs
 /// its action only if it is one the toast offered for the target it was issued
 /// for; anything else is rejected before any server or cache write.
-#[cfg(windows)]
-fn activated(app: &tauri::AppHandle, id: i32, arguments: Option<&str>, issued: Option<&ToastTarget>) {
+fn activated(
+    app: &tauri::AppHandle,
+    id: i32,
+    arguments: Option<&str>,
+    issued: Option<&ToastTarget>,
+) {
     use tauri::Emitter;
     let decision = activate(arguments, issued, |kind, target| {
         if kind == ToastActionKind::Reply {
             crate::shell::show_main(app);
-            let _ = app.emit("shell:toast-action", action_payload(kind, target));
+            if app
+                .emit("shell:toast-action", action_payload(kind, target))
+                .is_err()
+            {
+                log_note(
+                    &target.account_id,
+                    Stage::Notification,
+                    "could not tell the interface",
+                );
+            }
         } else {
             run_in_background(app, kind, target.clone());
         }
@@ -1511,7 +1348,11 @@ fn activated(app: &tauri::AppHandle, id: i32, arguments: Option<&str>, issued: O
         Activation::Run(_) => {}
         Activation::Rejected => {
             let account = issued.map(|t| t.account_id.as_str()).unwrap_or("-");
-            crate::logging::log(account, "notification", "rejected a toast action that does not match its message");
+            log_note(
+                account,
+                Stage::Notification,
+                "rejected a toast action that does not match its message",
+            );
         }
     }
 }
@@ -1531,36 +1372,493 @@ pub fn action_payload(kind: ToastActionKind, target: &ToastTarget) -> serde_json
 /// logged (account id and ok/error only). Success refreshes the folder through
 /// `mail:changed`; failure brings Mindy forward and sends `shell:toast-error`
 /// so the interface shows its usual error toast.
-#[cfg(windows)]
 fn run_in_background(app: &tauri::AppHandle, kind: ToastActionKind, target: ToastTarget) {
     use tauri::Emitter;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let result = crate::commands::run_toast_action(&app, kind, &target).await;
-        let outcome = result.as_ref().map(|_| ()).map_err(|e| e.to_string());
-        crate::logging::log(&target.account_id, "notification", &format!("{}: {}", kind.as_str(), outcome_text(&outcome)));
-        match outcome {
-            Ok(()) => {
-                let _ = app.emit(
-                    "mail:changed",
-                    serde_json::json!({ "accountId": target.account_id, "folder": target.folder }),
-                );
-            }
-            Err(message) => {
+        let result = crate::commands::messages::run_toast_action(&app, kind, &target).await;
+        if let Err(e) = &result {
+            log_error(&target.account_id, Stage::Notification, e);
+        }
+        // The interface words a failure from its typed `error` (kind, detail); `message` is the English diagnostic.
+        let emitted = match result {
+            Ok(_) => app.emit(
+                "mail:changed",
+                serde_json::json!({ "accountId": target.account_id, "folder": target.folder }),
+            ),
+            Err(error) => {
                 crate::shell::show_main(&app);
-                let _ = app.emit("shell:toast-error", serde_json::json!({ "action": kind.as_str(), "message": message }));
+                app.emit("shell:toast-error", serde_json::json!({ "action": kind.as_str(), "message": error.to_string(), "error": error }))
             }
+        };
+        if emitted.is_err() {
+            log_note(
+                &target.account_id,
+                Stage::Notification,
+                "could not tell the interface",
+            );
         }
     });
 }
 
 #[cfg(test)]
-mod toast_tests {
-    use super::tests::TempDir;
+mod tests {
     use super::*;
+    use crate::test_support::TempDir;
+
+    fn new_message(uid: u32, from: &str, subject: &str) -> NewMessage {
+        NewMessage {
+            uid,
+            from: from.into(),
+            email: String::new(),
+            check: SenderCheck::unverified(false),
+            subject: subject.into(),
+            preview: String::new(),
+            uid_validity: None,
+        }
+    }
+
+    fn with_preview(uid: u32, from: &str, subject: &str, preview: &str) -> NewMessage {
+        NewMessage {
+            preview: preview.into(),
+            ..new_message(uid, from, subject)
+        }
+    }
+
+    #[test]
+    fn up_to_three_messages_get_one_notification_each() {
+        let batch = vec![
+            new_message(1, "Ana", "Lunch?"),
+            new_message(2, "Bob", "Invoice"),
+        ];
+        let notices = plan("me@example.com", &batch, Locale::En, true);
+        assert_eq!(notices.len(), 2);
+        assert_eq!(
+            (
+                notices[0].title.as_str(),
+                notices[0].body.as_str(),
+                notices[0].uid
+            ),
+            ("Ana", "Lunch?", Some(1))
+        );
+        assert_eq!(
+            (
+                notices[1].title.as_str(),
+                notices[1].body.as_str(),
+                notices[1].uid
+            ),
+            ("Bob", "Invoice", Some(2))
+        );
+        assert!(notices.iter().all(|n| n.sound));
+        assert_eq!(notices[0].avatar, Avatar::Single(badge_for("Ana", "")));
+        let three = [
+            new_message(1, "A", "s"),
+            new_message(2, "B", "s"),
+            new_message(3, "C", "s"),
+        ];
+        assert_eq!(plan("x", &three, Locale::En, true).len(), 3);
+    }
+
+    #[test]
+    fn the_body_is_the_subject_then_the_preview_on_a_second_line() {
+        let batch = [with_preview(
+            1,
+            "Ana",
+            "Lunch?",
+            "  Are you free\n at   noon? ",
+        )];
+        let notices = plan("me@example.com", &batch, Locale::En, true);
+        assert_eq!(notices[0].title, "Ana");
+        assert_eq!(notices[0].body, "Lunch?\nAre you free at noon?");
+    }
+
+    #[test]
+    fn a_missing_preview_leaves_only_the_subject_line() {
+        let notices = plan(
+            "a",
+            &[with_preview(1, "Ana", "Hi", "   ")],
+            Locale::En,
+            true,
+        );
+        assert_eq!(notices[0].body, "Hi");
+    }
+
+    #[test]
+    fn a_long_preview_is_cut_to_one_hundred_twenty_characters() {
+        let long = "á".repeat(250);
+        let notices = plan(
+            "a",
+            &[with_preview(1, "Ana", "Hi", &long)],
+            Locale::En,
+            true,
+        );
+        let preview = notices[0].body.split('\n').nth(1).unwrap();
+        assert_eq!(preview.chars().count(), 120);
+        assert!(preview.ends_with('\u{2026}'));
+        let exact = "b".repeat(120);
+        let notices = plan(
+            "a",
+            &[with_preview(1, "Ana", "Hi", &exact)],
+            Locale::En,
+            true,
+        );
+        assert_eq!(notices[0].body.split('\n').nth(1).unwrap(), exact);
+    }
+
+    fn from_email(uid: u32, name: &str, email: &str) -> NewMessage {
+        NewMessage {
+            email: email.into(),
+            check: SenderCheck::unverified(false),
+            ..new_message(uid, name, "Hi")
+        }
+    }
+
+    #[test]
+    fn more_than_three_messages_are_grouped_with_account_and_senders() {
+        let batch = vec![
+            from_email(1, "Grace Hopper", "grace@x.org"),
+            from_email(2, "Grace Hopper", "GRACE@x.org"),
+            from_email(3, "DV Distribuidora", "dv@x.org"),
+            from_email(4, "", "gas@x.org"),
+        ];
+        let en = &plan("me@example.com", &batch, Locale::En, true)[0];
+        assert_eq!(en.title, "4 new emails");
+        assert_eq!(
+            en.body,
+            "me@example.com\nGrace Hopper, DV Distribuidora, gas@x.org"
+        );
+        assert_eq!(en.uid, None);
+        match &en.avatar {
+            Avatar::Cluster(badges) => assert_eq!(badges.len(), 3),
+            other => panic!("expected a cluster, got {other:?}"),
+        }
+        let es = &plan("me@example.com", &batch, Locale::Es419, true)[0];
+        assert_eq!(es.title, "4 correos nuevos");
+    }
+
+    #[test]
+    fn a_group_names_three_senders_then_counts_the_rest() {
+        let batch: Vec<_> = (1..=6)
+            .map(|i| from_email(i, &format!("S{i}"), &format!("s{i}@x.org")))
+            .collect();
+        assert_eq!(
+            plan("a@x.org", &batch, Locale::Es419, true)[0].body,
+            "a@x.org\nS1, S2, S3 y 3 más"
+        );
+        assert_eq!(
+            plan("a@x.org", &batch, Locale::En, true)[0].body,
+            "a@x.org\nS1, S2, S3 and 3 more"
+        );
+    }
+
+    #[test]
+    fn a_group_from_one_sender_gets_a_single_avatar() {
+        let batch: Vec<_> = (1..=4)
+            .map(|i| from_email(i, "Ana Ruiz", "ana@x.org"))
+            .collect();
+        let notice = &plan("a@x.org", &batch, Locale::En, true)[0];
+        assert_eq!(notice.body, "a@x.org\nAna Ruiz");
+        assert_eq!(
+            notice.avatar,
+            Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"))
+        );
+    }
+
+    #[test]
+    fn the_sound_flag_reaches_single_and_grouped_notices() {
+        let one = plan("a", &[new_message(1, "Ana", "Hi")], Locale::En, false);
+        assert!(!one[0].sound);
+        let batch: Vec<_> = (1..=4).map(|i| new_message(i, "Ana", "Hi")).collect();
+        assert!(!plan("a", &batch, Locale::En, false)[0].sound);
+        assert!(plan("a", &batch, Locale::En, true)[0].sound);
+    }
+
+    #[test]
+    fn blank_sender_and_subject_get_readable_fallbacks() {
+        let notices = plan(
+            "me@example.com",
+            &[new_message(1, "  ", "")],
+            Locale::En,
+            true,
+        );
+        assert_eq!(notices[0].title, "Unknown sender");
+        assert_eq!(notices[0].body, "(No subject)");
+        let notices = plan(
+            "me@example.com",
+            &[from_email(1, " ", "ana@x.org")],
+            Locale::En,
+            true,
+        );
+        assert_eq!(notices[0].title, "ana@x.org");
+    }
+
+    #[test]
+    fn a_body_splits_into_two_toast_lines() {
+        assert_eq!(split_body("Subject"), ("Subject", None));
+        assert_eq!(split_body("Subject\nPreview"), ("Subject", Some("Preview")));
+        assert_eq!(split_body("Subject\n  "), ("Subject", None));
+    }
+
+    #[test]
+    fn no_messages_means_no_notifications() {
+        assert!(plan("me@example.com", &[], Locale::En, true).is_empty());
+    }
+
+    #[test]
+    fn spanish_notices_translate_only_authored_text() {
+        let notice = plan("cuenta", &[new_message(1, "", "")], Locale::Es419, true);
+        assert_eq!(notice[0].title, "Remitente desconocido");
+        assert_eq!(notice[0].body, "(Sin asunto)");
+        let notice = plan(
+            "cuenta",
+            &[with_preview(1, "Alice", "Subject", "Hola")],
+            Locale::Es419,
+            true,
+        );
+        assert_eq!(notice[0].title, "Alice");
+        assert_eq!(notice[0].body, "Subject\nHola");
+        let batch: Vec<_> = (1..=4)
+            .map(|i| new_message(i, "Alice", "Subject"))
+            .collect();
+        assert_eq!(
+            plan("cuenta", &batch, Locale::Es419, true)[0].title,
+            "4 correos nuevos"
+        );
+    }
+
+    #[test]
+    fn sound_defaults_on_and_persists_with_the_other_setting() {
+        let dir = TempDir::new();
+        let settings = NotificationSettings::new(SettingsStore::new(&dir.0));
+        assert!(settings.sound());
+        settings.set_sound(false).unwrap();
+        settings.set_enabled(false).unwrap();
+        let reloaded = NotificationSettings::new(SettingsStore::new(&dir.0));
+        assert!(!reloaded.sound());
+        assert!(!reloaded.enabled());
+        reloaded.set_enabled(true).unwrap();
+        assert!(!NotificationSettings::new(SettingsStore::new(&dir.0)).sound());
+    }
+
+    #[test]
+    fn an_old_settings_file_without_sound_keeps_sound_on() {
+        let dir = TempDir::new();
+        std::fs::write(
+            dir.0.join("notifications.json"),
+            br#"{"notificationsEnabled": false}"#,
+        )
+        .unwrap();
+        let settings = SettingsStore::new(&dir.0).load().unwrap();
+        assert!(!settings.notifications_enabled);
+        assert!(settings.sound_enabled);
+    }
+
+    #[test]
+    fn settings_default_to_enabled_when_the_file_is_missing() {
+        let dir = TempDir::new();
+        assert!(
+            SettingsStore::new(&dir.0)
+                .load()
+                .unwrap()
+                .notifications_enabled
+        );
+        assert!(NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
+    }
+
+    #[test]
+    fn settings_round_trip_through_the_file() {
+        let dir = TempDir::new();
+        let store = SettingsStore::new(&dir.0);
+        store
+            .save(&Settings {
+                notifications_enabled: false,
+                sound_enabled: false,
+            })
+            .unwrap();
+        assert!(!store.load().unwrap().notifications_enabled);
+        let raw = std::fs::read_to_string(dir.0.join("notifications.json")).unwrap();
+        assert!(raw.contains("\"notificationsEnabled\""), "{raw}");
+        assert!(raw.contains("\"soundEnabled\""), "{raw}");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            leftovers.len(),
+            1,
+            "no temporary file stays behind: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn switching_notifications_persists_across_restarts() {
+        let dir = TempDir::new();
+        let settings = NotificationSettings::new(SettingsStore::new(&dir.0));
+        settings.set_enabled(false).unwrap();
+        assert!(!settings.enabled());
+        assert!(!NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
+        settings.set_enabled(true).unwrap();
+        assert!(NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
+    }
+
+    #[test]
+    fn unreadable_settings_fall_back_to_enabled() {
+        let dir = TempDir::new();
+        std::fs::write(dir.0.join("notifications.json"), b"{not json").unwrap();
+        assert!(SettingsStore::new(&dir.0).load().is_err());
+        assert!(NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_live_value_unchanged() {
+        let dir = TempDir::new();
+        // A directory where the file should go makes the rename fail.
+        std::fs::create_dir(dir.0.join("notifications.json")).unwrap();
+        let settings = NotificationSettings::new(SettingsStore::new(&dir.0));
+        assert!(settings.enabled());
+        assert!(settings.set_enabled(false).is_err());
+        assert!(settings.enabled());
+    }
+}
+
+#[cfg(test)]
+mod avatar_tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    #[test]
+    fn avatar_colors_are_deterministic_and_mirror_the_interface() {
+        assert_eq!(avatar_color("ana@x.org"), avatar_color("  ANA@x.org "));
+        assert!(PALETTE.contains(&avatar_color("someone@else.org")));
+        // FNV-1a of "a" is 0xe40c292c; 0xe40c292c % 12 = 4 (src/lib/avatar.ts).
+        assert_eq!(hash_utf16("a"), 0xe40c_292c);
+        assert_eq!(avatar_color("a"), PALETTE[4]);
+    }
+
+    #[test]
+    fn initials_follow_the_interface_rules() {
+        assert_eq!(initials("Grace Brewster Hopper", "g@x.org"), "GH");
+        assert_eq!(initials("ana", "a@x.org"), "A");
+        assert_eq!(initials("  ", "maria.lopez@x.org"), "ML");
+        assert_eq!(initials("\"Óscar\"", "o@x.org"), "Ó");
+        assert_eq!(initials("", ""), "?");
+        assert_eq!(badge_for("ana@x.org", "ana@x.org").initials, "A");
+    }
+
+    fn png_size(png: &[u8]) -> (u32, u32) {
+        (
+            u32::from_be_bytes(png[16..20].try_into().unwrap()),
+            u32::from_be_bytes(png[20..24].try_into().unwrap()),
+        )
+    }
+
+    #[test]
+    fn a_single_avatar_is_a_valid_png_of_the_requested_size() {
+        let avatar = Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"));
+        let png = avatar_png(&avatar, 64).unwrap();
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(png_size(&png), (64, 64));
+        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+        assert_eq!(&png[png.len() - 12..png.len() - 8], &[0, 0, 0, 0]);
+        assert_eq!(png_size(&avatar_png(&avatar, 96).unwrap()), (96, 96));
+        assert!(avatar_png(&Avatar::None, 64).is_none());
+    }
+
+    #[test]
+    fn the_rendered_circle_is_colored_inside_and_transparent_in_the_corners() {
+        let badge = badge_for("Ana Ruiz", "ana@x.org");
+        let pixels = rasterize(&Avatar::Single(badge.clone()), 48);
+        assert_eq!(pixels.len(), 48 * 48 * 4);
+        assert_eq!(pixels[3], 0, "corner is transparent");
+        // Left edge of the circle at mid height: solid and in the sender's color.
+        let mid = (24 * 48 + 3) * 4;
+        assert_eq!(
+            &pixels[mid..mid + 4],
+            &[badge.color[0], badge.color[1], badge.color[2], 255]
+        );
+        // Some pixel is the white of the initials.
+        assert!(pixels.chunks(4).any(|p| p == [255, 255, 255, 255]));
+    }
+
+    #[test]
+    fn a_cluster_draws_a_grey_backdrop_with_the_senders_circles() {
+        let badges = vec![
+            badge_for("A B", "a@x.org"),
+            badge_for("C D", "c@x.org"),
+            badge_for("E F", "e@x.org"),
+        ];
+        let png = avatar_png(&Avatar::Cluster(badges.clone()), 96).unwrap();
+        assert_eq!(png_size(&png), (96, 96));
+        let pixels = rasterize(&Avatar::Cluster(badges.clone()), 96);
+        let at = |x: usize, y: usize| &pixels[(y * 96 + x) * 4..(y * 96 + x) * 4 + 4];
+        assert_eq!(at(2, 48)[..3].to_vec(), CLUSTER_BACKGROUND.to_vec());
+        // The first circle's centre (17,19 of 48) is not covered by its initials' gap row.
+        assert!(
+            badges
+                .iter()
+                .any(|b| (0..96).any(|x| at(x, 38)[..3] == b.color[..]))
+        );
+    }
+
+    #[test]
+    fn avatars_are_cached_by_content_and_pruned_to_the_newest() {
+        let dir = TempDir::new();
+        let avatars = dir.0.join("avatars");
+        let one = Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"));
+        let path = cached_avatar(&avatars, &one).unwrap();
+        assert_eq!(cached_avatar(&avatars, &one).unwrap(), path);
+        assert_eq!(
+            &std::fs::read(&path).unwrap()[..4],
+            &[0x89, b'P', b'N', b'G']
+        );
+        assert_ne!(
+            cached_avatar(&avatars, &Avatar::Single(badge_for("Bob Z", "bob@x.org"))).unwrap(),
+            path
+        );
+        assert!(cached_avatar(&avatars, &Avatar::None).is_none());
+
+        let old = std::time::SystemTime::UNIX_EPOCH;
+        for i in 0..5u64 {
+            let p = avatars.join(format!("old{i}.png"));
+            std::fs::write(&p, b"x").unwrap();
+            let file = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+            file.set_modified(old + std::time::Duration::from_secs(i + 1))
+                .unwrap();
+        }
+        std::fs::write(avatars.join("keep.txt"), b"x").unwrap();
+        prune_avatars(&avatars, 3);
+        let mut left: Vec<String> = std::fs::read_dir(&avatars)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".png"))
+            .collect();
+        left.sort();
+        assert_eq!(left.len(), 3);
+        for gone in ["old0.png", "old1.png", "old2.png", "old3.png"] {
+            assert!(
+                !left.contains(&gone.to_string()),
+                "{gone} is the oldest and is removed"
+            );
+        }
+        assert!(left.contains(&"old4.png".to_string()));
+        assert!(avatars.join("keep.txt").exists());
+        assert!(path.exists(), "the newest files survive");
+    }
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::*;
+    use crate::test_support::TempDir;
 
     fn target() -> ToastTarget {
-        ToastTarget { account_id: "acc 1".into(), folder: "INBOX".into(), uid: 42, uid_validity: Some(7) }
+        ToastTarget {
+            account_id: "acc 1".into(),
+            folder: "INBOX".into(),
+            uid: 42,
+            uid_validity: 7,
+        }
     }
 
     fn single_notice() -> Notice {
@@ -1568,6 +1866,7 @@ mod toast_tests {
             uid: 42,
             from: "Ana <&> \"Ruiz\"".into(),
             email: "ana@x.org".into(),
+            check: SenderCheck::unverified(false),
             subject: "Q&A <today> 'ok'".into(),
             preview: "See you at 5 > 4".into(),
             uid_validity: Some(7),
@@ -1578,19 +1877,35 @@ mod toast_tests {
     fn assets() -> ToastAssets {
         ToastAssets {
             avatar_uri: Some("file:///C:/a%20b/av.png".into()),
-            icon_uris: Some(["file:///i/reply.png".into(), "file:///i/flag.png".into(), "file:///i/delete.png".into()]),
+            icon_uris: Some([
+                "file:///i/reply.png".into(),
+                "file:///i/flag.png".into(),
+                "file:///i/delete.png".into(),
+            ]),
         }
     }
 
     #[test]
     fn a_single_toast_has_avatar_texts_attribution_and_three_buttons() {
         let xml = toast_xml(&single_notice(), Some(&target()), &assets());
-        assert!(xml.starts_with(r#"<toast activationType="foreground" launch="action=open">"#), "{xml}");
+        assert!(
+            xml.starts_with(r#"<toast activationType="foreground" launch="action=open">"#),
+            "{xml}"
+        );
         assert!(xml.contains(r#"<image placement="appLogoOverride" hint-crop="circle" src="file:///C:/a%20b/av.png"/>"#), "{xml}");
-        assert!(xml.contains("<text>Ana &lt;&amp;&gt; &quot;Ruiz&quot;</text>"), "{xml}");
-        assert!(xml.contains("<text>Q&amp;A &lt;today&gt; &apos;ok&apos;</text>"), "{xml}");
+        assert!(
+            xml.contains("<text>Ana &lt;&amp;&gt; &quot;Ruiz&quot;</text>"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<text>Q&amp;A &lt;today&gt; &apos;ok&apos;</text>"),
+            "{xml}"
+        );
         assert!(xml.contains("<text>See you at 5 &gt; 4</text>"), "{xml}");
-        assert!(xml.contains(r#"<text placement="attribution">me@example.com</text>"#), "{xml}");
+        assert!(
+            xml.contains(r#"<text placement="attribution">me@example.com</text>"#),
+            "{xml}"
+        );
         assert_eq!(xml.matches("<action ").count(), 3, "{xml}");
         for (label, icon, kind) in [
             ("Responder", "reply", ToastActionKind::Reply),
@@ -1603,18 +1918,36 @@ mod toast_tests {
             );
             assert!(xml.contains(&button), "{button} not in {xml}");
         }
-        assert!(xml.contains(r#"<audio src="ms-winsoundevent:Notification.Default"/>"#), "{xml}");
+        assert!(
+            xml.contains(r#"<audio src="ms-winsoundevent:Notification.Default"/>"#),
+            "{xml}"
+        );
         assert!(xml.ends_with("</toast>"), "{xml}");
     }
 
     #[test]
     fn english_buttons_and_silent_toasts() {
-        let mut notice = plan("me@example.com", &[NewMessage {
-            uid: 1, from: "Ana".into(), email: String::new(), subject: "Hi".into(), preview: String::new(), uid_validity: Some(7),
-        }], Locale::En, false).remove(0);
+        let mut notice = plan(
+            "me@example.com",
+            &[NewMessage {
+                uid: 1,
+                from: "Ana".into(),
+                email: String::new(),
+                check: SenderCheck::unverified(false),
+                subject: "Hi".into(),
+                preview: String::new(),
+                uid_validity: Some(7),
+            }],
+            Locale::En,
+            false,
+        )
+        .remove(0);
         let xml = toast_xml(&notice, Some(&target()), &assets());
         for label in ["Reply", "Flag", "Delete"] {
-            assert!(xml.contains(&format!(r#"<action content="{label}""#)), "{xml}");
+            assert!(
+                xml.contains(&format!(r#"<action content="{label}""#)),
+                "{xml}"
+            );
         }
         assert!(xml.contains(r#"<audio silent="true"/>"#), "{xml}");
         // No target (the UID/UIDVALIDITY unknown at all): no buttons rather than broken ones.
@@ -1626,11 +1959,22 @@ mod toast_tests {
     #[test]
     fn a_grouped_toast_has_no_buttons_and_opens_the_inbox() {
         let batch: Vec<_> = (1..=4)
-            .map(|i| NewMessage { uid: i, from: format!("S{i}"), email: format!("s{i}@x.org"), subject: "x".into(), preview: String::new(), uid_validity: Some(7) })
+            .map(|i| NewMessage {
+                uid: i,
+                from: format!("S{i}"),
+                email: format!("s{i}@x.org"),
+                check: SenderCheck::unverified(false),
+                subject: "x".into(),
+                preview: String::new(),
+                uid_validity: Some(7),
+            })
             .collect();
         let notice = plan("me@example.com", &batch, Locale::En, true).remove(0);
         let xml = toast_xml(&notice, Some(&target()), &assets());
-        assert!(!xml.contains("<actions>") && !xml.contains("<action "), "{xml}");
+        assert!(
+            !xml.contains("<actions>") && !xml.contains("<action "),
+            "{xml}"
+        );
         assert!(!xml.contains("attribution"), "{xml}");
         assert!(xml.contains("<text>4 new emails</text>"), "{xml}");
         assert!(xml.contains("<text>me@example.com</text>"), "{xml}");
@@ -1641,24 +1985,46 @@ mod toast_tests {
     fn buttons_without_icon_files_still_work() {
         let xml = toast_xml(&single_notice(), Some(&target()), &ToastAssets::default());
         assert_eq!(xml.matches("<action ").count(), 3);
-        assert!(!xml.contains("imageUri") && !xml.contains("<image "), "{xml}");
+        assert!(
+            !xml.contains("imageUri") && !xml.contains("<image "),
+            "{xml}"
+        );
     }
 
     #[test]
     fn xml_escape_handles_markup_quotes_and_control_characters() {
-        assert_eq!(xml_escape(r#"<a href="x">&'"#), "&lt;a href=&quot;x&quot;&gt;&amp;&apos;");
+        assert_eq!(
+            xml_escape(r#"<a href="x">&'"#),
+            "&lt;a href=&quot;x&quot;&gt;&amp;&apos;"
+        );
         assert_eq!(xml_escape("a\u{0}b\u{8}c\tz"), "abc\tz");
     }
 
     #[test]
     fn action_arguments_round_trip() {
-        let tricky = ToastTarget { account_id: "a&b=c d".into(), folder: "Entrada/Ñandú &1".into(), uid: 4_000_000_000, uid_validity: Some(1) };
-        for kind in [ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete] {
-            for t in [target(), tricky.clone(), ToastTarget { uid_validity: None, ..target() }] {
-                assert_eq!(parse_action(&encode_action(kind, &t)), Some((kind, t.clone())), "{kind:?} {t:?}");
+        let tricky = ToastTarget {
+            account_id: "a&b=c d".into(),
+            folder: "Entrada/Ñandú &1".into(),
+            uid: 4_000_000_000,
+            uid_validity: 1,
+        };
+        for kind in [
+            ToastActionKind::Reply,
+            ToastActionKind::Flag,
+            ToastActionKind::Delete,
+        ] {
+            for t in [target(), tricky.clone()] {
+                assert_eq!(
+                    parse_action(&encode_action(kind, &t)),
+                    Some((kind, t.clone())),
+                    "{kind:?} {t:?}"
+                );
             }
         }
-        assert_eq!(encode_action(ToastActionKind::Flag, &target()), "action=flag&account=acc+1&folder=INBOX&uid=42&validity=7");
+        assert_eq!(
+            encode_action(ToastActionKind::Flag, &target()),
+            "action=flag&account=acc+1&folder=INBOX&uid=42&validity=7"
+        );
     }
 
     #[test]
@@ -1691,11 +2057,17 @@ mod toast_tests {
 
     #[test]
     fn file_uris_use_forward_slashes_and_encode_special_characters() {
-        assert_eq!(file_uri(Path::new("C:\\Users\\Ana María\\a#b.png")), "file:///C:/Users/Ana%20Mar%C3%ADa/a%23b.png");
+        assert_eq!(
+            file_uri(Path::new("C:\\Users\\Ana María\\a#b.png")),
+            "file:///C:/Users/Ana%20Mar%C3%ADa/a%23b.png"
+        );
     }
 
     fn decoded(png: &[u8]) -> (u32, u32) {
-        (u32::from_be_bytes(png[16..20].try_into().unwrap()), u32::from_be_bytes(png[20..24].try_into().unwrap()))
+        (
+            u32::from_be_bytes(png[16..20].try_into().unwrap()),
+            u32::from_be_bytes(png[20..24].try_into().unwrap()),
+        )
     }
 
     #[test]
@@ -1705,16 +2077,26 @@ mod toast_tests {
                 let png = icon_png(icon, 64, light);
                 assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
                 assert_eq!(decoded(&png), (64, 64));
-                let color = if light { ICON_COLOR_ON_LIGHT } else { ICON_COLOR_ON_DARK };
+                let color = if light {
+                    ICON_COLOR_ON_LIGHT
+                } else {
+                    ICON_COLOR_ON_DARK
+                };
                 let pixels = rasterize_icon(icon, 64, color);
                 assert_eq!(pixels.len(), 64 * 64 * 4);
                 assert_eq!(pixels[3], 0, "{icon:?} corner is transparent");
                 let inked = pixels.chunks(4).filter(|p| p[3] == 255).count();
                 assert!(inked > 100, "{icon:?} has solid ink ({inked})");
-                assert!(pixels.chunks(4).all(|p| p[..3] == color), "{icon:?} uses one color");
+                assert!(
+                    pixels.chunks(4).all(|p| p[..3] == color),
+                    "{icon:?} uses one color"
+                );
             }
         }
-        assert_ne!(rasterize_icon(ButtonIcon::Reply, 32, [0; 3]), rasterize_icon(ButtonIcon::Delete, 32, [0; 3]));
+        assert_ne!(
+            rasterize_icon(ButtonIcon::Reply, 32, [0; 3]),
+            rasterize_icon(ButtonIcon::Delete, 32, [0; 3])
+        );
     }
 
     #[test]
@@ -1730,17 +2112,30 @@ mod toast_tests {
         assert!(light.iter().all(|p| !dark.contains(p)));
         let first = std::fs::metadata(&light[0]).unwrap().modified().unwrap();
         assert_eq!(ensure_button_icons(&icons, true).unwrap(), light);
-        assert_eq!(std::fs::metadata(&light[0]).unwrap().modified().unwrap(), first, "not rewritten");
+        assert_eq!(
+            std::fs::metadata(&light[0]).unwrap().modified().unwrap(),
+            first,
+            "not rewritten"
+        );
         assert_eq!(std::fs::read_dir(&icons).unwrap().count(), 6);
     }
 
     #[test]
     fn the_windows_theme_value_is_read_from_reg_query_output() {
-        let out = |v: &str| format!("\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\r\n    SystemUsesLightTheme    REG_DWORD    {v}\r\n\r\n");
+        let out = |v: &str| {
+            format!(
+                "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\r\n    SystemUsesLightTheme    REG_DWORD    {v}\r\n\r\n"
+            )
+        };
         assert_eq!(parse_uses_light_theme(&out("0x1")), Some(true));
         assert_eq!(parse_uses_light_theme(&out("0x0")), Some(false));
         assert_eq!(parse_uses_light_theme(&out("0x7")), None);
-        assert_eq!(parse_uses_light_theme("ERROR: The system was unable to find the specified registry key or value."), None);
+        assert_eq!(
+            parse_uses_light_theme(
+                "ERROR: The system was unable to find the specified registry key or value."
+            ),
+            None
+        );
     }
 
     #[test]
@@ -1749,7 +2144,6 @@ mod toast_tests {
             action_payload(ToastActionKind::Reply, &target()),
             serde_json::json!({ "action": "reply", "accountId": "acc 1", "folder": "INBOX", "uid": 42, "uidValidity": 7 })
         );
-        assert_eq!(action_payload(ToastActionKind::Reply, &ToastTarget { uid_validity: None, ..target() })["uidValidity"], serde_json::Value::Null);
     }
 }
 
@@ -1758,50 +2152,103 @@ mod activation_tests {
     use super::*;
 
     fn message(uid_validity: Option<u32>) -> NewMessage {
-        NewMessage { uid: 42, from: "Ana".into(), email: "ana@x.org".into(), subject: "Hi".into(), preview: String::new(), uid_validity }
+        NewMessage {
+            uid: 42,
+            from: "Ana".into(),
+            email: "ana@x.org".into(),
+            check: SenderCheck::unverified(false),
+            subject: "Hi".into(),
+            preview: String::new(),
+            uid_validity,
+        }
     }
 
-    fn issued(validity: Option<u32>) -> ToastTarget {
-        let notice = plan("me@example.com", &[message(validity)], Locale::En, true).remove(0);
+    fn issued(validity: u32) -> ToastTarget {
+        let notice = plan(
+            "me@example.com",
+            &[message(Some(validity))],
+            Locale::En,
+            true,
+        )
+        .remove(0);
         target_for("acc", &notice).unwrap()
     }
 
     #[test]
     fn the_generation_captured_at_fetch_time_reaches_the_toast_verbatim() {
-        let notice = plan("me@example.com", &[message(Some(123_456))], Locale::En, true).remove(0);
+        let notice = plan(
+            "me@example.com",
+            &[message(Some(123_456))],
+            Locale::En,
+            true,
+        )
+        .remove(0);
         assert_eq!(notice.uid_validity, Some(123_456));
         let target = target_for("acc", &notice).unwrap();
-        assert_eq!(target, ToastTarget { account_id: "acc".into(), folder: "INBOX".into(), uid: 42, uid_validity: Some(123_456) });
+        assert_eq!(
+            target,
+            ToastTarget {
+                account_id: "acc".into(),
+                folder: "INBOX".into(),
+                uid: 42,
+                uid_validity: 123_456
+            }
+        );
         let xml = toast_xml(&notice, Some(&target), &ToastAssets::default());
         assert!(xml.contains("validity=123456"), "{xml}");
         // A grouped notice has no target.
-        let batch: Vec<_> = (1..=4).map(|i| NewMessage { uid: i, ..message(Some(1)) }).collect();
-        assert_eq!(target_for("acc", &plan("a", &batch, Locale::En, true)[0]), None);
+        let batch: Vec<_> = (1..=4)
+            .map(|i| NewMessage {
+                uid: i,
+                ..message(Some(1))
+            })
+            .collect();
+        assert_eq!(
+            target_for("acc", &plan("a", &batch, Locale::En, true)[0]),
+            None
+        );
     }
 
     #[test]
-    fn an_unknown_generation_offers_only_reply() {
+    fn an_unknown_generation_issues_no_target_and_so_no_buttons() {
         let notice = plan("me@example.com", &[message(None)], Locale::En, true).remove(0);
         assert_eq!(notice.uid_validity, None);
-        let target = target_for("acc", &notice).unwrap();
-        assert_eq!(offered_actions(&target), vec![ToastActionKind::Reply]);
-        let xml = toast_xml(&notice, Some(&target), &ToastAssets::default());
-        assert_eq!(xml.matches("<action ").count(), 1, "{xml}");
-        assert!(xml.contains(r#"<action content="Reply""#), "{xml}");
-        assert!(!xml.contains("Flag") && !xml.contains("Delete") && !xml.contains("action=flag") && !xml.contains("action=delete"), "{xml}");
-        assert_eq!(offered_actions(&issued(Some(3))), vec![ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete]);
+        // No ref without a UIDVALIDITY: nothing unbound can ever be issued.
+        assert_eq!(target_for("acc", &notice), None);
+        let xml = toast_xml(&notice, None, &ToastAssets::default());
+        assert!(
+            !xml.contains("<action ") && !xml.contains("<actions>"),
+            "{xml}"
+        );
+        assert_eq!(
+            offered_actions(&issued(3)),
+            vec![
+                ToastActionKind::Reply,
+                ToastActionKind::Flag,
+                ToastActionKind::Delete
+            ]
+        );
     }
 
-    fn run(arguments: Option<&str>, issued: Option<&ToastTarget>) -> (Activation, Vec<(ToastActionKind, ToastTarget)>) {
+    fn run(
+        arguments: Option<&str>,
+        issued: Option<&ToastTarget>,
+    ) -> (Activation, Vec<(ToastActionKind, ToastTarget)>) {
         let mut executed = Vec::new();
-        let decision = activate(arguments, issued, |kind, target| executed.push((kind, target.clone())));
+        let decision = activate(arguments, issued, |kind, target| {
+            executed.push((kind, target.clone()))
+        });
         (decision, executed)
     }
 
     #[test]
     fn an_offered_button_for_the_issued_target_runs_once() {
-        let target = issued(Some(7));
-        for kind in [ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete] {
+        let target = issued(7);
+        for kind in [
+            ToastActionKind::Reply,
+            ToastActionKind::Flag,
+            ToastActionKind::Delete,
+        ] {
             let (decision, executed) = run(Some(&encode_action(kind, &target)), Some(&target));
             assert_eq!(decision, Activation::Run(kind));
             assert_eq!(executed, vec![(kind, target.clone())]);
@@ -1810,7 +2257,7 @@ mod activation_tests {
 
     #[test]
     fn the_toast_body_opens_without_running_anything() {
-        let target = issued(Some(7));
+        let target = issued(7);
         for args in [None, Some(""), Some("action=open")] {
             assert_eq!(run(args, Some(&target)), (Activation::Open, vec![]));
             assert_eq!(run(args, None), (Activation::Open, vec![]));
@@ -1819,30 +2266,66 @@ mod activation_tests {
 
     #[test]
     fn a_different_target_or_an_unoffered_action_is_rejected_without_executing() {
-        let target = issued(Some(7));
-        let other_uid = ToastTarget { uid: 43, ..target.clone() };
-        let other_account = ToastTarget { account_id: "other".into(), ..target.clone() };
-        let other_folder = ToastTarget { folder: "Trash".into(), ..target.clone() };
-        let other_generation = ToastTarget { uid_validity: Some(8), ..target.clone() };
-        let no_generation = ToastTarget { uid_validity: None, ..target.clone() };
-        for forged in [&other_uid, &other_account, &other_folder, &other_generation, &no_generation] {
-            for kind in [ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete] {
+        let target = issued(7);
+        let other_uid = ToastTarget {
+            uid: 43,
+            ..target.clone()
+        };
+        let other_account = ToastTarget {
+            account_id: "other".into(),
+            ..target.clone()
+        };
+        let other_folder = ToastTarget {
+            folder: "Trash".into(),
+            ..target.clone()
+        };
+        let other_generation = ToastTarget {
+            uid_validity: 8,
+            ..target.clone()
+        };
+        for forged in [&other_uid, &other_account, &other_folder, &other_generation] {
+            for kind in [
+                ToastActionKind::Reply,
+                ToastActionKind::Flag,
+                ToastActionKind::Delete,
+            ] {
                 let (decision, executed) = run(Some(&encode_action(kind, forged)), Some(&target));
-                assert_eq!((decision, executed.len()), (Activation::Rejected, 0), "{kind:?} {forged:?}");
+                assert_eq!(
+                    (decision, executed.len()),
+                    (Activation::Rejected, 0),
+                    "{kind:?} {forged:?}"
+                );
             }
         }
-        // Flag/Delete were never offered for a toast without a known generation.
-        let reply_only = issued(None);
-        for kind in [ToastActionKind::Flag, ToastActionKind::Delete] {
-            let (decision, executed) = run(Some(&encode_action(kind, &reply_only)), Some(&reply_only));
-            assert_eq!((decision, executed.len()), (Activation::Rejected, 0), "{kind:?}");
+        // Arguments without a UIDVALIDITY describe no message at all.
+        for kind in [
+            ToastActionKind::Reply,
+            ToastActionKind::Flag,
+            ToastActionKind::Delete,
+        ] {
+            let unbound = format!("action={}&account=acc&folder=INBOX&uid=42", kind.as_str());
+            assert_eq!(
+                run(Some(&unbound), Some(&target)),
+                (Activation::Rejected, vec![]),
+                "{unbound}"
+            );
         }
-        assert_eq!(run(Some(&encode_action(ToastActionKind::Reply, &reply_only)), Some(&reply_only)).0, Activation::Run(ToastActionKind::Reply));
         // Malformed arguments, or a button argument on a toast with no target.
-        for bad in ["garbage", "action=flag", "action=archive&account=acc&folder=INBOX&uid=42&validity=7"] {
-            assert_eq!(run(Some(bad), Some(&target)), (Activation::Rejected, vec![]), "{bad}");
+        for bad in [
+            "garbage",
+            "action=flag",
+            "action=archive&account=acc&folder=INBOX&uid=42&validity=7",
+        ] {
+            assert_eq!(
+                run(Some(bad), Some(&target)),
+                (Activation::Rejected, vec![]),
+                "{bad}"
+            );
         }
-        assert_eq!(run(Some(&encode_action(ToastActionKind::Delete, &target)), None), (Activation::Rejected, vec![]));
+        assert_eq!(
+            run(Some(&encode_action(ToastActionKind::Delete, &target)), None),
+            (Activation::Rejected, vec![])
+        );
     }
 
     #[test]
@@ -1850,8 +2333,15 @@ mod activation_tests {
         assert_eq!(toast_icons_dir(None, "app.mindy.mail"), None);
         assert_eq!(toast_icons_dir(Some("".into()), "app.mindy.mail"), None);
         assert_eq!(
-            toast_icons_dir(Some("C:\\Users\\a\\AppData\\Local".into()), "app.mindy.mail"),
-            Some(PathBuf::from("C:\\Users\\a\\AppData\\Local").join("app.mindy.mail").join("toast-icons"))
+            toast_icons_dir(
+                Some("C:\\Users\\a\\AppData\\Local".into()),
+                "app.mindy.mail"
+            ),
+            Some(
+                PathBuf::from("C:\\Users\\a\\AppData\\Local")
+                    .join("app.mindy.mail")
+                    .join("toast-icons")
+            )
         );
     }
 }
