@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { isValidEmail } from "#lib/format";
   import { mail } from "#lib/store.svelte";
   import type { Account, Security } from "#lib/types";
@@ -265,7 +266,7 @@
       password = "";
       await finish(account);
     } catch (e) {
-      submitError = errorMessage(e);
+      submitError = userMessage(e);
     } finally {
       submitting = false;
     }
@@ -279,7 +280,7 @@
       const account = await api.addGoogleAccount(hint);
       await finish(account);
     } catch (e) {
-      googleError = errorMessage(e);
+      googleError = userMessage(e);
     } finally {
       googleWaiting = false;
     }

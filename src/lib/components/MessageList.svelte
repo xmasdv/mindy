@@ -5,15 +5,13 @@
   import { mail } from "#lib/store.svelte";
   import { tr, currentLocale } from "#lib/locale.svelte";
   import type { MessageSummary } from "#lib/types";
-  import { actionRows, listKeyAction, QUICK_FILTERS, type QuickFilter } from "#lib/list-actions";
+  import { listKeyAction, QUICK_FILTERS, type QuickFilter } from "#lib/list-actions";
   import { dragBadgeText, dropTargetAt } from "#lib/drag-move";
-  import { permanentDeleteText } from "#lib/delete-confirm";
   import { spamActions } from "#lib/spam";
   import Icon from "./Icon.svelte";
   import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
   import QuickFilters from "./QuickFilters.svelte";
   import SelectionToolbar from "./SelectionToolbar.svelte";
-  import ConfirmDialog from "./ConfirmDialog.svelte";
   import { accountColor, avatarColor, initials } from "#lib/avatar";
   import SenderAvatar from "./SenderAvatar.svelte";
   import { groupByDate } from "#lib/date-groups";
@@ -64,17 +62,18 @@
     if (filtersOpen && !searchBox?.contains(event.target as Node)) filtersOpen = false;
   }
 
-  // Outlook's Ctrl+Shift+V: open the "Move to…" menu on the cursor row.
+  // Outlook's Ctrl+Shift+V (a store request): open the context menu on the cursor row.
   $effect(() => {
-    const open = () => {
-      const row = mail.cursorUid;
-      if (row === null) return;
-      const rect = listEl?.querySelector(`[data-row="${row}"]`)?.getBoundingClientRect();
-      openMenu((rect?.left ?? 0) + 24, (rect?.bottom ?? 0) - 4, row);
-    };
-    window.addEventListener("mindy:move", open);
-    return () => window.removeEventListener("mindy:move", open);
+    const asked = mail.moveMenuRequest;
+    if (!asked) return;
+    mail.moveMenuRequest = null;
+    openMenuAtRow(asked.row);
   });
+
+  function openMenuAtRow(row: number) {
+    const rect = listEl?.querySelector(`[data-row="${row}"]`)?.getBoundingClientRect();
+    mail.openMenu((rect?.left ?? 0) + 24, (rect?.bottom ?? 0) - 4, row);
+  }
 
   // The row keeps pointer capture during a drag, so the folder under the cursor comes from coordinates.
   let captured: { el: Element; id: number } | null = null;
@@ -132,15 +131,7 @@
   const filtered = $derived(mail.quickFilter !== "all");
 
   // ---- Context menu: acts on the selection when the clicked row is in it, else on that row ----
-  let menu = $state<{ x: number; y: number; rows: number[] } | null>(null);
-
-  function openMenu(x: number, y: number, row: number) {
-    mail.cursorUid = row;
-    if (mail.find(row)?.cached) return; // display-only until the server list replaces it
-    const rows = actionRows(row, mail.selectedRows);
-    mail.loadMissingFolders();
-    menu = { x, y, rows };
-  }
+  // The menu target lives in the store (refs, closed when its rows leave the list).
 
   function menuItems(rows: number[]): ContextItem[] {
     const messages = rows.map((r) => mail.find(r)).filter((m): m is MessageSummary => !!m);
@@ -162,9 +153,9 @@
       { label: tr("Reply all", "Responder a todos"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "replyAll") },
       { label: tr("Forward", "Reenviar"), icon: "forward", disabled: !one, run: () => void mail.composeFor(row, "forward") },
       allSeen
-        ? { label: tr("Mark as unread", "Marcar como no leído"), icon: "mail", separator: true, disabled: busy, run: () => void mail.setSelectedSeen(false, rows) }
-        : { label: tr("Mark as read", "Marcar como leído"), icon: "check", separator: true, disabled: busy, run: () => void mail.setSelectedSeen(true, rows) },
-      { label: allFlagged ? tr("Remove flag", "Quitar destacado") : tr("Flag", "Destacar"), icon: "star", run: () => void mail.setRowsFlagged(rows, !allFlagged) },
+        ? { label: tr("Mark as unread", "Marcar como no leído"), icon: "mail", separator: true, disabled: busy, run: () => void mail.setSeen(rows, false) }
+        : { label: tr("Mark as read", "Marcar como leído"), icon: "check", separator: true, disabled: busy, run: () => void mail.setSeen(rows, true) },
+      { label: allFlagged ? tr("Remove flag", "Quitar destacado") : tr("Flag", "Destacar"), icon: "star", run: () => void mail.setFlagged(rows, !allFlagged) },
       { label: tr("Archive", "Archivar"), icon: "archive", separator: true, disabled: busy, run: () => void mail.moveToSpecial("archive", rows) },
       ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(true, rows) }] : []),
       ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(false, rows) }] : []),
@@ -200,7 +191,7 @@
 
   // Keep the keyboard cursor row visible.
   $effect(() => {
-    const uid = mail.cursorUid;
+    const uid = mail.cursorKey;
     if (uid === null || !listEl) return;
     listEl.querySelector(`[data-row="${uid}"]`)?.scrollIntoView({ block: "nearest" });
   });
@@ -243,10 +234,9 @@
       else mail.clearSelection();
       return;
     }
-    if (!typing && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mail.cursorUid !== null) {
+    if (!typing && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mail.cursorKey !== null) {
       event.preventDefault();
-      const rect = listEl?.querySelector(`[data-row="${mail.cursorUid}"]`)?.getBoundingClientRect();
-      openMenu((rect?.left ?? 0) + 24, (rect?.bottom ?? 0) - 4, mail.cursorUid);
+      openMenuAtRow(mail.cursorKey);
       return;
     }
     // Arrow keys/Enter when the list itself has focus (global j/k are handled by the page).
@@ -256,9 +246,9 @@
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       mail.moveCursor(-1);
-    } else if (event.key === "Enter" && mail.cursorUid !== null) {
+    } else if (event.key === "Enter" && mail.cursorKey !== null) {
       event.preventDefault();
-      void mail.open(mail.cursorUid);
+      void mail.open(mail.cursorKey);
     }
   }
 </script>
@@ -375,7 +365,7 @@
     aria-label={tr("Message list", "Lista de mensajes")}
     aria-multiselectable="true"
     tabindex="0"
-    aria-activedescendant={mail.cursorUid !== null ? `msg-${mail.cursorUid}` : undefined}
+    aria-activedescendant={mail.cursorKey !== null ? `msg-${mail.cursorKey}` : undefined}
     aria-busy={mail.listLoading}
     onkeydown={onListKey}
   >
@@ -427,7 +417,7 @@
           role="option"
           tabindex="-1"
           aria-selected={mail.selectedRows.includes(row)}
-          class={["row", compact && "compact", !m.seen && "unread", mail.cursorUid === row && "cursor", (mail.openUid === row || mail.selectedRows.includes(row)) && "open"]}
+          class={["row", compact && "compact", !m.seen && "unread", mail.cursorKey === row && "cursor", (mail.openKey === row || mail.selectedRows.includes(row)) && "open"]}
           onpointerdown={(event) => {
             if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
             suppressClick = false;
@@ -441,7 +431,7 @@
           ondragstart={(event) => event.preventDefault()}
           oncontextmenu={(event) => {
             event.preventDefault();
-            openMenu(event.clientX, event.clientY, row);
+            mail.openMenu(event.clientX, event.clientY, row);
           }}
           onclick={(event) => {
             if (suppressClick) { suppressClick = false; return; }
@@ -469,7 +459,7 @@
               aria-pressed={m.flagged}
               onclick={(e) => {
                 e.stopPropagation();
-                void mail.toggleFlag(row);
+                void mail.toggleFlagged([row]);
               }}
             >
               <Icon name="star" size={14} filled={m.flagged} />
@@ -494,20 +484,8 @@
   </div>
 </section>
 
-{#if mail.pendingDelete && view.pane !== "hidden"}
-  {@const text = permanentDeleteText(mail.pendingDelete.length)}
-  <ConfirmDialog
-    title={tr(text.title.en, text.title.es)}
-    message={tr(text.message.en, text.message.es)}
-    confirmLabel={tr(text.confirm.en, text.confirm.es)}
-    danger
-    onconfirm={() => void mail.confirmDelete()}
-    oncancel={() => (mail.pendingDelete = null)}
-  />
-{/if}
-
-{#if menu}
-  <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.rows)} label={tr("Message actions", "Acciones del mensaje")} onclose={() => (menu = null)} />
+{#if mail.menu}
+  <ContextMenu x={mail.menu.x} y={mail.menu.y} items={menuItems(mail.menu.rows)} label={tr("Message actions", "Acciones del mensaje")} onclose={() => mail.closeMenu()} />
 {/if}
 
 <style>

@@ -109,6 +109,6 @@ describe("empty folder confirmation binding", () => {
     const empty = vi.spyOn(api, "emptyFolder").mockResolvedValue(4);
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
     await mail.emptyFolder("a", "Trash", 9);
-    expect(empty).toHaveBeenCalledExactlyOnceWith("a", "Trash", 9);
+    expect(empty).toHaveBeenCalledExactlyOnceWith({ accountId: "a", folder: "Trash", uidValidity: 9 });
   });
 });

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { tr } from "#lib/locale.svelte";
     import { appliedPartially, appliedText, describeRule, dropIds, emptyRule, MAX_RULE_ITEMS, reorderedIds, ruleFolderLabel, ruleProblem, targetFolders } from "#lib/rules";
   import { mail } from "#lib/store.svelte";
@@ -60,7 +61,7 @@
         invalid = list.invalid;
       }
     } catch (e) {
-      if (mine === token) error = errorMessage(e);
+      if (mine === token) error = userMessage(e);
     } finally {
       if (mine === token) loading = false;
     }
@@ -77,7 +78,7 @@
     try {
       await work();
     } catch (e) {
-      error = errorMessage(e);
+      error = userMessage(e);
     } finally {
       busy = false;
     }
@@ -144,11 +145,11 @@
           toasts[appliedPartially(result) ? "error" : "success"](appliedText(result));
           if (result.matched) void mail.refresh();
         } catch (e) {
-          toasts.error(tr(`Could not apply the rule to existing mail: ${errorMessage(e)}`, `No se pudo aplicar la regla al correo existente: ${errorMessage(e)}`));
+          toasts.error(tr(`Could not apply the rule to existing mail: ${userMessage(e)}`, `No se pudo aplicar la regla al correo existente: ${userMessage(e)}`));
         }
       }
     } catch (e) {
-      editorError = errorMessage(e);
+      editorError = userMessage(e);
     } finally {
       busy = false;
     }

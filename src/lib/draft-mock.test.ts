@@ -21,7 +21,7 @@ describe("browser draft workflow", () => {
     const list = await drafts();
     expect(list.length).toBe(before + 1);
     expect(list.some((m) => m.uid === first.draft!.uid)).toBe(false);
-    const detail = await mockInvoke("get_draft", { accountId: "demo-1", uid: second.draft!.uid, allowRemoteImages: true }) as DraftDetail;
+    const detail = await mockInvoke("get_draft", { draft: second.draft, allowRemoteImages: true }) as DraftDetail;
     expect(detail.message.subject).toBe("Edited");
     expect(detail.message.to[0]).toEqual({ name: "Bob", email: "bob@example.test" });
     expect(detail.bcc[0].email).toBe("hidden@example.test");
@@ -57,10 +57,10 @@ describe("browser draft workflow", () => {
   it("keeps remote images blocked when resuming a draft unless approved", async () => {
     const html = '<p>hi</p><img src="https://track.example/p.gif" width="1" height="1">';
     const saved = await mockInvoke("save_draft", { message: { ...base, html }, previous: null }) as DraftSaved;
-    const blocked = await mockInvoke("get_draft", { accountId: "demo-1", uid: saved.draft!.uid }) as DraftDetail;
+    const blocked = await mockInvoke("get_draft", { draft: saved.draft }) as DraftDetail;
     expect(blocked.message.remoteImages).toBe("blocked");
     expect(blocked.message.html).not.toContain("track.example");
-    const shown = await mockInvoke("get_draft", { accountId: "demo-1", uid: saved.draft!.uid, allowRemoteImages: true }) as DraftDetail;
+    const shown = await mockInvoke("get_draft", { draft: saved.draft, allowRemoteImages: true }) as DraftDetail;
     expect(shown.message.remoteImages).toBe("shown");
     expect(shown.message.html).toContain("track.example");
   });

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
   import type { Editor } from "@tiptap/core";
-  import { api, errorMessage, isTauri } from "#lib/api";
+  import { api, isTauri } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { applySignature, composeHtml } from "#lib/editor/extensions";
   import { signatureKindFor } from "#lib/signatures";
   import { addressLabel, formatFullDate, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
@@ -14,7 +15,7 @@
   import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, saveBeforeClose, validRecipients } from "#lib/drafts";
   import { toasts } from "#lib/toast.svelte";
   import { IdentitySelection, type IdentitySelectionState } from "#lib/identity-selection";
-  import type { AttachmentFile, OutgoingMessage } from "#lib/types";
+  import type { AttachmentFile, DraftRef, OutgoingMessage } from "#lib/types";
   import { onMount, untrack } from "svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
@@ -291,7 +292,7 @@
       references: [...draft.references],
       attachments: files.map((f) => ({ path: f.path })),
       forwardAttachments: forward && forwarded.length
-        ? { accountId: forward.accountId, folder: forward.folder, uid: forward.uid, indexes: forwarded.map((f) => f.index) }
+        ? { ref: forward.ref, indexes: forwarded.map((f) => f.index) }
         : undefined,
     };
   }
@@ -301,11 +302,11 @@
    * back from it (the same mechanism as forwarded attachments) and later saves
    * copy them from there. Files added meanwhile are kept as files.
    */
-  async function adoptDraftAttachments(uid: number, savedPaths: Set<string>) {
-    const detail = await api.getDraft(draft.accountId, uid);
+  async function adoptDraftAttachments(saved: DraftRef, savedPaths: Set<string>) {
+    const detail = await api.getDraft(saved);
     const attachments = detail.message.attachments;
     draft.forward = attachments.length
-      ? { accountId: draft.accountId, folder: detail.message.folder, uid, attachments: [] }
+      ? { ref: detail.message.ref, attachments: [] }
       : null;
     forwarded = attachments.map((a) => ({ index: a.index, filename: a.filename, size: a.size }));
     files = files.filter((f) => !savedPaths.has(f.path));
@@ -326,10 +327,10 @@
     const current = binding.forAccount(draft.accountId);
     if (attachmentsStale && current) {
       try {
-        await adoptDraftAttachments(current.uid, new Set(files.map((f) => f.path)));
+        await adoptDraftAttachments(current, new Set(files.map((f) => f.path)));
       } catch (e) {
         draftStatus = "error";
-        draftError = errorMessage(e);
+        draftError = userMessage(e);
         throw e;
       }
     }
@@ -365,13 +366,13 @@
       void mail.draftsChanged(draft.accountId);
       if (hadAttachments && saved.draft !== null) {
         attachmentsStale = true;
-        await adoptDraftAttachments(saved.draft.uid, savedPaths);
+        await adoptDraftAttachments(saved.draft, savedPaths);
       }
       // Edits (or a change that reverted to an older text) made during the save.
       if (stateKey() !== savedKey) autosave.touch();
     } catch (e) {
       draftStatus = "error";
-      draftError = errorMessage(e);
+      draftError = userMessage(e);
       throw e;
     }
   }
@@ -411,7 +412,7 @@
       }
       if (outcome !== "none") void mail.draftsChanged(accountId);
     } catch (e) {
-      error = tr(`Could not delete the draft: ${errorMessage(e)}`, `No se pudo eliminar el borrador: ${errorMessage(e)}`);
+      error = tr(`Could not delete the draft: ${userMessage(e)}`, `No se pudo eliminar el borrador: ${userMessage(e)}`);
       autosave.start();
       return;
     }
@@ -424,13 +425,13 @@
     imagesBusy = true;
     error = null;
     try {
-      const detail = await api.getDraft(draft.accountId, current.uid, true);
+      const detail = await api.getDraft(current, true);
       editor.commands.setContent(detail.message.html);
       editorHtml = editor.getHTML();
       savedKey = stateKey();
       imagesBlocked = false;
     } catch (e) {
-      error = errorMessage(e);
+      error = userMessage(e);
     } finally {
       imagesBusy = false;
     }
@@ -484,7 +485,7 @@
       await autosave.settle();
       addFiles(picked);
     } catch (e) {
-      error = errorMessage(e);
+      error = userMessage(e);
     }
   }
 
@@ -495,7 +496,7 @@
       await autosave.settle();
       addFiles(described);
     } catch (e) {
-      error = errorMessage(e);
+      error = userMessage(e);
     }
   }
 
@@ -540,7 +541,7 @@
       text: editor.getText(),
       attachments: files.map((f) => ({ path: f.path })),
       forward: forward && forwarded.length
-        ? { accountId: forward.accountId, folder: forward.folder, uid: forward.uid, indexes: forwarded.map((f) => f.index) }
+        ? { ref: forward.ref, indexes: forwarded.map((f) => f.index) }
         : null,
     };
     pending = true;
@@ -555,7 +556,7 @@
       }
     } catch (e) {
       uncertain = true;
-      error = `${tr("Delivery may have succeeded. Check Sent before retrying.", "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.")} ${errorMessage(e)}`;
+      error = `${tr("Delivery may have succeeded. Check Sent before retrying.", "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.")} ${userMessage(e)}`;
     } finally {
       toasts.dismiss(undoToast);
       pending = false;

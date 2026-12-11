@@ -2,7 +2,8 @@
   import { tr } from "#lib/locale.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { onMount } from "svelte";
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { IdentitySelection, type IdentitySelectionState } from "#lib/identity-selection";
   import { mail } from "#lib/store.svelte";
   import type { Identity } from "#lib/types";
@@ -37,7 +38,7 @@
       await api.saveIdentity(view.accountId, { id: editing, displayName, email, replyTo: replyTo.trim() || null });
       closeSheet();
       await selection.switchAccount(view.accountId);
-    } catch (e) { error = errorMessage(e); }
+    } catch (e) { error = userMessage(e); }
     finally { busy = false; }
   }
   async function remove() {
@@ -48,7 +49,7 @@
       await api.deleteIdentity(view.accountId, target.id);
       confirmDelete = null;
       await selection.switchAccount(view.accountId);
-    } catch (e) { error = errorMessage(e); confirmDelete = null; }
+    } catch (e) { error = userMessage(e); confirmDelete = null; }
     finally { busy = false; }
   }
   function openMenu(event: MouseEvent, identity: Identity) {

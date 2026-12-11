@@ -1,0 +1,110 @@
+// The bridge between the mail store and the composers: starting replies/forwards from the open
+// message, resuming drafts, and sending.
+import { api } from "../api";
+import { userMessage } from "../errors";
+import { tr } from "#lib/locale.svelte";
+import { toasts } from "../toast.svelte";
+import { resumedDraft } from "../drafts";
+import { emptyDraft, forwardDraft, replyDraft, type ComposeDraft } from "../format";
+import { RolePromptCancelled } from "../special-folders";
+import { keyOfRef } from "./rows";
+import type { DraftRef, ForwardAttachments, MessageRef } from "../types";
+import type { MailStore } from "../store.svelte";
+
+export function startCompose(s: MailStore, mode: "new" | "reply" | "replyAll" | "forward") {
+  if (s.compose) return;
+  const account = s.activeAccount ?? s.currentAccount ?? s.accounts[0];
+  if (!account) {
+    s.addAccountOpen = true;
+    return;
+  }
+  if (mode === "new") {
+    s.composeInline = false;
+    s.compose = emptyDraft(account.id);
+    return;
+  }
+  // Replies and forwards answer the message in the reader (its detail carries its ref).
+  const detail = s.detail;
+  if (!detail) return;
+  s.composeInline = true;
+  s.compose = mode === "forward" ? forwardDraft(account, detail) : replyDraft(account, detail, mode === "replyAll");
+}
+
+/** Opens a row if needed, then starts a reply/forward on it (context menu on a row that is not open). */
+export async function composeFor(s: MailStore, key: number, mode: "reply" | "replyAll" | "forward") {
+  if (s.openKey !== key || !s.detail) await s.open(key);
+  if (s.openKey === key && s.detail) startCompose(s, mode);
+}
+
+/** Moves the open inline composer to the modal one, which starts from `draft` (carrying the work in progress). */
+export function popOutCompose(s: MailStore, draft: ComposeDraft) {
+  s.composeInline = false;
+  s.compose = draft;
+}
+
+/** Closes whichever composer is open. */
+export function closeCompose(s: MailStore) {
+  s.compose = null;
+  s.composeInline = false;
+}
+
+/** Opens a server draft in the composer (its recipients, subject, body, identity, attachments). */
+export async function resumeDraft(s: MailStore, draft: DraftRef) {
+  if (s.compose) {
+    toasts.info(tr("Close the message you are writing before opening a draft.", "Cierra el mensaje que estás redactando antes de abrir un borrador."));
+    return;
+  }
+  try {
+    // Remote images stay blocked until the user approves them, as in the reader.
+    const detail = await api.getDraft(draft, false);
+    if (s.compose) return;
+    s.composeInline = false;
+    s.compose = resumedDraft(draft.accountId, detail);
+  } catch (e) {
+    toasts.error(tr(`Could not open the draft: ${userMessage(e)}`, `No se pudo abrir el borrador: ${userMessage(e)}`));
+  }
+}
+
+/** The Drafts folder changed on the server; refresh what is on screen. */
+export async function draftsChanged(s: MailStore, accountId: string) {
+  const drafts = s.folders[accountId]?.find((f) => f.role === "drafts");
+  if (!drafts) return;
+  void s.refreshStatus(accountId, [drafts.path]);
+  if (s.current?.accountId === accountId && s.current.folder === drafts.path) await s.refresh();
+}
+
+export async function send(
+  s: MailStore,
+  draft: ComposeDraft,
+  recipients: { to: string[]; cc: string[]; bcc: string[] },
+  content: { html: string; text: string; attachments: { path: string }[]; forward: ForwardAttachments | null },
+  identityId: string | null = null,
+  saved: DraftRef | null = null,
+) {
+  // The copy of a sent message goes to Sent; ask for it before sending, never after.
+  if (!(await s.ensureRole(draft.accountId, "sent"))) throw new RolePromptCancelled("sent");
+  await api.sendMessage({
+    accountId: draft.accountId,
+    identityId,
+    to: recipients.to,
+    cc: recipients.cc,
+    bcc: recipients.bcc,
+    subject: draft.subject,
+    body: content.text,
+    html: content.html,
+    inReplyTo: draft.inReplyTo,
+    references: draft.references,
+    attachments: content.attachments,
+    forwardAttachments: content.forward ?? undefined,
+    draft: saved,
+  });
+  toasts.success(tr("Message sent", "Mensaje enviado"));
+  if (saved !== null) void s.draftsChanged(draft.accountId);
+  // The answered flag goes on the message that was answered, never on whatever is open now.
+  if ((draft.mode === "reply" || draft.mode === "replyAll") && draft.source) markAnswered(s, draft.source);
+}
+
+function markAnswered(s: MailStore, ref: MessageRef) {
+  const m = s.find(keyOfRef(ref));
+  if (m) m.answered = true;
+}

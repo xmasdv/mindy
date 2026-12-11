@@ -2,7 +2,8 @@
   import { buildFolderTree, folderLabel } from "#lib/format";
   import { tr } from "#lib/locale.svelte";
   import { canMoveToRoot, childPath, deletionMessage, deleteIfConfirmed, emptyBinding, emptyMessage, folderLeaf, folderMenuEntries, folderNameError, hasSubfolders, moveTargets, renamedPath } from "#lib/folder-actions";
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { toasts } from "#lib/toast.svelte";
   import { mail } from "#lib/store.svelte";
   import { ui } from "#lib/ui.svelte";
@@ -50,7 +51,7 @@
       }
       confirmEmpty = { account, folder, ...bound };
     } catch (error) {
-      toasts.error(tr(`Could not read the folder: ${errorMessage(error)}`, `No se pudo leer la carpeta: ${errorMessage(error)}`));
+      toasts.error(tr(`Could not read the folder: ${userMessage(error)}`, `No se pudo leer la carpeta: ${userMessage(error)}`));
     }
   }
 
@@ -59,7 +60,7 @@
       const count = await mail.markFolderRead(account.id, folder.path);
       toasts.success(tr(`Marked ${count} as read`, `${count} marcados como leídos`));
     } catch (error) {
-      toasts.error(tr(`Could not mark as read: ${errorMessage(error)}`, `No se pudo marcar como leído: ${errorMessage(error)}`));
+      toasts.error(tr(`Could not mark as read: ${userMessage(error)}`, `No se pudo marcar como leído: ${userMessage(error)}`));
     }
   }
 
@@ -88,7 +89,7 @@
       toasts.success(mode === "create" ? tr("Folder created", "Carpeta creada") : tr("Folder renamed", "Nombre de carpeta cambiado"));
       folderForm = null;
     } catch (error) {
-      toasts.error(tr(`Could not ${mode} folder: ${errorMessage(error)}`, `No se pudo ${mode === "create" ? "crear la carpeta" : "cambiar el nombre de la carpeta"}: ${errorMessage(error)}`));
+      toasts.error(tr(`Could not ${mode} folder: ${userMessage(error)}`, `No se pudo ${mode === "create" ? "crear la carpeta" : "cambiar el nombre de la carpeta"}: ${userMessage(error)}`));
     } finally { folderBusy = false; }
   }
 
@@ -101,7 +102,7 @@
       toasts.success(tr("Folder moved", "Carpeta movida"));
       moveForm = null;
     } catch (error) {
-      toasts.error(tr(`Could not move folder: ${errorMessage(error)}`, `No se pudo mover la carpeta: ${errorMessage(error)}`));
+      toasts.error(tr(`Could not move folder: ${userMessage(error)}`, `No se pudo mover la carpeta: ${userMessage(error)}`));
     } finally { folderBusy = false; }
   }
 
@@ -114,7 +115,7 @@
       toasts.success(tr(`Deleted ${count} message(s)`, `Se eliminaron ${count} mensaje(s)`));
       confirmEmpty = null;
     } catch (error) {
-      toasts.error(tr(`Could not empty folder: ${errorMessage(error)}`, `No se pudo vaciar la carpeta: ${errorMessage(error)}`));
+      toasts.error(tr(`Could not empty folder: ${userMessage(error)}`, `No se pudo vaciar la carpeta: ${userMessage(error)}`));
     } finally { folderBusy = false; }
   }
 
@@ -127,7 +128,7 @@
       toasts.success(tr("Folder deleted", "Carpeta eliminada"));
       confirmFolder = null;
     } catch (error) {
-      toasts.error(tr(`Could not delete folder: ${errorMessage(error)}`, `No se pudo eliminar la carpeta: ${errorMessage(error)}`));
+      toasts.error(tr(`Could not delete folder: ${userMessage(error)}`, `No se pudo eliminar la carpeta: ${userMessage(error)}`));
     } finally { folderBusy = false; }
   }
 

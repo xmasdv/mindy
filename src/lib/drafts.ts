@@ -100,9 +100,7 @@ export function resumedDraft(accountId: string, detail: DraftDetail): ComposeDra
     // the same way a forwarded message's attachments are.
     forward: message.attachments.length
       ? {
-          accountId,
-          folder: message.folder,
-          uid: message.uid,
+          ref: message.ref,
           attachments: message.attachments.map((a) => ({ index: a.index, filename: a.filename, size: a.size })),
         }
       : null,

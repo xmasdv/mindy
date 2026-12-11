@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api, errorMessage } from "#lib/api";
+  import { api } from "#lib/api";
+  import { userMessage } from "#lib/errors";
   import { editErrors, formFromAccount, isOAuth, needsConnectionTest, passwordRequired, providerLine, toUpdate, type AccountEditForm } from "#lib/accounts-settings";
   import { accountColor } from "#lib/avatar";
   import { tr } from "#lib/locale.svelte";
@@ -55,7 +56,7 @@
     try {
       await mail.reorderAccounts(ids);
     } catch (e) {
-      error = errorMessage(e);
+      error = userMessage(e);
     } finally {
       busy = false;
     }
@@ -99,7 +100,7 @@
       stopEdit();
     } catch (e) {
       // Nothing was changed: the stored settings and password are untouched.
-      editError = errorMessage(e);
+      editError = userMessage(e);
     } finally {
       if (form) form.password = "";
       busy = false;
