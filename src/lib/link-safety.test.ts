@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { assessLink, hostFromText, registrable } from "./link-safety";
+import { describe, expect, it, vi } from "vitest";
+import { assessLink, createLinkGate, hostFromText, hostsCompatible, labelOf, shownHostFromText } from "./link-safety";
 
 const warns = (href: string, text: string, reason?: string) => {
   const r = assessLink(href, text);
@@ -9,13 +9,19 @@ const warns = (href: string, text: string, reason?: string) => {
 };
 const safe = (href: string, text: string) => expect(assessLink(href, text)).toEqual({ safe: true });
 
-describe("registrable", () => {
-  it("handles plain, ccTLD SLD and www", () => {
-    expect(registrable("www.example.com")).toBe("example.com");
-    expect(registrable("a.b.example.com")).toBe("example.com");
-    expect(registrable("www.bancogalicia.com.ar")).toBe("bancogalicia.com.ar");
-    expect(registrable("x.foo.co.uk")).toBe("foo.co.uk");
-    expect(registrable("evil.com.ar")).toBe("evil.com.ar");
+describe("hostsCompatible", () => {
+  it("accepts equal, www and subdomain of shown", () => {
+    expect(hostsCompatible("example.com", "example.com")).toBe(true);
+    expect(hostsCompatible("www.example.com", "example.com")).toBe(true);
+    expect(hostsCompatible("example.com", "www.example.com")).toBe(true);
+    expect(hostsCompatible("example.com", "mail.example.com")).toBe(true);
+    expect(hostsCompatible("EXAMPLE.com", "Mail.Example.COM")).toBe(true);
+  });
+  it("rejects siblings, parents and lookalikes", () => {
+    expect(hostsCompatible("alice.github.io", "bob.github.io")).toBe(false);
+    expect(hostsCompatible("mail.example.com", "example.com")).toBe(false);
+    expect(hostsCompatible("example.com", "badexample.com")).toBe(false);
+    expect(hostsCompatible("paypal.com", "paypal.com.evil.example")).toBe(false);
   });
 });
 
@@ -29,24 +35,45 @@ describe("hostFromText", () => {
     expect(hostFromText("informe.pdf")).toBeNull();
     expect(hostFromText("")).toBeNull();
   });
+  it("strips trailing dns dot", () => {
+    expect(hostFromText("paypal.com.")).toBe("paypal.com");
+  });
+  it("converts unicode hosts to punycode", () => {
+    expect(hostFromText("pаypal.com")).toBe("xn--pypal-4ve.com");
+    expect(hostFromText("bücher.example")).toBe("xn--bcher-kva.example");
+  });
+  it("flags hidden characters", () => {
+    expect(shownHostFromText("pay\u200Bpal.com")).toEqual({ host: "paypal.com", hidden: true });
+    expect(shownHostFromText("paypal.com")?.hidden).toBe(false);
+    expect(shownHostFromText("\u202Epaypal.com")?.hidden).toBe(true);
+  });
 });
 
 describe("assessLink warnings", () => {
-  it("warns on host mismatch with scheme", () => {
-    const r = warns("https://evil.example/x", "https://paypal.com/login", "mismatch");
-    expect(r).toMatchObject({ realHost: "evil.example", shownHost: "paypal.com" });
+  it("warns on host mismatch with and without scheme", () => {
+    expect(warns("https://evil.example/x", "https://paypal.com/login", "mismatch")).toMatchObject({
+      realHost: "evil.example",
+      shownHost: "paypal.com",
+    });
+    expect(warns("http://evil.example/", "www.bancogalicia.com.ar", "mismatch")).toMatchObject({
+      shownHost: "www.bancogalicia.com.ar",
+    });
   });
-  it("warns on host mismatch without scheme", () => {
-    const r = warns("http://evil.example/", "www.bancogalicia.com.ar", "mismatch");
-    expect(r).toMatchObject({ realHost: "evil.example", shownHost: "www.bancogalicia.com.ar" });
-  });
-  it("warns on lookalike registrable part", () => {
+  it("warns on lookalikes and sibling tenants", () => {
     warns("https://paypal.com.evil.example/", "paypal.com", "mismatch");
     warns("https://bancogalicia.com.ar.evil.com/", "www.bancogalicia.com.ar", "mismatch");
     warns("https://evil.com.ar/", "bank.com.ar", "mismatch");
+    warns("https://bob.github.io/", "alice.github.io", "mismatch");
+    warns("https://example.com/", "mail.example.com", "mismatch");
   });
-  it("is case-insensitive about hosts", () => {
-    safe("https://EXAMPLE.com/a", "Example.COM");
+  it("warns on trailing-dot and unicode lookalike text", () => {
+    warns("https://evil.example/", "paypal.com.", "mismatch");
+    warns("https://paypal.com/", "pаypal.com", "mismatch");
+  });
+  it("warns on hidden characters even when hosts match", () => {
+    warns("https://paypal.com/", "pay\u200Bpal.com", "hidden");
+    warns("https://paypal.com/", "\uFEFFhttps://paypal.com", "hidden");
+    warns("https://paypal.com/", "paypal\u00AD.com", "hidden");
   });
   it("warns on IPv4 and IPv6 literals", () => {
     warns("http://192.168.1.1/login", "Entrar", "ip");
@@ -59,11 +86,11 @@ describe("assessLink warnings", () => {
     warns("http://0300.0250.0001.0001/", "Entrar", "ip");
   });
   it("warns on userinfo faking a host", () => {
-    const r = warns("http://paypal.com@evil.example/", "paypal.com", "userinfo");
-    expect(r).toMatchObject({ realHost: "evil.example" });
+    expect(warns("http://paypal.com@evil.example/", "paypal.com", "userinfo")).toMatchObject({ realHost: "evil.example" });
     warns("https://user:pw@example.com/", "Entrar", "userinfo");
   });
   it("warns on punycode hosts", () => {
+    warns("https://bücher.example/", "bücher.example", "punycode");
     warns("https://xn--pypal-4ve.com/", "Entrar", "punycode");
     warns("https://xn--pypal-4ve.com/", "paypal.com");
   });
@@ -83,14 +110,64 @@ describe("assessLink safe cases", () => {
     safe("https://example.com/a", "Descargar informe.pdf");
     safe("https://cdn.example.com/f", "informe.pdf");
   });
-  it("matches hosts ignoring www and subdomains", () => {
+  it("matches same host, www and subdomain of shown", () => {
+    safe("https://EXAMPLE.com/a", "Example.COM");
     safe("https://www.example.com/a", "example.com");
     safe("https://example.com/a", "https://www.example.com/page");
     safe("https://mail.example.com/", "example.com");
     safe("https://www.bancogalicia.com.ar/x", "bancogalicia.com.ar");
+    safe("https://paypal.com/", "paypal.com.");
   });
   it("tolerates ports and malformed hrefs", () => {
     safe("https://example.com:8443/a", "https://example.com:8443/a");
     safe("not a url", "example.com");
+  });
+});
+
+const img = (alt: string | null) => ({ getAttribute: () => alt });
+const anchor = (innerText: string, alts: (string | null)[] = []) => ({
+  innerText,
+  querySelectorAll: () => alts.map(img),
+});
+
+describe("labelOf", () => {
+  it("uses rendered text", () => expect(labelOf(anchor("  paypal.com "))).toBe("paypal.com"));
+  it("falls back to alt text when no text", () => expect(labelOf(anchor("", ["paypal.com"]))).toBe("paypal.com"));
+  it("appends alt text to text", () => expect(labelOf(anchor("Ir", ["paypal.com", null, " "]))).toBe("Ir paypal.com"));
+  it("falls back to textContent without innerText", () => {
+    expect(labelOf({ textContent: " x.com ", querySelectorAll: () => [] })).toBe("x.com");
+  });
+  it("is empty for an image without alt", () => expect(labelOf(anchor("", [null]))).toBe(""));
+  it("feeds assessLink: image-only link with deceptive alt warns", () => {
+    warns("https://evil.example/", labelOf(anchor("", ["https://paypal.com"])), "mismatch");
+  });
+});
+
+describe("createLinkGate", () => {
+  it("opens safe links immediately", () => {
+    const open = vi.fn();
+    const g = createLinkGate(open);
+    g.handle("https://example.com/", "example.com");
+    expect(open).toHaveBeenCalledWith("https://example.com/");
+    expect(g.pending).toBeNull();
+  });
+  it("does not open a deceptive link before confirmation", () => {
+    const open = vi.fn();
+    const g = createLinkGate(open);
+    g.handle("https://evil.example/", "paypal.com");
+    expect(open).not.toHaveBeenCalled();
+    expect(g.pending).toMatchObject({ realHost: "evil.example", shownHost: "paypal.com" });
+    g.confirm();
+    expect(open).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledWith("https://evil.example/");
+    expect(g.pending).toBeNull();
+  });
+  it("cancel never opens", () => {
+    const open = vi.fn();
+    const g = createLinkGate(open);
+    g.handle("https://evil.example/", "paypal.com");
+    g.cancel();
+    g.confirm();
+    expect(open).not.toHaveBeenCalled();
   });
 });

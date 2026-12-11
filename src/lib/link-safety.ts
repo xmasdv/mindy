@@ -1,10 +1,10 @@
 // Deceptive-link detection for the reader. Pure: no DOM, no I/O.
 
+export type LinkWarnReason = "mismatch" | "ip" | "userinfo" | "punycode" | "hidden";
+
 export type LinkAssessment =
   | { safe: true }
   | { safe: false; warn: true; reason: LinkWarnReason; realHost: string; shownHost: string };
-
-export type LinkWarnReason = "mismatch" | "ip" | "userinfo" | "punycode";
 
 // Text such as "informe.pdf" looks like a domain; these suffixes are files, not TLDs.
 const FILE_SUFFIXES = new Set([
@@ -12,26 +12,49 @@ const FILE_SUFFIXES = new Set([
   "svg", "html", "htm", "exe", "msi", "mp3", "mp4", "json", "xml", "js", "css", "rtf", "md", "py", "ts",
 ]);
 
-const URL_TEXT = /^(?:https?:\/\/)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})(?::\d+)?(?:[/?#]\S*)?$/i;
+// Zero-width, soft hyphen, word joiner, BOM and bidi controls.
+const HIDDEN_CHARS = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u00AD]/g;
 
-/** Host of text that looks like a URL/domain (scheme optional), lowercase, or null. */
-export function hostFromText(text: string): string | null {
-  const m = URL_TEXT.exec(text.trim());
-  if (!m) return null;
-  const host = m[1].toLowerCase();
-  const tld = host.slice(host.lastIndexOf(".") + 1);
-  if (FILE_SUFFIXES.has(tld) && !/^https?:\/\//i.test(text.trim()) && !host.startsWith("www.")) return null;
-  return host;
+const URL_TEXT =
+  /^(?:https?:\/\/)?((?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,}\.?)(?::\d+)?(?:[/?#]\S*)?$/iu;
+
+export interface ShownHost {
+  /** Lowercase ASCII (punycode) host without trailing dot. */
+  host: string;
+  /** The token contained invisible/format characters. */
+  hidden: boolean;
 }
 
-/** Registrable part: last two labels, or three under a 2-letter ccTLD with a short SLD (com.ar, co.uk). */
-export function registrable(host: string): string {
-  const labels = host.toLowerCase().replace(/^www\./, "").split(".");
-  const n = labels.length;
-  if (n <= 2) return labels.join(".");
-  const sld = labels[n - 2];
-  const three = labels[n - 1].length === 2 && ["com", "co", "net", "org", "gov", "edu", "ac", "or", "ne", "go"].includes(sld);
-  return labels.slice(three ? -3 : -2).join(".");
+/** Host of text that looks like a URL/domain (scheme optional), or null. */
+export function shownHostFromText(text: string): ShownHost | null {
+  const trimmed = text.trim();
+  const cleaned = trimmed.replace(HIDDEN_CHARS, "").trim();
+  const hidden = text.replace(HIDDEN_CHARS, "").length !== text.length;
+  const m = URL_TEXT.exec(cleaned);
+  if (!m) return null;
+  let host = m[1].toLowerCase().replace(/\.$/, "");
+  const tld = host.slice(host.lastIndexOf(".") + 1);
+  if (FILE_SUFFIXES.has(tld) && !/^https?:\/\//i.test(cleaned) && !host.startsWith("www.")) return null;
+  try {
+    host = new URL("http://" + host).hostname;
+  } catch {
+    return null;
+  }
+  return { host, hidden };
+}
+
+/** Back-compat helper: ASCII host of URL-like text, or null. */
+export function hostFromText(text: string): string | null {
+  return shownHostFromText(text)?.host ?? null;
+}
+
+const stripWww = (h: string) => h.replace(/^www\./, "");
+
+/** Same host, or `real` is a subdomain of `shown` (leading "www." ignored on both). */
+export function hostsCompatible(shown: string, real: string): boolean {
+  const s = stripWww(shown.toLowerCase().replace(/\.$/, ""));
+  const r = stripWww(real.toLowerCase().replace(/\.$/, ""));
+  return r === s || r.endsWith("." + s);
 }
 
 function isIpHost(hostname: string): boolean {
@@ -47,14 +70,55 @@ export function assessLink(href: string, visibleText: string): LinkAssessment {
     return { safe: true };
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return { safe: true };
-  const realHost = url.hostname.toLowerCase();
-  const shown = hostFromText(visibleText);
-  const shownHost = shown ?? visibleText.trim().slice(0, 80);
+  const realHost = url.hostname.toLowerCase().replace(/\.$/, "");
+  const shown = shownHostFromText(visibleText);
+  const shownHost = shown?.host ?? visibleText.replace(HIDDEN_CHARS, "").trim().slice(0, 80);
   const warn = (reason: LinkWarnReason): LinkAssessment => ({ safe: false, warn: true, reason, realHost, shownHost });
 
   if (url.username || url.password) return warn("userinfo");
   if (isIpHost(realHost)) return warn("ip");
   if (realHost.split(".").some((l) => l.startsWith("xn--"))) return warn("punycode");
-  if (shown && registrable(shown) !== registrable(realHost)) return warn("mismatch");
+  if (shown?.hidden) return warn("hidden");
+  if (shown && !hostsCompatible(shown.host, realHost)) return warn("mismatch");
   return { safe: true };
+}
+
+export interface LabelSource {
+  innerText?: string;
+  textContent?: string | null;
+  querySelectorAll(selector: string): ArrayLike<{ getAttribute(name: string): string | null }>;
+}
+
+/** Rendered label of an anchor: innerText plus the alt text of images inside (alt only when no text). */
+export function labelOf(a: LabelSource): string {
+  const text = (a.innerText ?? a.textContent ?? "").trim();
+  const alts = Array.from(a.querySelectorAll("img"))
+    .map((i) => (i.getAttribute("alt") ?? "").trim())
+    .filter(Boolean);
+  return [text, ...alts].filter(Boolean).join(" ");
+}
+
+/** Click gate: opens safe links at once; deceptive ones wait for confirm(). */
+export function createLinkGate(open: (href: string) => void) {
+  let pending: { href: string; shownHost: string; realHost: string } | null = null;
+  return {
+    get pending() {
+      return pending;
+    },
+    handle(href: string, label: string) {
+      const v = assessLink(href, label);
+      if (v.safe) {
+        pending = null;
+        open(href);
+      } else pending = { href, shownHost: v.shownHost, realHost: v.realHost };
+    },
+    confirm() {
+      const p = pending;
+      pending = null;
+      if (p) open(p.href);
+    },
+    cancel() {
+      pending = null;
+    },
+  };
 }

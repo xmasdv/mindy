@@ -3,7 +3,7 @@
   import { toasts } from "#lib/toast.svelte";
   import { allowsFrameContextMenu } from "#lib/folder-actions";
   import { applyZoomAction, loadZoom, saveZoom, zoomKeyAction, zoomWheelAction, ZOOM_DEFAULT, type ZoomAction } from "#lib/reader-zoom";
-  import { assessLink } from "#lib/link-safety";
+  import { createLinkGate, labelOf } from "#lib/link-safety";
   import LinkWarningDialog from "./LinkWarningDialog.svelte";
   import { createHeightGuard, createMeasureScheduler, frameHeight } from "#lib/frame-size";
 
@@ -44,7 +44,7 @@
 
   const srcdoc = $derived(
     `<!doctype html><html><head><meta charset="utf-8">` +
-      `<meta name="color-scheme" content="light"><style>${BASE_STYLE}</style></head>` +
+      `<meta name="color-scheme" content="light"><base target="_blank"><style>${BASE_STYLE}</style></head>` +
       `<body>${html}</body></html>`,
   );
 
@@ -80,10 +80,64 @@
       .catch(() => toasts.error("Could not open the link."));
   }
 
+  const gate = createLinkGate(open);
+
   function confirmOpen() {
-    const p = pending;
+    gate.confirm();
     pending = null;
-    if (p) open(p.href);
+  }
+
+  // Delegated link interception. Installed as soon as the srcdoc document exists (not only on load),
+  // so no click can navigate before the check; idempotent per document.
+  let guardedDoc: Document | null = null;
+  let guardCleanup: (() => void) | null = null;
+  let earlyRaf = 0;
+
+  function installLinkGuards(doc: Document) {
+    if (guardedDoc === doc) return;
+    guardCleanup?.();
+    guardedDoc = doc;
+    const onclick = (event: MouseEvent) => {
+      const a = linkFrom(event.target);
+      if (!a) return;
+      event.preventDefault();
+      const href = a.getAttribute("href") ?? "";
+      if (href.startsWith("#")) {
+        doc.getElementById(href.slice(1))?.scrollIntoView();
+        return;
+      }
+      gate.handle(a.href, labelOf(a as unknown as Parameters<typeof labelOf>[0]));
+      pending = gate.pending;
+    };
+    // Show the real destination on hover (delegated from the parent; the frame runs no scripts).
+    const onover = (event: MouseEvent) => {
+      const a = linkFrom(event.target);
+      if (a && !a.hasAttribute("title") && !(a.getAttribute("href") ?? "").startsWith("#")) a.title = a.href;
+    };
+    doc.addEventListener("click", onclick, true);
+    doc.addEventListener("auxclick", onclick, true);
+    doc.addEventListener("mouseover", onover);
+    guardCleanup = () => {
+      doc.removeEventListener("click", onclick, true);
+      doc.removeEventListener("auxclick", onclick, true);
+      doc.removeEventListener("mouseover", onover);
+      guardedDoc = null;
+    };
+  }
+
+  // After srcdoc is set the frame's document is replaced; poll per frame until the new one exists.
+  function watchForDocument() {
+    cancelAnimationFrame(earlyRaf);
+    let tries = 0;
+    const tick = () => {
+      const doc = frame?.contentDocument;
+      if (doc && doc.location?.href === "about:srcdoc" && doc.documentElement) {
+        installLinkGuards(doc);
+        return;
+      }
+      if (++tries < 600) earlyRaf = requestAnimationFrame(tick);
+    };
+    earlyRaf = requestAnimationFrame(tick);
   }
 
   let zoom = $state(loadZoom());
@@ -138,32 +192,12 @@
     cleanup?.();
     const doc = frame.contentDocument;
     if (!doc) return;
-    const onclick = (event: MouseEvent) => {
-      const a = linkFrom(event.target);
-      if (!a) return;
-      event.preventDefault();
-      const href = a.getAttribute("href") ?? "";
-      if (href.startsWith("#")) {
-        doc.getElementById(href.slice(1))?.scrollIntoView();
-        return;
-      }
-      const verdict = assessLink(a.href, a.textContent ?? "");
-      if (verdict.safe) open(a.href);
-      else pending = { href: a.href, shownHost: verdict.shownHost, realHost: verdict.realHost };
-    };
-    // Show the real destination on hover (delegated from the parent; the frame runs no scripts).
-    const onover = (event: MouseEvent) => {
-      const a = linkFrom(event.target);
-      if (a && !a.hasAttribute("title") && !(a.getAttribute("href") ?? "").startsWith("#")) a.title = a.href;
-    };
-    doc.addEventListener("mouseover", onover);
+    installLinkGuards(doc);
     // The page-level suppression does not reach this document: keep the native menu only to copy selected text.
     const oncontext = (event: MouseEvent) => {
       if (!allowsFrameContextMenu(doc.getSelection()?.toString() ?? "")) event.preventDefault();
     };
     doc.addEventListener("contextmenu", oncontext);
-    doc.addEventListener("click", onclick);
-    doc.addEventListener("auxclick", onclick);
     doc.addEventListener("wheel", onWheel, { passive: false });
     doc.addEventListener("keydown", onKey);
     applyZoom();
@@ -185,10 +219,7 @@
     measure();
     cleanup = () => {
       observer.disconnect();
-      doc.removeEventListener("mouseover", onover);
       doc.removeEventListener("contextmenu", oncontext);
-      doc.removeEventListener("click", onclick);
-      doc.removeEventListener("auxclick", onclick);
       doc.removeEventListener("wheel", onWheel);
       doc.removeEventListener("keydown", onKey);
       doc.removeEventListener("load", late, true);
@@ -198,10 +229,13 @@
 
   $effect(() => {
     void srcdoc;
+    watchForDocument();
     height = INITIAL_HEIGHT;
     guard.reset(INITIAL_HEIGHT);
     return () => {
       scheduler.cancel();
+      cancelAnimationFrame(earlyRaf);
+      guardCleanup?.();
       cleanup?.();
       cleanup = null;
     };
@@ -224,7 +258,10 @@
     shownHost={pending.shownHost}
     realHost={pending.realHost}
     onconfirm={confirmOpen}
-    oncancel={() => (pending = null)}
+    oncancel={() => {
+      gate.cancel();
+      pending = null;
+    }}
   />
 {/if}
 </div>
