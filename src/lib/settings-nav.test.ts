@@ -22,12 +22,14 @@ describe("settings navigation", () => {
 
   it("moves with arrow keys, wrapping at the ends", () => {
     expect(moveCategory("general", "ArrowDown")).toBe("appearance");
-    expect(moveCategory("general", "ArrowUp")).toBe("about");
-    expect(moveCategory("about", "ArrowDown")).toBe("general");
-    expect(moveCategory("reading", "Home")).toBe("general");
+    expect(moveCategory("accounts", "ArrowDown")).toBe("general");
+    expect(moveCategory("accounts", "ArrowUp")).toBe("about");
+    expect(moveCategory("about", "ArrowDown")).toBe("accounts");
+    expect(moveCategory("reading", "Home")).toBe("accounts");
     expect(moveCategory("reading", "End")).toBe("about");
     expect(moveCategory("reading", "Enter")).toBeNull();
-    expect(SETTINGS_CATEGORIES).toHaveLength(9);
+    expect(SETTINGS_CATEGORIES[0]).toBe("accounts");
+    expect(SETTINGS_CATEGORIES).toHaveLength(10);
     expect(isSettingsCategory("about")).toBe(true);
   });
 });

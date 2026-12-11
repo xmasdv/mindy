@@ -45,6 +45,27 @@ pub struct Account {
     /// the automatic mode: a live IDLE connection. User-entered setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_minutes: Option<u32>,
+    /// Which keychain entry holds the account's secret: 0 is the legacy entry
+    /// named by the account id; n > 0 is `<id>#v<n>`. A password change
+    /// writes the next version before the settings point at it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub credential_version: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl Account {
+    /// The credential-store key of this account's secret at `version`.
+    pub fn secret_key_at(&self, version: u32) -> String {
+        if version == 0 { self.id.clone() } else { format!("{}#v{version}", self.id) }
+    }
+
+    /// The credential-store key of the active secret.
+    pub fn secret_key(&self) -> String {
+        self.secret_key_at(self.credential_version)
+    }
 }
 
 /// The periodic check intervals an account may choose, in minutes.
@@ -69,6 +90,33 @@ impl std::fmt::Debug for NewPasswordAccount {
             .field("email", &self.email)
             .field("username", &self.username)
             .field("password", &"<redacted>")
+            .field("imap", &self.imap)
+            .field("smtp", &self.smtp)
+            .finish()
+    }
+}
+
+/// Input for editing an account. `password` is only sent when the user typed
+/// a new one; blank or absent keeps the stored secret. The e-mail address and
+/// the sign-in method never change.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountUpdate {
+    pub id: String,
+    pub display_name: String,
+    pub username: String,
+    pub password: Option<String>,
+    pub imap: ServerConfig,
+    pub smtp: ServerConfig,
+}
+
+impl std::fmt::Debug for AccountUpdate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountUpdate")
+            .field("id", &self.id)
+            .field("display_name", &self.display_name)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
             .field("imap", &self.imap)
             .field("smtp", &self.smtp)
             .finish()

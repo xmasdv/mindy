@@ -216,6 +216,8 @@ pub fn run() {
             commands::discover_mail_settings,
             commands::add_password_account,
             commands::add_google_account,
+            commands::update_account,
+            commands::reorder_accounts,
             commands::remove_account,
             commands::set_check_interval,
             commands::list_folders,

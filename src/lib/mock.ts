@@ -1,6 +1,7 @@
 // Dev-only in-memory backend used when the UI runs in a plain browser (no Tauri).
 // Loaded lazily by api.ts only when `window.__TAURI_INTERNALS__` is absent and in dev mode.
 import type {
+  AccountUpdateInput,
   Account,
   Address,
   DraftDetail,
@@ -299,6 +300,28 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       };
       accounts.push(account);
       return account;
+    }
+    case "update_account": {
+      const input = args.input as AccountUpdateInput;
+      const account = accounts.find((a) => a.id === input.id);
+      if (!account) throw "Account not found";
+      if (input.password === "wrong") throw "Sign-in failed: authentication failed";
+      account.displayName = input.displayName;
+      if (account.auth === "password") {
+        account.username = input.username;
+        account.imap = input.imap;
+        account.smtp = input.smtp;
+      }
+      return account;
+    }
+    case "reorder_accounts": {
+      const ids = args.ids as string[];
+      if (new Set(ids).size !== ids.length) throw "Duplicate account in the new order";
+      if (ids.some((id) => !accounts.some((a) => a.id === id))) throw "Unknown account in the new order";
+      if (ids.length !== accounts.length) throw "The new order must list every account";
+      const next = ids.map((id) => accounts.find((a) => a.id === id)!);
+      accounts.splice(0, accounts.length, ...next);
+      return [...accounts];
     }
     case "remove_account": {
       const i = accounts.findIndex((a) => a.id === args.accountId);

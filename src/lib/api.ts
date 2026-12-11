@@ -18,6 +18,7 @@ import type {
   NewMailEvent,
   WatcherStatusEvent,
   NewPasswordAccount,
+  AccountUpdateInput,
   OpenMessageTarget,
   OutgoingMessage,
   AttachmentFile,
@@ -81,6 +82,10 @@ export const api = {
   addPasswordAccount: (input: NewPasswordAccount) => call<Account>("add_password_account", { input }),
   addGoogleAccount: (loginHint?: string) =>
     call<Account>("add_google_account", { loginHint: loginHint || null }),
+  /** Saves an account edit; a changed server, username or password is tested by signing in first. */
+  updateAccount: (input: AccountUpdateInput) => call<Account>("update_account", { input }),
+  /** `ids` must list every account once, in the new order. */
+  reorderAccounts: (ids: string[]) => call<Account[]>("reorder_accounts", { ids }),
   removeAccount: (accountId: string) => call<null>("remove_account", { accountId }),
   listFolders: (accountId: string) => call<Folder[]>("list_folders", { accountId }),
   createFolder: (accountId: string, name: string) => call<null>("create_folder", { accountId, name }),
