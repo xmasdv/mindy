@@ -10,8 +10,8 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use tokio::sync::Mutex;
 
-use crate::error::{AppError, AppResult, invalid};
-use crate::host_guard::{self, HostGuard};
+use crate::error::{AppError, AppResult, NetCause, invalid};
+use crate::host_guard::HostGuard;
 use crate::imap::{self, Credential, ImapSession};
 use crate::keychain::SecretStore;
 use crate::model::{Account, AccountUpdate, AuthMethod};
@@ -195,7 +195,10 @@ impl AppState {
         if let Some(m) = minutes
             && !crate::model::CHECK_CHOICES.contains(&m)
         {
-            return Err(AppError::Invalid("Choose 1, 3, 5 or 10 minutes".into()));
+            return Err(AppError::rejected(
+                invalid::CHECK_MINUTES,
+                "Choose 1, 3, 5 or 10 minutes",
+            ));
         }
         let mut accounts = self.accounts.lock().await;
         let mut next = accounts.clone();
@@ -203,6 +206,26 @@ impl AppState {
             .find(|a| a.id == account_id)
             .ok_or(AppError::AccountNotFound)?
             .check_minutes = minutes;
+        self.store.save(&next)?;
+        *accounts = next;
+        Ok(())
+    }
+
+    /// Adopts the authserv-id a listing learned (see `trusted::learn_authserv`),
+    /// unless one is already known. `listed` is the account as the listing saw
+    /// it: when its mail server has been edited since, the id belongs to the old
+    /// server and is dropped.
+    pub async fn learn_authserv(&self, listed: &Account, authserv: &str) -> AppResult<()> {
+        let mut accounts = self.accounts.lock().await;
+        let mut next = accounts.clone();
+        let account = next
+            .iter_mut()
+            .find(|a| a.id == listed.id)
+            .ok_or(AppError::AccountNotFound)?;
+        if account.authserv_id.is_some() || account.imap != listed.imap {
+            return Ok(());
+        }
+        account.authserv_id = Some(authserv.to_owned());
         self.store.save(&next)?;
         *accounts = next;
         Ok(())
@@ -298,6 +321,11 @@ impl AppState {
             updated.credential_version = current.credential_version;
             updated.check_minutes = current.check_minutes;
             updated.special_folders = current.special_folders.clone();
+            // The id names the old mail server's own header; another server needs learning again.
+            updated.authserv_id = current
+                .authserv_id
+                .clone()
+                .filter(|_| updated.imap == current.imap);
             let mut new_key = None;
             if let Some(new_secret) = &password {
                 updated.credential_version = current.credential_version + 1;
@@ -358,9 +386,6 @@ impl AppState {
     pub async fn remove_account(&self, account_id: &str) -> AppResult<()> {
         {
             let mut accounts = self.accounts.lock().await;
-            if !accounts.iter().any(|a| a.id == account_id) {
-                return Err(AppError::AccountNotFound);
-            }
             let account = accounts
                 .iter()
                 .find(|a| a.id == account_id)
@@ -489,9 +514,9 @@ impl AppState {
 
     /// The server's identity for connection limits: its first resolved
     /// address, so accounts on different names of one server share limits.
-    async fn host_key(account: &Account) -> String {
-        let host = account.imap.host.to_lowercase();
-        let lookup = tokio::net::lookup_host((host.clone(), account.imap.port));
+    async fn host_key(host: &str, port: u16) -> String {
+        let host = host.trim().to_lowercase();
+        let lookup = tokio::net::lookup_host((host.clone(), port));
         let resolved = match tokio::time::timeout(Duration::from_secs(5), lookup).await {
             Ok(Ok(addrs)) => addrs.map(|a| a.ip().to_string()).min(),
             _ => None,
@@ -501,7 +526,22 @@ impl AppState {
 
     /// How long Mindy will not open connections for this account's server.
     pub async fn host_wait(&self, account: &Account) -> Option<Duration> {
-        self.guard.wait(&Self::host_key(account).await)
+        self.guard
+            .wait(&Self::host_key(&account.imap.host, account.imap.port).await)
+    }
+
+    /// Runs one SMTP attempt (connect, sign in, send or test) as a counted
+    /// attempt on the SMTP server's own limits: a server that does not answer
+    /// backs its host off, and a paused host is not contacted at all. The key
+    /// is separate from the IMAP one, so sending never uses up the IMAP budget.
+    pub async fn smtp_attempt<T>(
+        &self,
+        account: &Account,
+        attempt: impl std::future::Future<Output = AppResult<T>>,
+    ) -> AppResult<T> {
+        let host = account.smtp.host.trim();
+        let key = format!("smtp:{}", Self::host_key(host, account.smtp.port).await);
+        self.guard.run(&key, host, attempt).await
     }
 
     /// Every new IMAP connection goes through here: it is counted against
@@ -512,16 +552,15 @@ impl AppState {
         account: &Account,
         credential: &Credential,
     ) -> AppResult<ImapSession> {
-        let key = Self::host_key(account).await;
+        let key = Self::host_key(&account.imap.host, account.imap.port).await;
         let attempt = async {
             tokio::time::timeout(CONNECT_LIMIT, imap::connect(account, credential))
                 .await
                 .unwrap_or_else(|_| {
-                    Err(AppError::Network(format!(
-                        "{} {}",
-                        account.imap.host,
-                        host_guard::NO_ANSWER
-                    )))
+                    Err(AppError::network(
+                        NetCause::NoAnswer,
+                        format!("{} did not answer", account.imap.host),
+                    ))
                 })
         };
         let result = self.guard.run(&key, &account.imap.host, attempt).await;
@@ -631,6 +670,7 @@ mod tests {
             check_minutes: None,
             special_folders: Default::default(),
             credential_version: 0,
+            authserv_id: None,
         }
     }
 
@@ -706,7 +746,10 @@ mod tests {
 
         let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
         let err = state.set_check_minutes("a1", Some(2)).await.unwrap_err();
-        assert_eq!(err.to_string(), "Choose 1, 3, 5 or 10 minutes");
+        assert!(
+            matches!(err, AppError::Rejected { code: invalid::CHECK_MINUTES, .. }),
+            "{err}"
+        );
         assert!(matches!(
             state.set_check_minutes("zz", Some(1)).await,
             Err(AppError::AccountNotFound)
@@ -727,7 +770,7 @@ mod tests {
             .await
             .unwrap();
         let mut mapping = crate::model::SpecialFolders::default();
-        assert!(mapping.set("trash", Some("Basura".into())));
+        assert!(mapping.set(crate::model::SpecialRole::Trash, Some("Basura".into())));
         state
             .set_special_folders("a1", mapping.clone())
             .await
@@ -744,7 +787,7 @@ mod tests {
         ));
         // One folder for two roles is refused and the stored mapping stays as it was.
         let mut twice = mapping.clone();
-        assert!(twice.set("drafts", Some("Basura".into())));
+        assert!(twice.set(crate::model::SpecialRole::Drafts, Some("Basura".into())));
         let err = state.set_special_folders("a1", twice).await.unwrap_err();
         assert!(
             matches!(err, AppError::Rejected { code: invalid::SPECIAL_FOLDER_DUPLICATE, ref message } if message.contains("Basura") && message.contains("more than one role")),

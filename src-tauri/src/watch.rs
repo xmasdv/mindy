@@ -1882,7 +1882,7 @@ mod tests {
     async fn the_watcher_sends_junk_mail_to_the_folder_the_account_mapped() {
         // The watcher's triage resolves Junk through the account's manual mapping, never a default.
         let mut mapping = crate::model::SpecialFolders::default();
-        assert!(mapping.set("junk", Some("Basura".into())));
+        assert!(mapping.set(crate::model::SpecialRole::Junk, Some("Basura".into())));
         let mut junk_bob = move_bob_rule();
         junk_bob.actions = vec![crate::rules::Action::Junk];
         let log = Arc::new(Mutex::new(Vec::new()));

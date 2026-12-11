@@ -52,7 +52,7 @@ export const API_COMMANDS = [
   "export_message",
   "list_trusted_senders",
   "trust_sender",
-  "untrust_sender",
+  "untrust_senders",
   "set_flag",
   "move_messages",
   "move_across_accounts",

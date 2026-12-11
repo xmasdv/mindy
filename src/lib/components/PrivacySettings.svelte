@@ -52,7 +52,7 @@
 
   async function removeSender(email: string) {
     removing = email;
-    await mail.untrustSender(email);
+    await mail.untrustSenders([email]);
     removing = null;
     if (mail.trustedSenders.includes(email)) return;
     toasts.countdown(
@@ -77,12 +77,8 @@
     if (!all.length) return;
     busy = true;
     try {
-      for (const email of all.slice(0, -1)) await api.untrustSender(email);
-      // The store method also drops cached message details and reloads the list.
-      await mail.untrustSender(all[all.length - 1]);
-    } catch (e) {
-      toasts.error(tr(`Could not remove senders: ${userMessage(e)}`, `No se pudieron quitar los remitentes: ${userMessage(e)}`));
-      await mail.loadTrustedSenders();
+      // One call for all of them (it reports its own failure); the store method also drops the cached message details.
+      await mail.untrustSenders(all);
     } finally {
       busy = false;
       confirmingAll = false;

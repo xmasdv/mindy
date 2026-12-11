@@ -360,7 +360,7 @@ class MailStore {
   showRemoteImages() { return reader.showRemoteImages(this); }
   loadTrustedSenders() { return reader.loadTrustedSenders(this); }
   trustSender(email: string) { return reader.trustSender(this, email); }
-  untrustSender(email: string) { return reader.untrustSender(this, email); }
+  untrustSenders(emails: string[]) { return reader.untrustSenders(this, emails); }
   saveAttachment(ref: MessageRef, index: number) { return reader.saveAttachment(this, ref, index); }
   openAttachment(ref: MessageRef, index: number, size = 0) { return reader.openAttachment(this, ref, index, size); }
 

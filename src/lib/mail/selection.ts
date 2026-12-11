@@ -1,89 +1,102 @@
 // Selection, anchor, cursor, the quick filter and the context-menu target. All of them hold row ids
-// (= refs); `replaceRows` (list.ts) drops whatever no longer exists after any list replacement.
+// (= `refKey`s); `replaceRows` (list.ts) drops whatever no longer exists after any list replacement.
+import { SvelteSet } from "svelte/reactivity";
 import { selectRow as selectInList } from "../selection";
 import { actionRows, filterMessages, type QuickFilter } from "../list-actions";
-import type { MessageSummary } from "../types";
+import type { ListRow } from "../types";
 import type { MailStore } from "../store.svelte";
-import { rowKey } from "./rows";
+import { isActionable } from "./rows";
 
 /** The loaded messages after the quick filter; the open message stays so it does not vanish when read. */
-export function visibleMessages(s: MailStore): MessageSummary[] {
-  return filterMessages(s.messages, s.quickFilter, (m) => s.openKey !== null && rowKey(m) === s.openKey);
+export function visibleMessages(s: MailStore): ListRow[] {
+  return filterMessages(s.messages, s.quickFilter, (m) => s.openKey !== null && m.id === s.openKey);
+}
+
+/** Replaces the selection (always a new set, so readers of `s.selected` react). */
+export function setSelected(s: MailStore, ids: Iterable<string>) {
+  s.selected = new SvelteSet(ids);
+}
+
+/** Keeps only the selected rows that satisfy `keep`. */
+export function retainSelected(s: MailStore, keep: (id: string) => boolean) {
+  if ([...s.selected].some((id) => !keep(id))) setSelected(s, [...s.selected].filter(keep));
 }
 
 export function setQuickFilter(s: MailStore, filter: QuickFilter) {
   s.quickFilter = filter;
-  const visible = new Set(visibleMessages(s).map(rowKey));
-  s.selectedRows = s.selectedRows.filter((key) => visible.has(key));
+  const visible = new Set(visibleMessages(s).map((m) => m.id));
+  retainSelected(s, (id) => visible.has(id));
   if (s.selectionAnchor !== null && !visible.has(s.selectionAnchor)) s.selectionAnchor = null;
   if (s.cursorKey !== null && !visible.has(s.cursorKey)) s.cursorKey = null;
 }
 
 export function selectAllVisible(s: MailStore) {
-  const keys = visibleMessages(s).map(rowKey);
-  s.selectedRows = keys;
-  s.selectionAnchor = keys[0] ?? null;
+  const ids = s.visibleMessages.map((m) => m.id);
+  setSelected(s, ids);
+  s.selectionAnchor = ids[0] ?? null;
 }
 
 export function clearSelection(s: MailStore) {
-  s.selectedRows = [];
+  setSelected(s, []);
   s.selectionAnchor = null;
 }
 
-export function selectRow(s: MailStore, key: number, toggle: boolean, range: boolean) {
-  const next = selectInList(visibleMessages(s).map(rowKey), s.selectedRows, s.selectionAnchor, key, toggle, range);
-  s.selectedRows = next.selected;
+export function selectRow(s: MailStore, key: string, toggle: boolean, range: boolean) {
+  const next = selectInList(s.visibleMessages.map((m) => m.id), s.selected, s.selectionAnchor, key, toggle, range, s.visibleIndex);
+  setSelected(s, next.selected);
   s.selectionAnchor = next.anchor;
 }
 
-export function clickRow(s: MailStore, key: number, toggle: boolean, range: boolean) {
+export function clickRow(s: MailStore, key: string, toggle: boolean, range: boolean) {
   if (toggle || range) {
     // Ctrl+click after opening a message selects both, as in desktop mail clients.
     const opened = s.openKey;
-    if (toggle && !s.selectedRows.length && opened !== null && opened !== key) s.selectedRows = [opened];
+    if (toggle && !s.selected.size && opened !== null && opened !== key) setSelected(s, [opened]);
     selectRow(s, key, toggle, range);
     return;
   }
   // A plain click only opens the message; it never starts a multi-selection.
-  s.selectedRows = [];
+  setSelected(s, []);
   s.selectionAnchor = key;
   void s.open(key);
 }
 
 export function moveCursor(s: MailStore, delta: number) {
-  const visible = visibleMessages(s);
+  const visible = s.visibleMessages;
   if (!visible.length) return;
-  const i = visible.findIndex((m) => rowKey(m) === s.cursorKey);
+  const i = s.cursorKey === null ? -1 : (s.visibleIndex.get(s.cursorKey) ?? -1);
   const next = i < 0 ? (delta > 0 ? 0 : visible.length - 1) : Math.min(visible.length - 1, Math.max(0, i + delta));
-  s.cursorKey = rowKey(visible[next]);
+  s.cursorKey = visible[next].id;
   if (next >= visible.length - 5) void s.loadMore();
 }
 
-/** The single account all given rows belong to, or null. */
-export function rowsAccount(s: MailStore, keys: number[]): string | null {
+/** The single account all given rows belong to, or null (a row that is not live belongs to no action). */
+export function rowsAccount(s: MailStore, keys: string[]): string | null {
   const accounts = new Set<string>();
   for (const key of keys) {
-    const ref = s.find(key)?.ref;
-    if (!ref || s.find(key)?.cached) return null;
-    accounts.add(ref.accountId);
+    const row = s.find(key);
+    if (!isActionable(row)) return null;
+    accounts.add(row.ref.accountId);
   }
   return accounts.size === 1 ? [...accounts][0] : null;
 }
 
-/** Context menu on a row: acts on the selection when the row is part of it, else on that row. */
-export function openMenu(s: MailStore, x: number, y: number, key: number) {
+/**
+ * Context menu on a row: acts on the selection when the row is part of it, else on that row.
+ * `at` is where the pointer was; `null` anchors the menu to the row's element (the keyboard).
+ */
+export function openMenu(s: MailStore, at: { x: number; y: number } | null, key: string) {
   s.cursorKey = key;
-  const m = s.find(key);
-  if (!m?.ref || m.cached) return; // display-only until the server list replaces it
+  if (!isActionable(s.find(key))) return; // display-only until the server list replaces it
   s.loadMissingFolders();
-  s.menu = { x, y, rows: actionRows(key, s.selectedRows) };
+  s.menu = { at, rows: actionRows(key, s.selected) };
 }
 
 export function closeMenu(s: MailStore) {
   s.menu = null;
 }
 
-/** Ctrl+Shift+V: asks the list to open its "Move to…" menu on the cursor row. */
+/** Ctrl+Shift+V: the context menu on the cursor row, anchored to that row. */
 export function requestMoveMenu(s: MailStore) {
-  if (s.cursorKey !== null) s.moveMenuRequest = { row: s.cursorKey };
+  if (s.cursorKey !== null) openMenu(s, null, s.cursorKey);
 }

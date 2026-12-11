@@ -51,7 +51,7 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Signatures and identities | Several named HTML signatures with inline images, a default per account, and sender aliases with optional Reply-To. |
 | Undo send | Sending waits five seconds before SMTP is contacted; undo or close the composer to cancel. |
 | Recipient suggestions | To, Cc and Bcc suggest addresses from messages loaded this session (memory only). |
-| Triage | Flags, multi-select, move, drag and drop to folders (also across accounts), archive, **Es spam / No es spam**, delete (to Trash; permanent deletes always ask for confirmation). |
+| Triage | Flags, multi-select, move, drag and drop to folders (also across accounts), archive, **Report spam / Not spam**, delete (to Trash; permanent deletes always ask for confirmation). |
 | Rules | Message rules applied by Mindy while it is open. |
 | Sender logos | Brand logos (BIMI and site icon) cached per domain, with initials as fallback; can be turned off. |
 | Print and export | Print or save as PDF through the system dialog (remote content always blocked) and export the original message as `.eml`. |
@@ -95,15 +95,7 @@ Gmail sign-in is only available in builds that embed a Google OAuth client, and 
 
 1. Install **Visual Studio 2022 Build Tools** with the **Desktop development with C++** workload (MSVC v143 toolset and a Windows 10/11 SDK).
 2. Ensure the WebView2 runtime is installed (included in Windows 11).
-3. Run cargo and Tauri **through the MSVC environment**. Git Bash ships a coreutils `link` that shadows the MSVC linker and breaks Rust builds. Either use PowerShell or the helper at the repository root:
-
-```bat
-build-env.cmd npm install
-build-env.cmd npm run tauri dev
-build-env.cmd npm run tauri build
-```
-
-`build-env.cmd` loads `vcvars64.bat` from the default VS 2022 Build Tools path and then runs the command you pass. If you installed Visual Studio elsewhere, edit the path inside the script.
+3. Run cargo and Tauri **through the MSVC environment**. Git Bash ships a coreutils `link` that shadows the MSVC linker and breaks Rust builds. Use PowerShell (or the *Developer PowerShell for VS 2022*), or load `vcvars64.bat` from your Visual Studio 2022 Build Tools in the shell before running `npm run tauri dev` or `npm run tauri build`.
 
 ### macOS
 
@@ -128,8 +120,11 @@ npm run tauri dev                                   # desktop app with hot reloa
 npm run dev                                         # UI only in a browser, with a mock backend
 npm test                                            # frontend unit tests (Vitest)
 npm run check                                       # Svelte and TypeScript checks
+npm run lint                                        # ESLint (no warnings allowed)
 npm run build                                       # production frontend build
-cargo test --manifest-path src-tauri/Cargo.toml     # backend tests
+cargo fmt --check --manifest-path src-tauri/Cargo.toml                                   # Rust formatting
+cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings  # Rust lints
+cargo test --locked --manifest-path src-tauri/Cargo.toml                                 # backend tests
 npm run tauri build                                 # installer (NSIS on Windows)
 ```
 
@@ -150,42 +145,44 @@ Mindy's core promise is that your mail lives on your server, not on your disk. T
 | Data | Where it lives |
 |---|---|
 | Message bodies, attachments, folder lists, search results, recipient suggestions | **Memory only.** Gone when the app exits. |
-| Message **headers** (see below): sender, subject, date, read/starred/answered flags and a ≤ 200-character plain-text preview (no recipients, no sizes) | **Encrypted local index** (on by default): `cache/<account id>.bin` in the app data directory, newest 2,000 messages per folder. Encryption key in the OS credential store. Off and erasable in Settings → Privacy and security. |
+| Message **headers** (see below): sender, subject, date, read/starred/answered flags, a sender-verified flag and a ≤ 200-character plain-text preview (no recipients, no sizes) | **Encrypted local index** (on by default): `cache/<account id>.bin` in the app data directory, newest 2,000 messages per folder. Encryption key in the OS credential store. Off and erasable in Settings → Privacy and security. |
 | Passwords, app passwords, OAuth refresh tokens | **OS credential store:** Windows Credential Manager, macOS Keychain, Secret Service on Linux. Never plain files. |
-| Account settings (server, port, display name) | `accounts.json` in the app config directory |
+| Account settings (server, port, security, username, display name, order, special-folder mapping) | `accounts.json` in the app config directory |
 | Trusted senders (email addresses) | `trusted_senders.json` |
+| Message rules | `rules.json` |
 | Signatures and per-account defaults | `signatures.json` |
 | Sender identities | `identities.json` |
 | Notifications on/off | `notifications.json` |
-| Keep Mindy in the tray when closed | `general.json` ("Start with Windows" is the OS autostart entry, not a Mindy file) |
+| Keep Mindy in the tray when closed, taskbar badge | `general.json` ("Start with Windows" is the OS autostart entry, not a Mindy file) |
 | Language | `language.json` (desktop) or browser local storage (UI preview) |
 | Theme | Webview `localStorage` |
 | Attachments, exported `.eml`, PDFs | Written only where you choose in a save dialog |
 | Header index on/off | `cache-settings.json` in the app data directory |
+| Sender brand logos (encrypted index and images; erasable in Settings → Privacy and security) and their on/off setting | `%LOCALAPPDATA%\app.mindy.mail\logos\`, `brand_logos.json` |
 
 ### Local header index
 
-To open folders without waiting for the server, Mindy keeps an index of **headers only**, one file per account. Per folder it stores the UIDVALIDITY and the highest UID and MODSEQ seen, plus for each of the newest 2,000 messages **exactly**: UID, sender, subject, date, the read/starred/answered flags and the short preview. It never stores recipients, sizes, message bodies, HTML, attachment contents or attachment names, nor whether a message has attachments.
+To open folders without waiting for the server, Mindy keeps an index of **headers only**, one file per account. Per folder it stores the UIDVALIDITY and the highest UID and MODSEQ seen, plus for each of the newest 2,000 messages **exactly**: UID, sender, subject, date, the read/starred/answered flags, the sender-verified flag and the short preview. It never stores recipients, sizes, message bodies, HTML, attachment contents or attachment names, nor whether a message has attachments.
 
 - **Encryption:** AES-256-GCM with a random 32-byte key kept in the OS credential store (service `app.mindy.mail`, entry `cache-key`). A fresh random nonce is used for every write and the account id is authenticated with the data. Files are replaced atomically.
 - **Self-healing:** a file that is corrupt, tampered with, encrypted with another key, or a folder whose UIDVALIDITY changed is discarded and rebuilt from the server.
-- **Sync:** opening a folder shows the index at once ("Sincronizando…"), then asks the server only for the newest messages (at most 200 per sync) above the highest cached UID, refreshes flags (CONDSTORE `CHANGEDSINCE` when available) and drops messages the server no longer has. The server remains the source of truth. Cached rows are **display-only** (no open, flag, move, delete or context menu) until the server list replaces them; opening a message sends the folder's UIDVALIDITY and the server refuses if it changed. If the server cannot be reached the cached rows stay visible with an error and a Retry.
+- **Sync:** opening a folder shows the index at once ("Syncing…"), then asks the server only for the newest messages (at most 200 per sync) above the highest cached UID, refreshes flags (CONDSTORE `CHANGEDSINCE` when available) and drops messages the server no longer has. The server remains the source of truth. Cached rows are **display-only** (no open, flag, move, delete or context menu) until the server list replaces them; opening a message sends the folder's UIDVALIDITY and the server refuses if it changed. If the server cannot be reached the cached rows stay visible with an error and a Retry.
 - **One writer:** Mindy is single-instance (`tauri-plugin-single-instance`): launching it again brings the running window forward (a `--minimized` login launch stays quiet) and the second process exits, so only one process ever writes the index.
-- **Control:** Settings → Privacy and security has a switch (**Guardar índice local cifrado de cabeceras**, on by default) and **Borrar índice local**. Turning it off deletes every file and stops all writing: the setting is persisted and re-checked under a lock before every write, so nothing is written after it returns, even by a second running instance. Removing an account deletes its file; if that fails, Mindy tells you, records the file and retries (and logs failures) at the next start.
+- **Control:** Settings → Privacy and security has a switch (**Keep an encrypted local index of headers**, on by default) and **Erase local index**. Turning it off deletes every file and stops all writing: the setting is persisted and re-checked under a lock before every write, so nothing is written after it returns, even by a second running instance. Removing an account deletes its file; if that fails, Mindy tells you, records the file and retries (and logs failures) at the next start.
 - **Limits:** the index protects against casual reading of files, not against malware running as your user that can also read your credential store. Use full-disk encryption for stronger protection of a lost device.
 
-Network destinations are your own mail servers and, if you use Gmail sign-in, Google; remote images load only after your approval. Mindy sends no telemetry. The full threat model is in [docs/SECURITY.md](docs/SECURITY.md); to report a vulnerability privately, read [SECURITY.md](SECURITY.md).
+Mindy sends no telemetry. Besides your own mail servers it contacts only the hosts in the canonical list of [network destinations](docs/SECURITY.md#network-destinations) (Google sign-in, account autodiscovery, brand-logo and BIMI lookups, signature images, approved remote images and the updater), each with its guard. The full threat model is in [docs/SECURITY.md](docs/SECURITY.md); to report a vulnerability privately, read [SECURITY.md](SECURITY.md).
 
 ## Documentation
 
 | Document | Purpose |
 |---|---|
 | [User guide](docs/USER_GUIDE.md) | Every feature step by step, plus keyboard shortcuts |
-| [Architecture](docs/ARCHITECTURE.md) | Frontend/backend split, IPC commands, session model, sanitizer, watchers, updater trust |
+| [Architecture](docs/ARCHITECTURE.md) | Frontend/backend split, module map, IPC command table, typed errors, session model, sanitizer, watchers, TLS, updater trust |
 | [Translating](docs/TRANSLATING.md) | Add or improve a UI language |
 | [Roadmap](docs/ROADMAP.md) | What is planned and what is not |
 | [Product](docs/PRODUCT.md) | Users, scope and non-goals |
-| [Security model](docs/SECURITY.md) | Threats, controls and invariants |
+| [Security model](docs/SECURITY.md) | Threats, controls, the list of network destinations and invariants |
 | [Open-source model](docs/OPEN_SOURCE.md) | Licensing and contribution terms |
 | [Releasing](docs/RELEASING.md) | Release workflow and updater trust |
 | [Installer testing](docs/INSTALLER-TESTING.md) | Windows installer smoke check |

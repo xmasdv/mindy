@@ -335,6 +335,7 @@ mod tests {
             check_minutes: None,
             special_folders: Default::default(),
             credential_version: 0,
+            authserv_id: None,
         }
     }
 

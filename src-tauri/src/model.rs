@@ -67,6 +67,12 @@ pub struct Account {
     /// writes the next version before the settings point at it.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub credential_version: u32,
+    /// The authserv-id under which this account's mail server writes its
+    /// `Authentication-Results` header. Learned from listings, never guessed per
+    /// message (see `trusted::learn_authserv`); until it is known no sender counts
+    /// as verified. Reset when the servers change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authserv_id: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -89,8 +95,65 @@ impl Account {
     }
 }
 
-/// The roles a user may map by hand, in display order.
-pub const SPECIAL_ROLES: [&str; 5] = ["trash", "junk", "drafts", "sent", "archive"];
+/// What a folder is for: the one role vocabulary of backend and interface
+/// (`inbox`, `sent`, ... on the wire).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpecialRole {
+    Inbox,
+    Sent,
+    Drafts,
+    Trash,
+    Junk,
+    Archive,
+    All,
+    Flagged,
+}
+
+impl SpecialRole {
+    /// The roles a user may map by hand, in display order.
+    pub const MAPPABLE: [SpecialRole; 5] = [
+        SpecialRole::Trash,
+        SpecialRole::Junk,
+        SpecialRole::Drafts,
+        SpecialRole::Sent,
+        SpecialRole::Archive,
+    ];
+
+    /// The wire name (also the `detail` of a missing-folder error).
+    pub fn code(self) -> &'static str {
+        match self {
+            SpecialRole::Inbox => "inbox",
+            SpecialRole::Sent => "sent",
+            SpecialRole::Drafts => "drafts",
+            SpecialRole::Trash => "trash",
+            SpecialRole::Junk => "junk",
+            SpecialRole::Archive => "archive",
+            SpecialRole::All => "all",
+            SpecialRole::Flagged => "flagged",
+        }
+    }
+}
+
+/// A system flag a message action may set or clear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageFlag {
+    Seen,
+    Flagged,
+    Answered,
+}
+
+impl MessageFlag {
+    /// The IMAP system flag.
+    pub fn imap(self) -> &'static str {
+        match self {
+            MessageFlag::Seen => "\\Seen",
+            MessageFlag::Flagged => "\\Flagged",
+            MessageFlag::Answered => "\\Answered",
+        }
+    }
+}
 
 /// Manual special-folder mapping of one account: full IMAP paths, `None` = automatic.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,26 +173,28 @@ pub struct SpecialFolders {
 
 impl SpecialFolders {
     pub fn is_empty(&self) -> bool {
-        SPECIAL_ROLES.iter().all(|r| self.get(r).is_none())
+        SpecialRole::MAPPABLE
+            .iter()
+            .all(|r| self.get(*r).is_none())
     }
 
     /// The mapped path of `role`, if the user chose one.
-    pub fn get(&self, role: &str) -> Option<&str> {
+    pub fn get(&self, role: SpecialRole) -> Option<&str> {
         match role {
-            "trash" => self.trash.as_deref(),
-            "junk" => self.junk.as_deref(),
-            "drafts" => self.drafts.as_deref(),
-            "sent" => self.sent.as_deref(),
-            "archive" => self.archive.as_deref(),
+            SpecialRole::Trash => self.trash.as_deref(),
+            SpecialRole::Junk => self.junk.as_deref(),
+            SpecialRole::Drafts => self.drafts.as_deref(),
+            SpecialRole::Sent => self.sent.as_deref(),
+            SpecialRole::Archive => self.archive.as_deref(),
             _ => None,
         }
     }
 
     /// The roles whose manual path is also the manual path of another role, with that path.
-    pub fn conflicts(&self) -> Vec<(&'static str, String)> {
-        let chosen: Vec<(&'static str, &str)> = SPECIAL_ROLES
+    pub fn conflicts(&self) -> Vec<(SpecialRole, String)> {
+        let chosen: Vec<(SpecialRole, &str)> = SpecialRole::MAPPABLE
             .iter()
-            .filter_map(|r| self.get(r).map(|p| (*r, p)))
+            .filter_map(|r| self.get(*r).map(|p| (*r, p)))
             .collect();
         chosen
             .iter()
@@ -151,7 +216,7 @@ impl SpecialFolders {
                     .conflicts()
                     .iter()
                     .filter(|(_, p)| same_mailbox(p, path))
-                    .map(|(r, _)| *r)
+                    .map(|(r, _)| r.code())
                     .collect();
                 Err(AppError::rejected(
                     invalid::SPECIAL_FOLDER_DUPLICATE,
@@ -164,15 +229,15 @@ impl SpecialFolders {
         }
     }
 
-    /// Sets or clears (`None` or blank) one role; false for an unknown role.
-    pub fn set(&mut self, role: &str, path: Option<String>) -> bool {
+    /// Sets or clears (`None` or blank) one role; false for a role that cannot be mapped.
+    pub fn set(&mut self, role: SpecialRole, path: Option<String>) -> bool {
         let path = path.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty());
         let slot = match role {
-            "trash" => &mut self.trash,
-            "junk" => &mut self.junk,
-            "drafts" => &mut self.drafts,
-            "sent" => &mut self.sent,
-            "archive" => &mut self.archive,
+            SpecialRole::Trash => &mut self.trash,
+            SpecialRole::Junk => &mut self.junk,
+            SpecialRole::Drafts => &mut self.drafts,
+            SpecialRole::Sent => &mut self.sent,
+            SpecialRole::Archive => &mut self.archive,
             _ => return false,
         };
         *slot = path;
@@ -251,8 +316,8 @@ pub struct Folder {
     /// Last path segment, for display.
     pub name: String,
     pub delimiter: Option<String>,
-    /// Special-use role: inbox, sent, drafts, trash, junk, archive, all.
-    pub role: Option<String>,
+    /// Special-use role, when the folder has one.
+    pub role: Option<SpecialRole>,
     pub selectable: bool,
 }
 
@@ -278,6 +343,11 @@ pub struct MessageSummary {
     /// Plain-text snippet of the body (≤ 200 chars); absent when it could not be fetched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+    /// The receiving server vouched for the sender (`dmarc=pass` for the From
+    /// organisation, stated by the account's authserv-id) and the folder is not
+    /// Junk. Settled once, when the listing is fetched, by `SenderCheck`.
+    #[serde(default)]
+    pub sender_verified: bool,
 }
 
 /// Unread and total message counts of a folder, from IMAP STATUS.

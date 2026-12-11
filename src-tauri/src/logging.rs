@@ -2,14 +2,13 @@
 //! background failures (the mail watchers) are written here, in `mindy.log`
 //! under the app log directory.
 //!
-//! What a line may contain is an allowlist, never free text: the account id
-//! (reduced to `[A-Za-z0-9_-]`), a **stage** from [`STAGES`] (anything else is
-//! `other`), an error **kind** (the interface's `ErrorKind` codes, or
-//! `unclassified`) and a coarse **reason** from [`REASONS`]. Server answers,
-//! host names, addresses, paths, folder names and message data can therefore
-//! never reach the file, whatever the error text said: the text is only ever
-//! *classified*, then dropped. Developer-written constant notes go through
-//! [`log_note`], whose argument must be `&'static str`.
+//! What a line may contain is fixed by types, never free text: the account id
+//! (reduced to `[A-Za-z0-9_-]`), a [`Stage`], an [`Outcome`] (the interface's
+//! `ErrorKind` code of a typed [`AppError`], or a developer-written note) and
+//! the coarse reason that kind stands for. Server answers, host names,
+//! addresses, paths, folder names and message data can therefore never reach
+//! the file, whatever the error carried: only its kind is read, the text is
+//! dropped. Nothing parses error text.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -23,63 +22,74 @@ const OLD_NAME: &str = "mindy.log.1";
 /// When the log would grow past this, it becomes `mindy.log.1`.
 pub const MAX_BYTES: u64 = 1024 * 1024;
 
-/// The stages a line may name.
-pub const STAGES: &[&str] = &[
-    "watch",
-    "rules",
-    "host",
-    "notification",
-    "idle",
-    "imap",
-    "smtp",
-    "oauth",
-    "logos",
-    "sync",
-    "cache",
-    "send",
-    "startup",
-    "updater",
-    "autodiscover",
-];
+/// The part of the app a line comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Watch,
+    Rules,
+    Host,
+    Notification,
+    Logos,
+    Send,
+    Startup,
+    Credentials,
+    GeneralSettings,
+    SignatureImages,
+    AttachmentScan,
+    TrustedSenders,
+    HeaderIndex,
+    Tray,
+    RemoveAccount,
+}
 
-/// The coarse reasons a line may give.
-pub const REASONS: &[&str] = &[
-    "timeout",
-    "tls",
-    "authentication",
-    "host paused",
-    "host unresponsive",
-    "connection",
-    "folder changed",
-    "credential store",
-    "storage",
-    "server refused",
-    "not found",
-    "too large",
-    "blocked",
-    "invalid",
-    "unclassified",
-];
+impl Stage {
+    /// Every stage, for tests that check the names are well formed.
+    pub const ALL: [Stage; 15] = [
+        Stage::Watch,
+        Stage::Rules,
+        Stage::Host,
+        Stage::Notification,
+        Stage::Logos,
+        Stage::Send,
+        Stage::Startup,
+        Stage::Credentials,
+        Stage::GeneralSettings,
+        Stage::SignatureImages,
+        Stage::AttachmentScan,
+        Stage::TrustedSenders,
+        Stage::HeaderIndex,
+        Stage::Tray,
+        Stage::RemoveAccount,
+    ];
 
-/// The error kinds a line may name (`ErrorKind` codes), plus `note` and `unclassified`.
-pub const KINDS: &[&str] = &[
-    "stale_folder",
-    "confirm_permanent_delete",
-    "special_folder_missing",
-    "timeout",
-    "network",
-    "auth",
-    "invalid",
-    "not_found",
-    "blocked_attachment",
-    "too_large",
-    "refused",
-    "host_paused",
-    "host_unresponsive",
-    "storage",
-    "unclassified",
-    "note",
-];
+    /// The name written to the log.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Stage::Watch => "watch",
+            Stage::Rules => "rules",
+            Stage::Host => "host",
+            Stage::Notification => "notification",
+            Stage::Logos => "logos",
+            Stage::Send => "send",
+            Stage::Startup => "startup",
+            Stage::Credentials => "credentials",
+            Stage::GeneralSettings => "general-settings",
+            Stage::SignatureImages => "signature-images",
+            Stage::AttachmentScan => "attachment-scan",
+            Stage::TrustedSenders => "trusted-senders",
+            Stage::HeaderIndex => "header-index",
+            Stage::Tray => "tray",
+            Stage::RemoveAccount => "remove-account",
+        }
+    }
+}
+
+/// What happened: a typed error (by kind alone) or a constant note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Error(ErrorKind),
+    Note,
+}
 
 static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -87,15 +97,6 @@ static WRITE_LOCK: Mutex<()> = Mutex::new(());
 /// Chooses the directory the log is written to. Later calls are ignored.
 pub fn init(dir: &Path) {
     let _ = LOG_DIR.set(dir.to_path_buf());
-}
-
-/// The stage if it is on the allowlist, else `other`.
-pub fn stage_name(stage: &str) -> &'static str {
-    STAGES
-        .iter()
-        .copied()
-        .find(|s| *s == stage)
-        .unwrap_or("other")
 }
 
 /// The account id with everything but `[A-Za-z0-9_-]` removed (at most 40
@@ -109,23 +110,12 @@ pub fn account_tag(account_id: &str) -> String {
     if tag.is_empty() { "-".to_string() } else { tag }
 }
 
-/// The interface code of an error kind.
-pub fn kind_name(kind: ErrorKind) -> &'static str {
-    match kind {
-        ErrorKind::StaleFolder => "stale_folder",
-        ErrorKind::ConfirmPermanentDelete => "confirm_permanent_delete",
-        ErrorKind::SpecialFolderMissing => "special_folder_missing",
-        ErrorKind::Timeout => "timeout",
-        ErrorKind::Network => "network",
-        ErrorKind::Auth => "auth",
-        ErrorKind::Invalid => "invalid",
-        ErrorKind::NotFound => "not_found",
-        ErrorKind::BlockedAttachment => "blocked_attachment",
-        ErrorKind::TooLarge => "too_large",
-        ErrorKind::Refused => "refused",
-        ErrorKind::HostPaused => "host_paused",
-        ErrorKind::HostUnresponsive => "host_unresponsive",
-        ErrorKind::Storage => "storage",
+/// The interface code of an error kind: the same snake_case string the
+/// interface receives (`ErrorKind` is the one source of the names).
+fn kind_code(kind: ErrorKind) -> String {
+    match serde_json::to_value(kind) {
+        Ok(serde_json::Value::String(code)) => code,
+        _ => "unclassified".to_string(),
     }
 }
 
@@ -149,79 +139,13 @@ fn reason_of(kind: ErrorKind) -> &'static str {
     }
 }
 
-/// Classifies free error text into an allowlisted (kind, reason) pair. The text
-/// itself is only inspected, never kept.
-pub fn classify(text: &str) -> (&'static str, &'static str) {
-    let t = text.to_ascii_lowercase();
-    let has = |needles: &[&str]| needles.iter().any(|n| t.contains(n));
-    if has(&["timed out", "timeout", "took too long"]) {
-        ("timeout", "timeout")
-    } else if has(&["certificate", "tls", "handshake", "ssl"]) {
-        ("network", "tls")
-    } else if has(&[
-        "sign-in",
-        "sign in",
-        "authentication",
-        "authenticate",
-        "login",
-        "credentials",
-        "invalid_grant",
-        "unauthorized",
-    ]) {
-        ("auth", "authentication")
-    } else if has(&["paused connections"]) {
-        ("host_paused", "host paused")
-    } else if has(&["not responding", "firewall"]) {
-        ("host_unresponsive", "host unresponsive")
-    } else if has(&["folder changed", "uidvalidity"]) {
-        ("stale_folder", "folder changed")
-    } else if has(&["credential store", "keychain", "secret"]) {
-        ("storage", "credential store")
-    } else if has(&["could not save", "storage", "disk", "permission denied"]) {
-        ("storage", "storage")
-    } else if has(&[
-        "connection",
-        "could not reach",
-        "refused",
-        "reset",
-        "broken pipe",
-        "unreachable",
-        "resolve",
-        "eof",
-        "network",
-        "closed",
-    ]) {
-        ("network", "connection")
-    } else if has(&["mail server error", "server error", "rejected"]) {
-        ("refused", "server refused")
-    } else if has(&["not found", "no such"]) {
-        ("not_found", "not found")
-    } else if has(&["too large", "too big"]) {
-        ("too_large", "too large")
-    } else {
-        ("unclassified", "unclassified")
-    }
-}
-
 /// One log line: timestamp, account tag, stage, kind and coarse reason.
-/// Every part but the timestamp is reduced to the allowlists above.
-pub fn format_line(
-    timestamp: &str,
-    account_id: &str,
-    stage: &str,
-    kind: &str,
-    reason: &str,
-) -> String {
-    let kind = KINDS
-        .iter()
-        .copied()
-        .find(|k| *k == kind)
-        .unwrap_or("unclassified");
-    let reason = REASONS
-        .iter()
-        .copied()
-        .find(|r| *r == reason)
-        .unwrap_or("unclassified");
+/// Everything but the timestamp comes from closed sets.
+pub fn format_line(timestamp: &str, account_id: &str, stage: Stage, outcome: Outcome) -> String {
+    let (kind, reason) = match outcome {
+        Outcome::Error(kind) => (kind_code(kind), reason_of(kind)),
+        Outcome::Note => ("note".to_string(), "unclassified"),
+    };
     let timestamp: String = timestamp
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | ':' | '.' | '+' | 'T' | 'Z'))
@@ -229,7 +153,7 @@ pub fn format_line(
     format!(
         "{timestamp} [{}] {}: {kind}: {reason}\n",
         account_tag(account_id),
-        stage_name(stage)
+        stage.name()
     )
 }
 
@@ -248,39 +172,24 @@ pub fn append(dir: &Path, line: &str, max_bytes: u64) -> std::io::Result<()> {
     file.write_all(line.as_bytes())
 }
 
-fn write(account_id: &str, stage: &str, kind: &str, reason: &str) {
-    let line = format_line(
-        &chrono::Utc::now().to_rfc3339(),
-        account_id,
-        stage,
-        kind,
-        reason,
-    );
+fn write(account_id: &str, stage: Stage, outcome: Outcome) {
+    let line = format_line(&chrono::Utc::now().to_rfc3339(), account_id, stage, outcome);
     eprint!("mindy: {line}");
     let Some(dir) = LOG_DIR.get() else { return };
     let _guard = crate::state::lock(&WRITE_LOCK);
     let _ = append(dir, &line, MAX_BYTES);
 }
 
-/// Records a failure from its error text. The text is classified and dropped
-/// (see the module documentation); also printed to stderr; never panics or blocks.
-pub fn log(account_id: &str, stage: &str, error: &str) {
-    let (kind, reason) = classify(error);
-    write(account_id, stage, kind, reason);
-}
-
-/// Records a typed error by its kind alone.
-#[allow(dead_code)] // for callers that hold an `AppError` instead of its text
-pub fn log_error(account_id: &str, stage: &str, error: &AppError) {
-    let kind = error.kind();
-    write(account_id, stage, kind_name(kind), reason_of(kind));
+/// Records a typed error by its kind alone (its text is dropped); also printed
+/// to stderr; never panics or blocks.
+pub fn log_error(account_id: &str, stage: Stage, error: &AppError) {
+    write(account_id, stage, Outcome::Error(error.kind()));
 }
 
 /// Records a developer-written constant note (`&'static str`: dynamic text
 /// cannot be passed). The note is not stored; only that one happened.
-#[allow(dead_code)] // for callers with a constant message
-pub fn log_note(account_id: &str, stage: &str, _note: &'static str) {
-    write(account_id, stage, "note", "unclassified");
+pub fn log_note(account_id: &str, stage: Stage, _note: &'static str) {
+    write(account_id, stage, Outcome::Note);
 }
 
 #[cfg(test)]
@@ -296,103 +205,92 @@ mod tests {
         let line = format_line(
             "2025-01-02T03:04:05+00:00",
             "acc1",
-            "idle",
-            "network",
-            "connection",
+            Stage::Watch,
+            Outcome::Error(ErrorKind::Network),
         );
         assert_eq!(
             line,
-            "2025-01-02T03:04:05+00:00 [acc1] idle: network: connection\n"
+            "2025-01-02T03:04:05+00:00 [acc1] watch: network: connection\n"
         );
         assert_eq!(line.matches('\n').count(), 1);
+        assert_eq!(
+            format_line("T", "-", Stage::Tray, Outcome::Note),
+            "T [-] tray: note: unclassified\n"
+        );
     }
 
     #[test]
-    fn unknown_stages_kinds_and_reasons_collapse_to_the_allowlist() {
+    fn hostile_account_ids_and_timestamps_are_reduced() {
         let line = format_line(
-            "T",
+            "T\nFORGED",
             "a\nb@c.d",
-            "imap.secret.example",
-            "NO [AUTH] hello",
-            "ana@example.com said no",
+            Stage::Rules,
+            Outcome::Error(ErrorKind::Invalid),
         );
-        assert_eq!(line, "T [abcd] other: unclassified: unclassified\n");
+        assert_eq!(line, "TFORGED [abcd] rules: invalid: invalid\n");
         assert_eq!(account_tag("ana@example.com"), "anaexamplecom");
         assert_eq!(account_tag("@./"), "-");
         assert_eq!(account_tag(&"a".repeat(100)).len(), 40);
-        for stage in STAGES {
-            assert_eq!(stage_name(stage), *stage);
-        }
-        assert_eq!(stage_name("watch\r\nFORGED"), "other");
     }
 
     #[test]
-    fn server_text_hosts_emails_and_paths_never_reach_the_line() {
-        let hostile = [
-            "NO [AUTHENTICATIONFAILED] Invalid credentials for ana@example.com on imap.bank.example (10.1.2.3:993)",
-            "could not reach imap.secret-corp.example: connection refused (os error 10061)",
-            "C:\\Users\\ana\\AppData\\Local\\app.mindy.mail\\cache\\f3a9.bin could not be read: permission denied",
-            "* BAD Folder \"Clients/ACME-secret\" does not exist; token=abcDEF123456",
-            "https://u:p@cdn.example/logo.png?sig=1 timed out after 10 seconds",
-            "Mindy paused connections to mail.private.example to avoid being blocked; retry in 7 min",
-            "stack overflow in /home/ana/.cargo/registry/src/x.rs:12",
-            "",
-        ];
-        for text in hostile {
-            let (kind, reason) = classify(text);
-            let line = format_line("T", "acc-1", "watch", kind, reason);
-            for secret in [
-                "ana", "example", "bank", "10.1", "secret", "corp", "C:", "Users", "ACME", "token",
-                "abcDEF", "cdn", "sig", "private", "7 min", "cargo", "os error",
-            ] {
-                assert!(
-                    !line.contains(secret),
-                    "{secret:?} leaked from {text:?}: {line}"
-                );
-            }
-            assert!(KINDS.contains(&kind), "{kind}");
-            assert!(REASONS.contains(&reason), "{reason}");
+    fn every_stage_has_a_distinct_plain_name() {
+        let mut seen = std::collections::HashSet::new();
+        for stage in Stage::ALL {
+            let name = stage.name();
+            assert!(
+                !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c == '-'),
+                "{name}"
+            );
+            assert!(seen.insert(name), "{name} is used twice");
+        }
+        for (stage, name) in [
+            (Stage::AttachmentScan, "attachment-scan"),
+            (Stage::TrustedSenders, "trusted-senders"),
+            (Stage::HeaderIndex, "header-index"),
+            (Stage::Tray, "tray"),
+            (Stage::RemoveAccount, "remove-account"),
+        ] {
+            assert_eq!(stage.name(), name);
         }
     }
 
     #[test]
-    fn text_is_classified_coarsely() {
-        assert_eq!(
-            classify("request timed out after 10 seconds"),
-            ("timeout", "timeout")
-        );
-        assert_eq!(
-            classify("invalid peer certificate: UnknownIssuer"),
-            ("network", "tls")
-        );
-        assert_eq!(
-            classify("Sign-in failed: Invalid credentials"),
-            ("auth", "authentication")
-        );
-        assert_eq!(
-            classify("Mindy paused connections to h"),
-            ("host_paused", "host paused")
-        );
-        assert_eq!(
-            classify("The server is not responding; the IP may be blocked"),
-            ("host_unresponsive", "host unresponsive")
-        );
-        assert_eq!(
-            classify("The folder changed on the server"),
-            ("stale_folder", "folder changed")
-        );
-        assert_eq!(
-            classify("Could not reach the server: connection reset"),
-            ("network", "connection")
-        );
-        assert_eq!(
-            classify("Mail server error: NO nope"),
-            ("refused", "server refused")
-        );
-        assert_eq!(
-            classify("something nobody planned for"),
-            ("unclassified", "unclassified")
-        );
+    fn every_error_kind_has_a_code_and_a_reason() {
+        for (kind, code, reason) in [
+            (ErrorKind::StaleFolder, "stale_folder", "folder changed"),
+            (
+                ErrorKind::ConfirmPermanentDelete,
+                "confirm_permanent_delete",
+                "invalid",
+            ),
+            (
+                ErrorKind::SpecialFolderMissing,
+                "special_folder_missing",
+                "invalid",
+            ),
+            (ErrorKind::Timeout, "timeout", "timeout"),
+            (ErrorKind::Network, "network", "connection"),
+            (ErrorKind::Auth, "auth", "authentication"),
+            (ErrorKind::Invalid, "invalid", "invalid"),
+            (ErrorKind::NotFound, "not_found", "not found"),
+            (ErrorKind::BlockedAttachment, "blocked_attachment", "blocked"),
+            (ErrorKind::TooLarge, "too_large", "too large"),
+            (ErrorKind::Refused, "refused", "server refused"),
+            (ErrorKind::HostPaused, "host_paused", "host paused"),
+            (
+                ErrorKind::HostUnresponsive,
+                "host_unresponsive",
+                "host unresponsive",
+            ),
+            (ErrorKind::Storage, "storage", "storage"),
+        ] {
+            assert_eq!(kind_code(kind), code);
+            assert_eq!(reason_of(kind), reason);
+        }
     }
 
     #[test]
@@ -412,8 +310,7 @@ mod tests {
             AppError::Timeout,
         ];
         for error in &errors {
-            let kind = error.kind();
-            let line = format_line("T", "acc", "imap", kind_name(kind), reason_of(kind));
+            let line = format_line("T", "acc", Stage::Watch, Outcome::Error(error.kind()));
             for secret in [
                 "secret", "ACME", "private", "ana", "example", "Users", "evil", "7",
             ] {
@@ -427,19 +324,8 @@ mod tests {
             format_line(
                 "T",
                 "acc",
-                "imap",
-                kind_name(ErrorKind::Network),
-                reason_of(ErrorKind::Network)
-            ),
-            "T [acc] imap: network: connection\n"
-        );
-        assert_eq!(
-            format_line(
-                "T",
-                "acc",
-                "host",
-                kind_name(ErrorKind::HostPaused),
-                reason_of(ErrorKind::HostPaused)
+                Stage::Host,
+                Outcome::Error(ErrorKind::HostPaused)
             ),
             "T [acc] host: host_paused: host paused\n"
         );
@@ -448,7 +334,7 @@ mod tests {
     #[test]
     fn the_log_rotates_instead_of_growing_past_the_cap() {
         let dir = scratch();
-        let line = format_line("T", "a", "watch", "network", "connection");
+        let line = format_line("T", "a", Stage::Watch, Outcome::Error(ErrorKind::Network));
         let cap = (line.len() * 2) as u64;
         for _ in 0..3 {
             append(&dir, &line, cap).unwrap();

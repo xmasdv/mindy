@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, NetCause};
 
 /// Most new connections per host in any rolling [`WINDOW`].
 pub const MAX_CONNECTS_PER_WINDOW: usize = 30;
@@ -38,9 +38,6 @@ pub const BUDGET_POLL: Duration = Duration::from_secs(10 * 60);
 /// (or until it reports), so accounts do not probe a sick server together.
 const PROBE_HOLD: Duration = Duration::from_secs(60);
 
-/// Text of a connect that got no answer at all (see `imap::connect`).
-pub const NO_ANSWER: &str = "did not answer";
-
 /// How a connection attempt ended, as far as the host's health goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -59,22 +56,17 @@ pub fn classify<T>(result: &AppResult<T>) -> Outcome {
     }
 }
 
+/// Decided from the typed cause of the failure (`io::ErrorKind`, a timeout),
+/// never from error text, which the operating system words in its own language.
 fn classify_error(error: &AppError) -> Outcome {
     match error {
-        AppError::Network(text) => {
-            let text = text.to_lowercase();
-            if text.contains(NO_ANSWER)
-                || text.contains("stopped answering")
-                || text.contains("timed out")
-                || text.contains("properly respond")
-            {
-                Outcome::NoAnswer
-            } else if text.contains("refused") || text.contains("aborted") {
-                Outcome::Refused
-            } else {
-                Outcome::Reached
-            }
-        }
+        AppError::Network(net) => match net.cause {
+            NetCause::NoAnswer => Outcome::NoAnswer,
+            NetCause::Refused => Outcome::Refused,
+            NetCause::Reset | NetCause::Tls | NetCause::Other => Outcome::Reached,
+        },
+        // An attempt cut off by its time limit got no answer either.
+        AppError::Timeout => Outcome::NoAnswer,
         _ => Outcome::Reached,
     }
 }
@@ -123,8 +115,10 @@ impl HostGuard {
                 }
             });
         }
-        if host.started.len() >= MAX_CONNECTS_PER_WINDOW {
-            let wait = (*host.started.front().unwrap() + WINDOW) - now;
+        if host.started.len() >= MAX_CONNECTS_PER_WINDOW
+            && let Some(oldest) = host.started.front().copied()
+        {
+            let wait = (oldest + WINDOW).saturating_duration_since(now);
             if !host.budget_logged {
                 host.budget_logged = true;
                 crate::logging::log(
@@ -196,8 +190,8 @@ impl HostGuard {
             return Some(until - now);
         }
         if host.started.len() >= MAX_CONNECTS_PER_WINDOW {
-            let until = *host.started.front().unwrap() + WINDOW;
-            return Some(until.saturating_duration_since(now)).filter(|d| !d.is_zero());
+            let oldest = host.started.front()?;
+            return Some((*oldest + WINDOW).saturating_duration_since(now)).filter(|d| !d.is_zero());
         }
         None
     }
@@ -261,11 +255,14 @@ mod tests {
     }
 
     fn no_answer() -> AppResult<()> {
-        Err(AppError::Network(format!("mail.example.com {NO_ANSWER}")))
+        Err(AppError::network(
+            NetCause::NoAnswer,
+            "mail.example.com did not answer",
+        ))
     }
 
     fn refused() -> AppResult<()> {
-        Err(AppError::Network("connection refused".into()))
+        Err(AppError::network(NetCause::Refused, "connection refused"))
     }
 
     async fn advance(d: Duration) {
@@ -408,15 +405,25 @@ mod tests {
             Outcome::Reached
         );
         assert_eq!(
-            classify::<()>(&Err(AppError::Network("connection lost".into()))),
+            classify::<()>(&Err(AppError::network(NetCause::Reset, "connection lost"))),
             Outcome::Reached
         );
         assert_eq!(classify::<()>(&Ok(())), Outcome::Reached);
+    }
+
+    /// The outcome follows the typed cause, whatever language the OS message is in.
+    #[test]
+    fn the_outcome_follows_the_typed_cause_and_never_the_text() {
+        let net = |cause, text: &str| classify::<()>(&Err(AppError::network(cause, text)));
         assert_eq!(
-            classify::<()>(&Err(AppError::Network(
-                "the server stopped answering (connect)".into()
-            ))),
+            net(NetCause::NoAnswer, "Intento de conexión fallido"),
             Outcome::NoAnswer
         );
+        assert_eq!(net(NetCause::Refused, "se rechazó"), Outcome::Refused);
+        // Words that used to trigger a back-off mean nothing without the cause.
+        assert_eq!(net(NetCause::Other, "timed out"), Outcome::Reached);
+        assert_eq!(net(NetCause::Reset, "connection refused"), Outcome::Reached);
+        assert_eq!(net(NetCause::Tls, "refused"), Outcome::Reached);
+        assert_eq!(classify::<()>(&Err(AppError::Timeout)), Outcome::NoAnswer);
     }
 }

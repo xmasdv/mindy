@@ -7,8 +7,7 @@ import { toasts } from "../toast.svelte";
 import { resumedDraft } from "../drafts";
 import { emptyDraft, forwardDraft, replyDraft, type ComposeDraft } from "../format";
 import { RolePromptCancelled } from "../special-folders";
-import { keyOfRef } from "./rows";
-import type { DraftRef, ForwardAttachments, MessageRef } from "../types";
+import { refKey, type DraftRef, type ForwardAttachments } from "../types";
 import type { MailStore } from "../store.svelte";
 
 export function startCompose(s: MailStore, mode: "new" | "reply" | "replyAll" | "forward") {
@@ -83,7 +82,9 @@ export async function send(
 ) {
   // The copy of a sent message goes to Sent; ask for it before sending, never after.
   if (!(await s.ensureRole(draft.accountId, "sent"))) throw new RolePromptCancelled("sent");
-  await api.sendMessage({
+  // A reply tells the backend which message it answers: it stores \Answered there after the send.
+  const source = (draft.mode === "reply" || draft.mode === "replyAll") && draft.source ? draft.source : null;
+  const sent = await api.sendMessage({
     accountId: draft.accountId,
     identityId,
     to: recipients.to,
@@ -97,14 +98,15 @@ export async function send(
     attachments: content.attachments,
     forwardAttachments: content.forward ?? undefined,
     draft: saved,
+    source,
   });
   toasts.success(tr("Message sent", "Mensaje enviado"));
   if (saved !== null) void s.draftsChanged(draft.accountId);
-  // The answered flag goes on the message that was answered, never on whatever is open now.
-  if ((draft.mode === "reply" || draft.mode === "replyAll") && draft.source) markAnswered(s, draft.source);
-}
-
-function markAnswered(s: MailStore, ref: MessageRef) {
-  const m = s.find(keyOfRef(ref));
-  if (m) m.answered = true;
+  // The list shows "replied" only when the server stored the flag, and only on the message that was answered.
+  if (source && sent.answered === "stored") {
+    const row = s.find(refKey(source));
+    if (row) row.answered = true;
+  } else if (source && sent.answered === "failed") {
+    toasts.info(tr("Sent, but the original message could not be marked as replied.", "Enviado, pero no se pudo marcar el mensaje original como respondido."));
+  }
 }

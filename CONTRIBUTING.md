@@ -71,7 +71,7 @@ Maintainers label an issue `good first issue` when the scope is small, the files
 
 1. Fork and clone the repository.
 2. Install the prerequisites listed in the [README](README.md#build-from-source): Rust (stable), Node.js 20+, and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform.
-3. **Windows:** install Visual Studio 2022 Build Tools with the C++ (MSVC) workload. Git Bash's `link` shadows the MSVC linker, so run cargo and Tauri through `build-env.cmd` (for example `build-env.cmd npm run tauri dev`) or from PowerShell. If your Build Tools are installed elsewhere, edit the path in `build-env.cmd`.
+3. **Windows:** install Visual Studio 2022 Build Tools with the C++ (MSVC) workload. Git Bash's `link` shadows the MSVC linker, so run cargo and Tauri from PowerShell (or the *Developer PowerShell for VS 2022*), or load `vcvars64.bat` of your Build Tools in the shell first.
 4. Install dependencies and start the app:
 
 ```sh
@@ -92,11 +92,15 @@ To test against a real server, use a **throwaway account**. For Gmail use an app
 | `npm run dev` | UI only in a browser (mock backend) |
 | `npm test` | Frontend unit tests (Vitest) |
 | `npm run check` | Svelte and TypeScript checks |
+| `npm run lint` | ESLint, no warnings allowed |
 | `npm run build` | Production frontend build |
-| `cargo test --manifest-path src-tauri/Cargo.toml` | Backend tests |
+| `cargo fmt --check --manifest-path src-tauri/Cargo.toml` | Rust formatting |
+| `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | Rust lints; warnings are errors |
+| `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Backend tests |
+| `cargo deny --manifest-path src-tauri/Cargo.toml check advisories licenses bans sources` | Dependency advisories, licenses, duplicates and sources (needs `cargo-deny`) |
 | `npm run tauri build` | Build an installer |
 
-CI ([`ci.yml`](.github/workflows/ci.yml)) runs `npm ci`, `npm run check`, `npm run build` and `cargo test` on Windows. Run `npm test` locally as well.
+CI ([`ci.yml`](.github/workflows/ci.yml)) runs, on Windows, `npm ci`, `npm test`, `npm run check`, `npm run lint`, `npm run build`, `cargo fmt --check`, `cargo clippy --locked ... -D warnings` and `cargo test --locked`, plus a `cargo deny` job. A pull request must pass all of them; run the same commands locally. Do not silence a lint with `#[allow]`, `svelte-ignore` or `eslint-disable` unless the same line says why.
 
 ### Where things live
 
@@ -106,7 +110,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. In short: `src-tauri/sr
 
 - Branch from `main` with a descriptive prefix: `feat/`, `fix/`, `docs/`, `test/`, `refactor/`, `chore/` (for example `fix/imap-idle-backoff`).
 - Use [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): subject` in the imperative mood, no trailing period. Types in use: `feat`, `fix`, `docs`, `test`, `refactor`, `build`, `ci`, `chore`. Example scopes: `compose`, `imap`, `reader`, `folders`, `updates`, `locale`, `ui`.
-- Real examples from this repository: `feat(compose): support per-account sender identities`, `fix(imap): require tagged store success before targeted expunge`, `ci(windows): exercise preview installer only on disposable runners`.
+- Real examples from this repository: `feat(compose): support per-account sender identities`, `fix(imap): require tagged store success before targeted expunge`, `ci(windows): exercise the installer only on disposable runners`.
 - Keep commits reviewable: tests and docs live beside the behavior they cover. Mark breaking changes with `!` or a `BREAKING CHANGE:` footer.
 - Avoid unrelated formatting churn and generated files.
 - Do not add AI attribution or `Co-authored-by` trailers unless a human co-author actually contributed.
@@ -150,11 +154,12 @@ Before requesting review, confirm:
 
 - [ ] The change is focused and linked to an issue (or is a docs, typo or translation fix).
 - [ ] Tests were added or updated first, or the PR explains why none apply.
-- [ ] `npm test`, `npm run check`, `npm run build` and `cargo test --manifest-path src-tauri/Cargo.toml` pass (paste the results).
+- [ ] `npm test`, `npm run check`, `npm run lint`, `npm run build`, `cargo fmt --check --manifest-path src-tauri/Cargo.toml`, `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` and `cargo test --locked --manifest-path src-tauri/Cargo.toml` pass (paste the results).
 - [ ] New user-visible strings use `tr(en, es)` in both languages.
 - [ ] Docs are updated: README, [USER_GUIDE](docs/USER_GUIDE.md), [ARCHITECTURE](docs/ARCHITECTURE.md), [CHANGELOG](CHANGELOG.md) under **Unreleased**.
 - [ ] No secrets, personal addresses or mailbox content appear in code, fixtures, logs or screenshots.
-- [ ] New or changed Tauri commands are registered in `lib.rs`, wrapped in `api.ts`, mocked in `mock.ts`, and listed in the architecture doc.
+- [ ] New or changed Tauri commands are registered in `lib.rs`, listed in `src/lib/commands.ts`, wrapped in `api.ts`, mocked in `mock.ts`, and listed in the command table of `docs/ARCHITECTURE.md` (`commands.test.ts` fails when they differ). Message-addressing arguments are `MessageRef` / `FolderRef`.
+- [ ] A new network destination is added to the list in `docs/SECURITY.md` and goes through `safe_http`.
 - [ ] Security-sensitive changes include the statement above.
 
 The [pull request template](.github/PULL_REQUEST_TEMPLATE.md) mirrors this list.

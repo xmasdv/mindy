@@ -3,11 +3,15 @@
 //!
 //! When a logo may be shown or looked up: only for a message whose receiving
 //! server vouched for the sender (`Authentication-Results: dmarc=pass` for the
-//! `From` domain, see [`SenderCheck`]) and that is not in the Junk folder.
-//! Anything else (spoofed, unauthenticated, header unavailable, Junk) shows the
-//! initials and makes no request, so a forged `From: someone@bank.example`
-//! never gets the bank's logo and Junk mail cannot trigger a lookup. Cached
-//! logos obey the same rule: the cache is never an answer for an unverified message.
+//! `From` domain, stated by the account's authserv-id) and that is not in the
+//! Junk folder. That verdict is computed once, when the list is fetched
+//! (`senderVerified` on the message row, see [`SenderCheck`]); the interface
+//! asks for a logo only for such rows, so a forged `From: someone@bank.example`
+//! never gets the bank's logo and Junk mail cannot trigger a lookup. This module
+//! is told an address and does no mail access at all: [`BrandLogos::logo`]
+//! looks up the address's organisational domain. The desktop toast has no row
+//! and gates the cached logo with the message's [`SenderCheck`]
+//! ([`BrandLogos::cached_toast_png`]).
 //!
 //! Where a logo comes from, in order (one lookup per **registrable** domain,
 //! never the full host):
@@ -21,9 +25,11 @@
 //! There is no SVG rasterizer in the build, so an SVG logo is shown in the
 //! interface only (as a sanitized `data:` URI); desktop toasts use raster logos.
 //!
-//! Safety: every request goes through [`crate::safe_http`] (https only, every
-//! hop resolved and vetted as a public address, pinned, redirects re-checked and
-//! kept inside the domain, no user info, no proxy, no cookies or credentials).
+//! Safety: every request goes through [`crate::safe_http`], which alone decides
+//! what an address may be (https only, no user info, every hop resolved and
+//! vetted as a public address, pinned, redirects re-checked and kept inside the
+//! domain, no proxy, no cookies or credentials); nothing here re-checks that.
+//! Mindy is Windows-only, so the BIMI TXT lookup is the Windows DNS API.
 //! Lookups run at most four at a time and concurrent requests for one domain
 //! share a single lookup.
 //!
@@ -55,8 +61,7 @@ use sha2::{Digest, Sha256};
 
 use crate::cache::KeyProvider;
 use crate::error::{AppError, AppResult};
-pub use crate::safe_http::registrable_domain;
-use crate::safe_http::{self, ImageKind, Policy, Scope};
+use crate::safe_http::{self, ImageKind, Policy, Scope, registrable_domain};
 use crate::store::write_atomic;
 use crate::trusted::SenderCheck;
 
@@ -88,9 +93,10 @@ const MAX_SOURCE_PX: u32 = 2048;
 // BIMI
 // ---------------------------------------------------------------------------
 
-/// The logo URL of a BIMI record (`v=BIMI1; l=https://...`). `None` when the
-/// record is not BIMI, the location is empty (the domain declined) or it is not
-/// a plain https URL.
+/// The logo URL of a BIMI record (`v=BIMI1; l=<url>`). `None` when the record
+/// is not BIMI or the location is empty or not an absolute URL (the domain
+/// declined). What the address may be (https, no user info, a public host) is
+/// decided where it is fetched, by [`crate::safe_http`].
 pub fn parse_bimi(record: &str) -> Option<String> {
     let mut tags = record.split(';').map(str::trim).filter(|t| !t.is_empty());
     let version = tags.next()?;
@@ -103,16 +109,7 @@ pub fn parse_bimi(record: &str) -> Option<String> {
             continue;
         };
         if key.trim().eq_ignore_ascii_case("l") {
-            let value = value.trim();
-            let url = url::Url::parse(value).ok()?;
-            if url.scheme() != "https"
-                || url.host_str().is_none()
-                || !url.username().is_empty()
-                || url.password().is_some()
-            {
-                return None;
-            }
-            return Some(url.to_string());
+            return url::Url::parse(value.trim()).ok().map(|url| url.to_string());
         }
     }
     None
@@ -493,8 +490,9 @@ fn declared_size(sizes: &str) -> u32 {
         .unwrap_or(0)
 }
 
-/// The icon links of a page, resolved against `base`, https only, best first:
-/// declared 64 px or more, then undeclared, then smaller; Apple touch icons win ties.
+/// The icon links of a page, resolved against `base`, best first: declared 64 px
+/// or more, then undeclared, then smaller; Apple touch icons win ties. Which
+/// addresses may be fetched is [`crate::safe_http`]'s decision, not this list's.
 pub fn icon_links(html: &str, base: &url::Url) -> Vec<IconLink> {
     let document = dom_query::Document::from(html);
     let mut found: Vec<(u8, bool, IconLink)> = Vec::new();
@@ -511,9 +509,6 @@ pub fn icon_links(html: &str, base: &url::Url) -> Vec<IconLink> {
         let Ok(url) = base.join(href.trim()) else {
             continue;
         };
-        if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
-            continue;
-        }
         let size = node.attr("sizes").map(|s| declared_size(&s)).unwrap_or(0);
         let bucket = if size >= PREFERRED_PX {
             0
@@ -612,13 +607,11 @@ async fn fetch(
     max_bytes: usize,
     accept: &'static str,
     scope: Scope,
-) -> Result<safe_http::Response, String> {
+) -> AppResult<safe_http::Response> {
     let mut policy = Policy::new(max_bytes, FETCH_TIMEOUT);
     policy.scope = scope;
     policy.accept = accept;
-    safe_http::get(url, &policy)
-        .await
-        .map_err(|e| safe_http::reason(&e))
+    safe_http::get(url, &policy).await
 }
 
 /// TXT records (each record's strings joined) of a name; empty on any failure.
@@ -632,99 +625,66 @@ async fn dns_txt(name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-#[cfg(windows)]
+/// The BIMI TXT lookup through the Windows DNS API.
 mod dns {
-    //! `DnsQuery_W` from dnsapi.dll, declared here (layouts of DNS_RECORDW and
-    //! its TXT data) so no extra crate or feature is needed.
-    use std::ffi::c_void;
+    use windows::Win32::NetworkManagement::Dns::{
+        DNS_QUERY_STANDARD, DNS_RECORDA, DNS_RECORDW, DNS_TYPE_TEXT, DnsFree, DnsFreeRecordList,
+        DnsQuery_W,
+    };
+    use windows::core::HSTRING;
 
-    const DNS_TYPE_TEXT: u16 = 16;
-    const DNS_FREE_RECORD_LIST: i32 = 1;
     const MAX_STRINGS: u32 = 16;
     const MAX_RECORDS: usize = 64;
     const MAX_CHARS: usize = 1024;
 
-    #[repr(C)]
-    #[allow(dead_code)]
-    struct DnsRecordW {
-        next: *mut DnsRecordW,
-        name: *mut u16,
-        kind: u16,
-        data_length: u16,
-        flags: u32,
-        ttl: u32,
-        reserved: u32,
-        string_count: u32,
-        strings: [*mut u16; 1],
-    }
-
-    #[link(name = "dnsapi")]
-    unsafe extern "system" {
-        fn DnsQuery_W(
-            name: *const u16,
-            kind: u16,
-            options: u32,
-            extra: *mut c_void,
-            results: *mut *mut DnsRecordW,
-            reserved: *mut *mut c_void,
-        ) -> i32;
-        fn DnsFree(data: *mut c_void, free_type: i32);
-    }
-
+    /// The TXT records of `name` (each record's strings joined); empty on any failure.
     pub fn txt(name: &str) -> Vec<String> {
-        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        let mut list: *mut DnsRecordW = std::ptr::null_mut();
+        let name = HSTRING::from(name);
+        let mut list: *mut DNS_RECORDA = std::ptr::null_mut();
         let mut records = Vec::new();
-        // SAFETY: `wide` is NUL-terminated; on success `list` is a record list
-        // owned by dnsapi that is only read while linked and freed once below.
+        // SAFETY: `name` is a NUL-terminated wide string that outlives the call; on
+        // success `list` is a record list owned by dnsapi, read only while linked
+        // (the W and A record layouts only differ in their string pointer types, and
+        // DnsQuery_W fills wide ones) and released exactly once with DnsFree.
         unsafe {
-            if DnsQuery_W(
-                wide.as_ptr(),
+            let status = DnsQuery_W(
+                &name,
                 DNS_TYPE_TEXT,
-                0,
-                std::ptr::null_mut(),
+                DNS_QUERY_STANDARD,
+                None,
                 &mut list,
-                std::ptr::null_mut(),
-            ) != 0
-                || list.is_null()
-            {
+                None,
+            );
+            if status.0 != 0 || list.is_null() {
                 return records;
             }
-            let mut record = list;
+            let mut record = list.cast::<DNS_RECORDW>().cast_const();
             let mut walked = 0;
             while !record.is_null() && walked < MAX_RECORDS {
                 walked += 1;
-                if (*record).kind == DNS_TYPE_TEXT {
-                    let count = (*record).string_count.min(MAX_STRINGS) as usize;
-                    let first = std::ptr::addr_of!((*record).strings) as *const *mut u16;
+                let current = &*record;
+                if current.wType == DNS_TYPE_TEXT.0 {
+                    let txt = &current.Data.TXT;
+                    let count = txt.dwStringCount.min(MAX_STRINGS) as usize;
+                    let first = txt.pStringArray.as_ptr();
                     let mut joined = String::new();
                     for n in 0..count {
-                        let mut p = *first.add(n) as *const u16;
-                        if p.is_null() {
+                        let string = *first.add(n);
+                        if string.is_null() {
                             continue;
                         }
-                        let mut units = Vec::new();
-                        while *p != 0 && units.len() < MAX_CHARS {
-                            units.push(*p);
-                            p = p.add(1);
-                        }
-                        joined.push_str(&String::from_utf16_lossy(&units));
+                        let wide = string.as_wide();
+                        joined.push_str(&String::from_utf16_lossy(
+                            &wide[..wide.len().min(MAX_CHARS)],
+                        ));
                     }
                     records.push(joined);
                 }
-                record = (*record).next;
+                record = current.pNext.cast_const();
             }
-            DnsFree(list as *mut c_void, DNS_FREE_RECORD_LIST);
+            DnsFree(Some(list.cast_const().cast()), DnsFreeRecordList);
         }
         records
-    }
-}
-
-#[cfg(not(windows))]
-mod dns {
-    /// No resolver binding off Windows: BIMI is skipped, site icons still work.
-    pub fn txt(_name: &str) -> Vec<String> {
-        Vec::new()
     }
 }
 
@@ -1098,9 +1058,9 @@ impl BrandLogos {
 
     /// File name stem of a domain: derived from the secret, so the folder does
     /// not reveal which domains were looked up.
-    fn stem(&self, domain: &str) -> String {
+    fn stem(secret: &[u8; KEY_LEN], domain: &str) -> String {
         let mut hash = Sha256::new();
-        hash.update(self.secret.unwrap_or([0; KEY_LEN]));
+        hash.update(secret);
         hash.update(b"|logo|");
         hash.update(domain.as_bytes());
         hash.finalize()
@@ -1110,31 +1070,39 @@ impl BrandLogos {
             .collect()
     }
 
-    fn path(&self, domain: &str, suffix: &str) -> PathBuf {
-        self.dir.join(format!("{}{suffix}", self.stem(domain)))
+    fn path(&self, secret: &[u8; KEY_LEN], domain: &str, suffix: &str) -> PathBuf {
+        self.dir
+            .join(format!("{}{suffix}", Self::stem(secret, domain)))
     }
 
-    fn logo_path(&self, domain: &str, kind: Kind) -> PathBuf {
-        self.path(domain, &format!(".{}", kind.extension()))
+    fn logo_path(&self, secret: &[u8; KEY_LEN], domain: &str, kind: Kind) -> PathBuf {
+        self.path(secret, domain, &format!(".{}", kind.extension()))
     }
 
     fn lock_index(&self) -> std::sync::MutexGuard<'_, Index> {
         crate::state::lock(&self.index)
     }
 
-    /// The organizational domain a logo may be shown or looked up for: the
-    /// message must be verified (`dmarc=pass`, not Junk) and the cache usable.
-    fn org_for(&self, check: &SenderCheck) -> Option<String> {
+    /// The organisational domain of a host, when logos can be cached at all
+    /// (the credential-store secret is available).
+    fn org_of(&self, host: &str) -> Option<String> {
         self.secret?;
-        registrable_domain(check.authenticated_domain()?)
+        registrable_domain(host)
+    }
+
+    /// The organisational domain of the message's authenticated sender (a
+    /// verified message outside Junk); `None` for anything else.
+    fn org_for(&self, check: &SenderCheck) -> Option<String> {
+        self.org_of(check.authenticated_domain()?)
     }
 
     /// `None`: look it up. `Some(None)`: known to have no logo. `Some(Some)`: cached.
     fn cached(&self, org: &str, now: u64) -> Option<Option<Logo>> {
+        let secret = self.secret.as_ref()?;
         let mut index = self.lock_index();
         let kind = index.fresh(org, now)?.kind;
         let Some(kind) = kind else { return Some(None) };
-        let bytes = std::fs::read(self.logo_path(org, kind)).ok()?;
+        let bytes = std::fs::read(self.logo_path(secret, org, kind)).ok()?;
         index.touch(org, now);
         Some(Some(Logo {
             mime: kind.mime(),
@@ -1149,24 +1117,28 @@ impl BrandLogos {
             .and_then(|json| seal_index(secret, &json))
             .and_then(|sealed| write_atomic(&self.dir.join(INDEX_FILE), &sealed));
         if let Err(e) = result {
-            crate::logging::log("-", "logos", &format!("could not save the logo index: {e}"));
+            crate::logging::log_error("-", crate::logging::Stage::Logos, &e);
         }
     }
 
     fn remove_files(&self, domain: &str) {
+        let Some(secret) = self.secret.as_ref() else {
+            return;
+        };
         for suffix in [".png", ".toast.png", ".svg"] {
-            let _ = std::fs::remove_file(self.path(domain, suffix));
+            let _ = std::fs::remove_file(self.path(secret, domain, suffix));
         }
     }
 
     /// Records the outcome of a lookup (a miss too) and returns the logo.
     fn store(&self, org: &str, found: Option<Found>, now: u64) -> Option<Logo> {
+        let secret = self.secret.as_ref()?;
         let _ = std::fs::create_dir_all(&self.dir);
         self.remove_files(org);
         let (kind, logo) = match found {
             Some(Found::Raster(png)) => {
                 if let Some(toast) = toast_png(&png) {
-                    let _ = std::fs::write(self.path(org, ".toast.png"), toast);
+                    let _ = std::fs::write(self.path(secret, org, ".toast.png"), toast);
                 }
                 (
                     Some(Kind::Png),
@@ -1186,7 +1158,7 @@ impl BrandLogos {
             None => (None, None),
         };
         if let (Some(kind), Some(logo)) = (kind, &logo)
-            && std::fs::write(self.logo_path(org, kind), &logo.bytes).is_err()
+            && std::fs::write(self.logo_path(secret, org, kind), &logo.bytes).is_err()
         {
             return Some(logo.clone());
         }
@@ -1202,17 +1174,18 @@ impl BrandLogos {
         logo
     }
 
-    /// The logo for a message's sender, looking the registrable domain up at
+    /// The logo for a sender address, looking its organisational domain up at
     /// most once per cache lifetime. `None` (initials) when the setting is off,
-    /// when the message is not verified (`dmarc=pass` for its `From` domain, see
-    /// [`SenderCheck`]) or is in Junk, when the credential store is unavailable
-    /// or when the domain has no logo. In the first four cases nothing is
-    /// looked up and the cache is not consulted.
-    pub async fn logo<S: Source>(&self, check: &SenderCheck, source: &S) -> Option<Logo> {
+    /// when the address has no usable domain, when the credential store is
+    /// unavailable or when the domain has no logo; in the first three cases
+    /// nothing is looked up and the cache is not consulted. Whether the sender
+    /// was verified is the caller's gate (the row's `senderVerified`).
+    pub async fn logo<S: Source>(&self, email: &str, source: &S) -> Option<Logo> {
         if !self.enabled() {
             return None;
         }
-        let org = self.org_for(check)?;
+        let (_, host) = email.trim().rsplit_once('@')?;
+        let org = self.org_of(host)?;
         if let Some(known) = self.cached(&org, now_secs()) {
             return known;
         }
@@ -1260,7 +1233,7 @@ impl BrandLogos {
         if kind != Some(Kind::Png) {
             return None;
         }
-        let path = self.path(&org, ".toast.png");
+        let path = self.path(self.secret.as_ref()?, &org, ".toast.png");
         path.is_file().then_some(path)
     }
 
@@ -1341,13 +1314,16 @@ mod tests {
         BrandLogos::new(&dir.0, &dir.0.join("logos"), fixed(7))
     }
 
+    /// The authserv-id the test account has learned.
+    const AUTHSERV: &str = "mx.test";
+
     /// A message the receiving server authenticated for the address's domain.
     fn ok(email: &str) -> SenderCheck {
         let host = email.rsplit_once('@').map_or("", |(_, h)| h);
         let raw = format!(
             "Authentication-Results: mx.test; dmarc=pass header.from={host}\r\nFrom: {email}\r\n\r\n"
         );
-        SenderCheck::from_headers(raw.as_bytes(), false, None)
+        SenderCheck::from_headers(raw.as_bytes(), false, Some(AUTHSERV))
     }
 
     /// The same message sitting in the Junk folder.
@@ -1356,7 +1332,7 @@ mod tests {
         let raw = format!(
             "Authentication-Results: mx.test; dmarc=pass header.from={host}\r\nFrom: {email}\r\n\r\n"
         );
-        SenderCheck::from_headers(raw.as_bytes(), true, None)
+        SenderCheck::from_headers(raw.as_bytes(), true, Some(AUTHSERV))
     }
 
     /// A spoofed message: the server says the sender failed DMARC.
@@ -1365,37 +1341,52 @@ mod tests {
         let raw = format!(
             "Authentication-Results: mx.test; dmarc=fail header.from={host}\r\nAuthentication-Results: mx.test; dmarc=pass header.from={host}\r\nFrom: {email}\r\n\r\n"
         );
-        SenderCheck::from_headers(raw.as_bytes(), false, None)
+        SenderCheck::from_headers(raw.as_bytes(), false, Some(AUTHSERV))
     }
 
     #[tokio::test]
-    async fn only_verified_messages_outside_junk_get_a_logo_or_a_lookup() {
+    async fn the_toast_logo_is_gated_by_the_message_verdict_and_never_fetches() {
         let dir = TempDir::new();
         let logos = logos(&dir);
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
         let email = "billing@bank.example";
-        for (label, check) in [
+        let unverified = [
             ("spoofed", spoofed(email)),
             ("junk", junk(email)),
             ("header unavailable", SenderCheck::unverified(false)),
             (
                 "no authentication results",
-                SenderCheck::from_headers(format!("From: {email}\r\n\r\n").as_bytes(), false, None),
+                SenderCheck::from_headers(
+                    format!("From: {email}\r\n\r\n").as_bytes(),
+                    false,
+                    Some(AUTHSERV),
+                ),
             ),
-        ] {
-            assert!(logos.logo(&check, &source).await.is_none(), "{label}");
-            assert!(logos.cached_toast_png(&check).is_none(), "{label}");
+            (
+                "authserv-id not learned",
+                SenderCheck::from_headers(
+                    format!(
+                        "Authentication-Results: mx.test; dmarc=pass header.from=bank.example\r\nFrom: {email}\r\n\r\n"
+                    )
+                    .as_bytes(),
+                    false,
+                    None,
+                ),
+            ),
+        ];
+        for (label, check) in &unverified {
+            assert!(logos.cached_toast_png(check).is_none(), "{label}");
         }
-        assert_eq!(source.calls(), 0, "no lookup for any of them");
-        // The genuine message gets it, and the logo is then cached for the domain...
-        assert!(logos.logo(&ok(email), &source).await.is_some());
+        assert_eq!(source.calls(), 0, "a toast never looks anything up");
+        // The row's gate (senderVerified) let this address through: the lookup is
+        // by organisational domain and the logo is cached for it...
+        assert!(logos.logo(email, &source).await.is_some());
         assert_eq!(source.calls(), 1);
         assert!(logos.cached_toast_png(&ok(email)).is_some());
-        // ...but the cache is never an answer for a spoofed or Junk message of that domain.
-        assert!(logos.logo(&spoofed(email), &source).await.is_none());
-        assert!(logos.logo(&junk(email), &source).await.is_none());
-        assert!(logos.cached_toast_png(&spoofed(email)).is_none());
-        assert!(logos.cached_toast_png(&junk(email)).is_none());
+        // ...but the toast still gets it only for a verified message outside Junk.
+        for (label, check) in &unverified {
+            assert!(logos.cached_toast_png(check).is_none(), "{label}");
+        }
         assert_eq!(source.calls(), 1);
     }
 
@@ -1412,9 +1403,9 @@ mod tests {
         let logos = logos(&dir);
         let spy = Spy(Mutex::new(Vec::new()));
         logos
-            .logo(&ok("alerts@mail.eu.shop.example.com"), &spy)
+            .logo("alerts@mail.eu.shop.example.com", &spy)
             .await;
-        logos.logo(&ok("x@tenant.github.io"), &spy).await;
+        logos.logo("x@tenant.github.io", &spy).await;
         assert_eq!(
             *spy.0.lock().unwrap(),
             vec!["example.com", "tenant.github.io"]
@@ -1429,7 +1420,7 @@ mod tests {
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
         assert!(
             logos
-                .logo(&ok("a@secret-bank.example"), &source)
+                .logo("a@secret-bank.example", &source)
                 .await
                 .is_some()
         );
@@ -1459,7 +1450,7 @@ mod tests {
         let other_logos = BrandLogos::new(&other.0, &other.0.join("logos"), fixed(9));
         assert!(
             other_logos
-                .logo(&ok("a@secret-bank.example"), &source)
+                .logo("a@secret-bank.example", &source)
                 .await
                 .is_some()
         );
@@ -1477,7 +1468,7 @@ mod tests {
         let dir = TempDir::new();
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
         let first = logos(&dir);
-        assert!(first.logo(&ok("a@one.example"), &source).await.is_some());
+        assert!(first.logo("a@one.example", &source).await.is_some());
         let folder = dir.0.join("logos");
         let index_path = folder.join(INDEX_FILE);
         let populated = || std::fs::read_dir(&folder).unwrap().flatten().count();
@@ -1490,7 +1481,7 @@ mod tests {
 
         // A tampered file fails authentication.
         let again = logos(&dir);
-        assert!(again.logo(&ok("a@one.example"), &source).await.is_some());
+        assert!(again.logo("a@one.example", &source).await.is_some());
         let mut tampered = std::fs::read(&index_path).unwrap();
         let last = tampered.len() - 1;
         tampered[last] ^= 1;
@@ -1517,7 +1508,7 @@ mod tests {
         let dir = TempDir::new();
         let logos = BrandLogos::new(&dir.0, &dir.0.join("logos"), Arc::new(Unavailable));
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
-        assert!(logos.logo(&ok("a@one.example"), &source).await.is_none());
+        assert!(logos.logo("a@one.example", &source).await.is_none());
         assert!(logos.cached_toast_png(&ok("a@one.example")).is_none());
         assert_eq!(source.calls(), 0);
         assert!(!dir.0.join("logos").exists());
@@ -1585,9 +1576,12 @@ mod tests {
             Some("https://x.example/a.svg")
         );
         assert_eq!(parse_bimi("v=BIMI1; l="), None); // the domain declined
-        assert_eq!(parse_bimi("v=BIMI1; l=http://x.example/a.svg"), None);
-        assert_eq!(parse_bimi("v=BIMI1; l=https://user@x.example/a.svg"), None);
-        assert_eq!(parse_bimi("v=BIMI1; l=data:image/svg+xml,<svg/>"), None);
+        assert_eq!(parse_bimi("v=BIMI1; l=not a url"), None);
+        // Whether an address may be fetched is safe_http's decision (see its tests).
+        assert_eq!(
+            parse_bimi("v=BIMI1; l=http://x.example/a.svg").as_deref(),
+            Some("http://x.example/a.svg")
+        );
         assert_eq!(parse_bimi("l=https://x.example/a.svg; v=BIMI1"), None);
         assert_eq!(parse_bimi("v=spf1 -all"), None);
         assert_eq!(parse_bimi("v=BIMI1; a=https://x.example/vmc.pem"), None);
@@ -1687,8 +1681,7 @@ mod tests {
             .acquire_many(MAX_CONCURRENT as u32)
             .await
             .unwrap();
-        let slow = ok("a@slow.example");
-        let waiting = logos.logo(&slow, &source);
+        let waiting = logos.logo("a@slow.example", &source);
         let switch = async {
             logos.set_enabled(false).unwrap();
             drop(held);
@@ -1726,6 +1719,9 @@ mod tests {
                     "https://www.example.com/app/favicon-plain.ico".to_string(),
                     0
                 ),
+                // Not filtered here: safe_http refuses these when they are fetched.
+                ("http://example.com/insecure.png".to_string(), 0),
+                ("data:image/png;base64,AAAA".to_string(), 0),
                 ("https://www.example.com/small.png".to_string(), 16),
             ]
         );
@@ -1793,17 +1789,17 @@ mod tests {
         let logos = logos(&dir);
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
         let first = logos
-            .logo(&ok("a@mail.example.com"), &source)
+            .logo("a@mail.example.com", &source)
             .await
             .unwrap();
         assert_eq!(first.mime, "image/png");
         assert!(first.data_uri().starts_with("data:image/png;base64,"));
-        assert!(logos.logo(&ok("b@example.com"), &source).await.is_some());
+        assert!(logos.logo("b@example.com", &source).await.is_some());
         assert_eq!(source.calls(), 1);
         assert!(logos.cached_toast_png(&ok("c@example.com")).is_some());
         // A new process reads the same cache.
         let again = BrandLogos::new(&dir.0, &dir.0.join("logos"), fixed(7));
-        assert!(again.logo(&ok("a@example.com"), &source).await.is_some());
+        assert!(again.logo("a@example.com", &source).await.is_some());
         assert_eq!(source.calls(), 1);
     }
 
@@ -1812,8 +1808,8 @@ mod tests {
         let dir = TempDir::new();
         let logos = logos(&dir);
         let source = Fake::new(None);
-        assert!(logos.logo(&ok("a@nologo.example"), &source).await.is_none());
-        assert!(logos.logo(&ok("a@nologo.example"), &source).await.is_none());
+        assert!(logos.logo("a@nologo.example", &source).await.is_none());
+        assert!(logos.logo("a@nologo.example", &source).await.is_none());
         assert_eq!(source.calls(), 1);
         assert!(logos.cached_toast_png(&ok("a@nologo.example")).is_none());
     }
@@ -1825,11 +1821,10 @@ mod tests {
         let source = Fake::new(Some(Found::Svg(
             "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".into(),
         )));
-        let (ra, rb, rc) = (ok("a@x.example"), ok("b@x.example"), ok("c@mail.x.example"));
         let (a, b, c) = tokio::join!(
-            logos.logo(&ra, &source),
-            logos.logo(&rb, &source),
-            logos.logo(&rc, &source)
+            logos.logo("a@x.example", &source),
+            logos.logo("b@x.example", &source),
+            logos.logo("c@mail.x.example", &source)
         );
         assert!(a.is_some() && b.is_some() && c.is_some());
         assert_eq!(source.calls(), 1);
@@ -1843,11 +1838,11 @@ mod tests {
         let dir = TempDir::new();
         let logos = logos(&dir);
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
-        assert!(logos.logo(&ok("a@one.example"), &source).await.is_some());
+        assert!(logos.logo("a@one.example", &source).await.is_some());
         logos.set_enabled(false).unwrap();
         assert!(!logos.enabled());
-        assert!(logos.logo(&ok("a@one.example"), &source).await.is_none());
-        assert!(logos.logo(&ok("a@two.example"), &source).await.is_none());
+        assert!(logos.logo("a@one.example", &source).await.is_none());
+        assert!(logos.logo("a@two.example", &source).await.is_none());
         assert!(logos.cached_toast_png(&ok("a@one.example")).is_none());
         assert_eq!(source.calls(), 1);
         // The choice survives a restart, and turning it on shows the cache again.
@@ -1856,7 +1851,7 @@ mod tests {
         restarted.set_enabled(true).unwrap();
         assert!(
             restarted
-                .logo(&ok("a@one.example"), &source)
+                .logo("a@one.example", &source)
                 .await
                 .is_some()
         );
@@ -1868,14 +1863,14 @@ mod tests {
         let dir = TempDir::new();
         let logos = logos(&dir);
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
-        assert!(logos.logo(&ok("a@one.example"), &source).await.is_some());
+        assert!(logos.logo("a@one.example", &source).await.is_some());
         logos.clear().unwrap();
         let left: Vec<_> = std::fs::read_dir(dir.0.join("logos"))
             .unwrap()
             .flatten()
             .collect();
         assert!(left.is_empty(), "{left:?}");
-        assert!(logos.logo(&ok("a@one.example"), &source).await.is_some());
+        assert!(logos.logo("a@one.example", &source).await.is_some());
         assert_eq!(source.calls(), 2);
     }
 
@@ -1884,8 +1879,8 @@ mod tests {
         let dir = TempDir::new();
         let logos = logos(&dir);
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
-        assert!(logos.logo(&ok("nobody"), &source).await.is_none());
-        assert!(logos.logo(&ok("me@localhost"), &source).await.is_none());
+        assert!(logos.logo("nobody", &source).await.is_none());
+        assert!(logos.logo("me@localhost", &source).await.is_none());
         assert_eq!(source.calls(), 0);
     }
 }

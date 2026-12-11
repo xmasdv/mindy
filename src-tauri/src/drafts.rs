@@ -539,8 +539,8 @@ mod tests {
     async fn explicit_drafts_mapping_cannot_override_manual_trash_on_the_same_path() {
         let (result, _) = transcript(Script::new("SPECIAL-USE"), |mut s| async move {
             let mut mapping = crate::model::SpecialFolders::default();
-            assert!(mapping.set("trash", Some("Entwürfe".into())));
-            assert!(mapping.set("drafts", Some("Entwürfe".into())));
+            assert!(mapping.set(crate::model::SpecialRole::Trash, Some("Entwürfe".into())));
+            assert!(mapping.set(crate::model::SpecialRole::Drafts, Some("Entwürfe".into())));
             (drafts_folder_for(&mut s, &mapping).await, s)
         })
         .await;
@@ -551,7 +551,7 @@ mod tests {
     async fn drafts_cannot_be_saved_in_the_manually_mapped_trash() {
         let (result, _) = transcript(Script::new("SPECIAL-USE"), |mut s| async move {
             let mut mapping = crate::model::SpecialFolders::default();
-            assert!(mapping.set("trash", Some("Entwürfe".into())));
+            assert!(mapping.set(crate::model::SpecialRole::Trash, Some("Entwürfe".into())));
             (drafts_folder_for(&mut s, &mapping).await, s)
         })
         .await;
@@ -988,6 +988,7 @@ mod tests {
             check_minutes: None,
             special_folders: Default::default(),
             credential_version: 0,
+            authserv_id: None,
         };
         let mut out = OutgoingMessage {
             account_id: "a1".into(),

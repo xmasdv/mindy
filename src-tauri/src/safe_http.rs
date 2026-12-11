@@ -3,13 +3,15 @@
 //! follows a URL that came from mail or from a mail domain.
 //!
 //! What every request gets, hop by hop (the first request and each redirect):
-//! - the scheme must be `https` ([`Policy::https_only`]) or `http`/`https`;
+//! - the scheme must be `https` ([`Policy::https_only`]) or `http`/`https`
+//!   (plain http only where [`DestinationPolicy::plain_http`] says so);
 //! - no user name or password in the address;
 //! - the host must be inside [`Policy::scope`] (checked before DNS);
-//! - the host is resolved by Mindy and **every** answer must be a public
-//!   internet address (loopback, private, link-local, CGNAT, multicast,
-//!   documentation, ULA, IPv4-mapped forms and the other special-use blocks are
-//!   refused), unless [`Policy::private_destinations`] is set (see below);
+//! - the host is resolved by Mindy and **every** answer must be admitted by
+//!   [`Policy::destinations`]. The default, [`PublicInternet`], admits only
+//!   public internet addresses (loopback, private, link-local, CGNAT,
+//!   multicast, documentation, ULA, IPv4-mapped forms and the other special-use
+//!   blocks are refused);
 //! - the connection is pinned to the vetted address, so DNS cannot change its
 //!   mind between the check and the connection;
 //! - redirects are followed by hand (at most [`Policy::max_redirects`], never
@@ -17,10 +19,11 @@
 //! - no system proxy, no cookies, no credentials, a hard overall timeout and a
 //!   size cap enforced while streaming.
 //!
-//! [`Policy::private_destinations`] exists for one caller: autodiscovery,
-//! where a company's mail domain may legitimately resolve to an intranet
-//! address. It still pins and still applies the scheme/scope/redirect/size
-//! rules. See `docs/SECURITY.md`.
+//! [`AnyNetwork`] exists for one caller: autodiscovery, where a company's mail
+//! domain may legitimately resolve to an intranet address. It still pins and
+//! still applies the scheme/scope/redirect/size rules. Tests inject their own
+//! [`DestinationPolicy`] (a loopback one) instead of the code branching on the
+//! build. See `docs/SECURITY.md`.
 //!
 //! Also here: the shared image magic-byte sniffer ([`ImageKind`]), the public
 //! suffix helpers ([`registrable_domain`]) and [`read_capped`] for callers that
@@ -28,9 +31,10 @@
 //!
 //! Errors are typed [`AppError`]s: policy refusals are `Refused`, a body over
 //! the cap is `TooLarge`, a connection failure is `Network`, running out of time
-//! is `Timeout`. [`reason`] gives the short text without the variant prefix.
+//! is `Timeout`; callers choose by kind, never by text.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use image::ImageFormat;
@@ -68,10 +72,43 @@ impl Scope {
     }
 }
 
+/// Where a connection may go: judged for every address a host resolves to, on
+/// every hop. The production choices are [`PublicInternet`] and [`AnyNetwork`].
+pub trait DestinationPolicy: std::fmt::Debug + Send + Sync {
+    /// Whether a connection to this address and port is allowed.
+    fn admits(&self, ip: IpAddr, port: u16) -> bool;
+
+    /// Whether a plain `http` address is acceptable even when the fetch is
+    /// https only. Only a test destination ever says yes.
+    fn plain_http(&self, _url: &url::Url) -> bool {
+        false
+    }
+}
+
+/// Only addresses on the public internet (see [`is_public_ip`]).
+#[derive(Debug, Clone, Copy)]
+pub struct PublicInternet;
+
+impl DestinationPolicy for PublicInternet {
+    fn admits(&self, ip: IpAddr, _port: u16) -> bool {
+        is_public_ip(ip)
+    }
+}
+
+/// Any address, private networks included (autodiscovery only).
+#[derive(Debug, Clone, Copy)]
+pub struct AnyNetwork;
+
+impl DestinationPolicy for AnyNetwork {
+    fn admits(&self, _ip: IpAddr, _port: u16) -> bool {
+        true
+    }
+}
+
 /// Limits of one fetch.
 #[derive(Debug, Clone)]
 pub struct Policy {
-    /// Only `https` addresses (and redirects). Everything but tests wants this.
+    /// Only `https` addresses (and redirects).
     pub https_only: bool,
     pub scope: Scope,
     /// Largest body accepted, enforced while streaming.
@@ -82,8 +119,8 @@ pub struct Policy {
     pub max_redirects: usize,
     /// Value of the `Accept` header.
     pub accept: &'static str,
-    /// Autodiscovery only: a mail domain may live on a private network.
-    pub private_destinations: bool,
+    /// Which addresses a connection may go to.
+    pub destinations: Arc<dyn DestinationPolicy>,
 }
 
 impl Policy {
@@ -96,8 +133,14 @@ impl Policy {
             timeout,
             max_redirects: 3,
             accept: "*/*",
-            private_destinations: false,
+            destinations: Arc::new(PublicInternet),
         }
+    }
+
+    /// The same policy with another destination rule.
+    pub fn with_destinations(mut self, destinations: Arc<dyn DestinationPolicy>) -> Self {
+        self.destinations = destinations;
+        self
     }
 }
 
@@ -111,20 +154,13 @@ pub struct Response {
     pub url: url::Url,
 }
 
-/// The short human text of a fetch error (no variant prefix).
-pub fn reason(error: &AppError) -> String {
-    match error {
-        AppError::Invalid(m)
-        | AppError::Network(m)
-        | AppError::TooLarge(m)
-        | AppError::Refused(m) => m.clone(),
-        AppError::Timeout => "timed out".to_string(),
-        other => other.to_string(),
-    }
-}
-
 fn refused(message: impl Into<String>) -> AppError {
     AppError::Refused(message.into())
+}
+
+/// The one place this module builds a connection failure.
+fn network(message: impl Into<String>) -> AppError {
+    AppError::Network(message.into())
 }
 
 // ---------------------------------------------------------------------------
@@ -173,38 +209,6 @@ fn within_domain(host: &str, domain: &str) -> bool {
 // Destinations
 // ---------------------------------------------------------------------------
 
-// Ports of the loopback servers tests may fetch from. Production has no
-// allowance: loopback is never a valid destination.
-#[cfg(test)]
-thread_local! {
-    static TEST_LOOPBACK_PORTS: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Test-only: lets the current test fetch from `127.0.0.1:port` (over plain http too).
-#[cfg(test)]
-pub(crate) fn allow_test_loopback_port(port: u16) {
-    TEST_LOOPBACK_PORTS.with(|p| p.borrow_mut().push(port));
-}
-
-fn test_loopback_allowed(ip: IpAddr, port: u16) -> bool {
-    #[cfg(test)]
-    {
-        ip.is_loopback() && TEST_LOOPBACK_PORTS.with(|p| p.borrow().contains(&port))
-    }
-    #[cfg(not(test))]
-    {
-        let _ = (ip, port);
-        false
-    }
-}
-
-fn test_plain_http_allowed(url: &url::Url) -> bool {
-    match (url.host(), url.port_or_known_default()) {
-        (Some(url::Host::Ipv4(ip)), Some(port)) => test_loopback_allowed(IpAddr::V4(ip), port),
-        _ => false,
-    }
-}
-
 fn is_public_v4(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
     !(ip.is_unspecified()
@@ -243,7 +247,7 @@ pub fn is_public_ip(ip: IpAddr) -> bool {
 }
 
 fn check_destination(ip: IpAddr, port: u16, policy: &Policy) -> AppResult<()> {
-    if policy.private_destinations || is_public_ip(ip) || test_loopback_allowed(ip, port) {
+    if policy.destinations.admits(ip, port) {
         Ok(())
     } else {
         Err(refused("the address is not a public internet address"))
@@ -253,7 +257,7 @@ fn check_destination(ip: IpAddr, port: u16, policy: &Policy) -> AppResult<()> {
 fn check_scheme(url: &url::Url, policy: &Policy) -> AppResult<()> {
     match url.scheme() {
         "https" => Ok(()),
-        "http" if !policy.https_only || test_plain_http_allowed(url) => Ok(()),
+        "http" if !policy.https_only || policy.destinations.plain_http(url) => Ok(()),
         _ if policy.https_only => Err(refused("only https addresses are supported")),
         _ => Err(refused("only http and https addresses are supported")),
     }
@@ -284,11 +288,11 @@ pub(crate) async fn vet(
         url::Host::Domain(domain) => {
             let addrs: Vec<SocketAddr> = tokio::net::lookup_host((domain, port))
                 .await
-                .map_err(|_| AppError::Network("could not resolve the host".into()))?
+                .map_err(|_| network("could not resolve the host"))?
                 .collect();
             let first = *addrs
                 .first()
-                .ok_or_else(|| AppError::Network("could not resolve the host".into()))?;
+                .ok_or_else(|| network("could not resolve the host"))?;
             for addr in &addrs {
                 check_destination(addr.ip(), port, policy)?;
             }
@@ -318,7 +322,7 @@ pub(crate) fn next_hop(
     if current.scheme() == "https" && next.scheme() != "https" {
         return Err(refused("a redirect from https to http is not allowed"));
     }
-    if policy.https_only && next.scheme() != "https" && !test_plain_http_allowed(&next) {
+    if policy.https_only && next.scheme() != "https" && !policy.destinations.plain_http(&next) {
         return Err(refused("a redirect to http is not allowed"));
     }
     if !policy.scope.allows(&next) {
@@ -346,7 +350,7 @@ fn request_error(e: reqwest::Error) -> AppError {
     if e.is_timeout() {
         AppError::Timeout
     } else {
-        AppError::Network(format!("could not download: {}", e.without_url()))
+        network(format!("could not download: {}", e.without_url()))
     }
 }
 
@@ -390,7 +394,7 @@ async fn fetch(url: &str, policy: &Policy) -> AppResult<Response> {
         }
         let client = builder
             .build()
-            .map_err(|e| AppError::Network(e.without_url().to_string()))?;
+            .map_err(|e| network(e.without_url().to_string()))?;
         let response = client
             .get(current.clone())
             .header("Accept", policy.accept)
@@ -501,10 +505,53 @@ impl ImageKind {
     }
 }
 
+/// The destination rule of tests that talk to local servers: loopback
+/// addresses on the ports a test registered (and plain http to them). It is
+/// handed to a [`Policy`] like any other rule; production code never branches
+/// on the build.
+#[cfg(test)]
+pub(crate) mod test_destinations {
+    use super::{DestinationPolicy, IpAddr};
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    thread_local! {
+        static PORTS: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[derive(Debug)]
+    pub(crate) struct Loopback;
+
+    impl Loopback {
+        /// Lets the current test connect to `127.0.0.1:port`.
+        pub(crate) fn allow(port: u16) {
+            PORTS.with(|p| p.borrow_mut().push(port));
+        }
+
+        /// The rule, ready for [`Policy::with_destinations`](super::Policy::with_destinations).
+        pub(crate) fn rule() -> Arc<dyn DestinationPolicy> {
+            Arc::new(Loopback)
+        }
+    }
+
+    impl DestinationPolicy for Loopback {
+        fn admits(&self, ip: IpAddr, port: u16) -> bool {
+            ip.is_loopback() && PORTS.with(|p| p.borrow().contains(&port))
+        }
+
+        fn plain_http(&self, url: &url::Url) -> bool {
+            matches!(
+                (url.host(), url.port_or_known_default()),
+                (Some(url::Host::Ipv4(ip)), Some(port)) if self.admits(IpAddr::V4(ip), port)
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_destinations::Loopback;
     use super::*;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -538,7 +585,7 @@ mod tests {
     /// A local HTTP server (allowed for this test only); returns its base address and the hit counter.
     async fn serve(routes: Vec<(&'static str, Reply)>) -> (String, Arc<AtomicUsize>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        allow_test_loopback_port(listener.local_addr().unwrap().port());
+        Loopback::allow(listener.local_addr().unwrap().port());
         let base = format!("http://{}", listener.local_addr().unwrap());
         let hits = Arc::new(AtomicUsize::new(0));
         let counter = hits.clone();
@@ -596,12 +643,22 @@ mod tests {
         (port, hits)
     }
 
+    /// The production policy with tests' loopback servers (and only those) reachable.
     fn policy(max: usize) -> Policy {
-        Policy::new(max, Duration::from_secs(5))
+        Policy::new(max, Duration::from_secs(5)).with_destinations(Loopback::rule())
     }
 
     fn url(s: &str) -> url::Url {
         url::Url::parse(s).unwrap()
+    }
+
+    /// The diagnostic text of a refusal, without the variant prefix.
+    fn reason(error: &AppError) -> String {
+        match error {
+            AppError::Network(m) | AppError::TooLarge(m) | AppError::Refused(m) => m.clone(),
+            AppError::Timeout => "timed out".to_string(),
+            other => other.to_string(),
+        }
     }
 
     #[tokio::test]
@@ -681,7 +738,7 @@ mod tests {
         let (port, other) = counting_listener().await;
         let mut private = policy(1024);
         private.https_only = false;
-        private.private_destinations = true;
+        private.destinations = Arc::new(AnyNetwork);
         // A listener that is NOT test-allowed: the connection is attempted (it never answers),
         // proving the address check was skipped by the policy flag alone.
         private.timeout = Duration::from_millis(300);
@@ -699,6 +756,21 @@ mod tests {
             b"intranet"
         );
         assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn the_default_policy_refuses_loopback_even_where_a_test_server_listens() {
+        let (base, hits) = serve(vec![("/a", ok(b"x"))]).await;
+        let production = Policy::new(1024, Duration::from_secs(5));
+        let port = base.rsplit(':').next().unwrap();
+        for address in [format!("https://127.0.0.1:{port}/a"), format!("{base}/a")] {
+            let err = get(&address, &production).await.unwrap_err();
+            assert_eq!(err.kind(), crate::error::ErrorKind::Refused, "{address}");
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "no connection was made");
+        assert!(PublicInternet.admits("8.8.8.8".parse().unwrap(), 443));
+        assert!(!PublicInternet.admits("127.0.0.1".parse().unwrap(), 443));
+        assert!(AnyNetwork.admits("10.0.0.1".parse().unwrap(), 443));
     }
 
     #[tokio::test]
@@ -934,7 +1006,7 @@ mod tests {
     async fn a_silent_server_times_out() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        allow_test_loopback_port(port);
+        Loopback::allow(port);
         tokio::spawn(async move {
             let mut held = Vec::new();
             while let Ok((socket, _)) = listener.accept().await {

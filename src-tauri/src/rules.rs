@@ -1596,7 +1596,7 @@ mod tests {
     async fn the_junk_action_uses_the_manual_mapping_and_never_guesses_without_one() {
         let rule = bob_rule(vec![Action::Junk]);
         let mut mapping = crate::model::SpecialFolders::default();
-        assert!(mapping.set("junk", Some("Basura".into())));
+        assert!(mapping.set(crate::model::SpecialRole::Junk, Some("Basura".into())));
         let server = Arc::new(Server::new(&[5], &[1], "MOVE UIDPLUS"));
         let (mut session, handle) = connect(&server).await;
         let result = apply_now(
@@ -1630,7 +1630,7 @@ mod tests {
         // The same rule through the new-mail path: Junk is the folder the user mapped, never a default.
         let rule = bob_rule(vec![Action::Junk]);
         let mut mapping = crate::model::SpecialFolders::default();
-        assert!(mapping.set("junk", Some("Basura".into())));
+        assert!(mapping.set(crate::model::SpecialRole::Junk, Some("Basura".into())));
         let server = Arc::new(Server::new(&[5], &[1], "MOVE UIDPLUS"));
         let (mut session, handle) = connect(&server).await;
         let (remaining, errors) = new_mail_mapped(

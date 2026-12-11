@@ -6,21 +6,22 @@ import { userMessage } from "../errors";
 import { hasCriteria } from "../search-all";
 import { tr } from "#lib/locale.svelte";
 import { toasts } from "../toast.svelte";
-import { sameFolder, type CachedPage, type MessageSummary, type SearchFilters, type SearchScope } from "../types";
+import { sameFolder, type ListRow, type SearchFilters, type SearchScope } from "../types";
 import type { MailStore, UnifiedView } from "../store.svelte";
 import { cancelGesture, checkGesture } from "./drag";
-import { byNewest, ingest, isActionable, reconcile, rowKey } from "./rows";
+import { byNewest, folderRows, indexRows, isActionable, reconcile, unifiedRows } from "./rows";
+import { retainSelected } from "./selection";
 
 /**
  * Replaces the list on screen. EVERY replacement goes through here: selection, anchor, cursor,
  * the open message, the context menu, the drag gesture and the pending delete prompt survive
  * only when their row (same ref) is still in the new list; anything else is dropped.
  */
-export function replaceRows(s: MailStore, next: MessageSummary[]) {
+export function replaceRows(s: MailStore, next: ListRow[]) {
   const kept = reconcile(s.messages, next);
   s.listRevision++;
   s.messages = next;
-  s.selectedRows = s.selectedRows.filter((key) => kept.has(key));
+  retainSelected(s, (id) => kept.has(id));
   if (s.selectionAnchor !== null && !kept.has(s.selectionAnchor)) s.selectionAnchor = null;
   if (s.cursorKey !== null && !kept.has(s.cursorKey)) s.cursorKey = null;
   // A message that is only a header-index row now (its account failed) must not stay readable.
@@ -88,18 +89,12 @@ export async function selectFolder(s: MailStore, accountId: string, folder: stri
   await loadList(s, true);
 }
 
-/** Cached rows as display-only list rows (the index keeps no recipients or size). */
-function cachedRows(page: CachedPage | null, accountId: string, folder: string): MessageSummary[] {
-  const rows = (page?.messages ?? []).map((r): MessageSummary => ({ to: [], size: 0, ...r, cached: true }));
-  return ingest(rows, { accountId, folder, uidValidity: page?.uidValidity ?? null });
-}
-
 /** Whether cached rows may replace an empty list: the server has not answered, or it failed first. */
 function cacheMayShow(s: MailStore, token: number) {
   return token === s.listToken && !s.messages.length && (s.listLoading || s.listError !== null);
 }
 
-function adoptCached(s: MailStore, rows: MessageSummary[]) {
+function adoptCached(s: MailStore, rows: ListRow[]) {
   replaceRows(s, rows);
   s.total = rows.length;
   s.page = 0;
@@ -113,7 +108,7 @@ function adoptCached(s: MailStore, rows: MessageSummary[]) {
 /** Shows a folder's locally cached headers while the server answers (or after it failed first). */
 async function showCachedFolder(s: MailStore, token: number, accountId: string, folder: string) {
   try {
-    const rows = cachedRows(await api.cachedMessages(accountId, folder), accountId, folder);
+    const rows = indexRows(await api.cachedMessages(accountId, folder), accountId, folder);
     if (!rows.length || !cacheMayShow(s, token)) return;
     adoptCached(s, rows.slice(0, PAGE_SIZE).sort(byNewest));
   } catch {
@@ -122,13 +117,13 @@ async function showCachedFolder(s: MailStore, token: number, accountId: string, 
 }
 
 /** Cached INBOX rows of the given accounts, filtered like the open unified view. */
-async function cachedInboxes(accountIds: string[], view: UnifiedView): Promise<MessageSummary[]> {
+async function cachedInboxes(accountIds: string[], view: UnifiedView): Promise<ListRow[]> {
   const lists = await Promise.all(
     accountIds.map((id) =>
+      // Display rows name their account and folder (the list shows the account chip from them).
       api.cachedMessages(id, "INBOX").then(
-        // Unified rows name their account and folder (the list shows the account chip from them).
-        (page) => cachedRows(page, id, "INBOX").map((m) => ({ ...m, accountId: id, folder: "INBOX" })),
-        () => [] as MessageSummary[],
+        (page) => indexRows(page, id, "INBOX"),
+        () => [] as ListRow[],
       ),
     ),
   );
@@ -161,12 +156,12 @@ async function loadUnified(s: MailStore, showCached = false) {
         ? await api.searchUnified(view)
         : await api.listUnifiedInbox(null);
     if (token !== s.listToken) return;
-    for (const message of page.messages) if (message.accountId) s.rememberRecipients(message.accountId, [message]);
+    for (const message of page.messages) s.rememberRecipients(message.accountId, [message]);
     // An account that failed keeps its cached rows (display-only) instead of vanishing from the list.
     const failed = page.failures.map((f) => f.accountId);
     const stale = failed.length && !searching ? await cachedInboxes(failed, s.unifiedView) : [];
     if (token !== s.listToken) return;
-    replaceRows(s, ingest([...page.messages, ...stale]).sort(byNewest));
+    replaceRows(s, [...unifiedRows(page.messages), ...stale].sort(byNewest));
     s.syncError = null;
     s.total = page.total;
     s.page = 0;
@@ -194,20 +189,20 @@ async function loadMoreUnified(s: MailStore) {
   try {
     const page = await api.listUnifiedInbox(cursor);
     if (token !== s.listToken) return;
-    for (const message of page.messages) if (message.accountId) s.rememberRecipients(message.accountId, [message]);
-    const fresh = ingest(page.messages);
+    for (const message of page.messages) s.rememberRecipients(message.accountId, [message]);
+    const fresh = unifiedRows(page.messages);
     // Rows of another generation of a folder already shown mean its UIDs changed meaning: reload instead of mixing them.
-    const mixed = fresh.some((f) => f.ref && s.messages.some((m) => !m.cached && m.ref && f.ref && m.ref.accountId === f.ref.accountId && m.ref.folder === f.ref.folder && !sameFolder(m.ref, f.ref)));
+    const mixed = fresh.some((f) => f.state === "live" && s.messages.some((m) => m.state === "live" && m.ref.accountId === f.ref.accountId && m.ref.folder === f.ref.folder && !sameFolder(m.ref, f.ref)));
     if (mixed) {
       s.loadingMore = false;
       await loadList(s);
       return;
     }
-    const known = new Map(s.messages.map((m) => [rowKey(m), m]));
+    const known = new Map(s.messages.map((m) => [m.id, m]));
     // An account that recovered returns live rows for messages shown from the cache: swap them in place.
-    const live = new Map(fresh.filter((m) => known.get(rowKey(m))?.cached).map((m) => [rowKey(m), m]));
-    const added = fresh.filter((m) => !known.has(rowKey(m)));
-    replaceRows(s, [...s.messages.map((m) => live.get(rowKey(m)) ?? m), ...added]);
+    const live = new Map(fresh.filter((m) => known.get(m.id)?.state === "display").map((m) => [m.id, m]));
+    const added = fresh.filter((m) => !known.has(m.id));
+    replaceRows(s, [...s.messages.map((m) => live.get(m.id) ?? m), ...added]);
     s.total = page.total;
     s.unifiedFailures = page.failures;
     // Guard against an endless loop if nothing new came back.
@@ -235,7 +230,7 @@ export async function loadList(s: MailStore, showCached = false) {
     s.syncError = null;
     s.listValidity = page.uidValidity ?? null;
     s.rememberRecipients(loc.accountId, page.messages);
-    replaceRows(s, ingest(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.listValidity }).sort(byNewest));
+    replaceRows(s, folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.listValidity }).sort(byNewest));
     s.total = page.total;
     s.page = 0;
     s.searchActive = false;
@@ -265,8 +260,8 @@ export async function loadMore(s: MailStore) {
       return;
     }
     s.rememberRecipients(loc.accountId, page.messages);
-    const known = new Set(s.messages.map(rowKey));
-    const fresh = ingest(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: pageValidity }).filter((m) => !known.has(rowKey(m)));
+    const known = new Set(s.messages.map((m) => m.id));
+    const fresh = folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: pageValidity }).filter((m) => !known.has(m.id));
     replaceRows(s, [...s.messages, ...fresh.sort(byNewest)]);
     s.total = page.total;
     s.page = next;
@@ -299,10 +294,10 @@ export async function search(s: MailStore, query: string) {
   try {
     const page = await api.searchMessages(loc.accountId, loc.folder, q);
     if (token !== s.listToken) return;
-    // A page without a generation is unbound: its rows have no ref, so actions refuse them and ask for a refresh.
+    // A page without a generation is unbound: its rows are display-only, so actions sync the list first.
     s.listValidity = page.uidValidity ?? null;
     s.rememberRecipients(loc.accountId, page.messages);
-    replaceRows(s, ingest(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.listValidity }).sort(byNewest));
+    replaceRows(s, folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.listValidity }).sort(byNewest));
     s.total = page.total;
   } catch (e) {
     if (token !== s.listToken) return;

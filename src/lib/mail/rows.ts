@@ -1,86 +1,83 @@
 // Row identity for every message list (folder, search, unified, cached).
-// A row carries `ref: MessageRef` set ONCE here, when it enters the list; its row id is the
-// interned `refKey(ref)`. A row without a generation has no ref: it is display-only and every
-// action refuses it. Nothing in the app keys a row by a bare UID.
-import { refKey, sameFolder, type FolderRef, type MessageRef, type MessageSummary } from "../types";
-
-const interned = new Map<string, number>();
-let nextId = 1;
-
-function intern(key: string): number {
-  let id = interned.get(key);
-  if (id === undefined) {
-    id = nextId++;
-    interned.set(key, id);
-  }
-  return id;
-}
-
-/** The row id of a message ref (stable for the session: the same ref always gets the same id). */
-export function keyOfRef(ref: MessageRef): number {
-  return intern(refKey(ref));
-}
+// A server row (`ServerRow` / `UnifiedRow`) is turned into a list row ONCE, here:
+//   - a LIVE row carries `ref: MessageRef`; its id is `refKey(ref)`; actions may target it;
+//   - a DISPLAY row (header index, or a list without a generation) has no ref, so nothing can act on it.
+// The row id is the ref's own key (a pure function of the identity): there is no id table to grow.
+import { refKey, sameFolder, type CachedPage, type FolderRef, type ListRow, type LiveRow, type MessageRef, type RowFields, type ServerRow, type UnifiedRow } from "../types";
 
 /** Where a list was read from, for rows that do not carry their own account, folder or generation. */
 export interface RowContext {
-  accountId?: string;
-  folder?: string;
-  uidValidity?: number | null;
+  accountId: string;
+  folder: string;
+  uidValidity: number | null;
 }
 
-/**
- * Gives every row its ref and row id. A row that carries its own location/generation (unified,
- * cached) keeps it; otherwise the list context supplies it. Without a known generation the row
- * is display-only (no ref).
- */
-export function ingest(rows: MessageSummary[], context: RowContext = {}): MessageSummary[] {
-  return rows.map((m) => {
-    const accountId = m.ref?.accountId ?? m.accountId ?? context.accountId;
-    const folder = m.ref?.folder ?? m.folder ?? context.folder;
-    const validity = m.ref?.uidValidity ?? m.uidValidity ?? context.uidValidity ?? null;
-    const ref: MessageRef | undefined =
-      accountId !== undefined && folder !== undefined && validity !== null ? { accountId, folder, uidValidity: validity, uid: m.uid } : undefined;
-    const rowId = ref ? keyOfRef(ref) : intern(JSON.stringify(["display", accountId ?? "", folder ?? "", m.uid]));
-    return { ...m, ref, rowId };
-  });
+function build(fields: RowFields, uid: number, where: RowContext, source: "server" | "index"): ListRow {
+  const { accountId, folder, uidValidity } = where;
+  if (source === "server" && uidValidity !== null) {
+    const ref: MessageRef = { accountId, folder, uidValidity, uid };
+    return { ...fields, state: "live", id: refKey(ref), ref };
+  }
+  const id = uidValidity !== null ? refKey({ accountId, folder, uidValidity, uid }) : JSON.stringify(["display", accountId, folder, uid]);
+  return { ...fields, state: "display", source: source === "index" ? "index" : "unbound", id, accountId, folder, uid, uidValidity };
 }
 
-/** The row id of a list row. */
-export function rowKey(m: MessageSummary): number {
-  return m.rowId ?? (m.ref ? keyOfRef(m.ref) : intern(JSON.stringify(["display", m.accountId ?? "", m.folder ?? "", m.uid])));
+/** Rows of a folder page (the page says where they live). Without a generation they are display-only. */
+export function folderRows(rows: ServerRow[], where: RowContext): ListRow[] {
+  return rows.map(({ uid, ...fields }) => build(fields, uid, where, "server"));
 }
 
-/** A row actions may target: it has an identity and is not a header-index (cached) row. */
-export function isActionable(m: MessageSummary | undefined): m is MessageSummary & { ref: MessageRef } {
-  return !!m && !!m.ref && !m.cached;
+/** Rows of a unified list or search (each carries its own account, folder and generation). */
+export function unifiedRows(rows: UnifiedRow[]): ListRow[] {
+  return rows.map(({ uid, accountId, folder, uidValidity, ...fields }) => build(fields, uid, { accountId, folder, uidValidity }, "server"));
 }
 
-export function byNewest(a: MessageSummary, b: MessageSummary): number {
+/** Rows of the header index: display-only (the index keeps no recipients or size). */
+export function indexRows(page: CachedPage | null, accountId: string, folder: string): ListRow[] {
+  const where: RowContext = { accountId, folder, uidValidity: page?.uidValidity ?? null };
+  return (page?.messages ?? []).map(({ uid, ...fields }) => build({ to: [], size: 0, ...fields }, uid, where, "index"));
+}
+
+/** The one rule: a row actions may target is live (it has the identity of a message). */
+export function isActionable(m: ListRow | undefined): m is LiveRow {
+  return m?.state === "live";
+}
+
+/** The generation of this row is known (live, or from the index), so it can survive a list replacement. */
+export function hasGeneration(m: ListRow): boolean {
+  return m.state === "live" || m.source === "index";
+}
+
+export const rowUid = (m: ListRow): number => (m.state === "live" ? m.ref.uid : m.uid);
+export const rowAccountId = (m: ListRow): string => (m.state === "live" ? m.ref.accountId : m.accountId);
+export const rowFolderName = (m: ListRow): string => (m.state === "live" ? m.ref.folder : m.folder);
+
+export function byNewest(a: ListRow, b: ListRow): number {
   const da = a.date ? Date.parse(a.date) : NaN;
   const db = b.date ? Date.parse(b.date) : NaN;
   if (!Number.isNaN(da) && !Number.isNaN(db) && da !== db) return db - da;
-  return b.uid - a.uid;
+  return rowUid(b) - rowUid(a);
 }
 
 /**
  * The one rule for every list replacement: which row ids survive from `prev` to `next`.
- * A row survives only when its ref (account, folder, UIDVALIDITY, UID) is in both lists;
- * display-only rows never survive. State that points at anything else must be dropped.
+ * A row survives only when its identity (account, folder, UIDVALIDITY, UID) is in both lists;
+ * rows without a known generation never survive. State that points at anything else must be dropped.
  */
-export function reconcile(prev: MessageSummary[], next: MessageSummary[]): Set<number> {
-  const before = new Set(prev.filter((m) => m.ref).map(rowKey));
-  return new Set(next.filter((m) => m.ref).map(rowKey).filter((key) => before.has(key)));
+export function reconcile(prev: ListRow[], next: ListRow[]): Set<string> {
+  const before = new Set(prev.filter(hasGeneration).map((m) => m.id));
+  return new Set(next.filter(hasGeneration).map((m) => m.id).filter((id) => before.has(id)));
 }
 
 /** One folder generation and the refs (and row ids) of the rows selected in it. */
 export interface Group {
   folder: FolderRef;
   refs: MessageRef[];
-  keys: number[];
+  keys: string[];
 }
 
 /** Groups refs by folder generation; a folder listed under two generations makes two groups. */
-export function groupRefs(entries: { key: number; ref: MessageRef }[]): Group[] {
+export function groupRefs(entries: { key: string; ref: MessageRef }[]): Group[] {
   const groups: Group[] = [];
   for (const { key, ref } of entries) {
     let group = groups.find((g) => sameFolder(g.folder, ref));

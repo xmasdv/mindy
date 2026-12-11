@@ -17,6 +17,7 @@ import type {
   MailChangedEvent,
   MessageRef,
   MoveResult,
+  SendResult,
   MessageDetail,
   MessagePage,
   CachedPage,
@@ -121,8 +122,8 @@ export const api = {
    * `folder.uidValidity` and the UIDs up to `maxUid` (both from the snapshot the user confirmed) are touched.
    */
   emptyFolder: (folder: FolderRef, maxUid: number) => call<number>("empty_folder", { folder, maxUid }),
-  /** Marks every unread message of the folder, at the generation given, as read. */
-  markFolderRead: (folder: FolderRef) => call<number>("mark_folder_read", { folder }),
+  /** Marks every unread message of the folder as read; returns how many. Not destructive, so it takes no generation. */
+  markFolderRead: (accountId: string, folder: string) => call<number>("mark_folder_read", { accountId, folder }),
   listMessages: (accountId: string, folder: string, page: number, pageSize = PAGE_SIZE) =>
     call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
   /** Headers kept in the encrypted local index; empty when it is off or the folder was never opened. */
@@ -146,10 +147,10 @@ export const api = {
   getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
   setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
   /**
-   * The brand logo of a message's sender as a data URI (null: none, lookups off, or the message is not
-   * verified). The backend reads the message's own headers (dmarc=pass, never Junk), so the ref is required.
+   * The brand logo of an address's organisational domain as a data URI (null: none, or lookups off). No mail
+   * server is contacted: ask only for rows whose `senderVerified` is true and that are on screen.
    */
-  getSenderLogo: (message: MessageRef) => call<string | null>("get_sender_logo", { message }),
+  getSenderLogo: (email: string) => call<string | null>("get_sender_logo", { email }),
   getBrandLogosEnabled: () => call<boolean>("get_brand_logos_enabled"),
   setBrandLogosEnabled: (enabled: boolean) => call<null>("set_brand_logos_enabled", { enabled }),
   clearBrandLogos: () => call<null>("clear_brand_logos"),
@@ -170,8 +171,9 @@ export const api = {
   exportMessage: (message: MessageRef) => call<string | null>("export_message", { message }),
   listTrustedSenders: () => call<string[]>("list_trusted_senders"),
   trustSender: (email: string) => call<null>("trust_sender", { email }),
-  untrustSender: (email: string) => call<null>("untrust_sender", { email }),
-  /** All messages must be of one folder generation (one `select_bound`); the flag applies to each. */
+  /** Removes every listed sender in one step (all or none). */
+  untrustSenders: (emails: string[]) => call<null>("untrust_senders", { emails }),
+  /** All messages must be of one folder generation (one `select_bound`); `flag` is one of `seen`, `flagged`, `answered`. */
   setFlag: (messages: MessageRef[], flag: FlagName, enabled: boolean) => call<null>("set_flag", { messages, flag, enabled }),
   moveMessages: (messages: MessageRef[], target: string) => call<null>("move_messages", { messages, target }),
   /** Copies each message to a folder of another account, then removes the original. One result per message. */
@@ -185,7 +187,8 @@ export const api = {
     call<DeleteOutcome | null>("delete_messages", { messages, allowPermanent }),
   /** Es spam (move to Junk, mark read, $Junk when allowed) or No es spam (back to INBOX, $NotJunk). */
   reportSpam: (messages: MessageRef[], spam: boolean) => call<null>("report_spam", { messages, spam }),
-  sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
+  /** Sends; with `message.source` set (a reply) the backend also stores \Answered on it and says whether it did. */
+  sendMessage: (message: OutgoingMessage) => call<SendResult>("send_message", { message }),
   saveAttachment: (message: MessageRef, index: number) => call<string | null>("save_attachment", { message, index }),
   openAttachment: (message: MessageRef, index: number) => call<null>("open_attachment", { message, index }),
   saveDraft: (message: OutgoingMessage, previous: DraftRef | null) =>

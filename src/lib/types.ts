@@ -1,5 +1,5 @@
 // Mirrors src-tauri/src/model.rs (serde camelCase). Keep in sync with the Rust types.
-import type { AppErrorKind } from "./errors";
+import type { AppErrorKind, ErrorReason } from "./errors";
 
 /** How a mail server connection is secured (Rust `Security`, lowercase). */
 export type Security = "tls" | "starttls";
@@ -77,20 +77,12 @@ export interface Address {
   email: string;
 }
 
-export interface MessageSummary {
-  /** Unified-inbox rows only: the account and folder the message lives in. */
-  accountId?: string;
-  folder?: string;
-  /** Client-side row id: the interned `refKey` of `ref` (or of the display-only identity). Set once at ingestion. */
-  rowId?: number;
-  /** UIDVALIDITY of the folder the row was listed from (unified rows and cached rows carry their own). */
-  uidValidity?: number | null;
-  /**
-   * The message's identity, set once when the row enters the list (see `mail/rows.ts`).
-   * A row without a ref is display-only: it never reaches IPC, actions refuse it and ask for a refresh.
-   */
-  ref?: MessageRef;
-  uid: number;
+/**
+ * What every message row shows, whatever its source. The row's identity is NOT here: a server row
+ * carries only its `uid` (its folder page or unified list says where it lives); a list row carries
+ * either a `ref` (live) or a display-only location (see `ListRow`).
+ */
+export interface RowFields {
   subject: string;
   from: Address[];
   to: Address[];
@@ -104,12 +96,54 @@ export interface MessageSummary {
   preview?: string;
   /** Known only after the message was opened (never stored in the local index). */
   hasAttachments?: boolean;
-  /** Client-side: a row from the local header index, display-only until the server list replaces it. */
-  cached?: boolean;
+  /**
+   * The verdict computed once when the list was fetched: the From organisational domain passed DMARC at
+   * this account's own server and the folder is not Junk. Only verified rows ask for a brand logo.
+   */
+  senderVerified: boolean;
 }
 
+/** A row of a folder page, as the backend sends it (the page names the folder and its generation). */
+export interface ServerRow extends RowFields {
+  uid: number;
+}
+
+/** A row of a unified list or search, as the backend sends it: it names its own account, folder and generation. */
+export interface UnifiedRow extends ServerRow {
+  accountId: string;
+  folder: string;
+  uidValidity: number | null;
+}
+
+/** A message row that actions may target: it has the one identity of a message. */
+export interface LiveRow extends RowFields {
+  state: "live";
+  /** `refKey(ref)`: the row id and the cache key. */
+  id: string;
+  ref: MessageRef;
+}
+
+/**
+ * A row that is shown but never acted on: it comes from the local header index (`source: "index"`; the
+ * server list replaces it) or its list carried no generation (`"unbound"`). It names its location only
+ * for display (the account chip); it has no `ref`, so no action can take it by mistake.
+ */
+export interface DisplayRow extends RowFields {
+  state: "display";
+  source: "index" | "unbound";
+  /** `refKey` of the same message when its generation is known, so the live row replaces it in place. */
+  id: string;
+  accountId: string;
+  folder: string;
+  uid: number;
+  uidValidity: number | null;
+}
+
+/** One row of the list on screen. */
+export type ListRow = LiveRow | DisplayRow;
+
 /** A row of the local header index: only what is persisted (no recipients, no size). */
-export type CachedRow = Omit<MessageSummary, "to" | "size" | "accountId" | "folder" | "rowId" | "hasAttachments" | "cached">;
+export type CachedRow = Omit<ServerRow, "to" | "size" | "hasAttachments">;
 
 /** Result of `cached_messages`: the rows plus the UIDVALIDITY they were stored under. */
 export interface CachedPage {
@@ -130,7 +164,7 @@ export interface UnifiedFailure {
 
 /** Result of `list_unified_inbox`. Messages carry `accountId` and `folder`. */
 export interface UnifiedPage {
-  messages: MessageSummary[];
+  messages: UnifiedRow[];
   /** `null` when every reachable account is exhausted. */
   cursor: UnifiedCursor | null;
   failures: UnifiedFailure[];
@@ -163,10 +197,9 @@ export interface FolderStatus {
   total: number;
 }
 
-/** Event `mail:new`. */
+/** Event `mail:new`: only the account; what arrived is read from the server like any other refresh. */
 export interface NewMailEvent {
   accountId: string;
-  messages: { uid: number; from: string; email: string; subject: string; preview: string }[];
 }
 
 /**
@@ -194,7 +227,7 @@ export interface MessagePage {
   pageSize: number;
   /** UIDVALIDITY of the folder, when the server reported it. */
   uidValidity?: number | null;
-  messages: MessageSummary[];
+  messages: ServerRow[];
 }
 
 export interface AttachmentInfo {
@@ -245,12 +278,19 @@ export interface OutgoingMessage {
   attachments?: { path: string }[];
   /** Attachments of the forwarded message, re-fetched from the server at send time. */
   forwardAttachments?: ForwardAttachments;
+  /** The message being answered (reply and reply all): the backend stores \Answered on it after a successful send. */
+  source?: MessageRef | null;
   /** Server draft removed by the backend after a successful send (only if it belongs to accountId). */
   draft?: DraftRef | null;
 }
 
 /** Where a draft lives: a draft is a message, so it is identified by a `MessageRef`. */
 export type DraftRef = MessageRef;
+
+/** What `send_message` reports about the \Answered flag of `source`: stored, tried and failed, or nothing to mark. */
+export interface SendResult {
+  answered: "stored" | "failed" | "none";
+}
 
 /** Outcome of moving one message to another account. */
 export interface MoveResult {
@@ -260,7 +300,8 @@ export interface MoveResult {
    * but not removed); removalUnconfirmed (copied, connection lost while removing the original); failed.
    */
   status: "moved" | "copiedOnly" | "markedDeleted" | "removalUnconfirmed" | "failed";
-  reason: string | null;
+  /** Why it was not moved; worded by `errors.ts`. */
+  reason: ErrorReason | null;
 }
 
 /** Outcome of replacing the server draft. */
@@ -308,7 +349,7 @@ export interface ImageReplacement {
 
 /** What `save_signature` returns: the canonical saved signature plus the images that could not be embedded. */
 export interface SavedSignature extends Signature {
-  imageFailures?: { url: string; reason: string }[];
+  imageFailures?: { url: string; reason: ErrorReason }[];
   /** Every image `src` the save changed (remote embedded, local re-encoded), by exact original string. */
   replacements?: ImageReplacement[];
 }
@@ -326,7 +367,7 @@ export interface OptimizeSummary {
   updated: number;
   embedded: number;
   optimized: number;
-  failed: { signature: string; url: string; reason: string }[];
+  failed: { signature: string; url: string; reason: ErrorReason }[];
 }
 
 /** Rust `Signatures`: all signatures plus the default signature id per account id. */
@@ -393,8 +434,8 @@ export interface ApplyRuleResult {
   moved: number;
   /** Copied elsewhere but only marked deleted in the INBOX (the expunge failed). */
   markedDeleted: number;
-  /** What failed for the rest; the run is partial when not empty. */
-  errors: string[];
+  /** What failed for the rest; the run is partial when not empty. Worded by `errors.ts`. */
+  errors: ErrorReason[];
 }
 
 /** A rule in rules.json that is skipped (never run) because it is malformed. */
@@ -402,7 +443,8 @@ export interface InvalidRule {
   id: string;
   accountId: string;
   name: string;
-  reason: string;
+  /** Why it is skipped; worded by `errors.ts`. */
+  reason: ErrorReason;
 }
 
 export interface RuleList {

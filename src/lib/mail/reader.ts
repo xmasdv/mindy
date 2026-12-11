@@ -6,11 +6,10 @@ import { errorKind, userMessage } from "../errors";
 import { tr } from "#lib/locale.svelte";
 import { toasts } from "../toast.svelte";
 import { OPEN_PROGRESS_BYTES } from "../attachment-open";
-import type { FilterableMessage } from "../list-actions";
 import { refKey, refOf, sameRef, type MessageDetail, type MessageRef } from "../types";
 import type { MailStore } from "../store.svelte";
 import { setFlag } from "./actions";
-import { isActionable, keyOfRef } from "./rows";
+import { isActionable } from "./rows";
 
 // ---------- Body cache (in memory only; cleared when the app closes) ----------
 
@@ -59,7 +58,7 @@ export function closeReader(s: MailStore) {
 }
 
 /** Opens a message; `key` is its row id. Display-only rows (no generation, or header-index) are never opened. */
-export async function open(s: MailStore, key: number) {
+export async function open(s: MailStore, key: string) {
   if (s.compose && s.composeInline) {
     // An inline reply belongs to the open message: keep it, or save it before moving on.
     if (key === s.openKey) return;
@@ -124,7 +123,7 @@ export async function open(s: MailStore, key: number) {
     s.rememberRecipients(ref.accountId, [detail]);
     cacheDetail(s, detail);
     const listed = s.find(key);
-    if (listed) (listed as FilterableMessage).hasAttachments = detail.attachments.length > 0;
+    if (listed) listed.hasAttachments = detail.attachments.length > 0;
     // get_message reads with BODY[] and so marks the message seen on the server: undo that when deferring.
     const reverted = defer ? keepUnread(s, key, ref) : null;
     if (token !== s.detailToken) return;
@@ -149,7 +148,7 @@ export async function open(s: MailStore, key: number) {
  * screen under the same generation. Resolves true when it is open.
  */
 export async function openRef(s: MailStore, ref: MessageRef): Promise<boolean> {
-  const key = keyOfRef(ref);
+  const key = refKey(ref);
   if (!isActionable(s.find(key))) return false;
   await open(s, key);
   return s.openKey === key;
@@ -163,7 +162,7 @@ function staleDetail(s: MailStore) {
 }
 
 /** Puts the unread flag back after get_message read the message; false when the server refused. */
-async function keepUnread(s: MailStore, key: number, ref: MessageRef): Promise<boolean> {
+async function keepUnread(s: MailStore, key: string, ref: MessageRef): Promise<boolean> {
   try {
     await api.setFlag([ref], "seen", false);
     void s.refreshStatus(ref.accountId, [ref.folder]);
@@ -177,7 +176,7 @@ async function keepUnread(s: MailStore, key: number, ref: MessageRef): Promise<b
 }
 
 /** In "after N seconds" mode, marks the open message read once it has stayed open. */
-function scheduleRead(s: MailStore, key: number) {
+function scheduleRead(s: MailStore, key: string) {
   clearTimeout(s.readTimer);
   if (s.reading.mode !== "delay") return;
   s.readTimer = setTimeout(() => {
@@ -231,11 +230,13 @@ export async function trustSender(s: MailStore, email: string) {
   toasts.success(tr(`Images from ${email} will be shown`, `Se mostrarán las imágenes de ${email}`));
 }
 
-export async function untrustSender(s: MailStore, email: string) {
+/** Removes the senders in ONE backend call (all or none), then forgets the bodies fetched under their trust. */
+export async function untrustSenders(s: MailStore, emails: string[]) {
+  if (!emails.length) return;
   try {
-    await api.untrustSender(email);
+    await api.untrustSenders(emails);
   } catch (e) {
-    toasts.error(tr(`Could not remove sender: ${userMessage(e)}`, `No se pudo eliminar el remitente: ${userMessage(e)}`));
+    toasts.error(tr(`Could not remove the senders: ${userMessage(e)}`, `No se pudieron quitar los remitentes: ${userMessage(e)}`));
     return;
   }
   s.detailCache.clear();

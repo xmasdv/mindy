@@ -22,6 +22,11 @@ pub struct Identity {
     pub reply_to: Option<String>,
 }
 
+/// The identity (by id) is not one of the account's.
+fn not_found() -> AppError {
+    AppError::NotFound("identity".into())
+}
+
 /// Validates settings both when saved and when used to construct a message.
 pub fn validate(identity: &Identity) -> AppResult<()> {
     if identity.display_name.chars().any(char::is_control) || identity.display_name.len() > 320 {
@@ -102,7 +107,7 @@ impl IdentityStore {
             .list(account_id)?
             .into_iter()
             .find(|identity| identity.id == id)
-            .ok_or_else(|| AppError::Invalid("Identity not found".into()))?;
+            .ok_or_else(not_found)?;
         validate(&identity)?;
         Ok(Some(identity))
     }
@@ -125,7 +130,7 @@ impl IdentityStore {
             let existing = identities
                 .iter_mut()
                 .find(|i| i.id == identity.id)
-                .ok_or_else(|| AppError::Invalid("Identity not found".into()))?;
+                .ok_or_else(not_found)?;
             *existing = identity.clone();
         }
         self.write(&data)?;
@@ -138,11 +143,11 @@ impl IdentityStore {
         let identities = data
             .accounts
             .get_mut(account_id)
-            .ok_or_else(|| AppError::Invalid("Identity not found".into()))?;
+            .ok_or_else(not_found)?;
         let index = identities
             .iter()
             .position(|i| i.id == id)
-            .ok_or_else(|| AppError::Invalid("Identity not found".into()))?;
+            .ok_or_else(not_found)?;
         identities.remove(index);
         if identities.is_empty() {
             data.accounts.remove(account_id);
@@ -191,11 +196,11 @@ mod tests {
         assert_eq!(store.resolve("a", None).unwrap(), None);
         assert_eq!(
             store.resolve("b", Some(&saved.id)).unwrap_err().to_string(),
-            "Identity not found"
+            "Not found: identity"
         );
         assert_eq!(
             store.resolve("a", Some("missing")).unwrap_err().to_string(),
-            "Identity not found"
+            "Not found: identity"
         );
         assert!(store.delete("b", &saved.id).is_err());
         store.delete("a", &saved.id).unwrap();

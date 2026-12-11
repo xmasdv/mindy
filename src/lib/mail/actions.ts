@@ -1,67 +1,72 @@
 // Message actions: flags, delete, move, spam, archive. Every action works on REFS resolved once, up
 // front, from the rows asked for; row ids are refs, so a list that changes meanwhile can never
 // redirect an action to another message. Single-row and batch calls are the same code path.
-import { errorDetail, errorKind, inSentence, userMessage } from "../errors";
+import { errorKind, errorReason, inSentence, userMessage } from "../errors";
 import { tr } from "#lib/locale.svelte";
 import { toasts } from "../toast.svelte";
 import { api } from "../api";
 import { folderLabel } from "../format";
 import { movePath } from "../drag-move";
 import { deleteToastText, needsPermanentConfirm, resolveOutcome } from "../delete-confirm";
-import { actionRows, deleteSummary } from "../list-actions";
+import { deleteSummary } from "../list-actions";
 import { crossMoveProgress, crossMoveSummary, emptyTally, tallyResults, targetLabel } from "../move-targets";
 import { spamToastText } from "../spam";
 import { RolePromptCancelled } from "../special-folders";
-import type { FlagName, MessageRef, MessageSummary, MoveResult } from "../types";
+import type { FlagName, ListRow, MessageRef, MoveResult } from "../types";
 import type { MailStore } from "../store.svelte";
-import { groupRefs, isActionable, rowKey, type Group } from "./rows";
+import { groupRefs, isActionable, type Group } from "./rows";
 import { dropDetails } from "./reader";
+import { retainSelected, setSelected } from "./selection";
 
 type Undo = () => void;
 
-/** Resolves row ids to refs. Rows that vanished are skipped; `refused` counts rows that cannot be acted on (display-only). */
-function resolve(s: MailStore, keys: number[]): { entries: { key: number; ref: MessageRef }[]; refused: number } {
-  const entries: { key: number; ref: MessageRef }[] = [];
-  let refused = 0;
-  for (const key of [...new Set(keys)]) {
-    const m = s.find(key);
-    if (!m) continue;
-    if (isActionable(m)) entries.push({ key, ref: m.ref });
-    else refused++;
-  }
-  return { entries, refused };
+/**
+ * The ONE "must sync first" step. Rows that are only display rows (header index, or a list without a
+ * generation) have no identity to act on: the list is synced, which replaces them with live rows of the same
+ * messages. Resolves true when every row that is still listed is live; otherwise tells the user and nothing is touched.
+ */
+export async function syncFirst(s: MailStore, keys: string[]): Promise<boolean> {
+  const listed = () => keys.map((key) => s.find(key)).filter((m): m is ListRow => !!m);
+  if (listed().every(isActionable)) return true;
+  await s.loadList();
+  if (listed().every(isActionable)) return true;
+  toasts.error(s.displayOnly
+    ? tr("The folder could not be synced, so nothing was changed. Try again when you are online.", "No se pudo sincronizar la carpeta, así que no se cambió nada. Inténtalo de nuevo con conexión.")
+    : tr("The list changed before this ran, so nothing was changed.", "La lista cambió antes de ejecutar esto, así que no se cambió nada."));
+  return false;
 }
 
-/** Rows without an identity (header index, no generation) are never acted on: refresh the list instead. */
-function refuse(s: MailStore) {
-  toasts.error(tr("The folder list is out of date. Refresh it and try again. Nothing was changed.", "La lista de la carpeta está desactualizada. Actualízala e inténtalo de nuevo. No se cambió nada."));
-  void s.loadList();
-}
-
-/** The groups of the rows, or null (after telling the user) when any row cannot be acted on. */
-function groupsOf(s: MailStore, keys: number[]): Group[] | null {
-  const { entries, refused } = resolve(s, keys);
-  if (refused) {
-    refuse(s);
-    return null;
+/** The refs of the rows (grouped by folder generation) once every row is live; null when it could not be made so. Vanished rows are skipped. */
+async function groupsOf(s: MailStore, keys: string[]): Promise<Group[] | null> {
+  const unique = [...new Set(keys)];
+  if (!(await syncFirst(s, unique))) return null;
+  const entries: { key: string; ref: MessageRef }[] = [];
+  for (const key of unique) {
+    const row = s.find(key);
+    if (isActionable(row)) entries.push({ key, ref: row.ref });
   }
   return groupRefs(entries);
 }
 
-/** The ONE optimistic step: apply now, undo when the call fails. */
-async function optimistic<T>(apply: () => Undo, call: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; error: unknown }> {
+/**
+ * The ONE optimistic step: apply now, undo when the call fails. A `stale_folder` refusal (the folder was
+ * recreated since the list was read: nothing was changed) is handled here for every action: the list is
+ * reloaded so the screen shows the folder as it is now.
+ */
+async function optimistic<T>(s: MailStore, apply: () => Undo, call: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; error: unknown }> {
   const undo = apply();
   try {
     return { ok: true, value: await call() };
   } catch (error) {
     undo();
+    if (errorKind(error) === "stale_folder") void s.loadList();
     return { ok: false, error };
   }
 }
 
 /** Sets a flag on rows (by row id = ref); the undo restores only rows that are still in the list. */
-function patchFlag(s: MailStore, keys: number[], field: "seen" | "flagged", value: boolean): Undo {
-  const before = new Map<number, boolean>();
+function patchFlag(s: MailStore, keys: string[], field: "seen" | "flagged", value: boolean): Undo {
+  const before = new Map<string, boolean>();
   for (const key of keys) {
     const m = s.find(key);
     if (m) {
@@ -82,40 +87,41 @@ function patchFlag(s: MailStore, keys: number[], field: "seen" | "flagged", valu
  * while the list is the very revision they were removed from (a replaced list already shows the
  * server's truth). `openIndex` is where the open message was, when it was among them.
  */
-function removeRows(s: MailStore, keys: number[]): { undo: Undo; openIndex: number | null } {
-  const removed: { message: MessageSummary; index: number }[] = [];
+function removeRows(s: MailStore, keys: string[]): { undo: Undo; openIndex: number | null } {
+  const removed: { message: ListRow; index: number }[] = [];
+  const gone = new Set(keys);
   const revision = s.listRevision;
   let openIndex: number | null = null;
   for (const key of keys) {
-    const i = s.messages.findIndex((m) => rowKey(m) === key);
+    const i = s.messages.findIndex((m) => m.id === key);
     if (i < 0) continue;
     const message = s.messages[i];
     s.messages.splice(i, 1);
     s.total = Math.max(0, s.total - 1);
-    removed.push({ message: JSON.parse(JSON.stringify(message)) as MessageSummary /* plain copy of the state proxy */, index: i });
+    removed.push({ message: JSON.parse(JSON.stringify(message)) as ListRow /* plain copy of the state proxy */, index: i });
     if (s.openKey === key) {
       s.closeReader();
       openIndex = i;
     }
     if (s.cursorKey === key) {
       const next = s.messages[Math.min(i, s.messages.length - 1)];
-      s.cursorKey = next ? rowKey(next) : null;
+      s.cursorKey = next ? next.id : null;
     }
   }
-  const wasSelected = s.selectedRows.filter((key) => keys.includes(key));
-  s.selectedRows = s.selectedRows.filter((key) => !keys.includes(key));
-  if (s.selectionAnchor !== null && keys.includes(s.selectionAnchor)) s.selectionAnchor = null;
+  const wasSelected = [...s.selected].filter((key) => gone.has(key));
+  retainSelected(s, (key) => !gone.has(key));
+  if (s.selectionAnchor !== null && gone.has(s.selectionAnchor)) s.selectionAnchor = null;
   return {
     openIndex,
     undo: () => {
       if (revision !== s.listRevision) return;
       for (const r of [...removed].reverse()) {
-        if (s.messages.some((m) => rowKey(m) === rowKey(r.message))) continue;
+        if (s.messages.some((m) => m.id === r.message.id)) continue;
         s.messages.splice(Math.min(r.index, s.messages.length), 0, r.message);
         s.total += 1;
       }
       // A failed move or delete keeps the user's selection on the rows that came back.
-      for (const key of wasSelected) if (s.find(key) && !s.selectedRows.includes(key)) s.selectedRows.push(key);
+      setSelected(s, [...s.selected, ...wasSelected.filter((key) => s.find(key))]);
     },
   };
 }
@@ -124,18 +130,18 @@ function removeRows(s: MailStore, keys: number[]): { undo: Undo; openIndex: numb
 function openNeighbour(s: MailStore, index: number) {
   const next = s.messages[Math.min(index, s.messages.length - 1)];
   if (!next) return;
-  s.cursorKey = rowKey(next);
-  void s.open(rowKey(next));
+  s.cursorKey = next.id;
+  void s.open(next.id);
 }
 
 // ---------- Flags ----------
 
 /** Marks rows read/unread or starred/unstarred: one implementation for a row or a selection. */
-export async function setFlag(s: MailStore, keys: number[], field: Extract<FlagName, "seen" | "flagged">, value: boolean) {
-  const groups = groupsOf(s, keys);
+export async function setFlag(s: MailStore, keys: string[], field: Extract<FlagName, "seen" | "flagged">, value: boolean) {
+  const groups = await groupsOf(s, keys);
   if (!groups) return;
   for (const g of groups) {
-    const result = await optimistic(() => patchFlag(s, g.keys, field, value), () => api.setFlag(g.refs, field, value));
+    const result = await optimistic(s, () => patchFlag(s, g.keys, field, value), () => api.setFlag(g.refs, field, value));
     if (!result.ok) {
       const text = field === "seen"
         ? tr(`Could not mark as ${value ? "read" : "unread"}: ${userMessage(result.error)}`, `No se pudo marcar como ${value ? "leído" : "no leído"}: ${userMessage(result.error)}`)
@@ -151,16 +157,17 @@ export async function setFlag(s: MailStore, keys: number[], field: Extract<FlagN
 }
 
 /** Stars every row unless they all are starred already (then unstars them). */
-export function toggleFlagged(s: MailStore, keys: number[]) {
-  const rows = keys.map((k) => s.find(k)).filter((m): m is MessageSummary => !!m);
+export function toggleFlagged(s: MailStore, keys: string[]) {
+  const rows = keys.map((k) => s.find(k)).filter((m): m is ListRow => !!m);
   if (!rows.length) return Promise.resolve();
   return setFlag(s, keys, "flagged", !rows.every((m) => m.flagged));
 }
 
-/** Toggles read state of one row. */
-export function toggleRead(s: MailStore, key: number) {
-  const m = s.find(key);
-  return m ? setFlag(s, [key], "seen", !m.seen) : Promise.resolve();
+/** Marks every row unread when they all are read already, else read: one rule for a row or a selection. */
+export function toggleRead(s: MailStore, keys: string[]) {
+  const rows = keys.map((k) => s.find(k)).filter((m): m is ListRow => !!m);
+  if (!rows.length) return Promise.resolve();
+  return setFlag(s, keys, "seen", !rows.every((m) => m.seen));
 }
 
 // ---------- Delete ----------
@@ -177,19 +184,19 @@ function askPermanent(s: MailStore, groups: Group[]) {
 }
 
 /**
- * Delete key / context menu / toolbar: acts on the whole selection when `row` is part of it
- * (or there is no row), else on that row. Permanent deletes (inside Trash) ask first.
+ * Delete key / context menu / toolbar: acts on exactly `rows` (what the caller captured: the menu's rows,
+ * the open message), or on the whole selection when none are given. Permanent deletes (inside Trash) ask first.
  */
-export function requestDelete(s: MailStore, row: number | null = null, only = false) {
-  const keys = row === null ? [...s.selectedRows] : only ? [row] : actionRows(row, s.selectedRows);
-  const groups = groupsOf(s, keys);
+export async function requestDelete(s: MailStore, rows: string[] | null = null) {
+  const keys = rows ?? [...s.selected];
+  const groups = await groupsOf(s, keys);
   if (!groups?.length) return;
   // Inside the resolved Trash a delete is permanent: always ask first, even for one message.
   if (needsPermanentConfirm(groups.map((g) => s.folderRole(g.folder.accountId, g.folder.folder)))) {
     askPermanent(s, groups);
     return;
   }
-  void deleteRows(s, keys);
+  await deleteRows(s, keys);
 }
 
 export async function confirmDelete(s: MailStore) {
@@ -200,8 +207,8 @@ export async function confirmDelete(s: MailStore) {
 }
 
 /** Deletes the given rows (moves to Trash, or deletes for good inside Trash after confirmation). */
-export async function deleteRows(s: MailStore, keys: number[], allowPermanent = false) {
-  const groups = groupsOf(s, keys);
+export async function deleteRows(s: MailStore, keys: string[], allowPermanent = false) {
+  const groups = await groupsOf(s, keys);
   if (groups?.length) await deleteGroups(s, groups, allowPermanent);
 }
 
@@ -222,6 +229,7 @@ async function deleteGroups(s: MailStore, groups: Group[], allowPermanent: boole
       continue;
     }
     const result = await optimistic(
+      s,
       () => {
         const removed = removeRows(s, g.keys);
         moved.openIndex = removed.openIndex ?? moved.openIndex;
@@ -248,8 +256,6 @@ async function deleteGroups(s: MailStore, groups: Group[], allowPermanent: boole
       continue;
     }
     failed += g.refs.length;
-    // The folder was recreated since the list was read: nothing was deleted; show the real list.
-    if (errorKind(e) === "stale_folder") void s.loadList();
     toasts.error(tr(`Could not delete messages in ${folder} (${accountId}): ${userMessage(e)}`, `No se pudieron eliminar los mensajes en ${folder} (${accountId}): ${userMessage(e)}`));
   }
   if (moved.openIndex !== null && wasOpen !== null && s.openKey === null && !s.find(wasOpen)) openNeighbour(s, moved.openIndex);
@@ -274,10 +280,10 @@ async function deleteGroups(s: MailStore, groups: Group[], allowPermanent: boole
  * Junk, asking for it when unknown), No es spam on rows in Junk (back to INBOX). The
  * backend marks read / sets the keywords only when the server allows it.
  */
-export async function reportSpam(s: MailStore, spam: boolean, keys: number[]) {
+export async function reportSpam(s: MailStore, spam: boolean, keys: string[]) {
   if (s.batchBusy || s.specialBusy) return;
   const wasOpen = s.openKey;
-  const all = groupsOf(s, keys);
+  const all = await groupsOf(s, keys);
   const groups = all?.filter((g) => (s.folderRole(g.folder.accountId, g.folder.folder) === "junk") !== spam);
   if (!groups?.length) return;
   s.specialBusy = true;
@@ -291,6 +297,7 @@ export async function reportSpam(s: MailStore, spam: boolean, keys: number[]) {
         continue;
       }
       const result = await optimistic(
+        s,
         () => {
           const removed = removeRows(s, g.keys);
           moved.openIndex = removed.openIndex ?? moved.openIndex;
@@ -318,9 +325,9 @@ export async function reportSpam(s: MailStore, spam: boolean, keys: number[]) {
 
 // ---------- Move / archive ----------
 
-export async function moveToSpecial(s: MailStore, role: "archive" | "junk", keys: number[]) {
+export async function moveToSpecial(s: MailStore, role: "archive" | "junk", keys: string[]) {
   if (s.batchBusy || s.specialBusy) return;
-  const groups = groupsOf(s, keys);
+  const groups = await groupsOf(s, keys);
   if (!groups?.length) return;
   const accounts = [...new Set(groups.map((group) => group.folder.accountId))];
   const epoch = s.viewEpoch;
@@ -353,9 +360,9 @@ export async function moveToSpecial(s: MailStore, role: "archive" | "junk", keys
 }
 
 /** Moves rows to `target`, a folder of `accountId` (any account). */
-export async function moveRows(s: MailStore, accountId: string, target: string, keys: number[]) {
+export async function moveRows(s: MailStore, accountId: string, target: string, keys: string[]) {
   if (s.batchBusy) return;
-  const groups = groupsOf(s, keys);
+  const groups = await groupsOf(s, keys);
   if (groups) await moveGroups(s, accountId, target, groups);
 }
 
@@ -395,7 +402,7 @@ async function moveGroups(s: MailStore, accountId: string, target: string, group
           try {
             results = await api.moveAcrossAccounts([g.refs[i]], accountId, target);
           } catch (e) {
-            results = [{ uid: g.refs[i].uid, status: "failed", reason: userMessage(e) }];
+            results = [{ uid: g.refs[i].uid, status: "failed", reason: errorReason(e) }];
           }
           tallyResults(results, tally);
           if (results[0]?.status !== "moved") continue;
@@ -409,6 +416,7 @@ async function moveGroups(s: MailStore, accountId: string, target: string, group
       }
       if (source.folder === target) continue;
       const result = await optimistic(
+        s,
         () => {
           const removed = removeRows(s, g.keys);
           moved.openIndex = removed.openIndex ?? moved.openIndex;
@@ -421,7 +429,6 @@ async function moveGroups(s: MailStore, accountId: string, target: string, group
         sameMoved += g.refs.length;
         void s.refreshStatus(source.accountId, [source.folder, target]);
       } else {
-        if (errorKind(result.error) === "stale_folder") void s.loadList();
         toasts.error(tr(`Could not move messages in ${source.folder} (${source.accountId}): ${userMessage(result.error)}`, `No se pudieron mover los mensajes en ${source.folder} (${source.accountId}): ${userMessage(result.error)}`));
       }
     }

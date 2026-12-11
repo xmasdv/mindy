@@ -4,7 +4,10 @@
 
 import { tr } from "./locale.svelte";
 
-/** Mirrors Rust `ErrorKind` (snake_case). */
+/**
+ * Mirrors Rust `ErrorKind` (snake_case), plus `update_failed`, which only the interface raises (the
+ * updater plugin runs in the webview, so its failures never cross IPC) and `unknown` for anything else.
+ */
 export type AppErrorKind =
   | "stale_folder"
   | "confirm_permanent_delete"
@@ -20,18 +23,23 @@ export type AppErrorKind =
   | "host_paused"
   | "host_unresponsive"
   | "storage"
+  | "update_failed"
   | "unknown";
 
-export interface AppErrorPayload {
+/** A typed failure carried as data inside a result (a move of a batch, a rule problem, an image that failed, an updater error). */
+export interface ErrorReason {
   kind: AppErrorKind;
   detail?: string;
+}
+
+export interface AppErrorPayload extends ErrorReason {
   retryAfter?: number;
   message?: string;
 }
 
 const KINDS: ReadonlySet<string> = new Set([
   "stale_folder", "confirm_permanent_delete", "special_folder_missing", "timeout", "network", "auth", "invalid",
-  "not_found", "blocked_attachment", "too_large", "refused", "host_paused", "host_unresponsive", "storage",
+  "not_found", "blocked_attachment", "too_large", "refused", "host_paused", "host_unresponsive", "storage", "update_failed",
 ]);
 
 function payload(e: unknown): AppErrorPayload | null {
@@ -42,26 +50,18 @@ function payload(e: unknown): AppErrorPayload | null {
   return null;
 }
 
-/** Plain-string fallback for errors that predate the typed shape (and browser-preview mocks). */
-function legacyKind(text: string): { kind: AppErrorKind; detail?: string } {
-  if (text.includes("confirm-permanent-delete")) return { kind: "confirm_permanent_delete" };
-  const role = /special-folder-missing:(\w+)/.exec(text);
-  if (role) return { kind: "special_folder_missing", detail: role[1] };
-  if (text.includes("The folder changed on the server")) return { kind: "stale_folder" };
-  return { kind: "unknown" };
-}
-
-function text(e: unknown): string {
-  return e instanceof Error ? e.message : typeof e === "string" ? e : "";
-}
-
 export function errorKind(e: unknown): AppErrorKind {
-  return payload(e)?.kind ?? legacyKind(text(e)).kind;
+  return payload(e)?.kind ?? "unknown";
 }
 
 export function errorDetail(e: unknown): string | undefined {
-  const p = payload(e);
-  return p ? p.detail : legacyKind(text(e)).detail;
+  return payload(e)?.detail;
+}
+
+/** The typed reason of a thrown error, to carry it as data (e.g. a failed move inside a batch result). */
+export function errorReason(e: unknown): ErrorReason {
+  const detail = errorDetail(e);
+  return detail === undefined ? { kind: errorKind(e) } : { kind: errorKind(e), detail };
 }
 
 /** Seconds until Mindy will retry a paused host, when known. */
@@ -126,14 +126,61 @@ const INVALID_MESSAGES: Record<string, () => string> = {
   search_date: () => tr("The date filter must look like 2025-07-01.", "El filtro de fecha debe verse así: 2025-07-01."),
   attachments_too_big: () => tr("The attachments are too large to send.", "Los adjuntos son demasiado grandes para enviarlos."),
   signature_too_big: () => tr("The signature is too large.", "La firma es demasiado grande."),
+  check_minutes: () => tr("Choose 1, 3, 5 or 10 minutes.", "Elige 1, 3, 5 o 10 minutos."),
+  rule_not_found: () => tr("That rule no longer exists.", "Esa regla ya no existe."),
+  identity_not_found: () => tr("That sender identity no longer exists.", "Esa identidad de remitente ya no existe."),
+  sender_invalid: () => tr("The sender address isn't valid.", "La dirección del remitente no es válida."),
+  recipient_invalid: () => tr("One of the recipient addresses isn't valid.", "Una de las direcciones de los destinatarios no es válida."),
+  recipient_required: () => tr("Add at least one recipient.", "Agrega al menos un destinatario."),
+  server_name_invalid: () => tr("That server name isn't valid.", "Ese nombre de servidor no es válido."),
+  folder_not_emptyable: () => tr("Only Trash and Junk can be emptied.", "Solo se pueden vaciar la Papelera y el Correo no deseado."),
+  message_in_trash: () => tr("That message is already in Trash.", "Ese mensaje ya está en la Papelera."),
+  attachment_not_found: () => tr("That attachment no longer exists.", "Ese adjunto ya no existe."),
+  attachment_unreadable: () => tr("Mindy couldn't read that attachment file.", "Mindy no pudo leer ese archivo adjunto."),
+  browser_open: () => tr("The link could not be opened.", "No se pudo abrir el enlace."),
+  draft_foreign_account: () => tr("That draft belongs to another account.", "Ese borrador pertenece a otra cuenta."),
+  draft_not_in_folder: () => tr("That message is not in the Drafts folder.", "Ese mensaje no está en la carpeta Borradores."),
+  signature_name_required: () => tr("Give the signature a name.", "Ponle un nombre a la firma."),
+  signature_name_too_long: () => tr("The signature name is too long.", "El nombre de la firma es demasiado largo."),
+  signature_not_found: () => tr("That signature no longer exists.", "Esa firma ya no existe."),
+  signature_default_kind: () => tr("Choose whether the signature is for new messages or for replies.", "Elige si la firma es para mensajes nuevos o para respuestas."),
+  language_unsupported: () => tr("That language isn't supported.", "Ese idioma no está disponible."),
+};
+
+/** Why a connection failed (`network` details, from `io::ErrorKind` or a timeout in the backend). */
+export const NETWORK_MESSAGES: Record<string, () => string> = {
+  no_answer: () => tr("The server didn't answer. Check the server name, the port and your connection.", "El servidor no respondió. Revisa el nombre del servidor, el puerto y tu conexión."),
+  refused: () => tr("The server refused the connection. Check the port and the security setting.", "El servidor rechazó la conexión. Revisa el puerto y la seguridad."),
+  reset: () => tr("The connection to the server was interrupted. Try again.", "Se interrumpió la conexión con el servidor. Inténtalo de nuevo."),
+  tls: () => tr("The secure connection could not be established. Check the security setting and the server's certificate.", "No se pudo establecer la conexión segura. Revisa la seguridad y el certificado del servidor."),
+};
+
+/** What a server refusal needs (`refused` details: the capability the server lacks). */
+export const REFUSED_MESSAGES: Record<string, () => string> = {
+  needs_uidplus: () => tr("This server doesn't support UIDPLUS, which Mindy needs to do this safely.", "Este servidor no admite UIDPLUS, que Mindy necesita para hacerlo con seguridad."),
+  needs_move: () => tr("This server doesn't support moving messages between folders.", "Este servidor no admite mover mensajes entre carpetas."),
+  needs_move_or_uidplus: () => tr("This server supports neither MOVE nor UIDPLUS, so Mindy can't move messages safely.", "Este servidor no admite MOVE ni UIDPLUS, así que Mindy no puede mover mensajes con seguridad."),
+  needs_special_use: () => tr("This server doesn't say which folder is which, so choose the special folders yourself.", "Este servidor no indica qué carpeta es cada una; elige tú las carpetas especiales."),
+};
+
+/** Qualifiers of a failure inside a batch result, whatever its kind. */
+export const QUALIFIER_MESSAGES: Record<string, () => string> = {
+  not_attempted: () => tr("Not attempted because an earlier step stopped.", "No se intentó porque un paso anterior se detuvo."),
+  copy_unconfirmed: () => tr("The connection broke while the copy was being stored; it may exist.", "Se cortó la conexión mientras se guardaba la copia; puede que exista."),
 };
 
 /** The `invalid` detail codes that have a wording (for the test that compares them with the backend's list). */
 export const INVALID_CODES: readonly string[] = Object.keys(INVALID_MESSAGES);
 
+function worded(map: Record<string, () => string>, detail: string | undefined): string | null {
+  return detail !== undefined && Object.hasOwn(map, detail) ? map[detail]() : null;
+}
+
 /** The text shown to the user for any error. */
 export function userMessage(e: unknown): string {
   const detail = errorDetail(e);
+  const qualified = worded(QUALIFIER_MESSAGES, detail);
+  if (qualified) return qualified;
   switch (errorKind(e)) {
     case "stale_folder":
       return tr("The folder changed on the server. Refresh the list and try again.", "La carpeta cambió en el servidor. Actualiza la lista e inténtalo de nuevo.");
@@ -144,11 +191,11 @@ export function userMessage(e: unknown): string {
     case "timeout":
       return tr("The server took too long to answer. Try again.", "El servidor tardó demasiado en responder. Inténtalo de nuevo.");
     case "network":
-      return tr("Could not reach the server. Check your connection.", "No se pudo conectar con el servidor. Revisa tu conexión.");
+      return worded(NETWORK_MESSAGES, detail) ?? tr("Could not reach the server. Check your connection.", "No se pudo conectar con el servidor. Revisa tu conexión.");
     case "auth":
       return tr("Sign-in failed. Check your credentials.", "No se pudo iniciar sesión. Revisa tus credenciales.");
     case "invalid":
-      return (detail !== undefined && Object.hasOwn(INVALID_MESSAGES, detail) ? INVALID_MESSAGES[detail]() : null) ?? tr("That request isn't valid.", "La solicitud no es válida.");
+      return worded(INVALID_MESSAGES, detail) ?? tr("That request isn't valid.", "La solicitud no es válida.");
     case "not_found":
       return tr("It no longer exists.", "Ya no existe.");
     case "blocked_attachment":
@@ -156,13 +203,17 @@ export function userMessage(e: unknown): string {
     case "too_large":
       return tr("This is too large to open.", "Es demasiado grande para abrirlo.");
     case "refused":
-      return tr("The server refused the request.", "El servidor rechazó la solicitud.");
+      return worded(REFUSED_MESSAGES, detail) ?? tr("The server refused the request.", "El servidor rechazó la solicitud.");
     case "host_paused":
       return tr(`Mindy paused connections to ${detail ?? "the server"} so it doesn't get blocked. Try again later.`, `Mindy pausó las conexiones a ${detail ?? "el servidor"} para que no lo bloqueen. Inténtalo más tarde.`);
     case "host_unresponsive":
       return tr("The server isn't responding. Your IP may be blocked by the host's firewall.", "El servidor no responde. Puede que tu IP esté bloqueada por el firewall del hosting.");
     case "storage":
       return tr("Mindy couldn't save your data on this device.", "Mindy no pudo guardar tus datos en este dispositivo.");
+    case "update_failed":
+      return detail === "install"
+        ? tr("The update could not be installed.", "No se pudo instalar la actualización.")
+        : tr("Could not check for updates.", "No se pudo buscar actualizaciones.");
     default:
       return tr("Something went wrong.", "Algo salió mal.");
   }

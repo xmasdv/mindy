@@ -60,6 +60,7 @@ pub async fn add_password_account(
         check_minutes: None,
         special_folders: Default::default(),
         credential_version: 0,
+        authserv_id: None,
     };
     crate::store::validate_new(&state.accounts().await, &account)?;
     if input.password.is_empty() {
@@ -120,6 +121,7 @@ pub async fn add_google_account(
         check_minutes: None,
         special_folders: Default::default(),
         credential_version: 0,
+        authserv_id: None,
     };
     crate::store::validate_new(&state.accounts().await, &account)?;
     let session = state

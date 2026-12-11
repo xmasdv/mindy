@@ -1,15 +1,15 @@
 name: Release
 
-# Builds the Windows installer and attaches it to a draft release when a
-# version tag (for example v1.0.0) is pushed. When the repository variables
-# MINDY_UPDATE_PUBLIC_KEY and MINDY_UPDATE_ENDPOINT are set, the build also
-# produces signed updater artifacts and latest.json, so installed copies can
-# update themselves after the user confirms. See docs/RELEASING.md.
+# Builds the signed Windows installer and attaches it to a draft release when a
+# version tag (for example v1.0.0) is pushed. The job fails, instead of
+# building something weaker, when the tag does not match the version in the
+# repository, when the changelog still has the date placeholder, when the
+# updater key or endpoint are missing, or when the draft lacks an asset the
+# updater needs. See docs/RELEASING.md.
 
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,13 +24,49 @@ jobs:
       UPDATE_ENDPOINT: ${{ vars.MINDY_UPDATE_ENDPOINT }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
+      - name: Verify the tag matches the versions and the changelog
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Tag '$env:GITHUB_REF_NAME' is not of the form vMAJOR.MINOR.PATCH." }
+          $version = $Matches[1]
+          $declared = [ordered]@{
+            'package.json'              = (Get-Content -Raw package.json | ConvertFrom-Json).version
+            'src-tauri/tauri.conf.json' = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+            'src-tauri/Cargo.toml'      = [regex]::Match((Get-Content -Raw src-tauri/Cargo.toml), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          }
+          foreach ($file in $declared.Keys) {
+            if ($declared[$file] -ne $version) { throw "$file declares version '$($declared[$file])' but the tag is v$version." }
+          }
+          $heading = '(?m)^## \[' + [regex]::Escape($version) + '\] - (\S+)\s*$'
+          $entry = [regex]::Match((Get-Content -Raw CHANGELOG.md), $heading)
+          if (-not $entry.Success) { throw "CHANGELOG.md has no '## [$version] - YYYY-MM-DD' entry." }
+          if ($entry.Groups[1].Value -notmatch '^\d{4}-\d{2}-\d{2}$') { throw "CHANGELOG.md still has the '$($entry.Groups[1].Value)' placeholder for $version: set the release date before tagging." }
+
+      - name: Prepare trusted updater configuration
+        id: updater
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:UPDATE_PUBLIC_KEY) -or [string]::IsNullOrWhiteSpace($env:UPDATE_ENDPOINT)) {
+            throw 'MINDY_UPDATE_PUBLIC_KEY and MINDY_UPDATE_ENDPOINT must be set: a release without updater trust cannot update installed copies.'
+          }
+          $uri = [Uri]$env:UPDATE_ENDPOINT
+          if ($uri.Scheme -ne 'https' -or !$uri.Host -or $uri.UserInfo) { throw 'Updater endpoint must be HTTPS without credentials' }
+          $config = @{ bundle = @{ createUpdaterArtifacts = $true }; plugins = @{ updater = @{ pubkey = $env:UPDATE_PUBLIC_KEY.Trim(); endpoints = @($env:UPDATE_ENDPOINT) } } }
+          New-Item -ItemType Directory -Force src-tauri/gen | Out-Null
+          $config | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8 src-tauri/gen/updater.conf.json
+          "args=--config src-tauri/gen/updater.conf.json" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+
+      # No package cache in this job: it holds the signing key, and a restored cache is input it did not build.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-          cache: npm
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
 
       - name: Install frontend dependencies
         run: npm ci
@@ -41,26 +77,20 @@ jobs:
       - name: Type-check the interface
         run: npm run check
 
+      - name: Lint the interface
+        run: npm run lint
+
+      - name: Check Rust formatting
+        run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
+
+      - name: Lint Rust
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
       - name: Run backend tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
-      - name: Prepare trusted updater configuration
-        id: updater
-        shell: pwsh
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:UPDATE_PUBLIC_KEY) -or [string]::IsNullOrWhiteSpace($env:UPDATE_ENDPOINT)) {
-            Write-Output 'Updater not configured: building an installer without update support.'
-            "args=" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
-            exit 0
-          }
-          $uri = [Uri]$env:UPDATE_ENDPOINT
-          if ($uri.Scheme -ne 'https' -or !$uri.Host -or $uri.UserInfo) { throw 'Updater endpoint must be HTTPS without credentials' }
-          $config = @{ bundle = @{ createUpdaterArtifacts = $true }; plugins = @{ updater = @{ pubkey = $env:UPDATE_PUBLIC_KEY.Trim(); endpoints = @($env:UPDATE_ENDPOINT) } } }
-          New-Item -ItemType Directory -Force src-tauri/gen | Out-Null
-          $config | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8 src-tauri/gen/updater.conf.json
-          "args=--config src-tauri/gen/updater.conf.json" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
-
       - name: Build installer and draft release
+        id: build
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -70,10 +100,29 @@ jobs:
           # projectPath fixes the action working directory at the repository root.
           projectPath: .
           args: ${{ steps.updater.outputs.args }}
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('preview-{0}', github.run_number) }}
-          releaseName: Mindy ${{ github.ref_type == 'tag' && github.ref_name || format('preview {0}', github.run_number) }}
+          tagName: ${{ github.ref_name }}
+          releaseName: Mindy ${{ github.ref_name }}
           releaseBody: Release notes are added before publishing.
           releaseDraft: true
           # Not a prerelease: the updater reads releases/latest, which skips prereleases.
           prerelease: false
           includeUpdaterJson: true
+
+      - name: Verify the draft release has what the updater needs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.build.outputs.releaseId }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RELEASE_ID)) { throw 'The build step did not report a release id.' }
+          $json = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the draft release.' }
+          $release = $json | ConvertFrom-Json
+          if (-not $release.draft) { throw 'The release is not a draft.' }
+          $names = @($release.assets | ForEach-Object { $_.name })
+          $installers = @($names | Where-Object { $_ -like '*.exe' })
+          if ($installers.Count -ne 1) { throw "Expected exactly one installer .exe in the draft; found $($installers.Count): $($names -join ', ')" }
+          foreach ($required in @("$($installers[0]).sig", 'latest.json')) {
+            if ($names -notcontains $required) { throw "The draft release has no '$required' (assets: $($names -join ', '))." }
+          }
+          Write-Output "Draft release is complete: $($names -join ', ')"

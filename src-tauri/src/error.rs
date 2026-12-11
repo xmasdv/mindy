@@ -1,12 +1,15 @@
 //! Errors returned to the interface as typed codes.
 //!
 //! The interface receives `{ "kind": <snake_case code>, "detail": <optional
-//! machine detail, e.g. a role or host>, "retryAfter": <optional seconds>,
-//! "message": <English diagnostic, for logs only> }`. User-facing text lives
-//! in the frontend (`src/lib/errors.ts`), keyed by `kind`.
+//! code or identifier, e.g. a role, a host or a network cause>, "retryAfter":
+//! <optional seconds>, "message": <English diagnostic, for logs only> }`.
+//! User-facing text lives in the frontend (`src/lib/errors.ts`), keyed by
+//! `kind` and `detail`; no sentence ever travels as a `detail`.
 
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
+
+use crate::model::SpecialRole;
 
 /// Stable error codes shared with `AppErrorKind` in `src/lib/errors.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -76,6 +79,141 @@ pub mod invalid {
     pub const SEARCH_DATE: &str = "search_date";
     pub const ATTACHMENTS_TOO_BIG: &str = "attachments_too_big";
     pub const SIGNATURE_TOO_BIG: &str = "signature_too_big";
+    pub const CHECK_MINUTES: &str = "check_minutes";
+    pub const RULE_NOT_FOUND: &str = "rule_not_found";
+    pub const IDENTITY_NOT_FOUND: &str = "identity_not_found";
+    pub const SENDER_INVALID: &str = "sender_invalid";
+    pub const RECIPIENT_INVALID: &str = "recipient_invalid";
+    pub const RECIPIENT_REQUIRED: &str = "recipient_required";
+    pub const SERVER_NAME_INVALID: &str = "server_name_invalid";
+    pub const FOLDER_NOT_EMPTYABLE: &str = "folder_not_emptyable";
+    pub const MESSAGE_IN_TRASH: &str = "message_in_trash";
+    pub const ATTACHMENT_NOT_FOUND: &str = "attachment_not_found";
+    pub const ATTACHMENT_UNREADABLE: &str = "attachment_unreadable";
+    pub const BROWSER_OPEN: &str = "browser_open";
+    pub const DRAFT_FOREIGN_ACCOUNT: &str = "draft_foreign_account";
+    pub const DRAFT_NOT_IN_FOLDER: &str = "draft_not_in_folder";
+    pub const SIGNATURE_NAME_REQUIRED: &str = "signature_name_required";
+    pub const SIGNATURE_NAME_TOO_LONG: &str = "signature_name_too_long";
+    pub const SIGNATURE_NOT_FOUND: &str = "signature_not_found";
+    pub const SIGNATURE_DEFAULT_KIND: &str = "signature_default_kind";
+    pub const LANGUAGE_UNSUPPORTED: &str = "language_unsupported";
+}
+
+/// Detail codes of `not_found` errors: what no longer exists.
+pub mod not_found {
+    pub const MESSAGE: &str = "message";
+}
+
+/// Detail codes that qualify a [`Cause`](super::Cause) beyond its kind.
+pub mod detail {
+    /// The step was never tried because an earlier one stopped the batch.
+    pub const NOT_ATTEMPTED: &str = "not_attempted";
+    /// The connection broke while a copy was being stored: it may exist.
+    pub const COPY_UNCONFIRMED: &str = "copy_unconfirmed";
+}
+
+/// How a failed connection ended, decided from `io::ErrorKind` or a timeout
+/// and never from error text (which the OS words in its own language).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetCause {
+    /// Nothing came back before the limit.
+    NoAnswer,
+    /// The server (or a firewall) refused or aborted the connection.
+    Refused,
+    /// The connection broke or the other side closed it.
+    Reset,
+    /// The TLS handshake failed.
+    Tls,
+    Other,
+}
+
+impl NetCause {
+    pub fn of_io(kind: std::io::ErrorKind) -> Self {
+        use std::io::ErrorKind as K;
+        match kind {
+            K::TimedOut | K::WouldBlock => NetCause::NoAnswer,
+            K::ConnectionRefused | K::ConnectionAborted => NetCause::Refused,
+            K::ConnectionReset | K::BrokenPipe | K::UnexpectedEof | K::NotConnected => {
+                NetCause::Reset
+            }
+            _ => NetCause::Other,
+        }
+    }
+
+    /// The stable code sent as the `detail` of a `network` error.
+    pub fn code(self) -> &'static str {
+        match self {
+            NetCause::NoAnswer => "no_answer",
+            NetCause::Refused => "refused",
+            NetCause::Reset => "reset",
+            NetCause::Tls => "tls",
+            NetCause::Other => "other",
+        }
+    }
+}
+
+/// A failed connection: its typed cause and the English diagnostic for logs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetError {
+    pub cause: NetCause,
+    pub message: String,
+}
+
+impl std::fmt::Display for NetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// A server feature an action needs and the server does not advertise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Capability {
+    Uidplus,
+    Move,
+    MoveOrUidplus,
+    SpecialUse,
+}
+
+impl Capability {
+    /// The stable code sent as the `detail` of the `refused` error.
+    pub fn code(self) -> &'static str {
+        match self {
+            Capability::Uidplus => "needs_uidplus",
+            Capability::Move => "needs_move",
+            Capability::MoveOrUidplus => "needs_move_or_uidplus",
+            Capability::SpecialUse => "needs_special_use",
+        }
+    }
+}
+
+/// A failure carried as data inside a result (one move of a batch, one step of
+/// a rule run): the error kind and an optional code, never a sentence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Cause {
+    pub kind: ErrorKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl Cause {
+    /// A cause with one of the [`detail`] codes.
+    pub fn new(kind: ErrorKind, detail: &str) -> Self {
+        Self {
+            kind,
+            detail: Some(detail.to_owned()),
+        }
+    }
+
+    /// The kind and detail the interface would get for `error`.
+    pub fn of(error: &AppError) -> Self {
+        Self {
+            kind: error.kind(),
+            detail: error.detail(),
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -98,7 +236,10 @@ pub enum AppError {
     Smtp(String),
     /// The connection failed or broke; the session must not be reused.
     #[error("Could not reach the server: {0}")]
-    Network(String),
+    Network(NetError),
+    /// The server lacks a feature the action needs. Nothing was changed.
+    #[error("The server does not support {}", .0.code())]
+    Unsupported(Capability),
     /// Mindy itself holds back new connections to this host (budget used up
     /// or backing off), so the server does not block the user's IP.
     #[error(
@@ -115,19 +256,20 @@ pub enum AppError {
     /// An action needs a special folder (`trash`, `junk`, `drafts`, `sent`,
     /// `archive`) that is neither detected nor mapped. Nothing was changed; the
     /// interface asks the user to pick one.
-    #[error("special-folder-missing:{0}")]
-    SpecialFolderMissing(String),
+    #[error("No {} folder is known for this account", .0.code())]
+    SpecialFolderMissing(SpecialRole),
     /// A delete would remove messages for good (they already are in Trash) and
     /// the caller did not say the user confirmed. Nothing was changed.
-    #[error("confirm-permanent-delete")]
+    #[error("This would delete messages permanently and was not confirmed")]
     ConfirmPermanent,
     /// The ref's UIDVALIDITY no longer matches the folder. Nothing was changed.
     #[error("The folder changed on the server")]
     StaleFolder,
     #[error("The operation timed out")]
     Timeout,
+    /// `0` is one of [`not_found`] (sent as `detail`).
     #[error("Not found: {0}")]
-    NotFound(String),
+    NotFound(&'static str),
     #[error("Attachment blocked: {0}")]
     BlockedAttachment(String),
     #[error("Too large: {0}")]
@@ -152,13 +294,29 @@ impl AppError {
         }
     }
 
+    /// A failed connection with its typed cause.
+    pub fn network(cause: NetCause, message: impl Into<String>) -> Self {
+        AppError::Network(NetError {
+            cause,
+            message: message.into(),
+        })
+    }
+
+    /// The server closed the connection (or sent BYE) mid-exchange.
+    pub fn closed() -> Self {
+        Self::network(NetCause::Reset, "server closed the connection")
+    }
+
     /// The stable code the interface switches on.
     pub fn kind(&self) -> ErrorKind {
         match self {
             AppError::Invalid(_) | AppError::Rejected { .. } => ErrorKind::Invalid,
             AppError::AccountNotFound | AppError::NotFound(_) => ErrorKind::NotFound,
             AppError::Auth(_) => ErrorKind::Auth,
-            AppError::Imap(_) | AppError::Smtp(_) | AppError::Refused(_) => ErrorKind::Refused,
+            AppError::Imap(_)
+            | AppError::Smtp(_)
+            | AppError::Refused(_)
+            | AppError::Unsupported(_) => ErrorKind::Refused,
             AppError::Network(_) => ErrorKind::Network,
             AppError::HostPaused { .. } => ErrorKind::HostPaused,
             AppError::HostUnresponsive { .. } => ErrorKind::HostUnresponsive,
@@ -172,15 +330,17 @@ impl AppError {
         }
     }
 
-    /// Optional machine detail (role name, host) for the interface.
+    /// Optional machine detail for the interface: a code or an identifier
+    /// (role, host, file name), never a sentence.
     pub fn detail(&self) -> Option<String> {
         match self {
             AppError::Rejected { code, .. } => Some((*code).to_string()),
-            AppError::SpecialFolderMissing(role) => Some(role.clone()),
+            AppError::Network(net) => Some(net.cause.code().to_string()),
+            AppError::Unsupported(capability) => Some(capability.code().to_string()),
+            AppError::SpecialFolderMissing(role) => Some(role.code().to_string()),
+            AppError::NotFound(what) => Some((*what).to_string()),
             AppError::HostPaused { host, .. } => Some(host.clone()),
-            AppError::BlockedAttachment(d) | AppError::TooLarge(d) | AppError::NotFound(d) => {
-                Some(d.clone())
-            }
+            AppError::BlockedAttachment(name) => Some(name.clone()),
             _ => None,
         }
     }
@@ -219,9 +379,11 @@ impl From<async_imap::error::Error> for AppError {
             Error::No(msg) | Error::Bad(msg) => AppError::Imap(msg),
             // A lost connection or an unreadable response leaves the stream
             // unusable; only a new session can continue.
-            Error::Io(e) => AppError::Network(e.to_string()),
-            Error::ConnectionLost => AppError::Network("connection lost".into()),
-            Error::Parse(e) => AppError::Network(format!("unreadable server response: {e}")),
+            Error::Io(e) => AppError::from(e),
+            Error::ConnectionLost => AppError::network(NetCause::Reset, "connection lost"),
+            Error::Parse(e) => {
+                AppError::network(NetCause::Other, format!("unreadable server response: {e}"))
+            }
             other => AppError::Imap(other.to_string()),
         }
     }
@@ -229,7 +391,7 @@ impl From<async_imap::error::Error> for AppError {
 
 impl From<std::io::Error> for AppError {
     fn from(err: std::io::Error) -> Self {
-        AppError::Network(err.to_string())
+        AppError::network(NetCause::of_io(err.kind()), err.to_string())
     }
 }
 
@@ -291,10 +453,10 @@ mod tests {
 
     #[test]
     fn app_error_serializes_kind_detail_and_english_message() {
-        let json = serde_json::to_value(AppError::SpecialFolderMissing("trash".into())).unwrap();
+        let json = serde_json::to_value(AppError::SpecialFolderMissing(SpecialRole::Trash)).unwrap();
         assert_eq!(
             json,
-            serde_json::json!({ "kind": "special_folder_missing", "detail": "trash", "message": "special-folder-missing:trash" })
+            serde_json::json!({ "kind": "special_folder_missing", "detail": "trash", "message": "No trash folder is known for this account" })
         );
         let json = serde_json::to_value(AppError::ConfirmPermanent).unwrap();
         assert_eq!(json["kind"], "confirm_permanent_delete");
@@ -332,8 +494,70 @@ mod tests {
     #[test]
     fn existing_variants_map_to_kinds() {
         assert_eq!(AppError::Imap("x".into()).kind(), ErrorKind::Refused);
-        assert_eq!(AppError::Network("x".into()).kind(), ErrorKind::Network);
+        assert_eq!(
+            AppError::network(NetCause::Other, "x").kind(),
+            ErrorKind::Network
+        );
         assert_eq!(AppError::AccountNotFound.kind(), ErrorKind::NotFound);
         assert_eq!(AppError::Auth("x".into()).kind(), ErrorKind::Auth);
+        assert_eq!(
+            AppError::Unsupported(Capability::Uidplus).kind(),
+            ErrorKind::Refused
+        );
+    }
+
+    /// The cause comes from the `io::ErrorKind`, so a localized OS message
+    /// (Spanish Windows, say) classifies exactly like the English one.
+    #[test]
+    fn a_network_cause_is_typed_from_the_io_kind_never_from_text() {
+        use std::io::{Error, ErrorKind as K};
+        let cause = |kind: K, text: &str| match AppError::from(Error::new(kind, text)) {
+            AppError::Network(net) => net.cause,
+            other => panic!("not a network error: {other:?}"),
+        };
+        assert_eq!(
+            cause(K::TimedOut, "Intento de conexión fallido"),
+            NetCause::NoAnswer
+        );
+        assert_eq!(cause(K::ConnectionRefused, "x"), NetCause::Refused);
+        assert_eq!(cause(K::ConnectionAborted, "x"), NetCause::Refused);
+        assert_eq!(cause(K::ConnectionReset, "timed out"), NetCause::Reset);
+        assert_eq!(cause(K::UnexpectedEof, "x"), NetCause::Reset);
+        assert_eq!(cause(K::PermissionDenied, "refused"), NetCause::Other);
+        assert_eq!(AppError::closed().detail().as_deref(), Some("reset"));
+    }
+
+    #[test]
+    fn a_network_error_sends_its_cause_and_other_details_are_codes_only() {
+        let json = serde_json::to_value(AppError::network(NetCause::NoAnswer, "h did not answer"))
+            .unwrap();
+        assert_eq!(json["kind"], "network");
+        assert_eq!(json["detail"], "no_answer");
+        let json = serde_json::to_value(AppError::Unsupported(Capability::MoveOrUidplus)).unwrap();
+        assert_eq!(json["kind"], "refused");
+        assert_eq!(json["detail"], "needs_move_or_uidplus");
+        let json = serde_json::to_value(AppError::NotFound(not_found::MESSAGE)).unwrap();
+        assert_eq!(json["detail"], "message");
+        // A size sentence is a diagnostic for the log, not a detail.
+        let json = serde_json::to_value(AppError::TooLarge("This message is 60 MB".into())).unwrap();
+        assert!(json.get("detail").is_none());
+    }
+
+    #[test]
+    fn a_cause_carries_kind_and_code_without_a_message() {
+        let cause = Cause::of(&AppError::Unsupported(Capability::Uidplus));
+        assert_eq!(
+            serde_json::to_value(&cause).unwrap(),
+            serde_json::json!({ "kind": "refused", "detail": "needs_uidplus" })
+        );
+        let bare = Cause::of(&AppError::StaleFolder);
+        assert_eq!(
+            serde_json::to_value(&bare).unwrap(),
+            serde_json::json!({ "kind": "stale_folder" })
+        );
+        assert_eq!(
+            Cause::new(ErrorKind::Network, detail::NOT_ATTEMPTED).detail.as_deref(),
+            Some("not_attempted")
+        );
     }
 }

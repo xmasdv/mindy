@@ -27,7 +27,7 @@ First stable release.
 - **Folder management:** New folder, New subfolder, Rename, Move, Mark all as read, Empty Trash/Junk and Delete, from the right-click menu or the ⋯ button.
 - **Special folders** (Trash, Junk, Drafts, Sent, Archive) are recognized in many languages and provider naming styles, can be mapped per account, and Mindy asks when it cannot tell.
 - **Drag and drop** messages to folders, including across accounts, with visible drag feedback and a highlighted drop target.
-- **Es spam / No es spam:** moves a message to Junk or back to the Inbox, sets or clears the junk flags when the server allows it, and marks spam as read.
+- **Report spam / Not spam:** moves a message to Junk or back to the Inbox, sets or clears the junk flags when the server allows it, and marks spam as read.
 - **Rules** applied by Mindy.
 - **Signatures and identities** redesigned; signature images are embedded inline.
 - Composer with account and identity combined in From, Attach in the toolbar and undo send with a 5-second countdown. A visible **Open** button on each attachment.
@@ -36,7 +36,7 @@ First stable release.
 
 - **Settings → Accounts:** edit name, server, port, security, username and password; delete; and reorder accounts (the order is used in the sidebar, unified lists and pickers).
 - **Server autodiscovery** when adding an account: host, port, security and username are filled in from the email address.
-- **Sender brand logos** (BIMI and site icon) looked up once per domain, cached, with initials as fallback; can be turned off in Privacy. No Gravatar.
+- **Sender brand logos** (BIMI and site icon) looked up once per organisational domain, cached, with initials as fallback; only for messages the server verified; can be turned off in Privacy. No Gravatar.
 
 ### Security & privacy
 
@@ -47,6 +47,10 @@ First stable release.
 - **Windows security scanning:** saving an attachment goes through the Windows Attachment Manager, so your antivirus and Windows policy can block it. A blocked file is not kept and Mindy tells you.
 - **No remote images in Junk**, even for trusted senders.
 - The trusted senders list is searchable and compact, with undo and Remove all.
+- **Sender verification is decided once, when a folder is listed:** a message counts as verified only when your own mail server vouched for it with `dmarc=pass` for the sender's domain (not in Junk). Mindy learns which server name to believe for each account instead of trusting any `Authentication-Results` header, so a header written by a sender cannot unlock remote images for a trusted address or show a brand logo. Without a learned server name nothing is treated as verified. The limit of this rule is documented in `docs/SECURITY.md`.
+- **Exported `.eml` files** go through Windows security scanning like saved attachments.
+- Signature images are downloaded over HTTPS only, through the same vetted fetcher as brand logos and autodiscovery.
+- The documentation now has one list of every network destination Mindy contacts (`docs/SECURITY.md`).
 
 ### Appearance
 
@@ -58,6 +62,12 @@ First stable release.
 
 - Windows-style toasts with the sender's avatar, the account as a secondary line, grouped notifications and **Reply**, **Flag** and **Delete** buttons.
 
+### Reliability
+
+- **Clearer errors:** failures are reported with specific, localized messages (the server is not answering, the folder changed, certificate or sign-in problems) instead of generic text, and moves between accounts, rules and signature images explain why something was skipped.
+- **Answered state:** replying to a message marks the original as answered on the server after the send succeeds, and tells you if that could not be stored.
+- **Trusted senders:** removing several senders at once is a single, all-or-nothing change.
+
 ### Fixed
 
 - **Deleted mail is no longer lost silently:** earlier versions could permanently delete mail when no Trash folder was detected. Mindy now moves mail to a known Trash or asks you to choose one.
@@ -65,10 +75,17 @@ First stable release.
 - Message previews no longer show raw HTML entities or invisible filler characters, and appear consistently.
 - Composer pickers and toolbar colors follow the theme.
 
+### Under the hood
+
+- One identity for every message (account, folder, UIDVALIDITY and UID) is required by every read and action, so a stale list can never act on another message.
+- The interface and the backend share a checked command contract; the architecture document's command table is verified against it.
+- CI and the release workflow run the same strict gates (formatting, lints as errors, ESLint, tests, `cargo deny` for advisories, licenses and duplicate crates), and a release build now fails when the tag, the versions, the changelog date or the updater configuration do not match.
+
 ### Known limitations
 
 - Rules run only while Mindy is open.
 - Calendar and contacts for Gmail OAuth accounts are not available yet.
+- A mail server that adds no `Authentication-Results` header never gets verified senders, so no brand logos and no automatic remote images for trusted senders on that account.
 
 ## [0.1.5] - 2026-12-10
 
@@ -100,7 +117,6 @@ First stable release.
 
 - The app icon now shows the white M of the Mindy logo on a navy square.
 - The open message has its own background in the list, distinct from unread messages.
-
 - **License changed to MIT.** Mindy is an independent project written from scratch; the name and logo are not covered by the license.
 - **Documentation aligned with the current app:** server drafts, the encrypted header index, notification clicks and the signed updater are described as shipped; issue and pull request templates explain that comments are not a discussion channel; references to Discussions and the Wiki removed.
 
