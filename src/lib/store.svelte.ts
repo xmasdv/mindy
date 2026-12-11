@@ -146,7 +146,7 @@ class MailStore {
   dragRows = $state<number[]>([]);
   /** The valid sidebar folder under the cursor while dragging (highlighted by the folder tree). */
   dragHover = $state<{ accountId: string; folder: string } | null>(null);
-  private pointerMove: { row: number; pointerId: number; x: number; y: number; dragging: boolean; snapshot: DragIdentity[] } | null = null;
+  private pointerMove: { row: number; pointerId: number; x: number; y: number; dragging: boolean; snapshot: DragIdentity[]; pressed: number[] } | null = null;
 
   cursorUid = $state<number | null>(null);
   openUid = $state<number | null>(null);
@@ -775,6 +775,7 @@ class MailStore {
       if (token !== this.listToken) return;
       const wasCached = new Set(this.messages.filter((m) => m.cached).map((m) => this.rowId(m)));
       this.messages = this.tagRows([...page.messages, ...stale].sort(byNewest));
+      this.checkGesture();
       if (wasCached.size) this.dropStaleSelection(wasCached);
       // A message that was open live but is only cached now (its account failed) must not stay readable.
       if (this.openUid !== null && this.openIsCached) this.closeReader();
@@ -816,6 +817,7 @@ class MailStore {
       const live = new Map(fresh.filter((m) => known.get(this.rowId(m))?.cached).map((m) => [this.rowId(m), m]));
       const added = fresh.filter((m) => !known.has(this.rowId(m)));
       this.messages = [...this.messages.map((m) => live.get(this.rowId(m)) ?? m), ...added];
+      this.checkGesture();
       if (live.size) this.dropStaleSelection(new Set(live.keys()));
       this.total = page.total;
       this.unifiedFailures = page.failures;
@@ -848,6 +850,7 @@ class MailStore {
       this.listValidity = newValidity;
       this.rememberRecipients(loc.accountId, page.messages);
       this.messages = [...page.messages].sort(byNewest);
+      this.checkGesture();
       // UIDs of another folder generation (or of cached rows) mean other messages: nothing carries over.
       if (generationChanged) {
         this.dropStaleSelection("all");
@@ -978,7 +981,16 @@ class MailStore {
     // Cached rows may start a drag too: the drop refreshes the list first (see endPointerMove).
     if (this.batchBusy || !this.find(row)) return;
     this.cancelPointerMove();
-    this.pointerMove = { row, pointerId, x, y, dragging: false, snapshot: [] };
+    // The identity of what was pressed (or of the whole selection when the pressed row is part of it), taken now.
+    const pressed = this.selectedRows.includes(row) ? [...this.selectedRows] : [row];
+    const snapshot = pressed.map((r) => this.identityOf(r));
+    this.pointerMove = { row, pointerId, x, y, dragging: false, snapshot: snapshot.filter((i): i is DragIdentity => !!i), pressed: snapshot.every((i) => !!i) ? pressed : [] };
+  }
+
+  /** Cancels an armed or active gesture when the list no longer holds every snapshotted row (same UID and generation). */
+  private checkGesture() {
+    const gesture = this.pointerMove;
+    if (gesture && (!gesture.pressed.length || !this.resolveSnapshot(gesture.snapshot, true))) this.cancelPointerMove();
   }
 
   /** What each dragged row was when the drag began; the drop re-checks it against the list on screen. */
@@ -993,12 +1005,15 @@ class MailStore {
     const gesture = this.pointerMove;
     if (!gesture || gesture.pointerId !== pointerId) return false;
     if (!gesture.dragging && Math.hypot(x - gesture.x, y - gesture.y) >= 6) {
+      // The rows must still be the messages that were pressed (same UID and generation), else nothing is dragged.
+      const live = gesture.pressed.length ? this.resolveSnapshot(gesture.snapshot, true) : null;
+      if (!live) {
+        this.cancelPointerMove();
+        return false;
+      }
       if (!this.selectedRows.includes(gesture.row)) this.selectRow(gesture.row, false, false);
-      this.dragRows = [...this.selectedRows];
-      gesture.snapshot = this.dragRows.map((r) => this.identityOf(r)).filter((i): i is DragIdentity => !!i);
-      // A row that cannot be identified (or that has no known generation) is never moved.
-      if (gesture.snapshot.length !== this.dragRows.length) this.dragRows = [];
-      gesture.dragging = this.dragRows.length > 0;
+      this.dragRows = live;
+      gesture.dragging = true;
     }
     return gesture.dragging;
   }
@@ -1030,13 +1045,13 @@ class MailStore {
   }
 
   /** The live row each snapshot identity still is (same account, folder, UID and generation), or null when anything differs. */
-  private resolveSnapshot(snapshot: DragIdentity[]): number[] | null {
+  private resolveSnapshot(snapshot: DragIdentity[], allowCached = false): number[] | null {
     const rows: number[] = [];
     for (const w of snapshot) {
       const m = this.messages.find((x) => {
         const loc = this.locationOf(x);
         const validity = x.uidValidity ?? (x.accountId ? null : this.listValidity);
-        return !x.cached && x.uid === w.uid && loc?.accountId === w.accountId && loc.folder === w.folder && w.validity !== null && validity === w.validity;
+        return (allowCached || !x.cached) && x.uid === w.uid && loc?.accountId === w.accountId && loc.folder === w.folder && w.validity !== null && validity === w.validity;
       });
       if (!m) return null;
       rows.push(this.rowId(m));

@@ -648,4 +648,49 @@ describe("drag from cached rows and across accounts", () => {
     expect(same).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [7], "Target", 5);
   });
 
+
+  it("a unified row replaced by the same UID of another generation between pointer-down and threshold is never dragged or moved", async () => {
+    mail.unified = true;
+    mail.current = null;
+    mail.folders = { ...mail.folders, a: [...mail.folders.a, { path: "Archive", name: "Archive", delimiter: "/", role: "archive", selectable: true }] };
+    mail.messages = [{ ...row("a", "INBOX", 7, 101), uidValidity: 5 }];
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    mail.beginPointerMove(101, 1, 0, 0);
+    // A refresh swaps in UID 7 of generation 6 under the same row id.
+    mail.messages = [{ ...row("a", "INBOX", 7, 101), uidValidity: 6 }];
+    expect(mail.updatePointerMove(1, 20, 0)).toBe(false);
+    expect(mail.dragRows).toEqual([]);
+    mail.updateDragHover({ accountId: "a", folder: "Archive" });
+    expect(mail.dragHover).toBeNull();
+    await mail.endPointerMove(1, { accountId: "a", folder: "Archive" });
+    expect(across).not.toHaveBeenCalled();
+    expect(same).not.toHaveBeenCalled();
+  });
+
+  it("a whole selection is snapshotted at pointer-down: one replaced row cancels the drag", async () => {
+    mail.unified = true;
+    mail.current = null;
+    mail.messages = [{ ...row("a", "INBOX", 7, 101), uidValidity: 5 }, { ...row("a", "INBOX", 8, 102), uidValidity: 5 }];
+    mail.selectedRows = [101, 102];
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    mail.beginPointerMove(101, 1, 0, 0);
+    mail.messages = [{ ...row("a", "INBOX", 7, 101), uidValidity: 5 }, { ...row("a", "INBOX", 8, 102), uidValidity: 6 }];
+    expect(mail.updatePointerMove(1, 20, 0)).toBe(false);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
+    expect(same).not.toHaveBeenCalled();
+  });
+
+  it("a refresh that changes a snapshotted row's generation cancels an armed gesture", async () => {
+    mail.unified = true;
+    mail.current = null;
+    mail.messages = [{ ...row("a", "INBOX", 7, 101), uidValidity: 5 }];
+    vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({ messages: [{ ...row("a", "INBOX", 7, 0), rowId: undefined, uidValidity: 6 }], total: 1, cursor: null, failures: [] } as never);
+    mail.beginPointerMove(101, 1, 0, 0);
+    expect(mail.pointerArmed).toBe(true);
+    await mail.loadList();
+    expect(mail.pointerArmed).toBe(false);
+    expect(mail.updatePointerMove(1, 20, 0)).toBe(false);
+  });
+
 });
