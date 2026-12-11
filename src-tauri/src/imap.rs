@@ -285,27 +285,145 @@ fn summary(fetch: &Fetch) -> Option<MessageSummary> {
     })
 }
 
-/// Fills in `preview` for each message with one extra FETCH of the first
-/// bytes of the selected folder's messages. `BODY.PEEK` never sets \Seen and
-/// nothing is stored. Any failure leaves the previews empty.
+/// Distinct-section FETCH commands allowed per round (hard cap), so a page
+/// never costs an unbounded number of round trips. Sections are processed in
+/// order, so one round covers up to 32 distinct sections, far more than a page
+/// of real mail has; any beyond that stay unknown (`None`) and are retried.
+const MAX_PREVIEW_GROUPS: usize = 32;
+
+fn part_node(bs: &async_imap::imap_proto::BodyStructure<'_>) -> crate::preview::PartNode {
+    use async_imap::imap_proto::{BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentEncoding};
+    use crate::preview::PartNode;
+    fn leaf(common: &BodyContentCommon<'_>, other: &BodyContentSinglePart<'_>) -> PartNode {
+        let charset = common
+            .ty
+            .params
+            .as_ref()
+            .and_then(|p| p.iter().find(|(k, _)| k.eq_ignore_ascii_case("charset")))
+            .map(|(_, v)| v.to_string());
+        let encoding = match &other.transfer_encoding {
+            ContentEncoding::SevenBit => "7bit".to_string(),
+            ContentEncoding::EightBit => "8bit".to_string(),
+            ContentEncoding::Binary => "binary".to_string(),
+            ContentEncoding::Base64 => "base64".to_string(),
+            ContentEncoding::QuotedPrintable => "quoted-printable".to_string(),
+            ContentEncoding::Other(o) => o.to_ascii_lowercase(),
+        };
+        PartNode::Leaf {
+            ty: common.ty.ty.to_string(),
+            subtype: common.ty.subtype.to_string(),
+            charset,
+            encoding,
+            octets: other.octets,
+            attachment: common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment")),
+        }
+    }
+    match bs {
+        BodyStructure::Multipart { common, bodies, .. } => PartNode::Multipart {
+            subtype: common.ty.subtype.to_string(),
+            attachment: common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment")),
+            children: bodies.iter().map(part_node).collect(),
+        },
+        BodyStructure::Basic { common, other, .. }
+        | BodyStructure::Text { common, other, .. }
+        | BodyStructure::Message { common, other, .. } => leaf(common, other),
+    }
+}
+
+/// Fetches `BODY.PEEK[section]<0.limit>` for each `(uid, candidate)`, one
+/// FETCH per distinct section (messages sharing a section are batched).
+/// Returns the slice read for every UID the server answered.
+async fn fetch_part_slices(
+    session: &mut ImapSession,
+    wanted: &[(u32, &crate::preview::Candidate)],
+    limit: u32,
+) -> std::collections::HashMap<u32, Vec<u8>> {
+    use async_imap::imap_proto::SectionPath;
+    let mut groups: std::collections::BTreeMap<String, Vec<u32>> = std::collections::BTreeMap::new();
+    for (uid, c) in wanted {
+        groups.entry(c.section_string()).or_default().push(*uid);
+    }
+    let mut out = std::collections::HashMap::new();
+    for (section, uids) in groups.into_iter().take(MAX_PREVIEW_GROUPS) {
+        let Ok(set) = uid_set(&uids) else { continue };
+        let path = SectionPath::Part(section.split('.').filter_map(|n| n.parse().ok()).collect(), None);
+        let query = format!("(UID BODY.PEEK[{section}]<0.{limit}>)");
+        let Ok(stream) = session.uid_fetch(set, query).await else { continue };
+        let Ok(fetches) = stream.try_collect::<Vec<Fetch>>().await else { continue };
+        for fetch in &fetches {
+            if let Some(uid) = fetch.uid {
+                out.insert(uid, fetch.section(&path).unwrap_or_default().to_vec());
+            }
+        }
+    }
+    out
+}
+
+/// Fills in `preview` for each message. One batched `FETCH BODYSTRUCTURE`
+/// picks the best text part of every message (text/plain, else text/html;
+/// never attachments or encrypted mail); then a bounded slice of exactly that
+/// part is fetched per distinct section, decoded and cleaned to text. A
+/// message with nothing safe to show gets `Some("")` (so the index does not
+/// ask again); a message the server did not answer for keeps `None`.
+/// `BODY.PEEK` never sets \Seen and nothing is stored but the snippet.
 async fn attach_previews(session: &mut ImapSession, messages: &mut [MessageSummary]) {
+    use crate::preview::{preview_from_slice, Candidate, PART_SLICE_BYTES, PART_SLICE_RETRY_BYTES};
     if messages.is_empty() {
         return;
     }
     let uids: Vec<u32> = messages.iter().map(|m| m.uid).collect();
     let Ok(set) = uid_set(&uids) else { return };
-    let Ok(stream) = session.uid_fetch(set, crate::preview::PREVIEW_ITEMS).await else { return };
+    let Ok(stream) = session.uid_fetch(set, "(UID BODYSTRUCTURE)").await else { return };
     let Ok(fetches) = stream.try_collect::<Vec<Fetch>>().await else { return };
-    let mut previews = std::collections::HashMap::new();
+    let mut plan: std::collections::HashMap<u32, Vec<Candidate>> = std::collections::HashMap::new();
     for fetch in &fetches {
-        let Some(uid) = fetch.uid else { continue };
-        let text = crate::preview::preview_from_parts(fetch.header().unwrap_or_default(), fetch.text().unwrap_or_default());
-        if !text.is_empty() {
-            previews.insert(uid, text);
+        if let (Some(uid), Some(bs)) = (fetch.uid, fetch.bodystructure()) {
+            plan.insert(uid, crate::preview::candidates(&part_node(bs)));
+        }
+    }
+
+    // Messages with no safe text part are settled now; the others once a slice answers.
+    let mut result: std::collections::HashMap<u32, String> =
+        plan.iter().filter(|(_, c)| c.is_empty()).map(|(uid, _)| (*uid, String::new())).collect();
+    for rank in 0..2usize {
+        let mut limit = PART_SLICE_BYTES;
+        let mut pending: Vec<u32> = plan
+            .iter()
+            .filter(|(uid, c)| c.len() > rank && result.get(*uid).is_none_or(String::is_empty))
+            .map(|(uid, _)| *uid)
+            .collect();
+        loop {
+            if pending.is_empty() {
+                break;
+            }
+            let wanted: Vec<(u32, &Candidate)> = pending.iter().map(|uid| (*uid, &plan[uid][rank])).collect();
+            let slices = fetch_part_slices(session, &wanted, limit).await;
+            let mut retry = Vec::new();
+            for (uid, candidate) in &wanted {
+                let Some(data) = slices.get(uid) else {
+                    // Not answered: stays unknown unless an earlier part already decided.
+                    continue;
+                };
+                let truncated = data.len() as u32 >= limit;
+                let text = preview_from_slice(candidate, data, truncated);
+                if !text.is_empty() {
+                    result.insert(*uid, text);
+                } else {
+                    result.entry(*uid).or_default();
+                    if truncated && limit < PART_SLICE_RETRY_BYTES && candidate.html {
+                        retry.push(*uid);
+                    }
+                }
+            }
+            if retry.is_empty() || limit >= PART_SLICE_RETRY_BYTES {
+                break;
+            }
+            limit = PART_SLICE_RETRY_BYTES;
+            pending = retry;
         }
     }
     for m in messages {
-        m.preview = previews.remove(&m.uid);
+        m.preview = result.remove(&m.uid);
     }
 }
 
@@ -619,7 +737,10 @@ pub async fn highest_uid<S: crate::drafts::Stream>(session: &mut Session<S>) -> 
 pub const NEW_MAIL_ITEMS: &str = "(UID FLAGS ENVELOPE BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)] BODY.PEEK[TEXT]<0.4096>)";
 
 /// Envelopes and previews of the messages above `last_seen` in the selected folder.
-pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_seen: u32) -> AppResult<Vec<NewMessage>> {
+/// `uid_validity` is what the SELECT/EXAMINE of this very selection reported;
+/// every message carries it so a notification can name the folder generation
+/// its UID belongs to.
+pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_seen: u32, uid_validity: Option<u32>) -> AppResult<Vec<NewMessage>> {
     let set = format!("{}:*", last_seen.saturating_add(1));
     let fetches: Vec<Fetch> = session.uid_fetch(set, NEW_MAIL_ITEMS).await?.try_collect().await?;
     let mut found: std::collections::HashMap<u32, NewMessage> = fetches
@@ -642,6 +763,7 @@ pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_
                         .map(decode_header_value)
                         .unwrap_or_default(),
                     preview: crate::preview::preview_from_parts(f.header().unwrap_or_default(), f.text().unwrap_or_default()),
+                    uid_validity,
                 },
             ))
         })
@@ -1096,6 +1218,45 @@ pub async fn set_flag_checked<S: crate::drafts::Stream>(
     Ok(())
 }
 
+/// The refusal for a move that must not fall back to COPY + STORE + EXPUNGE
+/// (a notification's Delete button): the server needs the native MOVE command.
+pub fn require_native_move(has_move: bool) -> AppResult<()> {
+    if has_move {
+        Ok(())
+    } else {
+        Err(AppError::Invalid(
+            "This server has no MOVE support, so Delete from a notification is unavailable; delete the message in Mindy instead".into(),
+        ))
+    }
+}
+
+/// The IMAP verbs a native-only move issues, in order: the (re)select that
+/// checks UIDVALIDITY, then `UID MOVE`. Refused when MOVE is not advertised;
+/// COPY, STORE and EXPUNGE are never part of the plan.
+pub fn native_move_plan(has_move: bool) -> AppResult<&'static [&'static str]> {
+    require_native_move(has_move)?;
+    Ok(&["SELECT", "UID MOVE"])
+}
+
+/// Moves messages with the server's `UID MOVE` and nothing else: it asks for
+/// the capabilities itself, refuses without MOVE (see [`native_move_plan`]),
+/// reselects `folder` and refuses unless its UIDVALIDITY is `expected_validity`,
+/// then issues `UID MOVE`. Never falls back to COPY + STORE + EXPUNGE.
+pub async fn move_native_checked<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    uids: &[u32],
+    target: &str,
+    expected_validity: u32,
+) -> AppResult<()> {
+    let set = uid_set(uids)?;
+    let caps = session.capabilities().await?;
+    native_move_plan(caps.has_str("MOVE"))?;
+    select_bound(session, folder, Some(expected_validity)).await?;
+    session.uid_mv(&set, target).await?;
+    Ok(())
+}
+
 pub async fn move_messages(
     session: &mut ImapSession,
     folder: &str,
@@ -1205,7 +1366,76 @@ pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> AppResult<()>
 
 #[cfg(test)]
 mod tests {
+    use async_imap::imap_proto::{
+        BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentDisposition, ContentEncoding, ContentType,
+    };
+    use std::borrow::Cow;
+
+    fn common(ty: &'static str, subtype: &'static str, attachment: bool) -> BodyContentCommon<'static> {
+        BodyContentCommon {
+            ty: ContentType { ty: Cow::Borrowed(ty), subtype: Cow::Borrowed(subtype), params: None },
+            disposition: attachment.then(|| ContentDisposition { ty: Cow::Borrowed("attachment"), params: None }),
+            language: None,
+            location: None,
+        }
+    }
+
+    fn text(subtype: &'static str) -> BodyStructure<'static> {
+        BodyStructure::Text {
+            common: common("TEXT", subtype, false),
+            other: BodyContentSinglePart {
+                id: None,
+                md5: None,
+                description: None,
+                transfer_encoding: ContentEncoding::SevenBit,
+                octets: 100,
+            },
+            lines: 3,
+            extension: None,
+        }
+    }
+
+    fn multipart(subtype: &'static str, attachment: bool, bodies: Vec<BodyStructure<'static>>) -> BodyStructure<'static> {
+        BodyStructure::Multipart { common: common("MULTIPART", subtype, attachment), bodies, extension: None }
+    }
+
+    fn sections(bs: &BodyStructure<'_>) -> Vec<String> {
+        crate::preview::candidates(&super::part_node(bs)).iter().map(|c| c.section_string()).collect()
+    }
+
+    #[test]
+    fn attached_multipart_text_is_never_a_preview_candidate() {
+        let mixed = multipart(
+            "MIXED",
+            false,
+            vec![text("HTML"), multipart("ALTERNATIVE", true, vec![text("PLAIN"), text("HTML")])],
+        );
+        assert_eq!(sections(&mixed), vec!["1"]);
+        let only_attached = multipart("MIXED", false, vec![multipart("ALTERNATIVE", true, vec![text("PLAIN")])]);
+        assert!(sections(&only_attached).is_empty());
+        // The same layout without the attachment disposition is inline text.
+        let inline = multipart("MIXED", false, vec![multipart("ALTERNATIVE", false, vec![text("PLAIN"), text("HTML")])]);
+        assert_eq!(sections(&inline), vec!["1.1", "1.2"]);
+    }
+
     use super::*;
+
+    #[test]
+    fn a_native_move_plan_never_includes_copy_store_or_expunge() {
+        let plan = native_move_plan(true).unwrap();
+        assert_eq!(plan, ["SELECT", "UID MOVE"]);
+        for verb in plan {
+            assert!(!["COPY", "STORE", "EXPUNGE"].iter().any(|bad| verb.contains(bad)), "{verb}");
+        }
+        assert!(native_move_plan(false).is_err(), "no MOVE: no plan at all, so not even UIDPLUS is used");
+    }
+
+    #[test]
+    fn a_notification_delete_is_refused_without_native_move() {
+        assert!(require_native_move(true).is_ok());
+        let refused = require_native_move(false).unwrap_err().to_string();
+        assert!(refused.contains("no MOVE support"), "{refused}");
+    }
 
     #[test]
     fn keep_newest_holds_only_the_largest_uids_while_streaming() {

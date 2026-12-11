@@ -13,13 +13,17 @@ use tokio::sync::Mutex;
 use crate::error::{AppError, AppResult};
 use crate::host_guard::{self, HostGuard};
 use crate::imap::{self, Credential, ImapSession};
-use crate::model::{Account, AuthMethod};
+use crate::model::{Account, AccountUpdate, AuthMethod};
 use crate::oauth::{self, AccessToken, GoogleClient};
 use crate::keychain::SecretStore;
 use crate::store::AccountStore;
 
 /// A whole connect (TCP, TLS, login) that takes longer counts as no answer.
 const CONNECT_LIMIT: Duration = Duration::from_secs(45);
+
+fn trimmed(server: crate::model::ServerConfig) -> crate::model::ServerConfig {
+    crate::model::ServerConfig { host: server.host.trim().to_string(), ..server }
+}
 
 type SessionSlot = Arc<Mutex<Option<ImapSession>>>;
 
@@ -121,11 +125,12 @@ impl AppState {
     pub async fn add_account(&self, account: Account, secret: &str) -> AppResult<()> {
         let mut accounts = self.accounts.lock().await;
         crate::store::validate_new(&accounts, &account)?;
-        self.secret_store.set(&account.id, secret)?;
+        let key = account.secret_key();
+        self.secret_store.set(&key, secret)?;
         let mut next = accounts.clone();
         next.push(account.clone());
         if let Err(e) = self.store.save(&next) {
-            let _ = self.secret_store.delete(&account.id);
+            let _ = self.secret_store.delete(&key);
             return Err(e);
         }
         *accounts = next;
@@ -148,6 +153,109 @@ impl AppState {
         Ok(())
     }
 
+    /// Applies an edit to an account. When anything a login depends on
+    /// changes, `verify` (a real connection test with the new settings and
+    /// the new or stored password) must succeed first; if it fails, neither
+    /// the settings file nor the credential store is touched. A blank
+    /// password keeps the stored one. Google accounts only take a new name.
+    /// `verify` receives the account as it was when the edit began, the edited
+    /// account and the credential. If the stored login settings or credential
+    /// version changed meanwhile (another edit saved first), the edit is
+    /// rejected as stale without writing anything.
+    pub async fn update_account<F, Fut>(&self, update: AccountUpdate, verify: F) -> AppResult<Account>
+    where
+        F: FnOnce(Account, Account, Credential) -> Fut,
+        Fut: std::future::Future<Output = AppResult<()>>,
+    {
+        let old = self.account(&update.id).await?;
+        let password = update.password.clone().filter(|p| !p.is_empty());
+        let mut updated = old.clone();
+        updated.display_name = update.display_name.trim().to_string();
+        if old.auth == AuthMethod::Password {
+            updated.username = update.username.trim().to_string();
+            updated.imap = trimmed(update.imap);
+            updated.smtp = trimmed(update.smtp);
+        } else if password.is_some() {
+            return Err(AppError::Invalid("Google accounts sign in with Google".into()));
+        }
+        crate::store::validate_update(&self.accounts().await, &updated)?;
+        // Pointing an account at another server must not send the stored
+        // password there: it has to be typed again. Checked before the stored
+        // secret is read or any connection is opened.
+        if password.is_none() && crate::store::server_host_changed(&old, &updated) {
+            return Err(AppError::Invalid("Enter the password again to use a different server".into()));
+        }
+
+        if crate::store::needs_connection_test(&old, &updated, password.is_some()) {
+            let credential = match &password {
+                Some(p) => Credential::Password(p.clone()),
+                None => self.credential(&old).await?,
+            };
+            verify(old.clone(), updated.clone(), credential).await?;
+        }
+
+        // Commit. The new secret is written under the next credential version
+        // first, then the settings (which name that version) are saved
+        // atomically, then the old entry is removed. At every boundary the
+        // saved settings point at a secret that exists.
+        let (saved, stale_key) = {
+            let mut accounts = self.accounts.lock().await;
+            let slot = accounts.iter().position(|a| a.id == updated.id).ok_or(AppError::AccountNotFound)?;
+            let current = accounts[slot].clone();
+            if crate::store::login_settings_changed(&old, &current) {
+                return Err(AppError::Invalid("This account was changed meanwhile; review and save again".into()));
+            }
+            updated.credential_version = current.credential_version;
+            updated.check_minutes = current.check_minutes;
+            let mut new_key = None;
+            if let Some(new_secret) = &password {
+                updated.credential_version = current.credential_version + 1;
+                let key = updated.secret_key();
+                self.secret_store.set(&key, new_secret)?;
+                new_key = Some(key);
+            }
+            let mut next = accounts.clone();
+            next[slot] = updated.clone();
+            if let Err(e) = self.store.save(&next) {
+                if let Some(key) = new_key {
+                    let _ = self.secret_store.delete(&key);
+                }
+                return Err(e);
+            }
+            *accounts = next;
+            (updated.clone(), new_key.map(|_| current.secret_key()))
+        };
+        if let Some(key) = stale_key {
+            // The settings already use the new entry; a leftover old one is harmless.
+            if let Err(e) = self.secret_store.delete(&key) {
+                eprintln!("mindy: could not remove a replaced credential entry: {e}");
+            }
+        }
+        self.drop_connections(&saved.id).await;
+        Ok(saved)
+    }
+
+    /// Persists a new account order. `ids` must list every account once.
+    pub async fn reorder_accounts(&self, ids: &[String]) -> AppResult<Vec<Account>> {
+        let mut accounts = self.accounts.lock().await;
+        let next = crate::store::reordered(&accounts, ids)?;
+        self.store.save(&next)?;
+        *accounts = next.clone();
+        Ok(next)
+    }
+
+    /// Forgets an account's cached token and session so the next use signs
+    /// in again with its current settings.
+    async fn drop_connections(&self, account_id: &str) {
+        self.tokens.lock().await.remove(account_id);
+        let slot = self.sessions.lock().unwrap().remove(account_id);
+        if let Some(slot) = slot {
+            if let Some(mut session) = slot.lock().await.take() {
+                let _ = session.logout().await;
+            }
+        }
+    }
+
     /// Removes an account's credential, settings, token, and session. The
     /// credential goes first: if it cannot be deleted the account stays, so
     /// no secret is left behind without an account to remove it from.
@@ -157,25 +265,25 @@ impl AppState {
             if !accounts.iter().any(|a| a.id == account_id) {
                 return Err(AppError::AccountNotFound);
             }
-            let previous = self.secret_store.get(account_id).ok().flatten();
-            self.secret_store.delete(account_id)?;
+            let account = accounts.iter().find(|a| a.id == account_id).cloned().ok_or(AppError::AccountNotFound)?;
+            let key = account.secret_key();
+            let previous = self.secret_store.get(&key).ok().flatten();
+            self.secret_store.delete(&key)?;
             let next: Vec<Account> = accounts.iter().filter(|a| a.id != account_id).cloned().collect();
             if let Err(e) = self.store.save(&next) {
                 // Keep the account usable when its settings could not change.
                 if let Some(secret) = previous {
-                    let _ = self.secret_store.set(account_id, &secret);
+                    let _ = self.secret_store.set(&key, &secret);
                 }
                 return Err(e);
             }
             *accounts = next;
-        }
-        self.tokens.lock().await.remove(account_id);
-        let slot = self.sessions.lock().unwrap().remove(account_id);
-        if let Some(slot) = slot {
-            if let Some(mut session) = slot.lock().await.take() {
-                let _ = session.logout().await;
+            if account.credential_version > 0 {
+                // Best effort: the legacy entry normally is gone already.
+                let _ = self.secret_store.delete(&account.secret_key_at(0));
             }
         }
+        self.drop_connections(account_id).await;
         Ok(())
     }
 
@@ -193,7 +301,7 @@ impl AppState {
     /// Resolves what an account signs in with. Google access tokens are
     /// refreshed when they expire.
     pub async fn credential(&self, account: &Account) -> AppResult<Credential> {
-        let secret = self.secret_store.get(&account.id)?;
+        let secret = self.secret_store.get(&account.secret_key())?;
         match account.auth {
             AuthMethod::Password => secret.map(Credential::Password).ok_or_else(|| {
                 AppError::Auth("No saved password; remove the account and add it again".into())
@@ -337,7 +445,7 @@ mod tests {
             imap: ServerConfig { host: "imap.example.com".into(), port: 993, security: Security::Tls },
             smtp: ServerConfig { host: "smtp.example.com".into(), port: 465, security: Security::Tls },
             auth: AuthMethod::Password,
-            check_minutes: None,
+            check_minutes: None, credential_version: 0,
         }
     }
 
@@ -401,6 +509,278 @@ mod tests {
 
         state.set_check_minutes("a1", None).await.unwrap();
         assert_eq!(state.account("a1").await.unwrap().check_minutes, None);
+    }
+
+    fn edit(id: &str) -> AccountUpdate {
+        let a = account(id, "ana@example.com");
+        AccountUpdate {
+            id: id.into(),
+            display_name: a.display_name,
+            username: a.username,
+            password: None,
+            imap: a.imap,
+            smtp: a.smtp,
+        }
+    }
+
+    async fn ok_verify(_: Account, _: Account, _: Credential) -> AppResult<()> {
+        Ok(())
+    }
+
+    async fn failing_verify(_: Account, _: Account, _: Credential) -> AppResult<()> {
+        Err(AppError::Auth("rejected".into()))
+    }
+
+    #[tokio::test]
+    async fn update_persists_validates_and_keeps_the_stored_password() {
+        let dir = TempDir::new();
+        let (state, memory) = state(&dir);
+        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+
+        // Name-only edit: no connection test (a failing verifier is never called).
+        let mut rename = edit("a1");
+        rename.display_name = "  Ana Maria ".into();
+        let saved = state.update_account(rename, failing_verify).await.unwrap();
+        assert_eq!(saved.display_name, "Ana Maria");
+
+        // Port edit with a blank password keeps the stored one and is tested with it.
+        let mut moved = edit("a1");
+        moved.password = Some(String::new());
+        moved.smtp.port = 587;
+        // An update is a full replacement of the editable fields.
+        moved.display_name = "Ana Maria".into();
+        let seen = std::sync::Mutex::new(None);
+        state
+            .update_account(moved, |_, acc, cred| {
+                *seen.lock().unwrap() = Some((acc.smtp.port, matches!(&cred, Credential::Password(p) if p == "pw")));
+                async { Ok(()) }
+            })
+            .await
+            .unwrap();
+        assert_eq!(seen.lock().unwrap().clone(), Some((587, true)));
+        assert_eq!(memory.get("a1").unwrap().as_deref(), Some("pw"));
+        let on_disk = AccountStore::new(&dir.0).load().unwrap();
+        assert_eq!(on_disk[0].smtp.port, 587);
+        assert_eq!(on_disk[0].credential_version, 0);
+        assert_eq!(on_disk[0].display_name, "Ana Maria");
+        assert_eq!(on_disk[0].email, "ana@example.com");
+
+        // A new password goes to the next credential version; the old entry is removed.
+        let mut pw = edit("a1");
+        pw.smtp.port = 587;
+        pw.display_name = "Ana Maria".into();
+        pw.password = Some("new".into());
+        state.update_account(pw, ok_verify).await.unwrap();
+        assert_eq!(memory.get("a1#v1").unwrap().as_deref(), Some("new"));
+        assert_eq!(memory.get("a1").unwrap(), None);
+        assert_eq!(AccountStore::new(&dir.0).load().unwrap()[0].credential_version, 1);
+        assert_eq!(password_of(&state, "a1").await, "new");
+
+        // Invalid input is rejected and nothing changes.
+        let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
+        let mut bad = edit("a1");
+        bad.display_name = " ".into();
+        assert_eq!(state.update_account(bad, ok_verify).await.unwrap_err().to_string(), "Display name is required");
+        assert!(matches!(state.update_account(edit("zz"), ok_verify).await, Err(AppError::AccountNotFound)));
+        assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn failed_connection_test_leaves_file_and_keychain_untouched() {
+        let dir = TempDir::new();
+        let (state, memory) = state(&dir);
+        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
+
+        let mut change = edit("a1");
+        change.imap.host = "other.example.com".into();
+        change.password = Some("new".into());
+        let err = state.update_account(change, failing_verify).await.unwrap_err();
+        assert_eq!(err.to_string(), "Sign-in failed: rejected");
+        assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
+        assert_eq!(memory.get("a1").unwrap().as_deref(), Some("pw"));
+        assert_eq!(state.account("a1").await.unwrap().imap.host, "imap.example.com");
+    }
+
+    #[tokio::test]
+    async fn host_change_without_a_password_is_rejected_before_anything_runs() {
+        for (imap_host, smtp_host) in [(Some("other.example.com"), None), (None, Some("smtp2.example.com"))] {
+            let dir = TempDir::new();
+            let (state, memory) = state(&dir);
+            state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+            let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
+
+            let mut change = edit("a1");
+            if let Some(h) = imap_host {
+                change.imap.host = h.into();
+            }
+            if let Some(h) = smtp_host {
+                change.smtp.host = h.into();
+            }
+            for blank in [None, Some(String::new())] {
+                change.password = blank;
+                let called = std::sync::atomic::AtomicBool::new(false);
+                let err = state
+                    .update_account(change.clone(), |_, _, _| {
+                        called.store(true, Ordering::SeqCst);
+                        async { Ok(()) }
+                    })
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.to_string(), "Enter the password again to use a different server");
+                assert!(!called.load(Ordering::SeqCst), "the verifier must not run");
+                assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
+                assert_eq!(memory.get("a1").unwrap().as_deref(), Some("pw"));
+                assert_eq!(memory.get("a1#v1").unwrap(), None);
+            }
+
+            // With the password typed again the change goes through.
+            change.password = Some("pw2".into());
+            state.update_account(change, ok_verify).await.unwrap();
+            assert_eq!(memory.get("a1#v1").unwrap().as_deref(), Some("pw2"));
+        }
+    }
+
+    /// A fresh state over the same files and keychain, as after a restart.
+    fn restarted(dir: &TempDir, store: Arc<dyn SecretStore>) -> AppState {
+        let accounts = AccountStore::new(&dir.0).load().unwrap();
+        AppState::new(AccountStore::new(&dir.0), accounts, store)
+    }
+
+    async fn password_of(state: &AppState, id: &str) -> String {
+        match state.credential(&state.account(id).await.unwrap()).await.unwrap() {
+            Credential::Password(p) => p,
+            Credential::Bearer(_) => panic!("expected a password"),
+        }
+    }
+
+    #[tokio::test]
+    async fn crash_after_keychain_write_before_file_save_keeps_the_old_password() {
+        let dir = TempDir::new();
+        let (state, memory) = state(&dir);
+        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        // The new version was written, then the app died before saving the settings.
+        memory.set("a1#v1", "new").unwrap();
+        let after_restart = restarted(&dir, memory.clone());
+        assert_eq!(password_of(&after_restart, "a1").await, "pw");
+        // The next password change reuses that version safely.
+        let mut change = edit("a1");
+        change.password = Some("newer".into());
+        after_restart.update_account(change, ok_verify).await.unwrap();
+        assert_eq!(password_of(&after_restart, "a1").await, "newer");
+    }
+
+    #[tokio::test]
+    async fn crash_after_file_save_before_old_key_delete_uses_the_new_password() {
+        let dir = TempDir::new();
+        let stuck = Arc::new(StuckStore::default());
+        let state = AppState::new(AccountStore::new(&dir.0), Vec::new(), stuck.clone());
+        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        let mut change = edit("a1");
+        change.password = Some("new".into());
+        // Deleting the old entry fails (as if the app died right there): the update still succeeds.
+        state.update_account(change, ok_verify).await.unwrap();
+        assert_eq!(stuck.get("a1").unwrap().as_deref(), Some("pw"), "the old entry is left behind");
+        assert_eq!(password_of(&state, "a1").await, "new");
+        let after_restart = restarted(&dir, stuck.clone());
+        assert_eq!(password_of(&after_restart, "a1").await, "new");
+    }
+
+    #[tokio::test]
+    async fn removing_a_versioned_account_deletes_the_active_and_legacy_keys() {
+        let dir = TempDir::new();
+        let (state, memory) = state(&dir);
+        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        let mut change = edit("a1");
+        change.password = Some("new".into());
+        state.update_account(change, ok_verify).await.unwrap();
+        memory.set("a1", "leftover").unwrap();
+        state.remove_account("a1").await.unwrap();
+        assert_eq!(memory.get("a1#v1").unwrap(), None);
+        assert_eq!(memory.get("a1").unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn stale_port_edit_cannot_pair_old_host_with_new_password() {
+        let dir = TempDir::new();
+        let (state, memory) = state(&dir);
+        state.add_account(account("a1", "ana@example.com"), "old-pw").await.unwrap();
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+        let (resume_tx, resume_rx) = tokio::sync::oneshot::channel::<()>();
+
+        // First edit: blank password, port only. It pauses inside verification.
+        let mut port_edit = edit("a1");
+        port_edit.smtp.port = 587;
+        let first = state.update_account(port_edit, |_, _, _| async move {
+            started_tx.send(()).unwrap();
+            resume_rx.await.unwrap();
+            Ok(())
+        });
+
+        // Second edit: new host and new password, saved while the first waits.
+        let second = async {
+            started_rx.await.unwrap();
+            let mut host_edit = edit("a1");
+            host_edit.imap.host = "new.example.com".into();
+            host_edit.password = Some("new-pw".into());
+            state.update_account(host_edit, ok_verify).await.unwrap();
+            resume_tx.send(()).unwrap();
+        };
+
+        let (first_result, ()) = tokio::join!(first, second);
+        let err = first_result.unwrap_err();
+        assert_eq!(err.to_string(), "This account was changed meanwhile; review and save again");
+
+        // Only the second commit is on disk, and it survives a restart intact.
+        let after_second = std::fs::read(dir.0.join("accounts.json")).unwrap();
+        let reloaded = AccountStore::new(&dir.0).load().unwrap();
+        assert_eq!(reloaded[0].imap.host, "new.example.com");
+        assert_eq!(reloaded[0].smtp.port, 465);
+        assert_eq!(reloaded[0].credential_version, 1);
+        let after_restart = restarted(&dir, memory.clone());
+        assert_eq!(after_restart.account("a1").await.unwrap().imap.host, "new.example.com");
+        assert_eq!(password_of(&after_restart, "a1").await, "new-pw");
+        assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), after_second);
+        assert_eq!(memory.get("a1#v2").unwrap(), None, "the stale edit staged no key");
+    }
+
+    #[tokio::test]
+    async fn google_accounts_only_take_a_new_name() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let mut g = account("g1", "g@gmail.com");
+        g.auth = AuthMethod::GoogleOauth;
+        state.add_account(g, "refresh").await.unwrap();
+        let mut change = edit("g1");
+        change.display_name = "Work".into();
+        change.imap.host = "evil.example.com".into();
+        let saved = state.update_account(change, failing_verify).await.unwrap();
+        assert_eq!(saved.display_name, "Work");
+        assert_eq!(saved.imap.host, "imap.example.com");
+        let mut with_pw = edit("g1");
+        with_pw.password = Some("x".into());
+        assert!(state.update_account(with_pw, ok_verify).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn reorder_persists_and_rejects_bad_lists() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        state.add_account(account("a", "a@example.com"), "pw").await.unwrap();
+        state.add_account(account("b", "b@example.com"), "pw").await.unwrap();
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+        state.reorder_accounts(&ids(&["b", "a"])).await.unwrap();
+        let saved: Vec<_> = AccountStore::new(&dir.0).load().unwrap().into_iter().map(|a| a.id).collect();
+        assert_eq!(saved, vec!["b", "a"]);
+        let live: Vec<_> = state.accounts().await.into_iter().map(|a| a.id).collect();
+        assert_eq!(live, vec!["b", "a"]);
+
+        let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
+        assert!(state.reorder_accounts(&ids(&["a", "a"])).await.is_err());
+        assert!(state.reorder_accounts(&ids(&["a", "x"])).await.is_err());
+        assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
     }
 
     #[test]

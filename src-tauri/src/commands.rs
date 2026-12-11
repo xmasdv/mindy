@@ -15,7 +15,7 @@ use crate::error::{AppError, AppResult};
 use crate::imap::{self, Credential};
 use crate::identities::{Identity, IdentityStore};
 use crate::model::{
-    Account, AttachmentFile, AuthMethod, DraftRef, Folder, FolderStatus, MessageDetail, MessagePage,
+    Account, AccountUpdate, AttachmentFile, AuthMethod, DraftRef, Folder, FolderStatus, MessageDetail, MessagePage,
     NewPasswordAccount,
     OutgoingMessage, Security, ServerConfig,
 };
@@ -50,6 +50,12 @@ pub fn google_sign_in_available() -> bool {
     GoogleClient::from_env().is_ok()
 }
 
+/// Looks up IMAP/SMTP settings for an address. Sends no credentials.
+#[tauri::command]
+pub async fn discover_mail_settings(email: String) -> AppResult<Option<crate::autodiscover::Discovered>> {
+    crate::autodiscover::discover(&email).await
+}
+
 fn trimmed_server(server: ServerConfig) -> ServerConfig {
     ServerConfig { host: server.host.trim().to_string(), ..server }
 }
@@ -76,7 +82,7 @@ pub async fn add_password_account(
         imap: trimmed_server(input.imap),
         smtp: trimmed_server(input.smtp),
         auth: AuthMethod::Password,
-        check_minutes: None,
+        check_minutes: None, credential_version: 0,
     };
     crate::store::validate_new(&state.accounts().await, &account)?;
     if input.password.is_empty() {
@@ -118,7 +124,7 @@ pub async fn add_google_account(
         imap: ServerConfig { host: GMAIL_IMAP_HOST.into(), port: 993, security: Security::Tls },
         smtp: ServerConfig { host: "smtp.gmail.com".into(), port: 465, security: Security::Tls },
         auth: AuthMethod::GoogleOauth,
-        check_minutes: None,
+        check_minutes: None, credential_version: 0,
     };
     crate::store::validate_new(&state.accounts().await, &account)?;
     let session =
@@ -143,6 +149,38 @@ pub async fn set_check_interval(
     state.set_check_minutes(&account_id, minutes).await?;
     watchers.start(&app, &account_id);
     Ok(())
+}
+
+/// Edits an account. A changed server, username or password is tested with a
+/// real sign-in before anything is saved; the account's watcher then restarts
+/// and its cached sessions are dropped so the new settings take effect.
+#[tauri::command]
+pub async fn update_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
+    input: AccountUpdate,
+) -> AppResult<Account> {
+    let st: &AppState = &state;
+    let password_given = input.password.as_deref().is_some_and(|p| !p.is_empty());
+    let account = st
+        .update_account(input, |before, account, credential| async move {
+            let mut session = st.connect_with(&account, &credential).await?;
+            let _ = session.logout().await;
+            if crate::store::needs_smtp_test(&before, &account, password_given) {
+                crate::smtp::test_connection(&account, &credential).await?;
+            }
+            Ok(())
+        })
+        .await?;
+    watchers.start(&app, &account.id);
+    Ok(account)
+}
+
+/// Saves the order of the accounts (sidebar, unified lists, pickers).
+#[tauri::command]
+pub async fn reorder_accounts(state: State<'_, AppState>, ids: Vec<String>) -> AppResult<Vec<Account>> {
+    state.reorder_accounts(&ids).await
 }
 
 #[tauri::command]
@@ -496,7 +534,7 @@ pub fn send_test_notification(
         Locale::En => ("Mindy", "Test notification: notifications are working."),
         Locale::Es419 => ("Mindy", "Notificación de prueba: las notificaciones funcionan."),
     };
-    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None, email: String::new() };
+    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None, attribution: None, email: String::new(), labels: None, uid_validity: None };
     crate::notifications::show_logged(&app, "-", 0, &notice)
         .map_err(|e| AppError::Invalid(format!("Could not show the notification: {e}")))
 }
@@ -608,6 +646,61 @@ pub async fn set_flag(
         eprintln!("mindy: could not update the header index: {e}");
     }
     Ok(())
+}
+
+/// A toast button that changes mail: \Flagged, or a move to Trash. Both are
+/// bound to the UIDVALIDITY the toast was shown under and refused without it.
+/// Delete only ever moves to the Trash folder with the server's native MOVE
+/// (never an EXPUNGE, so it refuses when the server lacks MOVE, there is no
+/// Trash, or the message is already in it).
+pub async fn run_toast_action(app: &AppHandle, kind: crate::notifications::ToastActionKind, target: &crate::notifications::ToastTarget) -> AppResult<()> {
+    use crate::notifications::ToastActionKind;
+    let validity = target.uid_validity.ok_or_else(|| {
+        AppError::Invalid("Could not confirm that the message is still the same one; open it in Mindy instead".into())
+    })?;
+    let state = app.state::<AppState>();
+    let cache = app.state::<CacheStore>();
+    let (account_id, folder, uid) = (&target.account_id, &target.folder, target.uid);
+    match kind {
+        ToastActionKind::Reply => Err(AppError::Invalid("Reply is handled by the interface".into())),
+        ToastActionKind::Flag => {
+            state
+                .with_session(account_id, |s| {
+                    let folder = folder.clone();
+                    Box::pin(async move { imap::set_flag_checked(s, &folder, &[uid], "flagged", true, Some(validity)).await })
+                })
+                .await?;
+            if let Err(e) = cache.set_flag(account_id, folder, &[uid], "flagged", true) {
+                eprintln!("mindy: could not update the header index: {e}");
+            }
+            Ok(())
+        }
+        ToastActionKind::Delete => {
+            state
+                .with_session_once(account_id, |s| {
+                    let folder = folder.clone();
+                    Box::pin(async move {
+                        // Toasts only ever use the server's own MOVE (move_native_checked
+                        // refuses without it), never COPY + STORE + EXPUNGE.
+                        let folders = imap::list_folders(s).await?;
+                        let trash = folders
+                            .iter()
+                            .find(|f| f.role.as_deref() == Some("trash"))
+                            .map(|f| f.path.clone())
+                            .ok_or_else(|| AppError::Invalid("There is no Trash folder, so nothing was deleted".into()))?;
+                        if trash == folder {
+                            return Err(AppError::Invalid("The message is already in the Trash".into()));
+                        }
+                        imap::move_native_checked(s, &folder, &[uid], &trash, validity).await
+                    })
+                })
+                .await?;
+            if let Err(e) = cache.forget_messages(account_id, folder, &[uid]) {
+                eprintln!("mindy: could not update the header index: {e}");
+            }
+            Ok(())
+        }
+    }
 }
 
 #[tauri::command]

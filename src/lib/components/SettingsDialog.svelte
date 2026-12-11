@@ -15,6 +15,7 @@
   import AboutSettings from "./AboutSettings.svelte";
   import PrivacySettings from "./PrivacySettings.svelte";
   import RulesSettings from "./RulesSettings.svelte";
+  import AccountsSettings from "./AccountsSettings.svelte";
 
   /** Optional category to open; otherwise the last one used this session. */
   let { onclose, category: initial }: { onclose: () => void; category?: SettingsCategory } = $props();
@@ -23,6 +24,7 @@
   let current = $state<SettingsCategory>(setLastCategory(initial ?? getLastCategory()));
 
   const META: Record<SettingsCategory, { icon: string; title: () => string; desc: () => string }> = {
+    accounts: { icon: "globe", title: () => tr("Accounts", "Cuentas"), desc: () => tr("Edit, reorder, add or remove your mail accounts.", "Edita, ordena, agrega o elimina tus cuentas de correo.") },
     general: { icon: "settings", title: () => tr("General", "General"), desc: () => tr("Startup, tray, keyboard and language.", "Inicio, bandeja, teclado e idioma.") },
     appearance: { icon: "all", title: () => tr("Appearance", "Apariencia"), desc: () => tr("Theme, list density and reading pane.", "Tema, densidad de la lista y panel de lectura.") },
     reading: { icon: "mail", title: () => tr("Reading", "Lectura"), desc: () => tr("When messages are marked as read and how remote images behave.", "Cuándo se marcan como leídos los mensajes y cómo se tratan las imágenes remotas.") },
@@ -75,7 +77,9 @@
       <main class="pane" aria-labelledby="settings-pane-title">
         <h3 id="settings-pane-title">{META[current].title()}</h3>
         <p class="desc">{META[current].desc()}</p>
-        {#if current === "general"}
+        {#if current === "accounts"}
+          <AccountsSettings />
+        {:else if current === "general"}
           <GeneralSettings />
         {:else if current === "appearance"}
           <AppearanceSettings />

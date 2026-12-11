@@ -1,6 +1,7 @@
 mod attachment_open;
 mod css;
 pub mod brand_logos;
+pub mod autodiscover;
 pub mod cache;
 pub mod commands;
 pub mod compose;
@@ -214,8 +215,11 @@ pub fn run() {
             shell::set_tray_unread,
             commands::list_accounts,
             commands::google_sign_in_available,
+            commands::discover_mail_settings,
             commands::add_password_account,
             commands::add_google_account,
+            commands::update_account,
+            commands::reorder_accounts,
             commands::remove_account,
             commands::set_check_interval,
             commands::list_folders,

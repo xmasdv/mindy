@@ -5,6 +5,7 @@
   import { isValidEmail } from "#lib/format";
   import { mail } from "#lib/store.svelte";
   import type { Account, Security } from "#lib/types";
+  import { SERVER_FIELDS, clearAutoFilled, discoveryPatch, emailDomain, lookupBlocksSubmit, patchFields, presetKeptEdits, presetPatch, type DiscoverField, type DiscoverFormValues, type LookupState } from "#lib/autodiscover";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -99,28 +100,134 @@
       .catch(() => (googleAvailable = false));
   });
 
-  function applyPreset(id: PresetId) {
+  /** Exact Yahoo mail domains; a look-alike or typo never selects Yahoo's servers. */
+  const YAHOO_DOMAINS = new Set([
+    "yahoo.com", "ymail.com", "rocketmail.com", "yahoo.com.ar", "yahoo.com.br", "yahoo.com.mx", "yahoo.com.co", "yahoo.cl", "yahoo.com.pe", "yahoo.com.ve",
+    "yahoo.es", "yahoo.co.uk", "yahoo.fr", "yahoo.de", "yahoo.it", "yahoo.ca", "yahoo.com.au", "yahoo.co.in", "yahoo.co.jp", "yahoo.in",
+  ]);
+
+  let keptPreset = $state<PresetId | null>(null);
+
+  function presetServers(p: Preset) {
+    return { imap: { host: p.imap[0], port: p.imap[1], security: p.imap[2] }, smtp: { host: p.smtp[0], port: p.smtp[1], security: p.smtp[2] } };
+  }
+
+  /** Fills only fields the user has not edited and never touches the username. */
+  function applyPreset(id: PresetId, chosen = false) {
     presetId = id;
+    keptPreset = null;
     const p = PRESETS.find((x) => x.id === id);
     if (!p) return;
-    if (id !== "custom") {
-      [imapHost, imapPort, imapSecurity] = p.imap;
-      [smtpHost, smtpPort, smtpSecurity] = p.smtp;
-    } else {
+    if (id === "custom") {
       advanced = true;
+      return;
     }
+    fillFrom(presetPatch(presetServers(p), edited));
+    if (chosen && presetKeptEdits(edited)) keptPreset = id;
   }
 
   function choosePreset(id: PresetId) {
     presetTouched = true;
-    applyPreset(id);
+    if (id !== "custom") {
+      // An explicit provider choice wins: no pending or later lookup may replace it.
+      cancelDiscovery();
+      discoverState = "idle";
+      lastDiscovered = email.trim().toLowerCase();
+    }
+    applyPreset(id, true);
+  }
+
+  /** Explicit: replaces the server fields the user edited with the provider's. */
+  function replaceWithPreset() {
+    const p = PRESETS.find((x) => x.id === keptPreset);
+    if (!p) return;
+    for (const f of SERVER_FIELDS) edited.delete(f);
+    fillFrom(presetPatch(presetServers(p), edited));
+    keptPreset = null;
+  }
+
+  // ---- Autodiscovery ----
+  const ALL_FIELDS: DiscoverField[] = ["username", "imapHost", "imapPort", "imapSecurity", "smtpHost", "smtpPort", "smtpSecurity"];
+  const edited = new Set<DiscoverField>(); // typed or chosen by the user
+  const auto = new Set<DiscoverField>(); // filled by detection or an address-based preset
+  let discoverState = $state<LookupState>("idle");
+  let discoverDomain = $state("");
+  let discoverRun = 0;
+  let discoverTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastDiscovered = "";
+  const lookupPending = $derived(lookupBlocksSubmit(discoverState));
+
+  function fillFrom(patch: Partial<DiscoverFormValues>) {
+    if (patch.username !== undefined) username = patch.username;
+    if (patch.imapHost !== undefined) imapHost = patch.imapHost;
+    if (patch.imapPort !== undefined) imapPort = patch.imapPort;
+    if (patch.imapSecurity !== undefined) imapSecurity = patch.imapSecurity;
+    if (patch.smtpHost !== undefined) smtpHost = patch.smtpHost;
+    if (patch.smtpPort !== undefined) smtpPort = patch.smtpPort;
+    if (patch.smtpSecurity !== undefined) smtpSecurity = patch.smtpSecurity;
+    for (const f of patchFields(patch)) auto.add(f);
+  }
+
+  function touch(field: DiscoverField) {
+    edited.add(field);
+    auto.delete(field);
+  }
+
+  function cancelDiscovery() {
+    clearTimeout(discoverTimer);
+    discoverRun++;
+    if (lookupBlocksSubmit(discoverState)) discoverState = "idle";
+  }
+
+  function onEmailBlur() {
+    const address = email.trim();
+    if (!isValidEmail(address) || address.toLowerCase() === lastDiscovered) return;
+    cancelDiscovery();
+    const run = discoverRun;
+    discoverDomain = emailDomain(address);
+    discoverState = "pending";
+    discoverTimer = setTimeout(() => void runDiscovery(address, run), 300);
+  }
+
+  async function runDiscovery(address: string, run: number) {
+    discoverState = "detecting";
+    let found = null;
+    try {
+      found = await api.discoverMailSettings(address);
+    } catch {
+      found = null;
+    }
+    if (run !== discoverRun) return; // stale: the email changed meanwhile
+    lastDiscovered = address.toLowerCase();
+    if (!found) {
+      discoverState = "failed";
+      advanced = true;
+      return;
+    }
+    fillFrom(discoveryPatch(found, edited));
+    discoverState = "found";
   }
 
   function onEmailInput() {
+    cancelDiscovery();
+    lastDiscovered = "";
+    discoverState = "idle";
+    // Nothing detected for the previous address may stay paired with this one.
+    const cleared = clearAutoFilled(auto, edited);
+    auto.clear();
+    keptPreset = null;
+    if (cleared.username !== undefined) username = cleared.username;
+    if (cleared.imapHost !== undefined) imapHost = cleared.imapHost;
+    if (cleared.imapPort !== undefined) imapPort = cleared.imapPort;
+    if (cleared.imapSecurity !== undefined) imapSecurity = cleared.imapSecurity;
+    if (cleared.smtpHost !== undefined) smtpHost = cleared.smtpHost;
+    if (cleared.smtpPort !== undefined) smtpPort = cleared.smtpPort;
+    if (cleared.smtpSecurity !== undefined) smtpSecurity = cleared.smtpSecurity;
     if (presetTouched) return;
+    presetId = "custom";
     const domain = email.split("@")[1]?.trim().toLowerCase() ?? "";
-    const detected = DOMAIN_PRESETS[domain] ?? (domain.startsWith("yahoo.") ? "yahoo" : null);
-    if (detected && detected !== presetId) applyPreset(detected);
+    const detected = DOMAIN_PRESETS[domain] ?? (YAHOO_DOMAINS.has(domain) ? "yahoo" : null);
+    if (detected) applyPreset(detected);
   }
 
   const errors = $derived.by(() => {
@@ -137,6 +244,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
+    if (lookupPending) return;
     attempted = true;
     submitError = null;
     if (Object.keys(errors).length) {
@@ -241,6 +349,13 @@
           {/each}
         </div>
 
+        {#if keptPreset}
+          {@const keptLabel = PRESETS.find((x) => x.id === keptPreset)?.label ?? ""}
+          <p class="hint kept">
+            {tr("We kept what you typed.", "Conservamos los datos que escribiste")}
+            <button class="linklike" type="button" onclick={replaceWithPreset} disabled={busy}>{tr(`Use ${keptLabel}'s`, `Usar los de ${keptLabel}`)}</button>
+          </p>
+        {/if}
         <div class="field">
           <label for="acc-name">{tr("Display name", "Nombre visible")}</label>
           <input id="acc-name" class="input" bind:value={displayName} placeholder="Ada Lovelace" autocomplete="name" disabled={busy} />
@@ -254,6 +369,7 @@
             type="email"
             bind:value={email}
             oninput={onEmailInput}
+            onblur={onEmailBlur}
             placeholder="you@example.com"
             autocomplete="email"
             spellcheck="false"
@@ -262,6 +378,11 @@
             disabled={busy}
           />
           {#if attempted && errors.email}<span id="acc-email-err" class="field-error"><Icon name="alert" size={14} />{errors.email}</span>{/if}
+          <span class="hint" role="status" aria-live="polite">
+            {#if discoverState === "detecting"}<span class="spinner"></span> {tr("Detecting server…", "Detectando servidor…")}
+            {:else if discoverState === "found"}{tr(`Settings detected for ${discoverDomain}`, `Configuración detectada para ${discoverDomain}`)}
+            {:else if discoverState === "failed"}{tr("Could not detect; fill in the details", "No se pudo detectar; completa los datos")}{/if}
+          </span>
         </div>
 
         <div class="field">
@@ -292,39 +413,39 @@
           <div class="grid">
             <div class="field span2">
               <label for="acc-user">{tr("Username", "Nombre de usuario")}</label>
-              <input id="acc-user" class="input" bind:value={username} placeholder={tr("Same as email", "Igual que el correo")} spellcheck="false" disabled={busy} />
+              <input id="acc-user" class="input" bind:value={username} oninput={() => touch("username")} placeholder={tr("Same as email", "Igual que el correo")} spellcheck="false" disabled={busy} />
             </div>
 
             <div class="field">
               <label for="imap-host">{tr("IMAP server", "Servidor IMAP")}</label>
-              <input id="imap-host" class="input" bind:value={imapHost} placeholder="imap.example.com" spellcheck="false" aria-invalid={attempted && !!errors.imapHost} disabled={busy} />
+              <input id="imap-host" class="input" bind:value={imapHost} oninput={() => touch("imapHost")} placeholder="imap.example.com" spellcheck="false" aria-invalid={attempted && !!errors.imapHost} disabled={busy} />
               {#if attempted && errors.imapHost}<span class="field-error">{errors.imapHost}</span>{/if}
             </div>
             <div class="pair">
               <div class="field">
                 <label for="imap-port">{tr("Port", "Puerto")}</label>
-                <input id="imap-port" class="input num" type="number" min="1" max="65535" bind:value={imapPort} aria-invalid={attempted && !!errors.imapPort} disabled={busy} />
+                <input id="imap-port" class="input num" type="number" min="1" max="65535" bind:value={imapPort} oninput={() => touch("imapPort")} aria-invalid={attempted && !!errors.imapPort} disabled={busy} />
               </div>
               <div class="field">
                 <label for="imap-sec">{tr("Security", "Seguridad")}</label>
-                <ThemedSelect id="imap-sec" variant="field" label={tr("Security", "Seguridad")} value={imapSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => (imapSecurity = v as Security)} />
+                <ThemedSelect id="imap-sec" variant="field" label={tr("Security", "Seguridad")} value={imapSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => { touch("imapSecurity"); imapSecurity = v as Security; }} />
               </div>
             </div>
             {#if attempted && errors.imapPort}<span class="field-error span2">{errors.imapPort}</span>{/if}
 
             <div class="field">
               <label for="smtp-host">{tr("SMTP server", "Servidor SMTP")}</label>
-              <input id="smtp-host" class="input" bind:value={smtpHost} placeholder="smtp.example.com" spellcheck="false" aria-invalid={attempted && !!errors.smtpHost} disabled={busy} />
+              <input id="smtp-host" class="input" bind:value={smtpHost} oninput={() => touch("smtpHost")} placeholder="smtp.example.com" spellcheck="false" aria-invalid={attempted && !!errors.smtpHost} disabled={busy} />
               {#if attempted && errors.smtpHost}<span class="field-error">{errors.smtpHost}</span>{/if}
             </div>
             <div class="pair">
               <div class="field">
                 <label for="smtp-port">{tr("Port", "Puerto")}</label>
-                <input id="smtp-port" class="input num" type="number" min="1" max="65535" bind:value={smtpPort} aria-invalid={attempted && !!errors.smtpPort} disabled={busy} />
+                <input id="smtp-port" class="input num" type="number" min="1" max="65535" bind:value={smtpPort} oninput={() => touch("smtpPort")} aria-invalid={attempted && !!errors.smtpPort} disabled={busy} />
               </div>
               <div class="field">
                 <label for="smtp-sec">{tr("Security", "Seguridad")}</label>
-                <ThemedSelect id="smtp-sec" variant="field" label={tr("Security", "Seguridad")} value={smtpSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => (smtpSecurity = v as Security)} />
+                <ThemedSelect id="smtp-sec" variant="field" label={tr("Security", "Seguridad")} value={smtpSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => { touch("smtpSecurity"); smtpSecurity = v as Security; }} />
               </div>
             </div>
             {#if attempted && errors.smtpPort}<span class="field-error span2">{errors.smtpPort}</span>{/if}
@@ -338,7 +459,7 @@
         <footer>
           <span class="hint lock"><Icon name="lock" size={14} /> {tr("Mail stays on the server; nothing is downloaded.", "El correo permanece en el servidor; no se descarga nada.")}</span>
           <button class="btn" type="button" onclick={requestClose} disabled={submitting}>{tr("Cancel", "Cancelar")}</button>
-          <button class="btn primary" type="submit" disabled={busy}>
+          <button class="btn primary" type="submit" disabled={busy || lookupPending}>
             {#if submitting}<span class="spinner"></span> {tr("Connecting…", "Conectando…")}{:else}{tr("Add account", "Agregar cuenta")}{/if}
           </button>
         </footer>
@@ -475,6 +596,18 @@
     align-items: center;
     gap: var(--space-2);
     padding-top: var(--space-1);
+  }
+  .kept {
+    margin: calc(var(--space-2) * -1) 0 0;
+  }
+  .linklike {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--action-primary);
+    text-decoration: underline;
+    cursor: pointer;
+    font: inherit;
   }
   .lock {
     flex: 1;

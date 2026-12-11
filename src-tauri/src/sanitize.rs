@@ -442,4 +442,137 @@ mod tests {
         assert!(out.contains("margin: 0 auto"), "{out}");
         assert!(!out.contains("fixed") && !out.contains("x.example"), "{out}");
     }
+
+    const GITHUB: &str = include_str!("../tests/fixtures/github_actions.html");
+    const NEWSLETTER: &str = include_str!("../tests/fixtures/newsletter.html");
+
+    fn flat(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
+
+    #[test]
+    fn github_actions_mail_keeps_button_card_and_title_styles() {
+        let out = flat(&sanitize_html(GITHUB));
+        for needle in [
+            "h1 { font-size: 20px; font-weight: normal; text-align: center; margin: 0 0 16px 0 }",
+            ".container { max-width: 544px; margin: 0 auto; padding: 24px 16px }",
+            ".card { border: 1px solid #d0d7de; border-radius: 6px; padding: 24px; background-color: #ffffff }",
+            ".card td { font-size: 14px; line-height: 1.5; color: #24292f }",
+            "a.btn-primary, .btn-primary { background-color: #2da44e; color: #ffffff !important; border-radius: 6px; padding: 8px 16px; display: inline-block; font-weight: 600; text-decoration: none; letter-spacing: 0.2px }",
+            ".status > td { color: #cf222e }",
+            "font-family: -apple-system, \"Segoe UI\", Helvetica, Arial, sans-serif",
+            "@media (max-width: 480px) { .container { padding: 8px } }",
+            "class=\"btn-primary\"",
+            "background-color: #2da44e; border-radius: 6px; color: #ffffff; display: inline-block; padding: 8px 16px; text-decoration: none; font-weight: 600",
+            "border: 1px solid rgb(208, 215, 222)",
+            "View workflow run",
+            "https://github.com/acme/app/actions/runs/1",
+        ] {
+            assert!(out.contains(needle), "missing {needle}: {out}");
+        }
+    }
+
+    #[test]
+    fn github_actions_mail_stays_safe_and_blocks_remote_images() {
+        let out = sanitize_html_with(GITHUB, false);
+        assert!(out.remote_images);
+        let lower = out.html.to_ascii_lowercase();
+        for bad in ["tracker.example", "evil.example", "githubassets", "beacon", "onclick", "position", "100vw", "100vh", "behavior", "url(", "@import", "@font-face", "hover", "<title", "<meta"] {
+            assert!(!lower.contains(bad), "{bad} survived: {}", out.html);
+        }
+        assert!(lower.contains(".hidden-preview { display: none; max-height: 0 }"), "{}", out.html);
+    }
+
+    #[test]
+    fn newsletter_keeps_descendant_child_and_list_selectors() {
+        let out = flat(&sanitize_html(NEWSLETTER));
+        for needle in [
+            "#wrapper { width: 100%; background-color: #f4f4f4 }",
+            ".content table { border-collapse: collapse }",
+            ".hero h2, .hero h3 { font-family: Georgia, \"Times New Roman\", serif; font-size: 28px; line-height: 1.3; font-weight: 700; color: #111111 }",
+            ".cta { display: inline-block; background: #e63946; color: #ffffff; padding: 12px 24px; border: 2px solid #b02a37; border-radius: 4px; text-align: center; font: bold 16px/1.2 Arial, sans-serif }",
+            ".footer, .footer a { color: #888888; font-size: 12px; text-decoration: underline }",
+            ".box > p { margin: 0 0 10px; white-space: normal }",
+            ".bg { background-color: #fafafa }",
+            "id=\"wrapper\"",
+        ] {
+            assert!(out.contains(needle), "missing {needle}: {out}");
+        }
+    }
+
+    #[test]
+    fn newsletter_drops_unsupported_selectors_and_remote_resources() {
+        let out = sanitize_html(NEWSLETTER);
+        for bad in ["hover", "data-x", "* {", "td + td", "cdn.example", "news.example/open.gif", "url("] {
+            assert!(!out.contains(bad), "{bad} survived: {out}");
+        }
+        assert!(out.contains("https://news.example/unsub"), "{out}");
+    }
+
+    fn rules(css: &str) -> String { sanitize_html(&format!("<style>{css}</style><p>t</p>")) }
+
+    #[test]
+    fn every_rejected_value_class_is_dropped_in_blocks_and_attributes() {
+        let bad = [
+            "background-image: url(https://x.example/a.png)",
+            "background: url(a.png) #fff",
+            "width: expression(alert(1))",
+            "color: javascript:alert(1)",
+            "behavior: url(x.htc)",
+            "-moz-binding: url(x)",
+            "position: fixed",
+            "position: absolute",
+            "display: flex",
+            "display: -webkit-box",
+            "height: 100vh",
+            "width: 100vw",
+            "font-family: Arial, url(x)",
+            "content: \"x\"",
+            "z-index: 9999",
+            "cursor: pointer",
+            "float: left",
+            "transform: scale(2)",
+            "filter: blur(2px)",
+            "width: calc(100% - 4px)",
+            "font-weight: expression(1)",
+            "line-height: 99",
+            "letter-spacing: 1vw",
+            "color: var(--x)",
+            "margin: 1px 2px 3px 4px 5px",
+        ];
+        for declaration in bad {
+            let block = rules(&format!(".a {{ {declaration} }}"));
+            assert!(!block.contains("<style>"), "block kept {declaration}: {block}");
+            let attribute = sanitize_html(&format!("<p style=\"{}\">t</p>", declaration.replace('"', "&quot;")));
+            assert!(!attribute.contains("style="), "attribute kept {declaration}: {attribute}");
+        }
+        let long = format!("font-family: {}", "a".repeat(300));
+        assert!(!rules(&format!(".a {{ {long} }}")).contains("<style>"));
+    }
+
+    #[test]
+    fn at_rules_other_than_width_media_are_dropped() {
+        let out = rules("@import 'a.css'; @font-face { font-family: F } @keyframes k { from { color: red } } @page { margin: 0 } @media print { .a { color: red } } @media (max-width: 1px) { .b { color: blue } } @supports (display: grid) { .c { color: red } }");
+        assert!(out.contains(".b { color: blue }"), "{out}");
+        for bad in ["@import", "@font-face", "@keyframes", "@page", "print", ".a", ".c", "@supports"] {
+            assert!(!out.contains(bad), "{bad}: {out}");
+        }
+    }
+
+    #[test]
+    fn selectors_are_simple_and_cannot_target_outside_the_message() {
+        let out = rules("a.b#c > d e, :root, html:hover, .x::before, [href], *, a + b, a ~ b, > p, p >, a { color: red } .ok, a[x] { color: blue } body { color: green } .q<img> { color: red }");
+        assert!(out.contains("a.b#c > d e, a { color: red }"), "{out}");
+        assert!(out.contains(".ok { color: blue }"), "{out}");
+        assert!(out.contains("body { color: green }"), "{out}");
+        for bad in [":root", "hover", "::", "[", "*", "+", "~", "<img"] {
+            assert!(!out.contains(bad), "{bad}: {out}");
+        }
+    }
+
+    #[test]
+    fn accepted_values_are_normalized_and_important_is_kept() {
+        let out = flat(&sanitize_html("<p style=\"COLOR: RGBA(1, 2, 3, 0.5) !IMPORTANT; Display: Inline-Block; border-radius: 4px 8px; font-weight: 600; font-style: italic; vertical-align: middle; width: 50%; min-width: 10px; max-width: 600px; height: 2em; line-height: 24px; letter-spacing: 1px; white-space: nowrap; font-family: Arial, 'Helvetica Neue'\">t</p>"));
+        for needle in ["color: rgba(1, 2, 3, 0.5) !important", "display: inline-block", "border-radius: 4px 8px", "font-weight: 600", "font-style: italic", "vertical-align: middle", "width: 50%", "min-width: 10px", "max-width: 600px", "height: 2em", "line-height: 24px", "letter-spacing: 1px", "white-space: nowrap", "font-family: Arial, 'Helvetica Neue'"] {
+            assert!(out.contains(needle), "missing {needle}: {out}");
+        }
+    }
 }
