@@ -8,12 +8,42 @@
   import Switch from "./settings/Switch.svelte";
   import { toasts } from "#lib/toast.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import { resetSenderLogos } from "#lib/sender-logo.svelte";
   import { filterSenders } from "#lib/trusted-senders";
 
   let enabled = $state<boolean | null>(null);
   let busy = $state(false);
   let confirming = $state(false);
   let removing = $state<string | null>(null);
+  let logosEnabled = $state<boolean | null>(null);
+  let logosBusy = $state(false);
+
+  async function toggleLogos(next: boolean) {
+    if (logosEnabled === null || logosBusy) return;
+    logosBusy = true;
+    try {
+      await api.setBrandLogosEnabled(next);
+      logosEnabled = next;
+      resetSenderLogos();
+    } catch (e) {
+      toasts.error(tr(`Could not change this setting: ${errorMessage(e)}`, `No se pudo cambiar esta opción: ${errorMessage(e)}`));
+    } finally {
+      logosBusy = false;
+    }
+  }
+
+  async function clearLogos() {
+    logosBusy = true;
+    try {
+      await api.clearBrandLogos();
+      resetSenderLogos();
+      toasts.success(tr("Saved logos deleted", "Logos guardados borrados"));
+    } catch (e) {
+      toasts.error(tr(`Could not delete the logos: ${errorMessage(e)}`, `No se pudieron borrar los logos: ${errorMessage(e)}`));
+    } finally {
+      logosBusy = false;
+    }
+  }
   let query = $state("");
   let confirmingAll = $state(false);
 
@@ -65,6 +95,11 @@
       enabled = await api.getHeaderCacheEnabled();
     } catch {
       enabled = null;
+    }
+    try {
+      logosEnabled = await api.getBrandLogosEnabled();
+    } catch {
+      logosEnabled = null;
     }
   });
 
@@ -128,6 +163,15 @@
   {:else}
     <p class="empty">{tr("No trusted senders yet.", "Todavía no hay remitentes de confianza.")}</p>
   {/if}
+</Card>
+
+<Card title={tr("Sender logos", "Logos de remitentes")}>
+  <Row interactive label={tr("Show sender brand logos", "Mostrar logos de marca de los remitentes")} hint={tr("Mindy consults each sender's domain once (its BIMI record and website icon) and keeps the result on this computer. No cookies or account data are sent. When off, nothing is looked up and saved logos are hidden.", "Mindy consulta una vez el dominio de cada remitente (su registro BIMI y el ícono de su sitio web) y guarda el resultado en este equipo. No se envían cookies ni datos de tu cuenta. Si está desactivado, no se consulta nada y los logos guardados se ocultan.")}>
+    <Switch checked={logosEnabled ?? true} disabled={logosEnabled === null || logosBusy} onchange={toggleLogos} />
+  </Row>
+  <Row label={tr("Delete saved logos", "Borrar logos guardados")} hint={tr("Removes the logos stored on this computer. They are looked up again when needed.", "Elimina los logos guardados en este equipo. Se vuelven a consultar cuando hacen falta.")}>
+    <button class="btn small" type="button" disabled={logosBusy} onclick={clearLogos}>{tr("Delete saved logos", "Borrar logos guardados")}</button>
+  </Row>
 </Card>
 
 <Card title={tr("Local data", "Datos locales")}>

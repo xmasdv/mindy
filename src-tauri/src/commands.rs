@@ -569,6 +569,29 @@ pub fn set_notifications_enabled(
     settings.set_enabled(enabled)
 }
 
+/// The sender's brand logo as a data URI, or `None` (no logo, lookups off, or
+/// not a usable address). Consults the sender's domain at most once per cache
+/// lifetime; see `brand_logos`.
+#[tauri::command]
+pub async fn get_sender_logo(logos: State<'_, crate::brand_logos::BrandLogos>, email: String) -> AppResult<Option<String>> {
+    Ok(logos.logo(&email, &crate::brand_logos::NetSource).await.map(|l| l.data_uri()))
+}
+
+#[tauri::command]
+pub fn get_brand_logos_enabled(logos: State<'_, crate::brand_logos::BrandLogos>) -> bool {
+    logos.enabled()
+}
+
+#[tauri::command]
+pub fn set_brand_logos_enabled(logos: State<'_, crate::brand_logos::BrandLogos>, enabled: bool) -> AppResult<()> {
+    logos.set_enabled(enabled)
+}
+
+#[tauri::command]
+pub fn clear_brand_logos(logos: State<'_, crate::brand_logos::BrandLogos>) -> AppResult<()> {
+    logos.clear()
+}
+
 #[tauri::command]
 pub fn get_notification_sound(settings: State<'_, NotificationSettings>) -> bool {
     settings.sound()
@@ -593,7 +616,7 @@ pub fn send_test_notification(
         Locale::En => ("Mindy", "Test notification: notifications are working."),
         Locale::Es419 => ("Mindy", "Notificación de prueba: las notificaciones funcionan."),
     };
-    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None, attribution: None, labels: None, uid_validity: None };
+    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None, attribution: None, email: String::new(), labels: None, uid_validity: None };
     crate::notifications::show_logged(&app, "-", 0, &notice)
         .map_err(|e| AppError::Invalid(format!("Could not show the notification: {e}")))
 }
@@ -736,6 +759,7 @@ pub async fn run_toast_action(app: &AppHandle, kind: crate::notifications::Toast
         }
         ToastActionKind::Delete => {
             let mapping = state.account(account_id).await?.special_folders;
+            imap::ensure_source_not_contested(&mapping, folder)?;
             state
                 .with_session_once(account_id, |s| {
                     let (folder, mapping) = (folder.clone(), mapping.clone());
@@ -775,6 +799,8 @@ pub async fn move_messages(
     if target == folder {
         return Ok(());
     }
+    // Archive, junk and every other move share this guard: no source folder in a conflicting mapping.
+    imap::ensure_source_not_contested(&state.account(&account_id).await?.special_folders, &folder)?;
     state
         .with_session_once(&account_id, |s| {
             let (folder, uids, target) = (folder.clone(), uids.clone(), target.clone());
@@ -809,6 +835,7 @@ pub async fn move_across_accounts(
     if uids.is_empty() {
         return Err(AppError::Invalid("No messages selected".into()));
     }
+    imap::ensure_source_not_contested(&state.account(&source_account_id).await?.special_folders, &source_folder)?;
     if source_account_id == target_account_id && source_folder == target_folder {
         return Err(AppError::Invalid("Choose a different folder".into()));
     }

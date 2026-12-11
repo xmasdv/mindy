@@ -125,6 +125,11 @@ export const api = {
     call<UnifiedPage>("search_all", { query, filters, scope }),
   getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
   setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
+  /** The sender's brand logo as a data URI (null: none, lookups off, or unusable address). */
+  getSenderLogo: (email: string) => call<string | null>("get_sender_logo", { email }),
+  getBrandLogosEnabled: () => call<boolean>("get_brand_logos_enabled"),
+  setBrandLogosEnabled: (enabled: boolean) => call<null>("set_brand_logos_enabled", { enabled }),
+  clearBrandLogos: () => call<null>("clear_brand_logos"),
   getNotificationSound: () => call<boolean>("get_notification_sound"),
   setNotificationSound: (enabled: boolean) => call<null>("set_notification_sound", { enabled }),
   /** Sets how often an account looks for new mail (minutes; null = automatic/instant) and restarts its watcher. */

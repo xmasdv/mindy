@@ -17,6 +17,7 @@
   import MessageFrame from "./MessageFrame.svelte";
   import InlineComposer from "./InlineComposer.svelte";
   import { avatarHue, initials } from "#lib/reader-avatar";
+  import SenderAvatar from "./SenderAvatar.svelte";
 
   const detail = $derived(mail.detail);
   const summary = $derived(mail.find(mail.openUid));
@@ -197,7 +198,7 @@
           <h2 class="subject">{detail.subject || tr("(no subject)", "(sin asunto)")}</h2>
           <div class="meta">
             <div class="from-row">
-              <span class="avatar" aria-hidden="true" style:--hue={avatarHue(detail.from[0])}>{initials(detail.from[0])}</span>
+              <SenderAvatar email={detail.from[0]?.email ?? ""} label={initials(detail.from[0])} background="hsl({avatarHue(detail.from[0])} 45% 42%)" size={40} />
               <div class="who">
                 <div class="from-line">
                   <span class="from-name">{addressLabel(detail.from[0]) || tr("(unknown sender)", "(remitente desconocido)")}</span>
@@ -392,19 +393,6 @@
     display: flex;
     align-items: flex-start;
     gap: var(--space-3);
-  }
-  .avatar {
-    flex: none;
-    width: 40px;
-    height: 40px;
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
-    background: hsl(var(--hue) 45% 42%);
-    color: #fff;
-    font-weight: 600;
-    font-size: var(--text-sm);
-    letter-spacing: 0.02em;
   }
   .who {
     flex: 1;

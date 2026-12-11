@@ -194,6 +194,7 @@ const store = new Map<string, MockMessage[]>();
 const draftExtras = new Map<number, { bcc: Address[]; identityId: string | null; inReplyTo: string | null }>();
 let notificationsEnabled = true;
 let notificationSound = true;
+let brandLogosEnabled = true;
 const general = { keepInTray: true, autostart: false };
 let nextUid = 5000;
 
@@ -524,6 +525,15 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return notificationsEnabled;
     case "set_notifications_enabled":
       notificationsEnabled = Boolean(args.enabled);
+      return null;
+    case "get_sender_logo":
+      return null;
+    case "get_brand_logos_enabled":
+      return brandLogosEnabled;
+    case "set_brand_logos_enabled":
+      brandLogosEnabled = Boolean(args.enabled);
+      return null;
+    case "clear_brand_logos":
       return null;
     case "get_notification_sound":
       return notificationSound;

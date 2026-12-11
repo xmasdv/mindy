@@ -302,6 +302,16 @@ pub fn apply_special_folders(folders: &mut [Folder], mapping: &crate::model::Spe
     }
 }
 
+/// Refuses a source folder whose path the manual mapping gives to two or more
+/// roles: its role is unresolved, so no message action may touch it until the
+/// user fixes Carpetas especiales. Called before any SELECT or mutation.
+pub fn ensure_source_not_contested(mapping: &crate::model::SpecialFolders, folder: &str) -> AppResult<()> {
+    if mapping.conflicts().iter().any(|(_, path)| path == folder) {
+        return Err(AppError::Invalid(format!("“{folder}” is assigned to more than one special role; fix Carpetas especiales first")));
+    }
+    Ok(())
+}
+
 /// What deleting messages of `folder` does.
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeletePlan {
@@ -1677,6 +1687,11 @@ pub async fn delete_messages_on<S: crate::drafts::Stream>(
     mapping: &crate::model::SpecialFolders,
 ) -> AppResult<()> {
     let set = uid_set(uids)?;
+    // A contested source is refused before anything is listed or selected; the
+    // user is asked (the dialog also shows the duplicate to fix).
+    if mapping.conflicts().iter().any(|(_, path)| path == folder) {
+        return Err(AppError::SpecialFolderMissing("trash".into()));
+    }
     let folders = list_folders_mapped(session, mapping).await?;
     match delete_plan(&folders, folder)? {
         DeletePlan::MoveTo(trash) => move_messages_on(session, folder, uids, &trash).await,
@@ -2308,6 +2323,26 @@ mod special_folder_tests {
         assert!(result.is_err(), "{result:?}");
         assert!(!commands.iter().any(|c| c.starts_with("SELECT")
             || c.contains("STORE") || c.contains("EXPUNGE")), "{commands:?}");
+    }
+
+    #[tokio::test]
+    async fn delete_refuses_a_contested_source_even_with_separate_trash() {
+        let list = "* LIST () \"/\" \"Work\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let mut both = mapping("drafts", "Work");
+        assert!(both.set("sent", Some("Work".into())));
+        let (result, commands) = delete_transcript_in("Work", "UIDPLUS", list, &both).await;
+        assert!(matches!(result, Err(AppError::SpecialFolderMissing(ref r)) if r == "trash"));
+        assert!(commands.iter().all(|c| c.starts_with("LIST ") || c == "CAPABILITY"), "{commands:?}");
+    }
+
+    #[test]
+    fn moves_from_a_contested_source_are_refused_and_other_sources_pass() {
+        let mut both = mapping("drafts", "Work");
+        assert!(both.set("sent", Some("Work".into())));
+        let err = ensure_source_not_contested(&both, "Work").unwrap_err();
+        assert!(err.to_string().contains("fix Carpetas especiales first"));
+        assert!(ensure_source_not_contested(&both, "INBOX").is_ok());
+        assert!(ensure_source_not_contested(&mapping("trash", "Work"), "Work").is_ok());
     }
 
     #[tokio::test]

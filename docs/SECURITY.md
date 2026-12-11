@@ -45,6 +45,17 @@ Mindy handles mailbox content and account credentials while rendering untrusted 
 - Images with no usable source (blocked) are rendered as nothing: the reader hides `img` elements without `src`, including their alt text, so blocked images leave no empty boxes.
 - Loading an approved image reveals the user's IP address and the fact the message was opened to the image host; that is why it needs approval.
 
+## Sender brand logos
+
+The list, reader and desktop notifications show a sender's logo instead of initials when one is known (`src-tauri/src/brand_logos.rs`). This is the one place where a mail address makes Mindy contact a third party, so it is bounded:
+
+- **What is contacted:** only the sender's registrable domain by the public suffix list, private suffixes included (mail.github.com → github.com, but tenant.github.io stays its own domain): a DNS TXT query for `default._bimi.<domain>` (Windows only), the BIMI logo URL it names, then `https://<domain>/` and the icon it links (or `/favicon.ico`). Never the message, the user's address, cookies or credentials; no Gravatar or other lookup service.
+- **Limits:** https only, 3 s per request, HTML ≤ 256 KB, icons ≤ 128 KB, BIMI SVG ≤ 64 KB, 3 redirects (never to http), at most 4 lookups at once and one in flight per domain.
+- **Scope:** site-icon requests (the home page, each icon link, `/favicon.ico` and every redirect hop) must target the registrable domain or a subdomain of it; anything else is skipped before DNS resolution, so icons on a CDN are not used. The one exception is the BIMI `l=` URL, which the domain owner publishes in its own DNS record: it may be any public https host, but redirects may not leave that host. Lookups are only made for senders: Sent and Drafts rows (recipients) never trigger one. Turning the setting off also stops a lookup already waiting or in progress.
+- **Destinations:** every hop reuses the signature-image checks (`signature_images::vet`): resolved by Mindy, every address must be public, the request is pinned to the vetted address, no user info, no system proxy.
+- **Content:** raster icons are decoded and re-encoded as PNG ≤ 128 px (dimension-checked first). SVG is rebuilt from an allow list of shapes, gradients and presentational attributes; scripts, `foreignObject`, `style`, `image`, `use`, event handlers, external or non-local `href`s and CSS `url()` other than `url(#id)` are dropped, and malformed documents are rejected. SVG is only shown through `<img>` (data URI) in the interface, never in notifications.
+- **Cache and control:** `%LOCALAPPDATA%\app.mindy.mail\logos\` with an index, 500 domains (least recently used dropped), kept 30 days (7 days when a domain has no logo). **Settings → Privacy and security → Mostrar logos de marca de los remitentes** (on by default) turns lookups off and hides cached logos; **Borrar logos guardados** erases the cache.
+
 ## Invariants
 
 - Message bodies and attachments are never persisted. Headers are persisted only in the encrypted, erasable local index described above (this supersedes the earlier "no header cache" rule); with the index off nothing is written.
