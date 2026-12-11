@@ -280,10 +280,11 @@
       <button
         class="icon-btn"
         type="button"
-        aria-label={tr("Refresh", "Actualizar")}
-        title={tr("Refresh", "Actualizar")}
-        disabled={(!mail.current && !mail.unified) || mail.listLoading}
-        onclick={() => mail.refresh()}
+        aria-label={mail.listLoading ? tr("Syncing…", "Sincronizando…") : tr("Refresh", "Actualizar")}
+        title={mail.listLoading ? tr("Syncing…", "Sincronizando…") : tr("Refresh", "Actualizar")}
+        aria-busy={mail.listLoading ? "true" : "false"}
+        disabled={!mail.current && !mail.unified}
+        onclick={() => { if (!mail.listLoading) mail.refresh(); }}
       >
         <span class={["spin-wrap", mail.listLoading && "spinning"]}><Icon name="refresh" /></span>
       </button>
@@ -305,10 +306,6 @@
     <div class="banner" role="alert">
       {tr("Could not sync with the server; showing saved headers, read-only.", "No se pudo sincronizar con el servidor; se muestran cabeceras guardadas, solo lectura.")} {mail.syncError}
       <button class="link" type="button" onclick={() => mail.refresh()}>{tr("Retry", "Reintentar")}</button>
-    </div>
-  {:else if mail.syncing && !mail.listError}
-    <div class="banner num" role="status" aria-live="polite">
-      <span class="spinner"></span> {tr("Syncing…", "Sincronizando…")}
     </div>
   {/if}
 
@@ -499,6 +496,16 @@
   }
   .spinning {
     animation: spin 0.9s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinning {
+      animation: sync-pulse 1.2s ease-in-out infinite;
+    }
+  }
+  @keyframes sync-pulse {
+    50% {
+      opacity: 0.35;
+    }
   }
   .searchbox {
     position: relative;

@@ -66,7 +66,7 @@
           data-move-folder={selectable ? node.folder?.path : undefined}
         >
           <Icon name={(role && ROLE_ICONS[role]) || "folder"} size={15} />
-          <span class="name">{label}</span>
+          <span class="name" title={node.folder?.path ?? node.key}>{label}</span>
           {#if node.folder && unseen?.(node.folder.path)}
             <span class="badge num" aria-label={tr(`${unseen(node.folder.path)} unread`, `${unseen(node.folder.path)} sin leer`)}>{unseen(node.folder.path)}</span>
           {/if}
