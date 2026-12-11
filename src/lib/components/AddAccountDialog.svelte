@@ -100,6 +100,12 @@
       .catch(() => (googleAvailable = false));
   });
 
+  /** Exact Yahoo mail domains; a look-alike or typo never selects Yahoo's servers. */
+  const YAHOO_DOMAINS = new Set([
+    "yahoo.com", "ymail.com", "rocketmail.com", "yahoo.com.ar", "yahoo.com.br", "yahoo.com.mx", "yahoo.com.co", "yahoo.cl", "yahoo.com.pe", "yahoo.com.ve",
+    "yahoo.es", "yahoo.co.uk", "yahoo.fr", "yahoo.de", "yahoo.it", "yahoo.ca", "yahoo.com.au", "yahoo.co.in", "yahoo.co.jp", "yahoo.in",
+  ]);
+
   let keptPreset = $state<PresetId | null>(null);
 
   function presetServers(p: Preset) {
@@ -220,7 +226,7 @@
     if (presetTouched) return;
     presetId = "custom";
     const domain = email.split("@")[1]?.trim().toLowerCase() ?? "";
-    const detected = DOMAIN_PRESETS[domain] ?? (/^yahoo\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/.test(domain) ? "yahoo" : null);
+    const detected = DOMAIN_PRESETS[domain] ?? (YAHOO_DOMAINS.has(domain) ? "yahoo" : null);
     if (detected) applyPreset(detected);
   }
 
