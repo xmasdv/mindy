@@ -10,7 +10,7 @@ import list from "./components/MessageList.svelte?raw";
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
 const msg = (accountId: string, folder: string, uid: number, rowId: number) =>
-  ({ accountId, folder, uid, rowId, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
+  ({ accountId, folder, uid, rowId, uidValidity: 5, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
 
 function seed(folderRole: string | null = null) {
   vi.restoreAllMocks();
@@ -39,8 +39,8 @@ describe("bulk delete", () => {
     mail.requestDelete(102);
     await vi.waitFor(() => expect(mail.messages.map((m) => m.rowId)).toEqual([104]));
     expect(del).toHaveBeenCalledTimes(2);
-    expect(del).toHaveBeenCalledWith("a", "INBOX", [1, 2]);
-    expect(del).toHaveBeenCalledWith("b", "INBOX", [1]);
+    expect(del).toHaveBeenCalledWith("a", "INBOX", [1, 2], false, 5);
+    expect(del).toHaveBeenCalledWith("b", "INBOX", [1], false, 5);
     expect(mail.selectedRows).toEqual([]);
     expect(mail.pendingDelete).toBeNull();
   });
@@ -49,7 +49,7 @@ describe("bulk delete", () => {
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
     mail.selectedRows = [101, 102];
     mail.requestDelete(104);
-    await vi.waitFor(() => expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [3]));
+    await vi.waitFor(() => expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [3], false, 5));
     expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102, 103]);
   });
 
@@ -57,7 +57,7 @@ describe("bulk delete", () => {
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
     mail.selectedRows = [101, 104];
     mail.requestDelete();
-    await vi.waitFor(() => expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 3]));
+    await vi.waitFor(() => expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 3], false, 5));
   });
 
   it("reports partial failures and keeps the failed messages", async () => {
@@ -78,6 +78,41 @@ describe("bulk delete", () => {
     await mail.deleteRows([101, 102]);
     expect(open).toHaveBeenCalledExactlyOnceWith(103);
   });
+
+  it("drops a permanent-delete retry if the same UID is now in another account", async () => {
+    mail.unified = false;
+    mail.current = { accountId: "a", folder: "INBOX" };
+    mail.messages = [msg("a", "INBOX", 7, 7)];
+    let refuse!: (error: Error) => void;
+    const del = vi.spyOn(api, "deleteMessages")
+      .mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }))
+      .mockResolvedValue("deleted");
+    const first = mail.deleteMessage(7);
+    await vi.waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+    mail.current = { accountId: "b", folder: "Trash" };
+    mail.messages = [msg("b", "Trash", 7, 7)];
+    refuse(new Error("confirm-permanent-delete"));
+    await first;
+    expect(mail.pendingDelete).toBeNull();
+    await mail.confirmDelete();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(mail.messages).toHaveLength(1);
+  });
+
+  it("a bulk retry is dropped the same way when the list changed before confirming", async () => {
+    mail.unified = false;
+    mail.current = { accountId: "a", folder: "INBOX" };
+    mail.messages = [msg("a", "INBOX", 7, 7), msg("a", "INBOX", 8, 8)];
+    const del = vi.spyOn(api, "deleteMessages").mockRejectedValueOnce(new Error("confirm-permanent-delete")).mockResolvedValue("deleted");
+    await mail.deleteRows([7, 8]);
+    expect(mail.pendingDelete).toEqual([7, 8]);
+    mail.current = { accountId: "b", folder: "Trash" };
+    mail.messages = [msg("b", "Trash", 7, 7), msg("b", "Trash", 8, 8)];
+    expect(mail.pendingDelete).toBeNull();
+    await mail.confirmDelete();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(mail.messages).toHaveLength(2);
+  });
 });
 
 describe("bulk delete inside Trash", () => {
@@ -97,13 +132,13 @@ describe("bulk delete inside Trash", () => {
     mail.selectedRows = [101, 102];
     mail.requestDelete();
     await mail.confirmDelete();
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 2]);
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 2], true, 5);
     expect(mail.pendingDelete).toBeNull();
     expect(toasts.success).toHaveBeenCalledWith("2 messages deleted permanently");
   });
 
   it("the dialog states the count and cancelling keeps everything", () => {
-    expect(list).toContain("messages will be deleted permanently");
+    expect(list).toContain("permanentDeleteText(mail.pendingDelete.length)");
     expect(list).toContain("mail.pendingDelete.length");
     expect(list).toContain("oncancel={() => (mail.pendingDelete = null)}");
   });

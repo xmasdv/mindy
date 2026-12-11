@@ -4,6 +4,7 @@
   import { api } from "#lib/api";
   import { applyGeneralSetting } from "#lib/app-shell";
   import { tr, currentLocale, setLocale } from "#lib/locale.svelte";
+  import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { keyboard } from "#lib/keyboard.svelte";
   import { parsePreset } from "#lib/shortcuts";
@@ -46,6 +47,9 @@
   </Row>
   <Row interactive label={tr("Keep Mindy in the tray when closed", "Mantener Mindy en la bandeja al cerrar")} hint={tr("Closing the window keeps Mindy running in the notification area so you still get new-mail alerts. Use Quit in the tray menu to exit.", "Al cerrar la ventana, Mindy sigue ejecutándose en el área de notificaciones para que sigas recibiendo avisos de correo nuevo. Usa Salir en el menú de la bandeja para cerrarlo.")}>
     <Switch checked={settings?.keepInTray ?? true} disabled={!settings || busy} onchange={(v) => change("keepInTray", v, api.setKeepInTray)} />
+  </Row>
+  <Row interactive label={tr("Show counter on the taskbar", "Mostrar contador en la barra de tareas")} hint={tr("Shows the total unread count as a badge on Mindy's taskbar icon.", "Muestra el total de no leídos como una insignia en el icono de Mindy en la barra de tareas.")}>
+    <Switch checked={mail.taskbarBadge} onchange={(v) => mail.setTaskbarBadge(v)} />
   </Row>
   <Row label={tr("Keyboard", "Teclado")} hint={tr("Shortcut style: Mindy, Outlook or Gmail. Single-key shortcuts never fire while you type.", "Estilo de atajos: Mindy, Outlook o Gmail. Los atajos de una sola tecla nunca se activan mientras escribes.")}>
     <ThemedSelect

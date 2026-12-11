@@ -569,6 +569,12 @@ pub fn set_notifications_enabled(
     settings.set_enabled(enabled)
 }
 
+/// Shows the unread total as a taskbar overlay badge (0 removes it); a no-op off Windows.
+#[tauri::command]
+pub fn set_taskbar_badge(app: AppHandle, count: u32) -> AppResult<()> {
+    crate::taskbar_badge::apply(&app, count).map_err(AppError::Invalid)
+}
+
 /// The sender's brand logo as a data URI, or `None` (no logo, lookups off, or
 /// not a usable address). Consults the sender's domain at most once per cache
 /// lifetime; see `brand_logos`.
@@ -661,16 +667,25 @@ pub async fn get_message(
         Vec::new()
     });
     let allow = allow_remote_images.unwrap_or(false);
+    let mapping = state.account(&account_id).await?.special_folders;
     let detail = state
         .with_session(&account_id, |s| {
             let folder = folder.clone();
             let trusted = trusted.clone();
+            let mapping = mapping.clone();
             Box::pin(async move {
                 // UIDs only mean something within one generation of the folder.
                 if let Some(expected) = expected_uid_validity {
                     imap::ensure_validity(s, &folder, expected).await?;
                 }
-                imap::get_message(s, &folder, uid, allow, &trusted).await
+                let raw = imap::fetch_raw(s, &folder, uid, false).await?;
+                let detail = imap::parse_message(&raw, &folder, uid, allow, &trusted)?;
+                // Remote images never load in Junk, trusted sender or not. The folder
+                // role is only looked up when images would otherwise be shown.
+                if detail.remote_images == crate::model::RemoteImages::Shown && imap::is_junk_folder(s, &folder, &mapping).await? {
+                    return imap::parse_message_in(&raw, &folder, uid, allow, &trusted, true);
+                }
+                Ok(detail)
             })
         })
         .await?;
@@ -914,12 +929,52 @@ pub async fn delete_messages(
     account_id: String,
     folder: String,
     uids: Vec<u32>,
-) -> AppResult<()> {
+    allow_permanent: bool,
+    expected_uid_validity: Option<u32>,
+) -> AppResult<imap::DeleteOutcome> {
     let mapping = state.account(&account_id).await?.special_folders;
+    let outcome = state
+        .with_session_once(&account_id, |s| {
+            let (folder, uids, mapping) = (folder.clone(), uids.clone(), mapping.clone());
+            Box::pin(async move { imap::delete_messages(s, &folder, &uids, &mapping, allow_permanent, expected_uid_validity).await })
+        })
+        .await?;
+    if let Err(e) = cache.forget_messages(&account_id, &folder, &uids) {
+        eprintln!("mindy: could not update the header index: {e}");
+    }
+    Ok(outcome)
+}
+
+/// "Es spam" / "No es spam": marks (spam only) read, sets or clears the
+/// $Junk / $NotJunk keywords when the mailbox allows them, then moves the
+/// messages to the resolved Junk folder (spam) or INBOX. Bound to the
+/// UIDVALIDITY the UIDs were listed under; a contested source is refused.
+#[tauri::command]
+pub async fn report_spam(
+    state: State<'_, AppState>,
+    cache: State<'_, CacheStore>,
+    account_id: String,
+    folder: String,
+    uids: Vec<u32>,
+    expected_uid_validity: u32,
+    spam: bool,
+) -> AppResult<()> {
+    if uids.is_empty() {
+        return Err(AppError::Invalid("No messages selected".into()));
+    }
+    let mapping = state.account(&account_id).await?.special_folders;
+    imap::ensure_source_not_contested(&mapping, &folder)?;
     state
         .with_session_once(&account_id, |s| {
             let (folder, uids, mapping) = (folder.clone(), uids.clone(), mapping.clone());
-            Box::pin(async move { imap::delete_messages(s, &folder, &uids, &mapping).await })
+            Box::pin(async move {
+                let folders = imap::list_folders_mapped(s, &mapping).await?;
+                let target = imap::spam_target(&folders, spam)?;
+                if target == folder {
+                    return Err(AppError::Invalid("The messages are already in that folder".into()));
+                }
+                imap::report_spam_on(s, &folder, &uids, &target, spam, expected_uid_validity).await
+            })
         })
         .await?;
     if let Err(e) = cache.forget_messages(&account_id, &folder, &uids) {

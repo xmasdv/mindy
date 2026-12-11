@@ -2,7 +2,6 @@
 //! message headers into the encrypted local index (see `cache.rs`) when that
 //! is switched on.
 
-use std::sync::Arc;
 
 use async_imap::imap_proto::{MailboxDatum, Response, Status};
 use async_imap::types::{Fetch, Flag, Mailbox, NameAttribute};
@@ -10,7 +9,6 @@ use std::cmp::Reverse;
 use async_imap::{Authenticator, Client, Session};
 use futures::TryStreamExt;
 use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use crate::cache::{newest_new_uids, CacheSync, Delta, FlagUpdate, FolderIndex, Presence, MAX_NEW_FETCH};
@@ -43,19 +41,10 @@ impl Authenticator for XOAuth2 {
     }
 }
 
-fn tls_connector() -> TlsConnector {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    TlsConnector::from(Arc::new(config))
-}
-
 async fn tls_wrap(host: &str, tcp: TcpStream) -> AppResult<TlsStream<TcpStream>> {
     let name = rustls::pki_types::ServerName::try_from(host.to_owned())
         .map_err(|_| AppError::Invalid(format!("Invalid server name: {host}")))?;
-    tls_connector()
+    crate::tls::connector()
         .connect(name, tcp)
         .await
         .map_err(|e| AppError::Network(format!("TLS with {host} failed: {e}")))
@@ -1335,6 +1324,24 @@ pub fn parse_message(
     allow_remote_images: bool,
     trusted_senders: &[String],
 ) -> AppResult<MessageDetail> {
+    parse_message_in(raw, folder, uid, allow_remote_images, trusted_senders, false)
+}
+
+/// Remote images of a message in the Junk folder never load, whatever the
+/// caller asked for and even for trusted senders: `is_junk` overrides both.
+pub fn remote_images_allowed(is_junk: bool, allow_remote_images: bool, sender_trusted: bool) -> bool {
+    !is_junk && (allow_remote_images || sender_trusted)
+}
+
+/// [`parse_message`] for a folder whose role is known: `is_junk` refuses remote images.
+pub fn parse_message_in(
+    raw: &[u8],
+    folder: &str,
+    uid: u32,
+    allow_remote_images: bool,
+    trusted_senders: &[String],
+    is_junk: bool,
+) -> AppResult<MessageDetail> {
     use base64::Engine;
     use mail_parser::{MessageParser, MimeHeaders};
 
@@ -1391,7 +1398,7 @@ pub fn parse_message(
         let email = a.email.trim().to_lowercase();
         trusted_senders.iter().any(|t| *t == email)
     });
-    let allow = allow_remote_images || trusted;
+    let allow = remote_images_allowed(is_junk, allow_remote_images, trusted);
     let sanitized = sanitize_html_with(&html, allow);
     let remote_images = match (sanitized.remote_images, allow) {
         (false, _) => RemoteImages::None,
@@ -1668,6 +1675,19 @@ async fn expunge_uids<S: crate::drafts::Stream>(session: &mut Session<S>, set: &
     Ok(())
 }
 
+/// What a delete really did, so the interface can say so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeleteOutcome {
+    /// Moved to the Trash folder.
+    Trashed,
+    /// Removed for good (the messages already were in Trash).
+    Deleted,
+}
+
+/// Why a permanent delete is refused when the folder generation of the UIDs is unknown.
+pub const NO_VALIDITY_DELETE: &str = "Could not confirm that the messages are still the same ones; refresh the list and try again. Nothing was deleted.";
+
 /// Why a permanent delete is refused on a server without UIDPLUS.
 pub const NO_UIDPLUS_DELETE: &str = "This server does not support UIDPLUS, so Mindy cannot permanently delete just the selected messages: a plain EXPUNGE would also remove other messages that something else marked as deleted. Nothing was deleted. Move them to another folder or delete them with your mail provider's own tools.";
 
@@ -1680,8 +1700,10 @@ pub async fn delete_messages(
     folder: &str,
     uids: &[u32],
     mapping: &crate::model::SpecialFolders,
-) -> AppResult<()> {
-    delete_messages_on(session, folder, uids, mapping).await
+    allow_permanent: bool,
+    expected_validity: Option<u32>,
+) -> AppResult<DeleteOutcome> {
+    delete_messages_on(session, folder, uids, mapping, allow_permanent, expected_validity).await
 }
 
 pub async fn delete_messages_on<S: crate::drafts::Stream>(
@@ -1689,7 +1711,9 @@ pub async fn delete_messages_on<S: crate::drafts::Stream>(
     folder: &str,
     uids: &[u32],
     mapping: &crate::model::SpecialFolders,
-) -> AppResult<()> {
+    allow_permanent: bool,
+    expected_validity: Option<u32>,
+) -> AppResult<DeleteOutcome> {
     let set = uid_set(uids)?;
     // A contested source is refused before anything is listed or selected; the
     // user is asked (the dialog also shows the duplicate to fix).
@@ -1698,15 +1722,132 @@ pub async fn delete_messages_on<S: crate::drafts::Stream>(
     }
     let folders = list_folders_mapped(session, mapping).await?;
     match delete_plan(&folders, folder)? {
-        DeletePlan::MoveTo(trash) => move_messages_on(session, folder, uids, &trash).await,
+        DeletePlan::MoveTo(trash) => {
+            // Moving to Trash is bound to the folder generation too: a recreated folder's UIDs are other messages.
+            let Some(expected) = expected_validity else {
+                return Err(AppError::Invalid(NO_VALIDITY_DELETE.into()));
+            };
+            move_messages_checked(session, folder, uids, &trash, Some(expected))
+                .await
+                .map(|()| DeleteOutcome::Trashed)
+                .map_err(|e| match e {
+                    MoveError::Failed(e) | MoveError::MarkedDeleted(e) => e,
+                })
+        }
         DeletePlan::ExpungeInPlace => {
+            // Deleting for good needs the user's explicit say-so, decided here and not in the interface.
+            if !allow_permanent {
+                return Err(AppError::ConfirmPermanent);
+            }
+            // Deleting for good is bound to the folder generation the UIDs came from: without it, refuse.
+            let Some(expected) = expected_validity else {
+                return Err(AppError::Invalid(NO_VALIDITY_DELETE.into()));
+            };
             if !session.capabilities().await?.has_str("UIDPLUS") {
                 return Err(AppError::Imap(NO_UIDPLUS_DELETE.into()));
             }
-            session.select(folder).await?;
-            expunge_uids(session, &set).await
+            // A different generation is refused before any STORE or EXPUNGE.
+            select_bound(session, folder, Some(expected)).await?;
+            expunge_uids(session, &set).await.map(|()| DeleteOutcome::Deleted)
         }
     }
+}
+
+/// One step of a spam report, in the order it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpamStep {
+    Store(String),
+    Move,
+}
+
+/// Whether the selected mailbox lets clients set the `$Junk` / `$NotJunk`
+/// keywords: PERMANENTFLAGS lists them or `\*` (any new keyword).
+pub fn allows_junk_keywords(permanent: &[Flag<'_>]) -> JunkKeywords {
+    let wildcard = permanent.iter().any(|f| matches!(f, Flag::MayCreate));
+    let listed = |keyword: &str| permanent.iter().any(|f| matches!(f, Flag::Custom(name) if name.eq_ignore_ascii_case(keyword)));
+    JunkKeywords { junk: wildcard || listed("$Junk"), not_junk: wildcard || listed("$NotJunk") }
+}
+
+/// Which of the two keywords the mailbox lets us store, each decided on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JunkKeywords {
+    pub junk: bool,
+    pub not_junk: bool,
+}
+
+impl JunkKeywords {
+    pub const NONE: JunkKeywords = JunkKeywords { junk: false, not_junk: false };
+    pub const ALL: JunkKeywords = JunkKeywords { junk: true, not_junk: true };
+}
+
+/// The steps that report `set` as spam (`spam`) or as not spam, in order:
+/// spam marks the messages read, then (only when the mailbox allows the
+/// keywords) adds `$Junk` and removes `$NotJunk`; not-spam does the inverse and
+/// leaves `\Seen` alone. The move always comes last, after every flag change.
+pub fn spam_plan(set: &str, spam: bool, keywords: JunkKeywords) -> Vec<SpamStep> {
+    let store = |op: &str, flag: &str| SpamStep::Store(format!("UID STORE {set} {op} ({flag})"));
+    let mut steps = Vec::new();
+    if spam {
+        steps.push(store("+FLAGS.SILENT", "\\Seen"));
+    }
+    // Each keyword is stored only when PERMANENTFLAGS allows that very keyword (or \*).
+    let (add, remove) = if spam { (("$Junk", keywords.junk), ("$NotJunk", keywords.not_junk)) } else { (("$NotJunk", keywords.not_junk), ("$Junk", keywords.junk)) };
+    if add.1 {
+        steps.push(store("+FLAGS.SILENT", add.0));
+    }
+    if remove.1 {
+        steps.push(store("-FLAGS.SILENT", remove.0));
+    }
+    steps.push(SpamStep::Move);
+    steps
+}
+
+/// Reports messages as spam / not spam: binds to `expected_validity`, runs
+/// [`spam_plan`] (keywords only when PERMANENTFLAGS allow them), then moves
+/// them to `target` with the usual targeted move.
+pub async fn report_spam_on<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    uids: &[u32],
+    target: &str,
+    spam: bool,
+    expected_validity: u32,
+) -> AppResult<()> {
+    let set = uid_set(uids)?;
+    let mailbox = session.select(folder).await?;
+    validity_matches(expected_validity, mailbox.uid_validity)?;
+    for step in spam_plan(&set, spam, allows_junk_keywords(&mailbox.permanent_flags)) {
+        match step {
+            SpamStep::Store(command) => {
+                session.run_command_and_check_ok(command).await?;
+            }
+            SpamStep::Move => {
+                move_messages_checked(session, folder, uids, target, Some(expected_validity)).await.map_err(|e| match e {
+                    MoveError::Failed(e) | MoveError::MarkedDeleted(e) => e,
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The folder a spam report moves to: the resolved Junk, or INBOX for "not spam".
+/// Without a known Junk the caller gets [`AppError::SpecialFolderMissing`].
+pub fn spam_target(folders: &[Folder], spam: bool) -> AppResult<String> {
+    if !spam {
+        return Ok("INBOX".into());
+    }
+    folders
+        .iter()
+        .find(|f| f.role.as_deref() == Some("junk") && f.selectable)
+        .map(|f| f.path.clone())
+        .ok_or_else(|| AppError::SpecialFolderMissing("junk".into()))
+}
+
+/// Whether `folder` resolves to the Junk role (mapping first, then the server).
+pub async fn is_junk_folder(session: &mut ImapSession, folder: &str, mapping: &crate::model::SpecialFolders) -> AppResult<bool> {
+    let folders = list_folders_mapped(session, mapping).await?;
+    Ok(folders.iter().any(|f| f.path == folder && f.role.as_deref() == Some("junk")))
 }
 
 /// Stores a sent message in the Sent folder (manual mapping first). Gmail
@@ -2245,6 +2386,15 @@ mod special_folder_tests {
     }
 
     async fn delete_transcript_in(folder: &str, caps: &str, list: &str, mapping: &SpecialFolders) -> (AppResult<()>, Vec<String>) {
+        delete_transcript_perm(folder, caps, list, mapping, true).await
+    }
+
+    async fn delete_transcript_perm(folder: &str, caps: &str, list: &str, mapping: &SpecialFolders, allow_permanent: bool) -> (AppResult<()>, Vec<String>) {
+        delete_transcript_bound(folder, caps, list, mapping, allow_permanent, Some(7)).await
+    }
+
+    /// The server's folders have UIDVALIDITY 7.
+    async fn delete_transcript_bound(folder: &str, caps: &str, list: &str, mapping: &SpecialFolders, allow_permanent: bool, validity: Option<u32>) -> (AppResult<()>, Vec<String>) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let (client, server) = tokio::io::duplex(4096);
         let (caps, list) = (caps.to_owned(), list.to_owned());
@@ -2261,13 +2411,15 @@ mod special_folder_tests {
                     format!("* CAPABILITY IMAP4rev1 {caps}\r\n{tag} OK capability\r\n")
                 } else if command.starts_with("LIST ") {
                     format!("{list}{tag} OK list\r\n")
+                } else if command.starts_with("SELECT ") {
+                    format!("* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] select\r\n")
                 } else { format!("{tag} OK done\r\n") };
                 write.write_all(response.as_bytes()).await.unwrap();
             }
             commands
         });
         let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = delete_messages_on(&mut session, folder, &[4, 5], mapping).await;
+        let result = delete_messages_on(&mut session, folder, &[4, 5], mapping, allow_permanent, validity).await.map(|_| ());
         drop(session);
         let mut commands = server.await.unwrap();
         assert!(commands.remove(0).starts_with("LOGIN "));
@@ -2298,6 +2450,55 @@ mod special_folder_tests {
         assert!(result.is_ok(), "{result:?}");
         let tail: Vec<&str> = commands.iter().skip_while(|c| !c.starts_with("SELECT")).map(String::as_str).collect();
         assert_eq!(tail, ["SELECT \"INBOX\"", "UID COPY 4,5 \"Basura vieja\"", "UID STORE 4,5 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 4,5"]);
+    }
+
+    #[tokio::test]
+    async fn permanent_delete_without_permission_is_refused_and_changes_nothing() {
+        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let (result, commands) = delete_transcript_perm("Trash", "MOVE UIDPLUS", list, &SpecialFolders::default(), false).await;
+        assert!(matches!(result, Err(AppError::ConfirmPermanent)), "{result:?}");
+        assert_eq!(AppError::ConfirmPermanent.to_string(), "confirm-permanent-delete");
+        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE") || c.contains("MOVE") || c.contains("COPY") || c.starts_with("SELECT")), "{commands:?}");
+        // A mapping that makes the source the Trash is refused the same way.
+        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Basura\"\r\n";
+        let (result, commands) = delete_transcript_perm("Basura", "MOVE UIDPLUS", list, &mapping("trash", "Basura"), false).await;
+        assert!(matches!(result, Err(AppError::ConfirmPermanent)), "{result:?}");
+        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE")), "{commands:?}");
+        // Moving to Trash needs no permission.
+        let (result, commands) = delete_transcript_perm("INBOX", "MOVE UIDPLUS", list, &mapping("trash", "Basura"), false).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert!(commands.iter().any(|c| c.starts_with("UID MOVE 4,5")), "{commands:?}");
+    }
+
+    #[tokio::test]
+    async fn permanent_delete_needs_the_matching_uidvalidity() {
+        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let mutates = |commands: &[String]| commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE"));
+        // Missing: refused before anything is selected.
+        let (result, commands) = delete_transcript_bound("Trash", "MOVE UIDPLUS", list, &SpecialFolders::default(), true, None).await;
+        assert!(matches!(result, Err(AppError::Invalid(ref m)) if m == NO_VALIDITY_DELETE), "{result:?}");
+        assert!(!mutates(&commands) && !commands.iter().any(|c| c.starts_with("SELECT")), "{commands:?}");
+        // Mismatched: selected to compare, but no STORE or EXPUNGE.
+        let (result, commands) = delete_transcript_bound("Trash", "MOVE UIDPLUS", list, &SpecialFolders::default(), true, Some(8)).await;
+        assert!(matches!(result, Err(AppError::Imap(ref m)) if m.contains("The folder changed on the server")), "{result:?}");
+        assert!(!mutates(&commands), "{commands:?}");
+        // Matching: proceeds with exactly those UIDs.
+        let (result, commands) = delete_transcript_bound("Trash", "MOVE UIDPLUS", list, &SpecialFolders::default(), true, Some(7)).await;
+        assert!(result.is_ok(), "{result:?}");
+        let tail: Vec<&str> = commands.iter().skip_while(|c| !c.starts_with("SELECT")).map(String::as_str).collect();
+        assert_eq!(tail, ["SELECT \"Trash\"", "UID STORE 4,5 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 4,5"]);
+        // Moving to Trash is bound too: missing or mismatched validity sends no MOVE or COPY.
+        let trash_list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let moves = |commands: &[String]| commands.iter().any(|c| c.contains("MOVE") && c.starts_with("UID") || c.contains("COPY") || c.contains("EXPUNGE"));
+        let (result, commands) = delete_transcript_bound("INBOX", "MOVE UIDPLUS", trash_list, &SpecialFolders::default(), false, None).await;
+        assert!(matches!(result, Err(AppError::Invalid(ref m)) if m == NO_VALIDITY_DELETE), "{result:?}");
+        assert!(!moves(&commands), "{commands:?}");
+        let (result, commands) = delete_transcript_bound("INBOX", "MOVE UIDPLUS", trash_list, &SpecialFolders::default(), false, Some(8)).await;
+        assert!(matches!(result, Err(AppError::Imap(ref m)) if m.contains("The folder changed on the server")), "{result:?}");
+        assert!(!moves(&commands), "{commands:?}");
+        let (result, commands) = delete_transcript_bound("INBOX", "MOVE UIDPLUS", trash_list, &SpecialFolders::default(), false, Some(7)).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert!(commands.iter().any(|c| c == "UID MOVE 4,5 \"Trash\""), "{commands:?}");
     }
 
     #[tokio::test]
@@ -2488,5 +2689,147 @@ mod special_folder_tests {
         let (folders, commands) = roles_with("SPECIAL-USE", list, true).await;
         assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)", "LIST \"\" *"]);
         assert_eq!(folders.iter().find(|f| f.role.as_deref() == Some("trash")).unwrap().path, "Bin2");
+    }
+
+    // ---- spam reports and Junk remote images ----
+
+    const REMOTE_IMG: &[u8] = b"From: Ana <Ana@Example.com>\r\nSubject: promo\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi</p><img src=\"https://img.example/p.png\">\r\n";
+
+    #[test]
+    fn junk_folder_never_loads_remote_images_even_for_trusted_or_always_show() {
+        use crate::model::RemoteImages;
+        let trusted = ["ana@example.com".to_string()];
+        let junk = parse_message_in(REMOTE_IMG, "Junk", 1, true, &trusted, true).unwrap();
+        assert_eq!(junk.remote_images, RemoteImages::Blocked);
+        assert!(!junk.html.contains("img.example"));
+        let trusted_only = parse_message_in(REMOTE_IMG, "Junk", 1, false, &trusted, true).unwrap();
+        assert_eq!(trusted_only.remote_images, RemoteImages::Blocked);
+        let inbox = parse_message_in(REMOTE_IMG, "INBOX", 1, false, &trusted, false).unwrap();
+        assert_eq!(inbox.remote_images, RemoteImages::Shown);
+        assert!(remote_images_allowed(false, true, false) && remote_images_allowed(false, false, true));
+        assert!(!remote_images_allowed(true, true, true));
+        assert!(!remote_images_allowed(false, false, false));
+    }
+
+    #[test]
+    fn junk_keywords_need_permanentflags_with_them_or_a_wildcard() {
+        use async_imap::types::Flag;
+        let kw = |junk, not_junk| JunkKeywords { junk, not_junk };
+        assert_eq!(allows_junk_keywords(&[]), JunkKeywords::NONE);
+        assert_eq!(allows_junk_keywords(&[Flag::Seen, Flag::Flagged, Flag::Custom("$Forwarded".into())]), JunkKeywords::NONE);
+        assert_eq!(allows_junk_keywords(&[Flag::Seen, Flag::Custom("$Junk".into())]), kw(true, false));
+        assert_eq!(allows_junk_keywords(&[Flag::Custom("$NotJunk".into())]), kw(false, true));
+        assert_eq!(allows_junk_keywords(&[Flag::Custom("$junk".into()), Flag::Custom("$notjunk".into())]), JunkKeywords::ALL);
+        assert_eq!(allows_junk_keywords(&[Flag::Seen, Flag::MayCreate]), JunkKeywords::ALL);
+    }
+
+    #[test]
+    fn spam_plan_orders_flags_before_the_move_and_gates_keywords() {
+        use SpamStep::{Move, Store};
+        let st = |c: &str| Store(c.to_owned());
+        assert_eq!(
+            spam_plan("4,5", true, JunkKeywords::ALL),
+            [
+                st("UID STORE 4,5 +FLAGS.SILENT (\\Seen)"),
+                st("UID STORE 4,5 +FLAGS.SILENT ($Junk)"),
+                st("UID STORE 4,5 -FLAGS.SILENT ($NotJunk)"),
+                Move
+            ]
+        );
+        assert_eq!(spam_plan("4,5", true, JunkKeywords::NONE), [st("UID STORE 4,5 +FLAGS.SILENT (\\Seen)"), Move]);
+        assert_eq!(
+            spam_plan("4", false, JunkKeywords::ALL),
+            [st("UID STORE 4 +FLAGS.SILENT ($NotJunk)"), st("UID STORE 4 -FLAGS.SILENT ($Junk)"), Move]
+        );
+        assert_eq!(spam_plan("4", false, JunkKeywords::NONE), [Move]);
+        // Each keyword is gated on its own, in both directions.
+        let only_junk = JunkKeywords { junk: true, not_junk: false };
+        let only_not_junk = JunkKeywords { junk: false, not_junk: true };
+        let seen = st("UID STORE 4 +FLAGS.SILENT (\\Seen)");
+        assert_eq!(spam_plan("4", true, only_junk), [seen.clone(), st("UID STORE 4 +FLAGS.SILENT ($Junk)"), Move]);
+        assert_eq!(spam_plan("4", true, only_not_junk), [seen, st("UID STORE 4 -FLAGS.SILENT ($NotJunk)"), Move]);
+        assert_eq!(spam_plan("4", false, only_junk), [st("UID STORE 4 -FLAGS.SILENT ($Junk)"), Move]);
+        assert_eq!(spam_plan("4", false, only_not_junk), [st("UID STORE 4 +FLAGS.SILENT ($NotJunk)"), Move]);
+    }
+
+    #[test]
+    fn spam_target_is_the_resolved_junk_or_inbox_and_asks_when_missing() {
+        let with = vec![folder("INBOX", None), folder("Correo no deseado", Some("junk"))];
+        assert_eq!(spam_target(&with, true).unwrap(), "Correo no deseado");
+        assert_eq!(spam_target(&with, false).unwrap(), "INBOX");
+        let without = vec![folder("INBOX", None)];
+        assert!(matches!(spam_target(&without, true), Err(AppError::SpecialFolderMissing(ref r)) if r == "junk"));
+        assert_eq!(spam_target(&without, false).unwrap(), "INBOX");
+    }
+
+    async fn spam_transcript(select_extra: &str, spam: bool, validity: u32) -> (AppResult<()>, Vec<String>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (client, server) = tokio::io::duplex(4096);
+        let select_extra = select_extra.to_owned();
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut read = BufReader::new(read);
+            let mut commands = Vec::new();
+            loop {
+                let mut line = String::new();
+                if read.read_line(&mut line).await.unwrap() == 0 { break; }
+                let (tag, command) = line.trim_end().split_once(" ").unwrap();
+                commands.push(command.to_owned());
+                let response = if command == "CAPABILITY" {
+                    format!("* CAPABILITY IMAP4rev1 MOVE\r\n{tag} OK capability\r\n")
+                } else if command.starts_with("SELECT ") {
+                    format!("* 3 EXISTS\r\n{select_extra}* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] select\r\n")
+                } else { format!("{tag} OK done\r\n") };
+                write.write_all(response.as_bytes()).await.unwrap();
+            }
+            commands
+        });
+        let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let (folder, target) = if spam { ("INBOX", "Junk") } else { ("Junk", "INBOX") };
+        let result = report_spam_on(&mut session, folder, &[4, 5], target, spam, validity).await;
+        drop(session);
+        let mut commands = server.await.unwrap();
+        assert!(commands.remove(0).starts_with("LOGIN "));
+        (result, commands)
+    }
+
+    #[tokio::test]
+    async fn spam_report_sets_keywords_before_moving_when_permanentflags_allow() {
+        let (result, commands) = spam_transcript("* OK [PERMANENTFLAGS (\\Seen \\*)] flags\r\n", true, 7).await;
+        assert!(result.is_ok(), "{result:?}");
+        let stores: Vec<&str> = commands.iter().filter(|c| c.starts_with("UID ")).map(String::as_str).collect();
+        assert_eq!(
+            stores,
+            [
+                "UID STORE 4,5 +FLAGS.SILENT (\\Seen)",
+                "UID STORE 4,5 +FLAGS.SILENT ($Junk)",
+                "UID STORE 4,5 -FLAGS.SILENT ($NotJunk)",
+                "UID MOVE 4,5 \"Junk\""
+            ]
+        );
+        let (result, commands) = spam_transcript("* OK [PERMANENTFLAGS (\\Seen $NotJunk)] flags\r\n", false, 7).await;
+        assert!(result.is_ok(), "{result:?}");
+        let stores: Vec<&str> = commands.iter().filter(|c| c.starts_with("UID ")).map(String::as_str).collect();
+        // Only $NotJunk is advertised: $Junk is not touched.
+        assert_eq!(stores, ["UID STORE 4,5 +FLAGS.SILENT ($NotJunk)", "UID MOVE 4,5 \"INBOX\""]);
+        let (result, commands) = spam_transcript("* OK [PERMANENTFLAGS (\\Seen $Junk)] flags\r\n", true, 7).await;
+        assert!(result.is_ok(), "{result:?}");
+        let stores: Vec<&str> = commands.iter().filter(|c| c.starts_with("UID ")).map(String::as_str).collect();
+        assert_eq!(stores, ["UID STORE 4,5 +FLAGS.SILENT (\\Seen)", "UID STORE 4,5 +FLAGS.SILENT ($Junk)", "UID MOVE 4,5 \"Junk\""]);
+    }
+
+    #[tokio::test]
+    async fn spam_report_skips_keywords_when_permanentflags_forbid_them() {
+        let (result, commands) = spam_transcript("* OK [PERMANENTFLAGS (\\Seen \\Flagged)] flags\r\n", true, 7).await;
+        assert!(result.is_ok(), "{result:?}");
+        let stores: Vec<&str> = commands.iter().filter(|c| c.starts_with("UID ")).map(String::as_str).collect();
+        assert_eq!(stores, ["UID STORE 4,5 +FLAGS.SILENT (\\Seen)", "UID MOVE 4,5 \"Junk\""]);
+    }
+
+    #[tokio::test]
+    async fn spam_report_on_a_changed_uidvalidity_changes_nothing() {
+        let (result, commands) = spam_transcript("* OK [PERMANENTFLAGS (\\Seen \\*)] flags\r\n", true, 8).await;
+        assert!(result.is_err());
+        assert!(!commands.iter().any(|c| c.starts_with("UID ")), "{commands:?}");
     }
 }
