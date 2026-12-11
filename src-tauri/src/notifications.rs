@@ -17,13 +17,16 @@ const FILE_NAME: &str = "notifications.json";
 pub const GROUP_AFTER: usize = 3;
 
 /// Longest message preview in a notification, in characters.
-pub const MAX_NOTICE_PREVIEW: usize = 100;
+pub const MAX_NOTICE_PREVIEW: usize = 120;
 
 /// A new INBOX message announced to the interface and the desktop.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NewMessage {
     pub uid: u32,
+    /// Sender display name, or the address when there is no name.
     pub from: String,
+    /// Sender address (drives the avatar color); may be empty.
+    pub email: String,
     pub subject: String,
     /// Plain-text start of the message (the list preview); may be empty.
     pub preview: String,
@@ -37,6 +40,8 @@ pub struct Notice {
     pub uid: Option<u32>,
     /// Whether the toast plays the default Windows notification sound.
     pub sound: bool,
+    /// The toast's circular icon.
+    pub avatar: Avatar,
 }
 
 /// Cuts a preview to [`MAX_NOTICE_PREVIEW`] characters, ending in an ellipsis
@@ -53,22 +58,14 @@ fn short_preview(preview: &str) -> String {
 }
 
 /// The desktop notifications for a batch of new messages: one per message
-/// (title = sender, body = subject, then a short preview on a second line), or
-/// a single summary above [`GROUP_AFTER`].
+/// (title = sender, then subject, then a short preview), or a single summary
+/// above [`GROUP_AFTER`] (title = count, then the account, then the senders).
 pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound: bool) -> Vec<Notice> {
     if messages.is_empty() {
         return Vec::new();
     }
     if messages.len() > GROUP_AFTER {
-        return vec![Notice {
-            title: account_label.to_string(),
-            body: match locale {
-                Locale::En => format!("{} new messages", messages.len()),
-                Locale::Es419 => format!("{} mensajes nuevos", messages.len()),
-            },
-            uid: None,
-            sound,
-        }];
+        return vec![grouped(account_label, messages, locale, sound)];
     }
     messages
         .iter()
@@ -77,8 +74,8 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound:
             let subject = m.subject.trim();
             let mut body = if subject.is_empty() {
                 match locale {
-                    Locale::En => "(no subject)",
-                    Locale::Es419 => "(sin asunto)",
+                    Locale::En => "(No subject)",
+                    Locale::Es419 => "(Sin asunto)",
                 }
                 .to_string()
             } else {
@@ -89,18 +86,60 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound:
                 body.push('\n');
                 body.push_str(&preview);
             }
-            let title = if from.is_empty() {
+            let title = if from.is_empty() { m.email.trim() } else { from };
+            let title = if title.is_empty() {
                 match locale {
                     Locale::En => "Unknown sender",
                     Locale::Es419 => "Remitente desconocido",
                 }
-                .to_string()
             } else {
-                from.to_string()
+                title
             };
-            Notice { uid: Some(m.uid), title, body, sound }
+            let avatar = Avatar::Single(badge_for(from, &m.email));
+            Notice { uid: Some(m.uid), title: title.to_string(), body, sound, avatar }
         })
         .collect()
+}
+
+/// One summary for many messages: count, account, up to three distinct senders
+/// and a cluster of their avatars.
+fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: bool) -> Notice {
+    let mut senders: Vec<(String, &NewMessage)> = Vec::new();
+    for m in messages {
+        let key = (if m.email.trim().is_empty() { m.from.trim() } else { m.email.trim() }).to_lowercase();
+        if !senders.iter().any(|(k, _)| *k == key) {
+            senders.push((key, m));
+        }
+    }
+    let names: Vec<&str> = senders
+        .iter()
+        .take(3)
+        .map(|(_, m)| {
+            let name = m.from.trim();
+            if name.is_empty() { m.email.trim() } else { name }
+        })
+        .filter(|n| !n.is_empty())
+        .collect();
+    let mut who = names.join(", ");
+    let more = senders.len().saturating_sub(3);
+    if more > 0 {
+        who.push_str(&match locale {
+            Locale::En => format!(" and {more} more"),
+            Locale::Es419 => format!(" y {more} más"),
+        });
+    }
+    let badges: Vec<Badge> = senders.iter().take(3).map(|(_, m)| badge_for(m.from.trim(), &m.email)).collect();
+    let title = match locale {
+        Locale::En => format!("{} new emails", messages.len()),
+        Locale::Es419 => format!("{} correos nuevos", messages.len()),
+    };
+    Notice {
+        title,
+        body: format!("{account_label}\n{who}"),
+        uid: None,
+        sound,
+        avatar: if badges.len() == 1 { Avatar::Single(badges[0].clone()) } else { Avatar::Cluster(badges) },
+    }
 }
 
 /// Shows a notice as a native toast (on Windows: bottom right, kept in the
@@ -112,11 +151,15 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound:
 /// every error). Elsewhere the notification plugin is used.
 #[cfg(windows)]
 pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice) -> Result<(), String> {
-    use tauri_winrt_notification::{Sound, Toast};
+    use tauri_winrt_notification::{IconCrop, Sound, Toast};
     let (line1, line2) = split_body(&notice.body);
-    let mut toast = Toast::new(&app.config().identifier).title(&notice.title).text1(line1);
+    let identifier = &app.config().identifier;
+    let mut toast = Toast::new(identifier).title(&notice.title).text1(line1);
     if let Some(line2) = line2 {
         toast = toast.text2(line2);
+    }
+    if let Some(png) = cached_avatar(&avatar_dir(identifier), &notice.avatar) {
+        toast = toast.icon(&png, IconCrop::Circular, &notice.title);
     }
     let handle = app.clone();
     toast
@@ -279,10 +322,10 @@ impl NotificationSettings {
 mod tests {
     use super::*;
 
-    struct TempDir(PathBuf);
+    pub(super) struct TempDir(pub(super) PathBuf);
 
     impl TempDir {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -296,7 +339,7 @@ mod tests {
     }
 
     fn new_message(uid: u32, from: &str, subject: &str) -> NewMessage {
-        NewMessage { uid, from: from.into(), subject: subject.into(), preview: String::new() }
+        NewMessage { uid, from: from.into(), email: String::new(), subject: subject.into(), preview: String::new() }
     }
 
     fn with_preview(uid: u32, from: &str, subject: &str, preview: &str) -> NewMessage {
@@ -307,13 +350,11 @@ mod tests {
     fn up_to_three_messages_get_one_notification_each() {
         let batch = vec![new_message(1, "Ana", "Lunch?"), new_message(2, "Bob", "Invoice")];
         let notices = plan("me@example.com", &batch, Locale::En, true);
-        assert_eq!(
-            notices,
-            vec![
-                Notice { title: "Ana".into(), body: "Lunch?".into(), uid: Some(1), sound: true },
-                Notice { title: "Bob".into(), body: "Invoice".into(), uid: Some(2), sound: true },
-            ]
-        );
+        assert_eq!(notices.len(), 2);
+        assert_eq!((notices[0].title.as_str(), notices[0].body.as_str(), notices[0].uid), ("Ana", "Lunch?", Some(1)));
+        assert_eq!((notices[1].title.as_str(), notices[1].body.as_str(), notices[1].uid), ("Bob", "Invoice", Some(2)));
+        assert!(notices.iter().all(|n| n.sound));
+        assert_eq!(notices[0].avatar, Avatar::Single(badge_for("Ana", "")));
         let three = [new_message(1, "A", "s"), new_message(2, "B", "s"), new_message(3, "C", "s")];
         assert_eq!(plan("x", &three, Locale::En, true).len(), 3);
     }
@@ -333,25 +374,54 @@ mod tests {
     }
 
     #[test]
-    fn a_long_preview_is_cut_to_one_hundred_characters() {
+    fn a_long_preview_is_cut_to_one_hundred_twenty_characters() {
         let long = "á".repeat(250);
         let notices = plan("a", &[with_preview(1, "Ana", "Hi", &long)], Locale::En, true);
         let preview = notices[0].body.split('\n').nth(1).unwrap();
-        assert_eq!(preview.chars().count(), 100);
+        assert_eq!(preview.chars().count(), 120);
         assert!(preview.ends_with('\u{2026}'));
-        let exact = "b".repeat(100);
+        let exact = "b".repeat(120);
         let notices = plan("a", &[with_preview(1, "Ana", "Hi", &exact)], Locale::En, true);
         assert_eq!(notices[0].body.split('\n').nth(1).unwrap(), exact);
     }
 
+    fn from_email(uid: u32, name: &str, email: &str) -> NewMessage {
+        NewMessage { email: email.into(), ..new_message(uid, name, "Hi") }
+    }
+
     #[test]
-    fn more_than_three_messages_are_grouped() {
-        let batch: Vec<_> = (1..=4).map(|i| with_preview(i, "Ana", "Hi", "secret preview")).collect();
-        let notices = plan("me@example.com", &batch, Locale::En, true);
-        assert_eq!(
-            notices,
-            vec![Notice { title: "me@example.com".into(), body: "4 new messages".into(), uid: None, sound: true }]
-        );
+    fn more_than_three_messages_are_grouped_with_account_and_senders() {
+        let batch = vec![
+            from_email(1, "Grace Hopper", "grace@x.org"),
+            from_email(2, "Grace Hopper", "GRACE@x.org"),
+            from_email(3, "DV Distribuidora", "dv@x.org"),
+            from_email(4, "", "gas@x.org"),
+        ];
+        let en = &plan("me@example.com", &batch, Locale::En, true)[0];
+        assert_eq!(en.title, "4 new emails");
+        assert_eq!(en.body, "me@example.com\nGrace Hopper, DV Distribuidora, gas@x.org");
+        assert_eq!(en.uid, None);
+        match &en.avatar {
+            Avatar::Cluster(badges) => assert_eq!(badges.len(), 3),
+            other => panic!("expected a cluster, got {other:?}"),
+        }
+        let es = &plan("me@example.com", &batch, Locale::Es419, true)[0];
+        assert_eq!(es.title, "4 correos nuevos");
+    }
+
+    #[test]
+    fn a_group_names_three_senders_then_counts_the_rest() {
+        let batch: Vec<_> = (1..=6).map(|i| from_email(i, &format!("S{i}"), &format!("s{i}@x.org"))).collect();
+        assert_eq!(plan("a@x.org", &batch, Locale::Es419, true)[0].body, "a@x.org\nS1, S2, S3 y 3 más");
+        assert_eq!(plan("a@x.org", &batch, Locale::En, true)[0].body, "a@x.org\nS1, S2, S3 and 3 more");
+    }
+
+    #[test]
+    fn a_group_from_one_sender_gets_a_single_avatar() {
+        let batch: Vec<_> = (1..=4).map(|i| from_email(i, "Ana Ruiz", "ana@x.org")).collect();
+        let notice = &plan("a@x.org", &batch, Locale::En, true)[0];
+        assert_eq!(notice.body, "a@x.org\nAna Ruiz");
+        assert_eq!(notice.avatar, Avatar::Single(badge_for("Ana Ruiz", "ana@x.org")));
     }
 
     #[test]
@@ -367,7 +437,9 @@ mod tests {
     fn blank_sender_and_subject_get_readable_fallbacks() {
         let notices = plan("me@example.com", &[new_message(1, "  ", "")], Locale::En, true);
         assert_eq!(notices[0].title, "Unknown sender");
-        assert_eq!(notices[0].body, "(no subject)");
+        assert_eq!(notices[0].body, "(No subject)");
+        let notices = plan("me@example.com", &[from_email(1, " ", "ana@x.org")], Locale::En, true);
+        assert_eq!(notices[0].title, "ana@x.org");
     }
 
     #[test]
@@ -392,12 +464,12 @@ mod tests {
     fn spanish_notices_translate_only_authored_text() {
         let notice = plan("cuenta", &[new_message(1, "", "")], Locale::Es419, true);
         assert_eq!(notice[0].title, "Remitente desconocido");
-        assert_eq!(notice[0].body, "(sin asunto)");
+        assert_eq!(notice[0].body, "(Sin asunto)");
         let notice = plan("cuenta", &[with_preview(1, "Alice", "Subject", "Hola")], Locale::Es419, true);
         assert_eq!(notice[0].title, "Alice");
         assert_eq!(notice[0].body, "Subject\nHola");
         let batch: Vec<_> = (1..=4).map(|i| new_message(i, "Alice", "Subject")).collect();
-        assert_eq!(plan("cuenta", &batch, Locale::Es419, true)[0].body, "4 mensajes nuevos");
+        assert_eq!(plan("cuenta", &batch, Locale::Es419, true)[0].title, "4 correos nuevos");
     }
 
     #[test]
@@ -471,5 +543,483 @@ mod tests {
         assert!(settings.enabled());
         assert!(settings.set_enabled(false).is_err());
         assert!(settings.enabled());
+    }
+}
+// ---------------------------------------------------------------------------
+// Toast avatars
+//
+// The toast icon is a PNG drawn here without image dependencies: a filled
+// circle in the sender's color with the initials in white, rasterized from a
+// tiny built-in 5x7 bitmap font and anti-aliased by supersampling. A grouped
+// toast gets up to three such circles clustered inside one grey circle.
+// Colors and initials mirror `src/lib/avatar.ts` so the toast matches the list.
+// ---------------------------------------------------------------------------
+
+/// Same palette as `PALETTE` in `src/lib/avatar.ts`.
+const PALETTE: [[u8; 3]; 12] = [
+    [0x0a, 0x7f, 0x7d], [0x3b, 0x6f, 0xd4], [0x8a, 0x4f, 0xd0], [0xc2, 0x41, 0x7a],
+    [0xc4, 0x57, 0x2b], [0xa1, 0x74, 0x0c], [0x4f, 0x8a, 0x1e], [0x1f, 0x8a, 0x5b],
+    [0x2a, 0x7f, 0xa8], [0x6b, 0x5b, 0xd2], [0xb1, 0x3e, 0x3e], [0x5f, 0x6f, 0x7e],
+];
+
+/// Backdrop of the grouped avatar (the 03 mockup's grey).
+const CLUSTER_BACKGROUND: [u8; 3] = [0x8a, 0x94, 0xa6];
+
+/// Side of the generated avatar PNGs, in pixels (shown at 48 DIP, up to 250%).
+pub const AVATAR_SIZE: u32 = 128;
+
+/// Cached avatar files kept on disk; the oldest are removed beyond this.
+pub const MAX_CACHED_AVATARS: usize = 200;
+
+/// One sender's circle: initials (already uppercase, at most two) on a color.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Badge {
+    pub initials: String,
+    pub color: [u8; 3],
+}
+
+/// The icon of a toast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Avatar {
+    None,
+    Single(Badge),
+    /// Two or three senders clustered in one circle.
+    Cluster(Vec<Badge>),
+}
+
+/// FNV-1a over UTF-16 code units, as `hashString` in `src/lib/avatar.ts`.
+fn hash_utf16(value: &str) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for unit in value.encode_utf16() {
+        h ^= u32::from(unit);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
+/// The avatar color for an address (trimmed, case-insensitive), as `avatarColor`.
+pub fn avatar_color(email: &str) -> [u8; 3] {
+    PALETTE[hash_utf16(&email.trim().to_lowercase()) as usize % PALETTE.len()]
+}
+
+/// One or two uppercase letters: first and last word of the name, else of the
+/// address' local part; `?` when nothing usable. Mirrors `initials` in the UI.
+pub fn initials(name: &str, email: &str) -> String {
+    let cleaned: String = name.chars().map(|c| if "\"<>()".contains(c) { ' ' } else { c }).collect();
+    let source = if cleaned.trim().is_empty() {
+        let local = email.split('@').next().unwrap_or("");
+        local.chars().map(|c| if "._+-".contains(c) { ' ' } else { c }).collect()
+    } else {
+        cleaned
+    };
+    let letters: Vec<char> =
+        source.split_whitespace().filter_map(|w| w.chars().find(|c| c.is_alphanumeric())).collect();
+    match letters.as_slice() {
+        [] => "?".to_string(),
+        [one] => one.to_uppercase().collect(),
+        [first, .., last] => first.to_uppercase().chain(last.to_uppercase()).collect(),
+    }
+}
+
+/// The badge for a sender: the colour comes from the address (the name when
+/// there is none), the letters from the display name.
+pub fn badge_for(name: &str, email: &str) -> Badge {
+    let key = if email.trim().is_empty() { name } else { email };
+    let name = if name.trim().eq_ignore_ascii_case(email.trim()) { "" } else { name };
+    Badge { initials: initials(name, key), color: avatar_color(key) }
+}
+
+/// 5x7 glyphs, one byte per row, bit 4 = leftmost column.
+fn glyph(c: char) -> [u8; 7] {
+    let base = match c {
+        'À'..='Å' => 'A',
+        'È'..='Ë' => 'E',
+        'Ì'..='Ï' => 'I',
+        'Ò'..='Ö' | 'Ø' => 'O',
+        'Ù'..='Ü' => 'U',
+        'Ç' => 'C',
+        'Ñ' => 'N',
+        'Ý' => 'Y',
+        other => other,
+    };
+    match base {
+        'A' => [0x0e, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11],
+        'B' => [0x1e, 0x11, 0x11, 0x1e, 0x11, 0x11, 0x1e],
+        'C' => [0x0e, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0e],
+        'D' => [0x1e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1e],
+        'E' => [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x1f],
+        'F' => [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x10],
+        'G' => [0x0e, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0f],
+        'H' => [0x11, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11],
+        'I' => [0x0e, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0e],
+        'J' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0c],
+        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1f],
+        'M' => [0x11, 0x1b, 0x15, 0x15, 0x11, 0x11, 0x11],
+        'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+        'O' => [0x0e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e],
+        'P' => [0x1e, 0x11, 0x11, 0x1e, 0x10, 0x10, 0x10],
+        'Q' => [0x0e, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0d],
+        'R' => [0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11],
+        'S' => [0x0f, 0x10, 0x10, 0x0e, 0x01, 0x01, 0x1e],
+        'T' => [0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0a, 0x04],
+        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1b, 0x11],
+        'X' => [0x11, 0x11, 0x0a, 0x04, 0x0a, 0x11, 0x11],
+        'Y' => [0x11, 0x11, 0x0a, 0x04, 0x04, 0x04, 0x04],
+        'Z' => [0x1f, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1f],
+        '0' => [0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e],
+        '1' => [0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e],
+        '2' => [0x0e, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1f],
+        '3' => [0x1e, 0x01, 0x01, 0x0e, 0x01, 0x01, 0x1e],
+        '4' => [0x02, 0x06, 0x0a, 0x12, 0x1f, 0x02, 0x02],
+        '5' => [0x1f, 0x10, 0x1e, 0x01, 0x01, 0x11, 0x0e],
+        '6' => [0x06, 0x08, 0x10, 0x1e, 0x11, 0x11, 0x0e],
+        '7' => [0x1f, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0e, 0x11, 0x11, 0x0e, 0x11, 0x11, 0x0e],
+        '9' => [0x0e, 0x11, 0x11, 0x0f, 0x01, 0x02, 0x0c],
+        _ => [0x0e, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04],
+    }
+}
+
+/// A circle in the 48x48 design space, with its initials.
+struct Disc<'a> {
+    cx: f32,
+    cy: f32,
+    r: f32,
+    color: [u8; 3],
+    /// Outline drawn around the disc, in the backdrop color (0 = none).
+    ring: f32,
+    ring_color: [u8; 3],
+    initials: Option<&'a str>,
+    /// Height of the text in design units.
+    text_height: f32,
+}
+
+impl Disc<'_> {
+    /// The color at a design-space point, if this disc (or its ring) covers it.
+    fn sample(&self, x: f32, y: f32) -> Option<[u8; 3]> {
+        let d2 = (x - self.cx).powi(2) + (y - self.cy).powi(2);
+        if d2 > (self.r + self.ring).powi(2) {
+            return None;
+        }
+        if d2 > self.r * self.r {
+            return Some(self.ring_color);
+        }
+        if let Some(text) = self.initials {
+            if self.text_covers(text, x, y) {
+                return Some([255, 255, 255]);
+            }
+        }
+        Some(self.color)
+    }
+
+    fn text_covers(&self, text: &str, x: f32, y: f32) -> bool {
+        let chars: Vec<char> = text.chars().collect();
+        let cell = self.text_height / 7.0;
+        let columns = (chars.len() * 6 - 1) as f32;
+        let gx = (x - (self.cx - columns * cell / 2.0)) / cell;
+        let gy = (y - (self.cy - self.text_height / 2.0)) / cell;
+        if gx < 0.0 || gy < 0.0 || gy >= 7.0 || gx >= columns {
+            return false;
+        }
+        let (col, row) = (gx as usize, gy as usize);
+        if col % 6 == 5 {
+            return false;
+        }
+        chars
+            .get(col / 6)
+            .map(|c| (glyph(*c)[row] >> (4 - col % 6)) & 1 == 1)
+            .unwrap_or(false)
+    }
+}
+
+fn single(b: &Badge) -> Disc<'_> {
+    Disc {
+        cx: 24.0, cy: 24.0, r: 24.0, color: b.color, ring: 0.0, ring_color: b.color,
+        initials: Some(&b.initials), text_height: 19.0,
+    }
+}
+
+/// Renders the avatar as a square RGBA8 image of `size` pixels (4x4 samples per
+/// pixel; the edge pixels get partial alpha). Empty for [`Avatar::None`].
+fn rasterize(avatar: &Avatar, size: u32) -> Vec<u8> {
+    let mut shapes: Vec<Disc> = Vec::new();
+    match avatar {
+        Avatar::None => return Vec::new(),
+        Avatar::Single(badge) => shapes.push(single(badge)),
+        Avatar::Cluster(badges) if badges.len() < 2 => {
+            if let Some(badge) = badges.first() {
+                shapes.push(single(badge));
+            }
+        }
+        Avatar::Cluster(badges) => {
+            shapes.push(Disc {
+                cx: 24.0, cy: 24.0, r: 24.0, color: CLUSTER_BACKGROUND, ring: 0.0,
+                ring_color: CLUSTER_BACKGROUND, initials: None, text_height: 0.0,
+            });
+            let spots: &[(f32, f32)] = if badges.len() == 2 {
+                &[(15.5, 24.0), (32.5, 24.0)]
+            } else {
+                &[(17.0, 19.0), (31.0, 19.0), (24.0, 31.0)]
+            };
+            for (badge, (cx, cy)) in badges.iter().zip(spots) {
+                shapes.push(Disc {
+                    cx: *cx, cy: *cy, r: 10.5, color: badge.color, ring: 1.5,
+                    ring_color: CLUSTER_BACKGROUND, initials: Some(&badge.initials), text_height: 7.0,
+                });
+            }
+        }
+    }
+    const SUB: u32 = 4;
+    let scale = 48.0 / (size * SUB) as f32;
+    let mut out = Vec::with_capacity((size * size * 4) as usize);
+    for py in 0..size {
+        for px in 0..size {
+            let (mut sum, mut covered) = ([0u32; 3], 0u32);
+            for sy in 0..SUB {
+                for sx in 0..SUB {
+                    let x = ((px * SUB + sx) as f32 + 0.5) * scale;
+                    let y = ((py * SUB + sy) as f32 + 0.5) * scale;
+                    if let Some(c) = shapes.iter().rev().find_map(|s| s.sample(x, y)) {
+                        covered += 1;
+                        for i in 0..3 {
+                            sum[i] += u32::from(c[i]);
+                        }
+                    }
+                }
+            }
+            if covered == 0 {
+                out.extend_from_slice(&[0, 0, 0, 0]);
+            } else {
+                let alpha = (covered * 255 + SUB * SUB / 2) / (SUB * SUB);
+                out.extend_from_slice(&[
+                    (sum[0] / covered) as u8, (sum[1] / covered) as u8, (sum[2] / covered) as u8, alpha as u8,
+                ]);
+            }
+        }
+    }
+    out
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for b in bytes {
+        crc ^= u32::from(*b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let mut body = kind.to_vec();
+    body.extend_from_slice(data);
+    out.extend_from_slice(&body);
+    out.extend_from_slice(&crc32(&body).to_be_bytes());
+}
+
+/// Encodes RGBA8 pixels as a PNG, using uncompressed ("stored") deflate blocks:
+/// a few tens of KB per avatar, and no compression dependency.
+fn encode_png(rgba: &[u8], size: u32) -> Vec<u8> {
+    let stride = size as usize * 4;
+    let mut raw = Vec::with_capacity(rgba.len() + size as usize);
+    for row in rgba.chunks(stride) {
+        raw.push(0); // filter: none
+        raw.extend_from_slice(row);
+    }
+    let mut z = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
+    for (i, block) in blocks.iter().enumerate() {
+        z.push(u8::from(i + 1 == blocks.len()));
+        z.extend_from_slice(&(block.len() as u16).to_le_bytes());
+        z.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
+        z.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in &raw {
+        a = (a + u32::from(*byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+
+    let mut header = Vec::new();
+    header.extend_from_slice(&size.to_be_bytes());
+    header.extend_from_slice(&size.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]); // 8 bit, RGBA
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    png_chunk(&mut png, b"IHDR", &header);
+    png_chunk(&mut png, b"IDAT", &z);
+    png_chunk(&mut png, b"IEND", &[]);
+    png
+}
+
+/// The avatar as PNG bytes of `size` x `size` pixels; `None` for no avatar.
+pub fn avatar_png(avatar: &Avatar, size: u32) -> Option<Vec<u8>> {
+    let pixels = rasterize(avatar, size);
+    (!pixels.is_empty()).then(|| encode_png(&pixels, size))
+}
+
+/// The cache file name: a stable hash of what is drawn.
+fn cache_name(avatar: &Avatar) -> Option<String> {
+    let badges: Vec<&Badge> = match avatar {
+        Avatar::None => return None,
+        Avatar::Single(b) => vec![b],
+        Avatar::Cluster(bs) => bs.iter().collect(),
+    };
+    let mut key = format!("v1|{}|{}", matches!(avatar, Avatar::Cluster(_)), AVATAR_SIZE);
+    for b in badges {
+        key.push_str(&format!("|{}:{:02x}{:02x}{:02x}", b.initials, b.color[0], b.color[1], b.color[2]));
+    }
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in key.bytes() {
+        h ^= u64::from(byte);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Some(format!("{h:016x}.png"))
+}
+
+/// Removes the oldest `.png` files in `dir` beyond `keep`.
+pub fn prune_avatars(dir: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "png"))
+        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), p))
+        .collect();
+    if files.len() <= keep {
+        return;
+    }
+    files.sort();
+    let excess = files.len() - keep;
+    for (_, path) in files.into_iter().take(excess) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Writes the avatar PNG into `dir` unless cached, prunes the cache and returns
+/// the file path (`None` for no avatar or when it cannot be written).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn cached_avatar(dir: &Path, avatar: &Avatar) -> Option<PathBuf> {
+    let path = dir.join(cache_name(avatar)?);
+    if !path.exists() {
+        let png = avatar_png(avatar, AVATAR_SIZE)?;
+        std::fs::create_dir_all(dir).ok()?;
+        crate::store::write_atomic(&path, &png).ok()?;
+        prune_avatars(dir, MAX_CACHED_AVATARS);
+    }
+    Some(path)
+}
+
+/// `%LOCALAPPDATA%\<identifier>\avatars` (the system temp folder without it).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn avatar_dir(identifier: &str) -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join(identifier).join("avatars")
+}
+
+#[cfg(test)]
+mod avatar_tests {
+    use super::tests::TempDir;
+    use super::*;
+
+    #[test]
+    fn avatar_colors_are_deterministic_and_mirror_the_interface() {
+        assert_eq!(avatar_color("ana@x.org"), avatar_color("  ANA@x.org "));
+        assert!(PALETTE.contains(&avatar_color("someone@else.org")));
+        // FNV-1a of "a" is 0xe40c292c; 0xe40c292c % 12 = 4 (src/lib/avatar.ts).
+        assert_eq!(hash_utf16("a"), 0xe40c_292c);
+        assert_eq!(avatar_color("a"), PALETTE[4]);
+    }
+
+    #[test]
+    fn initials_follow_the_interface_rules() {
+        assert_eq!(initials("Grace Brewster Hopper", "g@x.org"), "GH");
+        assert_eq!(initials("ana", "a@x.org"), "A");
+        assert_eq!(initials("  ", "maria.lopez@x.org"), "ML");
+        assert_eq!(initials("\"Óscar\"", "o@x.org"), "Ó");
+        assert_eq!(initials("", ""), "?");
+        assert_eq!(badge_for("ana@x.org", "ana@x.org").initials, "A");
+    }
+
+    fn png_size(png: &[u8]) -> (u32, u32) {
+        (u32::from_be_bytes(png[16..20].try_into().unwrap()), u32::from_be_bytes(png[20..24].try_into().unwrap()))
+    }
+
+    #[test]
+    fn a_single_avatar_is_a_valid_png_of_the_requested_size() {
+        let avatar = Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"));
+        let png = avatar_png(&avatar, 64).unwrap();
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(png_size(&png), (64, 64));
+        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+        assert_eq!(&png[png.len() - 12..png.len() - 8], &[0, 0, 0, 0]);
+        assert_eq!(png_size(&avatar_png(&avatar, 96).unwrap()), (96, 96));
+        assert!(avatar_png(&Avatar::None, 64).is_none());
+    }
+
+    #[test]
+    fn the_rendered_circle_is_colored_inside_and_transparent_in_the_corners() {
+        let badge = badge_for("Ana Ruiz", "ana@x.org");
+        let pixels = rasterize(&Avatar::Single(badge.clone()), 48);
+        assert_eq!(pixels.len(), 48 * 48 * 4);
+        assert_eq!(pixels[3], 0, "corner is transparent");
+        // Left edge of the circle at mid height: solid and in the sender's color.
+        let mid = (24 * 48 + 3) * 4;
+        assert_eq!(&pixels[mid..mid + 4], &[badge.color[0], badge.color[1], badge.color[2], 255]);
+        // Some pixel is the white of the initials.
+        assert!(pixels.chunks(4).any(|p| p == [255, 255, 255, 255]));
+    }
+
+    #[test]
+    fn a_cluster_draws_a_grey_backdrop_with_the_senders_circles() {
+        let badges = vec![badge_for("A B", "a@x.org"), badge_for("C D", "c@x.org"), badge_for("E F", "e@x.org")];
+        let png = avatar_png(&Avatar::Cluster(badges.clone()), 96).unwrap();
+        assert_eq!(png_size(&png), (96, 96));
+        let pixels = rasterize(&Avatar::Cluster(badges.clone()), 96);
+        let at = |x: usize, y: usize| &pixels[(y * 96 + x) * 4..(y * 96 + x) * 4 + 4];
+        assert_eq!(at(2, 48)[..3].to_vec(), CLUSTER_BACKGROUND.to_vec());
+        // The first circle's centre (17,19 of 48) is not covered by its initials' gap row.
+        assert!(badges.iter().any(|b| (0..96).any(|x| at(x, 38)[..3] == b.color[..])));
+    }
+
+    #[test]
+    fn avatars_are_cached_by_content_and_pruned_to_the_newest() {
+        let dir = TempDir::new();
+        let avatars = dir.0.join("avatars");
+        let one = Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"));
+        let path = cached_avatar(&avatars, &one).unwrap();
+        assert_eq!(cached_avatar(&avatars, &one).unwrap(), path);
+        assert_eq!(&std::fs::read(&path).unwrap()[..4], &[0x89, b'P', b'N', b'G']);
+        assert_ne!(cached_avatar(&avatars, &Avatar::Single(badge_for("Bob Z", "bob@x.org"))).unwrap(), path);
+        assert!(cached_avatar(&avatars, &Avatar::None).is_none());
+
+        let old = std::time::SystemTime::UNIX_EPOCH;
+        for i in 0..5u64 {
+            let p = avatars.join(format!("old{i}.png"));
+            std::fs::write(&p, b"x").unwrap();
+            let file = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+            file.set_modified(old + std::time::Duration::from_secs(i + 1)).unwrap();
+        }
+        std::fs::write(avatars.join("keep.txt"), b"x").unwrap();
+        prune_avatars(&avatars, 3);
+        let mut left: Vec<String> = std::fs::read_dir(&avatars)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".png"))
+            .collect();
+        left.sort();
+        assert_eq!(left.len(), 3);
+        for gone in ["old0.png", "old1.png", "old2.png", "old3.png"] {
+            assert!(!left.contains(&gone.to_string()), "{gone} is the oldest and is removed");
+        }
+        assert!(left.contains(&"old4.png".to_string()));
+        assert!(avatars.join("keep.txt").exists());
+        assert!(path.exists(), "the newest files survive");
     }
 }

@@ -18,6 +18,7 @@ pub mod notifications;
 pub mod oauth;
 pub mod paging;
 pub mod preview;
+pub mod rules;
 pub mod sanitize;
 pub mod search;
 pub mod signature_images;
@@ -158,6 +159,7 @@ pub fn run() {
             app.manage(trusted::TrustedSenders::new(&dir));
             app.manage(signatures::SignatureStore::new(&dir));
             app.manage(identities::IdentityStore::new(&dir));
+            app.manage(rules::RuleStore::new(&dir));
             let account_ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
             let secrets: Arc<dyn keychain::SecretStore> = Arc::new(keychain::KeyringStore);
             // Encrypted header index; its key lives in the OS credential store.
@@ -256,6 +258,11 @@ pub fn run() {
             commands::list_identities,
             commands::save_identity,
             commands::delete_identity,
+            commands::list_rules,
+            commands::save_rule,
+            commands::delete_rule,
+            commands::reorder_rules,
+            commands::apply_rule_now,
             commands::list_signatures,
             commands::save_signature,
             commands::delete_signature,

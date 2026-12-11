@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
+use async_imap::imap_proto::{MailboxDatum, Response, Status};
 use async_imap::types::{Fetch, Flag, Mailbox, NameAttribute};
+use std::cmp::Reverse;
 use async_imap::{Authenticator, Client, Session};
 use futures::TryStreamExt;
 use tokio::net::TcpStream;
@@ -216,7 +218,7 @@ async fn mutate_folder_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpi
     Ok(())
 }
 
-pub async fn list_folders(session: &mut ImapSession) -> AppResult<Vec<Folder>> {
+pub async fn list_folders<S: crate::drafts::Stream>(session: &mut Session<S>) -> AppResult<Vec<Folder>> {
     let names: Vec<_> = session.list(Some(""), Some("*")).await?.try_collect().await?;
     let mut folders: Vec<Folder> = names
         .iter()
@@ -614,7 +616,7 @@ pub async fn highest_uid<S: crate::drafts::Stream>(session: &mut Session<S>) -> 
 
 /// What the watcher fetches for new mail: the envelope plus the first bytes
 /// for the notification preview (`BODY.PEEK` never sets \Seen).
-pub const NEW_MAIL_ITEMS: &str = "(UID ENVELOPE BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)] BODY.PEEK[TEXT]<0.4096>)";
+pub const NEW_MAIL_ITEMS: &str = "(UID FLAGS ENVELOPE BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)] BODY.PEEK[TEXT]<0.4096>)";
 
 /// Envelopes and previews of the messages above `last_seen` in the selected folder.
 pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_seen: u32) -> AppResult<Vec<NewMessage>> {
@@ -624,12 +626,17 @@ pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_
         .iter()
         .filter_map(|f| {
             let uid = f.uid?;
+            if is_deleted(f) {
+                return None;
+            }
             let envelope = f.envelope();
+            let from = addresses(envelope.and_then(|e| e.from.as_ref()));
             Some((
                 uid,
                 NewMessage {
                     uid,
-                    from: sender_label(&addresses(envelope.and_then(|e| e.from.as_ref()))),
+                    from: sender_label(&from),
+                    email: from.first().map(|a| a.email.clone()).unwrap_or_default(),
                     subject: envelope
                         .and_then(|e| e.subject.as_deref())
                         .map(decode_header_value)
@@ -645,6 +652,92 @@ pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_
         .filter_map(|uid| found.remove(&uid))
         .collect();
     Ok(fresh)
+}
+
+/// Whether a message is marked `\Deleted` (waiting for an expunge): rules and
+/// notifications treat it as gone.
+fn is_deleted(fetch: &Fetch) -> bool {
+    fetch.flags().any(|f| f == Flag::Deleted)
+}
+
+/// The sender, recipients and subject of messages, for evaluating rules
+/// (messages marked `\Deleted` are left out).
+pub async fn fetch_rule_facts<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    uids: &[u32],
+) -> AppResult<std::collections::HashMap<u32, crate::rules::Facts>> {
+    let mut out = std::collections::HashMap::new();
+    for chunk in uids.chunks(200) {
+        let fetches: Vec<Fetch> = session.uid_fetch(uid_set(chunk)?, "(UID FLAGS ENVELOPE)").await?.try_collect().await?;
+        for f in &fetches {
+            let Some(uid) = f.uid else { continue };
+            if is_deleted(f) {
+                continue;
+            }
+            let envelope = f.envelope();
+            out.insert(
+                uid,
+                crate::rules::Facts {
+                    from: addresses(envelope.and_then(|e| e.from.as_ref())),
+                    to: addresses(envelope.and_then(|e| e.to.as_ref())),
+                    subject: envelope
+                        .and_then(|e| e.subject.as_deref())
+                        .map(decode_header_value)
+                        .unwrap_or_default(),
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// The newest `limit` UIDs in `folder` matching a complete SEARCH program
+/// (newest first), with the UIDVALIDITY of the selection they were found in.
+/// Only `limit` UIDs are kept and sorted, however many the server reports.
+pub async fn search_uids<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    criteria: &str,
+    limit: usize,
+) -> AppResult<(Vec<u32>, Option<u32>)> {
+    let mailbox = session.select(folder).await?;
+    // Read the answer response by response, keeping only the newest `limit`.
+    let tag = session.run_command(format!("UID SEARCH {criteria}")).await?;
+    let mut newest = std::collections::BinaryHeap::with_capacity(limit.saturating_add(1).min(1024));
+    loop {
+        let response = session
+            .read_response()
+            .await
+            .map_err(async_imap::error::Error::Io)?
+            .ok_or(async_imap::error::Error::ConnectionLost)?;
+        match response.parsed() {
+            Response::MailboxData(MailboxDatum::Search(ids)) => {
+                ids.iter().for_each(|id| keep_newest(&mut newest, limit, *id));
+            }
+            Response::Done { tag: done, status, outcome } if *done == tag => {
+                return match status {
+                    Status::Ok => {
+                        let mut uids: Vec<u32> = newest.into_iter().map(|Reverse(uid)| uid).collect();
+                        uids.sort_unstable_by(|a, b| b.cmp(a));
+                        Ok((uids, mailbox.uid_validity))
+                    }
+                    _ => Err(AppError::Imap(outcome.information.as_deref().unwrap_or("the search was refused").to_string())),
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Adds `uid` to a min-heap holding the `limit` largest UIDs seen so far.
+fn keep_newest(heap: &mut std::collections::BinaryHeap<Reverse<u32>>, limit: usize, uid: u32) {
+    if limit == 0 {
+        return;
+    }
+    heap.push(Reverse(uid));
+    if heap.len() > limit {
+        heap.pop();
+    }
 }
 
 /// Server-side search for a fixed flag keyword (`UNSEEN` or `FLAGGED`).
@@ -958,19 +1051,48 @@ pub async fn set_flag(
     flag: &str,
     enabled: bool,
 ) -> AppResult<()> {
+    set_flag_on(session, folder, uids, flag, enabled).await
+}
+
+pub async fn set_flag_on<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    uids: &[u32],
+    flag: &str,
+    enabled: bool,
+) -> AppResult<()> {
+    set_flag_checked(session, folder, uids, flag, enabled, None).await
+}
+
+/// Selects `folder` and, when `expected` is given, refuses to go on unless its
+/// UIDVALIDITY is still that value: the UIDs were chosen under it.
+async fn select_bound<S: crate::drafts::Stream>(session: &mut Session<S>, folder: &str, expected: Option<u32>) -> AppResult<()> {
+    let mailbox = session.select(folder).await?;
+    match expected {
+        Some(expected) => validity_matches(expected, mailbox.uid_validity),
+        None => Ok(()),
+    }
+}
+
+/// [`set_flag_on`] bound to the UIDVALIDITY the UIDs were chosen under.
+pub async fn set_flag_checked<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    uids: &[u32],
+    flag: &str,
+    enabled: bool,
+    expected_validity: Option<u32>,
+) -> AppResult<()> {
     let flag = match flag {
         "seen" => "\\Seen",
         "flagged" => "\\Flagged",
         "answered" => "\\Answered",
         other => return Err(AppError::Invalid(format!("Unknown flag: {other}"))),
     };
-    session.select(folder).await?;
+    select_bound(session, folder, expected_validity).await?;
     let op = if enabled { "+FLAGS.SILENT" } else { "-FLAGS.SILENT" };
-    let _: Vec<Fetch> = session
-        .uid_store(uid_set(uids)?, format!("{op} ({flag})"))
-        .await?
-        .try_collect()
-        .await?;
+    // The STORE response stream hides a tagged NO; check the completion instead.
+    session.run_command_and_check_ok(format!("UID STORE {} {op} ({flag})", uid_set(uids)?)).await?;
     Ok(())
 }
 
@@ -983,25 +1105,57 @@ pub async fn move_messages(
     move_messages_on(session, folder, uids, target).await
 }
 
-async fn move_messages_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug>(
+pub async fn move_messages_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug>(
     session: &mut Session<S>, folder: &str, uids: &[u32], target: &str,
 ) -> AppResult<()> {
-    let set = uid_set(uids)?;
-    let caps = session.capabilities().await?;
+    move_messages_checked(session, folder, uids, target, None).await.map_err(|e| match e {
+        MoveError::Failed(e) | MoveError::MarkedDeleted(e) => e,
+    })
+}
+
+/// Why a move did not complete.
+#[derive(Debug)]
+pub enum MoveError {
+    /// Nothing was removed from the source folder.
+    Failed(AppError),
+    /// The messages were copied and marked `\Deleted` in the source folder,
+    /// but the targeted EXPUNGE failed: they are copied, not yet gone.
+    MarkedDeleted(AppError),
+}
+
+/// [`move_messages_on`] bound to the UIDVALIDITY the UIDs were chosen under
+/// (checked before any COPY, STORE or MOVE). A failed EXPUNGE after a
+/// successful COPY and STORE is [`MoveError::MarkedDeleted`].
+pub async fn move_messages_checked<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    uids: &[u32],
+    target: &str,
+    expected_validity: Option<u32>,
+) -> Result<(), MoveError> {
+    let set = uid_set(uids).map_err(MoveError::Failed)?;
+    let caps = session.capabilities().await.map_err(|e| MoveError::Failed(e.into()))?;
     // Never use a mailbox-wide EXPUNGE for moves: it could delete other clients'
     // unrelated messages. Refuse before COPY if targeted expunge is unavailable.
     if !caps.has_str("MOVE") && !caps.has_str("UIDPLUS") {
-        return Err(AppError::Imap("Moving messages requires server MOVE or UIDPLUS support".into()));
+        return Err(MoveError::Failed(AppError::Imap("Moving messages requires server MOVE or UIDPLUS support".into())));
     }
-    session.select(folder).await?;
+    select_bound(session, folder, expected_validity).await.map_err(MoveError::Failed)?;
     if caps.has_str("MOVE") {
-        session.uid_mv(&set, target).await?;
+        session.uid_mv(&set, target).await.map_err(|e| MoveError::Failed(e.into()))?;
     } else {
-        session.uid_copy(&set, target).await?;
+        session.uid_copy(&set, target).await.map_err(|e| MoveError::Failed(e.into()))?;
         // uid_store's response stream does not propagate a tagged NO reliably.
         // Check the completion before issuing the irreversible expunge.
-        session.run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)")).await?;
-        let _: Vec<_> = session.uid_expunge(&set).await?.try_collect().await?;
+        session
+            .run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)"))
+            .await
+            .map_err(|e| MoveError::Failed(e.into()))?;
+        // The expunge stream hides a tagged NO as well, so check the completion.
+        session
+            .run_command_and_check_ok(format!("UID EXPUNGE {set}"))
+            .await
+            .map_err(|e| MoveError::MarkedDeleted(e.into()))?;
     }
     Ok(())
 }
@@ -1052,6 +1206,21 @@ pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> AppResult<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_newest_holds_only_the_largest_uids_while_streaming() {
+        let mut heap = std::collections::BinaryHeap::new();
+        for uid in [5, 1, 9, 3, 7, 2, 8] {
+            keep_newest(&mut heap, 3, uid);
+            assert!(heap.len() <= 3, "never more than the limit");
+        }
+        let mut kept: Vec<u32> = heap.into_iter().map(|Reverse(u)| u).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [7, 8, 9]);
+        let mut none = std::collections::BinaryHeap::new();
+        keep_newest(&mut none, 0, 4);
+        assert!(none.is_empty());
+    }
 
     async fn folder_transcript(caps: &str, list_status: &str, mutation: crate::folder_management::Mutation<'_>) -> (AppResult<()>, Vec<String>) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

@@ -13,6 +13,8 @@
   import { accountColor, avatarColor, initials } from "#lib/avatar";
   import { groupByDate } from "#lib/date-groups";
   import { view } from "#lib/view.svelte";
+  import { ui } from "#lib/ui.svelte";
+  import { seedFromMessage } from "#lib/rules";
   import { activeFilterCount, defaultOptions, hasCriteria, loadScope, MAX_SEARCH_RESULTS, saveScope, toFilters } from "#lib/search-all";
   import type { SearchScope } from "#lib/types";
   import SearchFilters from "./SearchFilters.svelte";
@@ -114,6 +116,7 @@
       ...g.targets.map((t) => ({ label: t.label, icon: t.icon, run: () => void mail.moveSelected(t.accountId, t.path, rows) })),
     ]);
     const [row] = rows;
+    const ruleSeed = one && messages[0] ? seedFromMessage(messages[0], mail.current?.accountId ?? null) : null;
     return [
       { label: tr("Reply", "Responder"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "reply") },
       { label: tr("Reply all", "Responder a todos"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "replyAll") },
@@ -131,6 +134,7 @@
         submenu: targets,
         emptyLabel: tr("No folders", "Sin carpetas"),
       },
+      { label: tr("Create rule…", "Crear regla…"), icon: "settings", disabled: !ruleSeed, run: () => { if (ruleSeed) ui.ruleSeed = ruleSeed; } },
       { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, separator: true, run: () => mail.requestDelete(row) },
     ];
   }

@@ -88,7 +88,9 @@ fn filter_attribute<'u>(
     images: Images,
     seen_remote: &AtomicBool,
 ) -> Option<Cow<'u, str>> {
-    let trimmed = value.trim();
+    // HTML strips only ASCII whitespace around URL attributes; a trailing
+    // non-breaking space is part of the address and must survive.
+    let trimmed = value.trim_matches(|c: char| c.is_ascii_whitespace());
     let lower = trimmed.to_ascii_lowercase();
     match (element, attribute) {
         ("img", "src") if lower.starts_with("data:") => Some(Cow::Borrowed(value)),
@@ -183,6 +185,12 @@ pub fn text_to_html(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_trailing_non_breaking_space_in_a_signature_image_address_is_kept() {
+        let out = super::sanitize_signature_html("<img src=\"https://cdn.example/logo.png\u{a0}\">");
+        assert!(out.contains("logo.png\u{a0}") || out.contains("logo.png&nbsp;") || out.contains("logo.png%C2%A0"), "{out}");
+    }
+
     use super::*;
 
     #[test]

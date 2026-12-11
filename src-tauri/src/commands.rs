@@ -22,8 +22,13 @@ use crate::model::{
 use crate::notifications::NotificationSettings;
 use crate::language::Language;
 use crate::oauth::{self, GoogleClient};
+<<<<<<< HEAD
 use crate::signature_images::{self, ImageFailure, LocalImage};
 use crate::signatures::{DefaultScope, OptimizeSummary, Signature, SignatureStore, Signatures};
+=======
+use crate::rules::{ApplyResult, Rule, RuleList, RuleStore};
+use crate::signatures::{DefaultScope, Signature, SignatureStore, Signatures};
+>>>>>>> origin/main
 use crate::smtp;
 use crate::state::AppState;
 use crate::trusted::TrustedSenders;
@@ -149,12 +154,16 @@ pub async fn remove_account(
     state: State<'_, AppState>,
     signatures: State<'_, SignatureStore>,
     identities: State<'_, IdentityStore>,
+    rules: State<'_, RuleStore>,
     watchers: State<'_, Watchers>,
     cache: State<'_, CacheStore>,
     account_id: String,
 ) -> AppResult<()> {
     state.remove_account(&account_id).await?;
     watchers.stop(&account_id);
+    if let Err(e) = rules.forget_account(&account_id) {
+        eprintln!("mindy: could not clear account rules: {e}");
+    }
     if let Err(e) = signatures.forget_account(&account_id) {
         // The account is already gone; a stale default is harmless.
         eprintln!("mindy: could not clear the signature default: {e}");
@@ -468,7 +477,7 @@ pub fn send_test_notification(
         Locale::En => ("Mindy", "Test notification: notifications are working."),
         Locale::Es419 => ("Mindy", "Notificación de prueba: las notificaciones funcionan."),
     };
-    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound() };
+    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None };
     crate::notifications::show_logged(&app, "-", 0, &notice)
         .map_err(|e| AppError::Invalid(format!("Could not show the notification: {e}")))
 }
@@ -883,6 +892,53 @@ pub async fn save_identity(state: State<'_, AppState>, store: State<'_, Identity
 pub async fn delete_identity(state: State<'_, AppState>, store: State<'_, IdentityStore>, account_id: String, id: String) -> AppResult<()> {
     state.account(&account_id).await?;
     store.delete(&account_id, &id)
+}
+
+#[tauri::command]
+pub async fn list_rules(state: State<'_, AppState>, store: State<'_, RuleStore>, account_id: String) -> AppResult<RuleList> {
+    state.account(&account_id).await?;
+    store.list_all(&account_id)
+}
+
+#[tauri::command]
+pub async fn save_rule(state: State<'_, AppState>, store: State<'_, RuleStore>, rule: Rule) -> AppResult<Rule> {
+    state.account(&rule.account_id).await?;
+    store.save(rule)
+}
+
+#[tauri::command]
+pub async fn delete_rule(state: State<'_, AppState>, store: State<'_, RuleStore>, account_id: String, id: String) -> AppResult<()> {
+    state.account(&account_id).await?;
+    store.delete(&account_id, &id)
+}
+
+#[tauri::command]
+pub async fn reorder_rules(
+    state: State<'_, AppState>,
+    store: State<'_, RuleStore>,
+    account_id: String,
+    ids: Vec<String>,
+) -> AppResult<Vec<Rule>> {
+    state.account(&account_id).await?;
+    store.reorder(&account_id, &ids)
+}
+
+/// Runs one rule on the messages currently in the account's INBOX.
+#[tauri::command]
+pub async fn apply_rule_now(
+    state: State<'_, AppState>,
+    store: State<'_, RuleStore>,
+    rule_id: String,
+) -> AppResult<ApplyResult> {
+    let rule = store.find(&rule_id)?;
+    let lock = store.account_lock(&rule.account_id);
+    state
+        .with_session_once(&rule.account_id, |s| {
+            let rule = rule.clone();
+            let lock = lock.clone();
+            Box::pin(async move { crate::rules::apply_now(s, &rule, &lock).await })
+        })
+        .await
 }
 
 #[tauri::command]

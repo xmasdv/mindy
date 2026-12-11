@@ -13,6 +13,7 @@ import type {
   MessageSummary,
   NewPasswordAccount,
   OutgoingMessage,
+  Rule,
   Signature,
   SignaturesData,
   UnifiedPage,
@@ -57,6 +58,48 @@ let nextIdentity = 0;
 function identityAccount(id: string): Identity[] {
   if (!accounts.some((a) => a.id === id)) throw "Account not found";
   return identities.get(id) ?? [];
+}
+
+// Browser preview only: rules in memory, evaluated like src-tauri/src/rules.rs.
+const rules = new Map<string, Rule[]>();
+let nextRule = 0;
+function ruleAccount(id: string): Rule[] {
+  if (!accounts.some((a) => a.id === id)) throw "Account not found";
+  return rules.get(id) ?? [];
+}
+
+function normalizeRule(input: Rule): Rule {
+  const control = /[\x00-\x1f\x7f]/;
+  const rule: Rule = {
+    ...input,
+    name: input.name.trim(),
+    conditions: input.conditions.map((c) => ({ ...c, value: c.value.trim() })),
+    actions: input.actions.map((a) => (a.type === "move" ? { ...a, folder: a.folder.trim() } : { ...a })),
+  };
+  if (!rule.accountId.trim()) throw "A rule needs an account";
+  if (!rule.name || rule.name.length > 100 || control.test(rule.name)) throw "Give the rule a name (up to 100 characters)";
+  if (!rule.conditions.length || rule.conditions.length > 10) throw "A rule needs between 1 and 10 conditions";
+  if (rule.conditions.some((c) => !c.value || c.value.length > 256 || control.test(c.value))) throw "Every condition needs a value (up to 256 characters)";
+  if (!rule.actions.length || rule.actions.length > 10) throw "A rule needs between 1 and 10 actions";
+  if (rule.actions.some((a) => a.type === "move" && (!a.folder || a.folder.length > 256 || control.test(a.folder)))) throw "Choose the folder to move to";
+  return rule;
+}
+
+function ruleMatches(rule: Rule, m: MessageSummary): boolean {
+  const people = (list: Address[]) => list.flatMap((a) => (a.name?.trim() ? [a.email, a.name] : [a.email]));
+  const emails = (list: Address[]) => list.map((a) => a.email);
+  const texts = (field: string) => {
+    if (field === "subject") return [m.subject];
+    if (field === "fromAddress") return emails(m.from);
+    if (field === "toAddress") return emails(m.to);
+    return people(field === "from" ? m.from : m.to);
+  };
+  const test = (c: Rule["conditions"][number]) => {
+    const wanted = c.value.trim().toLowerCase();
+    const exact = c.field === "fromAddress" || c.field === "toAddress";
+    return texts(c.field).some((t) => (c.op === "equals" || exact ? t.trim().toLowerCase() === wanted : t.toLowerCase().includes(wanted)));
+  };
+  return rule.conditions.length > 0 && (rule.match === "all" ? rule.conditions.every(test) : rule.conditions.some(test));
 }
 
 function foldersFor(): Folder[] {
@@ -251,6 +294,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const i = accounts.findIndex((a) => a.id === args.accountId);
       if (i >= 0) accounts.splice(i, 1);
       identities.delete(str(args, "accountId"));
+      rules.delete(str(args, "accountId"));
       return null;
     }
     case "list_folders":
@@ -575,6 +619,56 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       if (index < 0) throw "Identity not found";
       list.splice(index, 1);
       return null;
+    }
+    case "list_rules":
+      return { rules: structuredClone(ruleAccount(str(args, "accountId"))), invalid: [] };
+    case "save_rule": {
+      const rule = normalizeRule(args.rule as Rule);
+      const list = ruleAccount(rule.accountId);
+      if (!rule.id) {
+        const created = { ...rule, id: `mock-rule-${++nextRule}` };
+        rules.set(rule.accountId, [...list, created]);
+        return structuredClone(created);
+      }
+      const index = list.findIndex((r) => r.id === rule.id);
+      if (index < 0) throw "Rule not found";
+      list[index] = rule;
+      return structuredClone(rule);
+    }
+    case "delete_rule": {
+      const accountId = str(args, "accountId");
+      const list = ruleAccount(accountId);
+      if (!list.some((r) => r.id === args.id)) throw "Rule not found";
+      rules.set(accountId, list.filter((r) => r.id !== args.id));
+      return null;
+    }
+    case "reorder_rules": {
+      const accountId = str(args, "accountId");
+      const list = ruleAccount(accountId);
+      const ids = args.ids as string[];
+      if (new Set(ids).size !== ids.length || ids.length !== list.length || ids.some((id) => !list.some((r) => r.id === id))) {
+        throw "The new order must list every rule once";
+      }
+      const ordered = ids.map((id) => list.find((r) => r.id === id)!);
+      rules.set(accountId, ordered);
+      return structuredClone(ordered);
+    }
+    case "apply_rule_now": {
+      const rule = [...rules.values()].flat().find((r) => r.id === args.ruleId);
+      if (!rule) throw "Rule not found";
+      const inbox = folderMessages(rule.accountId, "INBOX");
+      const hits = inbox.filter((m) => ruleMatches(rule, m));
+      const move = rule.actions.find((a) => a.type === "move" || a.type === "junk");
+      const target = move?.type === "move" ? move.folder : move?.type === "junk" ? "Junk" : null;
+      for (const m of hits) {
+        if (rule.actions.some((a) => a.type === "markRead")) m.seen = true;
+        if (rule.actions.some((a) => a.type === "flag")) m.flagged = true;
+      }
+      if (target && target !== "INBOX") {
+        store.set(`${rule.accountId}|INBOX`, inbox.filter((m) => !hits.includes(m)));
+        folderMessages(rule.accountId, target).push(...hits.map((m) => ({ ...m, uid: nextUid++ })));
+      }
+      return { matched: hits.length, moved: target && target !== "INBOX" ? hits.length : 0, markedDeleted: 0, errors: [] };
     }
     case "list_signatures":
       return structuredClone(signatureData);

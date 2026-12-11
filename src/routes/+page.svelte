@@ -5,6 +5,7 @@
   import MessageList from "#lib/components/MessageList.svelte";
   import Reader from "#lib/components/Reader.svelte";
   import SettingsDialog from "#lib/components/SettingsDialog.svelte";
+  import CreateRuleDialog from "#lib/components/CreateRuleDialog.svelte";
   import Sidebar from "#lib/components/Sidebar.svelte";
   import Toasts from "#lib/components/Toasts.svelte";
   import Welcome from "#lib/components/Welcome.svelte";
@@ -112,7 +113,7 @@
   function onkeydown(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
     const modalOpen =
-      !!mail.compose || mail.addAccountOpen || ui.settingsOpen || ui.shortcutsOpen || !!document.querySelector("dialog[open]");
+      !!mail.compose || mail.addAccountOpen || ui.settingsOpen || ui.shortcutsOpen || !!ui.ruleSeed || !!document.querySelector("dialog[open]");
     const target = event.target as HTMLElement | null;
     const typing = isEditable(target);
     const match = matchShortcut(event, { typing, modalOpen }, keyboard.preset);
@@ -255,6 +256,12 @@
 
 {#if ui.settingsOpen}
   <SettingsDialog onclose={() => (ui.settingsOpen = false)} />
+{/if}
+
+{#if ui.ruleSeed}
+  {#key ui.ruleSeed}
+    <CreateRuleDialog seed={ui.ruleSeed} onclose={() => (ui.ruleSeed = null)} />
+  {/key}
 {/if}
 
 {#if ui.shortcutsOpen}

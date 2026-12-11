@@ -265,10 +265,17 @@ pub struct ImageReplacement {
 }
 
 fn is_data_image(src: &str) -> bool {
+    let src = ascii_trim(src);
     src.get(..11).is_some_and(|p| p.eq_ignore_ascii_case("data:image/"))
 }
 
+/// Leading/trailing ASCII whitespace only, as HTML does for URL attributes.
+fn ascii_trim(src: &str) -> &str {
+    src.trim_matches(|c: char| c.is_ascii_whitespace())
+}
+
 fn is_remote(src: &str) -> bool {
+    let src = ascii_trim(src);
     let lower = src.get(..8).unwrap_or(src).to_ascii_lowercase();
     lower.starts_with("https://") || lower.starts_with("http://")
 }
@@ -606,6 +613,14 @@ pub async fn embed_images(html: &str, skip: &[String]) -> ImageReport {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sources_are_classified_on_an_ascii_trimmed_view_but_keyed_exactly() {
+        let html = "<img src=\" http://cdn.example/logo.png\"><img src=\"https://cdn.example/a.png\u{a0}\">";
+        assert_eq!(collect_sources(html), vec![" http://cdn.example/logo.png".to_string(), "https://cdn.example/a.png\u{a0}".to_string()]);
+        assert!(is_remote(" http://x.example/a.png"));
+        assert!(!is_remote("\u{a0}http://x.example/a.png"));
+    }
+
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
