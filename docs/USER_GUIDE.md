@@ -82,12 +82,12 @@ If one account cannot be searched, Mindy says which one and still shows the othe
 
 ## Writing messages
 
-1. Choose **Compose** or press <kbd>Ctrl</kbd>+<kbd>N</kbd> (or <kbd>Ctrl</kbd>+<kbd>M</kbd>). Reply with <kbd>Ctrl</kbd>+<kbd>R</kbd>, reply all with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>, forward with <kbd>Ctrl</kbd>+<kbd>L</kbd>.
-2. Pick the sending **Account** (and optionally an **Identity**). Changing account resets the identity; the signature follows the new account's default unless you picked one by hand.
+1. Choose **Compose** or press <kbd>Ctrl</kbd>+<kbd>N</kbd> (or <kbd>Ctrl</kbd>+<kbd>M</kbd>). Reply with <kbd>Ctrl</kbd>+<kbd>R</kbd>, reply all with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>, forward with <kbd>Ctrl</kbd>+<kbd>L</kbd>. Replies and forwards open **inline** in the reader, below the message header, with the original beneath; **Open in window** moves the same draft to the pop-up composer, and <kbd>Esc</kbd> or **Discard** closes it (the draft is saved to the server first when you press <kbd>Esc</kbd>). New messages open in the pop-up composer.
+2. Pick the sender in **From** when there is a choice: your accounts and, for the selected account, its aliases are listed together (the field is hidden when there is only one sender). Changing account resets the alias; the signature follows the new account's default unless you picked one by hand.
 3. Fill in **To**, optionally **Cc/Bcc**, and **Subject**. As you type, Mindy suggests addresses seen in messages loaded this session for the selected account: use <kbd>↑</kbd>/<kbd>↓</kbd> and <kbd>Enter</kbd> or click a suggestion; <kbd>Esc</kbd> dismisses the list. Typing comma-separated addresses also works. Invalid addresses are flagged ("Check these addresses") before sending. Suggestions come from memory only and are not stored.
 4. Write in the rich-text editor: bold, italic, underline, links, lists and quotes. The message is sent as HTML with an automatically derived plain-text alternative. Replies and forwards quote the original.
-5. **Attach** files with the picker or by dragging them onto the composer ("Drop files to attach"). The total of attachments (including forwarded ones) may not exceed **25 MB**. Forwarding includes the original attachments by default; they are fetched from the server at send time and never cached.
-6. Press **Send** or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>.
+5. **Attach** files with the button in the formatting toolbar or by dragging them onto the composer ("Drop files to attach"). The total of attachments (including forwarded ones) may not exceed **25 MB**. Forwarding includes the original attachments by default; they are fetched from the server at send time and never cached.
+6. Press **Send** or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>. A toast counts down 5 seconds with **Undo**; the message leaves only when it reaches zero.
 
 Drafts are saved on the server, never on your computer. While you write, Mindy autosaves the message about four seconds after your last edit, and again when you close the composer, into the Drafts folder your server advertises (the IMAP `\Drafts` special-use role). Open a message in **Drafts** to resume it. **Discard** asks for confirmation and deletes the server copy. Sending a message removes its draft after the server accepts the message. If your server advertises no Drafts folder, Mindy shows an error instead of guessing a folder. Remote images in a resumed draft stay blocked until you choose **Show images** or **Remove images and continue**. See the README section "Server drafts" for the exact replacement and deletion rules.
 
@@ -107,7 +107,7 @@ Signatures are sanitized when saved and stored locally as settings. Deleting a s
 
 ## Sender identities
 
-Open **Settings → Composing**, choose an account, and add an alias with a **display name**, **sender address** and optional **Reply-To**. Edit or delete aliases the same way. In the composer pick the alias under **Identity**; **Account default** uses the account's own address. Your provider must allow sending from the alias address; Mindy still signs in to SMTP with the selected account. Aliases are stored per account, and only the values you enter are saved.
+Open **Settings → Composing**, choose an account, and add an alias with a **display name**, **sender address** and optional **Reply-To**. Edit or delete aliases the same way. In the composer pick the alias in **From**; **Account default** uses the account's own address. Your provider must allow sending from the alias address; Mindy still signs in to SMTP with the selected account. Aliases are stored per account, and only the values you enter are saved.
 
 ## Undo send
 
