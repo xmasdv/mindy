@@ -12,6 +12,11 @@
 //! - [`write_mark_of_the_web`] tags a saved file with the Windows
 //!   `Zone.Identifier` stream (ZoneId=3, Internet) so SmartScreen/Office
 //!   treat it as downloaded. It is a no-op on other platforms.
+//! - [`scan_and_mark`] hands a saved file to the Windows Attachment Manager
+//!   (`IAttachmentExecute::Save`: zone policy, Mark-of-the-Web, antivirus).
+//!   A block yields [`ScanOutcome::Blocked`]; the caller decides whether to
+//!   delete the file. If the service is unavailable it falls back to
+//!   [`write_mark_of_the_web`].
 
 use std::path::Path;
 
@@ -147,6 +152,126 @@ pub fn risk(name: &str) -> Risk {
         }
     }
     Risk::Dangerous { ext: real.clone() }
+}
+
+/// Result of [`scan_and_mark`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScanOutcome {
+    Clean,
+    /// Windows policy or the antivirus rejected the file (human-readable reason).
+    Blocked(String),
+}
+
+/// Fixed client GUID identifying Mindy to the Attachment Manager.
+pub const MINDY_CLIENT_GUID: &str = "6f1d2b4e-3a5c-4c7e-9b8d-4d1e2f3a5b6c";
+
+/// `HRESULT_FROM_WIN32(ERROR_VIRUS_INFECTED)`.
+const HR_VIRUS_INFECTED: i32 = 0x800700E1u32 as i32;
+/// `HRESULT_FROM_WIN32(ERROR_VIRUS_DELETED)`.
+const HR_VIRUS_DELETED: i32 = 0x800700E2u32 as i32;
+/// `INET_E_SECURITY_PROBLEM`.
+const HR_SECURITY_PROBLEM: i32 = 0x800C000Eu32 as i32;
+
+/// Pure mapping from the outcome of `IAttachmentExecute::Save` (`Ok` or a
+/// failure HRESULT code) and whether the file still exists afterwards.
+fn outcome_from_save(save: Result<(), i32>, file_exists: bool) -> ScanOutcome {
+    match save {
+        Err(hr) => {
+            let reason = match hr {
+                HR_VIRUS_INFECTED | HR_VIRUS_DELETED => "antivirus detected a threat",
+                HR_SECURITY_PROBLEM => "blocked by Windows security policy",
+                _ => "blocked by Windows",
+            };
+            ScanOutcome::Blocked(format!("{reason} (0x{:08X})", hr as u32))
+        }
+        Ok(()) if !file_exists => ScanOutcome::Blocked("removed by antivirus".to_string()),
+        Ok(()) => ScanOutcome::Clean,
+    }
+}
+
+/// Outcome of the COM step on Windows.
+#[cfg(windows)]
+enum ComResult {
+    Saved(Result<(), i32>),
+    Unavailable,
+}
+
+#[cfg(windows)]
+fn client_guid() -> windows::core::GUID {
+    let hex: String = MINDY_CLIENT_GUID.chars().filter(|c| *c != '-').collect();
+    windows::core::GUID::from_u128(u128::from_str_radix(&hex, 16).unwrap_or(0))
+}
+
+#[cfg(windows)]
+fn com_save(path: &Path, source: &str) -> ComResult {
+    use windows::core::{GUID, HSTRING};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::IAttachmentExecute;
+
+    // CLSID_AttachmentServices {4125DD96-E03A-4103-8F70-E0597D803B9C}
+    const CLSID_ATTACHMENT_SERVICES: GUID = GUID::from_u128(0x4125dd96_e03a_4103_8f70_e0597d803b9c);
+
+    unsafe {
+        if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+            return ComResult::Unavailable;
+        }
+        let result = (|| {
+            let exec: IAttachmentExecute =
+                match CoCreateInstance(&CLSID_ATTACHMENT_SERVICES, None, CLSCTX_INPROC_SERVER) {
+                    Ok(e) => e,
+                    Err(_) => return ComResult::Unavailable,
+                };
+            let guid = client_guid();
+            let file_name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let r = exec
+                .SetClientGuid(&guid)
+                .and_then(|_| exec.SetLocalPath(&HSTRING::from(path.as_os_str())))
+                .and_then(|_| exec.SetFileName(&HSTRING::from(file_name.as_str())))
+                .and_then(|_| exec.SetSource(&HSTRING::from(source)))
+                .and_then(|_| exec.Save());
+            // `exec` is dropped (released) when this closure returns,
+            // before CoUninitialize below.
+            ComResult::Saved(r.map_err(|e| e.code().0))
+        })();
+        CoUninitialize();
+        result
+    }
+}
+
+/// Hand a saved file to the Windows Attachment Manager (zone policy,
+/// Mark-of-the-Web, antivirus). `source_hint` describes the origin (default
+/// `"mail"`). Falls back to [`write_mark_of_the_web`] when the service is
+/// unavailable. Does not delete a blocked file; the caller decides.
+#[cfg(windows)]
+pub fn scan_and_mark(path: &Path, source_hint: Option<&str>) -> Result<ScanOutcome, String> {
+    let source = source_hint.filter(|s| !s.is_empty()).unwrap_or("mail").to_string();
+    let owned = path.to_path_buf();
+    // Dedicated thread: COM apartment state never leaks into the caller's thread.
+    let handle = std::thread::Builder::new()
+        .name("mindy-attachment-scan".into())
+        .spawn(move || com_save(&owned, &source))
+        .map_err(|e| format!("cannot start scan thread: {e}"))?;
+    match handle.join() {
+        Err(_) => Err("attachment scan thread panicked".to_string()),
+        Ok(ComResult::Unavailable) => {
+            write_mark_of_the_web(path).map_err(|e| e.to_string())?;
+            Ok(ScanOutcome::Clean)
+        }
+        Ok(ComResult::Saved(r)) => Ok(outcome_from_save(r, path.exists())),
+    }
+}
+
+/// Non-Windows: only the (no-op) Mark-of-the-Web, then `Clean`.
+#[cfg(not(windows))]
+pub fn scan_and_mark(path: &Path, _source_hint: Option<&str>) -> Result<ScanOutcome, String> {
+    write_mark_of_the_web(path).map_err(|e| e.to_string())?;
+    Ok(ScanOutcome::Clean)
 }
 
 /// Content of the `Zone.Identifier` stream (ZoneId=3 = Internet).
@@ -316,6 +441,46 @@ mod tests {
     #[test]
     fn risk_sees_through_bidi_spoof() {
         assert_eq!(risk("invoice\u{202E}fdp.exe"), Risk::Dangerous { ext: "exe".into() });
+    }
+
+    #[test]
+    fn outcome_mapping() {
+        assert_eq!(outcome_from_save(Ok(()), true), ScanOutcome::Clean);
+        assert_eq!(
+            outcome_from_save(Ok(()), false),
+            ScanOutcome::Blocked("removed by antivirus".into())
+        );
+        assert_eq!(
+            outcome_from_save(Err(HR_SECURITY_PROBLEM), true),
+            ScanOutcome::Blocked("blocked by Windows security policy (0x800C000E)".into())
+        );
+        assert_eq!(
+            outcome_from_save(Err(HR_VIRUS_INFECTED), false),
+            ScanOutcome::Blocked("antivirus detected a threat (0x800700E1)".into())
+        );
+        assert_eq!(
+            outcome_from_save(Err(0x80004005u32 as i32), true),
+            ScanOutcome::Blocked("blocked by Windows (0x80004005)".into())
+        );
+    }
+
+    #[test]
+    fn client_guid_format() {
+        let g = MINDY_CLIENT_GUID;
+        assert_eq!(g.len(), 36);
+        let lens: Vec<usize> = g.split('-').map(|p| p.len()).collect();
+        assert_eq!(lens, vec![8, 4, 4, 4, 12]);
+        assert!(g.chars().all(|c| c == '-' || c.is_ascii_hexdigit()));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn scan_and_mark_non_windows_is_clean() {
+        assert_eq!(scan_and_mark(Path::new("/nonexistent/x.bin"), None), Ok(ScanOutcome::Clean));
+        assert_eq!(
+            scan_and_mark(Path::new("/nonexistent/x.bin"), Some("web")),
+            Ok(ScanOutcome::Clean)
+        );
     }
 
     #[test]
