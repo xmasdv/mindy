@@ -1,5 +1,6 @@
 // Dev-only in-memory backend used when the UI runs in a plain browser (no Tauri).
 // Loaded lazily by api.ts only when `window.__TAURI_INTERNALS__` is absent and in dev mode.
+import { classifyForMock } from "./attachment-risk";
 import type {
   AccountUpdateInput,
   Account,
@@ -882,6 +883,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     case "open_attachment":
       return null;
+    case "attachment_risk":
+      return classifyForMock(String(args.name ?? ""));
     case "save_attachment":
       return `C:\\Users\\demo\\Downloads\\attachment-${String(args.index)}`;
     default:

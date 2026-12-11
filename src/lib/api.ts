@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DiscoveredSettings } from "./autodiscover";
 import type { DeleteOutcome } from "./delete-confirm";
+import type { AttachmentRisk } from "./attachment-risk";
 import type {
   Account,
   Identity,
@@ -169,6 +170,7 @@ export const api = {
   reportSpam: (accountId: string, folder: string, uids: number[], expectedUidValidity: number, spam: boolean) =>
     call<null>("report_spam", { accountId, folder, uids, expectedUidValidity, spam }),
   sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
+  attachmentRisk: (name: string) => call<AttachmentRisk>("attachment_risk", { name }),
   saveAttachment: (accountId: string, folder: string, uid: number, index: number) =>
     call<string | null>("save_attachment", { accountId, folder, uid, index }),
   openAttachment: (accountId: string, folder: string, uid: number, index: number, expectedUidValidity: number | null) =>

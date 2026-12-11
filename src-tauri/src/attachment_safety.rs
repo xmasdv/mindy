@@ -163,17 +163,22 @@ pub enum ScanOutcome {
 }
 
 /// Fixed client GUID identifying Mindy to the Attachment Manager.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const MINDY_CLIENT_GUID: &str = "6f1d2b4e-3a5c-4c7e-9b8d-4d1e2f3a5b6c";
 
 /// `HRESULT_FROM_WIN32(ERROR_VIRUS_INFECTED)`.
+#[cfg_attr(not(windows), allow(dead_code))]
 const HR_VIRUS_INFECTED: i32 = 0x800700E1u32 as i32;
 /// `HRESULT_FROM_WIN32(ERROR_VIRUS_DELETED)`.
+#[cfg_attr(not(windows), allow(dead_code))]
 const HR_VIRUS_DELETED: i32 = 0x800700E2u32 as i32;
 /// `INET_E_SECURITY_PROBLEM`.
+#[cfg_attr(not(windows), allow(dead_code))]
 const HR_SECURITY_PROBLEM: i32 = 0x800C000Eu32 as i32;
 
 /// Pure mapping from the outcome of `IAttachmentExecute::Save` (`Ok` or a
 /// failure HRESULT code) and whether the file still exists afterwards.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn outcome_from_save(save: Result<(), i32>, file_exists: bool) -> ScanOutcome {
     match save {
         Err(hr) => {
