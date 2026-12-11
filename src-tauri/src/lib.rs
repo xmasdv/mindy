@@ -22,6 +22,7 @@ pub mod paging;
 pub mod preview;
 pub mod rules;
 pub mod sanitize;
+pub mod taskbar_badge;
 pub mod search;
 pub mod signature_images;
 pub mod signatures;
@@ -246,6 +247,7 @@ pub fn run() {
             commands::set_language,
             commands::get_notifications_enabled,
             commands::set_notifications_enabled,
+            commands::set_taskbar_badge,
             commands::get_notification_sound,
             commands::get_sender_logo,
             commands::get_brand_logos_enabled,

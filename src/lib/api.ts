@@ -123,6 +123,8 @@ export const api = {
   /** Searches every account at once (newest first, at most 200). Server-side each time; failures are per account. */
   searchAll: (query: string, filters: SearchFilters, scope: SearchScope) =>
     call<UnifiedPage>("search_all", { query, filters, scope }),
+  /** Windows taskbar overlay badge with the unread total (0 clears it; no-op elsewhere). */
+  setTaskbarBadge: (count: number) => call<null>("set_taskbar_badge", { count }),
   getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
   setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
   /** The sender's brand logo as a data URI (null: none, lookups off, or unusable address). */
