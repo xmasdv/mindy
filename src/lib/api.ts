@@ -24,6 +24,8 @@ import type {
   DraftRef,
   DraftSaved,
   Signature,
+  SignatureImage,
+  OptimizeSummary,
   SignaturesData,
   SignatureDefaultKind,
   UnifiedCursor,
@@ -147,6 +149,9 @@ export const api = {
   listSignatures: () => call<SignaturesData>("list_signatures"),
   saveSignature: (signature: Signature) => call<Signature>("save_signature", { signature }),
   deleteSignature: (id: string) => call<null>("delete_signature", { id }),
+  /** Opens the file dialog; null when cancelled. The image comes back optimized. */
+  pickSignatureImage: () => call<SignatureImage | null>("pick_signature_image"),
+  optimizeSignatures: () => call<OptimizeSummary>("optimize_signatures"),
   setDefaultSignature: (accountId: string, signatureId: string | null, kind: SignatureDefaultKind) =>
     call<null>("set_default_signature", { accountId, signatureId, kind }),
 };

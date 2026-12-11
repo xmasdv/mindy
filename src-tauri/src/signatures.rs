@@ -9,13 +9,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::sanitize::sanitize_signature_html;
+use crate::signature_images::{embed_images, ImageFailure};
 use crate::store::write_atomic;
 
 const FILE_NAME: &str = "signatures.json";
 /// Longest signature name, in characters.
 const MAX_NAME_CHARS: usize = 80;
-/// Largest signature HTML (inline images are base64 in it).
-pub const MAX_HTML_BYTES: usize = 512 * 1024;
+/// Largest signature HTML (embedded images are base64 in it).
+pub const MAX_HTML_BYTES: usize = 1536 * 1024;
 
 /// A named HTML signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +72,26 @@ struct RawSignatures {
     defaults: BTreeMap<String, String>,
     #[serde(default)]
     reply_defaults: Option<BTreeMap<String, String>>,
+}
+
+/// Result of optimizing every saved signature.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeSummary {
+    /// Signatures whose HTML changed.
+    pub updated: usize,
+    /// Remote images downloaded and embedded.
+    pub embedded: usize,
+    /// Images re-encoded or downscaled.
+    pub optimized: usize,
+    pub failed: Vec<SignatureImageFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SignatureImageFailure {
+    pub signature: String,
+    pub url: String,
+    pub reason: String,
 }
 
 pub struct SignatureStore {
@@ -149,6 +170,61 @@ impl SignatureStore {
         };
         self.write(&data)?;
         Ok(saved)
+    }
+
+    /// Like [`save`](Self::save), but first embeds the signature's images
+    /// (downloading remote ones once) so sending never needs the network.
+    /// An image that cannot be embedded stays as it was and never fails the save.
+    pub async fn save_with_images(&self, mut signature: Signature) -> AppResult<Signature> {
+        if !signature.name.trim().is_empty() && signature.html.len() <= MAX_HTML_BYTES {
+            let report = embed_images(&signature.html).await;
+            for ImageFailure { url, reason } in &report.failures {
+                eprintln!("mindy: signature image {url} was not embedded: {reason}");
+            }
+            signature.html = report.html;
+        }
+        self.save(signature)
+    }
+
+    /// Runs the image pipeline over every saved signature. A signature edited
+    /// meanwhile is left alone.
+    pub async fn optimize_all(&self) -> AppResult<OptimizeSummary> {
+        let snapshot = {
+            let _guard = self.guard();
+            self.read()?.signatures
+        };
+        let mut summary = OptimizeSummary::default();
+        let mut updates = Vec::new();
+        for s in &snapshot {
+            let report = embed_images(&s.html).await;
+            summary.embedded += report.embedded;
+            summary.optimized += report.optimized;
+            for f in report.failures {
+                summary.failed.push(SignatureImageFailure { signature: s.name.clone(), url: f.url, reason: f.reason });
+            }
+            if report.html != s.html {
+                updates.push((s.id.clone(), s.html.clone(), report.html, s.name.clone()));
+            }
+        }
+        if updates.is_empty() {
+            return Ok(summary);
+        }
+        let _guard = self.guard();
+        let mut data = self.read()?;
+        for (id, old, new, name) in updates {
+            let Some(existing) = data.signatures.iter_mut().find(|s| s.id == id && s.html == old) else { continue };
+            let clean = sanitize_signature_html(&new);
+            if clean.len() > MAX_HTML_BYTES {
+                summary.failed.push(SignatureImageFailure { signature: name, url: String::new(), reason: "the signature would be too large".into() });
+                continue;
+            }
+            existing.html = clean;
+            summary.updated += 1;
+        }
+        if summary.updated > 0 {
+            self.write(&data)?;
+        }
+        Ok(summary)
     }
 
     /// Deletes a signature and clears the defaults that pointed at it.
@@ -444,5 +520,105 @@ mod tests {
         // Saving must not overwrite a file that could not be read.
         assert!(store.save(sig("", "A", "<p>a</p>")).is_err());
         assert_eq!(file(&dir), b"{not json");
+    }
+
+    /// One-image HTTP server; returns its address and how many requests it served.
+    async fn serve_png(png: Vec<u8>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::Ordering;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else { return };
+                let (png, counter) = (png.clone(), counter.clone());
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = socket.read(&mut buf).await;
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    let head = format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n", png.len());
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    let _ = socket.write_all(&png).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        (base, hits)
+    }
+
+    fn tiny_png() -> Vec<u8> {
+        let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(6, 4, image::Rgba([200, 30, 30, 255])));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[tokio::test]
+    async fn saving_embeds_remote_images_once_and_keeps_links() {
+        use std::sync::atomic::Ordering;
+        let (base, hits) = serve_png(tiny_png()).await;
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        let html = format!(r#"<p>Ana</p><a href="https://acme.example/"><img src="{base}/logo.png" alt="Acme"></a>"#);
+        let saved = store.save_with_images(sig("", "Work", &html)).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert!(saved.html.contains("data:image/png;base64,"), "{}", saved.html);
+        assert!(!saved.html.contains(&base), "{}", saved.html);
+        assert!(saved.html.contains(r#"href="https://acme.example/""#) && saved.html.contains(r#"alt="Acme""#), "{}", saved.html);
+        assert_eq!(store.list().unwrap().signatures[0], saved);
+        assert!(!String::from_utf8(file(&dir)).unwrap().contains(&base));
+
+        // Editing again does not download again.
+        let again = store.save_with_images(Signature { name: "Work 2".into(), ..saved.clone() }).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(again.html, saved.html);
+    }
+
+    #[tokio::test]
+    async fn a_failing_image_never_fails_the_save_and_plain_signatures_are_unchanged() {
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        let saved = store.save_with_images(sig("", "A", r#"<p>x</p><img src="http://127.0.0.1:1/none.png">"#)).await.unwrap();
+        assert!(saved.html.contains("<p>x</p>"), "{}", saved.html);
+        let plain = "<p>Ana<br>Acme</p>";
+        assert_eq!(store.save_with_images(sig("", "B", plain)).await.unwrap().html, plain);
+        // Validation still applies.
+        assert_eq!(store.save_with_images(sig("", " ", plain)).await.unwrap_err().to_string(), "Signature name is required");
+        let big = "x".repeat(MAX_HTML_BYTES + 1);
+        assert_eq!(store.save_with_images(sig("", "C", &big)).await.unwrap_err().to_string(), "Signature is too large");
+    }
+
+    #[tokio::test]
+    async fn optimizing_embeds_saved_images_and_summarizes() {
+        use std::sync::atomic::Ordering;
+        let (base, hits) = serve_png(tiny_png()).await;
+        let dir = TempDir::new();
+        let content = serde_json::json!({
+            "signatures": [
+                {"id": "s1", "name": "Remote", "html": format!(r#"<img src="{base}/a.png">"#)},
+                {"id": "s2", "name": "Plain", "html": "<p>plain</p>"},
+                {"id": "s3", "name": "Broken", "html": "<img src=\"http://127.0.0.1:1/x.png\">"}
+            ],
+            "defaults": {"acc": "s2"}
+        });
+        std::fs::write(dir.0.join(FILE_NAME), content.to_string()).unwrap();
+        let store = SignatureStore::new(&dir.0);
+        let summary = store.optimize_all().await.unwrap();
+        assert_eq!((summary.updated, summary.embedded, summary.optimized), (1, 1, 0));
+        assert_eq!(summary.failed.len(), 1);
+        assert_eq!((summary.failed[0].signature.as_str(), summary.failed[0].url.as_str()), ("Broken", "http://127.0.0.1:1/x.png"));
+        assert!(!summary.failed[0].reason.is_empty());
+        let data = store.list().unwrap();
+        assert!(data.signatures[0].html.contains("data:image/png;base64,"));
+        assert_eq!(data.signatures[1].html, "<p>plain</p>");
+        assert_eq!(data.defaults.get("acc").map(String::as_str), Some("s2"));
+
+        let before = file(&dir);
+        let again = store.optimize_all().await.unwrap();
+        assert_eq!((again.updated, again.embedded), (0, 0));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(file(&dir), before, "nothing to change: file untouched");
     }
 }

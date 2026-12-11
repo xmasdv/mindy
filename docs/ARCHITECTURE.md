@@ -48,6 +48,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `smtp.rs` | SMTP sending and message building (MIME tree: mixed, alternative, related) |
 | `compose.rs` | Outgoing helpers: HTML to plain text, `data:` images to `cid:` parts, attachment loading and the 25 MB limit |
 | `signatures.rs` | `signatures.json` settings: signatures and default per account |
+| `signature_images.rs` | Embeds signature images at save time: safe one-time download (reqwest), magic-byte checks, optimization with the `image` crate (png, jpeg, gif, webp features only), `data:` URI + width/height; also the local-file picker path |
 | `oauth.rs` | Google OAuth 2.0 PKCE loopback flow, XOAUTH2 strings |
 | `keychain.rs` | OS credential store access |
 | `store.rs` | `accounts.json` settings persistence; `write_atomic` shared by settings files |
@@ -113,6 +114,9 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `describe_attachments(paths)` | `{path, name, size}[]` for files dropped on the composer |
 | `list_signatures()` | `{signatures: Signature[], defaults: Record<accountId, signatureId>}` |
 | `save_signature(signature)` | `Signature`; created when `id` is empty; HTML sanitized on save |
+| `save_signature` image step | Before sanitizing, `save_with_images` embeds the signature's images (`signature_images::embed_images`); failures are logged and leave the link |
+| `pick_signature_image()` | `{src, width, height, name} \| null`: native file dialog, optimized `data:` image |
+| `optimize_signatures()` | `{updated, embedded, optimized, failed[{signature,url,reason}]}`: runs the same pipeline over all saved signatures |
 | `delete_signature(id)` | removes it and clears the defaults pointing at it |
 | `set_default_signature(accountId, signatureId \| null)` | sets or clears an account's default |
 | `folder_status(accountId, folders)` | `{path, unseen, total}[]` through IMAP STATUS; folders the server refuses are omitted |
@@ -162,6 +166,7 @@ All inbound HTML passes through `sanitize.rs` before leaving Rust.
 - **Allowlist (ammonia):** formatting, table and layout tags only. `script`, `style` (as an executable carrier), `iframe`, `object`, `embed`, `svg`, `math`, `form` and form controls are removed with their content. Event handlers and unknown attributes are dropped; links get a safe `rel`.
 - **Remote content:** `img` sources that are not inline `data:` images are removed, as are `srcset`, `background`, `poster`, `link`, CSS `url()`/`image-set()`/`src()` and obfuscated variants (escapes, comments). Approved or trusted-sender images keep only absolute `http(s)` `src` values with `referrerpolicy="no-referrer"`.
 - **Newsletter CSS (`css.rs`):** inline `style` attributes keep only a small set of declarations (box sizes, padding/margin, colors, borders, text alignment, simple fonts) whose values validate; `<style>` blocks are parsed with `cssparser`, selectors are restricted to single class, id or tag names (comma lists allowed; no combinators or attribute selectors), only `@media (min-width: Npx)` / `(max-width: Npx)` rules are kept, and `@import`, `@font-face`, `@namespace`, URLs, `position`, `behavior`, `-moz-binding` and `expression()` are discarded. This keeps newsletters readable without any way to fetch or execute.
+- **Signature images (CID):** signatures store images as `data:` URIs (downloaded once on save, see `signature_images.rs`). `smtp::build_body` turns each distinct one into an inline part with `Content-ID: <id>`, `Content-Disposition: inline; filename="imageN.ext"`, its own `Content-Type` and base64 encoding. The tree is `mixed(alternative(text/plain, related(text/html, images)), files)`, each wrapper only when needed. We kept `alternative > related` (the shape Apple Mail writes; Gmail, Outlook and Thunderbird render it, and plain-text readers never see images) instead of `related > alternative`; unit tests assert the tree, the `cid:` ↔ Content-ID match, filenames and dispositions with and without attachments.
 - **Signatures and compose:** `sanitize_signature_html` strips `<style>` blocks from user-saved signatures and keeps safe inline formatting; `send_message` sanitizes composer HTML again before building MIME.
 - **Render side:** `MessageFrame` uses an iframe with `sandbox="allow-same-origin"` (no `allow-scripts`) under a restrictive CSP. Print uses a separate view with `img-src data:` only.
 

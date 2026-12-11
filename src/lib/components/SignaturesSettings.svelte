@@ -1,10 +1,10 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
-  import { errorMessage } from "#lib/api";
+  import { api, errorMessage } from "#lib/api";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { createAutosave, previewHtml, type AutosaveState } from "#lib/signatures";
-  import type { Signature, SignatureDefaultKind } from "#lib/types";
+  import type { OptimizeSummary, Signature, SignatureDefaultKind } from "#lib/types";
   import { onDestroy, onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
@@ -12,8 +12,25 @@
   import RichTextEditor from "./RichTextEditor.svelte";
   import Card from "./settings/Card.svelte";
 
-  // Signature HTML is limited by the backend (512 KB); keep inline logos small.
+  // Images picked from disk are optimized by the backend; this only limits the browser fallback.
   const MAX_IMAGE_BYTES = 300_000;
+
+  let optimizing = $state(false);
+  let optimizeSummary = $state<OptimizeSummary | null>(null);
+  let optimizeError = $state<string | null>(null);
+
+  async function optimize() {
+    optimizing = true;
+    optimizeSummary = null;
+    optimizeError = null;
+    try {
+      optimizeSummary = await mail.optimizeSignatures();
+    } catch (e) {
+      optimizeError = errorMessage(e);
+    } finally {
+      optimizing = false;
+    }
+  }
 
   /** Id of the signature in the sheet; "" while it is new and not saved yet; null when closed. */
   let selectedId = $state<string | null>(null);
@@ -122,8 +139,26 @@
 <section class="signatures" aria-label={tr("Signatures", "Firmas")}>
   <div class="head">
     <h4>{tr("Signatures", "Firmas")}</h4>
-    <button type="button" class="btn quiet" onclick={() => openSheet(null)}><Icon name="plus" size={14} /> {tr("New signature", "Nueva firma")}</button>
+    <span class="head-actions">
+      <button type="button" class="btn quiet" disabled={optimizing || !mail.visibleSignatures.length} title={tr("Embed remote images and shrink large ones in all signatures", "Incrusta las imágenes remotas y reduce las grandes en todas las firmas")} onclick={optimize}>{optimizing ? tr("Optimizing…", "Optimizando…") : tr("Optimize signatures", "Optimizar firmas")}</button>
+      <button type="button" class="btn quiet" onclick={() => openSheet(null)}><Icon name="plus" size={14} /> {tr("New signature", "Nueva firma")}</button>
+    </span>
   </div>
+  {#if optimizeSummary}
+    <div class="summary" role="status">
+      <span>{tr(`${optimizeSummary.embedded} images embedded, ${optimizeSummary.optimized} optimized, ${optimizeSummary.failed.length} failed.`, `${optimizeSummary.embedded} imágenes incrustadas, ${optimizeSummary.optimized} optimizadas, ${optimizeSummary.failed.length} con error.`)}</span>
+      {#if optimizeSummary.failed.length}
+        <ul>
+          {#each optimizeSummary.failed as f}
+            <li>{f.signature}{f.url ? ` — ${f.url}` : ""}: {f.reason}</li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
+  {#if optimizeError}
+    <div class="alert" role="alert"><Icon name="alert" /> <span>{optimizeError}</span></div>
+  {/if}
 
   {#if mail.visibleSignatures.length}
     <ul class="cards" aria-label={tr("Saved signatures", "Firmas guardadas")}>
@@ -191,7 +226,7 @@
         <input class="input" bind:value={name} oninput={edited} placeholder={tr("Work, Personal…", "Trabajo, personal…")} maxlength="80" />
       </label>
       <div class="editor-box">
-        <RichTextEditor content={initialHtml} label={tr("Signature", "Firma")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
+        <RichTextEditor content={initialHtml} label={tr("Signature", "Firma")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} pickImage={api.pickSignatureImage} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
       </div>
       {#if error}
         <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
@@ -213,6 +248,22 @@
     align-items: center;
     justify-content: space-between;
     margin: 0 0 var(--space-2);
+  }
+  .head-actions {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .summary {
+    margin: 0 0 var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+  .summary ul {
+    margin: var(--space-1) 0 0;
+    padding-inline-start: var(--space-4);
   }
   .head.spaced {
     margin-top: var(--space-5);

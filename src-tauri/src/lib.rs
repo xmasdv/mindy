@@ -20,6 +20,7 @@ pub mod paging;
 pub mod preview;
 pub mod sanitize;
 pub mod search;
+pub mod signature_images;
 pub mod signatures;
 pub mod smtp;
 pub mod shell;
@@ -254,6 +255,8 @@ pub fn run() {
             commands::list_signatures,
             commands::save_signature,
             commands::delete_signature,
+            commands::pick_signature_image,
+            commands::optimize_signatures,
             commands::set_default_signature,
         ])
         .build(tauri::generate_context!())

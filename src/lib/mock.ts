@@ -591,6 +591,10 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       Object.assign(existing, { name: input.name.trim(), html: input.html });
       return { ...existing };
     }
+    case "pick_signature_image":
+      return { src: "data:image/png;base64,iVBORw0KGgo=", width: 120, height: 40, name: "logo.png" };
+    case "optimize_signatures":
+      return { updated: 0, embedded: 0, optimized: 0, failed: [] };
     case "delete_signature": {
       signatureData.signatures = signatureData.signatures.filter((s) => s.id !== args.id);
       for (const [account, id] of Object.entries(signatureData.defaults)) {

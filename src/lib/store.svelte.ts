@@ -21,6 +21,7 @@ import type {
   MessageDetail,
   MessageSummary,
   MoveResult,
+  OptimizeSummary,
   Signature,
   SignatureDefaultKind,
   UnifiedCursor,
@@ -1545,6 +1546,13 @@ class MailStore {
     if (i >= 0) this.signatures[i] = saved;
     else this.signatures.push(saved);
     return saved;
+  }
+
+  /** Embeds and optimizes the images of every saved signature, then refreshes the list. */
+  async optimizeSignatures(): Promise<OptimizeSummary> {
+    const summary = await api.optimizeSignatures();
+    this.signatures = (await api.listSignatures()).signatures;
+    return summary;
   }
 
   async deleteSignature(id: string) {
