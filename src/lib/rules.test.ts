@@ -8,6 +8,7 @@ import {
   dropIds,
   emptyRule,
   reorderedIds,
+  ruleFolderLabel,
   ruleProblem,
   seedFromMessage,
   targetFolders,
@@ -61,6 +62,15 @@ describe("create rule dialog prefill", () => {
     const list = [folder("INBOX", "inbox"), folder("Projects", null, false), folder("Projects/Mindy"), folder("Junk", "junk")];
     expect(targetFolders(list).map((f) => f.path)).toEqual(["Projects/Mindy", "Junk"]);
     expect(targetFolders(undefined)).toEqual([]);
+  });
+
+  it("localizes special-use folder names and keeps custom ones verbatim", () => {
+    const special = [folder("Drafts", "drafts"), folder("Sent", "sent"), folder("Junk", "junk")];
+    expect(special.map(ruleFolderLabel)).toEqual(["Drafts", "Sent", "Spam"]);
+    expect(ruleFolderLabel(folder("Projects/Mindy"))).toBe("Projects/Mindy");
+    locale.value = "es-419";
+    expect(special.map(ruleFolderLabel)).toEqual(["Borradores", "Enviados", "Correo no deseado"]);
+    expect(ruleFolderLabel(folder("Projects/Mindy"))).toBe("Projects/Mindy");
   });
 });
 

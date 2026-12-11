@@ -2,14 +2,14 @@
   import { onMount } from "svelte";
   import { api, errorMessage } from "#lib/api";
   import { tr } from "#lib/locale.svelte";
-  import { targetLabel } from "#lib/move-targets";
-  import { appliedText, describeRule, dropIds, emptyRule, MAX_RULE_ITEMS, reorderedIds, ruleProblem, targetFolders } from "#lib/rules";
+    import { appliedText, describeRule, dropIds, emptyRule, MAX_RULE_ITEMS, reorderedIds, ruleFolderLabel, ruleProblem, targetFolders } from "#lib/rules";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import type { Rule, RuleAction } from "#lib/types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import Icon from "./Icon.svelte";
+  import Menu, { type MenuItem } from "./Menu.svelte";
   import Card from "./settings/Card.svelte";
-  import Row from "./settings/Row.svelte";
   import Switch from "./settings/Switch.svelte";
 
   let accountId = $state("");
@@ -22,7 +22,23 @@
   let editorError = $state<string | null>(null);
   let deleting = $state<Rule | null>(null);
   let dragFrom = $state<number | null>(null);
+  let menu = $state<{ rule: Rule; index: number; x: number; y: number } | null>(null);
   let token = 0;
+
+  function openMenu(e: MouseEvent, rule: Rule, index: number) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = { rule, index, x: r.right - 180, y: r.bottom + 4 };
+  }
+
+  function menuItems(rule: Rule, index: number): MenuItem[] {
+    return [
+      { label: tr("Edit", "Editar"), icon: "compose", run: () => startEdit(rule) },
+      { label: tr("Apply now", "Aplicar ahora"), icon: "refresh", run: () => void runNow(rule) },
+      { label: tr("Move up", "Subir"), disabled: index === 0, run: () => void reorder(reorderedIds(rules, index, -1)) },
+      { label: tr("Move down", "Bajar"), disabled: index === rules.length - 1, run: () => void reorder(reorderedIds(rules, index, 1)) },
+      { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, run: () => (deleting = rule) },
+    ];
+  }
 
   const folders = $derived(targetFolders(mail.folders[accountId]));
 
@@ -165,10 +181,17 @@
 
     {#if error}<div class="alert" role="alert">{error}</div>{/if}
 
+    <div class="head">
+      <h4>{tr("Rules", "Reglas")}</h4>
+      {#if !editing}
+        <button class="btn quiet" type="button" disabled={busy || loading || !accountId} onclick={startNew}>+ {tr("New rule", "Nueva regla")}</button>
+      {/if}
+    </div>
+
     {#if loading}
       <p class="hint">{tr("Loading rules…", "Cargando reglas…")}</p>
     {:else if rules.length}
-      <p class="hint">{tr("Rules run from top to bottom on each new message in the Inbox. Drag a rule or use the arrows to change the order.", "Las reglas se ejecutan de arriba abajo en cada mensaje nuevo de la bandeja de entrada. Arrastra una regla o usa las flechas para cambiar el orden.")}</p>
+      <p class="hint">{tr("Rules run from top to bottom on each new message in the Inbox. Drag a rule or use its ⋯ menu to change the order.", "Las reglas se ejecutan de arriba abajo en cada mensaje nuevo de la bandeja de entrada. Arrastra una regla o usa su menú ⋯ para cambiar el orden.")}</p>
       <Card>
         {#each rules as rule, index (rule.id)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -184,14 +207,11 @@
             }}
             ondragend={() => (dragFrom = null)}
           >
-            <Row label={rule.name} hint={describeRule(rule)}>
-              <button class="btn quiet small" type="button" aria-label={tr("Move up", "Subir")} title={tr("Move up", "Subir")} disabled={busy || index === 0} onclick={() => reorder(reorderedIds(rules, index, -1))}>↑</button>
-              <button class="btn quiet small" type="button" aria-label={tr("Move down", "Bajar")} title={tr("Move down", "Bajar")} disabled={busy || index === rules.length - 1} onclick={() => reorder(reorderedIds(rules, index, 1))}>↓</button>
-              <button class="btn small" type="button" disabled={busy} onclick={() => runNow(rule)}>{tr("Apply now", "Aplicar ahora")}</button>
-              <button class="btn small" type="button" disabled={busy} onclick={() => startEdit(rule)}>{tr("Edit", "Editar")}</button>
-              <button class="btn small danger" type="button" disabled={busy} onclick={() => (deleting = rule)}>{tr("Delete", "Eliminar")}</button>
+            <div class="rrow">
               <Switch checked={rule.enabled} disabled={busy} label={tr(`Enable rule ${rule.name}`, `Activar la regla ${rule.name}`)} onchange={(v) => setEnabled(rule, v)} />
-            </Row>
+              <span class="rtext"><span class="rname">{rule.name}</span><span class="rdesc">{describeRule(rule)}</span></span>
+              <button class="btn quiet icon" type="button" aria-label={tr(`Options for ${rule.name}`, `Opciones de ${rule.name}`)} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, rule, index)}><Icon name="more" size={16} /></button>
+            </div>
           </div>
         {/each}
       </Card>
@@ -199,9 +219,7 @@
       <p class="hint empty">{tr("No rules for this account yet. Right-click a message and choose “Create rule…”, or add one here.", "Aún no hay reglas para esta cuenta. Haz clic derecho en un mensaje y elige “Crear regla…”, o agrega una aquí.")}</p>
     {/if}
 
-    {#if !editing}
-      <div><button class="btn primary" type="button" disabled={busy || loading || !accountId} onclick={startNew}>+ {tr("New rule", "Nueva regla")}</button></div>
-    {:else}
+    {#if editing}
       <form class="editor" onsubmit={(e) => { e.preventDefault(); void saveEditing(); }} aria-label={editing.id ? tr("Edit rule", "Editar regla") : tr("New rule", "Nueva regla")}>
         <h4>{editing.id ? tr("Edit rule", "Editar regla") : tr("New rule", "Nueva regla")}</h4>
         <label class="field">
@@ -249,7 +267,7 @@
                 <select class="select grow" aria-label={tr("Folder", "Carpeta")} bind:value={action.folder} disabled={busy}>
                   <option value="" disabled>{tr("Choose a folder…", "Elige una carpeta…")}</option>
                   {#if action.folder && !folderOptions(action.folder).known}<option value={action.folder}>{action.folder}</option>{/if}
-                  {#each folders as f (f.path)}<option value={f.path}>{targetLabel(f)}</option>{/each}
+                  {#each folders as f (f.path)}<option value={f.path}>{ruleFolderLabel(f)}</option>{/each}
                 </select>
               {/if}
               <button class="btn quiet small" type="button" aria-label={tr("Remove action", "Quitar acción")} disabled={busy || editing.actions.length === 1} onclick={() => editing?.actions.splice(i, 1)}>✕</button>
@@ -271,6 +289,10 @@
     <p class="hint">{tr("Add an account to create rules.", "Agrega una cuenta para crear reglas.")}</p>
   {/if}
 </div>
+
+{#if menu}
+  <Menu x={menu.x} y={menu.y} label={tr("Rule options", "Opciones de la regla")} items={menuItems(menu.rule, menu.index)} onclose={() => (menu = null)} />
+{/if}
 
 {#if deleting}
   <ConfirmDialog
@@ -298,6 +320,44 @@
   }
   .item.dragging {
     opacity: 0.5;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .head h4 {
+    margin: 0;
+    font-size: var(--text-md);
+  }
+  .rrow {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+  }
+  .rtext {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+  }
+  .rname {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rdesc {
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .icon {
+    flex: none;
   }
   .small {
     min-height: 28px;
@@ -356,10 +416,5 @@
   .actions {
     display: flex;
     gap: var(--space-2);
-  }
-  @media (max-width: 640px) {
-    .item :global(.scontrol) {
-      flex-wrap: wrap;
-    }
   }
 </style>

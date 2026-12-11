@@ -1,4 +1,5 @@
 // Pure helpers for mail rules: the quick "create rule" dialog, the settings editor and the list.
+import { folderLabel } from "./format";
 import { tr } from "./locale.svelte";
 import type { Address, Folder, Rule, RuleAction, RuleCondition, RuleField } from "./types";
 
@@ -56,6 +57,11 @@ export function buildQuickRule(input: QuickRuleInput): Rule {
 /** Folders a rule can move to: selectable ones, except the INBOX itself. */
 export function targetFolders(folders: Folder[] | undefined): Folder[] {
   return (folders ?? []).filter((f) => f.selectable && f.role !== "inbox");
+}
+
+/** Folder name in rule pickers: localized for special-use folders, custom paths verbatim. */
+export function ruleFolderLabel(f: Folder): string {
+  return f.role ? folderLabel(f) : f.path;
 }
 
 export function emptyRule(accountId: string): Rule {

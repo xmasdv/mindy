@@ -2,8 +2,7 @@
   import { onMount } from "svelte";
   import { api, errorMessage } from "#lib/api";
   import { tr } from "#lib/locale.svelte";
-  import { targetLabel } from "#lib/move-targets";
-  import { appliedText, buildQuickRule, targetFolders, type RuleSeed } from "#lib/rules";
+    import { appliedText, buildQuickRule, ruleFolderLabel, targetFolders, type RuleSeed } from "#lib/rules";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import Modal from "./Modal.svelte";
@@ -59,7 +58,7 @@
       <label for="rule-folder">{tr("Move to", "Mover a")}</label>
       <select id="rule-folder" class="select" bind:value={folder} disabled={busy}>
         <option value="" disabled>{folders.length || !mail.foldersLoading[accountId] ? tr("Choose a folder…", "Elige una carpeta…") : tr("Loading folders…", "Cargando carpetas…")}</option>
-        {#each folders as f (f.path)}<option value={f.path}>{targetLabel(f)}</option>{/each}
+        {#each folders as f (f.path)}<option value={f.path}>{ruleFolderLabel(f)}</option>{/each}
       </select>
     </div>
     <label class="check"><input type="checkbox" bind:checked={markRead} disabled={busy} /> <span>{tr("Mark as read", "Marcar como leído")}</span></label>
