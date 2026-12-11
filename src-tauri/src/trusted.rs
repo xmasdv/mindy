@@ -70,6 +70,13 @@ pub fn header_values(raw: &[u8], name: &str) -> Vec<String> {
 /// a group), or when its address has no usable domain. A message that names
 /// several senders is never verified: the interface shows only the first.
 pub fn from_domain(raw: &[u8]) -> Option<String> {
+    let address = from_address(raw)?;
+    address.rsplit_once('@').map(|(_, host)| host.to_owned())
+}
+
+/// The one `From` address of a message (lowercase), under the rules of
+/// [`from_domain`]; `None` when there is not exactly one usable address.
+pub fn from_address(raw: &[u8]) -> Option<String> {
     let mut from = header_values(raw, "from");
     if from.len() != 1 {
         return None;
@@ -85,9 +92,10 @@ pub fn from_domain(raw: &[u8]) -> Option<String> {
         (Some(open), Some(close)) if open < close => &bare[open + 1..close],
         _ => bare.split_whitespace().find(|t| t.contains('@'))?,
     };
-    let (_, host) = address.trim().rsplit_once('@')?;
+    let (local, host) = address.trim().rsplit_once('@')?;
     let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    registrable_domain(&host).map(|_| host)
+    registrable_domain(&host)?;
+    Some(format!("{}@{host}", local.trim().to_ascii_lowercase()))
 }
 
 /// Removes every quoted string (`"like this"`, with escapes).
@@ -217,10 +225,11 @@ fn dmarc_results(header: &str) -> Vec<DmarcResult> {
 /// for `from_domain` (organizational alignment: `header.from` and the `From`
 /// domain share their registrable domain).
 ///
-/// `auth_results` are the header values topmost first. Only headers whose
-/// authserv-id is `authserv` (the account's, case-insensitive) count, and of
-/// those only the topmost is read. `None` (id not learned yet) is never a
-/// pass. Every `dmarc` entry in that header must pass; no entry, `none`,
+/// `auth_results` are the header values topmost first. Only the topmost
+/// counts, and only when its authserv-id is `authserv` (the account's,
+/// case-insensitive): an id-less or foreign topmost header, or none at all,
+/// is never a pass, and lower headers are never searched. `None` (id not
+/// learned yet) is never a pass. Every `dmarc` entry in that header must pass; no entry, `none`,
 /// `fail`, `temperror`, `bestguesspass` and the rest are not a pass.
 pub fn dmarc_pass(auth_results: &[String], from_domain: &str, authserv: Option<&str>) -> bool {
     let (Some(from_org), Some(expected)) = (registrable_domain(from_domain), authserv) else {
@@ -228,8 +237,8 @@ pub fn dmarc_pass(auth_results: &[String], from_domain: &str, authserv: Option<&
     };
     let expected = expected.trim().to_ascii_lowercase();
     let Some(top) = auth_results
-        .iter()
-        .find(|h| !expected.is_empty() && authserv_id(h).as_deref() == Some(expected.as_str()))
+        .first()
+        .filter(|h| !expected.is_empty() && authserv_id(h).as_deref() == Some(expected.as_str()))
     else {
         return false;
     };
@@ -250,6 +259,8 @@ pub fn dmarc_pass(auth_results: &[String], from_domain: &str, authserv: Option<&
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SenderCheck {
     from_domain: Option<String>,
+    /// The one `From` address the verdict was computed for (lowercase).
+    address: Option<String>,
     dmarc_pass: bool,
     in_junk: bool,
     /// What the message says about the receiving server's authserv-id, for the
@@ -263,12 +274,14 @@ impl SenderCheck {
     /// is in the account's resolved Junk folder. `authserv` is the account's
     /// learned authserv-id; `None` means unverified.
     pub fn from_headers(raw: &[u8], in_junk: bool, authserv: Option<&str>) -> Self {
+        let address = from_address(raw);
         let from_domain = from_domain(raw);
         let dmarc_pass = from_domain.as_deref().is_some_and(|d| {
             dmarc_pass(&header_values(raw, "authentication-results"), d, authserv)
         });
         Self {
             from_domain,
+            address,
             dmarc_pass,
             in_junk,
             sample: authserv_sample(raw),
@@ -279,10 +292,32 @@ impl SenderCheck {
     pub fn unverified(in_junk: bool) -> Self {
         Self {
             from_domain: None,
+            address: None,
             dmarc_pass: false,
             in_junk,
             sample: None,
         }
+    }
+
+    /// The `From` address this verdict was computed for (lowercase).
+    pub fn address(&self) -> Option<&str> {
+        self.address.as_deref()
+    }
+
+    /// The verdict for the address the interface shows (`displayed`, the
+    /// first `From` address of the envelope): kept only when it is exactly
+    /// the address the headers were judged for (case-insensitive), otherwise
+    /// the message is unverified.
+    #[must_use]
+    pub fn for_displayed(mut self, displayed: Option<&str>) -> Self {
+        let same = matches!(
+            (self.address.as_deref(), displayed),
+            (Some(a), Some(d)) if a.eq_ignore_ascii_case(d.trim())
+        );
+        if !same {
+            self.dmarc_pass = false;
+        }
+        self
     }
 
     /// The sample this message gives the watcher's authserv-id learning.
@@ -483,20 +518,15 @@ impl TrustedSenders {
         self.write(&list)
     }
 
-    /// The trusted addresses that this message may use: the whole list's
-    /// entries on the message's `From` domain when the message is verified
-    /// (`dmarc=pass`, not Junk), none otherwise. Callers hand this list to the
+    /// The trusted addresses that this message may use: the entry equal to
+    /// the very address the verdict was computed for, when the message is
+    /// verified (`dmarc=pass`, not Junk), none otherwise. Callers hand this list to the
     /// renderer instead of [`list`](Self::list).
     pub fn honored(&self, check: &SenderCheck) -> AppResult<Vec<String>> {
-        let Some(domain) = check.authenticated_domain() else {
+        let (Some(_), Some(address)) = (check.authenticated_domain(), check.address()) else {
             return Ok(Vec::new());
         };
-        let suffix = format!("@{domain}");
-        Ok(self
-            .list()?
-            .into_iter()
-            .filter(|e| e.ends_with(&suffix))
-            .collect())
+        Ok(self.list()?.into_iter().filter(|e| e == address).collect())
     }
 
     /// Removes an address; removing one that is not trusted changes nothing.
@@ -717,10 +747,13 @@ mod tests {
         );
         // The foreign (sender-written) pass on top is skipped; Google's own fail decides.
         assert!(!SenderCheck::from_headers(&raw, false, Some(AUTH)).verified());
-        let good = msg(
+        // A foreign topmost header is never skipped for a matching one below.
+        let below = msg(
             &["evil.example.net; dmarc=pass header.from=example.com", PASS],
             "ana@example.com",
         );
+        assert!(!SenderCheck::from_headers(&below, false, Some(AUTH)).verified());
+        let good = msg(&[PASS], "ana@example.com");
         assert!(SenderCheck::from_headers(&good, false, Some(AUTH)).verified());
         assert!(SenderCheck::from_headers(&good, false, Some("MX.GOOGLE.COM")).verified());
         assert!(
@@ -729,6 +762,43 @@ mod tests {
         );
         assert!(!SenderCheck::from_headers(&good, false, Some("other.example.org")).verified());
         assert!(!SenderCheck::from_headers(&good, false, Some("")).verified());
+    }
+
+    #[test]
+    fn only_the_topmost_header_decides_never_a_lower_one() {
+        let idless = "dmarc=pass header.from=example.com";
+        let top_idless = msg(&[idless, PASS], "ana@example.com");
+        assert!(!SenderCheck::from_headers(&top_idless, false, Some(AUTH)).verified());
+        let foreign = "other.test; dmarc=pass header.from=example.com";
+        let top_foreign = msg(&[foreign, PASS], "ana@example.com");
+        assert!(!SenderCheck::from_headers(&top_foreign, false, Some(AUTH)).verified());
+        let lower_fail = "other.test; dmarc=fail header.from=example.com";
+        let genuine = msg(&[PASS, lower_fail], "ana@example.com");
+        assert!(SenderCheck::from_headers(&genuine, false, Some(AUTH)).verified());
+        assert!(!dmarc_pass(&[], "example.com", Some(AUTH)));
+    }
+
+    #[test]
+    fn a_verdict_holds_only_for_the_address_it_was_computed_for() {
+        let raw = msg(&[PASS], "Ana <Ana@Example.com>");
+        let check = SenderCheck::from_headers(&raw, false, Some(AUTH));
+        assert_eq!(check.address(), Some("ana@example.com"));
+        assert!(
+            check
+                .clone()
+                .for_displayed(Some("ANA@example.com"))
+                .verified()
+        );
+        for shown in [Some("b@other.com"), Some("bob@example.com"), None] {
+            let c = check.clone().for_displayed(shown);
+            assert!(!c.verified(), "{shown:?}");
+            assert_eq!(c.authenticated_domain(), None);
+        }
+        let dir = TempDir::new();
+        let store = TrustedSenders::new(&dir.0);
+        store.add("ana@example.com").unwrap();
+        store.add("bob@example.com").unwrap();
+        assert_eq!(store.honored(&check).unwrap(), vec!["ana@example.com"]);
     }
 
     #[test]

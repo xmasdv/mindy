@@ -855,9 +855,11 @@ impl Verdict {
         }
     }
 
-    /// The one sender verdict (`SenderCheck`), applied to a header block.
-    fn verified(&self, headers: &[u8]) -> bool {
+    /// The one sender verdict (`SenderCheck`), applied to a header block and
+    /// granted only for the address the interface shows (`envelope_from`).
+    fn verified(&self, headers: &[u8], envelope_from: Option<&str>) -> bool {
         crate::trusted::SenderCheck::from_headers(headers, self.in_junk, self.authserv.as_deref())
+            .for_displayed(envelope_from)
             .verified()
     }
 
@@ -867,7 +869,12 @@ impl Verdict {
     }
 
     fn summary(&self, fetch: &Fetch) -> Option<MessageSummary> {
-        summary(fetch, self.verified(fetch.header().unwrap_or_default()))
+        let from = addresses(fetch.envelope().and_then(|e| e.from.as_ref()));
+        let shown = from.first().map(|a| a.email.as_str());
+        summary(
+            fetch,
+            self.verified(fetch.header().unwrap_or_default(), shown),
+        )
     }
 }
 
@@ -1467,7 +1474,8 @@ pub async fn fetch_new<S: Stream>(
                         f.header().unwrap_or_default(),
                         false,
                         authserv,
-                    ),
+                    )
+                    .for_displayed(from.first().map(|a| a.email.as_str())),
                     uid_validity,
                 },
             ))
@@ -4608,7 +4616,20 @@ mod sender_verdict_tests {
             "Ana <ana@example.com>",
             &["mx.mailhost.test; dmarc=pass header.from=example.com"],
         );
-        assert!(v.verified(&pass));
+        assert!(v.verified(&pass, Some("ana@example.com")));
+    }
+
+    #[test]
+    fn a_verdict_never_covers_an_address_other_than_the_one_shown() {
+        let v = Verdict::new(&judge(Some(AUTHSERV)), false);
+        let pass = headers(
+            "b@other.com",
+            &["mx.mailhost.test; dmarc=pass header.from=other.com"],
+        );
+        assert!(v.verified(&pass, Some("B@Other.com")));
+        // The envelope says a@brand.com, the header verdict is for b@other.com.
+        assert!(!v.verified(&pass, Some("a@brand.com")));
+        assert!(!v.verified(&pass, None));
     }
 
     #[test]
@@ -4618,14 +4639,14 @@ mod sender_verdict_tests {
             "Ana <ana@example.com>",
             &["evil.example.net; dmarc=pass header.from=example.com"],
         );
-        assert!(!v.verified(&forged));
+        assert!(!v.verified(&forged, Some("ana@example.com")));
         // With the account's id still unknown nobody is verified, forged or not.
         let unknown = Verdict::new(&judge(None), false);
         let real = headers(
             "Ana <ana@example.com>",
             &["mx.mailhost.test; dmarc=pass header.from=example.com"],
         );
-        assert!(!unknown.verified(&real));
+        assert!(!unknown.verified(&real, Some("ana@example.com")));
     }
 
     #[test]
@@ -4635,7 +4656,7 @@ mod sender_verdict_tests {
             "Ana <ana@example.com>",
             &["mx.mailhost.test; dmarc=pass header.from=example.com"],
         );
-        assert!(!v.verified(&pass));
+        assert!(!v.verified(&pass, Some("ana@example.com")));
     }
 
     #[test]
@@ -4651,11 +4672,11 @@ mod sender_verdict_tests {
             .collect();
         let v = Verdict::new(&judge(None), false);
         assert_eq!(v.authserv, None);
-        assert!(page.iter().all(|raw| !v.verified(raw)));
+        assert!(page.iter().all(|raw| !v.verified(raw, Some("x@a.com"))));
         // A known id stays what the account says, whatever the page carries.
         let known = Verdict::new(&judge(Some("other.test")), false);
         assert_eq!(known.authserv.as_deref(), Some("other.test"));
-        assert!(page.iter().all(|raw| !known.verified(raw)));
+        assert!(page.iter().all(|raw| !known.verified(raw, Some("x@a.com"))));
     }
 
     #[test]
