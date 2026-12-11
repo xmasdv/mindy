@@ -373,8 +373,20 @@ class MailStore {
     return this.folders[c.accountId]?.find((f) => f.path === c.folder) ?? null;
   }
 
-  private cacheKey(accountId: string, folder: string, uid: number) {
-    return `${accountId}\u0000${folder}\u0000${uid}`;
+  /** The generation a row's UID was listed under (unified rows carry their own), or null when unknown. */
+  private rowGeneration(m: MessageSummary | undefined): number | null {
+    return m ? m.uidValidity ?? (m.accountId ? null : this.listValidity) : null;
+  }
+
+  /** Reader bodies are cached per account, folder, UID and generation: the same UID of another generation is another message. */
+  private cacheKey(accountId: string, folder: string, uid: number, validity: number | null) {
+    return `${accountId}\u0000${folder}\u0000${uid}\u0000${validity}`;
+  }
+
+  /** Forgets the cached bodies of a UID, whatever generation they were fetched under. */
+  private dropDetail(accountId: string, folder: string, uid: number) {
+    const prefix = `${accountId}\u0000${folder}\u0000${uid}\u0000`;
+    for (const key of [...this.detailCache.keys()]) if (key.startsWith(prefix)) this.detailCache.delete(key);
   }
 
 
@@ -523,7 +535,7 @@ class MailStore {
       if (id !== accountId || detail.remoteImages !== "shown" || this.folderRole(id, folder) !== "junk") continue;
       this.detailCache.delete(key);
       const loc = this.activeLocation;
-      if (this.detail && loc && key === this.cacheKey(loc.accountId, loc.folder, this.detail.uid)) reopen = true;
+      if (this.detail && loc && key.startsWith(`${loc.accountId}\u0000${loc.folder}\u0000${this.detail.uid}\u0000`)) reopen = true;
     }
     if (reopen && this.openUid !== null) {
       this.detail = null;
@@ -972,6 +984,13 @@ class MailStore {
     try {
       const page = await api.listMessages(loc.accountId, loc.folder, next, PAGE_SIZE);
       if (token !== this.listToken) return;
+      // A page of another generation (or one that cannot be tied to the list's) is never appended: reload.
+      const pageValidity = page.uidValidity ?? null;
+      if ((this.listValidity !== null || pageValidity !== null) && this.listValidity !== pageValidity) {
+        this.loadingMore = false;
+        await this.loadList();
+        return;
+      }
       this.rememberRecipients(loc.accountId, page.messages);
       const known = new Set(this.messages.map((m) => m.uid));
       const fresh = page.messages.filter((m) => !known.has(m.uid));
@@ -1361,7 +1380,7 @@ class MailStore {
       this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
       try {
         const result = await this.withRole(g.accountId, () => api.deleteMessages(g.accountId, g.folder, g.uids, allowPermanent, g.validity));
-        g.uids.forEach((uid) => this.detailCache.delete(this.cacheKey(g.accountId, g.folder, uid)));
+        g.uids.forEach((uid) => this.dropDetail(g.accountId, g.folder, uid));
         void this.refreshStatus(g.accountId, [g.folder]);
         deleted += g.uids.length;
         // What the server really did decides the message, not where we thought the folder was.
@@ -1437,7 +1456,7 @@ class MailStore {
         this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
         try {
           await this.withRole(g.accountId, () => api.reportSpam(g.accountId, g.folder, g.uids, validity, spam));
-          g.uids.forEach((uid) => this.detailCache.delete(this.cacheKey(g.accountId, g.folder, uid)));
+          g.uids.forEach((uid) => this.dropDetail(g.accountId, g.folder, uid));
           void this.refreshStatus(g.accountId, [g.folder, ...(spam ? [] : ["INBOX"])]);
           done += g.uids.length;
         } catch (e) {
@@ -1534,7 +1553,7 @@ class MailStore {
             }
             tallyResults(results, tally);
             if (results[0]?.status !== "moved") continue;
-            this.detailCache.delete(this.cacheKey(g.accountId, g.folder, g.uids[i]));
+            this.dropDetail(g.accountId, g.folder, g.uids[i]);
             if (this.viewKey() !== view) continue;
             const m = this.find(g.rows[i]);
             const loc = this.locationOf(m);
@@ -1555,7 +1574,7 @@ class MailStore {
           }
           await api.moveMessages(g.accountId, g.folder, g.uids, target, g.validity);
           for (let i = 0; i < g.rows.length; i++) {
-            this.detailCache.delete(this.cacheKey(g.accountId, g.folder, g.uids[i]));
+            this.dropDetail(g.accountId, g.folder, g.uids[i]);
             if (this.viewKey() !== view) continue;
             const m = this.find(g.rows[i]);
             const loc = this.locationOf(m);
@@ -1644,11 +1663,13 @@ class MailStore {
     const defer = wasUnread && this.reading.mode !== "open";
     if (summary && !defer) summary.seen = true; // optimistic: get_message marks read
 
-    const key = this.cacheKey(loc.accountId, loc.folder, uid);
-    let cached = this.detailCache.get(key);
+    // Captured before anything is fetched: a late response for another generation is never cached or shown.
+    const generation = this.rowGeneration(summary);
+    const key = generation === null ? null : this.cacheKey(loc.accountId, loc.folder, uid, generation);
+    let cached = key === null ? undefined : this.detailCache.get(key);
     // Never serve a body fetched with images allowed for a folder that is Junk now.
     if (cached && cached.remoteImages === "shown" && this.folderRole(loc.accountId, loc.folder) === "junk") {
-      this.detailCache.delete(key);
+      if (key !== null) this.detailCache.delete(key);
       cached = undefined;
     }
     if (cached) {
@@ -1676,8 +1697,11 @@ class MailStore {
       const validity = summary?.accountId ? null : this.listValidity;
       const detail = await api.getMessage(loc.accountId, loc.folder, uid, false, validity);
       this.rememberRecipients(loc.accountId, [detail]);
-      this.detailCache.set(key, detail);
       const listed = this.viewKey() === view ? this.find(row) : undefined;
+      // Only a row that still has the generation the fetch started under may fill the cache or be shown.
+      const sameGeneration = generation !== null && !!listed && this.rowGeneration(listed) === generation;
+      if (key !== null && sameGeneration) this.detailCache.set(key, detail);
+      if (!sameGeneration && generation !== null) return;
       if (listed) (listed as FilterableMessage).hasAttachments = detail.attachments.length > 0;
       // get_message reads with BODY[] and so marks the message seen on the server: undo that when deferring.
       const reverted = defer ? this.keepUnread(loc, uid, row, view) : null;
@@ -1723,12 +1747,16 @@ class MailStore {
   async showRemoteImages() {
     if (this.openIsCached) return;
     const loc = this.activeLocation;
-    const uid = this.find(this.openUid)?.uid ?? this.detail?.uid ?? null;
+    const openRow = this.find(this.openUid);
+    const uid = openRow?.uid ?? this.detail?.uid ?? null;
     if (!loc || uid === null) return;
+    const generation = this.rowGeneration(openRow);
     const token = ++this.detailToken;
     try {
       const detail = await api.getMessage(loc.accountId, loc.folder, uid, true);
-      this.detailCache.set(this.cacheKey(loc.accountId, loc.folder, uid), detail);
+      if (generation !== null && this.rowGeneration(this.find(this.openUid)) === generation) {
+        this.detailCache.set(this.cacheKey(loc.accountId, loc.folder, uid, generation), detail);
+      }
       if (token === this.detailToken) this.detail = detail;
     } catch (e) {
       toasts.error(tr(`Could not load images: ${errorMessage(e)}`, `No se pudieron cargar las imágenes: ${errorMessage(e)}`));
@@ -1889,7 +1917,7 @@ class MailStore {
     if (!removed) return;
     try {
       const result = await this.withRole(loc.accountId, () => api.deleteMessages(loc.accountId, loc.folder, [uid], allowPermanent, uidValidity));
-      this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
+      this.dropDetail(loc.accountId, loc.folder, uid);
       void this.refreshStatus(loc.accountId, [loc.folder]);
       const text = deleteToastText(resolveOutcome(result, inTrashNow), 1);
       toasts.success(tr(text.en, text.es));
@@ -1931,7 +1959,7 @@ class MailStore {
     if (!removed) return;
     try {
       await api.moveMessages(loc.accountId, loc.folder, [uid], target, validity);
-      this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
+      this.dropDetail(loc.accountId, loc.folder, uid);
       void this.refreshStatus(loc.accountId, [loc.folder, target]);
       const name = this.folders[loc.accountId]?.find((f) => f.path === target);
       toasts.success(tr(`Moved to ${name ? folderLabel(name) : target}`, `Movido a ${name ? folderLabel(name) : target}`));

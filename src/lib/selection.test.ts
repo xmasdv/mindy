@@ -817,4 +817,48 @@ describe("drag from cached rows and across accounts", () => {
     expect(mail.openUid).toBeNull();
   });
 
+
+  it("does not offer Reader Move on a replacement while displaying the old body", async () => {
+    const uid = 7021;
+    const page = (uidValidity: number, subject: string) => ({
+      uidValidity, total: 1, messages: [{ ...liveRow(uid), seen: true, subject }],
+    }) as never;
+    const body = (subject: string) => ({
+      uid, subject, from: [], to: [], cc: [], replyTo: [], attachments: [],
+    }) as never;
+    vi.spyOn(api, "listMessages")
+      .mockResolvedValueOnce(page(5, "old"))
+      .mockResolvedValueOnce(page(6, "replacement"));
+    vi.spyOn(api, "getMessage")
+      .mockResolvedValueOnce(body("old"))
+      .mockResolvedValueOnce(body("replacement"));
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    await mail.loadList();
+    await mail.open(uid);
+    expect(mail.detail?.subject).toBe("old");
+    await mail.loadList();
+    expect(mail.openUid).toBeNull();
+    await mail.open(uid);
+    if (mail.detail?.subject === "old" && mail.openUid !== null) {
+      await mail.moveMessage(mail.openUid, "Target");
+    }
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.detail?.subject).toBe("replacement");
+  });
+
+  it("folder pagination of another generation reloads instead of appending", async () => {
+    const msg = (uid: number) => ({ ...liveRow(uid), uidValidity: undefined });
+    const list = vi.spyOn(api, "listMessages")
+      .mockResolvedValueOnce({ uidValidity: 5, total: 60, messages: [msg(2)] } as never)
+      .mockResolvedValueOnce({ uidValidity: 6, total: 2, messages: [msg(9)] } as never) // page 1: other generation
+      .mockResolvedValueOnce({ uidValidity: 6, total: 2, messages: [msg(8), msg(7)] } as never); // the reload
+    await mail.loadList();
+    mail.selectedRows = [2];
+    await mail.loadMore();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(mail.messages.map((m) => m.uid)).toEqual([8, 7]);
+    expect(mail.selectedRows).toEqual([]);
+    expect(mail.loadedValidity).toBe(6);
+  });
+
 });
