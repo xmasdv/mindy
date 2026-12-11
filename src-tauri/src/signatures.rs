@@ -9,13 +9,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::sanitize::sanitize_signature_html;
+use crate::signature_images::{embed_images, ImageFailure, ImageReplacement};
 use crate::store::write_atomic;
 
 const FILE_NAME: &str = "signatures.json";
 /// Longest signature name, in characters.
 const MAX_NAME_CHARS: usize = 80;
-/// Largest signature HTML (inline images are base64 in it).
-pub const MAX_HTML_BYTES: usize = 512 * 1024;
+/// Largest signature HTML (embedded images are base64 in it).
+pub const MAX_HTML_BYTES: usize = 1536 * 1024;
+/// Absolute cap on the HTML accepted over IPC; only absurd input is rejected.
+const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
+/// An `<img>` tag (its embedded data included) larger than this is dropped before anything else.
+const MAX_IMAGE_TAG_BYTES: usize = 4 * 1024 * 1024;
 
 /// A named HTML signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +78,26 @@ struct RawSignatures {
     reply_defaults: Option<BTreeMap<String, String>>,
 }
 
+/// Result of optimizing every saved signature.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeSummary {
+    /// Signatures whose HTML changed.
+    pub updated: usize,
+    /// Remote images downloaded and embedded.
+    pub embedded: usize,
+    /// Images re-encoded or downscaled.
+    pub optimized: usize,
+    pub failed: Vec<SignatureImageFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SignatureImageFailure {
+    pub signature: String,
+    pub url: String,
+    pub reason: String,
+}
+
 pub struct SignatureStore {
     path: PathBuf,
     /// Serializes read-modify-write cycles on the file.
@@ -113,26 +138,24 @@ impl SignatureStore {
     }
 
     /// Creates (empty id) or updates a signature; its HTML is sanitized.
+    /// Images that do not fit the size limit are dropped (see [`save_report`](Self::save_report)).
     pub fn save(&self, signature: Signature) -> AppResult<Signature> {
-        let name = signature.name.trim().to_string();
-        if name.is_empty() {
-            return Err(AppError::Invalid("Signature name is required".into()));
-        }
-        if name.chars().count() > MAX_NAME_CHARS {
-            return Err(AppError::Invalid("Signature name is too long".into()));
-        }
-        let too_large = || AppError::Invalid("Signature is too large".into());
-        if signature.html.len() > MAX_HTML_BYTES {
-            return Err(too_large());
-        }
-        let html = sanitize_signature_html(&signature.html);
-        if html.len() > MAX_HTML_BYTES {
-            return Err(too_large());
-        }
+        Ok(self.save_report(signature)?.0)
+    }
 
+    /// [`save`](Self::save) that also reports the images dropped to fit the
+    /// size limit. Only text that is too large on its own is rejected.
+    pub fn save_report(&self, signature: Signature) -> AppResult<(Signature, Vec<ImageFailure>)> {
+        let name = valid_name(&signature.name)?;
+        let (html, dropped) = prepare_html(&signature.html)?;
+        Ok((self.commit(&signature.id, name, html)?, dropped))
+    }
+
+    /// Stores an already prepared signature (see [`prepare_html`]).
+    fn commit(&self, id: &str, name: String, html: String) -> AppResult<Signature> {
         let _guard = self.guard();
         let mut data = self.read()?;
-        let id = signature.id.trim();
+        let id = id.trim();
         let saved = if id.is_empty() {
             let saved = Signature { id: uuid::Uuid::new_v4().to_string(), name, html };
             data.signatures.push(saved.clone());
@@ -149,6 +172,92 @@ impl SignatureStore {
         };
         self.write(&data)?;
         Ok(saved)
+    }
+
+    /// Like [`save`](Self::save), but first embeds the signature's images
+    /// (downloading remote ones once) so sending never needs the network.
+    /// An image that cannot be embedded stays as it was and never fails the save.
+    pub async fn save_with_images(&self, signature: Signature) -> AppResult<Signature> {
+        Ok(self.save_with_images_report(signature, &[]).await?.0)
+    }
+
+    /// [`save_with_images`](Self::save_with_images) that also returns the images
+    /// that could not be embedded or kept, and the exact `src` replacements made
+    /// (only those present in the saved HTML). Remote sources in `skip` are not fetched.
+    /// The user's text is always saved: if the embedded images would not fit
+    /// the size limit, the version that loses fewer images is saved.
+    pub async fn save_with_images_report(&self, signature: Signature, skip: &[String]) -> AppResult<(Signature, Vec<ImageFailure>, Vec<ImageReplacement>)> {
+        let name = valid_name(&signature.name)?;
+        let (stripped, mut failures) = drop_oversized_images(&signature.html)?;
+        let (mut html, mut dropped) = prepare_html(&stripped)?;
+        let mut replacements = Vec::new();
+        let report = embed_images(&stripped, skip).await;
+        for failure in &report.failures {
+            eprintln!("{}", failure.log_line());
+        }
+        failures.extend(report.failures);
+        if report.html != stripped {
+            // Embedding may push the signature over the limit: keep whichever
+            // version loses fewer images (the embedded one on a tie).
+            if let Ok((embedded_html, embedded_dropped)) = prepare_html(&report.html) {
+                if embedded_dropped.len() <= dropped.len() {
+                    html = embedded_html;
+                    dropped = embedded_dropped;
+                    // A mapping only when EVERY occurrence of the original src was replaced and kept.
+                    let saved = image_sources(&html);
+                    replacements = report.replacements.into_iter().filter(|r| saved.contains(&r.replacement) && !saved.contains(&r.src)).collect();
+                }
+            }
+        }
+        failures.extend(dropped);
+        let saved = self.commit(&signature.id, name, html)?;
+        Ok((saved, failures, replacements))
+    }
+
+    /// Runs the image pipeline over every saved signature. A signature edited
+    /// meanwhile is left alone.
+    pub async fn optimize_all(&self) -> AppResult<OptimizeSummary> {
+        let snapshot = {
+            let _guard = self.guard();
+            self.read()?.signatures
+        };
+        let mut summary = OptimizeSummary::default();
+        let mut updates = Vec::new();
+        for s in &snapshot {
+            let report = embed_images(&s.html, &[]).await;
+            for f in report.failures {
+                eprintln!("{}", f.log_line());
+                summary.failed.push(SignatureImageFailure { signature: s.name.clone(), url: f.url, reason: f.reason });
+            }
+            if report.html != s.html {
+                updates.push((s.id.clone(), s.html.clone(), report.html, s.name.clone(), report.embedded, report.optimized));
+            }
+        }
+        if updates.is_empty() {
+            return Ok(summary);
+        }
+        let _guard = self.guard();
+        let mut data = self.read()?;
+        // The counters count only what is committed.
+        for (id, old, new, name, embedded, optimized) in updates {
+            let Some(existing) = data.signatures.iter_mut().find(|s| s.id == id && s.html == old) else { continue };
+            let clean = sanitize_signature_html(&new);
+            if clean.len() > MAX_HTML_BYTES {
+                summary.failed.push(SignatureImageFailure { signature: name, url: String::new(), reason: "the signature would be too large".into() });
+                continue;
+            }
+            if clean == existing.html {
+                continue;
+            }
+            existing.html = clean;
+            summary.updated += 1;
+            summary.embedded += embedded;
+            summary.optimized += optimized;
+        }
+        if summary.updated > 0 {
+            self.write(&data)?;
+        }
+        Ok(summary)
     }
 
     /// Deletes a signature and clears the defaults that pointed at it.
@@ -210,6 +319,116 @@ impl SignatureStore {
     }
 }
 
+fn valid_name(name: &str) -> AppResult<String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err(AppError::Invalid("Signature name is required".into()));
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(AppError::Invalid("Signature name is too long".into()));
+    }
+    Ok(name)
+}
+
+/// Removes every `<img>` whose `src` is larger than [`MAX_IMAGE_TAG_BYTES`] and
+/// reports it; the rest, text included, is kept. The HTML is processed with the
+/// HTML parser (never scanned as text), so comments and attribute values are
+/// never mistaken for tags. Only input over [`MAX_INPUT_BYTES`] is rejected.
+fn drop_oversized_images(raw: &str) -> AppResult<(String, Vec<ImageFailure>)> {
+    if raw.len() > MAX_INPUT_BYTES {
+        return Err(AppError::Invalid("Signature is too large (more than 64 MB)".into()));
+    }
+    // An image whose `src` exceeds the limit cannot fit in a smaller document.
+    if raw.len() <= MAX_IMAGE_TAG_BYTES {
+        return Ok((raw.to_string(), Vec::new()));
+    }
+    let document = dom_query::Document::fragment(raw);
+    let mut failures = Vec::new();
+    let selection = document.select("img");
+    for node in selection.nodes() {
+        if node.attr("src").is_some_and(|src| src.len() > MAX_IMAGE_TAG_BYTES) {
+            node.remove_from_parent();
+            failures.push(ImageFailure::new("", "the image is larger than 4 MB"));
+        }
+    }
+    if failures.is_empty() {
+        return Ok((raw.to_string(), failures));
+    }
+    Ok((document.html_root().inner_html().to_string(), failures))
+}
+
+/// The `src` values of the images in `html`.
+fn image_sources(html: &str) -> std::collections::HashSet<String> {
+    let document = dom_query::Document::fragment(html);
+    let selection = document.select("img");
+    selection.nodes().iter().filter_map(|n| n.attr("src")).map(|s| s.to_string()).collect()
+}
+
+/// Sanitizes `raw` and makes it fit [`MAX_HTML_BYTES`]. Text that is too large
+/// on its own is rejected; otherwise oversized images and images that do not
+/// fit are dropped (and reported).
+fn prepare_html(raw: &str) -> AppResult<(String, Vec<ImageFailure>)> {
+    let (raw, mut dropped) = drop_oversized_images(raw)?;
+    let (html, fit) = fit_images(sanitize_signature_html(&raw)).ok_or_else(|| AppError::Invalid("Signature is too large".into()))?;
+    dropped.extend(fit);
+    Ok((html, dropped))
+}
+
+/// Keeps the images of `clean` that fit [`MAX_HTML_BYTES`] next to its text, in
+/// document order, and reports the dropped ones. `None` when the text alone is too large.
+pub(crate) fn fit_images(clean: String) -> Option<(String, Vec<ImageFailure>)> {
+    if clean.len() <= MAX_HTML_BYTES {
+        return Some((clean, Vec::new()));
+    }
+    let document = dom_query::Document::fragment(clean.as_str());
+    let selection = document.select("img");
+    let nodes = selection.nodes();
+    let sizes: Vec<usize> = nodes.iter().map(|n| n.html().len()).collect();
+    let text = clean.len().saturating_sub(sizes.iter().sum::<usize>());
+    if text > MAX_HTML_BYTES {
+        return None;
+    }
+    let mut room = MAX_HTML_BYTES - text;
+    let mut keep: Vec<bool> = sizes
+        .iter()
+        .map(|&size| {
+            let fits = size <= room;
+            if fits {
+                room -= size;
+            }
+            fits
+        })
+        .collect();
+    let html = loop {
+        let fresh = dom_query::Document::fragment(clean.as_str());
+        for (node, kept) in fresh.select("img").nodes().iter().zip(&keep) {
+            if !kept {
+                node.remove_from_parent();
+            }
+        }
+        let html = fresh.html_root().inner_html().to_string();
+        if html.len() <= MAX_HTML_BYTES {
+            break html;
+        }
+        // Serialization differs slightly from the estimate: drop the last kept image.
+        match keep.iter().rposition(|k| *k) {
+            Some(i) => keep[i] = false,
+            None => return None,
+        }
+    };
+    let failures = nodes
+        .iter()
+        .zip(&keep)
+        .filter(|(_, kept)| !**kept)
+        .map(|(node, _)| {
+            let src = node.attr("src").map(|s| s.trim().to_string()).unwrap_or_default();
+            let url = if src.starts_with("data:") { String::new() } else { src };
+            ImageFailure::new(&url, "it does not fit in the signature size limit")
+        })
+        .collect();
+    Some((html, failures))
+}
+
 fn not_found() -> AppError {
     AppError::Invalid("Signature not found".into())
 }
@@ -236,6 +455,112 @@ mod tests {
 
     fn sig(id: &str, name: &str, html: &str) -> Signature {
         Signature { id: id.into(), name: name.into(), html: html.into() }
+    }
+
+    fn data_img(bytes: usize) -> String {
+        format!(r#"<img src="data:image/png;base64,{}">"#, "A".repeat(bytes))
+    }
+
+    #[test]
+    fn existing_data_images_cannot_cost_the_user_their_text() {
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        // Three embedded images of ~600 KB each: the first two fit next to the text, the third does not.
+        let html = format!("<p>Ana</p>{}<p>middle</p>{}{}<p>end</p>", data_img(600_000), data_img(600_000), data_img(600_000));
+        let (saved, dropped) = store.save_report(sig("", "Big", &html)).unwrap();
+        assert!(saved.html.len() <= MAX_HTML_BYTES);
+        assert!(saved.html.contains("<p>Ana</p>") && saved.html.contains("<p>middle</p>") && saved.html.contains("<p>end</p>"));
+        assert_eq!(saved.html.matches("<img").count(), 2, "images are kept in document order while they fit");
+        assert_eq!(dropped.len(), 1, "{dropped:?}");
+        assert!(dropped[0].reason.contains("size limit"));
+        assert_eq!(store.list().unwrap().signatures[0], saved);
+        // Text that is too large on its own is still rejected, with or without images.
+        let text = "x".repeat(MAX_HTML_BYTES + 1);
+        assert_eq!(store.save(sig("", "T", &format!("{text}{}", data_img(10)))).unwrap_err().to_string(), "Signature is too large");
+    }
+
+    #[test]
+    fn oversized_images_are_dropped_and_reported_but_the_text_is_kept() {
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        // A 5 MB embedded image (over the per-image cap, and over the old 16 MiB pre-check once repeated), plus a small one.
+        let huge = data_img(5 * 1024 * 1024);
+        let html = format!("<p>Ana</p>{huge}<p>mid</p>{huge}{huge}{huge}<p>end</p>{}", data_img(100));
+        assert!(html.len() > 16 * 1024 * 1024);
+        let (saved, dropped) = store.save_report(sig("", "Huge", &html)).unwrap();
+        assert!(saved.html.contains("<p>Ana</p>") && saved.html.contains("<p>mid</p>") && saved.html.contains("<p>end</p>"));
+        assert_eq!(saved.html.matches("<img").count(), 1, "only the small image stays");
+        assert_eq!(dropped.len(), 4, "{dropped:?}");
+        assert!(dropped.iter().all(|d| d.reason.contains("larger than 4 MB")));
+        // Only absurd input is rejected, with a clear error and nothing stored.
+        let before = std::fs::read(dir.0.join(FILE_NAME)).unwrap();
+        let absurd = "x".repeat(MAX_INPUT_BYTES + 1);
+        assert_eq!(store.save(sig("", "Absurd", &absurd)).unwrap_err().to_string(), "Signature is too large (more than 64 MB)");
+        assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), before);
+    }
+
+    #[test]
+    fn oversized_images_are_removed_through_the_parser_not_by_scanning_text() {
+        let big = "A".repeat(MAX_IMAGE_TAG_BYTES);
+        // An apostrophe in a comment before the image, and tag-looking text in a comment and an attribute.
+        let raw = format!(
+            r#"<p>Contact Ana</p><!-- Ana's note --><img src="data:image/png;base64,{big}"><!-- <img src='x'> --><p title="<img src='z'>">kept</p><IMG alt="x>y" src="https://ok.example/l.png">"#
+        );
+        let (out, failures) = drop_oversized_images(&raw).unwrap();
+        assert!(out.contains("<p>Contact Ana</p>"), "text before is kept");
+        assert!(out.contains("kept</p>") && out.contains("Ana's note") && out.contains("<img src='x'>"), "{}", &out[..out.len().min(400)]);
+        assert!(!out.contains("base64"), "the oversized image is gone");
+        assert!(out.contains("https://ok.example/l.png"), "other images stay");
+        assert_eq!(failures.len(), 1);
+        // Large documents without an oversized src come back untouched.
+        let ok = format!("<p>{}</p><img src=\"https://ok.example/l.png\">", "t".repeat(MAX_IMAGE_TAG_BYTES));
+        assert_eq!(drop_oversized_images(&ok).unwrap(), (ok.clone(), vec![]));
+    }
+
+    #[tokio::test]
+    async fn the_drop_report_of_the_chosen_version_is_returned() {
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        // Local images only: the chosen result drops one for size and the report says so.
+        let html = format!("<p>Ana</p>{}{}{}", data_img(700_000), data_img(700_000), data_img(700_000));
+        let (saved, failures, replacements) = store.save_with_images_report(sig("", "Big", &html), &[]).await.unwrap();
+        assert_eq!(saved.html.matches("<img").count(), 2);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(failures[0].reason.contains("size limit"));
+        assert!(replacements.is_empty(), "{replacements:?}");
+    }
+
+    #[tokio::test]
+    async fn replacements_map_each_original_src_to_its_saved_src() {
+        let (base, _) = serve_png(tiny_png()).await;
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        let remote = "https://127.0.0.1:1/none.png";
+        let html = format!(r#"<p>Ana</p><img src="{base}/logo.png"><img src="{remote}">"#);
+        let (saved, _, replacements) = store.save_with_images_report(sig("", "R", &html), &[]).await.unwrap();
+        // Only the image that was embedded is mapped; the one that failed keeps its link and is not.
+        assert_eq!(replacements.len(), 1, "{replacements:?}");
+        assert_eq!(replacements[0].src, format!("{base}/logo.png"));
+        assert!(replacements[0].replacement.starts_with("data:image/png;base64,") && saved.html.contains(&replacements[0].replacement));
+        let plain = store.save_with_images_report(sig("", "P", "<p>x</p>"), &[]).await.unwrap();
+        assert!(plain.2.is_empty());
+    }
+
+    #[test]
+    fn fitting_keeps_everything_when_it_fits() {
+        let html = format!("<p>a</p>{}", data_img(100));
+        assert_eq!(fit_images(html.clone()), Some((html, vec![])));
+    }
+
+    #[tokio::test]
+    async fn saving_with_images_also_fits_existing_data_images() {
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        let html = format!("<p>Ana</p>{}{}{}", data_img(700_000), data_img(700_000), data_img(700_000));
+        let (saved, failures, _) = store.save_with_images_report(sig("", "Big", &html), &[]).await.unwrap();
+        assert!(saved.html.starts_with("<p>Ana</p>") && saved.html.len() <= MAX_HTML_BYTES);
+        assert_eq!(saved.html.matches("<img").count(), 2);
+        assert_eq!(failures.len(), 1, "{failures:?}");
     }
 
     fn file(dir: &TempDir) -> Vec<u8> {
@@ -444,5 +769,131 @@ mod tests {
         // Saving must not overwrite a file that could not be read.
         assert!(store.save(sig("", "A", "<p>a</p>")).is_err());
         assert_eq!(file(&dir), b"{not json");
+    }
+
+    /// One-image HTTP server; returns its address and how many requests it served.
+    async fn serve_png(png: Vec<u8>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::Ordering;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        crate::signature_images::allow_test_loopback_port(listener.local_addr().unwrap().port());
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else { return };
+                let (png, counter) = (png.clone(), counter.clone());
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = socket.read(&mut buf).await;
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    let head = format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n", png.len());
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    let _ = socket.write_all(&png).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        (base, hits)
+    }
+
+    fn tiny_png() -> Vec<u8> {
+        let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(6, 4, image::Rgba([200, 30, 30, 255])));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[tokio::test]
+    async fn saving_embeds_remote_images_once_and_keeps_links() {
+        use std::sync::atomic::Ordering;
+        let (base, hits) = serve_png(tiny_png()).await;
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        let html = format!(r#"<p>Ana</p><a href="https://acme.example/"><img src="{base}/logo.png" alt="Acme"></a>"#);
+        let saved = store.save_with_images(sig("", "Work", &html)).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert!(saved.html.contains("data:image/png;base64,"), "{}", saved.html);
+        assert!(!saved.html.contains(&base), "{}", saved.html);
+        assert!(saved.html.contains(r#"href="https://acme.example/""#) && saved.html.contains(r#"alt="Acme""#), "{}", saved.html);
+        assert_eq!(store.list().unwrap().signatures[0], saved);
+        assert!(!String::from_utf8(file(&dir)).unwrap().contains(&base));
+
+        // Editing again does not download again.
+        let again = store.save_with_images(Signature { name: "Work 2".into(), ..saved.clone() }).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(again.html, saved.html);
+    }
+
+    #[tokio::test]
+    async fn images_that_do_not_fit_keep_their_link_and_the_text_is_always_saved() {
+        let (base, _) = serve_png(tiny_png()).await;
+        let url = format!("{base}/logo.png");
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        // Text that leaves no room for the embedded logo (nor for its margin).
+        let tag = format!(r#"<img src="{url}">"#);
+        let text = "b".repeat(MAX_HTML_BYTES - 3 * tag.len() - 150);
+        let html = format!("<p>{text}</p>{tag}{tag}{tag}");
+        let (saved, failures, _) = store.save_with_images_report(sig("", "Big", &html), &[]).await.unwrap();
+        assert!(saved.html.contains(&text), "the user's text is saved");
+        // The test server is plain http, which the sanitizer never keeps; an https link would stay.
+        assert!(!saved.html.contains("data:image/"), "nothing was embedded");
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(failures[0].reason.contains("size limit") && failures[0].reason.contains("http images are not kept"), "{}", failures[0].reason);
+        // A URL known to fail is not fetched again.
+        let (_, skipped, _) = store.save_with_images_report(sig("", "Big 2", &html), &[url.clone()]).await.unwrap();
+        assert!(skipped.is_empty());
+        // http links that cannot be embedded are reported as removed.
+        let (gone, reported, _) = store.save_with_images_report(sig("", "Http", r#"<p>t</p><img src="http://127.0.0.1:1/x.png">"#), &[]).await.unwrap();
+        assert!(!gone.html.contains("127.0.0.1"), "{}", gone.html);
+        assert!(reported[0].reason.contains("http images are not kept"), "{}", reported[0].reason);
+    }
+
+    #[tokio::test]
+    async fn a_failing_image_never_fails_the_save_and_plain_signatures_are_unchanged() {
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        let saved = store.save_with_images(sig("", "A", r#"<p>x</p><img src="http://127.0.0.1:1/none.png">"#)).await.unwrap();
+        assert!(saved.html.contains("<p>x</p>"), "{}", saved.html);
+        let plain = "<p>Ana<br>Acme</p>";
+        assert_eq!(store.save_with_images(sig("", "B", plain)).await.unwrap().html, plain);
+        // Validation still applies.
+        assert_eq!(store.save_with_images(sig("", " ", plain)).await.unwrap_err().to_string(), "Signature name is required");
+        let big = "x".repeat(MAX_HTML_BYTES + 1);
+        assert_eq!(store.save_with_images(sig("", "C", &big)).await.unwrap_err().to_string(), "Signature is too large");
+    }
+
+    #[tokio::test]
+    async fn optimizing_embeds_saved_images_and_summarizes() {
+        use std::sync::atomic::Ordering;
+        let (base, hits) = serve_png(tiny_png()).await;
+        let dir = TempDir::new();
+        let content = serde_json::json!({
+            "signatures": [
+                {"id": "s1", "name": "Remote", "html": format!(r#"<img src="{base}/a.png">"#)},
+                {"id": "s2", "name": "Plain", "html": "<p>plain</p>"},
+                {"id": "s3", "name": "Broken", "html": "<img src=\"http://127.0.0.1:1/x.png\">"}
+            ],
+            "defaults": {"acc": "s2"}
+        });
+        std::fs::write(dir.0.join(FILE_NAME), content.to_string()).unwrap();
+        let store = SignatureStore::new(&dir.0);
+        let summary = store.optimize_all().await.unwrap();
+        assert_eq!((summary.updated, summary.embedded, summary.optimized), (1, 1, 0));
+        assert_eq!(summary.failed.len(), 1);
+        assert_eq!((summary.failed[0].signature.as_str(), summary.failed[0].url.as_str()), ("Broken", "http://127.0.0.1:1/x.png"));
+        assert!(!summary.failed[0].reason.is_empty());
+        let data = store.list().unwrap();
+        assert!(data.signatures[0].html.contains("data:image/png;base64,"));
+        assert_eq!(data.signatures[1].html, "<p>plain</p>");
+        assert_eq!(data.defaults.get("acc").map(String::as_str), Some("s2"));
+
+        let before = file(&dir);
+        let again = store.optimize_all().await.unwrap();
+        assert_eq!((again.updated, again.embedded), (0, 0));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(file(&dir), before, "nothing to change: file untouched");
     }
 }

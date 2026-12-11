@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
-import { createAutosave, previewHtml, signatureKindFor, SIGNATURE_UNDO_SECONDS, type AutosaveState } from "./signatures";
+import { adoptCanonical, createAutosave, imageFitsBudget, previewHtml, SIGNATURE_MAX_HTML_BYTES, remoteImageUrls, signatureKindFor, SIGNATURE_UNDO_SECONDS, type AutosaveState } from "./signatures";
 import { mockInvoke } from "./mock";
+import { Window as HappyWindow } from "happy-dom";
 import composer from "./components/Composer.svelte?raw";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
@@ -165,5 +166,103 @@ describe("new vs reply default signature", () => {
   it("the composer asks for the default of its mode", () => {
     expect(composer).toContain("mail.defaultSignature(start.accountId, signatureKindFor(start.mode))");
     expect(composer).toContain("mail.defaultSignature(accountId, signatureKindFor(draft.mode))");
+  });
+});
+
+describe("signature image budget", () => {
+  it("refuses an image that would exceed the remaining budget", () => {
+    const html = "<p>" + "x".repeat(1000) + "</p>";
+    expect(imageFitsBudget(html, "data:image/png;base64,AAAA", 5000)).toBe(true);
+    expect(imageFitsBudget(html, "data:image/png;base64," + "A".repeat(5000), 5000)).toBe(false);
+    expect(imageFitsBudget("", "data:image/png;base64,AAAA", SIGNATURE_MAX_HTML_BYTES)).toBe(true);
+  });
+
+  it("the editor checks the budget for both pickers and says so", async () => {
+    const editor = (await import("./components/RichTextEditor.svelte?raw")).default;
+    expect(editor).toContain("fitsBudget(image.src)");
+    expect(editor).toContain("fitsBudget(src)");
+    expect(editor).toContain("does not fit in the space left");
+    const sheet = (await import("./components/SignaturesSettings.svelte?raw")).default;
+    expect(sheet).toContain("maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES}");
+  });
+});
+
+
+describe("canonical signature HTML", () => {
+  beforeEach(() => vi.stubGlobal("DOMParser", new HappyWindow().DOMParser));
+
+  it("keeps an edited image whose URL ends in a nonbreaking space", () => {
+    const src = "https://cdn.example/logo.png";
+    expect(adoptCanonical(`<img src="${src}&#160;">`, [{ src, replacement: "data:image/png;base64,AAAA" }])).toBeNull();
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+  const canonical = '<p>Ana</p><img src="data:image/png;base64,AAAA" width="6" height="4">';
+
+  const map = [{ src: "https://cdn.example/logo.png", replacement: "data:image/png;base64,AAAA" }];
+
+  it("swaps only images whose src exactly equals a mapped src", () => {
+    const current = '<p>Ana, Acme</p><img src="https://cdn.example/logo.png" alt="logo" width="9"><img src="https://cdn.example/other.png"><p>more</p>';
+    expect(adoptCanonical(current, map)).toBe(
+      '<p>Ana, Acme</p><img src="data:image/png;base64,AAAA" alt="logo" width="9"><img src="https://cdn.example/other.png"><p>more</p>',
+    );
+  });
+
+  it("changes nothing without a mapping or a match, and never restores a deleted image", () => {
+    expect(adoptCanonical("<p>x</p>", [])).toBeNull();
+    expect(adoptCanonical("<p>Ana edited</p>", map)).toBeNull();
+    expect(adoptCanonical('<img src="https://cdn.example/other.png">', map)).toBeNull();
+  });
+
+  it("decodes entities when matching and escapes them when writing", () => {
+    const m = [{ src: "https://cdn.example/b.png?x=1&y=2", replacement: "data:image/png;base64,BBBB" }];
+    expect(adoptCanonical('<img src="https://cdn.example/b.png?x=1&amp;y=2">', m)).toBe('<img src="data:image/png;base64,BBBB">');
+  });
+
+  it("the verifier counterexample: local A optimized and remote B embedded, user deleted or typed over A", () => {
+    // Sent: A (local data, re-encoded to A2) then B (remote, embedded as B2).
+    const mapping = [
+      { src: "data:image/png;base64,AAAA", replacement: "data:image/png;base64,A2A2" },
+      { src: "https://cdn.example/b.png", replacement: "data:image/png;base64,B2B2" },
+    ];
+    // The user deleted A while the save ran: B gets B's bytes, A does not come back.
+    expect(adoptCanonical('<p>t</p><img src="https://cdn.example/b.png">', mapping)).toBe('<p>t</p><img src="data:image/png;base64,B2B2">');
+    // The user typed and swapped the order: each slot keeps its own image.
+    expect(adoptCanonical('<p>typed</p><img src="https://cdn.example/b.png"><img src="data:image/png;base64,AAAA">', mapping)).toBe(
+      '<p>typed</p><img src="data:image/png;base64,B2B2"><img src="data:image/png;base64,A2A2">',
+    );
+  });
+
+  it("never rewrites text or attributes that merely look like a src (verifier counterexample)", () => {
+    const m = [{ src: "A", replacement: "data:image/png;base64,ZZZZ" }];
+    expect(adoptCanonical(`<p>src="A" and src='A'</p><img alt="src='A'" src="B"><img alt="src='A'">`, m)).toBeNull();
+    expect(adoptCanonical('<!-- <img src="A"> --><p>t</p>', m)).toBeNull();
+    // A real match still changes only the src, keeping an alt that mentions it.
+    expect(adoptCanonical(`<img alt="src='A'" src="A">`, m)).toBe('<img alt="src=\'A\'" src="data:image/png;base64,ZZZZ">');
+  });
+
+  it("rewrites every occurrence of a mapped src", () => {
+    const m = [{ src: "https://cdn.example/logo.png", replacement: "data:image/png;base64,QQ" }];
+    const tag = '<img src="https://cdn.example/logo.png">';
+    expect(adoptCanonical(`${tag}<p>x</p>${tag}`, m)).toBe('<img src="data:image/png;base64,QQ"><p>x</p><img src="data:image/png;base64,QQ">');
+  });
+
+  it("lists the remote images that were not embedded, decoding entities", () => {
+    expect(remoteImageUrls(canonical)).toEqual([]);
+    const html = '<img src="https://a.example/x.png?a=1&amp;b=2"><img src="data:image/png;base64,AA"><img src="https://a.example/x.png?a=1&amp;b=2"><img src="http://b.example/y.png"><img>';
+    expect(remoteImageUrls(html)).toEqual(["https://a.example/x.png?a=1&b=2", "http://b.example/y.png"]);
+  });
+
+  it("the sheet adopts the saved HTML and skips images that already failed", async () => {
+    const source = (await import("./components/SignaturesSettings.svelte?raw")).default;
+    expect(source).toContain("adoptCanonical(html, saved.replacements ?? [])");
+    expect(source).toContain("[...failedImages]");
+    expect(source).toContain("remoteImageUrls(saved.html)");
+  });
+
+  it("the store returns the canonical result and keeps only the signature in the list", async () => {
+    const saved = await mail.saveSignature({ id: "", name: "Canon", html: "<p>c</p>" }, ["https://x.example/a.png"]);
+    expect(saved.html).toBe("<p>c</p>");
+    expect(mail.signatures.find((s) => s.id === saved.id)).toEqual({ id: saved.id, name: "Canon", html: "<p>c</p>" });
   });
 });

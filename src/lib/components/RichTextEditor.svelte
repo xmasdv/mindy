@@ -5,6 +5,7 @@
   import StarterKit from "@tiptap/starter-kit";
   import { onMount, untrack, type Snippet } from "svelte";
   import { QuotedOriginal, SignatureBlock, sanitizePastedHtml } from "#lib/editor/extensions";
+  import { imageFitsBudget } from "#lib/signatures";
 
   interface Props {
     /** Initial HTML. Later changes are not pushed into the editor. */
@@ -15,6 +16,10 @@
     remoteImages?: boolean;
     /** Largest inline image the toolbar accepts, in bytes. */
     maxImageBytes?: number;
+    /** When set, an image that would push the document's HTML past this many bytes is refused. */
+    maxHtmlBytes?: number;
+    /** Replaces the browser file input: returns an optimized image (data: URI) to insert, or null when cancelled. */
+    pickImage?: () => Promise<{ src: string; width?: number; height?: number; name?: string } | null>;
     onchange?: (html: string) => void;
     onready?: (editor: Editor) => void;
     /** Extra toolbar controls, shown after the formatting buttons (attach). */
@@ -32,6 +37,8 @@
     disabled = false,
     remoteImages = false,
     maxImageBytes = 1_500_000,
+    maxHtmlBytes,
+    pickImage: pickLocalImage,
     onchange,
     onready,
     extra,
@@ -144,6 +151,31 @@
     linkOpen = false;
   }
 
+  /** The image button: the native picker when provided, else the browser's file input. */
+  /** Whether the image fits the remaining size budget; sets the error when it does not. */
+  function fitsBudget(src: string): boolean {
+    if (maxHtmlBytes === undefined || !editor || imageFitsBudget(editor.getHTML(), src, maxHtmlBytes)) return true;
+    imageError = tr(
+      "This image does not fit in the space left for the signature. Remove other images or use a smaller one.",
+      "Esta imagen no cabe en el espacio que queda de la firma. Quita otras imágenes o usa una más pequeña.",
+    );
+    return false;
+  }
+
+  async function insertImage() {
+    if (!pickLocalImage) {
+      imageInput.click();
+      return;
+    }
+    imageError = null;
+    try {
+      const image = await pickLocalImage();
+      if (image && editor && fitsBudget(image.src)) run((c) => c.setImage({ src: image.src, alt: image.name ?? "", width: image.width, height: image.height }));
+    } catch (e) {
+      imageError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
   function pickImage(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
@@ -161,7 +193,7 @@
     const reader = new FileReader();
     reader.onload = () => {
       const src = reader.result;
-      if (typeof src === "string") run((c) => c.setImage({ src, alt: file.name }));
+      if (typeof src === "string" && fitsBudget(src)) run((c) => c.setImage({ src, alt: file.name }));
     };
     reader.readAsDataURL(file);
   }
@@ -209,7 +241,7 @@
     <button type="button" class="icon-btn" class:active={active("orderedList")} aria-pressed={active("orderedList")} title={tr("Numbered list", "Lista numerada")} aria-label={tr("Numbered list", "Lista numerada")} {disabled} onclick={() => run((c) => c.toggleOrderedList())}>{@render glyph("numbers")}</button>
     <button type="button" class="icon-btn" class:active={active("blockquote")} aria-pressed={active("blockquote")} title={tr("Quote", "Cita")} aria-label={tr("Quote", "Cita")} {disabled} onclick={() => run((c) => c.toggleBlockquote())}>{@render glyph("quote")}</button>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" class="icon-btn" title={tr("Insert image", "Insertar imagen")} aria-label={tr("Insert image", "Insertar imagen")} {disabled} onclick={() => imageInput.click()}>{@render glyph("image")}</button>
+    <button type="button" class="icon-btn" title={tr("Insert image", "Insertar imagen")} aria-label={tr("Insert image", "Insertar imagen")} {disabled} onclick={insertImage}>{@render glyph("image")}</button>
     <button type="button" class="icon-btn" title={tr("Clear formatting", "Borrar formato")} aria-label={tr("Clear formatting", "Borrar formato")} {disabled} onclick={() => run((c) => c.clearNodes().unsetAllMarks())}>{@render glyph("clear")}</button>
     {#if extra}<span class="sep" aria-hidden="true"></span>{@render extra()}{/if}
   </div>

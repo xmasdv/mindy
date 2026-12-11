@@ -267,6 +267,35 @@ export interface Signature {
   html: string;
 }
 
+/** Rust `ImageReplacement`: the original `src` of an image and the one saved in its place. */
+export interface ImageReplacement {
+  src: string;
+  replacement: string;
+}
+
+/** What `save_signature` returns: the canonical saved signature plus the images that could not be embedded. */
+export interface SavedSignature extends Signature {
+  imageFailures?: { url: string; reason: string }[];
+  /** Every image `src` the save changed (remote embedded, local re-encoded), by exact original string. */
+  replacements?: ImageReplacement[];
+}
+
+/** A local image prepared for a signature (Rust `LocalImage`): optimized, as a data: URI. */
+export interface SignatureImage {
+  src: string;
+  width: number;
+  height: number;
+  name: string;
+}
+
+/** Rust `OptimizeSummary`: what "Optimize signatures" did. */
+export interface OptimizeSummary {
+  updated: number;
+  embedded: number;
+  optimized: number;
+  failed: { signature: string; url: string; reason: string }[];
+}
+
 /** Rust `Signatures`: all signatures plus the default signature id per account id. */
 export interface SignaturesData {
   signatures: Signature[];

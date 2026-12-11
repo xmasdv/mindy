@@ -21,6 +21,7 @@ pub mod preview;
 pub mod rules;
 pub mod sanitize;
 pub mod search;
+pub mod signature_images;
 pub mod signatures;
 pub mod smtp;
 pub mod shell;
@@ -96,14 +97,18 @@ fn updater_configured(app: tauri::AppHandle) -> bool {
     updater_trusted(app.config().plugins.0.get("updater"))
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    // TLS uses ring only; reqwest and the IMAP client read the process
-    // default provider. An error means one is already installed. ring is a
-    // deliberate choice (no aws-lc-rs C build), so its deprecation for lacking
-    // post-quantum key exchange is accepted for now.
+/// Installs the process-wide TLS provider (ring only). reqwest and the IMAP
+/// client read it; an error means one is already installed, so calling this
+/// again is harmless. ring is a deliberate choice (no aws-lc-rs C build), so
+/// its deprecation for lacking post-quantum key exchange is accepted for now.
+pub(crate) fn install_tls_provider() {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    install_tls_provider();
 
     let builder = tauri::Builder::default();
     // One Mindy per user: it is the only writer of the local header index, so
@@ -261,6 +266,8 @@ pub fn run() {
             commands::list_signatures,
             commands::save_signature,
             commands::delete_signature,
+            commands::pick_signature_image,
+            commands::optimize_signatures,
             commands::set_default_signature,
         ])
         .build(tauri::generate_context!())

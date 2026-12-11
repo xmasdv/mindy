@@ -1,10 +1,11 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
-  import { errorMessage } from "#lib/api";
+  import { api, errorMessage } from "#lib/api";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
-  import { createAutosave, previewHtml, type AutosaveState } from "#lib/signatures";
-  import type { Signature, SignatureDefaultKind } from "#lib/types";
+  import { adoptCanonical, createAutosave, previewHtml, remoteImageUrls, SIGNATURE_MAX_HTML_BYTES, type AutosaveState } from "#lib/signatures";
+  import type { Editor } from "@tiptap/core";
+  import type { OptimizeSummary, Signature, SignatureDefaultKind } from "#lib/types";
   import { onDestroy, onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
@@ -12,8 +13,25 @@
   import RichTextEditor from "./RichTextEditor.svelte";
   import Card from "./settings/Card.svelte";
 
-  // Signature HTML is limited by the backend (512 KB); keep inline logos small.
+  // Images picked from disk are optimized by the backend; this only limits the browser fallback.
   const MAX_IMAGE_BYTES = 300_000;
+
+  let optimizing = $state(false);
+  let optimizeSummary = $state<OptimizeSummary | null>(null);
+  let optimizeError = $state<string | null>(null);
+
+  async function optimize() {
+    optimizing = true;
+    optimizeSummary = null;
+    optimizeError = null;
+    try {
+      optimizeSummary = await mail.optimizeSignatures();
+    } catch (e) {
+      optimizeError = errorMessage(e);
+    } finally {
+      optimizing = false;
+    }
+  }
 
   /** Id of the signature in the sheet; "" while it is new and not saved yet; null when closed. */
   let selectedId = $state<string | null>(null);
@@ -22,6 +40,10 @@
   let initialHtml = $state("");
   let saveState = $state<AutosaveState>("idle");
   let error = $state<string | null>(null);
+  let editorRef: Editor | null = null;
+  /** Remote images that failed to embed while this sheet is open: not fetched again. */
+  let failedImages = new Set<string>();
+  let imageProblems = $state<string[]>([]);
   let defaultError = $state<string | null>(null);
   let menu = $state<{ x: number; y: number; items: MenuItem[]; label: string } | null>(null);
 
@@ -47,8 +69,23 @@
     if (selectedId === null || !trimmed) return false;
     const current = selectedId ? mail.signatures.find((s) => s.id === selectedId) : undefined;
     if (current && current.name === trimmed && current.html === html) return false;
-    const saved = await mail.saveSignature({ id: selectedId, name: trimmed, html });
+    const sent = html;
+    const saved = await mail.saveSignature({ id: selectedId, name: trimmed, html: sent }, [...failedImages]);
     selectedId = saved.id;
+    // What is still a link was not embedded: do not try it again in this session.
+    for (const url of remoteImageUrls(saved.html)) failedImages.add(url);
+    imageProblems = (saved.imageFailures ?? []).map((f) => `${f.url ? `${f.url}: ` : ""}${f.reason}`);
+    // Continue from the canonical HTML (images embedded), so the next save never
+    // downloads an image again or turns it back into its link. If the user typed
+    // meanwhile, only the embedded images are merged into the current document.
+    const adopted = adoptCanonical(html, saved.replacements ?? []);
+    if (adopted !== null && editorRef) {
+      const { from, to } = editorRef.state.selection;
+      editorRef.commands.setContent(adopted, { emitUpdate: false });
+      const end = editorRef.state.doc.content.size;
+      editorRef.commands.setTextSelection({ from: Math.min(from, end), to: Math.min(to, end) });
+      html = editorRef.getHTML();
+    }
     return true;
   }
 
@@ -60,6 +97,8 @@
     initialHtml = signature?.html ?? "<p></p>";
     saveState = "idle";
     error = null;
+    failedImages = new Set();
+    imageProblems = [];
   }
 
   async function done() {
@@ -69,6 +108,7 @@
       return; // the error stays visible in the sheet
     }
     selectedId = null;
+    editorRef = null;
   }
 
   function edited() {
@@ -122,8 +162,26 @@
 <section class="signatures" aria-label={tr("Signatures", "Firmas")}>
   <div class="head">
     <h4>{tr("Signatures", "Firmas")}</h4>
-    <button type="button" class="btn quiet" onclick={() => openSheet(null)}><Icon name="plus" size={14} /> {tr("New signature", "Nueva firma")}</button>
+    <span class="head-actions">
+      <button type="button" class="btn quiet" disabled={optimizing || !mail.visibleSignatures.length} title={tr("Embed remote images and shrink large ones in all signatures", "Incrusta las imágenes remotas y reduce las grandes en todas las firmas")} onclick={optimize}>{optimizing ? tr("Optimizing…", "Optimizando…") : tr("Optimize signatures", "Optimizar firmas")}</button>
+      <button type="button" class="btn quiet" onclick={() => openSheet(null)}><Icon name="plus" size={14} /> {tr("New signature", "Nueva firma")}</button>
+    </span>
   </div>
+  {#if optimizeSummary}
+    <div class="summary" role="status">
+      <span>{tr(`${optimizeSummary.embedded} images embedded, ${optimizeSummary.optimized} optimized, ${optimizeSummary.failed.length} failed.`, `${optimizeSummary.embedded} imágenes incrustadas, ${optimizeSummary.optimized} optimizadas, ${optimizeSummary.failed.length} con error.`)}</span>
+      {#if optimizeSummary.failed.length}
+        <ul>
+          {#each optimizeSummary.failed as f}
+            <li>{f.signature}{f.url ? ` — ${f.url}` : ""}: {f.reason}</li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
+  {#if optimizeError}
+    <div class="alert" role="alert"><Icon name="alert" /> <span>{optimizeError}</span></div>
+  {/if}
 
   {#if mail.visibleSignatures.length}
     <ul class="cards" aria-label={tr("Saved signatures", "Firmas guardadas")}>
@@ -191,10 +249,20 @@
         <input class="input" bind:value={name} oninput={edited} placeholder={tr("Work, Personal…", "Trabajo, personal…")} maxlength="80" />
       </label>
       <div class="editor-box">
-        <RichTextEditor content={initialHtml} label={tr("Signature", "Firma")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
+        <RichTextEditor content={initialHtml} label={tr("Signature", "Firma")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES} pickImage={api.pickSignatureImage} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
       </div>
       {#if error}
         <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
+      {/if}
+      {#if imageProblems.length}
+        <div class="summary" role="status">
+          <span>{tr("Some images could not be embedded; your text was saved.", "No se pudieron incrustar algunas imágenes; tu texto se guardó.")}</span>
+          <ul>
+            {#each imageProblems as problem}
+              <li>{problem}</li>
+            {/each}
+          </ul>
+        </div>
       {/if}
       <footer class="sheet-foot">
         <button type="button" class="btn primary" onclick={done}>{tr("Done", "Listo")}</button>
@@ -213,6 +281,22 @@
     align-items: center;
     justify-content: space-between;
     margin: 0 0 var(--space-2);
+  }
+  .head-actions {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .summary {
+    margin: 0 0 var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+  .summary ul {
+    margin: var(--space-1) 0 0;
+    padding-inline-start: var(--space-4);
   }
   .head.spaced {
     margin-top: var(--space-5);

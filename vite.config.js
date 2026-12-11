@@ -6,7 +6,7 @@ import { sveltekit } from "@sveltejs/kit/vite";
 // See: https://v2.tauri.app/start/frontend/sveltekit/ for more info
 import adapter from "@sveltejs/adapter-static";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
-// @ts-expect-error type error without @types/node package
+// @ts-ignore -- node types exist only when a dev dependency pulls in @types/node
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 

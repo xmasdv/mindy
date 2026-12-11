@@ -163,9 +163,19 @@ fn content_type(raw: &str) -> ContentType {
         .unwrap_or_else(|_| ContentType::parse("application/octet-stream").expect("valid type"))
 }
 
+fn image_extension(content_type: &str) -> &str {
+    match content_type {
+        "image/jpeg" => "jpg",
+        other => other.strip_prefix("image/").filter(|e| !e.is_empty()).unwrap_or("bin"),
+    }
+}
+
 /// Builds the MIME tree. With HTML it is
 /// `mixed(alternative(text, related(html, images)), files...)`, where each
-/// wrapper exists only when it has something to wrap.
+/// wrapper exists only when it has something to wrap. Gmail, Outlook, Apple
+/// Mail and Thunderbird all render this shape (it is what Apple Mail writes
+/// itself); every inline image has `Content-ID: <cid>`, `Content-Disposition:
+/// inline; filename="imageN.ext"` and base64 encoding.
 fn build_body(outgoing: &OutgoingMessage, files: &[FileAttachment]) -> Body {
     let html = outgoing.html.as_deref().map(str::trim).filter(|h| !h.is_empty());
     let main = match html {
@@ -179,11 +189,13 @@ fn build_body(outgoing: &OutgoingMessage, files: &[FileAttachment]) -> Body {
             Body::Multi(if images.is_empty() {
                 alternative.singlepart(html_part)
             } else {
-                let related = images.into_iter().fold(
+                let related = images.into_iter().enumerate().fold(
                     MultiPart::related().singlepart(html_part),
-                    |related, image| {
+                    |related, (index, image)| {
+                        // A file name helps clients that list or save inline images.
+                        let name = format!("image{}.{}", index + 1, image_extension(&image.content_type));
                         related.singlepart(
-                            Attachment::new_inline(image.cid)
+                            Attachment::new_inline_with_name(image.cid, name)
                                 .body(image.bytes, content_type(&image.content_type)),
                         )
                     },
@@ -497,5 +509,80 @@ mod tests {
         };
         let err = build_message(&account(), &outgoing(), &[big]).unwrap_err();
         assert_eq!(err.to_string(), "Attachments total 26.0 MB; the limit is 25 MB");
+    }
+
+    /// Splits a raw message into (headers, body) of each leaf part, depth first.
+    fn leaf_parts(raw: &str) -> Vec<(String, String)> {
+        let parsed = mail_parser::MessageParser::default().parse(raw.as_bytes()).unwrap();
+        parsed
+            .parts
+            .iter()
+            .filter(|p| !matches!(p.body, mail_parser::PartType::Multipart(_)))
+            .map(|p| {
+                let headers = raw[p.offset_header as usize..p.offset_body as usize].to_string();
+                (headers, raw[p.offset_body as usize..p.offset_end as usize].to_string())
+            })
+            .collect()
+    }
+
+    fn signature_html() -> String {
+        // One logo used twice and a second image; both are stored as data URIs.
+        r#"<p>Hola</p><p>--<br>Ana</p><a href="https://acme.example/"><img src="data:image/png;base64,AAEC" alt="Acme" width="6" height="4"></a><img src="data:image/jpeg;base64,/9j/AAEC" alt="Seal"><img src="data:image/png;base64,AAEC" alt="Acme again">"#.to_string()
+    }
+
+    fn assert_signature_mime(raw: &str, with_files: bool) {
+        let parsed = mail_parser::MessageParser::default().parse(raw.as_bytes()).unwrap();
+        // Tree: [mixed >] alternative > (text/plain, related > (text/html, images...)).
+        let (mixed, alt, related) = (raw.find("multipart/mixed"), at(raw, "multipart/alternative"), at(raw, "multipart/related"));
+        assert_eq!(mixed.is_some(), with_files, "{raw}");
+        if let Some(mixed) = mixed {
+            assert!(mixed < alt, "{raw}");
+        }
+        assert!(alt < at(raw, "text/plain") && at(raw, "text/plain") < related && related < at(raw, "text/html"), "{raw}");
+
+        let html = parsed.body_html(0).unwrap().into_owned();
+        assert!(!html.contains("data:"), "{html}");
+        assert!(html.contains(r#"href="https://acme.example/""#) && html.contains(r#"alt="Acme""#), "{html}");
+        let referenced: Vec<String> = html.split("cid:").skip(1).map(|r| r.split('"').next().unwrap().to_string()).collect();
+        assert_eq!(referenced.len(), 3, "{html}");
+        assert_eq!(referenced[0], referenced[2], "the same image shares one part");
+
+        let images: Vec<_> = leaf_parts(raw).into_iter().filter(|(h, _)| h.contains("Content-Disposition: inline")).collect();
+        assert_eq!(images.len(), 2, "one part per distinct image: {raw}");
+        let mut ids = Vec::new();
+        for (i, (headers, _)) in images.iter().enumerate() {
+            let id = headers.lines().find_map(|l| l.strip_prefix("Content-ID: ")).unwrap().trim().to_string();
+            assert!(id.starts_with('<') && id.ends_with('>'), "{headers}");
+            ids.push(id[1..id.len() - 1].to_string());
+            let ext = if i == 0 { "png" } else { "jpg" };
+            assert!(headers.contains(&format!("filename=\"image{}.{ext}\"", i + 1)), "{headers}");
+            assert!(headers.contains(&format!("Content-Type: image/{}", if i == 0 { "png" } else { "jpeg" })), "{headers}");
+            assert!(headers.contains("Content-Transfer-Encoding: base64"), "{headers}");
+        }
+        assert_eq!(ids[0], referenced[0]);
+        assert_eq!(ids[1], referenced[1]);
+        assert_eq!(with_files, raw.contains("filename=\"report.pdf\""), "{raw}");
+        assert_eq!(parsed.attachments().count(), 2 + usize::from(with_files));
+    }
+
+    #[test]
+    fn signature_images_form_the_expected_mime_tree_without_attachments() {
+        let raw = formatted(&build_message(&account(), &html_outgoing(&signature_html()), &[]).unwrap());
+        assert_signature_mime(&raw, false);
+    }
+
+    #[test]
+    fn signature_images_form_the_expected_mime_tree_with_attachments() {
+        let raw = formatted(&build_message(&account(), &html_outgoing(&signature_html()), &[pdf()]).unwrap());
+        assert_signature_mime(&raw, true);
+        assert!(at(&raw, "multipart/related") < at(&raw, "application/pdf"), "{raw}");
+        assert!(raw.contains("Content-Disposition: attachment; filename=\"report.pdf\""), "{raw}");
+    }
+
+    #[test]
+    fn signatures_without_images_keep_the_simple_tree() {
+        let raw = formatted(&build_message(&account(), &html_outgoing("<p>Hola</p><p>--<br>Ana</p>"), &[]).unwrap());
+        assert!(!raw.contains("multipart/related") && !raw.contains("Content-ID"), "{raw}");
+        assert!(at(&raw, "multipart/alternative") < at(&raw, "text/plain"), "{raw}");
     }
 }

@@ -103,6 +103,13 @@ Open **Settings → Composing**.
 2. Under **Default signature per account**, pick which signature each account adds to new messages and replies (or **No signature**).
 3. In the composer, use the **Signature** picker to switch or remove the signature for that message.
 
+**Images in signatures.** Mindy makes signature images travel inside the message, so the recipient's mail client does not have to load them from the web (and does not block them):
+
+- When you save a signature, any image it points to on the web (a logo pasted from a website or an imported HTML signature) is downloaded **once**, optimized and stored in the signature. Sending never downloads anything again. If an image cannot be downloaded, it stays as a link and the rest of the signature saves normally.
+- The **image** button in the signature editor opens a file picker (PNG, JPEG, GIF or WebP). The image is checked, shrunk when it is wider than 600 px or larger than 150 KB, and inserted at the cursor.
+- **Optimize signatures** (next to **New signature**) does the same for the signatures you already have and shows a summary: how many images were embedded, how many were optimized and which failed, with the reason.
+- When you send, each image is attached to the message as an inline image (shown in place by Gmail, Outlook, Apple Mail and Thunderbird; some clients also list it as an attachment). Links and layout are unchanged.
+
 Signatures are sanitized when saved and stored locally as settings. Deleting a signature clears any defaults pointing to it; messages already sent keep it.
 
 ## Sender identities

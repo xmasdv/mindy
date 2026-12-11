@@ -1,5 +1,5 @@
 import type { ComposeMode } from "./format";
-import type { SignatureDefaultKind } from "./types";
+import type { ImageReplacement, SignatureDefaultKind } from "./types";
 
 /** Which default applies to a compose mode: new messages, or replies and forwards. */
 export function signatureKindFor(mode: ComposeMode): SignatureDefaultKind {
@@ -91,4 +91,52 @@ export function createAutosave(options: {
       dirty = false;
     },
   };
+}
+
+/** Mirrors the backend's `MAX_HTML_BYTES`: the largest signature HTML it keeps. */
+export const SIGNATURE_MAX_HTML_BYTES = 1536 * 1024;
+/** Room kept for what the backend adds when it sanitizes and sizes images. */
+const SIGNATURE_HTML_MARGIN = 1024;
+
+/** Whether an image with this `src` still fits next to the current HTML. */
+export function imageFitsBudget(currentHtml: string, src: string, limit = SIGNATURE_MAX_HTML_BYTES): boolean {
+  const encoder = new TextEncoder();
+  const tag = `<img src="${src}" alt="">`;
+  return encoder.encode(currentHtml).length + encoder.encode(tag).length + SIGNATURE_HTML_MARGIN <= limit;
+}
+
+const ENTITIES: Record<string, string> = { "&amp;": "&", "&quot;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
+
+/**
+ * The editor document after a save: only the <img> whose `src` exactly equals
+ * a mapped original `src` (as returned by the backend) get the new one. Nothing
+ * else is touched, no image is inferred by position, and an image the user
+ * deleted meanwhile stays deleted. Null when nothing changes.
+ */
+export function adoptCanonical(current: string, replacements: readonly ImageReplacement[]): string | null {
+  if (replacements.length === 0) return null;
+  const map = new Map(replacements.map((r) => [r.src, r.replacement]));
+  const doc = new DOMParser().parseFromString(current, "text/html");
+  let changed = false;
+  for (const img of doc.body.querySelectorAll("img")) {
+    const replacement = map.get(img.getAttribute("src") ?? "");
+    if (replacement === undefined) continue;
+    img.setAttribute("src", replacement);
+    changed = true;
+  }
+  return changed ? doc.body.innerHTML : null;
+}
+
+/**
+ * The distinct `http(s)` image sources still in a saved signature. The
+ * backend embeds every image it can, so what remains failed (or was skipped).
+ */
+export function remoteImageUrls(html: string): string[] {
+  const urls = new Set<string>();
+  for (const tag of html.match(/<img\b[^>]*>/gi) ?? []) {
+    const match = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+    const src = (match?.[1] ?? match?.[2] ?? "").replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "").replace(/&(?:amp|quot|#39|lt|gt);/g, (e) => ENTITIES[e]);
+    if (/^https?:\/\//i.test(src)) urls.add(src);
+  }
+  return [...urls];
 }
