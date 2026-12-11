@@ -7,6 +7,13 @@
 //!    with a certificate valid for that exact host name.
 //!
 //! No credentials are ever sent, and no third-party database is consulted.
+//! The user's address is not sent either: the autoconfig requests carry only
+//! the domain (as the host name), never the address in the query string.
+//!
+//! Unlike every other outbound fetch, autodiscovery may reach private
+//! addresses (a company's mail domain can live on its intranet). It still
+//! pins the resolved address, follows no redirects and caps the answer; see
+//! [`crate::safe_http::Policy::private_destinations`] and `docs/SECURITY.md`.
 
 use std::time::Duration;
 
@@ -16,6 +23,7 @@ use tokio::time::timeout;
 
 use crate::error::{AppError, AppResult};
 use crate::model::{Security, ServerConfig};
+use crate::safe_http;
 
 const TOTAL_BUDGET: Duration = Duration::from_secs(8);
 const XML_TIMEOUT: Duration = Duration::from_secs(3);
@@ -181,41 +189,34 @@ pub fn parse_autoconfig(xml: &[u8], email: &str) -> Result<Discovered, String> {
     Ok(Discovered { source: Source::Autoconfig, username: imap.1.unwrap_or_else(|| email.to_string()), imap: imap.0, smtp: smtp.0 })
 }
 
-/// HTTPS addresses to try, in order.
-pub fn autoconfig_urls(email: &str, domain: &str) -> Vec<String> {
-    let query: String = url::form_urlencoded::byte_serialize(email.as_bytes()).collect();
+/// HTTPS addresses to try, in order. The address is **not** put in the query
+/// string: the autoconfig format makes `emailaddress` optional (the `%EMAIL...%`
+/// placeholders in the answer are filled in locally by [`substitute`]), so the
+/// provider only learns the domain, which the request's host already reveals.
+pub fn autoconfig_urls(domain: &str) -> Vec<String> {
     vec![
-        format!("https://autoconfig.{domain}/mail/config-v1.1.xml?emailaddress={query}"),
+        format!("https://autoconfig.{domain}/mail/config-v1.1.xml"),
         format!("https://{domain}/.well-known/autoconfig/mail/config-v1.1.xml"),
     ]
 }
 
+/// One bounded https GET through [`crate::safe_http`]: no redirects, only the
+/// host of the address, 256 KB, 3 s. Unlike every other fetch, private
+/// destinations are allowed: a company's mail domain may legitimately resolve to
+/// an intranet address (see `docs/SECURITY.md`). The connection is still pinned
+/// to the address Mindy resolved, and nothing here sends credentials.
 async fn fetch_xml(url: &str) -> Option<Vec<u8>> {
-    crate::install_tls_provider();
-    let client = reqwest::Client::builder()
-        .timeout(XML_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .https_only(true)
-        .user_agent("Mindy")
-        .build()
-        .ok()?;
-    let mut response = client.get(url).send().await.ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        body.extend_from_slice(&chunk);
-        if body.len() > XML_MAX_BYTES {
-            return None;
-        }
-    }
-    Some(body)
+    let host = url::Url::parse(url).ok()?.host_str()?.to_string();
+    let mut policy = safe_http::Policy::new(XML_MAX_BYTES, XML_TIMEOUT);
+    policy.scope = safe_http::Scope::ExactHost(host);
+    policy.max_redirects = 0;
+    policy.private_destinations = true;
+    policy.accept = "application/xml,text/xml,*/*;q=0.1";
+    safe_http::get(url, &policy).await.ok().map(|response| response.bytes)
 }
 
 async fn from_autoconfig(email: &str, domain: &str) -> Option<Discovered> {
-    for url in autoconfig_urls(email, domain) {
+    for url in autoconfig_urls(domain) {
         if let Some(body) = fetch_xml(&url).await {
             if let Ok(found) = parse_autoconfig(&body, email) {
                 return Some(found);
@@ -377,9 +378,13 @@ mod tests {
 
     #[test]
     fn autoconfig_urls_are_https_and_encoded() {
-        let urls = autoconfig_urls("ada+x@example.org", "example.org");
-        assert_eq!(urls[0], "https://autoconfig.example.org/mail/config-v1.1.xml?emailaddress=ada%2Bx%40example.org");
+        let urls = autoconfig_urls("example.org");
+        assert_eq!(urls[0], "https://autoconfig.example.org/mail/config-v1.1.xml");
         assert_eq!(urls[1], "https://example.org/.well-known/autoconfig/mail/config-v1.1.xml");
+        for url in &urls {
+            assert!(url.starts_with("https://"));
+            assert!(!url.contains('?') && !url.contains('@') && !url.contains("ada"), "{url}: no address in the request");
+        }
     }
 
     #[test]

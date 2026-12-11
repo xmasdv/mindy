@@ -17,6 +17,11 @@ const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const USERINFO_URL: &str = "https://openidconnect.googleapis.com/v1/userinfo";
 const SCOPES: &str = "https://mail.google.com/ openid email profile";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
+/// Connecting to Google, and one whole request.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// Token and profile answers are a few hundred bytes; anything bigger is refused.
+const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 /// How long one loopback connection may take to send its request.
 const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -221,11 +226,19 @@ pub struct GoogleSignIn {
     pub access: AccessToken,
 }
 
+/// The client for Google's endpoints: bounded connect and total time, **no
+/// redirects** (the endpoints are fixed; a redirect would carry the token or the
+/// authorization code somewhere else) and https only. Answers are read under
+/// [`MAX_RESPONSE_BYTES`] by [`send_capped`].
 fn http() -> AppResult<reqwest::Client> {
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(HTTP_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        // Tests talk to a plain http loopback server.
+        .https_only(!cfg!(test))
         .build()
-        .map_err(|e| AppError::Network(e.to_string()))
+        .map_err(|e| AppError::Network(e.without_url().to_string()))
 }
 
 /// Runs the browser sign-in. `open_browser` opens the consent URL in the
@@ -266,17 +279,7 @@ pub async fn sign_in(
         .clone()
         .ok_or_else(|| AppError::Auth("Google did not return a refresh token".into()))?;
 
-    let info: UserInfo = http()?
-        .get(USERINFO_URL)
-        .bearer_auth(&tokens.access_token)
-        .send()
-        .await
-        .map_err(|e| AppError::Network(e.to_string()))?
-        .error_for_status()
-        .map_err(|e| AppError::Auth(e.to_string()))?
-        .json()
-        .await
-        .map_err(|e| AppError::Auth(e.to_string()))?;
+    let info = fetch_user_info(USERINFO_URL, &tokens.access_token).await?;
 
     Ok(GoogleSignIn {
         email: info.email,
@@ -299,23 +302,39 @@ pub async fn refresh(client: &GoogleClient, refresh_token: &str) -> AppResult<Ac
 }
 
 async fn post_token(form: &[(&str, &str)]) -> AppResult<TokenResponse> {
-    let resp = http()?
-        .post(TOKEN_URL)
-        .form(form)
-        .send()
-        .await
-        .map_err(|e| AppError::Network(e.to_string()))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        let reason = if body.contains("invalid_grant") {
+    post_token_at(TOKEN_URL, form).await
+}
+
+/// Sends a request and reads the whole answer under the size cap. A redirect is
+/// never followed (the client has none), so a 3xx is just a failed status.
+async fn send_capped(request: reqwest::RequestBuilder) -> AppResult<(reqwest::StatusCode, Vec<u8>)> {
+    let mut response = request.send().await.map_err(|e| {
+        if e.is_timeout() { AppError::Timeout } else { AppError::Network(e.without_url().to_string()) }
+    })?;
+    let status = response.status();
+    let body = crate::safe_http::read_capped(&mut response, MAX_RESPONSE_BYTES).await?;
+    Ok((status, body))
+}
+
+async fn post_token_at(url: &str, form: &[(&str, &str)]) -> AppResult<TokenResponse> {
+    let (status, body) = send_capped(http()?.post(url).form(form)).await?;
+    if !status.is_success() {
+        let reason = if String::from_utf8_lossy(&body).contains("invalid_grant") {
             "Google sign-in expired; sign in again".to_string()
         } else {
             format!("token request failed ({status})")
         };
         return Err(AppError::Auth(reason));
     }
-    resp.json().await.map_err(|e| AppError::Auth(e.to_string()))
+    serde_json::from_slice(&body).map_err(|_| AppError::Auth("Google sent an unreadable answer".into()))
+}
+
+async fn fetch_user_info(url: &str, access_token: &str) -> AppResult<UserInfo> {
+    let (status, body) = send_capped(http()?.get(url).bearer_auth(access_token)).await?;
+    if !status.is_success() {
+        return Err(AppError::Auth(format!("could not read the Google profile ({status})")));
+    }
+    serde_json::from_slice(&body).map_err(|_| AppError::Auth("Google sent an unreadable answer".into()))
 }
 
 /// The `state` query parameter of a loopback request line, if any.
@@ -509,5 +528,83 @@ mod tests {
     fn redirect_with_error_is_rejected() {
         let err = parse_redirect("GET /?error=access_denied&state=abc HTTP/1.1", "abc").unwrap_err();
         assert!(err.to_string().contains("access_denied"));
+    }
+
+    /// A one-route HTTP server answering every request with `raw`; counts the requests.
+    async fn answer_with(raw: String) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let raw = raw.clone();
+                let counter = counter.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let _ = socket.read(&mut buf).await;
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let _ = socket.write_all(raw.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        (base, hits)
+    }
+
+    fn http_reply(status: &str, headers: &str, body: &str) -> String {
+        format!("HTTP/1.1 {status}\r\nConnection: close\r\n{headers}Content-Length: {}\r\n\r\n{body}", body.len())
+    }
+
+    #[tokio::test]
+    async fn token_answers_are_parsed_and_failures_are_mapped() {
+        let ok = http_reply("200 OK", "Content-Type: application/json\r\n", r#"{"access_token":"at","expires_in":3600,"refresh_token":"rt"}"#);
+        let (base, _) = answer_with(ok).await;
+        let tokens = post_token_at(&format!("{base}/token"), &[("grant_type", "refresh_token")]).await.unwrap();
+        assert_eq!((tokens.access_token.as_str(), tokens.refresh_token.as_deref()), ("at", Some("rt")));
+
+        let expired = http_reply("400 Bad Request", "", r#"{"error":"invalid_grant"}"#);
+        let (base, _) = answer_with(expired).await;
+        let err = post_token_at(&base, &[]).await.unwrap_err();
+        assert_eq!(err.to_string(), "Sign-in failed: Google sign-in expired; sign in again");
+
+        let (base, _) = answer_with(http_reply("200 OK", "", "not json")).await;
+        let err = post_token_at(&base, &[]).await.unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::Auth);
+        assert!(!err.to_string().contains("not json"));
+
+        let (base, _) = answer_with(http_reply("401 Unauthorized", "", "{}")).await;
+        let err = fetch_user_info(&base, "token").await.unwrap_err();
+        assert_eq!(err.to_string(), "Sign-in failed: could not read the Google profile (401 Unauthorized)");
+        let (base, _) = answer_with(http_reply("200 OK", "", r#"{"email":"ana@gmail.com","name":"Ana"}"#)).await;
+        let info = fetch_user_info(&base, "token").await.unwrap();
+        assert_eq!((info.email.as_str(), info.name.as_deref()), ("ana@gmail.com", Some("Ana")));
+    }
+
+    #[tokio::test]
+    async fn redirects_are_never_followed_so_codes_and_tokens_stay_put() {
+        let (elsewhere, elsewhere_hits) = answer_with(http_reply("200 OK", "", r#"{"access_token":"stolen"}"#)).await;
+        let redirect = http_reply("302 Found", &format!("Location: {elsewhere}/steal\r\n"), "");
+        let (base, hits) = answer_with(redirect).await;
+        let err = post_token_at(&format!("{base}/token"), &[("code", "secret-code")]).await.unwrap_err();
+        assert_eq!(err.to_string(), "Sign-in failed: token request failed (302 Found)");
+        let err = fetch_user_info(&format!("{base}/me"), "secret-token").await.unwrap_err();
+        assert!(err.to_string().contains("302"), "{err}");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(elsewhere_hits.load(std::sync::atomic::Ordering::SeqCst), 0, "the redirect target was never contacted");
+    }
+
+    #[tokio::test]
+    async fn oversized_answers_are_refused() {
+        let big = "x".repeat(MAX_RESPONSE_BYTES + 1);
+        let (base, _) = answer_with(http_reply("200 OK", "", &big)).await;
+        let err = post_token_at(&base, &[]).await.unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::TooLarge);
+        let err = fetch_user_info(&base, "t").await.unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::TooLarge);
+        // Without a Content-Length the cap still applies while streaming.
+        let streamed = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{big}");
+        let (base, _) = answer_with(streamed).await;
+        assert_eq!(post_token_at(&base, &[]).await.unwrap_err().kind(), crate::error::ErrorKind::TooLarge);
     }
 }
