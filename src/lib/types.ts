@@ -270,8 +270,14 @@ export interface Signature {
 /** Rust `Signatures`: all signatures plus the default signature id per account id. */
 export interface SignaturesData {
   signatures: Signature[];
+  /** Default for new messages. */
   defaults: Record<string, string>;
+  /** Default for replies and forwards (older files: same as `defaults`). */
+  replyDefaults: Record<string, string>;
 }
+
+/** Which messages a default signature applies to. */
+export type SignatureDefaultKind = "new" | "reply";
 
 export type FlagName = "seen" | "flagged" | "answered";
 

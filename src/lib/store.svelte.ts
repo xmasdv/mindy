@@ -9,6 +9,7 @@ import { hasCriteria } from "./search-all";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { crossMoveProgress, crossMoveSummary, tallyResults, targetLabel, emptyTally } from "./move-targets";
 import { toasts } from "./toast.svelte";
+import { SIGNATURE_UNDO_SECONDS } from "./signatures";
 import { OPEN_PROGRESS_BYTES } from "./attachment-open";
 import { tr } from "#lib/locale.svelte";
 import type {
@@ -21,6 +22,7 @@ import type {
   MessageSummary,
   MoveResult,
   Signature,
+  SignatureDefaultKind,
   UnifiedCursor,
   UnifiedFailure,
   SearchFilters,
@@ -146,6 +148,8 @@ class MailStore {
   /** Saved signatures and the default signature id per account id (settings, not mail). */
   signatures = $state<Signature[]>([]);
   signatureDefaults = $state<Record<string, string>>({});
+  /** Default signature id per account id for replies and forwards. */
+  signatureReplyDefaults = $state<Record<string, string>>({});
   private signaturesLoading: Promise<void> | null = null;
 
   /** In-memory only; cleared when the app closes. */
@@ -497,6 +501,7 @@ class MailStore {
     }
     if (this.compose?.accountId === accountId) this.compose = null;
     delete this.signatureDefaults[accountId];
+    delete this.signatureReplyDefaults[accountId];
     if (this.unified) {
       if (this.accounts.length >= 2) await this.selectUnified(this.unifiedView);
       else {
@@ -1521,14 +1526,16 @@ class MailStore {
       const data = await api.listSignatures();
       this.signatures = data.signatures;
       this.signatureDefaults = data.defaults;
+      this.signatureReplyDefaults = data.replyDefaults ?? data.defaults;
     } catch (e) {
       this.signaturesLoading = null;
       toasts.error(tr(`Could not load signatures: ${errorMessage(e)}`, `No se pudieron cargar las firmas: ${errorMessage(e)}`));
     }
   }
 
-  defaultSignature(accountId: string): Signature | null {
-    const id = this.signatureDefaults[accountId];
+  /** The account's default signature for a new message, or for a reply/forward. */
+  defaultSignature(accountId: string, kind: SignatureDefaultKind = "new"): Signature | null {
+    const id = (kind === "reply" ? this.signatureReplyDefaults : this.signatureDefaults)[accountId];
     return this.signatures.find((s) => s.id === id) ?? null;
   }
 
@@ -1546,12 +1553,49 @@ class MailStore {
     for (const [accountId, signatureId] of Object.entries(this.signatureDefaults)) {
       if (signatureId === id) delete this.signatureDefaults[accountId];
     }
+    for (const [accountId, signatureId] of Object.entries(this.signatureReplyDefaults)) {
+      if (signatureId === id) delete this.signatureReplyDefaults[accountId];
+    }
   }
 
-  async setDefaultSignature(accountId: string, signatureId: string | null) {
-    await api.setDefaultSignature(accountId, signatureId);
-    if (signatureId) this.signatureDefaults[accountId] = signatureId;
-    else delete this.signatureDefaults[accountId];
+  /** Signature ids deleted but still restorable (the undo window). */
+  pendingSignatureDeletes = $state<string[]>([]);
+
+  /** Saved signatures without those waiting to be deleted. */
+  get visibleSignatures(): Signature[] {
+    return this.signatures.filter((s) => !this.pendingSignatureDeletes.includes(s.id));
+  }
+
+  /**
+   * Hides a signature and deletes it for real after the undo window, unless
+   * the toast's Undo is used. Its defaults are cleared by the real delete.
+   */
+  softDeleteSignature(signature: Signature, seconds = SIGNATURE_UNDO_SECONDS) {
+    const id = signature.id;
+    if (this.pendingSignatureDeletes.includes(id)) return;
+    this.pendingSignatureDeletes.push(id);
+    const release = () => {
+      this.pendingSignatureDeletes = this.pendingSignatureDeletes.filter((p) => p !== id);
+    };
+    // The timer is ours, not the toast's: dismissing the toast must not strand the delete.
+    const timer = setTimeout(() => {
+      this.deleteSignature(id).then(release, (e) => {
+        release();
+        toasts.error(tr(`Could not delete signature: ${errorMessage(e)}`, `No se pudo eliminar la firma: ${errorMessage(e)}`));
+      });
+    }, seconds * 1000);
+    toasts.countdown(
+      () => tr(`Deleted “${signature.name}”`, `Se eliminó “${signature.name}”`),
+      seconds,
+      { label: tr("Undo", "Deshacer"), run: () => { clearTimeout(timer); release(); } },
+    );
+  }
+
+  async setDefaultSignature(accountId: string, signatureId: string | null, kind: SignatureDefaultKind) {
+    await api.setDefaultSignature(accountId, signatureId, kind);
+    const map = kind === "reply" ? this.signatureReplyDefaults : this.signatureDefaults;
+    if (signatureId) map[accountId] = signatureId;
+    else delete map[accountId];
   }
 
   async send(

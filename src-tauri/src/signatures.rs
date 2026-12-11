@@ -35,6 +35,42 @@ pub struct Signatures {
     /// Default signature id by account id.
     #[serde(default)]
     pub defaults: BTreeMap<String, String>,
+    /// Default signature id by account id for replies and forwards. Files
+    /// written before this existed have none; their single default applies to
+    /// replies too (see `read`).
+    #[serde(default)]
+    pub reply_defaults: BTreeMap<String, String>,
+}
+
+/// Which message kinds a default applies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefaultScope {
+    New,
+    Reply,
+    Both,
+}
+
+impl DefaultScope {
+    /// `None` (an older caller) sets both.
+    pub fn parse(value: Option<&str>) -> AppResult<Self> {
+        match value {
+            None | Some("both") => Ok(Self::Both),
+            Some("new") => Ok(Self::New),
+            Some("reply") => Ok(Self::Reply),
+            Some(_) => Err(AppError::Invalid("Unknown signature default kind".into())),
+        }
+    }
+}
+
+/// The file shape; `reply_defaults` is optional so old files can be told apart.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawSignatures {
+    signatures: Vec<Signature>,
+    #[serde(default)]
+    defaults: BTreeMap<String, String>,
+    #[serde(default)]
+    reply_defaults: Option<BTreeMap<String, String>>,
 }
 
 pub struct SignatureStore {
@@ -59,8 +95,11 @@ impl SignatureStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Signatures::default()),
             Err(e) => return Err(AppError::Storage(format!("{FILE_NAME} is unreadable: {e}"))),
         };
-        serde_json::from_slice(&raw)
-            .map_err(|e| AppError::Storage(format!("{FILE_NAME} is unreadable: {e}")))
+        let raw: RawSignatures = serde_json::from_slice(&raw)
+            .map_err(|e| AppError::Storage(format!("{FILE_NAME} is unreadable: {e}")))?;
+        // An old file has one default per account: it applies to replies too.
+        let reply_defaults = raw.reply_defaults.unwrap_or_else(|| raw.defaults.clone());
+        Ok(Signatures { signatures: raw.signatures, defaults: raw.defaults, reply_defaults })
     }
 
     fn write(&self, data: &Signatures) -> AppResult<()> {
@@ -121,23 +160,39 @@ impl SignatureStore {
         }
         data.signatures.retain(|s| s.id != id);
         data.defaults.retain(|_, default| default != id);
+        data.reply_defaults.retain(|_, default| default != id);
         self.write(&data)
     }
 
-    /// Sets or clears (`None`) the default signature of an account.
+    /// Sets or clears (`None`) the default signature of an account for both
+    /// new messages and replies.
     pub fn set_default(&self, account_id: &str, signature_id: Option<&str>) -> AppResult<()> {
+        self.set_default_for(account_id, signature_id, DefaultScope::Both)
+    }
+
+    /// Sets or clears (`None`) the default signature of an account for new
+    /// messages, for replies and forwards, or both.
+    pub fn set_default_for(&self, account_id: &str, signature_id: Option<&str>, scope: DefaultScope) -> AppResult<()> {
         let _guard = self.guard();
         let mut data = self.read()?;
-        match signature_id {
+        if let Some(id) = signature_id {
+            if !data.signatures.iter().any(|s| s.id == id) {
+                return Err(not_found());
+            }
+        }
+        let apply = |map: &mut BTreeMap<String, String>| match signature_id {
             Some(id) => {
-                if !data.signatures.iter().any(|s| s.id == id) {
-                    return Err(not_found());
-                }
-                data.defaults.insert(account_id.to_string(), id.to_string());
+                map.insert(account_id.to_string(), id.to_string());
             }
             None => {
-                data.defaults.remove(account_id);
+                map.remove(account_id);
             }
+        };
+        if scope != DefaultScope::Reply {
+            apply(&mut data.defaults);
+        }
+        if scope != DefaultScope::New {
+            apply(&mut data.reply_defaults);
         }
         self.write(&data)
     }
@@ -146,7 +201,9 @@ impl SignatureStore {
     pub fn forget_account(&self, account_id: &str) -> AppResult<()> {
         let _guard = self.guard();
         let mut data = self.read()?;
-        if data.defaults.remove(account_id).is_some() {
+        let new = data.defaults.remove(account_id).is_some();
+        let reply = data.reply_defaults.remove(account_id).is_some();
+        if new || reply {
             self.write(&data)?;
         }
         Ok(())
@@ -318,6 +375,64 @@ mod tests {
             assert_eq!(result.unwrap_err().to_string(), message);
             assert_eq!(file(&dir), before, "{message}");
         }
+    }
+
+    #[test]
+    fn old_file_default_applies_to_new_and_replies() {
+        let dir = TempDir::new();
+        std::fs::write(
+            dir.0.join(FILE_NAME),
+            br#"{"signatures":[{"id":"s1","name":"A","html":"<p>a</p>"}],"defaults":{"acc1":"s1"}}"#,
+        )
+        .unwrap();
+        let data = SignatureStore::new(&dir.0).list().unwrap();
+        assert_eq!(data.defaults.get("acc1").map(String::as_str), Some("s1"));
+        assert_eq!(data.reply_defaults.get("acc1").map(String::as_str), Some("s1"));
+    }
+
+    #[test]
+    fn new_and_reply_defaults_are_independent() {
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        let a = store.save(sig("", "A", "<p>a</p>")).unwrap();
+        let b = store.save(sig("", "B", "<p>b</p>")).unwrap();
+        store.set_default("acc1", Some(&a.id)).unwrap();
+        store.set_default_for("acc1", Some(&b.id), DefaultScope::Reply).unwrap();
+        let data = store.list().unwrap();
+        assert_eq!(data.defaults.get("acc1"), Some(&a.id));
+        assert_eq!(data.reply_defaults.get("acc1"), Some(&b.id));
+
+        // Clearing replies keeps the new-message default (and survives a reload).
+        store.set_default_for("acc1", None, DefaultScope::Reply).unwrap();
+        let data = SignatureStore::new(&dir.0).list().unwrap();
+        assert_eq!(data.defaults.get("acc1"), Some(&a.id));
+        assert!(data.reply_defaults.is_empty());
+
+        store.set_default_for("acc1", Some(&b.id), DefaultScope::New).unwrap();
+        let data = store.list().unwrap();
+        assert_eq!(data.defaults.get("acc1"), Some(&b.id));
+        assert!(data.reply_defaults.is_empty());
+    }
+
+    #[test]
+    fn delete_and_forget_clear_reply_defaults_and_bad_input_is_rejected() {
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        let a = store.save(sig("", "A", "<p>a</p>")).unwrap();
+        store.set_default_for("acc1", Some(&a.id), DefaultScope::Reply).unwrap();
+        store.set_default_for("acc2", Some(&a.id), DefaultScope::Reply).unwrap();
+        store.forget_account("acc2").unwrap();
+        assert_eq!(store.list().unwrap().reply_defaults.len(), 1);
+        let before = file(&dir);
+        assert_eq!(
+            store.set_default_for("acc1", Some("missing"), DefaultScope::Reply).unwrap_err().to_string(),
+            "Signature not found"
+        );
+        assert_eq!(file(&dir), before);
+        assert!(DefaultScope::parse(Some("other")).is_err());
+        assert_eq!(DefaultScope::parse(None).unwrap(), DefaultScope::Both);
+        store.delete(&a.id).unwrap();
+        assert!(store.list().unwrap().reply_defaults.is_empty());
     }
 
     #[test]
