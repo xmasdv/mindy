@@ -2,7 +2,7 @@
 
 Mindy is a fast, private, always-online, open-source (MIT) desktop email client for people who juggle several accounts, built with Rust, Tauri 2, and Svelte 5. It stays simple, fast, and reliable, without feature bloat.
 
-> **Status:** early preview. Official builds are unsigned Windows installers.
+> **Status:** version 1.0. Official builds are Windows installers that are not yet Authenticode-signed.
 
 ## Users
 
@@ -25,7 +25,7 @@ Mindy is a fast, private, always-online, open-source (MIT) desktop email client 
 - **Private:** credentials in the OS keychain, remote content blocked, no telemetry.
 - **Open:** MIT License, public repository.
 
-## MVP scope
+## Scope
 
 | Area | Included |
 |---|---|
@@ -42,13 +42,13 @@ Mindy is a fast, private, always-online, open-source (MIT) desktop email client 
 | Appearance and language | Light, dark and system themes; English and Español (Latinoamérica) |
 | Updates | Opt-in signed updater, inactive unless a trusted key and HTTPS endpoint are embedded |
 
-## Non-goals for the MVP
+## Non-goals
 
-| Not in MVP | Note |
+| Not included | Note |
 |---|---|
 | Offline mode | Requires the network; no sync engine |
 | Local mail store | Message bodies and attachments stay on the server; search is server-side. Only the optional encrypted header index is kept locally (see the [README](../README.md#local-header-index)) |
-| Calendar and contacts | Not in the MVP; Google Calendar and Contacts are planned, see [ROADMAP.md](ROADMAP.md) |
+| Calendar and contacts | Not included; Google Calendar and Contacts are planned, see [ROADMAP.md](ROADMAP.md) |
 | Microsoft OAuth | Planned, see [ROADMAP.md](ROADMAP.md) |
 | AI features | Out of scope |
 
@@ -56,7 +56,7 @@ Mindy is a fast, private, always-online, open-source (MIT) desktop email client 
 
 - **Gmail OAuth is in Google testing mode:** at most 100 test users, and users must sign in again every 7 days until Google verification completes.
 - **Remote images are blocked** by default; approve them per message or per trusted sender.
-- **Windows preview is unsigned,** so SmartScreen warns on install.
+- **The Windows installer is not Authenticode-signed,** so SmartScreen warns on install.
 - Live-server coverage is still limited; expect rough edges with unusual IMAP servers.
 
 - **Notifications need the app running;** a minimized app is still connected.

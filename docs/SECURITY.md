@@ -2,7 +2,7 @@
 
 Mindy handles mailbox content and account credentials while rendering untrusted inbound email. Security constraints apply before convenience features.
 
-> **Status:** early MVP preview. This document describes implemented controls and known gaps; it is not a certification or audit claim.
+> **Status:** Mindy 1.0. This document describes implemented controls and known gaps; it is not a certification or audit claim.
 
 ## Assets
 
@@ -70,7 +70,7 @@ The list, reader and desktop notifications show a sender's logo instead of initi
 - Gmail OAuth runs in Google testing mode (see [PRODUCT.md](PRODUCT.md#known-limits)).
 - The Google OAuth client secret for a desktop app is not confidential by Google's model; do not treat it as a secret store.
 - Limited live-server testing; no external security audit.
-- Native review of the security-sensitive modules is still pending before a stable release.
+- The security-sensitive modules have had internal review only; there has been no independent external review.
 - A UIDVALIDITY change is not detected by the background watchers.
 
 ## Security review checklist

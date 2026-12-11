@@ -28,13 +28,13 @@ Please allow a reasonable period for a fix before public disclosure.
 
 ## Supported versions
 
-Mindy is an early preview. Only the latest published release and the `main` branch receive security fixes.
+Only the latest 1.x release and the `main` branch receive security fixes.
 
 | Version | Supported |
 |---|---|
 | `main` | Yes |
-| Latest preview release | Yes |
-| Older previews | No: upgrade to the latest |
+| Latest 1.x release | Yes |
+| Older releases (0.x) | No: upgrade to the latest |
 
 ## Scope
 
@@ -54,7 +54,7 @@ Out of scope:
 - Findings that require a compromised operating system, malware already running as the user, or physical access to an unlocked session.
 - Weaknesses in the user's mail provider or server configuration.
 - The Google OAuth desktop client secret being extractable from a build: it is not confidential in Google's model for installed apps.
-- Windows SmartScreen warnings for the unsigned preview (a known gap, see the [roadmap](docs/ROADMAP.md)).
+- Windows SmartScreen warnings for the unsigned installer (a known gap, see the [roadmap](docs/ROADMAP.md)).
 - Denial of service through extremely large mailboxes without a security impact.
 - Social engineering of maintainers, and automated scanner output without a demonstrated impact.
 - Vulnerabilities in third-party dependencies that do not affect Mindy; report those upstream (we do track advisories through Dependabot).

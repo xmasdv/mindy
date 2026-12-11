@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [1.0.0] - Unreleased
+## [1.0.0] - YYYY-MM-DD
 
-First stable release. It also includes everything from the unreleased 0.2.0 preview.
+First stable release.
 
 ### Highlights
 
@@ -19,7 +19,7 @@ First stable release. It also includes everything from the unreleased 0.2.0 prev
 
 ### Mail & folders
 
-- **Reply inside the reader:** Reply, Reply all and Forward open an inline composer; Open in window moves the draft without losing anything. Reply panel in the reader.
+- **Reply inside the reader:** Reply, Reply all and Forward open an inline composer; Open in window moves the draft without losing anything.
 - **Message list:** title and search in one header, compact filters, selection actions in the header, and a spinning refresh button instead of a "Syncing" banner.
 - **Account chip** in unified views (All inboxes, Unread, Flagged, search) so you can tell which account a message belongs to.
 - **Previews for every message type** (HTML-only, multipart, base64 and quoted-printable, other charsets), shown as safe text.
@@ -39,8 +39,8 @@ First stable release. It also includes everything from the unreleased 0.2.0 prev
 - **Sender brand logos** (BIMI and site icon) looked up once per domain, cached, with initials as fallback; can be turned off in Privacy. No Gravatar.
 
 ### Security & privacy
-- Server certificates are verified with the Windows certificate store, so mail servers behind corporate or antivirus certificates installed in Windows work; there is no "trust anyway" option and hostnames are always checked.
 
+- **Server certificates** are verified with the Windows certificate store, so mail servers behind corporate or antivirus certificates installed in Windows work; there is no "trust anyway" option and hostnames are always checked.
 - **Confirmation before any permanent delete:** deleting inside Trash, emptying Trash and Shift+Delete.
 - **Deceptive link warning:** Mindy warns before opening a link whose visible address differs from its real destination or points to an IP address, and names the real host.
 - **Safe attachments:** hidden direction and format characters are removed from file names, reserved Windows device names are renamed, saved files are marked as downloaded from the internet, and risky types (such as .exe, .scr, .js, .vbs, .lnk, .bat, .ps1, .msi, .iso, and double extensions) ask for confirmation.
@@ -58,7 +58,7 @@ First stable release. It also includes everything from the unreleased 0.2.0 prev
 
 - Windows-style toasts with the sender's avatar, the account as a secondary line, grouped notifications and **Reply**, **Flag** and **Delete** buttons.
 
-### Fixes
+### Fixed
 
 - **Deleted mail is no longer lost silently:** earlier versions could permanently delete mail when no Trash folder was detected. Mindy now moves mail to a known Trash or asks you to choose one.
 - The reader no longer breaks table columns into one letter per line.
@@ -209,5 +209,11 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/commits/main
-[0.1.0]: https://github.com/xmasdv/mindy/releases
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/xmasdv/mindy/releases/tag/v1.0.0
+[0.1.5]: https://github.com/xmasdv/mindy/releases/tag/v0.1.5
+[0.1.4]: https://github.com/xmasdv/mindy/releases/tag/v0.1.4
+[0.1.3]: https://github.com/xmasdv/mindy/releases/tag/v0.1.3
+[0.1.2]: https://github.com/xmasdv/mindy/releases/tag/v0.1.2
+[0.1.1]: https://github.com/xmasdv/mindy/releases/tag/v0.1.1
+[0.1.0]: https://github.com/xmasdv/mindy/releases/tag/v0.1.0
