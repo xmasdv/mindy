@@ -322,10 +322,10 @@ impl NotificationSettings {
 mod tests {
     use super::*;
 
-    struct TempDir(PathBuf);
+    pub(super) struct TempDir(pub(super) PathBuf);
 
     impl TempDir {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -920,6 +920,12 @@ pub fn cached_avatar(dir: &Path, avatar: &Avatar) -> Option<PathBuf> {
 fn avatar_dir(identifier: &str) -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join(identifier).join("avatars")
+}
+
+#[cfg(test)]
+mod avatar_tests {
+    use super::tests::TempDir;
+    use super::*;
 
     #[test]
     fn avatar_colors_are_deterministic_and_mirror_the_interface() {
