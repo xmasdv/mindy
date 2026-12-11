@@ -1046,6 +1046,10 @@
     .cmd:not(.danger) .lbl {
       display: none;
     }
+    /* No room for the status text: hide it rather than truncate it to "B…". */
+    .cmdbar .draft-status {
+      display: none;
+    }
   }
   .cmdbar .draft-status {
     margin-right: var(--space-2);
