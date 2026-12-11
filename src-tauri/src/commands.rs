@@ -156,10 +156,9 @@ pub async fn update_account(
     input: AccountUpdate,
 ) -> AppResult<Account> {
     let st: &AppState = &state;
-    let before = st.account(&input.id).await?;
     let password_given = input.password.as_deref().is_some_and(|p| !p.is_empty());
     let account = st
-        .update_account(input, |account, credential| async move {
+        .update_account(input, |before, account, credential| async move {
             let mut session = st.connect_with(&account, &credential).await?;
             let _ = session.logout().await;
             if crate::store::needs_smtp_test(&before, &account, password_given) {

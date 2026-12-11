@@ -96,6 +96,12 @@ pub fn needs_connection_test(old: &Account, new: &Account, password_given: bool)
     password_given || old.username != new.username || old.imap != new.imap || old.smtp != new.smtp
 }
 
+/// Whether the settings a login depends on (servers, username) or the
+/// credential version differ between two snapshots of an account.
+pub fn login_settings_changed(a: &Account, b: &Account) -> bool {
+    a.username != b.username || a.imap != b.imap || a.smtp != b.smtp || a.credential_version != b.credential_version
+}
+
 /// Whether the IMAP or SMTP host differs (ignoring case).
 pub fn server_host_changed(old: &Account, new: &Account) -> bool {
     !old.imap.host.trim().eq_ignore_ascii_case(new.imap.host.trim())

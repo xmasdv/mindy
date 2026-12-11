@@ -158,9 +158,13 @@ impl AppState {
     /// the new or stored password) must succeed first; if it fails, neither
     /// the settings file nor the credential store is touched. A blank
     /// password keeps the stored one. Google accounts only take a new name.
+    /// `verify` receives the account as it was when the edit began, the edited
+    /// account and the credential. If the stored login settings or credential
+    /// version changed meanwhile (another edit saved first), the edit is
+    /// rejected as stale without writing anything.
     pub async fn update_account<F, Fut>(&self, update: AccountUpdate, verify: F) -> AppResult<Account>
     where
-        F: FnOnce(Account, Credential) -> Fut,
+        F: FnOnce(Account, Account, Credential) -> Fut,
         Fut: std::future::Future<Output = AppResult<()>>,
     {
         let old = self.account(&update.id).await?;
@@ -187,7 +191,7 @@ impl AppState {
                 Some(p) => Credential::Password(p.clone()),
                 None => self.credential(&old).await?,
             };
-            verify(updated.clone(), credential).await?;
+            verify(old.clone(), updated.clone(), credential).await?;
         }
 
         // Commit. The new secret is written under the next credential version
@@ -198,6 +202,9 @@ impl AppState {
             let mut accounts = self.accounts.lock().await;
             let slot = accounts.iter().position(|a| a.id == updated.id).ok_or(AppError::AccountNotFound)?;
             let current = accounts[slot].clone();
+            if crate::store::login_settings_changed(&old, &current) {
+                return Err(AppError::Invalid("This account was changed meanwhile; review and save again".into()));
+            }
             updated.credential_version = current.credential_version;
             updated.check_minutes = current.check_minutes;
             let mut new_key = None;
@@ -516,11 +523,11 @@ mod tests {
         }
     }
 
-    async fn ok_verify(_: Account, _: Credential) -> AppResult<()> {
+    async fn ok_verify(_: Account, _: Account, _: Credential) -> AppResult<()> {
         Ok(())
     }
 
-    async fn failing_verify(_: Account, _: Credential) -> AppResult<()> {
+    async fn failing_verify(_: Account, _: Account, _: Credential) -> AppResult<()> {
         Err(AppError::Auth("rejected".into()))
     }
 
@@ -544,7 +551,7 @@ mod tests {
         moved.display_name = "Ana Maria".into();
         let seen = std::sync::Mutex::new(None);
         state
-            .update_account(moved, |acc, cred| {
+            .update_account(moved, |_, acc, cred| {
                 *seen.lock().unwrap() = Some((acc.smtp.port, matches!(&cred, Credential::Password(p) if p == "pw")));
                 async { Ok(()) }
             })
@@ -614,7 +621,7 @@ mod tests {
                 change.password = blank;
                 let called = std::sync::atomic::AtomicBool::new(false);
                 let err = state
-                    .update_account(change.clone(), |_, _| {
+                    .update_account(change.clone(), |_, _, _| {
                         called.store(true, Ordering::SeqCst);
                         async { Ok(()) }
                     })
@@ -691,6 +698,51 @@ mod tests {
         state.remove_account("a1").await.unwrap();
         assert_eq!(memory.get("a1#v1").unwrap(), None);
         assert_eq!(memory.get("a1").unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn stale_port_edit_cannot_pair_old_host_with_new_password() {
+        let dir = TempDir::new();
+        let (state, memory) = state(&dir);
+        state.add_account(account("a1", "ana@example.com"), "old-pw").await.unwrap();
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+        let (resume_tx, resume_rx) = tokio::sync::oneshot::channel::<()>();
+
+        // First edit: blank password, port only. It pauses inside verification.
+        let mut port_edit = edit("a1");
+        port_edit.smtp.port = 587;
+        let first = state.update_account(port_edit, |_, _, _| async move {
+            started_tx.send(()).unwrap();
+            resume_rx.await.unwrap();
+            Ok(())
+        });
+
+        // Second edit: new host and new password, saved while the first waits.
+        let second = async {
+            started_rx.await.unwrap();
+            let mut host_edit = edit("a1");
+            host_edit.imap.host = "new.example.com".into();
+            host_edit.password = Some("new-pw".into());
+            state.update_account(host_edit, ok_verify).await.unwrap();
+            resume_tx.send(()).unwrap();
+        };
+
+        let (first_result, ()) = tokio::join!(first, second);
+        let err = first_result.unwrap_err();
+        assert_eq!(err.to_string(), "This account was changed meanwhile; review and save again");
+
+        // Only the second commit is on disk, and it survives a restart intact.
+        let after_second = std::fs::read(dir.0.join("accounts.json")).unwrap();
+        let reloaded = AccountStore::new(&dir.0).load().unwrap();
+        assert_eq!(reloaded[0].imap.host, "new.example.com");
+        assert_eq!(reloaded[0].smtp.port, 465);
+        assert_eq!(reloaded[0].credential_version, 1);
+        let after_restart = restarted(&dir, memory.clone());
+        assert_eq!(after_restart.account("a1").await.unwrap().imap.host, "new.example.com");
+        assert_eq!(password_of(&after_restart, "a1").await, "new-pw");
+        assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), after_second);
+        assert_eq!(memory.get("a1#v2").unwrap(), None, "the stale edit staged no key");
     }
 
     #[tokio::test]
