@@ -42,6 +42,25 @@ pub struct Notice {
     pub sound: bool,
     /// The toast's circular icon.
     pub avatar: Avatar,
+    /// Secondary line under the message text (a single message: the account's address).
+    pub attribution: Option<String>,
+    /// Labels of the Reply / Flag / Delete buttons; `None` (a grouped notice) has no buttons.
+    pub labels: Option<ActionLabels>,
+}
+
+/// Button labels of a single-message toast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionLabels {
+    pub reply: &'static str,
+    pub flag: &'static str,
+    pub delete: &'static str,
+}
+
+pub fn action_labels(locale: Locale) -> ActionLabels {
+    match locale {
+        Locale::En => ActionLabels { reply: "Reply", flag: "Flag", delete: "Delete" },
+        Locale::Es419 => ActionLabels { reply: "Responder", flag: "Destacar", delete: "Eliminar" },
+    }
 }
 
 /// Cuts a preview to [`MAX_NOTICE_PREVIEW`] characters, ending in an ellipsis
@@ -96,7 +115,16 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound:
                 title
             };
             let avatar = Avatar::Single(badge_for(from, &m.email));
-            Notice { uid: Some(m.uid), title: title.to_string(), body, sound, avatar }
+            let attribution = Some(account_label.trim().to_string()).filter(|a| !a.is_empty());
+            Notice {
+                uid: Some(m.uid),
+                title: title.to_string(),
+                body,
+                sound,
+                avatar,
+                attribution,
+                labels: Some(action_labels(locale)),
+            }
         })
         .collect()
 }
@@ -139,41 +167,60 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
         uid: None,
         sound,
         avatar: if badges.len() == 1 { Avatar::Single(badges[0].clone()) } else { Avatar::Cluster(badges) },
+        attribution: None,
+        labels: None,
     }
 }
 
 /// Shows a notice as a native toast (on Windows: bottom right, kept in the
 /// Action Center). `id` lets a click find its message. Without sound the toast
-/// is silent: the Windows backend plays only a sound it is told to.
+/// is silent.
 ///
-/// On Windows the toast is shown synchronously through WinRT, so a failure is
-/// returned (the notification plugin shows on a background thread and drops
-/// every error). Elsewhere the notification plugin is used.
+/// On Windows the toast is built as XML and shown synchronously through WinRT
+/// (so a failure is returned; the notification plugin drops every error). A
+/// single-message toast carries Reply / Flag / Delete buttons when `target`
+/// names the message. Elsewhere the notification plugin is used.
 #[cfg(windows)]
-pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice) -> Result<(), String> {
-    use tauri_winrt_notification::{IconCrop, Sound, Toast};
-    let (line1, line2) = split_body(&notice.body);
-    let identifier = &app.config().identifier;
-    let mut toast = Toast::new(identifier).title(&notice.title).text1(line1);
-    if let Some(line2) = line2 {
-        toast = toast.text2(line2);
-    }
-    if let Some(png) = cached_avatar(&avatar_dir(identifier), &notice.avatar) {
-        toast = toast.icon(&png, IconCrop::Circular, &notice.title);
-    }
+pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice, target: Option<&ToastTarget>) -> Result<(), String> {
+    use windows::core::{HSTRING, IInspectable};
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::Foundation::TypedEventHandler;
+    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+
+    let identifier = app.config().identifier.clone();
+    let assets = ToastAssets {
+        avatar_uri: cached_avatar(&avatar_dir(&identifier), &notice.avatar).map(|p| file_uri(&p)),
+        icon_uris: target
+            .filter(|_| notice.labels.is_some())
+            .and_then(|_| ensure_button_icons(&toast_icons_dir(&identifier), windows_uses_light_theme()))
+            .map(|paths| [file_uri(&paths[0]), file_uri(&paths[1]), file_uri(&paths[2])]),
+    };
+    let xml = toast_xml(notice, target, &assets);
+    let doc = XmlDocument::new().map_err(|e| e.to_string())?;
+    doc.LoadXml(&HSTRING::from(xml)).map_err(|e| e.to_string())?;
+    let toast = ToastNotification::CreateToastNotification(&doc).map_err(|e| e.to_string())?;
     let handle = app.clone();
-    toast
-        .sound(if notice.sound { Some(Sound::Default) } else { None })
-        .on_activated(move |_| {
-            crate::shell::notification_clicked(&handle, Some(id));
-            Ok(())
-        })
-        .show()
-        .map_err(|e| e.to_string())
+    let handler = TypedEventHandler::<ToastNotification, IInspectable>::new(move |_, insp| {
+        activated(&handle, id, activated_arguments(&insp).as_deref());
+        Ok(())
+    });
+    toast.Activated(&handler).map_err(|e| e.to_string())?;
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(identifier))
+        .map_err(|e| e.to_string())?;
+    notifier.Show(&toast).map_err(|e| e.to_string())
+}
+
+/// The `arguments` of the clicked toast or button; `None` when empty.
+#[cfg(windows)]
+fn activated_arguments(insp: &Option<windows::core::IInspectable>) -> Option<String> {
+    use windows::core::Interface;
+    let args = insp.as_ref()?.cast::<windows::UI::Notifications::ToastActivatedEventArgs>().ok()?;
+    let text = args.Arguments().ok()?.to_string();
+    (!text.is_empty()).then_some(text)
 }
 
 #[cfg(not(windows))]
-pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice) -> Result<(), String> {
+pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice, _target: Option<&ToastTarget>) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
     let mut toast = app.notification().builder().id(id).title(notice.title.clone()).body(notice.body.clone());
     if notice.sound {
@@ -183,7 +230,6 @@ pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice) -> Result<(), Stri
 }
 
 /// Splits a notice body into the toast's first line and an optional second line.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn split_body(body: &str) -> (&str, Option<&str>) {
     match body.split_once('\n') {
         Some((first, rest)) if !rest.trim().is_empty() => (first, Some(rest)),
@@ -194,8 +240,23 @@ fn split_body(body: &str) -> (&str, Option<&str>) {
 
 /// Shows a notice and records the outcome in the diagnostics log (account id
 /// and ok/error only, never the notification text).
+///
+/// On Windows a single-message toast first reads the INBOX's UIDVALIDITY so its
+/// buttons act only on the message it announces; that toast is then shown from
+/// a background task and the result here is only `Ok`.
 pub fn show_logged(app: &tauri::AppHandle, account_id: &str, id: i32, notice: &Notice) -> Result<(), String> {
-    let result = show(app, id, notice);
+    #[cfg(windows)]
+    if let (Some(uid), Some(_)) = (notice.uid, &notice.labels) {
+        let (app, account_id, notice) = (app.clone(), account_id.to_string(), notice.clone());
+        tauri::async_runtime::spawn(async move {
+            let uid_validity = crate::commands::inbox_validity(&app, &account_id).await;
+            let target = ToastTarget { account_id: account_id.clone(), folder: "INBOX".into(), uid, uid_validity };
+            let result = show(&app, id, &notice, Some(&target));
+            crate::logging::log(&account_id, "notification", &outcome_text(&result));
+        });
+        return Ok(());
+    }
+    let result = show(app, id, notice, None);
     crate::logging::log(account_id, "notification", &outcome_text(&result));
     result
 }
@@ -1021,5 +1082,589 @@ mod avatar_tests {
         assert!(left.contains(&"old4.png".to_string()));
         assert!(avatars.join("keep.txt").exists());
         assert!(path.exists(), "the newest files survive");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Toast XML, button icons and activation
+//
+// The toast XML is built by hand (tauri-winrt-notification cannot write
+// `imageUri` on buttons or an attribution line). A single-message toast has
+// three buttons; each one's `arguments` carries the action and the message it
+// acts on, and comes back unchanged when the button is clicked.
+// ---------------------------------------------------------------------------
+
+/// The toast buttons, in display order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastActionKind {
+    Reply,
+    Flag,
+    Delete,
+}
+
+impl ToastActionKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reply => "reply",
+            Self::Flag => "flag",
+            Self::Delete => "delete",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "reply" => Some(Self::Reply),
+            "flag" => Some(Self::Flag),
+            "delete" => Some(Self::Delete),
+            _ => None,
+        }
+    }
+}
+
+/// The message a toast announces. `uid_validity` is the folder generation the
+/// UID was read under (`None` when it could not be read: actions that change
+/// mail then refuse to run).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToastTarget {
+    pub account_id: String,
+    pub folder: String,
+    pub uid: u32,
+    pub uid_validity: Option<u32>,
+}
+
+/// The `arguments` string of a button: `action=reply&account=...&folder=...&uid=7&validity=3`
+/// (values percent-encoded).
+pub fn encode_action(kind: ToastActionKind, target: &ToastTarget) -> String {
+    let mut out = url::form_urlencoded::Serializer::new(String::new());
+    out.append_pair("action", kind.as_str())
+        .append_pair("account", &target.account_id)
+        .append_pair("folder", &target.folder)
+        .append_pair("uid", &target.uid.to_string());
+    if let Some(validity) = target.uid_validity {
+        out.append_pair("validity", &validity.to_string());
+    }
+    out.finish()
+}
+
+/// The inverse of [`encode_action`]. `None` for anything else: the body
+/// click (`action=open`), an unknown action, a missing or repeated field, a
+/// UID or UIDVALIDITY that is not a positive number, or an empty account/folder.
+pub fn parse_action(arguments: &str) -> Option<(ToastActionKind, ToastTarget)> {
+    let (mut action, mut account, mut folder, mut uid, mut validity) = (None, None, None, None, None);
+    for (key, value) in url::form_urlencoded::parse(arguments.as_bytes()) {
+        let slot = match key.as_ref() {
+            "action" => &mut action,
+            "account" => &mut account,
+            "folder" => &mut folder,
+            "uid" => &mut uid,
+            "validity" => &mut validity,
+            _ => return None,
+        };
+        if slot.replace(value.into_owned()).is_some() {
+            return None;
+        }
+    }
+    let kind = ToastActionKind::parse(&action?)?;
+    let number = |text: String| text.parse::<u32>().ok().filter(|n| *n > 0);
+    let account_id = account.filter(|a| !a.is_empty())?;
+    let folder = folder.filter(|f| !f.is_empty())?;
+    let uid = number(uid?)?;
+    let uid_validity = match validity {
+        Some(text) => Some(number(text)?),
+        None => None,
+    };
+    Some((kind, ToastTarget { account_id, folder, uid, uid_validity }))
+}
+
+/// The pictures a toast refers to, as `file:///` URIs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToastAssets {
+    pub avatar_uri: Option<String>,
+    /// Reply, Flag and Delete button icons.
+    pub icon_uris: Option<[String; 3]>,
+}
+
+/// Escapes text for an XML element or a double-quoted attribute.
+pub fn xml_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            // Characters XML 1.0 cannot carry at all.
+            c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The toast as XML: avatar, title, subject, preview, attribution and, for a
+/// single message with a `target`, the three action buttons.
+pub fn toast_xml(notice: &Notice, target: Option<&ToastTarget>, assets: &ToastAssets) -> String {
+    let mut xml = String::from(r#"<toast activationType="foreground" launch="action=open"><visual><binding template="ToastGeneric">"#);
+    if let Some(uri) = &assets.avatar_uri {
+        xml.push_str(&format!(r#"<image placement="appLogoOverride" hint-crop="circle" src="{}"/>"#, xml_escape(uri)));
+    }
+    xml.push_str(&format!("<text>{}</text>", xml_escape(&notice.title)));
+    let (first, second) = split_body(&notice.body);
+    xml.push_str(&format!("<text>{}</text>", xml_escape(first)));
+    if let Some(second) = second {
+        xml.push_str(&format!("<text>{}</text>", xml_escape(second)));
+    }
+    if let Some(account) = notice.attribution.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        xml.push_str(&format!(r#"<text placement="attribution">{}</text>"#, xml_escape(account)));
+    }
+    xml.push_str("</binding></visual>");
+    if let (Some(labels), Some(target)) = (&notice.labels, target) {
+        xml.push_str("<actions>");
+        let buttons = [
+            (ToastActionKind::Reply, labels.reply),
+            (ToastActionKind::Flag, labels.flag),
+            (ToastActionKind::Delete, labels.delete),
+        ];
+        for (i, (kind, label)) in buttons.into_iter().enumerate() {
+            xml.push_str(&format!(r#"<action content="{}""#, xml_escape(label)));
+            if let Some(icons) = &assets.icon_uris {
+                xml.push_str(&format!(r#" imageUri="{}""#, xml_escape(&icons[i])));
+            }
+            xml.push_str(&format!(
+                r#" arguments="{}" activationType="foreground"/>"#,
+                xml_escape(&encode_action(kind, target))
+            ));
+        }
+        xml.push_str("</actions>");
+    }
+    xml.push_str(if notice.sound {
+        r#"<audio src="ms-winsoundevent:Notification.Default"/>"#
+    } else {
+        r#"<audio silent="true"/>"#
+    });
+    xml.push_str("</toast>");
+    xml
+}
+
+/// `file:///C:/dir/name.png` for a local path (backslashes and URI-special
+/// characters in the path are converted or percent-encoded).
+pub fn file_uri(path: &Path) -> String {
+    let text = path.display().to_string().replace('\\', "/");
+    let mut out = String::from("file:///");
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => out.push(byte as char),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+// ----- button icons -----
+
+/// The glyphs drawn on the buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonIcon {
+    Reply,
+    Flag,
+    Delete,
+}
+
+/// Side of the generated button icons, in pixels (shown at 16 DIP, up to 400%).
+pub const ICON_SIZE: u32 = 64;
+
+const ICON_COLOR_ON_LIGHT: [u8; 3] = [0x1b, 0x1b, 0x1b];
+const ICON_COLOR_ON_DARK: [u8; 3] = [0xff, 0xff, 0xff];
+
+fn segment_distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length2 = dx * dx + dy * dy;
+    let t = if length2 == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / length2).clamp(0.0, 1.0) };
+    ((p.0 - (a.0 + t * dx)).powi(2) + (p.1 - (a.1 + t * dy)).powi(2)).sqrt()
+}
+
+fn thick_line(p: (f32, f32), a: (f32, f32), b: (f32, f32), width: f32) -> bool {
+    segment_distance(p, a, b) <= width / 2.0
+}
+
+fn in_polygon(polygon: &[(f32, f32)], p: (f32, f32)) -> bool {
+    let mut inside = false;
+    let mut j = polygon.len() - 1;
+    for i in 0..polygon.len() {
+        let (a, b) = (polygon[i], polygon[j]);
+        if (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0 {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Whether a point of the 24x24 design space is inked.
+fn icon_covers(icon: ButtonIcon, x: f32, y: f32) -> bool {
+    let p = (x, y);
+    match icon {
+        ButtonIcon::Reply => {
+            in_polygon(&[(2.5, 10.0), (10.0, 3.0), (10.0, 17.0)], p)
+                || thick_line(p, (9.0, 10.0), (16.0, 10.0), 3.0)
+                || thick_line(p, (16.0, 10.0), (20.0, 13.0), 3.0)
+                || thick_line(p, (20.0, 13.0), (20.0, 19.5), 3.0)
+        }
+        ButtonIcon::Flag => {
+            thick_line(p, (5.5, 3.0), (5.5, 21.0), 2.4)
+                || in_polygon(&[(5.5, 4.0), (19.5, 4.0), (15.5, 8.5), (19.5, 13.0), (5.5, 13.0)], p)
+        }
+        ButtonIcon::Delete => {
+            let outer = in_polygon(&[(6.5, 8.5), (17.5, 8.5), (16.6, 21.0), (7.4, 21.0)], p);
+            let inner = in_polygon(&[(8.0, 10.2), (16.0, 10.2), (15.3, 19.3), (8.7, 19.3)], p);
+            (outer && !inner)
+                || thick_line(p, (3.5, 6.2), (20.5, 6.2), 2.2)
+                || thick_line(p, (9.0, 3.6), (15.0, 3.6), 2.0)
+                || thick_line(p, (10.2, 11.5), (10.2, 17.5), 1.6)
+                || thick_line(p, (13.8, 11.5), (13.8, 17.5), 1.6)
+        }
+    }
+}
+
+/// The icon as RGBA8 pixels of `size` x `size` (4x4 samples per pixel; the
+/// glyph is `color`, anti-aliased through the alpha channel).
+fn rasterize_icon(icon: ButtonIcon, size: u32, color: [u8; 3]) -> Vec<u8> {
+    const SUB: u32 = 4;
+    let scale = 24.0 / (size * SUB) as f32;
+    let mut out = Vec::with_capacity((size * size * 4) as usize);
+    for py in 0..size {
+        for px in 0..size {
+            let mut covered = 0u32;
+            for sy in 0..SUB {
+                for sx in 0..SUB {
+                    let x = ((px * SUB + sx) as f32 + 0.5) * scale;
+                    let y = ((py * SUB + sy) as f32 + 0.5) * scale;
+                    if icon_covers(icon, x, y) {
+                        covered += 1;
+                    }
+                }
+            }
+            let alpha = (covered * 255 + SUB * SUB / 2) / (SUB * SUB);
+            out.extend_from_slice(&[color[0], color[1], color[2], alpha as u8]);
+        }
+    }
+    out
+}
+
+/// The icon as PNG bytes; dark ink for a light Windows theme, white for a dark one.
+pub fn icon_png(icon: ButtonIcon, size: u32, light_theme: bool) -> Vec<u8> {
+    let color = if light_theme { ICON_COLOR_ON_LIGHT } else { ICON_COLOR_ON_DARK };
+    encode_png(&rasterize_icon(icon, size, color), size)
+}
+
+fn icon_file_name(icon: ButtonIcon, light_theme: bool) -> String {
+    let name = match icon {
+        ButtonIcon::Reply => "reply",
+        ButtonIcon::Flag => "flag",
+        ButtonIcon::Delete => "delete",
+    };
+    format!("{name}-{}-v1.png", if light_theme { "light" } else { "dark" })
+}
+
+/// Writes the three button icons for a theme into `dir` unless already there,
+/// and returns their paths (Reply, Flag, Delete); `None` when one cannot be written.
+pub fn ensure_button_icons(dir: &Path, light_theme: bool) -> Option<[PathBuf; 3]> {
+    let mut paths = Vec::with_capacity(3);
+    for icon in [ButtonIcon::Reply, ButtonIcon::Flag, ButtonIcon::Delete] {
+        let path = dir.join(icon_file_name(icon, light_theme));
+        if !path.exists() {
+            std::fs::create_dir_all(dir).ok()?;
+            crate::store::write_atomic(&path, &icon_png(icon, ICON_SIZE, light_theme)).ok()?;
+        }
+        paths.push(path);
+    }
+    paths.try_into().ok()
+}
+
+/// `%LOCALAPPDATA%\<identifier>\toast-icons` (the system temp folder without it).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn toast_icons_dir(identifier: &str) -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join(identifier).join("toast-icons")
+}
+
+/// Reads `SystemUsesLightTheme` out of `reg query` output: `Some(true)` for
+/// `0x1`, `Some(false)` for `0x0`, `None` when the value is absent or odd.
+pub fn parse_uses_light_theme(output: &str) -> Option<bool> {
+    let line = output.lines().find(|l| l.contains("SystemUsesLightTheme"))?;
+    match line.split_whitespace().last()? {
+        "0x1" => Some(true),
+        "0x0" => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether Windows (the taskbar and toasts) uses the light theme; light when unreadable.
+#[cfg(windows)]
+fn windows_uses_light_theme() -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new("reg")
+        .args(["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "/v", "SystemUsesLightTheme"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .and_then(|o| parse_uses_light_theme(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or(true)
+}
+
+// ----- activation -----
+
+/// A click on a toast. A button runs its action; the toast body (and a
+/// malformed or unknown argument string) opens the message as before.
+#[cfg(windows)]
+fn activated(app: &tauri::AppHandle, id: i32, arguments: Option<&str>) {
+    use tauri::Emitter;
+    let Some((kind, target)) = arguments.and_then(parse_action) else {
+        crate::shell::notification_clicked(app, Some(id));
+        return;
+    };
+    if kind == ToastActionKind::Reply {
+        crate::shell::show_main(app);
+        let _ = app.emit("shell:toast-action", action_payload(kind, &target));
+        return;
+    }
+    run_in_background(app, kind, target);
+}
+
+/// What the interface receives for `shell:toast-action`.
+pub fn action_payload(kind: ToastActionKind, target: &ToastTarget) -> serde_json::Value {
+    serde_json::json!({
+        "action": kind.as_str(),
+        "accountId": target.account_id,
+        "folder": target.folder,
+        "uid": target.uid,
+        "uidValidity": target.uid_validity,
+    })
+}
+
+/// Flags or deletes the message without touching the window; the result is
+/// logged (account id and ok/error only). Success refreshes the folder through
+/// `mail:changed`; failure brings Mindy forward and sends `shell:toast-error`
+/// so the interface shows its usual error toast.
+#[cfg(windows)]
+fn run_in_background(app: &tauri::AppHandle, kind: ToastActionKind, target: ToastTarget) {
+    use tauri::Emitter;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = crate::commands::run_toast_action(&app, kind, &target).await;
+        let outcome = result.as_ref().map(|_| ()).map_err(|e| e.to_string());
+        crate::logging::log(&target.account_id, "notification", &format!("{}: {}", kind.as_str(), outcome_text(&outcome)));
+        match outcome {
+            Ok(()) => {
+                let _ = app.emit(
+                    "mail:changed",
+                    serde_json::json!({ "accountId": target.account_id, "folder": target.folder }),
+                );
+            }
+            Err(message) => {
+                crate::shell::show_main(&app);
+                let _ = app.emit("shell:toast-error", serde_json::json!({ "action": kind.as_str(), "message": message }));
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::tests::TempDir;
+    use super::*;
+
+    fn target() -> ToastTarget {
+        ToastTarget { account_id: "acc 1".into(), folder: "INBOX".into(), uid: 42, uid_validity: Some(7) }
+    }
+
+    fn single_notice() -> Notice {
+        let batch = [NewMessage {
+            uid: 42,
+            from: "Ana <&> \"Ruiz\"".into(),
+            email: "ana@x.org".into(),
+            subject: "Q&A <today> 'ok'".into(),
+            preview: "See you at 5 > 4".into(),
+        }];
+        plan("me@example.com", &batch, Locale::Es419, true).remove(0)
+    }
+
+    fn assets() -> ToastAssets {
+        ToastAssets {
+            avatar_uri: Some("file:///C:/a%20b/av.png".into()),
+            icon_uris: Some(["file:///i/reply.png".into(), "file:///i/flag.png".into(), "file:///i/delete.png".into()]),
+        }
+    }
+
+    #[test]
+    fn a_single_toast_has_avatar_texts_attribution_and_three_buttons() {
+        let xml = toast_xml(&single_notice(), Some(&target()), &assets());
+        assert!(xml.starts_with(r#"<toast activationType="foreground" launch="action=open">"#), "{xml}");
+        assert!(xml.contains(r#"<image placement="appLogoOverride" hint-crop="circle" src="file:///C:/a%20b/av.png"/>"#), "{xml}");
+        assert!(xml.contains("<text>Ana &lt;&amp;&gt; &quot;Ruiz&quot;</text>"), "{xml}");
+        assert!(xml.contains("<text>Q&amp;A &lt;today&gt; &apos;ok&apos;</text>"), "{xml}");
+        assert!(xml.contains("<text>See you at 5 &gt; 4</text>"), "{xml}");
+        assert!(xml.contains(r#"<text placement="attribution">me@example.com</text>"#), "{xml}");
+        assert_eq!(xml.matches("<action ").count(), 3, "{xml}");
+        for (label, icon, kind) in [
+            ("Responder", "reply", ToastActionKind::Reply),
+            ("Destacar", "flag", ToastActionKind::Flag),
+            ("Eliminar", "delete", ToastActionKind::Delete),
+        ] {
+            let arguments = xml_escape(&encode_action(kind, &target()));
+            let button = format!(
+                r#"<action content="{label}" imageUri="file:///i/{icon}.png" arguments="{arguments}" activationType="foreground"/>"#
+            );
+            assert!(xml.contains(&button), "{button} not in {xml}");
+        }
+        assert!(xml.contains(r#"<audio src="ms-winsoundevent:Notification.Default"/>"#), "{xml}");
+        assert!(xml.ends_with("</toast>"), "{xml}");
+    }
+
+    #[test]
+    fn english_buttons_and_silent_toasts() {
+        let mut notice = plan("me@example.com", &[NewMessage {
+            uid: 1, from: "Ana".into(), email: String::new(), subject: "Hi".into(), preview: String::new(),
+        }], Locale::En, false).remove(0);
+        let xml = toast_xml(&notice, Some(&target()), &assets());
+        for label in ["Reply", "Flag", "Delete"] {
+            assert!(xml.contains(&format!(r#"<action content="{label}""#)), "{xml}");
+        }
+        assert!(xml.contains(r#"<audio silent="true"/>"#), "{xml}");
+        // No target (the UID/UIDVALIDITY unknown at all): no buttons rather than broken ones.
+        assert!(!toast_xml(&notice, None, &assets()).contains("<actions>"));
+        notice.attribution = Some("  ".into());
+        assert!(!toast_xml(&notice, Some(&target()), &assets()).contains("attribution"));
+    }
+
+    #[test]
+    fn a_grouped_toast_has_no_buttons_and_opens_the_inbox() {
+        let batch: Vec<_> = (1..=4)
+            .map(|i| NewMessage { uid: i, from: format!("S{i}"), email: format!("s{i}@x.org"), subject: "x".into(), preview: String::new() })
+            .collect();
+        let notice = plan("me@example.com", &batch, Locale::En, true).remove(0);
+        let xml = toast_xml(&notice, Some(&target()), &assets());
+        assert!(!xml.contains("<actions>") && !xml.contains("<action "), "{xml}");
+        assert!(!xml.contains("attribution"), "{xml}");
+        assert!(xml.contains("<text>4 new emails</text>"), "{xml}");
+        assert!(xml.contains("<text>me@example.com</text>"), "{xml}");
+        assert!(xml.contains(r#"launch="action=open""#), "{xml}");
+    }
+
+    #[test]
+    fn buttons_without_icon_files_still_work() {
+        let xml = toast_xml(&single_notice(), Some(&target()), &ToastAssets::default());
+        assert_eq!(xml.matches("<action ").count(), 3);
+        assert!(!xml.contains("imageUri") && !xml.contains("<image "), "{xml}");
+    }
+
+    #[test]
+    fn xml_escape_handles_markup_quotes_and_control_characters() {
+        assert_eq!(xml_escape(r#"<a href="x">&'"#), "&lt;a href=&quot;x&quot;&gt;&amp;&apos;");
+        assert_eq!(xml_escape("a\u{0}b\u{8}c\tz"), "abc\tz");
+    }
+
+    #[test]
+    fn action_arguments_round_trip() {
+        let tricky = ToastTarget { account_id: "a&b=c d".into(), folder: "Entrada/Ñandú &1".into(), uid: 4_000_000_000, uid_validity: Some(1) };
+        for kind in [ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete] {
+            for t in [target(), tricky.clone(), ToastTarget { uid_validity: None, ..target() }] {
+                assert_eq!(parse_action(&encode_action(kind, &t)), Some((kind, t.clone())), "{kind:?} {t:?}");
+            }
+        }
+        assert_eq!(encode_action(ToastActionKind::Flag, &target()), "action=flag&account=acc+1&folder=INBOX&uid=42&validity=7");
+    }
+
+    #[test]
+    fn malformed_arguments_are_rejected() {
+        for bad in [
+            "",
+            "action=open",
+            "action=reply",
+            "action=archive&account=a&folder=INBOX&uid=1",
+            "account=a&folder=INBOX&uid=1",
+            "action=flag&folder=INBOX&uid=1",
+            "action=flag&account=a&uid=1",
+            "action=flag&account=&folder=INBOX&uid=1",
+            "action=flag&account=a&folder=&uid=1",
+            "action=flag&account=a&folder=INBOX",
+            "action=flag&account=a&folder=INBOX&uid=0",
+            "action=flag&account=a&folder=INBOX&uid=-3",
+            "action=flag&account=a&folder=INBOX&uid=x",
+            "action=flag&account=a&folder=INBOX&uid=4294967296",
+            "action=flag&account=a&folder=INBOX&uid=1&validity=0",
+            "action=flag&account=a&folder=INBOX&uid=1&validity=abc",
+            "action=flag&account=a&folder=INBOX&uid=1&uid=2",
+            "action=flag&action=delete&account=a&folder=INBOX&uid=1",
+            "action=delete&account=a&folder=INBOX&uid=1&extra=1",
+            "garbage",
+        ] {
+            assert_eq!(parse_action(bad), None, "{bad:?} must be rejected");
+        }
+    }
+
+    #[test]
+    fn file_uris_use_forward_slashes_and_encode_special_characters() {
+        assert_eq!(file_uri(Path::new("C:\\Users\\Ana María\\a#b.png")), "file:///C:/Users/Ana%20Mar%C3%ADa/a%23b.png");
+    }
+
+    fn decoded(png: &[u8]) -> (u32, u32) {
+        (u32::from_be_bytes(png[16..20].try_into().unwrap()), u32::from_be_bytes(png[20..24].try_into().unwrap()))
+    }
+
+    #[test]
+    fn each_icon_is_a_png_with_ink_and_transparent_corners_in_both_variants() {
+        for icon in [ButtonIcon::Reply, ButtonIcon::Flag, ButtonIcon::Delete] {
+            for light in [true, false] {
+                let png = icon_png(icon, 64, light);
+                assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+                assert_eq!(decoded(&png), (64, 64));
+                let color = if light { ICON_COLOR_ON_LIGHT } else { ICON_COLOR_ON_DARK };
+                let pixels = rasterize_icon(icon, 64, color);
+                assert_eq!(pixels.len(), 64 * 64 * 4);
+                assert_eq!(pixels[3], 0, "{icon:?} corner is transparent");
+                let inked = pixels.chunks(4).filter(|p| p[3] == 255).count();
+                assert!(inked > 100, "{icon:?} has solid ink ({inked})");
+                assert!(pixels.chunks(4).all(|p| p[..3] == color), "{icon:?} uses one color");
+            }
+        }
+        assert_ne!(rasterize_icon(ButtonIcon::Reply, 32, [0; 3]), rasterize_icon(ButtonIcon::Delete, 32, [0; 3]));
+    }
+
+    #[test]
+    fn button_icons_are_written_once_per_theme() {
+        let dir = TempDir::new();
+        let icons = dir.0.join("toast-icons");
+        let light = ensure_button_icons(&icons, true).unwrap();
+        let dark = ensure_button_icons(&icons, false).unwrap();
+        assert_eq!(light.len(), 3);
+        for path in light.iter().chain(dark.iter()) {
+            assert_eq!(&std::fs::read(path).unwrap()[1..4], b"PNG", "{path:?}");
+        }
+        assert!(light.iter().all(|p| !dark.contains(p)));
+        let first = std::fs::metadata(&light[0]).unwrap().modified().unwrap();
+        assert_eq!(ensure_button_icons(&icons, true).unwrap(), light);
+        assert_eq!(std::fs::metadata(&light[0]).unwrap().modified().unwrap(), first, "not rewritten");
+        assert_eq!(std::fs::read_dir(&icons).unwrap().count(), 6);
+    }
+
+    #[test]
+    fn the_windows_theme_value_is_read_from_reg_query_output() {
+        let out = |v: &str| format!("\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\r\n    SystemUsesLightTheme    REG_DWORD    {v}\r\n\r\n");
+        assert_eq!(parse_uses_light_theme(&out("0x1")), Some(true));
+        assert_eq!(parse_uses_light_theme(&out("0x0")), Some(false));
+        assert_eq!(parse_uses_light_theme(&out("0x7")), None);
+        assert_eq!(parse_uses_light_theme("ERROR: The system was unable to find the specified registry key or value."), None);
+    }
+
+    #[test]
+    fn the_interface_payload_names_the_message_and_its_generation() {
+        assert_eq!(
+            action_payload(ToastActionKind::Reply, &target()),
+            serde_json::json!({ "action": "reply", "accountId": "acc 1", "folder": "INBOX", "uid": 42, "uidValidity": 7 })
+        );
+        assert_eq!(action_payload(ToastActionKind::Reply, &ToastTarget { uid_validity: None, ..target() })["uidValidity"], serde_json::Value::Null);
     }
 }

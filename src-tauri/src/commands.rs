@@ -473,7 +473,7 @@ pub fn send_test_notification(
         Locale::En => ("Mindy", "Test notification: notifications are working."),
         Locale::Es419 => ("Mindy", "Notificación de prueba: las notificaciones funcionan."),
     };
-    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None };
+    let notice = crate::notifications::Notice { title: title.into(), body: body.into(), uid: None, sound: settings.sound(), avatar: crate::notifications::Avatar::None, attribution: None, labels: None };
     crate::notifications::show_logged(&app, "-", 0, &notice)
         .map_err(|e| AppError::Invalid(format!("Could not show the notification: {e}")))
 }
@@ -585,6 +585,83 @@ pub async fn set_flag(
         eprintln!("mindy: could not update the header index: {e}");
     }
     Ok(())
+}
+
+/// The INBOX's current UIDVALIDITY, read through the shared session (5 seconds
+/// at most), else from the header index; `None` when neither knows it. A new-mail
+/// toast stores it so its buttons only act on the message it announced.
+pub async fn inbox_validity(app: &AppHandle, account_id: &str) -> Option<u32> {
+    let state = app.state::<AppState>();
+    let live = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        state.with_session(account_id, |s| {
+            Box::pin(async move {
+                let mailbox = s.examine("INBOX").await?;
+                Ok::<Option<u32>, AppError>(mailbox.uid_validity)
+            })
+        }),
+    )
+    .await;
+    match live {
+        Ok(Ok(Some(validity))) => Some(validity),
+        _ => app.state::<CacheStore>().snapshot(account_id, "INBOX").map(|page| page.uid_validity),
+    }
+}
+
+/// A toast button that changes mail: \Flagged, or a move to Trash. Both are
+/// bound to the UIDVALIDITY the toast was shown under and refused without it.
+/// Delete only ever moves to the Trash folder (never an EXPUNGE, so it also
+/// refuses when there is no Trash or the message is already in it).
+pub async fn run_toast_action(app: &AppHandle, kind: crate::notifications::ToastActionKind, target: &crate::notifications::ToastTarget) -> AppResult<()> {
+    use crate::notifications::ToastActionKind;
+    let validity = target.uid_validity.ok_or_else(|| {
+        AppError::Invalid("Could not confirm that the message is still the same one; open it in Mindy instead".into())
+    })?;
+    let state = app.state::<AppState>();
+    let cache = app.state::<CacheStore>();
+    let (account_id, folder, uid) = (&target.account_id, &target.folder, target.uid);
+    match kind {
+        ToastActionKind::Reply => Err(AppError::Invalid("Reply is handled by the interface".into())),
+        ToastActionKind::Flag => {
+            state
+                .with_session(account_id, |s| {
+                    let folder = folder.clone();
+                    Box::pin(async move { imap::set_flag_checked(s, &folder, &[uid], "flagged", true, Some(validity)).await })
+                })
+                .await?;
+            if let Err(e) = cache.set_flag(account_id, folder, &[uid], "flagged", true) {
+                eprintln!("mindy: could not update the header index: {e}");
+            }
+            Ok(())
+        }
+        ToastActionKind::Delete => {
+            state
+                .with_session_once(account_id, |s| {
+                    let folder = folder.clone();
+                    Box::pin(async move {
+                        let folders = imap::list_folders(s).await?;
+                        let trash = folders
+                            .iter()
+                            .find(|f| f.role.as_deref() == Some("trash"))
+                            .map(|f| f.path.clone())
+                            .ok_or_else(|| AppError::Invalid("There is no Trash folder, so nothing was deleted".into()))?;
+                        if trash == folder {
+                            return Err(AppError::Invalid("The message is already in the Trash".into()));
+                        }
+                        imap::move_messages_checked(s, &folder, &[uid], &trash, Some(validity))
+                            .await
+                            .map_err(|e| match e {
+                                imap::MoveError::Failed(e) | imap::MoveError::MarkedDeleted(e) => e,
+                            })
+                    })
+                })
+                .await?;
+            if let Err(e) = cache.forget_messages(account_id, folder, &[uid]) {
+                eprintln!("mindy: could not update the header index: {e}");
+            }
+            Ok(())
+        }
+    }
 }
 
 #[tauri::command]

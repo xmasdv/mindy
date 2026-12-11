@@ -159,6 +159,16 @@ class MailStore {
   private listToken = 0;
   /** UIDVALIDITY of the folder list on screen, sent back when opening a message. */
   private listValidity: number | null = null;
+  /** UIDVALIDITY of the folder list on screen (for the notification buttons). */
+  get loadedValidity(): number | null {
+    return this.listValidity;
+  }
+
+  /** A notification button (Reply / Flag / Delete) that could not run: the app's usual error toast. */
+  reportToastError(action: string, message: string) {
+    const [en, es] = action === "delete" ? ["delete the message", "eliminar el mensaje"] : action === "flag" ? ["flag the message", "destacar el mensaje"] : ["reply to the message", "responder al mensaje"];
+    toasts.error(tr(`Could not ${en} from the notification: ${message}`, `No se pudo ${es} desde la notificación: ${message}`));
+  }
   /** Why the server list could not replace the cached rows on screen (shown with a Retry). */
   syncError = $state<string | null>(null);
   private detailToken = 0;
