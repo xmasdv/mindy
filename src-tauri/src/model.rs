@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::{AppError, AppResult};
+
 /// How a mail server connection is secured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -105,6 +107,27 @@ impl SpecialFolders {
             "sent" => self.sent.as_deref(),
             "archive" => self.archive.as_deref(),
             _ => None,
+        }
+    }
+
+    /// The roles whose manual path is also the manual path of another role, with that path.
+    pub fn conflicts(&self) -> Vec<(&'static str, String)> {
+        let chosen: Vec<(&'static str, &str)> = SPECIAL_ROLES.iter().filter_map(|r| self.get(r).map(|p| (*r, p))).collect();
+        chosen
+            .iter()
+            .filter(|(role, path)| chosen.iter().any(|(other, p)| other != role && p == path))
+            .map(|(role, path)| (*role, (*path).to_owned()))
+            .collect()
+    }
+
+    /// Refuses a mapping that gives one folder two roles.
+    pub fn ensure_distinct(&self) -> AppResult<()> {
+        match self.conflicts().first() {
+            None => Ok(()),
+            Some((_, path)) => {
+                let roles: Vec<&str> = self.conflicts().iter().filter(|(_, p)| p == path).map(|(r, _)| *r).collect();
+                Err(AppError::Invalid(format!("“{path}” cannot be used for more than one role ({}); choose a different folder for each", roles.join(", "))))
+            }
         }
     }
 

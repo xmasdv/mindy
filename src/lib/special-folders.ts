@@ -98,3 +98,21 @@ export function withRole(mapping: SpecialFolders, role: SpecialRole, path: strin
   else delete next[role];
   return next;
 }
+
+/** Folders chosen for more than one role: `[{ path, roles }]`. Such a mapping is never saved. */
+export function duplicateChoices(mapping: SpecialFolders): { path: string; roles: SpecialRole[] }[] {
+  const byPath = new Map<string, SpecialRole[]>();
+  for (const role of SPECIAL_ROLES) {
+    const path = mapping[role];
+    if (path) byPath.set(path, [...(byPath.get(path) ?? []), role]);
+  }
+  return [...byPath].filter(([, roles]) => roles.length > 1).map(([path, roles]) => ({ path, roles }));
+}
+
+/** The inline message for the first duplicate, or null when every role has its own folder. */
+export function duplicateError(mapping: SpecialFolders): string | null {
+  const first = duplicateChoices(mapping)[0];
+  if (!first) return null;
+  const names = first.roles.map(roleLabel).join(", ");
+  return tr(`“${first.path}” cannot be used for more than one role (${names}). Choose a different folder for each.`, `«${first.path}» no puede usarse para más de una función (${names}). Elegí una carpeta distinta para cada una.`);
+}

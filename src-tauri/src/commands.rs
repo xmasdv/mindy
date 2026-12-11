@@ -242,6 +242,7 @@ pub async fn get_special_folders(state: State<'_, AppState>, account_id: String)
 #[tauri::command]
 pub async fn set_special_folders(state: State<'_, AppState>, account_id: String, mapping: SpecialFolders) -> AppResult<()> {
     state.account(&account_id).await?;
+    mapping.ensure_distinct()?;
     if !mapping.is_empty() {
         let folders = state.with_session(&account_id, |s| Box::pin(imap::list_folders(s))).await?;
         for role in SPECIAL_ROLES {

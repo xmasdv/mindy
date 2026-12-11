@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyMapping, folderForRole, mappableFolders, missingRole, RolePromptCancelled, roleQuestion, withRole, withRolePrompt } from "./special-folders";
+import { applyMapping, duplicateChoices, duplicateError, folderForRole, mappableFolders, missingRole, RolePromptCancelled, roleQuestion, withRole, withRolePrompt } from "./special-folders";
 import type { Folder } from "./types";
 
 const folder = (path: string, role: string | null = null, selectable = true): Folder => ({ path, name: path, delimiter: "/", role, selectable });
@@ -80,5 +80,18 @@ describe("mapping helpers", () => {
 
   it("explains which folder is missing for which account", () => {
     expect(roleQuestion("trash", "ana@x.com")).toContain("ana@x.com");
+  });
+});
+
+describe("duplicate choices", () => {
+  it("finds a folder chosen for two roles and names them", () => {
+    expect(duplicateChoices({ trash: "Deleted Items", drafts: "Deleted Items", sent: "Sent" })).toEqual([{ path: "Deleted Items", roles: ["trash", "drafts"] }]);
+    expect(duplicateError({ trash: "Deleted Items", drafts: "Deleted Items" })).toContain("Deleted Items");
+  });
+
+  it("accepts distinct folders and automatic roles", () => {
+    expect(duplicateChoices({ trash: "A", junk: "B" })).toEqual([]);
+    expect(duplicateChoices({})).toEqual([]);
+    expect(duplicateError({ trash: "A", junk: "B" })).toBeNull();
   });
 });

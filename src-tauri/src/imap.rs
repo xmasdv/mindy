@@ -269,7 +269,21 @@ pub fn assign_name_roles(folders: &mut [Folder]) {
 /// had it and given to the chosen one. A mapping that points at a folder that
 /// no longer exists, is not selectable or is the INBOX is ignored (automatic).
 pub fn apply_special_folders(folders: &mut [Folder], mapping: &crate::model::SpecialFolders) {
+    // Fail closed: a path the mapping gives to two or more roles serves none of
+    // them, and those roles resolve as unknown (the user is asked) rather than
+    // letting the last one win.
+    let conflicted = mapping.conflicts();
+    for (role, _) in &conflicted {
+        for f in folders.iter_mut() {
+            if f.role.as_deref() == Some(*role) {
+                f.role = None;
+            }
+        }
+    }
     for role in crate::model::SPECIAL_ROLES {
+        if conflicted.iter().any(|(r, _)| *r == role) {
+            continue;
+        }
         let Some(path) = mapping.get(role) else { continue };
         let Some(target) = folders.iter().position(|f| f.path == path && f.selectable && f.role.as_deref() != Some("inbox")) else { continue };
         for f in folders.iter_mut() {
@@ -450,7 +464,7 @@ async fn mutate_folder_on<S: crate::drafts::Stream>(
     let mailboxes: Vec<Mailbox> = folders
         .iter()
         .zip(flagged)
-        .map(|(f, flagged)| Mailbox { path: f.path.clone(), delimiter: f.delimiter.clone(), protected: flagged || f.role.is_some() })
+        .map(|(f, flagged)| Mailbox { path: f.path.clone(), delimiter: f.delimiter.clone(), protected: flagged || f.role.is_some() || crate::model::SPECIAL_ROLES.iter().any(|r| mapping.get(r) == Some(f.path.as_str())) })
         .collect();
     let command = folder_management::prepare(&mailboxes, mutation)?;
     session.run_command_and_check_ok(command).await?;
@@ -2085,6 +2099,34 @@ mod special_folder_tests {
         assert_eq!(list[3].role.as_deref(), Some("trash"), "manual beats SPECIAL-USE");
         assert_eq!(list[2].role, None, "the role is taken from the other folder");
         assert_eq!(list.iter().filter(|f| f.role.as_deref() == Some("trash")).count(), 1);
+    }
+
+    #[test]
+    fn a_path_mapped_to_two_roles_serves_neither_and_stays_protected() {
+        let mut list = vec![folder("INBOX", Some("inbox")), folder("Entwürfe", Some("drafts")), folder("Trash", Some("trash")), folder("Basura", None)];
+        let mut both = mapping("trash", "Basura");
+        assert!(both.set("drafts", Some("Basura".into())));
+        assert_eq!(both.conflicts().len(), 2);
+        assert!(both.ensure_distinct().is_err());
+        apply_special_folders(&mut list, &both);
+        assert!(list.iter().all(|f| f.role.as_deref() != Some("trash") && f.role.as_deref() != Some("drafts")), "{list:?}");
+        assert_eq!(list[3].role, None);
+        // A different, non-conflicting role of the same mapping still applies.
+        assert!(both.set("sent", Some("Entwürfe".into())));
+        apply_special_folders(&mut list, &both);
+        assert_eq!(list[1].role.as_deref(), Some("sent"));
+    }
+
+    #[tokio::test]
+    async fn a_folder_mapped_to_two_roles_cannot_be_renamed_or_deleted() {
+        use crate::folder_management::Mutation;
+        let mut both = mapping("trash", "Work");
+        assert!(both.set("drafts", Some("Work".into())));
+        for mutation in [Mutation::Rename("Work", "Other"), Mutation::Delete("Work")] {
+            let (result, commands) = super::tests::folder_transcript_with("SPECIAL-USE", "OK", mutation, &both).await;
+            assert!(result.is_err());
+            assert!(!commands.iter().any(|c| c.starts_with("RENAME") || c.starts_with("DELETE")), "{commands:?}");
+        }
     }
 
     #[test]

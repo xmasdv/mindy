@@ -2,7 +2,7 @@
   import { api, errorMessage } from "#lib/api";
   import { tr } from "#lib/locale.svelte";
   import { mail } from "#lib/store.svelte";
-  import { mappableFolders, roleLabel, roleQuestion, SPECIAL_ROLES, withRole } from "#lib/special-folders";
+  import { duplicateError, mappableFolders, roleLabel, roleQuestion, SPECIAL_ROLES, withRole } from "#lib/special-folders";
   import type { Folder, SpecialFolders, SpecialFoldersInfo, SpecialRole } from "#lib/types";
   import Modal from "./Modal.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
@@ -47,7 +47,8 @@
 
   const changed = $derived(info !== null && SPECIAL_ROLES.some((r) => (draft[r] ?? "") !== (info?.mapping[r] ?? "")));
   const resolved = (role: SpecialRole) => !!(draft[role] || info?.detected[role]);
-  const canSave = $derived(info !== null && !saving && (asking && focus ? resolved(focus) && (changed || !!info.detected[focus]) : changed));
+  const duplicate = $derived(duplicateError(draft));
+  const canSave = $derived(info !== null && !saving && !duplicate && (asking && focus ? resolved(focus) && (changed || !!info.detected[focus]) : changed));
 
   function options(role: SpecialRole) {
     const detected = info?.detected[role];
@@ -103,6 +104,7 @@
         {/each}
       </div>
     {/if}
+    {#if duplicate}<p class="error" role="alert">{duplicate}</p>{/if}
     {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
     <div class="actions">
       <button class="btn" type="button" disabled={saving} onclick={() => onclose(false)}>{tr("Cancel", "Cancelar")}</button>
