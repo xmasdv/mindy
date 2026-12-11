@@ -1195,44 +1195,45 @@ mod tests {
                 vec![mv("Bob")],
             )
         };
-        let mut cases: Vec<Rule> = Vec::new();
-        cases.push(Rule {
-            name: "  ".into(),
-            ..base()
-        });
-        cases.push(Rule {
-            account_id: "".into(),
-            ..base()
-        });
-        cases.push(Rule {
-            conditions: vec![],
-            ..base()
-        });
-        cases.push(Rule {
-            conditions: vec![cond(Field::From, Op::Contains, "  ")],
-            ..base()
-        });
-        cases.push(Rule {
-            conditions: vec![cond(Field::From, Op::Contains, "a\r\nb")],
-            ..base()
-        });
-        cases.push(Rule {
-            actions: vec![],
-            ..base()
-        });
-        cases.push(Rule {
-            actions: vec![mv(" ")],
-            ..base()
-        });
-        cases.push(Rule {
-            id: "missing".into(),
-            ..base()
-        });
-        cases.push(Rule {
-            id: good.id.clone(),
-            account_id: "other".into(),
-            ..base()
-        });
+        let cases: Vec<Rule> = vec![
+            Rule {
+                name: "  ".into(),
+                ..base()
+            },
+            Rule {
+                account_id: "".into(),
+                ..base()
+            },
+            Rule {
+                conditions: vec![],
+                ..base()
+            },
+            Rule {
+                conditions: vec![cond(Field::From, Op::Contains, "  ")],
+                ..base()
+            },
+            Rule {
+                conditions: vec![cond(Field::From, Op::Contains, "a\r\nb")],
+                ..base()
+            },
+            Rule {
+                actions: vec![],
+                ..base()
+            },
+            Rule {
+                actions: vec![mv(" ")],
+                ..base()
+            },
+            Rule {
+                id: "missing".into(),
+                ..base()
+            },
+            Rule {
+                id: good.id.clone(),
+                account_id: "other".into(),
+                ..base()
+            },
+        ];
         for case in cases {
             assert!(store.save(case.clone()).is_err(), "{case:?}");
             assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), before);
@@ -1870,7 +1871,7 @@ mod tests {
         // The watcher neither announces it nor copies it again: it is \Deleted.
         let (remaining, errors) = new_mail(
             &mut session,
-            &[rule.clone()],
+            std::slice::from_ref(&rule),
             vec![message(5)],
             Some(1),
             &Progress::default(),
@@ -1916,7 +1917,7 @@ mod tests {
         let progress = Progress::default();
         let (remaining, errors) = new_mail(
             &mut session,
-            &[rule.clone()],
+            std::slice::from_ref(&rule),
             vec![message(5)],
             Some(1),
             &progress,

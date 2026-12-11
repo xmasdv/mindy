@@ -1048,7 +1048,7 @@ mod tests {
         );
         // A URL known to fail is not fetched again.
         let (_, skipped, _) = store
-            .save_with_images_report(sig("", "Big 2", &html), &[url.clone()])
+            .save_with_images_report(sig("", "Big 2", &html), std::slice::from_ref(&url))
             .await
             .unwrap();
         assert!(skipped.is_empty());

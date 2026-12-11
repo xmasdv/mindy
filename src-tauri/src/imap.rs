@@ -2227,6 +2227,33 @@ pub async fn append_sent(
 }
 
 #[cfg(test)]
+mod test_support {
+    use super::*;
+
+    pub(super) fn fref(folder: &str, validity: u32) -> FolderRef {
+        FolderRef {
+            account_id: "a".into(),
+            folder: folder.into(),
+            uid_validity: validity,
+        }
+    }
+
+    pub(super) fn folder(path: &str, role: Option<&str>) -> Folder {
+        Folder {
+            path: path.into(),
+            name: path.rsplit('/').next().unwrap().into(),
+            delimiter: Some("/".into()),
+            role: role.map(Into::into),
+            selectable: true,
+        }
+    }
+
+    pub(super) fn at_in(folder: &str, uid: u32) -> MessageRef {
+        fref(folder, 1).message(uid)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use async_imap::imap_proto::{
         BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentDisposition,
@@ -2245,7 +2272,7 @@ mod tests {
                 subtype: Cow::Borrowed(subtype),
                 params: None,
             },
-            disposition: attachment.then(|| ContentDisposition {
+            disposition: attachment.then_some(ContentDisposition {
                 ty: Cow::Borrowed("attachment"),
                 params: None,
             }),
@@ -2318,20 +2345,9 @@ mod tests {
         assert_eq!(sections(&inline), vec!["1.1", "1.2"]);
     }
 
+    use super::test_support::{at_in, fref};
     use super::*;
     use crate::error::ErrorKind;
-
-    fn fref(folder: &str, validity: u32) -> FolderRef {
-        FolderRef {
-            account_id: "a".into(),
-            folder: folder.into(),
-            uid_validity: validity,
-        }
-    }
-
-    fn at_in(folder: &str, uid: u32) -> MessageRef {
-        fref(folder, 1).message(uid)
-    }
 
     fn at(uid: u32) -> MessageRef {
         at_in("INBOX", uid)
@@ -2711,17 +2727,8 @@ mod tests {
 
 #[cfg(test)]
 mod folder_role_tests {
+    use super::test_support::folder;
     use super::*;
-
-    fn folder(path: &str, role: Option<&str>) -> Folder {
-        Folder {
-            path: path.into(),
-            name: path.rsplit('/').next().unwrap().into(),
-            delimiter: Some("/".into()),
-            role: role.map(Into::into),
-            selectable: true,
-        }
-    }
 
     #[test]
     fn names_map_to_roles_in_many_languages_ignoring_case_and_accents() {
@@ -2853,27 +2860,10 @@ mod folder_role_tests {
 
 #[cfg(test)]
 mod special_folder_tests {
+    use super::test_support::{at_in, folder, fref};
     use super::*;
     use crate::error::ErrorKind;
     use crate::model::SpecialFolders;
-
-    fn fref(folder: &str, validity: u32) -> FolderRef {
-        FolderRef {
-            account_id: "a".into(),
-            folder: folder.into(),
-            uid_validity: validity,
-        }
-    }
-
-    fn folder(path: &str, role: Option<&str>) -> Folder {
-        Folder {
-            path: path.into(),
-            name: path.rsplit('/').next().unwrap().into(),
-            delimiter: Some("/".into()),
-            role: role.map(Into::into),
-            selectable: true,
-        }
-    }
 
     fn mapping(role: &str, path: &str) -> SpecialFolders {
         let mut m = SpecialFolders::default();
@@ -3670,15 +3660,6 @@ mod special_folder_tests {
 
     // ---- spam reports and Junk remote images ----
 
-    fn at_in(folder: &str, uid: u32) -> MessageRef {
-        FolderRef {
-            account_id: "a".into(),
-            folder: folder.into(),
-            uid_validity: 1,
-        }
-        .message(uid)
-    }
-
     const REMOTE_IMG: &[u8] = b"From: Ana <Ana@Example.com>\r\nSubject: promo\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi</p><img src=\"https://img.example/p.png\">\r\n";
 
     #[test]
@@ -3943,6 +3924,7 @@ mod special_folder_tests {
 /// COPY, MOVE or EXPUNGE.
 #[cfg(test)]
 mod bound_tests {
+    use super::test_support::fref;
     use super::*;
     use crate::error::ErrorKind;
     use tokio::io::DuplexStream;
@@ -3950,15 +3932,7 @@ mod bound_tests {
     const BODY: &str = "Subject: x\r\n\r\nbody";
 
     fn folder(validity: u32) -> FolderRef {
-        named("INBOX", validity)
-    }
-
-    fn named(folder: &str, validity: u32) -> FolderRef {
-        FolderRef {
-            account_id: "a".into(),
-            folder: folder.into(),
-            uid_validity: validity,
-        }
+        fref("INBOX", validity)
     }
 
     /// A server whose folders report UIDVALIDITY `validity` and whose messages are `size` bytes.
@@ -4243,7 +4217,7 @@ mod bound_tests {
         // Inside Trash it is permanent: refused without the confirmation, nothing selected.
         let (result, commands) = scripted(7, 10, |mut s| async move {
             (
-                delete_messages(&mut s, &named("Trash", 7), &[5], mapping, false).await,
+                delete_messages(&mut s, &fref("Trash", 7), &[5], mapping, false).await,
                 s,
             )
         })
@@ -4261,7 +4235,7 @@ mod bound_tests {
         // Confirmed, but another generation: still nothing is flagged or expunged.
         let (result, commands) = scripted(8, 10, |mut s| async move {
             (
-                delete_messages(&mut s, &named("Trash", 7), &[5], mapping, true).await,
+                delete_messages(&mut s, &fref("Trash", 7), &[5], mapping, true).await,
                 s,
             )
         })
@@ -4274,20 +4248,14 @@ mod bound_tests {
     async fn emptying_a_folder_is_bound_to_its_generation_and_to_the_confirmed_max_uid() {
         let mapping = &crate::model::SpecialFolders::default();
         let (result, commands) = scripted(8, 10, |mut s| async move {
-            (
-                empty_folder(&mut s, &named("Trash", 7), 5, mapping).await,
-                s,
-            )
+            (empty_folder(&mut s, &fref("Trash", 7), 5, mapping).await, s)
         })
         .await;
         assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
         assert!(uid_commands(&commands).is_empty(), "{commands:?}");
         // Only UIDs up to the confirmed maximum are searched, flagged and expunged.
         let (result, commands) = scripted(7, 10, |mut s| async move {
-            (
-                empty_folder(&mut s, &named("Trash", 7), 5, mapping).await,
-                s,
-            )
+            (empty_folder(&mut s, &fref("Trash", 7), 5, mapping).await, s)
         })
         .await;
         assert_eq!(result.unwrap(), 1);
@@ -4301,10 +4269,7 @@ mod bound_tests {
         );
         // Nothing was confirmed (an empty folder): nothing is searched or removed.
         let (result, commands) = scripted(7, 10, |mut s| async move {
-            (
-                empty_folder(&mut s, &named("Trash", 7), 0, mapping).await,
-                s,
-            )
+            (empty_folder(&mut s, &fref("Trash", 7), 0, mapping).await, s)
         })
         .await;
         assert_eq!(result.unwrap(), 0);

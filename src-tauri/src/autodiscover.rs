@@ -495,7 +495,7 @@ mod tests {
         );
         assert!(parse_autoconfig(b"not xml", "a@b.org").is_err());
         let mut big = XML.as_bytes().to_vec();
-        big.extend(std::iter::repeat(b' ').take(XML_MAX_BYTES));
+        big.extend(std::iter::repeat_n(b' ', XML_MAX_BYTES));
         assert!(parse_autoconfig(&big, "ada@example.org").is_err());
         let doctype = format!("<!DOCTYPE x [<!ENTITY a \"b\">]>{XML}");
         assert!(parse_autoconfig(doctype.as_bytes(), "ada@example.org").is_err());

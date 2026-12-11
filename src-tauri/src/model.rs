@@ -420,6 +420,12 @@ pub struct ForwardAttachments {
     pub indexes: Vec<usize>,
 }
 
+/// Whether two mailbox paths name the same mailbox: byte-equal, or both the
+/// reserved INBOX name, which IMAP treats case-insensitively.
+pub fn same_mailbox(a: &str, b: &str) -> bool {
+    a == b || (a.eq_ignore_ascii_case("INBOX") && b.eq_ignore_ascii_case("INBOX"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,10 +450,4 @@ mod tests {
         assert!(out.contains("<redacted>"), "{out}");
         assert!(out.contains("ana@example.com"), "{out}");
     }
-}
-
-/// Whether two mailbox paths name the same mailbox: byte-equal, or both the
-/// reserved INBOX name, which IMAP treats case-insensitively.
-pub fn same_mailbox(a: &str, b: &str) -> bool {
-    a == b || (a.eq_ignore_ascii_case("INBOX") && b.eq_ignore_ascii_case("INBOX"))
 }

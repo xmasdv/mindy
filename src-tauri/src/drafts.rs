@@ -800,7 +800,7 @@ mod tests {
                 (save_draft(&mut s, "a", b"x", "abc@mindy", None).await, s)
             })
             .await;
-        assert_eq!(result.unwrap().previous_removed, false);
+        assert!(!result.unwrap().previous_removed);
         assert!(!has_mutation(&commands));
     }
 

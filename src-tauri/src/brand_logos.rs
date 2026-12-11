@@ -1310,16 +1310,10 @@ mod tests {
     }
 
     impl Source for Fake {
-        fn find<'a>(
-            &'a self,
-            _org: &'a str,
-            _live: &'a AtomicBool,
-        ) -> impl Future<Output = Option<Found>> + Send + 'a {
-            async move {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                tokio::task::yield_now().await;
-                self.result.clone()
-            }
+        async fn find(&self, _org: &str, _live: &AtomicBool) -> Option<Found> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            self.result.clone()
         }
     }
 
@@ -1409,15 +1403,9 @@ mod tests {
     async fn lookups_use_the_registrable_domain_only() {
         struct Spy(Mutex<Vec<String>>);
         impl Source for Spy {
-            fn find<'a>(
-                &'a self,
-                org: &'a str,
-                _live: &'a AtomicBool,
-            ) -> impl Future<Output = Option<Found>> + Send + 'a {
-                async move {
-                    self.0.lock().unwrap().push(org.to_string());
-                    None
-                }
+            async fn find(&self, org: &str, _live: &AtomicBool) -> Option<Found> {
+                self.0.lock().unwrap().push(org.to_string());
+                None
             }
         }
         let dir = TempDir::new();

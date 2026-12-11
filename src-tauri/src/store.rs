@@ -304,7 +304,7 @@ mod tests {
         let store = AccountStore::new(&dir.0);
         let mut chosen = account("a1", "ana@example.com");
         chosen.check_minutes = Some(5);
-        store.save(&[chosen.clone()]).unwrap();
+        store.save(std::slice::from_ref(&chosen)).unwrap();
         assert_eq!(store.load().unwrap(), vec![chosen]);
         store.save(&[account("a2", "bob@example.com")]).unwrap();
         let raw = std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap();
@@ -323,7 +323,7 @@ mod tests {
                 .special_folders
                 .set("archive", Some("Archivo/2024".into()))
         );
-        store.save(&[chosen.clone()]).unwrap();
+        store.save(std::slice::from_ref(&chosen)).unwrap();
         let raw = std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap();
         assert!(
             raw.contains("\"specialFolders\"")
@@ -443,7 +443,7 @@ mod tests {
         assert_eq!(a.secret_key(), "a1");
         a.credential_version = 2;
         assert_eq!(a.secret_key(), "a1#v2");
-        store.save(&[a.clone()]).unwrap();
+        store.save(std::slice::from_ref(&a)).unwrap();
         assert_eq!(store.load().unwrap()[0].credential_version, 2);
     }
 

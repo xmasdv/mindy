@@ -1497,7 +1497,7 @@ mod tests {
         let at = |p: &dyn Fn(&String) -> bool| {
             commands
                 .iter()
-                .position(|c| p(c))
+                .position(p)
                 .unwrap_or_else(|| panic!("{commands:?}"))
         };
         let examine = at(&|c| c.starts_with("EXAMINE "));
@@ -1859,7 +1859,7 @@ mod tests {
         let position = |p: &dyn Fn(&String) -> bool| {
             commands
                 .iter()
-                .position(|c| p(c))
+                .position(p)
                 .unwrap_or_else(|| panic!("{commands:?}"))
         };
         let moved = position(&|c| c.starts_with("UID MOVE 5 ") && c.contains("Bob"));

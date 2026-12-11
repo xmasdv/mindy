@@ -355,7 +355,7 @@ mod tests {
             advance(guard.wait("h").unwrap() + Duration::from_secs(1)).await;
         }
         // While paused, the user keeps seeing the warning.
-        assert_eq!(server.connect(&guard, "h").await.is_ok(), true); // script exhausted: reachable again
+        assert!(server.connect(&guard, "h").await.is_ok()); // script exhausted: reachable again
         assert_eq!(guard.wait("h"), None);
         assert_eq!(crate::state::lock(&guard.hosts)["h"].timeouts, 0);
     }
