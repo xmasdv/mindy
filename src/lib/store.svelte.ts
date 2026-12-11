@@ -812,6 +812,15 @@ class MailStore {
       if (token !== this.listToken) return;
       for (const message of page.messages) if (message.accountId) this.rememberRecipients(message.accountId, [message]);
       const fresh = this.tagRows(page.messages);
+      // Rows of another generation of a folder already shown mean its UIDs changed meaning: reload instead of mixing them.
+      const gen = (m: MessageSummary) => (m.uidValidity ?? null);
+      const mixed = fresh.some((f) => gen(f) !== null && this.messages.some((m) => !m.cached && m.accountId === f.accountId && m.folder === f.folder && gen(m) !== null && gen(m) !== gen(f)));
+      if (mixed) {
+        this.loadingMore = false;
+        this.cancelPointerMove();
+        await this.loadList();
+        return;
+      }
       const known = new Map(this.messages.map((m) => [this.rowId(m), m]));
       // An account that recovered returns live rows for UIDs shown from the cache: swap them in place.
       const live = new Map(fresh.filter((m) => known.get(this.rowId(m))?.cached).map((m) => [this.rowId(m), m]));
@@ -1090,9 +1099,12 @@ class MailStore {
       const message = this.find(row);
       const loc = this.locationOf(message);
       if (!message || message.cached || !loc) continue;
-      let group = groups.find((g) => g.accountId === loc.accountId && g.folder === loc.folder);
       // The generation of the list the row came from (unified rows carry their own).
-      if (!group) groups.push((group = { ...loc, uids: [], rows: [], validity: message.uidValidity ?? (message.accountId ? null : this.listValidity) }));
+      // Rows read under different generations never share a group: each UID is only
+      // ever sent with the generation it was listed under.
+      const validity = message.uidValidity ?? (message.accountId ? null : this.listValidity);
+      let group = groups.find((g) => g.accountId === loc.accountId && g.folder === loc.folder && g.validity === validity);
+      if (!group) groups.push((group = { ...loc, uids: [], rows: [], validity }));
       group.uids.push(message.uid);
       group.rows.push(row);
     }
@@ -1268,6 +1280,12 @@ class MailStore {
     const targetFolder = this.folders[accountId]?.find((f) => f.path === target && f.selectable);
     if (!groups.length || !targetFolder) {
       toasts.error(tr("Select messages and a valid destination folder.", "Selecciona mensajes y una carpeta de destino válida."));
+      return;
+    }
+    // One source folder listed under two generations: its UIDs cannot all be trusted. Refresh instead of moving.
+    if (groups.some((g, i) => groups.findIndex((o) => o.accountId === g.accountId && o.folder === g.folder) !== i)) {
+      toasts.error(tr("The list changed; refresh and try again.", "La lista cambió; actualizá e intentá de nuevo."));
+      void this.loadList();
       return;
     }
     const view = this.viewKey();

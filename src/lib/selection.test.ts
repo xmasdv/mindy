@@ -693,4 +693,52 @@ describe("drag from cached rows and across accounts", () => {
     expect(mail.updatePointerMove(1, 20, 0)).toBe(false);
   });
 
+
+  const archiveFolders = () => {
+    mail.folders = { ...mail.folders, a: [...mail.folders.a, { path: "Archive", name: "Archive", delimiter: "/", role: "archive", selectable: true }] };
+  };
+
+  it("rejects a drag whose rows come from one folder under two generations: nothing moves, the list refreshes", async () => {
+    mail.unified = true;
+    mail.current = null;
+    archiveFolders();
+    mail.messages = [{ ...row("a", "INBOX", 7, 101), uidValidity: 5 }, { ...row("a", "INBOX", 8, 102), uidValidity: 6 }];
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    const refresh = vi.spyOn(mail, "loadList").mockResolvedValue();
+    mail.selectedRows = [102, 101];
+    mail.beginPointerMove(102, 1, 0, 0);
+    mail.updatePointerMove(1, 20, 0);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Archive" });
+    expect(across).not.toHaveBeenCalled();
+    expect(same).not.toHaveBeenCalled();
+    expect(toasts.error).toHaveBeenCalledWith("The list changed; refresh and try again.");
+    expect(refresh).toHaveBeenCalledOnce();
+
+    // The Move menu path is refused the same way.
+    await mail.moveSelected("a", "Archive", [102, 101]);
+    expect(same).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("load more with a newer generation of a shown folder reloads instead of keeping stale rows next to new ones", async () => {
+    mail.unified = true;
+    mail.current = null;
+    archiveFolders();
+    mail.messages = [{ ...row("a", "INBOX", 7, 0), rowId: undefined, uidValidity: 5 }].map((m) => ({ ...m }));
+    mail.messages = mail.messages.map((m) => ({ ...m, rowId: 101 }));
+    (mail as unknown as { unifiedCursor: Record<string, number> }).unifiedCursor = { a: 1 };
+    const page = (...ms: MessageSummary[]) => ({ messages: ms, total: ms.length, cursor: null, failures: [] }) as never;
+    const gen6 = (uid: number) => ({ ...row("a", "INBOX", uid, 0), rowId: undefined, uidValidity: 6 });
+    const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValueOnce(page(gen6(8))).mockResolvedValue(page(gen6(8), gen6(7)));
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    await mail.loadMore();
+    expect(list).toHaveBeenCalledTimes(2);
+    // Every visible row of that folder now has the new generation; the stale UID 7 gen 5 is gone.
+    expect(mail.messages.map((m) => [m.uid, m.uidValidity])).toEqual([[8, 6], [7, 6]]);
+    expect(across).not.toHaveBeenCalled();
+    expect(same).not.toHaveBeenCalled();
+  });
+
 });
