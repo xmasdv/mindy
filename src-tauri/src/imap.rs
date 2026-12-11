@@ -625,11 +625,13 @@ pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_
         .filter_map(|f| {
             let uid = f.uid?;
             let envelope = f.envelope();
+            let from = addresses(envelope.and_then(|e| e.from.as_ref()));
             Some((
                 uid,
                 NewMessage {
                     uid,
-                    from: sender_label(&addresses(envelope.and_then(|e| e.from.as_ref()))),
+                    from: sender_label(&from),
+                    email: from.first().map(|a| a.email.clone()).unwrap_or_default(),
                     subject: envelope
                         .and_then(|e| e.subject.as_deref())
                         .map(decode_header_value)
