@@ -163,6 +163,11 @@ describe("createLinkGate", () => {
     expect(open).not.toHaveBeenCalled();
     expect(gate.pending?.realHost).toBe("destination.example");
   });
+  it("checks displayed hosts whose final label has combining marks", () => {
+    warns("https://destination.example", "https://example.भारत");
+    warns("https://destination.example", "example.भारत");
+  });
+
   it("checks displayed hosts with combining marks or invisible format characters", () => {
     for (const shown of ["https://cafe\u0301.example", "https://sho\u206An.example"]) {
       warns("https://destination.example", shown);

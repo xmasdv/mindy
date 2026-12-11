@@ -16,7 +16,7 @@ const FILE_SUFFIXES = new Set([
 const HIDDEN_CHARS = /[\p{Cf}\u00AD]/gu;
 
 const URL_TEXT =
-  /^(?:https?:\/\/)?((?:[\p{L}\p{N}\p{M}](?:[\p{L}\p{N}\p{M}-]*[\p{L}\p{N}\p{M}])?\.)+\p{L}{2,}\.?)(?::\d+)?(?:[/?#]\S*)?$/iu;
+  /^(?:https?:\/\/)?((?:[\p{L}\p{N}\p{M}](?:[\p{L}\p{N}\p{M}-]*[\p{L}\p{N}\p{M}])?\.)+\p{L}[\p{L}\p{M}]+\.?)(?::\d+)?(?:[/?#]\S*)?$/iu;
 
 export interface ShownHost {
   /** Lowercase ASCII (punycode) host without trailing dot. */
