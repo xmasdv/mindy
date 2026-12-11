@@ -3,6 +3,8 @@
   import { toasts } from "#lib/toast.svelte";
   import { allowsFrameContextMenu } from "#lib/folder-actions";
   import { applyZoomAction, loadZoom, saveZoom, zoomKeyAction, zoomWheelAction, ZOOM_DEFAULT, type ZoomAction } from "#lib/reader-zoom";
+  import { assessLink } from "#lib/link-safety";
+  import LinkWarningDialog from "./LinkWarningDialog.svelte";
   import { createHeightGuard, createMeasureScheduler, frameHeight } from "#lib/frame-size";
 
   // Renders backend-sanitized HTML in a sandboxed frame: no scripts (no allow-scripts),
@@ -68,6 +70,22 @@
     return (node?.closest?.("a[href]") as HTMLAnchorElement | null) ?? null;
   }
 
+  let pending = $state<{ href: string; shownHost: string; realHost: string } | null>(null);
+
+  function open(href: string) {
+    openExternal(href)
+      .then((opened) => {
+        if (!opened) toasts.info("This link type can’t be opened.");
+      })
+      .catch(() => toasts.error("Could not open the link."));
+  }
+
+  function confirmOpen() {
+    const p = pending;
+    pending = null;
+    if (p) open(p.href);
+  }
+
   let zoom = $state(loadZoom());
   let indicator = $state(false);
   let indicatorTimer: ReturnType<typeof setTimeout> | undefined;
@@ -129,12 +147,16 @@
         doc.getElementById(href.slice(1))?.scrollIntoView();
         return;
       }
-      openExternal(a.href)
-        .then((opened) => {
-          if (!opened) toasts.info("This link type can’t be opened.");
-        })
-        .catch(() => toasts.error("Could not open the link."));
+      const verdict = assessLink(a.href, a.textContent ?? "");
+      if (verdict.safe) open(a.href);
+      else pending = { href: a.href, shownHost: verdict.shownHost, realHost: verdict.realHost };
     };
+    // Show the real destination on hover (delegated from the parent; the frame runs no scripts).
+    const onover = (event: MouseEvent) => {
+      const a = linkFrom(event.target);
+      if (a && !a.hasAttribute("title") && !(a.getAttribute("href") ?? "").startsWith("#")) a.title = a.href;
+    };
+    doc.addEventListener("mouseover", onover);
     // The page-level suppression does not reach this document: keep the native menu only to copy selected text.
     const oncontext = (event: MouseEvent) => {
       if (!allowsFrameContextMenu(doc.getSelection()?.toString() ?? "")) event.preventDefault();
@@ -163,6 +185,7 @@
     measure();
     cleanup = () => {
       observer.disconnect();
+      doc.removeEventListener("mouseover", onover);
       doc.removeEventListener("contextmenu", oncontext);
       doc.removeEventListener("click", onclick);
       doc.removeEventListener("auxclick", onclick);
@@ -196,6 +219,14 @@
   {onload}
 ></iframe>
 {#if indicator}<div class="zoom-indicator" role="status">{zoom}%</div>{/if}
+{#if pending}
+  <LinkWarningDialog
+    shownHost={pending.shownHost}
+    realHost={pending.realHost}
+    onconfirm={confirmOpen}
+    oncancel={() => (pending = null)}
+  />
+{/if}
 </div>
 
 <style>
