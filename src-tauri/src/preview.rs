@@ -49,7 +49,7 @@ pub fn preview_from_raw(raw: &[u8]) -> String {
 /// at most [`MAX_PREVIEW_CHARS`] characters.
 pub fn clean_preview(input: &str) -> String {
     let stripped = if input.contains('<') { strip_html(input) } else { input.to_string() };
-    let stripped = strip_mime_noise(&stripped);
+    let stripped = strip_invisible(&decode_entities(&strip_mime_noise(&stripped)));
     if stripped.split_whitespace().any(looks_like_base64) {
         return String::new();
     }
@@ -128,22 +128,102 @@ fn strip_html(input: &str) -> String {
         out.push(c);
         i += c.len_utf8();
     }
-    decode_entities(&out)
+    out
 }
 
+/// Invisible filler characters newsletters use to pad preheaders.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{034F}' | '\u{200B}'..='\u{200D}' | '\u{2007}' | '\u{00AD}' | '\u{FEFF}' | '\u{2060}')
+}
+
+fn strip_invisible(s: &str) -> String {
+    s.chars().filter(|c| !is_invisible(*c)).collect()
+}
+
+fn named_entity(name: &str) -> Option<char> {
+    Some(match name {
+        "nbsp" => '\u{00A0}',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "amp" => '&',
+        "zwnj" => '\u{200C}',
+        "zwj" => '\u{200D}',
+        "shy" => '\u{00AD}',
+        "ensp" => '\u{2002}',
+        "emsp" => '\u{2003}',
+        "thinsp" => '\u{2009}',
+        "hellip" => '\u{2026}',
+        "ndash" => '\u{2013}',
+        "mdash" => '\u{2014}',
+        "lsquo" => '\u{2018}',
+        "rsquo" => '\u{2019}',
+        "ldquo" => '\u{201C}',
+        "rdquo" => '\u{201D}',
+        "copy" => '\u{00A9}',
+        "reg" => '\u{00AE}',
+        "middot" => '\u{00B7}',
+        "bull" => '\u{2022}',
+        _ => return None,
+    })
+}
+
+/// Decodes named (common) and numeric HTML entities in a single pass.
 fn decode_entities(s: &str) -> String {
-    s.replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(pos) = rest.find('&') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 1..];
+        let decoded = after.find(';').filter(|&end| end > 0 && end <= 10).and_then(|end| {
+            let body = &after[..end];
+            let ch = if let Some(num) = body.strip_prefix('#') {
+                let code = match num.strip_prefix(['x', 'X']) {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                    None => num.parse::<u32>().ok(),
+                };
+                code.and_then(char::from_u32)
+            } else {
+                named_entity(body)
+            };
+            ch.map(|c| (c, end))
+        });
+        match decoded {
+            Some((c, end)) => {
+                out.push(c);
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_numeric_and_named_entities_and_drops_filler() {
+        let raw = "Hola &#847; &zwnj; &#8199; &shy; &#x200B; mundo &amp; &#169; &lt;3";
+        assert_eq!(clean_preview(raw), "Hola mundo & \u{a9} <3");
+    }
+
+    #[test]
+    fn decodes_entities_without_markup_and_keeps_unknown() {
+        assert_eq!(clean_preview("Tom &amp; Jerry &unknown; AT&T"), "Tom & Jerry &unknown; AT&T");
+        assert_eq!(clean_preview("&amp;lt;"), "&lt;");
+    }
+
+    #[test]
+    fn strips_raw_invisible_characters() {
+        assert_eq!(clean_preview("A\u{34F}\u{200B}\u{2007}\u{AD}\u{FEFF}\u{2060}B  C"), "AB C");
+    }
 
     #[test]
     fn collapses_whitespace() {

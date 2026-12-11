@@ -161,7 +161,7 @@ In an open message choose **Print / Save PDF**. The system print dialog opens, w
 
 ## Appearance
 
-**Settings → Appearance** offers **Light**, **Dark** and **System** (follows your operating system, the default). The choice is stored in the app's local UI storage. Message HTML always renders on a white sheet to stay readable.
+**Settings → Appearance → Theme** shows one swatch card per theme: **System** (follows Windows between Light and Dark, the default), **Light**, **Dark** and **Brisa** (a light theme with neutral surfaces, a blue accent, a solid blue selected message and folder with white text, and a color per folder icon). The choice is stored in the app's local UI storage; if the saved theme is no longer available, Mindy goes back to System. Message HTML always renders on a white sheet to stay readable.
 
 ## General
 

@@ -375,9 +375,7 @@
     overflow-x: hidden;
   }
   article {
-    max-width: 860px;
-    margin: 0 auto;
-    padding: var(--space-5) var(--space-8) var(--space-8);
+    padding: var(--space-5) 28px var(--space-8);
   }
   .subject {
     margin: 0 0 var(--space-3);
@@ -544,6 +542,7 @@
     line-height: 1.55;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+    max-width: 90ch;
   }
   :global(:root[data-theme="dark"]) .plain {
     color: #172033;
@@ -552,9 +551,7 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    max-width: 860px;
-    margin: 0 auto;
-    padding: var(--space-6) var(--space-8);
+    padding: var(--space-6) 28px;
   }
   .loading .skeleton {
     display: block;

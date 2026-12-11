@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { addressListLabel, folderLabel, formatFullDate, formatListDate } from "#lib/format";
+  import { accountChipLabel } from "#lib/account-chip";
+  import { addressListLabel, senderLabel, folderLabel, formatFullDate, formatListDate } from "#lib/format";
   import { moveGroups } from "#lib/move-targets";
   import { mail } from "#lib/store.svelte";
   import { tr, currentLocale } from "#lib/locale.svelte";
@@ -88,6 +89,10 @@
     const a = mail.accounts.find((x) => x.id === id);
     return a ? a.email : "";
   };
+  const chipLabel = (id: string) => {
+    const a = mail.accounts.find((x) => x.id === id);
+    return a ? accountChipLabel(a, mail.accounts) : "";
+  };
   const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
   const compact = $derived(view.density === "compact");
   const groups = $derived(groupByDate(mail.visibleMessages));
@@ -167,7 +172,7 @@
 
   function sender(m: MessageSummary) {
     if (showRecipients) return m.to.length ? tr(`To: ${addressListLabel(m.to)}`, `Para: ${addressListLabel(m.to)}`) : tr("(no recipients)", "(sin destinatarios)");
-    return addressListLabel(m.from) || tr("(unknown sender)", "(remitente desconocido)");
+    return senderLabel(m.from) || tr("(No sender)", "(Sin remitente)");
   }
 
   /** The person the avatar stands for: recipient in Sent/Drafts, sender elsewhere. */
@@ -276,10 +281,11 @@
       <button
         class="icon-btn"
         type="button"
-        aria-label={tr("Refresh", "Actualizar")}
-        title={tr("Refresh", "Actualizar")}
-        disabled={(!mail.current && !mail.unified) || mail.listLoading}
-        onclick={() => mail.refresh()}
+        aria-label={mail.listLoading ? tr("Syncing…", "Sincronizando…") : tr("Refresh", "Actualizar")}
+        title={mail.listLoading ? tr("Syncing…", "Sincronizando…") : tr("Refresh", "Actualizar")}
+        aria-busy={mail.listLoading ? "true" : "false"}
+        disabled={!mail.current && !mail.unified}
+        onclick={() => { if (!mail.listLoading) mail.refresh(); }}
       >
         <span class={["spin-wrap", mail.listLoading && "spinning"]}><Icon name="refresh" /></span>
       </button>
@@ -301,10 +307,6 @@
     <div class="banner" role="alert">
       {tr("Could not sync with the server; showing saved headers, read-only.", "No se pudo sincronizar con el servidor; se muestran cabeceras guardadas, solo lectura.")} {mail.syncError}
       <button class="link" type="button" onclick={() => mail.refresh()}>{tr("Retry", "Reintentar")}</button>
-    </div>
-  {:else if mail.syncing && !mail.listError}
-    <div class="banner num" role="status" aria-live="polite">
-      <span class="spinner"></span> {tr("Syncing…", "Sincronizando…")}
     </div>
   {/if}
 
@@ -409,7 +411,7 @@
           <div class="line1">
             <span class="from">{sender(m)}</span>
             {#if m.answered}<span class="answered" title={tr("Replied", "Respondido")}><Icon name="reply" size={12} label={tr("Replied", "Respondido")} /></span>{/if}
-            {#if m.accountId}<span class="acct" title={accountLabel(m.accountId)} style:background={accountColor(m.accountId)}><span class="sr-only">{accountLabel(m.accountId)}</span></span>{/if}
+            {#if m.accountId && mail.unified}<span class="acct" title={accountLabel(m.accountId)} style:--chip={accountColor(m.accountId)}><span class="acct-text" aria-hidden="true">{chipLabel(m.accountId)}</span><span class="sr-only">{accountLabel(m.accountId)}</span></span>{/if}
             <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
           </div>
           <div class="line2">
@@ -495,6 +497,16 @@
   }
   .spinning {
     animation: spin 0.9s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinning {
+      animation: sync-pulse 1.2s ease-in-out infinite;
+    }
+  }
+  @keyframes sync-pulse {
+    50% {
+      opacity: 0.35;
+    }
   }
   .searchbox {
     position: relative;
@@ -615,10 +627,30 @@
     text-decoration: underline;
   }
   .acct {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 96px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 7px;
+    height: 16px;
+    border-radius: 999px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 16px;
+    /* Translucent tint works on any row background (hover, selected); text mixes toward the primary text color for AA in light and dark. */
+    background: color-mix(in srgb, var(--chip) 18%, transparent);
+    color: color-mix(in srgb, var(--chip) 30%, var(--text-primary));
+    border: 1px solid color-mix(in srgb, var(--chip) 35%, transparent);
+  }
+  .acct-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row.open .acct {
+    box-shadow: var(--selection-strong-chip-ring);
   }
   .group-head {
     position: sticky;
@@ -647,7 +679,7 @@
     line-clamp: 2;
     overflow: hidden;
     font-size: var(--text-preview);
-    color: var(--text-secondary);
+    color: var(--row-muted, var(--text-secondary));
   }
   /* Compact: one line, no avatar or preview. */
   .row.compact {
@@ -703,11 +735,16 @@
     box-shadow: inset 0 0 0 1px var(--border-default);
   }
   .row.open {
-    background: var(--selection-open);
+    background: var(--selection-strong-bg);
     box-shadow: none;
+    /* Text roles on a selected row; defaults equal the normal row colors (Brisa overrides the tokens). */
+    --row-text: var(--selection-strong-text);
+    --row-muted: var(--selection-strong-muted);
+    --row-dot: var(--selection-strong-dot);
+    --row-flag: var(--selection-strong-flag);
   }
   .row.open:hover {
-    background: var(--selection-open-hover);
+    background: var(--selection-strong-bg-hover);
   }
   .row.open::before {
     content: "";
@@ -717,7 +754,7 @@
     bottom: 8px;
     width: 2px;
     border-radius: 2px;
-    background: var(--selection-edge);
+    background: var(--selection-strong-edge);
   }
   .dot {
     position: absolute;
@@ -734,7 +771,7 @@
   }
   .row.compact { align-items: center; }
   .unread .dot {
-    background: var(--data-unread);
+    background: var(--row-dot, var(--data-unread));
   }
   .line1,
   .line2 {
@@ -749,16 +786,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--text-primary);
+    color: var(--row-text, var(--text-primary));
   }
   .answered {
-    color: var(--text-secondary);
+    color: var(--row-muted, var(--text-secondary));
     display: grid;
   }
   .date {
     flex: none;
     font-size: var(--text-sm);
-    color: var(--text-secondary);
+    color: var(--row-muted, var(--text-secondary));
   }
   .subject {
     flex: 1;
@@ -766,13 +803,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--text-secondary);
+    color: var(--row-muted, var(--text-secondary));
   }
   /* Unread uses weight without changing row geometry. */
   .unread .from,
   .unread .subject {
     font-weight: 600;
-    color: var(--text-primary);
+    color: var(--row-text, var(--text-primary));
   }
   .star {
     flex: none;
@@ -785,7 +822,7 @@
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--text-secondary);
+    color: var(--row-muted, var(--text-secondary));
     opacity: 0;
     transition:
       opacity var(--dur-fast) var(--ease),
@@ -798,10 +835,10 @@
     opacity: 1;
   }
   .star:hover {
-    color: var(--data-flagged);
+    color: var(--row-flag, var(--data-flagged));
   }
   .star.on {
-    color: var(--data-flagged);
+    color: var(--row-flag, var(--data-flagged));
   }
   .skel-row {
     display: flex;
