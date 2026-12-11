@@ -2,7 +2,9 @@
 // notification buttons (Reply / Flag / Delete) and the General preferences
 // (keep in tray, start with Windows).
 import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import { isTauri, onShellEvents } from "./api";
+import { finishPendingSends } from "./pending-send";
 import { userMessage } from "./errors";
 import { refOf, type GeneralSettings, type MessageRef, type OpenMessageTarget } from "./types";
 
@@ -56,7 +58,7 @@ export async function runToastAction(mail: ShellMail, event: ToastActionEvent): 
   mail.startCompose("reply");
 }
 
-type Subscribe = (handlers: { openMessage: (target: OpenMessageTarget) => void; compose: () => void }) => Promise<() => void>;
+type Subscribe = (handlers: { openMessage: (target: OpenMessageTarget) => void; compose: () => void; quitRequested?: () => void }) => Promise<() => void>;
 type SubscribeToasts = (handlers: {
   action: (event: ToastActionEvent) => void;
   failed: (event: ToastErrorEvent) => void;
@@ -75,16 +77,35 @@ export async function onToastEvents(handlers: {
   return () => offs.forEach((off) => off());
 }
 
+/**
+ * Event `shell:quit-requested` (tray Quit): finish every pending send first. They are dispatched at once; if
+ * all succeed the app quits (`quit_app`), so with nothing pending Quit is instant. If one fails, the normal
+ * path has restored it on screen with its error and the app stays open: `cancel_quit` stops the backend's
+ * 15 s fallback (which otherwise exits regardless, so Quit can never hang) and brings the window forward.
+ */
+export async function finishAndQuit(finish: () => Promise<boolean> = finishPendingSends): Promise<void> {
+  let ok = false;
+  try {
+    ok = await finish();
+  } catch {
+    /* treated as a failure: stay open */
+  }
+  if (ok) await invoke("quit_app");
+  else await invoke("cancel_quit");
+}
+
 /** Listens for tray, notification and notification-button events; returns the cleanup function. */
 export async function connectShell(
   mail: ShellMail,
   subscribe: Subscribe = onShellEvents,
   subscribeToasts: SubscribeToasts = onToastEvents,
+  quit: () => Promise<void> = finishAndQuit,
 ): Promise<() => void> {
   const offs = await Promise.all([
     subscribe({
       openMessage: (target) => void openNotificationTarget(mail, target),
       compose: () => mail.startCompose("new"),
+      quitRequested: () => void quit().catch(() => {}),
     }),
     subscribeToasts({
       action: (event) => void runToastAction(mail, event),

@@ -278,6 +278,7 @@
       savedKey,
       showCcBcc: showCcBcc || showCc || showBcc,
       imagesBlocked,
+      ...(uncertain ? { uncertain } : {}),
     });
     finished = true;
     mail.popOutCompose({ ...snapshot, resume: null });
@@ -559,6 +560,17 @@
       preparing = false;
       frozen = null;
     }
+    // A failed readback after the save leaves a stale attachment source: nothing is claimed or sent.
+    if (attachmentsStale) {
+      sending = false;
+      error = tr(
+        "Could not read the attachments back from the saved draft. The message was not sent.",
+        "No se pudieron leer los adjuntos del borrador guardado. El mensaje no se envió.",
+      );
+      toasts.error(error);
+      autosave.start();
+      return;
+    }
     // From here to the outcome nothing saves or replaces the draft.
     const forward = draft.forward;
     const snapshot = { ...($state.snapshot(draft) as ComposeDraft), resume: null };
@@ -585,6 +597,13 @@
         showCcBcc: showCcBcc || showCc || showBcc,
       },
     }, () => { if (!gone) pending = false; });
+    if (!handle) {
+      pending = false;
+      sending = false;
+      toasts.error(tr(SEND_PENDING_EN, SEND_PENDING_ES));
+      autosave.start();
+      return;
+    }
     pendingSend = handle;
     if (gone) handle.detach();
     try {

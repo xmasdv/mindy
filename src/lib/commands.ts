@@ -83,7 +83,7 @@ export const API_COMMANDS = [
 ] as const;
 
 /** Commands the interface invokes directly, only inside the desktop app (language, updater). */
-export const SHELL_COMMANDS = ["read_language", "set_language", "updater_configured"] as const;
+export const SHELL_COMMANDS = ["read_language", "set_language", "updater_configured", "quit_app", "cancel_quit"] as const;
 
 export type ApiCommand = (typeof API_COMMANDS)[number];
 export type ShellCommand = (typeof SHELL_COMMANDS)[number];

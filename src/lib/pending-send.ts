@@ -33,10 +33,26 @@ export interface PendingSend {
   detach(): void;
 }
 
-export function startPendingSend(input: PendingSendInput, onDispatch: () => void = () => {}): PendingSend {
+/** Sends not yet finished (waiting out the undo window or being delivered), for a quit to wait on. */
+const live = new Set<{ flush(): void; settled: Promise<boolean> }>();
+
+/**
+ * Quit: dispatches every pending send now (the rest of the undo window is skipped, the toasts close) and
+ * waits for all outcomes. True when none failed; a failed send is restored by its normal path and the
+ * caller must then not quit.
+ */
+export async function finishPendingSends(): Promise<boolean> {
+  const all = [...live];
+  all.forEach((entry) => entry.flush());
+  return (await Promise.all(all.map((entry) => entry.settled))).every(Boolean);
+}
+
+/** Null when the draft is already claimed by another send: nothing was started. */
+export function startPendingSend(input: PendingSendInput, onDispatch: () => void = () => {}): PendingSend | null {
   let detached = false;
   // Claimed synchronously: from this moment the draft can be neither opened nor sent again.
   const claim = claimSend(input.saved);
+  if (!claim) return null;
 
   const undo = createUndoSend(async (dispatch: () => Promise<void>) => {
     onDispatch();
@@ -50,6 +66,13 @@ export function startPendingSend(input: PendingSendInput, onDispatch: () => void
       toasts.dismiss(toast);
       claim.release();
     });
+
+  const entry = {
+    flush: () => { if (undo.flush()) toasts.dismiss(toast); },
+    settled: result.then(() => true, () => false),
+  };
+  live.add(entry);
+  void entry.settled.then(() => live.delete(entry));
 
   const reopen = (uncertain: boolean) => {
     mail.restoreUnsent({

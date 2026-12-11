@@ -160,6 +160,68 @@ impl NotificationTargets {
     }
 }
 
+/// Tray Quit never abandons a pending send. Design: the interface owns the wait. Quit emits
+/// `shell:quit-requested`; the interface sends everything pending now and calls `quit_app` when all
+/// went out (at once when nothing is pending), or `cancel_quit` when one failed (it stays on screen).
+/// If the interface is gone or hung, the backend exits by itself after `QUIT_FALLBACK`.
+/// A generation counter makes a request and its cancel/fallback match without any lock.
+const QUIT_FALLBACK: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[derive(Default)]
+pub struct QuitState {
+    generation: AtomicU32,
+}
+
+impl QuitState {
+    /// Starts a request and returns its generation.
+    fn request(&self) -> u32 {
+        self.generation
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1)
+    }
+
+    /// Whether no newer request or cancel happened since `generation`.
+    fn is_current(&self, generation: u32) -> bool {
+        self.generation.load(Ordering::SeqCst) == generation
+    }
+
+    fn cancel(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// Tray Quit: ask the interface to finish its sends; exit at once without a window, and after
+/// `QUIT_FALLBACK` whatever the interface does (unless it cancelled).
+fn request_quit(app: &AppHandle) {
+    let generation = app.state::<QuitState>().request();
+    let asked = app.get_webview_window(MAIN_WINDOW).is_some()
+        && app.emit("shell:quit-requested", ()).is_ok();
+    if !asked {
+        app.exit(0);
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(QUIT_FALLBACK);
+        if app.state::<QuitState>().is_current(generation) {
+            app.exit(0);
+        }
+    });
+}
+
+/// The interface finished (or has nothing pending): exit now.
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+/// A send failed during Quit: stay open, show the window with the restored message.
+#[tauri::command]
+pub fn cancel_quit(app: AppHandle, quit: State<'_, QuitState>) {
+    quit.cancel();
+    show_main(&app);
+}
+
 /// The unread total shown in the tray tooltip.
 #[derive(Default)]
 pub struct TrayState {
@@ -212,7 +274,7 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
                 show_main(app);
                 let _ = app.emit("shell:compose", ());
             }
-            "quit" => app.exit(0),
+            "quit" => request_quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -405,6 +467,19 @@ mod tests {
             .unwrap(),
             serde_json::json!({ "kind": "folder", "accountId": "acc", "folder": "INBOX" })
         );
+    }
+
+    #[test]
+    fn a_cancel_or_a_newer_request_makes_the_quit_fallback_stale() {
+        let quit = QuitState::default();
+        let first = quit.request();
+        assert!(quit.is_current(first));
+        quit.cancel();
+        assert!(!quit.is_current(first));
+        let second = quit.request();
+        let third = quit.request();
+        assert!(!quit.is_current(second));
+        assert!(quit.is_current(third));
     }
 
     #[test]

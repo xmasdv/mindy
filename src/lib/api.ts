@@ -238,9 +238,11 @@ export async function onMailEvents(handlers: {
 export async function onShellEvents(handlers: {
   openMessage: (target: OpenMessageTarget) => void;
   compose: () => void;
+  quitRequested?: () => void;
 }): Promise<() => void> {
   if (!isTauri) return () => {};
   const offs = await Promise.all([
+    listen<null>("shell:quit-requested", () => handlers.quitRequested?.()),
     listen<OpenMessageTarget>("shell:open-message", (e) => handlers.openMessage(e.payload)),
     listen<null>("shell:compose", () => handlers.compose()),
   ]);

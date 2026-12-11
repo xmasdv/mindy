@@ -50,7 +50,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `commands/identity.rs` | Sender identities |
 | `commands/privacy.rs` | Header index switch and erase, brand-logo switch, sender logo lookup, trusted senders |
 | `commands/settings.rs` | Language, notifications, taskbar badge |
-| `shell.rs` | Tray, autostart, `general.json`, notification clicks and the `get_general_settings` / `set_keep_in_tray` / `set_autostart` / `set_tray_unread` commands |
+| `shell.rs` | Tray, autostart, `general.json`, notification clicks and the `get_general_settings` / `set_keep_in_tray` / `set_autostart` / `set_tray_unread` commands, tray Quit (`quit_app` / `cancel_quit`) |
 | `message_ref.rs` | `MessageRef` / `FolderRef`: the one message identity (required UIDVALIDITY) |
 | `error.rs` | `AppError`, its typed causes and serialization to the UI |
 | `model.rs` | Shared serde types (camelCase) |
@@ -126,7 +126,7 @@ One identity everywhere: `MessageRef { accountId, folder, uidValidity, uid }` (R
 
 ## Command contract
 
-Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.rs`, implemented in a `src-tauri/src/commands/` module (or `shell.rs`) and wrapped in `src/lib/api.ts`. The names live once in `src/lib/commands.ts`; `commands.test.ts` checks them, and every argument name, against the Rust signatures and the browser-preview mock, and checks that this table lists exactly `API_COMMANDS`. Arguments are camelCase. A message-addressing argument is always typed: `message` / `messages` are `MessageRef` / `MessageRef[]`, `draft` / `previous` a `DraftRef` (= `MessageRef`), a `folder` that names a generation a `FolderRef`; a bare UID never crosses IPC. Errors are typed (see [Typed errors](#typed-errors)). Three more commands, `read_language`, `set_language` and `updater_configured`, are invoked directly by the desktop shell code (`SHELL_COMMANDS`: language and updater) and are not in this table.
+Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.rs`, implemented in a `src-tauri/src/commands/` module (or `shell.rs`) and wrapped in `src/lib/api.ts`. The names live once in `src/lib/commands.ts`; `commands.test.ts` checks them, and every argument name, against the Rust signatures and the browser-preview mock, and checks that this table lists exactly `API_COMMANDS`. Arguments are camelCase. A message-addressing argument is always typed: `message` / `messages` are `MessageRef` / `MessageRef[]`, `draft` / `previous` a `DraftRef` (= `MessageRef`), a `folder` that names a generation a `FolderRef`; a bare UID never crosses IPC. Errors are typed (see [Typed errors](#typed-errors)). Five more commands, `read_language`, `set_language`, `updater_configured`, `quit_app` and `cancel_quit`, are invoked directly by the desktop shell code (`SHELL_COMMANDS`: language, updater and quit) and are not in this table. Quit (tray) first emits `shell:quit-requested`: the interface dispatches every pending send at once and calls `quit_app` when all succeeded (immediately when none is pending), or `cancel_quit` when one failed (it is restored on screen); the backend exits by itself 15 s after the request unless cancelled.
 
 `MessageSummary` carries `senderVerified: boolean`, the verdict described in [SECURITY.md](SECURITY.md#authentication-of-the-sender); `OutgoingMessage` carries `source?` (the `MessageRef` being answered), `identityId?` (an alias owned by the same account), `html?`, `attachments?: {path}[]` (read at send time), `forwardAttachments?: {message: MessageRef, indexes}` (re-fetched from the server at send time) and `draft?: DraftRef`.
 
@@ -217,6 +217,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `mail:changed` | `{accountId, folder}` | The INBOX changed (new mail, flags, expunge); the UI refreshes badges and the list when it shows that INBOX or the unified view |
 | `shell:open-message` | `{kind: "message", accountId, folder, uidValidity, uid}` or `{kind: "folder", accountId, folder}` | A notification was clicked: a message (its ref flattened) or a grouped notice (the folder only) |
 | `shell:toast-action` | `{action, accountId, folder, uidValidity, uid}` | The toast's Reply button (Flag and Delete run in the backend and fail through `shell:toast-error`) |
+| `shell:quit-requested` | none | Tray Quit: finish pending sends, then `quit_app` (or `cancel_quit`); the backend exits anyway after 15 s |
 | `shell:toast-error` | `{action, message, error}` | A toast Flag or Delete failed; `error` is the typed error |
 
 ### Unified inbox

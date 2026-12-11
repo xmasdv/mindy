@@ -22,6 +22,8 @@ const input = (extra: Partial<PendingSendInput> = {}): PendingSendInput => ({
   ...extra,
 });
 
+const begin = (...args: Parameters<typeof startPendingSend>) => startPendingSend(...args)!;
+
 let send: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   vi.useFakeTimers();
@@ -38,7 +40,7 @@ afterEach(() => vi.useRealTimers());
 
 describe("a send waiting out its undo window", () => {
   it("still goes out when the composer is gone, and the undo toast stays for its whole window", async () => {
-    const pending = startPendingSend(input());
+    const pending = begin(input());
     pending.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS - 1500);
     expect(toasts.items.some((t) => t.action?.label === "Undo")).toBe(true);
@@ -51,7 +53,7 @@ describe("a send waiting out its undo window", () => {
   });
 
   it("Undo with no composer reopens the message from memory, whatever happens to Drafts", async () => {
-    const pending = startPendingSend(input());
+    const pending = begin(input());
     pending.detach();
     toasts.items.find((t) => t.action?.label === "Undo")!.action!.run();
     expect(await pending.result).toBe("cancelled");
@@ -67,7 +69,7 @@ describe("a send waiting out its undo window", () => {
 
   it("a failure after the composer is gone reports the error and reopens the message", async () => {
     send.mockRejectedValue(new Error("boom"));
-    const pending = startPendingSend(input({ saved: draftRef(4) }));
+    const pending = begin(input({ saved: draftRef(4) }));
     pending.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await expect(pending.result).rejects.toThrow("boom");
@@ -79,7 +81,7 @@ describe("a send waiting out its undo window", () => {
 
   it("with another composer open the message waits for it, then opens; it is never dropped", async () => {
     mail.compose = { ...emptyDraft("a"), subject: "Other" };
-    const pending = startPendingSend(input());
+    const pending = begin(input());
     pending.detach();
     pending.cancel();
     await pending.result;
@@ -93,11 +95,11 @@ describe("a send waiting out its undo window", () => {
   });
 
   it("while the composer is still there, Undo and failures are left to it", async () => {
-    const pending = startPendingSend(input());
+    const pending = begin(input());
     pending.cancel();
     expect(await pending.result).toBe("cancelled");
     send.mockRejectedValue(new Error("boom"));
-    const second = startPendingSend(input());
+    const second = begin(input());
     const failed = expect(second.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await failed;
@@ -105,8 +107,8 @@ describe("a send waiting out its undo window", () => {
   });
 
   it("two sends in flight do not interfere", async () => {
-    const one = startPendingSend(input());
-    const two = startPendingSend(input());
+    const one = begin(input());
+    const two = begin(input());
     one.detach();
     two.cancel();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
@@ -118,7 +120,7 @@ describe("a send waiting out its undo window", () => {
   it("dispatches from the snapshot with its final draft; a hanging saveDraft/getDraft cannot delay it", async () => {
     const save = vi.spyOn(api, "saveDraft").mockReturnValue(new Promise(() => {}));
     const get = vi.spyOn(api, "getDraft").mockReturnValue(new Promise(() => {}));
-    const pending = startPendingSend(input({ saved: draftRef(9) }));
+    const pending = begin(input({ saved: draftRef(9) }));
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][4]).toEqual(draftRef(9));
@@ -133,7 +135,7 @@ describe("a send waiting out its undo window", () => {
       vi.spyOn(api, "getDraft").mockReturnValue(new Promise(() => {})),
       vi.spyOn(api, "deleteDraft").mockReturnValue(new Promise(() => {})),
     ];
-    const pending = startPendingSend(input({ saved: draftRef(4) }));
+    const pending = begin(input({ saved: draftRef(4) }));
     pending.detach();
     pending.cancel();
     await pending.result;
@@ -144,14 +146,14 @@ describe("a send waiting out its undo window", () => {
 
   it("a failed send after the composer is gone restores with the uncertain-delivery warning; a plain Undo does not", async () => {
     send.mockRejectedValue(new Error("boom"));
-    const failed = startPendingSend(input({ saved: draftRef(4) }));
+    const failed = begin(input({ saved: draftRef(4) }));
     failed.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await expect(failed.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
     expect(takeHandoff()).toMatchObject({ uncertain: true, saved: draftRef(4) });
     mail.compose = null;
-    const undone = startPendingSend(input());
+    const undone = begin(input());
     undone.detach();
     undone.cancel();
     await undone.result;
@@ -161,7 +163,7 @@ describe("a send waiting out its undo window", () => {
   it("an uncertain failure with another composer open is queued with its warning", async () => {
     send.mockRejectedValue(new Error("boom"));
     mail.compose = { ...emptyDraft("a"), subject: "Other" };
-    const pending = startPendingSend(input());
+    const pending = begin(input());
     pending.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await expect(pending.result).rejects.toThrow("boom");
@@ -174,7 +176,7 @@ describe("a send waiting out its undo window", () => {
 describe("a draft whose send is pending", () => {
   it("cannot be opened again; the message is refused with a toast, and opens once the send is undone", async () => {
     const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(new Error("not reached"));
-    const pending = startPendingSend(input({ saved: draftRef(4) }));
+    const pending = begin(input({ saved: draftRef(4) }));
     await mail.resumeDraft(draftRef(4));
     expect(getDraft).not.toHaveBeenCalled();
     expect(mail.compose).toBeNull();
@@ -188,7 +190,7 @@ describe("a draft whose send is pending", () => {
 
   it("is claimed synchronously, and released when the send succeeds or fails", async () => {
     const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(new Error("opened"));
-    const ok = startPendingSend(input({ saved: draftRef(9) }));
+    const ok = begin(input({ saved: draftRef(9) }));
     await mail.resumeDraft(draftRef(9));
     expect(getDraft).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
@@ -196,7 +198,7 @@ describe("a draft whose send is pending", () => {
     await mail.resumeDraft(draftRef(9));
     expect(getDraft).toHaveBeenCalledTimes(1);
     send.mockRejectedValue(new Error("boom"));
-    const bad = startPendingSend(input({ saved: draftRef(8) }));
+    const bad = begin(input({ saved: draftRef(8) }));
     const failed = expect(bad.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await failed;
@@ -208,7 +210,7 @@ describe("a draft whose send is pending", () => {
     let finish!: (d: never) => void;
     const getDraft = vi.spyOn(api, "getDraft").mockReturnValue(new Promise((resolve) => { finish = resolve as never; }));
     const opening = mail.resumeDraft(draftRef(12));
-    const pending = startPendingSend(input({ saved: draftRef(12) }));
+    const pending = begin(input({ saved: draftRef(12) }));
     finish({ message: { to: [], cc: [], references: [], attachments: [], html: "", subject: "" }, bcc: [], inReplyTo: null } as never);
     await opening;
     expect(getDraft).toHaveBeenCalledTimes(1);
@@ -219,8 +221,8 @@ describe("a draft whose send is pending", () => {
 
   it("an unrelated draft opens as before", async () => {
     const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(new Error("opened"));
-    startPendingSend(input({ saved: draftRef(4) })).cancel();
-    const other = startPendingSend(input({ saved: draftRef(6) }));
+    begin(input({ saved: draftRef(4) })).cancel();
+    const other = begin(input({ saved: draftRef(6) }));
     await mail.resumeDraft(draftRef(5));
     other.cancel();
     expect(getDraft).toHaveBeenCalledTimes(1);

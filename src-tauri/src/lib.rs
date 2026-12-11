@@ -171,6 +171,7 @@ pub fn run() {
             app.manage(shell::GeneralSettings::new(&dir));
             app.manage(shell::NotificationTargets::default());
             app.manage(shell::TrayState::default());
+            app.manage(shell::QuitState::default());
             // Clicking a desktop notification brings Mindy forward and opens its message.
             let handle = app.handle().clone();
             app.notification().on_action(move |performed| {
@@ -202,6 +203,8 @@ pub fn run() {
             shell::set_keep_in_tray,
             shell::set_autostart,
             shell::set_tray_unread,
+            shell::quit_app,
+            shell::cancel_quit,
             commands::accounts::list_accounts,
             commands::accounts::google_sign_in_available,
             commands::accounts::discover_mail_settings,

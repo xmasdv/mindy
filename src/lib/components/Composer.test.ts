@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "#lib/api";
 import { takeHandoff } from "#lib/compose-handoff";
 import { emptyDraft } from "#lib/format";
-import { claimSend } from "#lib/pending-registry";
+import { claimSend, isSendPending } from "#lib/pending-registry";
 import { mail } from "#lib/store.svelte";
 import { toasts } from "#lib/toast.svelte";
 import { live, refOfRow, resetStore, rowKey } from "#lib/test-support";
@@ -432,6 +432,83 @@ describe("Send with edits not yet saved", () => {
     expect(await screen.findByText("This message is being sent.")).toBeTruthy();
     expect(save).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
-    claim.release();
+    claim!.release();
+  });
+
+  it("Send refuses when the draft is claimed during the pre-send save (atomic claim), without sending", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    let other: ReturnType<typeof claimSend> = null;
+    vi.spyOn(api, "saveDraft").mockImplementation(async () => {
+      other = claimSend(ref(7));
+      return { draft: ref(7), previousRemoved: true };
+    });
+    const { dialog, sendButton } = await openModal();
+    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    sendButton.click();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(toasts.items.some((t) => t.message === "This message is being sent.")).toBe(true);
+    expect(undoToast()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(send).not.toHaveBeenCalled();
+    expect(sendButton.disabled).toBe(false);
+    other!.release();
+  });
+
+  it("a failed attachment readback after the pre-send save aborts Send: error toast, composer editable, nothing claimed or sent", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: true });
+    vi.spyOn(api, "getDraft").mockRejectedValue(new Error("IMAP down"));
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+    render(Composer, { draft: {
+      ...emptyDraft("a"), to: "x@y.z", subject: "Hi",
+      forward: { ref: ref(4), attachments: [{ index: 0, filename: "a.pdf", size: 10 }] },
+      resume: { draft: ref(4), html: "<p>hi</p>", identityId: null, remoteImages: "none" },
+    } });
+    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
+    const sendButton = await vi.waitFor(() => {
+      const b = within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement;
+      if (b.disabled) throw new Error("not ready");
+      return b;
+    }, { timeout: 3000 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    sendButton.click();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(toasts.items.some((t) => t.kind === "error" && /Could not read the attachments back/.test(t.message))).toBe(true);
+    expect(undoToast()).toBeUndefined();
+    expect(isSendPending(ref(7))).toBe(false);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(send).not.toHaveBeenCalled();
+    expect(sendButton.disabled).toBe(false);
+    expect((within(dialog).getByLabelText("Subject") as HTMLInputElement).value).toBe("Hi again");
+  });
+});
+
+describe("Open in window after a failed send", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("keeps the uncertain-delivery state in the handoff", async () => {
+    vi.spyOn(mail, "send").mockRejectedValue(new Error("boom"));
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+    render(Reader);
+    mail.startCompose("reply");
+    await tick();
+    await screen.findByRole("region", { name: "Reply" });
+    const sendButton = await vi.waitFor(() => {
+      const b = document.querySelector<HTMLButtonElement>(".cmdbar .cmd.primary");
+      if (!b || b.disabled) throw new Error("not ready");
+      return b;
+    }, { timeout: 3000 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    sendButton.click();
+    await vi.advanceTimersByTimeAsync(5600);
+    expect(await screen.findByText(/Delivery may have succeeded/)).toBeTruthy();
+    document.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    const item = await screen.findByRole("menuitem", { name: "Open in window" });
+    item.click();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(mail.composeInline).toBe(false);
+    expect(takeHandoff()).toMatchObject({ uncertain: true });
   });
 });
