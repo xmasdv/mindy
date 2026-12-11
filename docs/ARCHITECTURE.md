@@ -77,9 +77,19 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `theme.svelte.ts`, `ui.svelte.ts` | Theme preference (light, dark, system; `localStorage`) and dialog open state (`ui.settingsOpen`) |
 | `components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `Composer`, `RichTextEditor` (TipTap), `AddAccountDialog`, `SettingsDialog` (appearance, privacy/trusted senders, signatures), `SignaturesSettings`, `ShortcutsDialog`, `Welcome`, `TitleBar` (integrated window chrome: the main window has `decorations: false`; no separate bar. The sidebar brand row and list/reader toolbars carry `data-tauri-drag-region` on empty areas (double-click toggles maximize), and floating minimize/maximize/close controls sit top-right over the reader header; inert in the browser preview), dialogs and menus |
 
+## Message identity and IPC contract
+
+One identity everywhere: `MessageRef { accountId, folder, uidValidity, uid }` (Rust `message_ref.rs`, TS `types.ts`; `FolderRef` is the same without `uid`).
+
+- **No ref without `uidValidity`.** It is required on every read or mutation of a message (open, flags, move, delete, forward/draft attachments, print, export, notification and toast targets). A bare UID never crosses IPC.
+- **Server-side `select_bound`.** One function selects the folder and compares the server's UIDVALIDITY with the ref's before any command runs. Mismatch → `stale_folder`, nothing changed. Bulk actions such as emptying a folder are also bound to the max UID seen.
+- **Row id = `refKey(ref)`.** List rows, selection, cursor, open message, menus, drag and pending actions hold refs, and the reader cache is keyed by `refKey`. `MessageDetail` carries its ref.
+- **One reconcile rule.** Every list replacement goes through a single `reconcile(prev, next)`; refs from a different folder generation are dropped, never reinterpreted.
+- **Typed errors.** `AppError` serializes as `{ kind, detail?, retryAfter?, message }`. `kind` is a stable snake_case code (`ErrorKind` in `error.rs`, `AppErrorKind` in `src/lib/errors.ts`); `message` is English for logs only. All user-facing text is in `userMessage(e)` in `errors.ts` (English and Spanish via `tr`); the interface never parses `message`.
+
 ## Command contract
 
-Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.rs`, implemented in `commands.rs` (except `updater_configured`, defined in `lib.rs`) and wrapped in `src/lib/api.ts`. Arguments are camelCase; errors are `AppError` values serialized as readable strings.
+Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.rs`, implemented in `commands.rs` (except `updater_configured`, defined in `lib.rs`) and wrapped in `src/lib/api.ts`. Arguments are camelCase; errors are `AppError` values serialized as typed `{ kind, detail?, retryAfter?, message }` objects (see above).
 
 | Command | Returns |
 |---|---|

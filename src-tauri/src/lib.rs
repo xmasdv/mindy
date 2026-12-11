@@ -16,6 +16,7 @@ pub mod identities;
 pub mod keychain;
 pub mod language;
 pub mod logging;
+pub mod message_ref;
 pub mod model;
 pub mod notifications;
 pub mod oauth;

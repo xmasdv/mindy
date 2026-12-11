@@ -403,3 +403,38 @@ export interface RuleList {
   rules: Rule[];
   invalid: InvalidRule[];
 }
+
+/** A folder at one UIDVALIDITY generation (Rust `FolderRef`). `uidValidity` is REQUIRED. */
+export interface FolderRef {
+  accountId: string;
+  folder: string;
+  uidValidity: number;
+}
+
+/**
+ * The single identity of a message across IPC (Rust `MessageRef`). Never pass
+ * a bare UID: every read or mutation takes a ref, and the backend rejects a
+ * stale `uidValidity` with the `stale_folder` error.
+ */
+export interface MessageRef extends FolderRef {
+  uid: number;
+}
+
+/** Stable string identity of a message: use it as the row id and cache key. */
+export function refKey(ref: MessageRef): string {
+  return JSON.stringify([ref.accountId, ref.folder, ref.uidValidity, ref.uid]);
+}
+
+export function sameRef(a: MessageRef | null | undefined, b: MessageRef | null | undefined): boolean {
+  return !!a && !!b && refKey(a) === refKey(b);
+}
+
+/** Same account, folder and UIDVALIDITY generation (the UID may differ). */
+export function sameFolder(a: FolderRef | null | undefined, b: FolderRef | null | undefined): boolean {
+  return !!a && !!b && a.accountId === b.accountId && a.folder === b.folder && a.uidValidity === b.uidValidity;
+}
+
+/** The folder generation a message ref belongs to. */
+export function folderRef(ref: MessageRef): FolderRef {
+  return { accountId: ref.accountId, folder: ref.folder, uidValidity: ref.uidValidity };
+}
