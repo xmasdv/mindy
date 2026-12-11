@@ -1,6 +1,6 @@
 [package]
 name = "mindy"
-version = "0.2.0"
+version = "1.0.0"
 description = "Mindy, an always-online open-source email client"
 authors = ["Mindy contributors"]
 license = "MIT"

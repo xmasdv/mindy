@@ -8,7 +8,7 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 
 [![CI](https://github.com/xmasdv/mindy/actions/workflows/ci.yml/badge.svg)](https://github.com/xmasdv/mindy/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Status: preview](https://img.shields.io/badge/status-early%20preview-orange.svg)](CHANGELOG.md)
+[![Version: 1.0](https://img.shields.io/badge/version-1.0-green.svg)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-stable-b7410e.svg?logo=rust)](https://www.rust-lang.org)
 [![Tauri 2](https://img.shields.io/badge/tauri-2-24c8db.svg?logo=tauri)](https://tauri.app)
 [![Svelte 5](https://img.shields.io/badge/svelte-5-ff3e00.svg?logo=svelte)](https://svelte.dev)
@@ -18,14 +18,14 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 
 </div>
 
-> **Status: early preview.** Mindy is usable but young. Official builds are unsigned Windows installers; macOS and Linux can be built from source. Expect rough edges and please [report them](https://github.com/xmasdv/mindy/issues/new/choose).
+> **Status: 1.0, first stable release.** Official builds are Windows installers that are not yet code-signed; macOS and Linux can be built from source. Please [report problems](https://github.com/xmasdv/mindy/issues/new/choose).
 
 ## Why Mindy
 
 - **Always online, almost nothing stored locally.** Every mailbox operation goes straight to your IMAP server. Message bodies and attachments are held in memory only and are gone when you quit. The one exception is an optional, encrypted local *index of headers* (sender, subject, date, flags and a short preview) so lists open instantly and then sync with the server; you can turn it off and erase it in Settings → Privacy and security. There is no local mail database of bodies to leak, sync, or corrupt.
 - **Private by default.** Mail HTML is sanitized in Rust and rendered without scripts. Remote images and other remote content are blocked until you approve them. No telemetry.
 - **Several accounts, one window.** Per-account folder trees, a unified "All inboxes" view, unread badges and desktop notifications.
-- **Familiar and fast.** Keyboard shortcuts for every common action, light/dark/system themes, English and Latin American Spanish.
+- **Familiar and fast.** Keyboard shortcuts for every common action, light/dark/system themes plus Brisa, English and Latin American Spanish.
 - **Open.** MIT-licensed, small codebase, a documented architecture and a welcoming contribution process.
 
 ## Screenshots
@@ -38,25 +38,27 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 
 | Area | What you get |
 |---|---|
-| Accounts | Any IMAP/SMTP provider with password or app password, plus Gmail through Google sign-in (OAuth 2.0 with PKCE, XOAUTH2). Add, list and remove accounts. |
-| Navigation | Folder tree per account, unread counts from the server, and an **All inboxes** view when two or more accounts exist. |
-| Notifications | Desktop notifications for new INBOX mail via IMAP IDLE (one extra connection per account), switchable in the sidebar. |
-| Reading | Paged list (newest first), server-side search, sanitized HTML reader, attachments saved to a path you choose. |
-| Newsletters | A strict allowlist keeps safe layout CSS (spacing, colors, borders, tables) while stripping anything that could fetch or run code. |
-| Remote images | Blocked by default. Show them for one message or always for a sender you trust (Settings → Privacy and security). |
-| Writing | Rich-text composer (bold, italic, underline, links, lists, quotes) sent as HTML plus a plain-text alternative. Reply, reply all, forward (forwards carry original attachments). |
-| Attachments | Attach files with a picker or drag and drop, up to 25 MB per message. |
-| Signatures | Several named HTML signatures, a default per account, and a picker in the composer. |
-| Sender identities | Aliases per account with display name, address and optional Reply-To. |
+| Accounts | Any IMAP/SMTP provider with password or app password, plus Gmail through Google sign-in (OAuth 2.0 with PKCE, XOAUTH2). Server autodiscovery when adding an account; edit, delete and reorder accounts in Settings → Accounts. |
+| Navigation | Folder tree per account, unread counts from the server, and unified views (All inboxes, Unread, Flagged, search across accounts) with an account chip on each message. |
+| Folders | Create, rename, move, delete and empty folders from the right-click menu. Trash, Junk, Drafts, Sent and Archive are recognized in many languages, can be mapped per account, and Mindy asks when it cannot tell. |
+| Notifications | Windows toasts for new INBOX mail via IMAP IDLE, with sender avatar, grouping and Reply, Flag and Delete buttons. |
+| Reading | Paged list (newest first), previews for every message, server-side search, sanitized HTML reader that uses the full pane width, reply inside the reader. |
+| Newsletters | A strict allowlist keeps safe layout CSS (selectors, spacing, colors, borders, tables) while stripping anything that could fetch or run code. |
+| Remote images | Blocked by default, and never loaded in Junk. Show them for one message or always for a trusted sender (Settings → Privacy and security). |
+| Link safety | Warns before opening a link whose visible address differs from its real destination, naming the real host. |
+| Writing | Rich-text composer sent as HTML plus a plain-text alternative. Reply, reply all, forward (forwards carry original attachments). Server-saved drafts. |
+| Attachments | Attach files with a picker or drag and drop, up to 25 MB per message. Saving cleans unsafe file names, warns for risky types and goes through Windows security scanning. |
+| Signatures and identities | Several named HTML signatures with inline images, a default per account, and sender aliases with optional Reply-To. |
 | Undo send | Sending waits five seconds before SMTP is contacted; undo or close the composer to cancel. |
 | Recipient suggestions | To, Cc and Bcc suggest addresses from messages loaded this session (memory only). |
-| Triage | Flags (read, starred), multi-select (Ctrl-click, Shift-click, Ctrl+A), move, drag to folder, archive, mark as junk, delete (to Trash; permanent when already in Trash). |
-| Folder management | Create, rename and delete ordinary folders. INBOX and server-designated special folders are protected. |
+| Triage | Flags, multi-select, move, drag and drop to folders (also across accounts), archive, **Es spam / No es spam**, delete (to Trash; permanent deletes always ask for confirmation). |
+| Rules | Message rules applied by Mindy while it is open. |
+| Sender logos | Brand logos (BIMI and site icon) cached per domain, with initials as fallback; can be turned off. |
 | Print and export | Print or save as PDF through the system dialog (remote content always blocked) and export the original message as `.eml`. |
-| Appearance | Light, Dark or System theme. |
+| Appearance | Light, Dark or System, plus the Brisa theme. |
 | Language | English and Español (Latinoamérica), switchable live. |
-| Shortcuts | Keys: <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, and more. Press <kbd>?</kbd> in the app. |
-| Updates | Signed updater: official releases since 0.1.1 check for new versions and install only after you confirm. Builds without a trusted public key and HTTPS endpoint have no update source. |
+| Shortcuts | Several keyboard presets. Press <kbd>?</kbd> in the app. |
+| Updates | Signed updater: official releases check for new versions and install only after you confirm. Builds without a trusted public key and HTTPS endpoint have no update source. |
 
 Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), Microsoft OAuth, code-signed (Authenticode) installers. See the [roadmap](docs/ROADMAP.md).
 
@@ -75,7 +77,7 @@ While you write, Mindy saves the message to the account's **Drafts** folder on t
 
 1. Open the [Releases page](https://github.com/xmasdv/mindy/releases).
 2. Download the latest `Mindy_*_x64-setup.exe` (Windows 10/11, 64-bit; requires the WebView2 runtime, which Windows 11 includes and the installer fetches on Windows 10 if missing).
-3. Run it. The preview installer is **unsigned**, so Windows SmartScreen may show "Windows protected your PC". Choose **More info → Run anyway** only if you downloaded the file from this repository's Releases page. Code signing is on the [roadmap](docs/ROADMAP.md).
+3. Run it. The installer is **unsigned**, so Windows SmartScreen may show "Windows protected your PC". Choose **More info → Run anyway** only if you downloaded the file from this repository's Releases page. Code signing is on the [roadmap](docs/ROADMAP.md).
 
 Releases are built by [GitHub Actions](.github/workflows/release.yml) from a tagged commit and published by the maintainer after review; see [docs/RELEASING.md](docs/RELEASING.md).
 
