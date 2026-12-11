@@ -3,12 +3,14 @@
 // while the server answers; it can be switched off and erased in Settings.
 import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
 import { selectRow } from "./selection";
-import { actionRows, clampSeconds, deleteNeedsConfirm, deleteSummary, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
+import { actionRows, clampSeconds, deleteSummary, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
 import { resumedDraft } from "./drafts";
 import { hasCriteria } from "./search-all";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { crossMoveProgress, crossMoveSummary, tallyResults, targetLabel, emptyTally } from "./move-targets";
 import { inOrder } from "./accounts-settings";
+import { deleteToastText, needsPermanentConfirm, resolveOutcome } from "./delete-confirm";
+import { spamToastText } from "./spam";
 import { toasts } from "./toast.svelte";
 import { SIGNATURE_UNDO_SECONDS } from "./signatures";
 import { OPEN_PROGRESS_BYTES } from "./attachment-open";
@@ -1067,25 +1069,36 @@ class MailStore {
    * Delete key / context menu / toolbar: acts on the whole selection when `row` is part of it
    * (or there is no row), else on that row. Permanent deletes (inside Trash) ask first.
    */
-  requestDelete(row: number | null = null) {
-    const rows = row === null ? [...this.selectedRows] : actionRows(row, this.selectedRows);
+  requestDelete(row: number | null = null, only = false) {
+    const rows = row === null ? [...this.selectedRows] : only ? [row] : actionRows(row, this.selectedRows);
     const groups = this.selectedGroups(rows);
     if (!groups.length) return;
-    if (rows.length === 1) {
-      void this.deleteMessage(rows[0]);
-      return;
-    }
-    if (deleteNeedsConfirm(groups.map((g) => this.folders[g.accountId]?.find((f) => f.path === g.folder)?.role))) {
+    // Inside the resolved Trash a delete is permanent: always ask first, even for one message.
+    if (needsPermanentConfirm(groups.map((g) => this.folderRole(g.accountId, g.folder)))) {
       this.pendingDelete = groups.flatMap((g) => g.rows);
       return;
     }
-    void this.deleteRows(rows);
+    if (rows.length === 1) void this.deleteMessage(rows[0]);
+    else void this.deleteRows(rows);
+  }
+
+  /** The resolved role of a loaded folder (null when it has none or is not loaded). */
+  folderRole(accountId: string, folder: string): string | null {
+    return this.folders[accountId]?.find((f) => f.path === folder)?.role ?? null;
+  }
+
+  /** The folder role of a list row (the open message's folder for the reader). */
+  roleOfRow(row: number | null): string | null {
+    const loc = this.locationOf(this.find(row));
+    return loc ? this.folderRole(loc.accountId, loc.folder) : null;
   }
 
   async confirmDelete() {
     const rows = this.pendingDelete;
     this.pendingDelete = null;
-    if (rows?.length) await this.deleteRows(rows);
+    if (!rows?.length) return;
+    if (rows.length === 1) await this.deleteMessage(rows[0]);
+    else await this.deleteRows(rows);
   }
 
   /** Deletes the given rows (moves to Trash, or deletes for good inside Trash). */
@@ -1095,7 +1108,7 @@ class MailStore {
     const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
     let deleted = 0;
     let failed = 0;
-    let permanent = false;
+    let permanentCount = 0;
     let cancelled = false;
     for (const g of this.selectedGroups(rows)) {
       // Deleting needs a Trash: ask before anything leaves the list. Inside Trash it deletes for good.
@@ -1108,11 +1121,12 @@ class MailStore {
       const removed = g.rows.map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
       this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
       try {
-        await this.withRole(g.accountId, () => api.deleteMessages(g.accountId, g.folder, g.uids));
+        const result = await this.withRole(g.accountId, () => api.deleteMessages(g.accountId, g.folder, g.uids));
         g.uids.forEach((uid) => this.detailCache.delete(this.cacheKey(g.accountId, g.folder, uid)));
         void this.refreshStatus(g.accountId, [g.folder]);
         deleted += g.uids.length;
-        permanent ||= this.folders[g.accountId]?.find((f) => f.path === g.folder)?.role === "trash";
+        // What the server really did decides the message, not where we thought the folder was.
+        if (resolveOutcome(result, inTrash) === "deleted") permanentCount += g.uids.length;
       } catch (e) {
         for (const r of [...removed].reverse()) this.restoreLocal(view, r);
         if (e instanceof RolePromptCancelled) {
@@ -1126,7 +1140,10 @@ class MailStore {
     if (this.viewKey() === view && wasOpen !== null && this.openUid === null && !this.find(wasOpen)) this.openNeighbour(openIndex);
     if (cancelled) toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
     if (deleted) {
-      const text = deleteSummary(deleted, failed, permanent);
+      const trashedCount = deleted - permanentCount;
+      const text = permanentCount && trashedCount
+        ? { en: `${trashedCount} messages moved to Trash; ${permanentCount} deleted permanently`, es: `${trashedCount} mensajes movidos a la papelera; ${permanentCount} eliminados permanentemente` }
+        : deleteSummary(deleted, failed, permanentCount > 0);
       if (failed) toasts.info(tr(text.en, text.es));
       else toasts.success(tr(text.en, text.es));
     }
@@ -1136,6 +1153,55 @@ class MailStore {
   async composeFor(row: number, mode: "reply" | "replyAll" | "forward") {
     if (this.openUid !== row || !this.detail) await this.open(row);
     if (this.openUid === row && this.detail) this.startCompose(mode);
+  }
+
+  /**
+   * Es spam / No es spam on rows: Es spam acts on rows outside Junk (moves to the resolved
+   * Junk, asking for it when unknown), No es spam on rows in Junk (back to INBOX). The
+   * backend marks read / sets the keywords only when the server allows it.
+   */
+  async reportSpam(spam: boolean, rows = this.selectedRows) {
+    if (this.batchBusy || this.specialBusy) return;
+    const view = this.viewKey();
+    const wasOpen = this.openUid;
+    const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
+    const groups = this.selectedGroups([...rows]).filter((g) => (this.folderRole(g.accountId, g.folder) === "junk") !== spam);
+    if (!groups.length) return;
+    this.specialBusy = true;
+    let done = 0;
+    try {
+      for (const g of groups) {
+        if (spam && !(await this.ensureRole(g.accountId, "junk", false))) {
+          toasts.info(tr("Nothing was moved: no Junk folder was chosen.", "No se movió nada: no se eligió la carpeta de correo no deseado."));
+          continue;
+        }
+        if (this.viewKey() !== view) return;
+        if (g.validity === null) {
+          toasts.error(tr("The folder list is out of date. Refresh it and try again.", "La lista de la carpeta está desactualizada. Actualízala e inténtalo de nuevo."));
+          continue;
+        }
+        const validity = g.validity;
+        const removed = g.rows.map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
+        this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
+        try {
+          await this.withRole(g.accountId, () => api.reportSpam(g.accountId, g.folder, g.uids, validity, spam));
+          g.uids.forEach((uid) => this.detailCache.delete(this.cacheKey(g.accountId, g.folder, uid)));
+          void this.refreshStatus(g.accountId, [g.folder, ...(spam ? [] : ["INBOX"])]);
+          done += g.uids.length;
+        } catch (e) {
+          for (const r of [...removed].reverse()) this.restoreLocal(view, r);
+          if (e instanceof RolePromptCancelled) continue;
+          toasts.error(tr(`Could not update messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron actualizar los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
+        }
+      }
+      if (this.viewKey() === view && wasOpen !== null && this.openUid === null && !this.find(wasOpen)) this.openNeighbour(openIndex);
+    } finally {
+      this.specialBusy = false;
+    }
+    if (done) {
+      const text = spamToastText(spam, done);
+      toasts.success(tr(text.en, text.es));
+    }
   }
 
   async moveToSpecial(role: "archive" | "junk", rows = this.selectedRows) {
@@ -1519,11 +1585,11 @@ class MailStore {
     const removed = this.removeLocal(row, true);
     if (!removed) return;
     try {
-      await this.withRole(loc.accountId, () => api.deleteMessages(loc.accountId, loc.folder, [uid]));
+      const result = await this.withRole(loc.accountId, () => api.deleteMessages(loc.accountId, loc.folder, [uid]));
       this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
       void this.refreshStatus(loc.accountId, [loc.folder]);
-      const inTrash = this.folders[loc.accountId]?.find((f) => f.path === loc.folder)?.role === "trash";
-      toasts.success(inTrash ? tr("Message deleted permanently", "Mensaje eliminado permanentemente") : tr("Moved to Trash", "Movido a la papelera"));
+      const text = deleteToastText(resolveOutcome(result, inTrashNow), 1);
+      toasts.success(tr(text.en, text.es));
     } catch (e) {
       this.restoreLocal(view, removed);
       toasts.error(tr(`Could not delete message: ${errorMessage(e)}`, `No se pudo eliminar el mensaje: ${errorMessage(e)}`));

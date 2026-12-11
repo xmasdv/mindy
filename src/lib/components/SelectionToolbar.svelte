@@ -3,12 +3,14 @@
   import { mail } from "#lib/store.svelte";
   import { tr } from "#lib/locale.svelte";
   import Icon from "./Icon.svelte";
+  import { spamActions } from "#lib/spam";
   import Menu, { type MenuItem } from "./Menu.svelte";
 
   let menu = $state<{ x: number; y: number } | null>(null);
 
   const count = $derived(mail.selectedRows.length);
   const busy = $derived(mail.batchBusy || mail.specialBusy);
+  const spam = $derived(spamActions(mail.selectedRows.map((r) => mail.roleOfRow(r))));
   // Folders of every account, grouped by account (a heading only when there are several).
   const moveItems = $derived.by((): MenuItem[] => {
     const groups = moveGroups(mail.accounts, mail.folders);
@@ -29,7 +31,12 @@
 <div class="batch" role="toolbar" aria-label={tr("Selected message actions", "Acciones de mensajes seleccionados")}>
   <span class="count" aria-live="polite">{tr(`${count} selected`, `${count} seleccionados`)}</span>
   <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={busy} onclick={() => mail.moveToSpecial("archive")}><Icon name="archive" size={16} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
-  <button class="tb" type="button" title={tr("Mark as junk", "Marcar como correo no deseado")} disabled={busy} onclick={() => mail.moveToSpecial("junk")}><Icon name="junk" size={16} /><span class="lbl">{tr("Junk", "No deseado")}</span></button>
+  {#if spam.spam}
+    <button class="tb" type="button" title={tr("Report spam (moves to Junk)", "Es spam (mueve a no deseado)")} disabled={busy} onclick={() => mail.reportSpam(true)}><Icon name="junk" size={16} /><span class="lbl">{tr("Spam", "Es spam")}</span></button>
+  {/if}
+  {#if spam.notSpam}
+    <button class="tb" type="button" title={tr("Not spam", "No es spam")} disabled={busy} onclick={() => mail.reportSpam(false)}><Icon name="junk" size={16} /><span class="lbl">{tr("Not spam", "No es spam")}</span></button>
+  {/if}
   <button class="tb" type="button" title={tr("Mark as read", "Marcar como leído")} aria-label={tr("Mark as read", "Marcar como leído")} disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(true)}><Icon name="check" size={16} /><span class="lbl">{tr("Read", "Leído")}</span></button>
   <button class="tb" type="button" title={tr("Mark as unread", "Marcar como no leído")} aria-label={tr("Mark as unread", "Marcar como no leído")} disabled={mail.batchBusy} onclick={() => mail.setSelectedSeen(false)}><Icon name="mail" size={16} /><span class="lbl">{tr("Unread", "No leído")}</span></button>
   <button class="tb" type="button" title={tr("Move to…", "Mover a…")} aria-label={tr("Move to…", "Mover a…")} aria-haspopup="menu" disabled={mail.batchBusy} onclick={openMove}><Icon name="move" size={16} /><span class="lbl">{tr("Move to…", "Mover a…")}</span></button>

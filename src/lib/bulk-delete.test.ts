@@ -103,7 +103,7 @@ describe("bulk delete inside Trash", () => {
   });
 
   it("the dialog states the count and cancelling keeps everything", () => {
-    expect(list).toContain("messages will be deleted permanently");
+    expect(list).toContain("permanentDeleteText(mail.pendingDelete.length)");
     expect(list).toContain("mail.pendingDelete.length");
     expect(list).toContain("oncancel={() => (mail.pendingDelete = null)}");
   });

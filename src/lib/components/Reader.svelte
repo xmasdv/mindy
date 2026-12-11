@@ -8,6 +8,9 @@
   import type { Address } from "#lib/types";
   import { view } from "#lib/view.svelte";
   import { showBackToList } from "#lib/list-actions";
+  import { permanentDeleteText } from "#lib/delete-confirm";
+  import { canOfferImages, spamActions } from "#lib/spam";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import { moveGroups } from "#lib/move-targets";
   import Icon from "./Icon.svelte";
   import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
@@ -22,6 +25,12 @@
   const detail = $derived(mail.detail);
   const summary = $derived(mail.find(mail.openUid));
   const imagesBlocked = $derived(detail?.remoteImages === "blocked");
+  const openRole = $derived.by(() => {
+    const loc = mail.activeLocation;
+    return loc ? mail.folderRole(loc.accountId, loc.folder) : null;
+  });
+  const imagesOffered = $derived(canOfferImages(openRole));
+  const spam = $derived(spamActions([openRole]));
   const senderEmail = $derived(detail?.from[0]?.email ?? "");
   let loadingImages = $state(false);
 
@@ -87,11 +96,12 @@
     return [
       { label: tr("Mark as unread", "Marcar como no leído"), icon: "mail", run: () => void mail.setSeen(uid, false) },
       { label: summary?.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar"), icon: "star", run: () => void mail.toggleFlag(uid) },
-      { label: tr("Mark as junk", "Marcar como correo no deseado"), icon: "junk", disabled: mail.batchBusy || mail.specialBusy, run: () => void mail.moveToSpecial("junk", [uid]) },
     ];
   });
 
   const moreItems = $derived.by((): MenuItem[] => [
+    ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.openUid !== null && void mail.reportSpam(true, [mail.openUid]) }] : []),
+    ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.openUid !== null && void mail.reportSpam(false, [mail.openUid]) }] : []),
     { label: tr("Print / Save PDF", "Imprimir / Guardar PDF"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("print") },
     { label: tr("Export .eml", "Exportar .eml"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("export") },
     { label: showOriginal ? tr("Show formatted", "Mostrar con formato") : tr("Show original", "Mostrar original"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
@@ -170,7 +180,7 @@
       <button type="button" title={tr("Mark", "Marcar")} class={["tb", summary?.flagged && "active"]} aria-haspopup="menu" disabled={!summary} onclick={(e) => openMenu(e, tr("Mark", "Marcar"), markItems)}><Icon name="star" size={17} filled={!!summary?.flagged} /><span class="lbl">{tr("Mark", "Marcar")}</span></button>
       <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openUid !== null && mail.moveToSpecial("archive", [mail.openUid])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
       <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
-      <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openUid !== null && mail.deleteMessage(mail.openUid)}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
+      <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openUid !== null && mail.requestDelete(mail.openUid, true)}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
       <button class="tb" type="button" title={tr("More actions", "Más acciones")} aria-label={tr("More actions", "Más acciones")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, tr("More actions", "Más acciones"), moreItems)}><Icon name="more" size={17} /></button>
       <span class="grow" data-tauri-drag-region></span>
     </div>
@@ -261,10 +271,14 @@
           {#if imagesBlocked}
             <div class="notice" role="status">
               <Icon name="imageOff" size={14} />
-              <span class="notice-text">{tr("Remote images are blocked to protect your privacy.", "Las imágenes remotas están bloqueadas para proteger tu privacidad.")}</span>
-              <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(false)}>{tr("Show images", "Mostrar imágenes")}</button>
-              {#if senderEmail}
-                <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(true)}>{tr(`Always show from ${senderEmail}`, `Mostrar siempre las imágenes de ${senderEmail}`)}</button>
+              {#if imagesOffered}
+                <span class="notice-text">{tr("Remote images are blocked to protect your privacy.", "Las imágenes remotas están bloqueadas para proteger tu privacidad.")}</span>
+                <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(false)}>{tr("Show images", "Mostrar imágenes")}</button>
+                {#if senderEmail}
+                  <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(true)}>{tr(`Always show from ${senderEmail}`, `Mostrar siempre las imágenes de ${senderEmail}`)}</button>
+                {/if}
+              {:else}
+                <span class="notice-text">{tr("Remote images are never loaded in the Junk folder.", "Las imágenes remotas nunca se cargan en la carpeta de correo no deseado.")}</span>
               {/if}
             </div>
           {/if}
@@ -282,6 +296,19 @@
     </div>
   {/if}
 </section>
+
+<!-- With the reading pane hidden the list is not on screen, so the reader asks itself. -->
+{#if mail.pendingDelete && view.pane === "hidden"}
+  {@const text = permanentDeleteText(mail.pendingDelete.length)}
+  <ConfirmDialog
+    title={tr(text.title.en, text.title.es)}
+    message={tr(text.message.en, text.message.es)}
+    confirmLabel={tr(text.confirm.en, text.confirm.es)}
+    danger
+    onconfirm={() => void mail.confirmDelete()}
+    oncancel={() => (mail.pendingDelete = null)}
+  />
+{/if}
 
 {#if menu}
   <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.live ? moveTargets : menu.items} onclose={() => (menu = null)} />

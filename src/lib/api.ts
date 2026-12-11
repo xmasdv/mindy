@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DiscoveredSettings } from "./autodiscover";
+import type { DeleteOutcome } from "./delete-confirm";
 import type {
   Account,
   Identity,
@@ -159,8 +160,12 @@ export const api = {
   /** `expectedUidValidity`: the generation of the source list; the server refuses another one. */
   moveAcrossAccounts: (sourceAccountId: string, sourceFolder: string, uids: number[], expectedUidValidity: number, targetAccountId: string, targetFolder: string) =>
     call<MoveResult[]>("move_across_accounts", { sourceAccountId, sourceFolder, uids, expectedUidValidity, targetAccountId, targetFolder }),
+  /** Resolves to what the server really did: moved to Trash, or removed for good. */
   deleteMessages: (accountId: string, folder: string, uids: number[]) =>
-    call<null>("delete_messages", { accountId, folder, uids }),
+    call<DeleteOutcome | null>("delete_messages", { accountId, folder, uids }),
+  /** Es spam (move to Junk, mark read, $Junk when allowed) or No es spam (back to INBOX, $NotJunk). */
+  reportSpam: (accountId: string, folder: string, uids: number[], expectedUidValidity: number, spam: boolean) =>
+    call<null>("report_spam", { accountId, folder, uids, expectedUidValidity, spam }),
   sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
   saveAttachment: (accountId: string, folder: string, uid: number, index: number) =>
     call<string | null>("save_attachment", { accountId, folder, uid, index }),

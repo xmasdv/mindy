@@ -592,7 +592,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       if (!m) throw "Message not found";
       if (command === "get_message") m.seen = true;
       const hasRemote = /<img\b[^>]*\bsrc="https?:/i.test(m.html);
-      const allow = command === "get_message" && (args.allowRemoteImages === true || trusted.includes(m.from[0]?.email.toLowerCase() ?? ""));
+      // Like the backend: never in Junk, even for trusted senders.
+      const inJunk = resolvedFolders(str(args, "accountId")).some((f) => f.path === str(args, "folder") && f.role === "junk");
+      const allow = command === "get_message" && !inJunk && (args.allowRemoteImages === true || trusted.includes(m.from[0]?.email.toLowerCase() ?? ""));
       const html = hasRemote && !allow ? m.html.replace(/<img\b[^>]*\bsrc="https?:[^>]*>/gi, "") : m.html;
       return {
         uid: m.uid,
@@ -647,6 +649,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const trashPath = resolvedFolders(accountId).find((f) => f.role === "trash")?.path ?? null;
       // Like the backend: with no known Trash nothing is deleted or hidden.
       if (command === "delete_messages" && !trashPath) throw "special-folder-missing:trash";
+      const outcome = command === "delete_messages" ? (folder === trashPath ? "deleted" : "trashed") : null;
       const target = command === "delete_messages" ? (trashPath as string) : str(args, "target");
       const list = folderMessages(accountId, folder);
       const uids = args.uids as number[];
@@ -660,6 +663,20 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
           folderMessages(accountId, target).push(...moved.map((m) => ({ ...m, uid: nextUid++ })));
         }
       }
+      return outcome;
+    }
+    case "report_spam": {
+      const accountId = str(args, "accountId");
+      const folder = str(args, "folder");
+      const spam = args.spam === true;
+      const junkPath = resolvedFolders(accountId).find((f) => f.role === "junk")?.path ?? null;
+      if (spam && !junkPath) throw "special-folder-missing:junk";
+      const target = spam ? (junkPath as string) : "INBOX";
+      const list = folderMessages(accountId, folder);
+      const uids = args.uids as number[];
+      const moved = list.filter((m) => uids.includes(m.uid));
+      store.set(`${accountId}|${folder}`, list.filter((m) => !uids.includes(m.uid)));
+      folderMessages(accountId, target).push(...moved.map((m) => ({ ...m, seen: spam ? true : m.seen, uid: nextUid++ })));
       return null;
     }
     case "send_message": {
