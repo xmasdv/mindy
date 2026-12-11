@@ -1205,10 +1205,11 @@ pub async fn search_account(
     scope: crate::search::SearchScope,
     criteria: &str,
     limit: usize,
+    mapping: &crate::model::SpecialFolders,
 ) -> AppResult<(Vec<crate::search::FolderHits>, Vec<String>)> {
     let folders = match scope {
         crate::search::SearchScope::Inboxes => Vec::new(),
-        crate::search::SearchScope::All => list_folders(session).await?,
+        crate::search::SearchScope::All => list_folders_mapped(session, mapping).await?,
     };
     let mut hits = Vec::new();
     let mut errors = Vec::new();

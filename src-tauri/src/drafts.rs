@@ -71,18 +71,13 @@ pub async fn drafts_folder<S: Stream>(session: &mut Session<S>) -> AppResult<Str
     found.ok_or_else(|| AppError::Imap(NO_DRAFTS_FOLDER.into()))
 }
 
-/// The Drafts folder: the user's manual choice first, then SPECIAL-USE, then
-/// the folder's name ("Borradores", "Entwürfe", …). When none is known the
-/// error is [`AppError::SpecialFolderMissing`] so the interface can ask.
+/// The Drafts folder, from the one shared resolver (manual mapping >
+/// SPECIAL-USE > name such as "Borradores"). A folder the user mapped to
+/// another role (Trash, say) never receives drafts. When no selectable folder
+/// resolves to Drafts the error is [`AppError::SpecialFolderMissing`] so the
+/// interface can ask.
 pub async fn drafts_folder_for<S: Stream>(session: &mut Session<S>, mapping: &crate::model::SpecialFolders) -> AppResult<String> {
-    if let Some(path) = mapping.get("drafts") {
-        return Ok(path.to_owned());
-    }
-    match drafts_folder(session).await {
-        Err(AppError::Imap(m)) if m == NO_DRAFTS_FOLDER => {}
-        other => return other,
-    }
-    crate::imap::list_folders(session)
+    crate::imap::list_folders_mapped(session, mapping)
         .await?
         .into_iter()
         .find(|f| f.role.as_deref() == Some("drafts") && f.selectable)
@@ -437,6 +432,16 @@ mod tests {
     fn saved(account: &str, uid: u32) -> Option<DraftRef> { Some(old(account, uid)) }
     fn has_mutation(commands: &[String]) -> bool {
         commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE"))
+    }
+
+    #[tokio::test]
+    async fn drafts_cannot_be_saved_in_the_manually_mapped_trash() {
+        let (result, _) = transcript(Script::new("SPECIAL-USE"), |mut s| async move {
+            let mut mapping = crate::model::SpecialFolders::default();
+            assert!(mapping.set("trash", Some("Entwürfe".into())));
+            (drafts_folder_for(&mut s, &mapping).await, s)
+        }).await;
+        assert!(matches!(result, Err(AppError::SpecialFolderMissing(role)) if role == "drafts"));
     }
 
     #[tokio::test]

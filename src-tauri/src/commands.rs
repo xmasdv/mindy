@@ -501,6 +501,7 @@ pub async fn search_all(
     let results = futures::future::join_all(accounts.iter().map(|account| {
         let id = account.id.clone();
         let criteria = criteria.clone();
+        let mapping = account.special_folders.clone();
         async move {
             let searched = tokio::time::timeout(
                 SEARCH_ALL_TIMEOUT,
@@ -509,8 +510,9 @@ pub async fn search_all(
                     move |s| {
                     let id = account_id.clone();
                     let criteria = criteria.clone();
+                    let mapping = mapping.clone();
                     Box::pin(async move {
-                        imap::search_account(s, &id, scope, &criteria, MAX_RESULTS).await
+                        imap::search_account(s, &id, scope, &criteria, MAX_RESULTS, &mapping).await
                     })
                     }
                 }),
@@ -732,16 +734,17 @@ pub async fn run_toast_action(app: &AppHandle, kind: crate::notifications::Toast
             Ok(())
         }
         ToastActionKind::Delete => {
+            let mapping = state.account(account_id).await?.special_folders;
             state
                 .with_session_once(account_id, |s| {
-                    let folder = folder.clone();
+                    let (folder, mapping) = (folder.clone(), mapping.clone());
                     Box::pin(async move {
                         // Toasts only ever use the server's own MOVE (move_native_checked
                         // refuses without it), never COPY + STORE + EXPUNGE.
-                        let folders = imap::list_folders(s).await?;
+                        let folders = imap::list_folders_mapped(s, &mapping).await?;
                         let trash = folders
                             .iter()
-                            .find(|f| f.role.as_deref() == Some("trash"))
+                            .find(|f| f.role.as_deref() == Some("trash") && f.selectable)
                             .map(|f| f.path.clone())
                             .ok_or_else(|| AppError::Invalid("There is no Trash folder, so nothing was deleted".into()))?;
                         if trash == folder {
