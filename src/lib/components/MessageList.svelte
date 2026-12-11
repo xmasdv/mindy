@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { addressListLabel, folderLabel, formatFullDate, formatListDate } from "#lib/format";
+  import { accountChipLabel } from "#lib/account-chip";
+  import { addressListLabel, senderLabel, folderLabel, formatFullDate, formatListDate } from "#lib/format";
   import { moveGroups } from "#lib/move-targets";
   import { mail } from "#lib/store.svelte";
   import { tr, currentLocale } from "#lib/locale.svelte";
@@ -87,6 +88,10 @@
     const a = mail.accounts.find((x) => x.id === id);
     return a ? a.email : "";
   };
+  const chipLabel = (id: string) => {
+    const a = mail.accounts.find((x) => x.id === id);
+    return a ? accountChipLabel(a, mail.accounts) : "";
+  };
   const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
   const compact = $derived(view.density === "compact");
   const groups = $derived(groupByDate(mail.visibleMessages));
@@ -166,7 +171,7 @@
 
   function sender(m: MessageSummary) {
     if (showRecipients) return m.to.length ? tr(`To: ${addressListLabel(m.to)}`, `Para: ${addressListLabel(m.to)}`) : tr("(no recipients)", "(sin destinatarios)");
-    return addressListLabel(m.from) || tr("(unknown sender)", "(remitente desconocido)");
+    return senderLabel(m.from) || tr("(No sender)", "(Sin remitente)");
   }
 
   /** The person the avatar stands for: recipient in Sent/Drafts, sender elsewhere. */
@@ -408,7 +413,7 @@
           <div class="line1">
             <span class="from">{sender(m)}</span>
             {#if m.answered}<span class="answered" title={tr("Replied", "Respondido")}><Icon name="reply" size={12} label={tr("Replied", "Respondido")} /></span>{/if}
-            {#if m.accountId}<span class="acct" title={accountLabel(m.accountId)} style:background={accountColor(m.accountId)}><span class="sr-only">{accountLabel(m.accountId)}</span></span>{/if}
+            {#if m.accountId && mail.unified}<span class="acct" title={accountLabel(m.accountId)} style:--chip={accountColor(m.accountId)}><span class="acct-text" aria-hidden="true">{chipLabel(m.accountId)}</span><span class="sr-only">{accountLabel(m.accountId)}</span></span>{/if}
             <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
           </div>
           <div class="line2">
@@ -614,10 +619,27 @@
     text-decoration: underline;
   }
   .acct {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 96px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 7px;
+    height: 16px;
+    border-radius: 999px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 16px;
+    /* Translucent tint works on any row background (hover, selected); text mixes toward the primary text color for AA in light and dark. */
+    background: color-mix(in srgb, var(--chip) 18%, transparent);
+    color: color-mix(in srgb, var(--chip) 30%, var(--text-primary));
+    border: 1px solid color-mix(in srgb, var(--chip) 35%, transparent);
+  }
+  .acct-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .group-head {
     position: sticky;
