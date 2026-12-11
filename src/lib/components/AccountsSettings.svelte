@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, errorMessage } from "#lib/api";
-  import { editErrors, formFromAccount, isOAuth, needsConnectionTest, providerLine, toUpdate, type AccountEditForm } from "#lib/accounts-settings";
+  import { editErrors, formFromAccount, isOAuth, needsConnectionTest, passwordRequired, providerLine, toUpdate, type AccountEditForm } from "#lib/accounts-settings";
   import { accountColor } from "#lib/avatar";
   import { tr } from "#lib/locale.svelte";
   import { dropIds, reorderedIds } from "#lib/rules";
@@ -29,7 +29,8 @@
   let editError = $state<string | null>(null);
 
   const oauth = $derived(editing ? isOAuth(editing) : false);
-  const errors = $derived(form ? editErrors(form, oauth) : {});
+  const errors = $derived(form && editing ? editErrors(form, oauth, editing) : {});
+  const needsPassword = $derived(!!editing && !!form && passwordRequired(editing, form));
   const testing = $derived(!!editing && !!form && needsConnectionTest(editing, form));
 
   function openMenu(e: MouseEvent, account: Account, index: number) {
@@ -167,9 +168,10 @@
         </fieldset>
 
         <div class="field">
-          <label for="acc-edit-pass">{tr("Password", "Contraseña")}</label>
-          <input id="acc-edit-pass" class="input" type="password" bind:value={form.password} disabled={busy} autocomplete="new-password" placeholder={tr("Leave blank to keep the current one", "Déjala en blanco para conservar la actual")} />
-          <span class="hint">{tr("Stored in your system keychain; the saved password is never shown.", "Se guarda en el llavero del sistema; la contraseña guardada nunca se muestra.")}</span>
+          <label for="acc-edit-pass">{tr("Password", "Contraseña")}{#if needsPassword} *{/if}</label>
+          <input id="acc-edit-pass" class="input" type="password" bind:value={form.password} disabled={busy} required={needsPassword} aria-required={needsPassword} aria-invalid={attempted && !!errors.password} autocomplete="new-password" placeholder={needsPassword ? tr("Required to use a different server", "Obligatoria para usar otro servidor") : tr("Leave blank to keep the current one", "Déjala en blanco para conservar la actual")} />
+          {#if attempted && errors.password}<span class="field-error">{errors.password}</span>{/if}
+          <span class="hint">{needsPassword ? tr("The saved password is not sent to a different server; type it again.", "La contraseña guardada no se envía a otro servidor; escríbela de nuevo.") : tr("Stored in your system keychain; the saved password is never shown.", "Se guarda en el llavero del sistema; la contraseña guardada nunca se muestra.")}</span>
         </div>
       {/if}
 

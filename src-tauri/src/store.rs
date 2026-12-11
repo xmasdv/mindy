@@ -96,6 +96,18 @@ pub fn needs_connection_test(old: &Account, new: &Account, password_given: bool)
     password_given || old.username != new.username || old.imap != new.imap || old.smtp != new.smtp
 }
 
+/// Whether the IMAP or SMTP host differs (ignoring case).
+pub fn server_host_changed(old: &Account, new: &Account) -> bool {
+    !old.imap.host.trim().eq_ignore_ascii_case(new.imap.host.trim())
+        || !old.smtp.host.trim().eq_ignore_ascii_case(new.smtp.host.trim())
+}
+
+/// Whether the SMTP server must be probed too: its host, port, security, the
+/// username or the password changed.
+pub fn needs_smtp_test(old: &Account, new: &Account, password_given: bool) -> bool {
+    password_given || old.username != new.username || old.smtp != new.smtp
+}
+
 /// Checks that `ids` lists every account exactly once and returns the
 /// accounts in that order.
 pub fn reordered(accounts: &[Account], ids: &[String]) -> AppResult<Vec<Account>> {
@@ -158,7 +170,7 @@ mod tests {
             imap: ServerConfig { host: "imap.example.com".into(), port: 993, security: Security::Tls },
             smtp: ServerConfig { host: "smtp.example.com".into(), port: 587, security: Security::StartTls },
             auth: AuthMethod::Password,
-            check_minutes: None,
+            check_minutes: None, credential_version: 0,
         }
     }
 
@@ -312,6 +324,44 @@ mod tests {
         let mut user = old.clone();
         user.username = "ana".into();
         assert!(needs_connection_test(&old, &user, false));
+    }
+
+    #[test]
+    fn host_changes_and_smtp_probe_rules() {
+        let old = account("a1", "ana@example.com");
+        let mut same = old.clone();
+        same.imap.host = "IMAP.example.com".into();
+        assert!(!server_host_changed(&old, &same));
+        let mut imap = old.clone();
+        imap.imap.host = "imap2.example.com".into();
+        assert!(server_host_changed(&old, &imap));
+        let mut smtp = old.clone();
+        smtp.smtp.host = "smtp2.example.com".into();
+        assert!(server_host_changed(&old, &smtp));
+        assert!(needs_smtp_test(&old, &smtp, false));
+        assert!(!needs_smtp_test(&old, &imap, false));
+        assert!(needs_smtp_test(&old, &imap, true));
+        let mut port = old.clone();
+        port.smtp.port = 587;
+        assert!(needs_smtp_test(&old, &port, false));
+        let mut user = old.clone();
+        user.username = "ana".into();
+        assert!(needs_smtp_test(&old, &user, false));
+    }
+
+    #[test]
+    fn credential_version_defaults_to_zero_is_omitted_and_names_the_key() {
+        let dir = TempDir::new();
+        let store = AccountStore::new(&dir.0);
+        store.save(&[account("a1", "ana@example.com")]).unwrap();
+        assert!(!std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap().contains("credentialVersion"));
+        let mut a = store.load().unwrap().remove(0);
+        assert_eq!(a.credential_version, 0);
+        assert_eq!(a.secret_key(), "a1");
+        a.credential_version = 2;
+        assert_eq!(a.secret_key(), "a1#v2");
+        store.save(&[a.clone()]).unwrap();
+        assert_eq!(store.load().unwrap()[0].credential_version, 2);
     }
 
     #[test]

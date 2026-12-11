@@ -76,7 +76,7 @@ pub async fn add_password_account(
         imap: trimmed_server(input.imap),
         smtp: trimmed_server(input.smtp),
         auth: AuthMethod::Password,
-        check_minutes: None,
+        check_minutes: None, credential_version: 0,
     };
     crate::store::validate_new(&state.accounts().await, &account)?;
     if input.password.is_empty() {
@@ -118,7 +118,7 @@ pub async fn add_google_account(
         imap: ServerConfig { host: GMAIL_IMAP_HOST.into(), port: 993, security: Security::Tls },
         smtp: ServerConfig { host: "smtp.gmail.com".into(), port: 465, security: Security::Tls },
         auth: AuthMethod::GoogleOauth,
-        check_minutes: None,
+        check_minutes: None, credential_version: 0,
     };
     crate::store::validate_new(&state.accounts().await, &account)?;
     let session =
@@ -156,10 +156,15 @@ pub async fn update_account(
     input: AccountUpdate,
 ) -> AppResult<Account> {
     let st: &AppState = &state;
+    let before = st.account(&input.id).await?;
+    let password_given = input.password.as_deref().is_some_and(|p| !p.is_empty());
     let account = st
         .update_account(input, |account, credential| async move {
             let mut session = st.connect_with(&account, &credential).await?;
             let _ = session.logout().await;
+            if crate::store::needs_smtp_test(&before, &account, password_given) {
+                crate::smtp::test_connection(&account, &credential).await?;
+            }
             Ok(())
         })
         .await?;

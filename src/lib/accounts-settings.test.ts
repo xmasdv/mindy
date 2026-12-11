@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editErrors, formFromAccount, inOrder, needsConnectionTest, providerLine, toUpdate } from "./accounts-settings";
+import { editErrors, formFromAccount, hostChanged, inOrder, needsConnectionTest, needsSmtpTest, passwordRequired, providerLine, toUpdate } from "./accounts-settings";
 import { setLocale } from "./locale.svelte";
 import { dropIds, reorderedIds } from "./rules";
 import type { Account } from "./types";
@@ -53,6 +53,31 @@ describe("account edit form", () => {
     expect(needsConnectionTest(a, { ...form, imapHost: " imap.example.com " })).toBe(false);
     const g = account("g", { auth: "google-oauth" });
     expect(needsConnectionTest(g, { ...formFromAccount(g), imapHost: "x" })).toBe(false);
+  });
+
+  it("requires the password again when a host changes", () => {
+    const a = account("a");
+    const form = formFromAccount(a);
+    expect(hostChanged(a, { ...form, imapHost: "IMAP.example.com " })).toBe(false);
+    expect(passwordRequired(a, { ...form, imapPort: 143 })).toBe(false);
+    for (const change of [{ imapHost: "other.example.com" }, { smtpHost: "smtp2.example.com" }]) {
+      const changed = { ...form, ...change };
+      expect(passwordRequired(a, changed)).toBe(true);
+      expect(editErrors(changed, false, a)).toHaveProperty("password");
+      expect(editErrors({ ...changed, password: "pw" }, false, a)).toEqual({});
+    }
+    const g = account("g", { auth: "google-oauth" });
+    expect(passwordRequired(g, { ...formFromAccount(g), imapHost: "x" })).toBe(false);
+  });
+
+  it("probes SMTP only when its settings, the username or the password changed", () => {
+    const a = account("a");
+    const form = formFromAccount(a);
+    expect(needsSmtpTest(a, { ...form, imapPort: 143 })).toBe(false);
+    expect(needsSmtpTest(a, { ...form, displayName: "X" })).toBe(false);
+    expect(needsSmtpTest(a, { ...form, smtpSecurity: "starttls" })).toBe(true);
+    expect(needsSmtpTest(a, { ...form, password: "x" })).toBe(true);
+    expect(needsSmtpTest(a, { ...form, username: "u" })).toBe(true);
   });
 
   it("describes the provider line", () => {
