@@ -315,7 +315,7 @@ fn smtp_error(error: lettre::transport::smtp::Error) -> AppError {
     if error.is_transport_shutdown() {
         return AppError::network(NetCause::Reset, error.to_string());
     }
-    let io_kind = std::iter::successors(error.source(), |source| source.source())
+    let io_kind = std::iter::successors(error.source(), |source| (*source).source())
         .find_map(|source| source.downcast_ref::<std::io::Error>())
         .map(std::io::Error::kind);
     match io_kind {

@@ -973,8 +973,8 @@ fn part_node(bs: &async_imap::imap_proto::BodyStructure<'_>) -> crate::preview::
 /// Fetches `BODY.PEEK[section]<0.limit>` for each `(uid, candidate)`, one
 /// FETCH per distinct section (messages sharing a section are batched).
 /// Returns the slice read for every UID the server answered.
-async fn fetch_part_slices(
-    session: &mut ImapSession,
+async fn fetch_part_slices<S: Stream>(
+    session: &mut Session<S>,
     wanted: &[(u32, &crate::preview::Candidate)],
     limit: u32,
 ) -> AppResult<std::collections::HashMap<u32, Vec<u8>>> {
@@ -1024,8 +1024,8 @@ fn unless_refused<T>(result: AppResult<T>) -> AppResult<Option<T>> {
 /// ask again); a message the server did not answer for keeps `None`.
 /// `BODY.PEEK` never sets \Seen and nothing is stored but the snippet. A server
 /// refusal leaves the previews unknown; a broken connection is an error.
-async fn attach_previews(
-    session: &mut ImapSession,
+async fn attach_previews<S: Stream>(
+    session: &mut Session<S>,
     messages: &mut [MessageSummary],
 ) -> AppResult<()> {
     use crate::preview::{Candidate, PART_SLICE_BYTES, PART_SLICE_RETRY_BYTES, preview_from_slice};

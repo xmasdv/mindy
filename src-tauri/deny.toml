@@ -10,8 +10,10 @@ targets = ["x86_64-pc-windows-msvc"]
 version = 2
 # A yanked release is a published defect: fail instead of warning.
 yanked = "deny"
-# No advisory is ignored. If one ever must be, add `{ id = "RUSTSEC-...", reason = "..." }` here.
-ignore = []
+# Every ignored advisory states why it cannot be acted on yet.
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono is flagged unmaintained (no vulnerability). async-imap 0.12 exposes chrono types in its API (message dates), so it cannot be dropped until async-imap moves off it; revisit on every async-imap release." },
+]
 
 [licenses]
 version = 2
@@ -47,32 +49,16 @@ wildcards = "deny"
 skip = [
   # RustCrypto generation split: aes-gcm 0.10 and the keyring / secret-service stack still use the 0.10-era
   # traits, while sha2 0.11 (ours, tauri, wry) is on the new generation.
-  { crate = "sha2@0.10.9", reason = "dbus-secret-service / secret-service (keyring) not yet on sha2 0.11" },
-  { crate = "digest@0.10.7", reason = "RustCrypto generation split: hmac, sha1 and sha2 0.10 for keyring" },
-  { crate = "block-buffer@0.10.4", reason = "RustCrypto generation split, via digest 0.10" },
   { crate = "crypto-common@0.1.7", reason = "aes-gcm 0.10 (aead, cipher) and digest 0.10 are on the 0.1 traits" },
   { crate = "cpufeatures@0.2.17", reason = "aes, polyval, sha1 and sha2 0.10 are on cpufeatures 0.2" },
-  { crate = "rand@0.8.8", reason = "secret-service / zbus (keyring on other platforms) are on rand 0.8" },
   { crate = "rand_core@0.6.4", reason = "rand 0.8 and the 0.1 RustCrypto traits" },
   { crate = "getrandom@0.2.17", reason = "ring and rand_core 0.6 (rustls) are on getrandom 0.2" },
   { crate = "getrandom@0.4.4", reason = "rand, tempfile, uuid and zip are on getrandom 0.4; Mindy and tauri use 0.3" },
-  { crate = "r-efi@5.3.0", reason = "UEFI target support of the several getrandom versions" },
-  { crate = "base64@0.21.7", reason = "swift-rs (macOS build helper) is on base64 0.21; Mindy uses 0.23" },
   { crate = "thiserror@1.0.69", reason = "async-imap, jni and ndk are still on thiserror 1; Mindy uses 2" },
   { crate = "thiserror-impl@1.0.69", reason = "derive of thiserror 1" },
   { crate = "syn@2.0.119", reason = "derive crates of the tauri / windows ecosystem are on syn 2; newer ones on syn 3" },
 
   # Tauri / windowing / OS bindings.
-  { crate = "core-foundation@0.9.4", reason = "security-framework 2 and system-configuration (macOS only)" },
-  { crate = "security-framework@2.11.1", reason = "keyring (macOS only) is on security-framework 2" },
-  { crate = "dirs@6.0.0", reason = "auto-launch (tauri-plugin-autostart) is on dirs 6; tauri is on 7" },
-  { crate = "jni@0.21.1", reason = "tao, wry and tauri runtimes are on jni 0.21; rustls-platform-verifier on 0.22" },
-  { crate = "jni-sys@0.3.1", reason = "jni 0.21 and ndk (Android bindings)" },
-  { crate = "nix@0.29.0", reason = "zbus 4 (Linux notifications) is on nix 0.29" },
-  { crate = "nix@0.31.4", reason = "os_info is on nix 0.31; zip on 0.32" },
-  { crate = "system-deps@7.0.8", reason = "soup3-sys (Linux webview) is on system-deps 7" },
-  { crate = "schemars@0.8.22", reason = "tauri-utils and the tauri plugins are on schemars 0.8" },
-  { crate = "schemars@0.9.0", reason = "serde_with pulls several schemars generations" },
 
   # Async runtime helpers.
   { crate = "async-channel@1.9.0", reason = "stop-token (async-imap) is on async-channel 1" },
@@ -82,45 +68,12 @@ skip = [
   { crate = "miniz_oxide@0.8.9", reason = "png (image) is on miniz_oxide 0.8; flate2 on 0.9" },
 
   # D-Bus stack (Linux keyring / notification plugins); not in the Windows graph, listed so a check for another target stays green.
-  { crate = "zbus@4.4.0", reason = "secret-service (keyring on Linux) is on zbus 4; the tauri plugins on 5" },
-  { crate = "zbus@5.19.0", reason = "D-Bus stack of the older zbus generation" },
-  { crate = "zbus_macros@4.4.0", reason = "D-Bus stack of the older zbus generation" },
-  { crate = "zbus_macros@5.19.0", reason = "D-Bus stack of the older zbus generation" },
-  { crate = "zbus_names@3.0.0", reason = "D-Bus stack of the older zbus generation" },
-  { crate = "zvariant@4.2.0", reason = "D-Bus stack of the older zbus generation" },
-  { crate = "zvariant_derive@4.2.0", reason = "D-Bus stack of the older zbus generation" },
-  { crate = "zvariant_utils@2.1.0", reason = "D-Bus stack of the older zbus generation" },
-  { crate = "jiff@0.2.46", reason = "serde_with (tauri build tooling) pulls two jiff generations" },
-  { crate = "jiff-core@0.1.8", reason = "belongs to the older jiff generation" },
-  { crate = "jiff-static@0.2.46", reason = "belongs to the older jiff generation" },
-  { crate = "jiff-tzdb@0.1.10", reason = "belongs to the older jiff generation" },
-  { crate = "jiff-tzdb-platform@0.1.3", reason = "belongs to the older jiff generation" },
 
   # Windows bindings: several generations of the sys crates coexist because the crates named in each reason
   # have not moved to the newest one; Mindy itself uses the `windows` crate (0.62).
   { crate = "windows-link@0.2.1", reason = "chrono, hostname, parking_lot_core and the windows crate family" },
-  { crate = "windows-sys@0.45.0", reason = "jni 0.21 (tao / wry / tauri runtimes)" },
-  { crate = "windows-sys@0.52.0", reason = "ring (rustls) and zbus" },
-  { crate = "windows-sys@0.59.0", reason = "xdg-home" },
   { crate = "windows-sys@0.60.2", reason = "keyring" },
   { crate = "windows-sys@0.61.2", reason = "mio, socket2, rustls-platform-verifier, muda and others" },
-  { crate = "windows-targets@0.42.2", reason = "windows-sys 0.45" },
-  { crate = "windows-targets@0.52.6", reason = "windows-sys 0.52 / 0.59" },
-  { crate = "windows_aarch64_gnullvm@0.42.2", reason = "windows-targets 0.42" },
-  { crate = "windows_aarch64_gnullvm@0.52.6", reason = "windows-targets 0.52" },
-  { crate = "windows_aarch64_msvc@0.42.2", reason = "windows-targets 0.42" },
-  { crate = "windows_aarch64_msvc@0.52.6", reason = "windows-targets 0.52" },
-  { crate = "windows_i686_gnu@0.42.2", reason = "windows-targets 0.42" },
-  { crate = "windows_i686_gnu@0.52.6", reason = "windows-targets 0.52" },
-  { crate = "windows_i686_gnullvm@0.52.6", reason = "windows-targets 0.52" },
-  { crate = "windows_i686_msvc@0.42.2", reason = "windows-targets 0.42" },
-  { crate = "windows_i686_msvc@0.52.6", reason = "windows-targets 0.52" },
-  { crate = "windows_x86_64_gnu@0.42.2", reason = "windows-targets 0.42" },
-  { crate = "windows_x86_64_gnu@0.52.6", reason = "windows-targets 0.52" },
-  { crate = "windows_x86_64_gnullvm@0.42.2", reason = "windows-targets 0.42" },
-  { crate = "windows_x86_64_gnullvm@0.52.6", reason = "windows-targets 0.52" },
-  { crate = "windows_x86_64_msvc@0.42.2", reason = "windows-targets 0.42" },
-  { crate = "windows_x86_64_msvc@0.52.6", reason = "windows-targets 0.52" },
 ]
 
 [sources]
