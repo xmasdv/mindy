@@ -3,7 +3,7 @@
   import { api, errorMessage } from "#lib/api";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
-  import { adoptCanonical, createAutosave, previewHtml, remoteImageUrls, type AutosaveState } from "#lib/signatures";
+  import { adoptCanonical, createAutosave, previewHtml, remoteImageUrls, SIGNATURE_MAX_HTML_BYTES, type AutosaveState } from "#lib/signatures";
   import type { Editor } from "@tiptap/core";
   import type { OptimizeSummary, Signature, SignatureDefaultKind } from "#lib/types";
   import { onDestroy, onMount } from "svelte";
@@ -76,7 +76,8 @@
     for (const url of remoteImageUrls(saved.html)) failedImages.add(url);
     imageProblems = (saved.imageFailures ?? []).map((f) => `${f.url ? `${f.url}: ` : ""}${f.reason}`);
     // Continue from the canonical HTML (images embedded), so the next save never
-    // downloads an image again or turns it back into its link.
+    // downloads an image again or turns it back into its link. If the user typed
+    // meanwhile, only the embedded images are merged into the current document.
     const adopted = adoptCanonical(sent, html, saved.html);
     if (adopted !== null && editorRef) {
       const { from, to } = editorRef.state.selection;
@@ -248,7 +249,7 @@
         <input class="input" bind:value={name} oninput={edited} placeholder={tr("Work, Personal…", "Trabajo, personal…")} maxlength="80" />
       </label>
       <div class="editor-box">
-        <RichTextEditor content={initialHtml} label={tr("Signature", "Firma")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} pickImage={api.pickSignatureImage} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
+        <RichTextEditor content={initialHtml} label={tr("Signature", "Firma")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES} pickImage={api.pickSignatureImage} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
       </div>
       {#if error}
         <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>

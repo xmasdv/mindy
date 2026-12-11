@@ -227,7 +227,7 @@ pub fn redact_url(url: &str) -> String {
 }
 
 impl ImageFailure {
-    fn new(url: &str, reason: impl Into<String>) -> Self {
+    pub(crate) fn new(url: &str, reason: impl Into<String>) -> Self {
         let mut reason = reason.into();
         // The signature sanitizer keeps only https images, so an http link that
         // could not be embedded is removed when the signature is saved.
@@ -284,8 +284,8 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Room kept for attributes added when the signature is serialized and sanitized.
 const BUDGET_MARGIN: usize = 512;
 
-/// Ports of the loopback servers tests may fetch from. Production has no
-/// allowance: loopback is never a valid destination.
+// Ports of the loopback servers tests may fetch from. Production has no
+// allowance: loopback is never a valid destination.
 #[cfg(test)]
 thread_local! {
     static TEST_LOOPBACK_PORTS: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -325,8 +325,9 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
         || o[0] >= 240) // reserved
 }
 
-/// Whether the address is on the public internet. IPv6 forms that embed an
-/// IPv4 address (mapped, compatible, NAT64, 6to4) are judged by that address.
+/// Whether the address is on the public internet. IPv4-mapped and
+/// IPv4-compatible IPv6 addresses are judged by their IPv4 address; any other
+/// IPv6 address must be global unicast (2000::/3) outside the special-use blocks.
 fn is_public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_public_v4(v4),
@@ -335,27 +336,14 @@ fn is_public_ip(ip: IpAddr) -> bool {
                 return is_public_v4(v4);
             }
             let s = v6.segments();
-            let embedded = |a: u16, b: u16| Ipv4Addr::new((a >> 8) as u8, a as u8, (b >> 8) as u8, b as u8);
-            if v6.is_unspecified()
-                || v6.is_loopback()
-                || v6.is_multicast()
-                || (s[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
-                || (s[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
-                || (s[0] & 0xffc0) == 0xfec0 // deprecated site-local
-                || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
-            {
-                return false;
-            }
             if s[..6] == [0; 6] {
-                return is_public_v4(embedded(s[6], s[7])); // IPv4-compatible
+                // IPv4-compatible (::/96); `::` and `::1` are not public either.
+                return !v6.is_unspecified() && !v6.is_loopback() && is_public_v4(Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8));
             }
-            if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0; 4] {
-                return is_public_v4(embedded(s[6], s[7])); // NAT64
-            }
-            if s[0] == 0x2002 {
-                return is_public_v4(embedded(s[1], s[2])); // 6to4
-            }
-            true
+            (s[0] & 0xe000) == 0x2000 // default-deny: only 2000::/3
+                && !(s[0] == 0x2001 && s[1] < 0x0200) // 2001::/23 IETF protocol (Teredo, ORCHID, 2001:db8::/32 documentation)
+                && s[0] != 0x2002 // 6to4
+                && !(s[0] == 0x3fff && (s[1] & 0xf000) == 0) // 3fff::/20 documentation
         }
     }
 }
@@ -909,6 +897,24 @@ mod tests {
             assert!(!is_public_ip(ip.parse().unwrap()), "{ip} must not be public");
         }
         assert!(is_public_ip("::ffff:8.8.8.8".parse().unwrap()));
+    }
+
+    #[test]
+    fn discard_only_ipv6_is_not_public() {
+        let denied = [
+            "100::", "100::1", "100:0:0:1::1", // 100::/64 discard-only
+            "2001::1", "2001:1::1", "2001:db8::1", "2001:1ff::1", // 2001::/23 incl. documentation
+            "2002::1", "2002:808:808::1", // 6to4
+            "3fff::1", "3fff:fff::1", // documentation
+            "64:ff9b::808:808", "64:ff9b:1::1", "4000::1", "1000::1", "8000::1", "e000::1",
+        ];
+        for ip in denied {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(!is_public_ip(ip), "{ip} must not be public");
+        }
+        for ip in ["2000::1", "2001:200::1", "2400:cb00::1", "3ffe::1", "3fff:1000::1", "2a03:2880::1", "3fff:ffff::1"] {
+            assert!(is_public_ip(ip.parse().unwrap()), "{ip} should be public");
+        }
     }
 
     #[tokio::test]

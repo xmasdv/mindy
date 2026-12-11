@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
-import { adoptCanonical, createAutosave, previewHtml, remoteImageUrls, signatureKindFor, SIGNATURE_UNDO_SECONDS, type AutosaveState } from "./signatures";
+import { adoptCanonical, createAutosave, imageFitsBudget, previewHtml, SIGNATURE_MAX_HTML_BYTES, remoteImageUrls, signatureKindFor, SIGNATURE_UNDO_SECONDS, type AutosaveState } from "./signatures";
 import { mockInvoke } from "./mock";
 import composer from "./components/Composer.svelte?raw";
 
@@ -168,6 +168,24 @@ describe("new vs reply default signature", () => {
   });
 });
 
+describe("signature image budget", () => {
+  it("refuses an image that would exceed the remaining budget", () => {
+    const html = "<p>" + "x".repeat(1000) + "</p>";
+    expect(imageFitsBudget(html, "data:image/png;base64,AAAA", 5000)).toBe(true);
+    expect(imageFitsBudget(html, "data:image/png;base64," + "A".repeat(5000), 5000)).toBe(false);
+    expect(imageFitsBudget("", "data:image/png;base64,AAAA", SIGNATURE_MAX_HTML_BYTES)).toBe(true);
+  });
+
+  it("the editor checks the budget for both pickers and says so", async () => {
+    const editor = (await import("./components/RichTextEditor.svelte?raw")).default;
+    expect(editor).toContain("fitsBudget(image.src)");
+    expect(editor).toContain("fitsBudget(src)");
+    expect(editor).toContain("does not fit in the space left");
+    const sheet = (await import("./components/SignaturesSettings.svelte?raw")).default;
+    expect(sheet).toContain("maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES}");
+  });
+});
+
 describe("canonical signature HTML", () => {
   const sent = '<p>Ana</p><img src="https://cdn.example/logo.png">';
   const canonical = '<p>Ana</p><img src="data:image/png;base64,AAAA" width="6" height="4">';
@@ -176,9 +194,30 @@ describe("canonical signature HTML", () => {
     expect(adoptCanonical(sent, sent, canonical)).toBe(canonical);
   });
 
-  it("is not adopted when the user typed meanwhile, or when nothing changed", () => {
-    expect(adoptCanonical(sent, sent + "<p>more</p>", canonical)).toBeNull();
+  it("nothing is adopted when nothing changed", () => {
     expect(adoptCanonical(canonical, canonical, canonical)).toBeNull();
+    expect(adoptCanonical(sent, sent + "<p>more</p>", "<p>Ana</p><img src=\"https://cdn.example/logo.png\">")).toBeNull();
+  });
+
+  it("merges the embedded images into what the user typed meanwhile", () => {
+    const typed = '<p>Ana, Acme</p><img src="https://cdn.example/logo.png" alt="logo"><p>more</p>';
+    expect(adoptCanonical(sent, typed, canonical)).toBe(
+      '<p>Ana, Acme</p><img src="data:image/png;base64,AAAA" alt="logo" width="6" height="4"><p>more</p>',
+    );
+  });
+
+  it("never restores an image the user deleted meanwhile", () => {
+    const deleted = "<p>Ana edited</p>";
+    expect(adoptCanonical(sent, deleted, canonical)).toBeNull();
+  });
+
+  it("matches images by exact src, in order, even when the backend dropped one", () => {
+    const sentTwo = '<img src="http://plain.example/a.png"><img src="https://cdn.example/b.png?x=1&amp;y=2"><img src="https://other.example/c.png">';
+    const saved = '<img src="data:image/png;base64,BBBB" width="2" height="2"><img src="https://other.example/c.png">';
+    const current = '<p>t</p><img src="https://other.example/c.png"><img src="https://cdn.example/b.png?x=1&amp;y=2" width="9">';
+    expect(adoptCanonical(sentTwo, current, saved)).toBe(
+      '<p>t</p><img src="https://other.example/c.png"><img src="data:image/png;base64,BBBB" width="9" height="2">',
+    );
   });
 
   it("lists the remote images that were not embedded, decoding entities", () => {

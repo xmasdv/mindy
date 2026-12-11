@@ -17,6 +17,8 @@ const FILE_NAME: &str = "signatures.json";
 const MAX_NAME_CHARS: usize = 80;
 /// Largest signature HTML (embedded images are base64 in it).
 pub const MAX_HTML_BYTES: usize = 1536 * 1024;
+/// Largest HTML accepted before sanitizing; images past [`MAX_HTML_BYTES`] are dropped, not rejected.
+const MAX_RAW_BYTES: usize = 16 * 1024 * 1024;
 
 /// A named HTML signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,7 +136,14 @@ impl SignatureStore {
     }
 
     /// Creates (empty id) or updates a signature; its HTML is sanitized.
+    /// Images that do not fit the size limit are dropped (see [`save_report`](Self::save_report)).
     pub fn save(&self, signature: Signature) -> AppResult<Signature> {
+        Ok(self.save_report(signature)?.0)
+    }
+
+    /// [`save`](Self::save) that also reports the images dropped to fit the
+    /// size limit. Only text that is too large on its own is rejected.
+    pub fn save_report(&self, signature: Signature) -> AppResult<(Signature, Vec<ImageFailure>)> {
         let name = signature.name.trim().to_string();
         if name.is_empty() {
             return Err(AppError::Invalid("Signature name is required".into()));
@@ -142,14 +151,7 @@ impl SignatureStore {
         if name.chars().count() > MAX_NAME_CHARS {
             return Err(AppError::Invalid("Signature name is too long".into()));
         }
-        let too_large = || AppError::Invalid("Signature is too large".into());
-        if signature.html.len() > MAX_HTML_BYTES {
-            return Err(too_large());
-        }
-        let html = sanitize_signature_html(&signature.html);
-        if html.len() > MAX_HTML_BYTES {
-            return Err(too_large());
-        }
+        let (html, dropped) = prepare_html(&signature.html)?;
 
         let _guard = self.guard();
         let mut data = self.read()?;
@@ -169,7 +171,7 @@ impl SignatureStore {
             existing.clone()
         };
         self.write(&data)?;
-        Ok(saved)
+        Ok((saved, dropped))
     }
 
     /// Like [`save`](Self::save), but first embeds the signature's images
@@ -185,24 +187,26 @@ impl SignatureStore {
     /// the size limit, the signature is saved as it was written.
     pub async fn save_with_images_report(&self, mut signature: Signature, skip: &[String]) -> AppResult<(Signature, Vec<ImageFailure>)> {
         let mut failures = Vec::new();
-        if !signature.name.trim().is_empty() && signature.html.len() <= MAX_HTML_BYTES {
+        if !signature.name.trim().is_empty() && signature.html.len() <= MAX_RAW_BYTES {
             let report = embed_images(&signature.html, skip).await;
             for failure in &report.failures {
                 eprintln!("{}", failure.log_line());
             }
             failures = report.failures;
             if report.html != signature.html {
-                if sanitize_signature_html(&report.html).len() <= MAX_HTML_BYTES {
-                    signature.html = report.html;
-                } else {
-                    failures.push(ImageFailure {
-                        url: String::new(),
-                        reason: "images were not embedded: the signature would be too large".into(),
-                    });
+                // Embedding may push the signature over the limit: keep whichever
+                // version loses fewer images (the embedded one on a tie).
+                let embedded = prepare_html(&report.html);
+                let original = prepare_html(&signature.html);
+                match (embedded, original) {
+                    (Ok(e), Ok(o)) if e.1.len() > o.1.len() => signature.html = o.0,
+                    (Ok(e), _) => signature.html = e.0,
+                    _ => {}
                 }
             }
         }
-        let saved = self.save(signature)?;
+        let (saved, dropped) = self.save_report(signature)?;
+        failures.extend(dropped);
         Ok((saved, failures))
     }
 
@@ -311,6 +315,71 @@ impl SignatureStore {
     }
 }
 
+/// Sanitizes `raw` and makes it fit [`MAX_HTML_BYTES`]. Text that is too large
+/// on its own is rejected; otherwise images that do not fit are dropped.
+fn prepare_html(raw: &str) -> AppResult<(String, Vec<ImageFailure>)> {
+    let too_large = || AppError::Invalid("Signature is too large".into());
+    if raw.len() > MAX_RAW_BYTES {
+        return Err(too_large());
+    }
+    fit_images(sanitize_signature_html(raw)).ok_or_else(too_large)
+}
+
+/// Keeps the images of `clean` that fit [`MAX_HTML_BYTES`] next to its text, in
+/// document order, and reports the dropped ones. `None` when the text alone is too large.
+pub(crate) fn fit_images(clean: String) -> Option<(String, Vec<ImageFailure>)> {
+    if clean.len() <= MAX_HTML_BYTES {
+        return Some((clean, Vec::new()));
+    }
+    let document = dom_query::Document::fragment(clean.as_str());
+    let selection = document.select("img");
+    let nodes = selection.nodes();
+    let sizes: Vec<usize> = nodes.iter().map(|n| n.html().len()).collect();
+    let text = clean.len().saturating_sub(sizes.iter().sum::<usize>());
+    if text > MAX_HTML_BYTES {
+        return None;
+    }
+    let mut room = MAX_HTML_BYTES - text;
+    let mut keep: Vec<bool> = sizes
+        .iter()
+        .map(|&size| {
+            let fits = size <= room;
+            if fits {
+                room -= size;
+            }
+            fits
+        })
+        .collect();
+    let html = loop {
+        let fresh = dom_query::Document::fragment(clean.as_str());
+        for (node, kept) in fresh.select("img").nodes().iter().zip(&keep) {
+            if !kept {
+                node.remove_from_parent();
+            }
+        }
+        let html = fresh.html_root().inner_html().to_string();
+        if html.len() <= MAX_HTML_BYTES {
+            break html;
+        }
+        // Serialization differs slightly from the estimate: drop the last kept image.
+        match keep.iter().rposition(|k| *k) {
+            Some(i) => keep[i] = false,
+            None => return None,
+        }
+    };
+    let failures = nodes
+        .iter()
+        .zip(&keep)
+        .filter(|(_, kept)| !**kept)
+        .map(|(node, _)| {
+            let src = node.attr("src").map(|s| s.trim().to_string()).unwrap_or_default();
+            let url = if src.starts_with("data:") { String::new() } else { src };
+            ImageFailure::new(&url, "it does not fit in the signature size limit")
+        })
+        .collect();
+    Some((html, failures))
+}
+
 fn not_found() -> AppError {
     AppError::Invalid("Signature not found".into())
 }
@@ -337,6 +406,45 @@ mod tests {
 
     fn sig(id: &str, name: &str, html: &str) -> Signature {
         Signature { id: id.into(), name: name.into(), html: html.into() }
+    }
+
+    fn data_img(bytes: usize) -> String {
+        format!(r#"<img src="data:image/png;base64,{}">"#, "A".repeat(bytes))
+    }
+
+    #[test]
+    fn existing_data_images_cannot_cost_the_user_their_text() {
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        // Three embedded images of ~600 KB each: the first two fit next to the text, the third does not.
+        let html = format!("<p>Ana</p>{}<p>middle</p>{}{}<p>end</p>", data_img(600_000), data_img(600_000), data_img(600_000));
+        let (saved, dropped) = store.save_report(sig("", "Big", &html)).unwrap();
+        assert!(saved.html.len() <= MAX_HTML_BYTES);
+        assert!(saved.html.contains("<p>Ana</p>") && saved.html.contains("<p>middle</p>") && saved.html.contains("<p>end</p>"));
+        assert_eq!(saved.html.matches("<img").count(), 2, "images are kept in document order while they fit");
+        assert_eq!(dropped.len(), 1, "{dropped:?}");
+        assert!(dropped[0].reason.contains("size limit"));
+        assert_eq!(store.list().unwrap().signatures[0], saved);
+        // Text that is too large on its own is still rejected, with or without images.
+        let text = "x".repeat(MAX_HTML_BYTES + 1);
+        assert_eq!(store.save(sig("", "T", &format!("{text}{}", data_img(10)))).unwrap_err().to_string(), "Signature is too large");
+    }
+
+    #[test]
+    fn fitting_keeps_everything_when_it_fits() {
+        let html = format!("<p>a</p>{}", data_img(100));
+        assert_eq!(fit_images(html.clone()), Some((html, vec![])));
+    }
+
+    #[tokio::test]
+    async fn saving_with_images_also_fits_existing_data_images() {
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        let html = format!("<p>Ana</p>{}{}{}", data_img(700_000), data_img(700_000), data_img(700_000));
+        let (saved, failures) = store.save_with_images_report(sig("", "Big", &html), &[]).await.unwrap();
+        assert!(saved.html.starts_with("<p>Ana</p>") && saved.html.len() <= MAX_HTML_BYTES);
+        assert_eq!(saved.html.matches("<img").count(), 2);
+        assert_eq!(failures.len(), 1, "{failures:?}");
     }
 
     fn file(dir: &TempDir) -> Vec<u8> {
