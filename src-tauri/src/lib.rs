@@ -1,5 +1,6 @@
 mod attachment_open;
 mod css;
+pub mod autodiscover;
 pub mod cache;
 pub mod commands;
 pub mod compose;
@@ -212,6 +213,7 @@ pub fn run() {
             shell::set_tray_unread,
             commands::list_accounts,
             commands::google_sign_in_available,
+            commands::discover_mail_settings,
             commands::add_password_account,
             commands::add_google_account,
             commands::remove_account,

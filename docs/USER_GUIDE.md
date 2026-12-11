@@ -15,7 +15,7 @@ Contents: [Concepts](#concepts) · [Accounts](#accounts) · [Navigating](#naviga
 ### Add an account with a password
 
 1. On the welcome screen, or from the sidebar, choose **Add account**.
-2. Enter your **name** (shown as the sender), **email address** and **password**. Mindy recognizes Gmail, iCloud, Yahoo and Fastmail addresses and fills in server settings for you; for anything else choose **Custom** and enter the **IMAP server**, **SMTP server**, **port** and **security** (TLS, or STARTTLS) for each. Open the advanced section if your login name differs from your email address (**Username**).
+2. Enter your **name** (shown as the sender), **email address** and **password**. When you leave the email field, Mindy detects the server settings and fills in the username, **IMAP server** and **SMTP server** (host, port, security) for you, showing "Detectando servidor…" and then "Configuración detectada para <domain>" or "No se pudo detectar; completa los datos". It checks a built-in list of big providers, then the provider's own published autoconfiguration file (HTTPS only), then common server names (`imap.`, `smtp.` and `mail.` plus your domain) whose certificate is valid; no password is sent while detecting. Fields you already edited by hand are never overwritten. If detection fails, choose **Custom** and enter the **IMAP server**, **SMTP server**, **port** and **security** (TLS, or STARTTLS) for each. Open the advanced section if your login name differs from your email address (**Username**).
 3. Gmail, iCloud, Yahoo and Fastmail require an **app password** rather than your normal password; the dialog tells you where to create one.
 4. Select **Add account**. Mindy logs in to the IMAP server before saving anything; if the login fails, nothing is stored and you see the server's error.
 
@@ -157,7 +157,7 @@ In an open message choose **Print / Save PDF**. The system print dialog opens, w
 
 ## Appearance
 
-**Settings → Appearance** offers **Light**, **Dark** and **System** (follows your operating system, the default). The choice is stored in the app's local UI storage. Message HTML always renders on a white sheet to stay readable.
+**Settings → Appearance → Theme** shows one swatch card per theme: **System** (follows Windows between Light and Dark, the default), **Light**, **Dark** and **Brisa** (a light theme with neutral surfaces, a blue accent, a solid blue selected message and folder with white text, and a color per folder icon). The choice is stored in the app's local UI storage; if the saved theme is no longer available, Mindy goes back to System. Message HTML always renders on a white sheet to stay readable.
 
 ## General
 

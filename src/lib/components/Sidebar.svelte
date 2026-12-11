@@ -145,17 +145,17 @@
   <div class="accounts">
     {#if mail.accounts.length}
       <h2 class="section">{tr("Favorites", "Favoritos")}</h2>
-      <button type="button" class={["item", mail.unified && mail.unifiedView === "all" && "selected"]} aria-current={mail.unified && mail.unifiedView === "all" ? "true" : undefined} onclick={() => mail.selectUnified("all")}>
+      <button type="button" style="--folder-icon: var(--folder-icon-all)" class={["item", mail.unified && mail.unifiedView === "all" && "selected"]} aria-current={mail.unified && mail.unifiedView === "all" ? "true" : undefined} onclick={() => mail.selectUnified("all")}>
         <Icon name="inbox" size={16} />
         <span class="name">{tr("All inboxes", "Todas las bandejas")}</span>
         {#if mail.unifiedUnseen}<span class="badge num" aria-label={tr(`${mail.unifiedUnseen} unread`, `${mail.unifiedUnseen} sin leer`)}>{mail.unifiedUnseen}</span>{/if}
       </button>
-      <button type="button" class={["item", mail.unified && mail.unifiedView === "unseen" && "selected"]} aria-current={mail.unified && mail.unifiedView === "unseen" ? "true" : undefined} onclick={() => mail.selectUnified("unseen")}>
+      <button type="button" style="--folder-icon: var(--folder-icon-unread)" class={["item", mail.unified && mail.unifiedView === "unseen" && "selected"]} aria-current={mail.unified && mail.unifiedView === "unseen" ? "true" : undefined} onclick={() => mail.selectUnified("unseen")}>
         <Icon name="mail" size={16} />
         <span class="name">{tr("Unread", "No leídos")}</span>
         {#if mail.unifiedUnseen}<span class="badge num" aria-label={tr(`${mail.unifiedUnseen} unread`, `${mail.unifiedUnseen} sin leer`)}>{mail.unifiedUnseen}</span>{/if}
       </button>
-      <button type="button" class={["item", mail.unified && mail.unifiedView === "flagged" && "selected"]} aria-current={mail.unified && mail.unifiedView === "flagged" ? "true" : undefined} onclick={() => mail.selectUnified("flagged")}>
+      <button type="button" style="--folder-icon: var(--folder-icon-flagged)" class={["item", mail.unified && mail.unifiedView === "flagged" && "selected"]} aria-current={mail.unified && mail.unifiedView === "flagged" ? "true" : undefined} onclick={() => mail.selectUnified("flagged")}>
         <Icon name="star" size={16} />
         <span class="name">{tr("Flagged", "Destacados")}</span>
       </button>
@@ -182,7 +182,7 @@
           >
             <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
             <ProviderIcon provider={providerOf(account.imap.host)} accountId={account.id} size={16} />
-            <span class="name">{account.displayName || account.email}</span>
+            <span class="name" title={account.displayName ? `${account.displayName} <${account.email}>` : account.email}>{account.displayName || account.email}</span>
             {#if mail.watcherErrors[account.id]}
               <span
                 class="warn"
@@ -379,10 +379,11 @@
     text-align: start;
     transition: background-color var(--dur-fast) var(--ease);
   }
-  .item > :global(svg:not(.provider)) { color: var(--nav-text-secondary); }
+  .item > :global(svg:not(.provider)) { color: var(--folder-icon, var(--nav-text-secondary)); }
   .item:hover { background: var(--nav-hover); }
-  .item.selected { background: var(--nav-selected); }
-  .item.selected > :global(svg:not(.provider)) { color: var(--nav-edge); }
+  .item.selected { background: var(--nav-selected-bg); color: var(--nav-selected-text); }
+  .item.selected > :global(svg:not(.provider)) { color: var(--nav-selected-icon); }
+  .item.selected .badge { background: var(--nav-selected-badge); color: var(--nav-selected-text); }
   .item:focus-visible {
     outline: 2px solid var(--nav-focus);
     outline-offset: -2px;

@@ -1,0 +1,27 @@
+{
+  "title": "Mindy — tema Brisa",
+  "brief": "Tema claro inspirado en un cliente de correo de escritorio clásico, manteniendo la estructura y UX actual de Mindy (ventana principal, Windows 11).",
+  "artboards": [
+    {
+      "file": "01-brisa.html",
+      "title": "Brisa",
+      "tradeoff": "Lo más fiel a la referencia: selección azul saturada con texto blanco, íconos de carpeta de color y tarjetas apiladas; es el más \"clásico\" y de mayor contraste, pero más pesado visualmente y menos moderno en Windows 11.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-brisa-suave.html",
+      "title": "Brisa suave",
+      "tradeoff": "Más aire y calma: selección tinte azul + barra lateral, íconos monocromos con acento solo en la carpeta activa, conversación en hilo sin cajas; elegante y legible, pero se pierde el reconocimiento rápido por color de carpeta y la selección es menos contundente.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-brisa-nitida.html",
+      "title": "Brisa nítida",
+      "tradeoff": "Estilo Fluent/Windows 11: barra lateral tipo Mica, paneles con radio 8px, selección en píldora con acento, lista más densa (más mensajes visibles); se siente nativo, pero es menos fiel a la referencia y tiene más capas/bordes que mantener.",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}

@@ -47,6 +47,11 @@ export function addressLabel(a: Address | undefined): string {
   return a.name?.trim() || a.email;
 }
 
+/** Sender text for a list row; "" when no address has a name or email. */
+export function senderLabel(list: Address[]): string {
+  return list.map(addressLabel).filter((l) => l.trim()).join(", ");
+}
+
 export function addressListLabel(list: Address[]): string {
   return list.map(addressLabel).join(", ");
 }
