@@ -234,7 +234,7 @@
             bind:this={searchInput}
             bind:value={query}
             type="search"
-            placeholder={mail.unified ? tr("Search all accounts", "Buscar en todas las cuentas") : tr("Search this folder", "Buscar en esta carpeta")}
+            placeholder={mail.unified ? tr("Search all", "Buscar en todo") : tr("Search", "Buscar")}
             aria-label={mail.unified ? tr("Search all accounts (press Enter)", "Buscar en todas las cuentas (presiona Enter)") : tr("Search this folder (press Enter)", "Buscar en esta carpeta (presiona Enter)")}
             spellcheck="false"
             disabled={!mail.current && !mail.unified}

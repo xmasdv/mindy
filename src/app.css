@@ -7,9 +7,9 @@
   --brand-teal-600: #0a7f7d;
   --brand-teal-500: #0ea5a4;
   --energy-blue-600: #2563eb;
-  --warm-canvas: #fffdf9;
-  --warm-surface: #f7f4ed;
-  --warm-line: #d8d2c7;
+  --warm-canvas: #ffffff;
+  --warm-surface: #f7f8fa;
+  --warm-line: #dfe3e8;
   --ink-900: #172033;
   --ink-600: #526071;
 
@@ -59,7 +59,7 @@
   --surface-base: var(--warm-canvas);
   --surface-subtle: var(--warm-surface);
   --surface-raised: #ffffff;
-  --surface-sunken: #efebe2;
+  --surface-sunken: #f1f3f6;
   --surface-overlay: #ffffff;
 
   --text-primary: var(--ink-900);
@@ -69,9 +69,9 @@
   --text-inverse: var(--warm-canvas);
   --text-link: #086b69; /* teal-600 darkened: AA on warm-surface as well as warm-canvas */
 
-  --border-subtle: #e9e4da;
+  --border-subtle: #eceff3;
   --border-default: var(--warm-line);
-  --border-strong: #a9a194;
+  --border-strong: #a3aab5;
   --border-focus: var(--energy-blue-600);
 
   --action-primary: var(--brand-teal-600);
@@ -109,7 +109,7 @@
 
   /* Sidebar (light: warm surface with ink text; dark theme overrides) */
   --nav-bg: var(--warm-surface);
-  --nav-bg-rail: #efebe2;
+  --nav-bg-rail: #f1f3f6;
   --nav-rail-width: 48px;
   --nav-text: var(--ink-900);
   --nav-text-secondary: var(--ink-600);
