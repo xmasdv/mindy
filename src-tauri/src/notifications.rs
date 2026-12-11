@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::language::Locale;
+pub use crate::message_ref::MessageRef;
 
 const FILE_NAME: &str = "notifications.json";
 
@@ -268,12 +269,13 @@ pub fn show_logged(app: &tauri::AppHandle, account_id: &str, id: i32, notice: &N
 }
 
 /// The message a single-message toast is issued for, with the UIDVALIDITY
-/// captured when it was fetched (used verbatim). `None` for a grouped or
-/// plain notice.
+/// captured when it was fetched (used verbatim). `None` for a grouped or plain
+/// notice, and for a message whose folder generation the server did not
+/// report: such a toast has no buttons rather than unbound ones.
 pub fn target_for(account_id: &str, notice: &Notice) -> Option<ToastTarget> {
     let uid = notice.uid?;
     notice.labels.as_ref()?;
-    Some(ToastTarget { account_id: account_id.to_string(), folder: "INBOX".into(), uid, uid_validity: notice.uid_validity })
+    Some(ToastTarget { account_id: account_id.to_string(), folder: "INBOX".into(), uid, uid_validity: notice.uid_validity? })
 }
 
 /// The log text of a notification attempt: `ok` or `error: ...`.
@@ -1151,16 +1153,11 @@ impl ToastActionKind {
     }
 }
 
-/// The message a toast announces. `uid_validity` is the folder generation the
-/// UID was read under (`None` when it could not be read: actions that change
-/// mail then refuse to run).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToastTarget {
-    pub account_id: String,
-    pub folder: String,
-    pub uid: u32,
-    pub uid_validity: Option<u32>,
-}
+/// The message a toast announces: a [`MessageRef`], so its UIDVALIDITY (the
+/// folder generation the UID was read under) is required. A toast is only
+/// issued for a message whose generation is known; every action it triggers
+/// is checked against that generation by `select_bound`.
+pub type ToastTarget = MessageRef;
 
 /// The `arguments` string of a button: `action=reply&account=...&folder=...&uid=7&validity=3`
 /// (values percent-encoded).
@@ -1169,10 +1166,8 @@ pub fn encode_action(kind: ToastActionKind, target: &ToastTarget) -> String {
     out.append_pair("action", kind.as_str())
         .append_pair("account", &target.account_id)
         .append_pair("folder", &target.folder)
-        .append_pair("uid", &target.uid.to_string());
-    if let Some(validity) = target.uid_validity {
-        out.append_pair("validity", &validity.to_string());
-    }
+        .append_pair("uid", &target.uid.to_string())
+        .append_pair("validity", &target.uid_validity.to_string());
     out.finish()
 }
 
@@ -1199,22 +1194,14 @@ pub fn parse_action(arguments: &str) -> Option<(ToastActionKind, ToastTarget)> {
     let account_id = account.filter(|a| !a.is_empty())?;
     let folder = folder.filter(|f| !f.is_empty())?;
     let uid = number(uid?)?;
-    let uid_validity = match validity {
-        Some(text) => Some(number(text)?),
-        None => None,
-    };
+    let uid_validity = number(validity?)?;
     Some((kind, ToastTarget { account_id, folder, uid, uid_validity }))
 }
 
-/// The buttons a toast is issued with: Reply always; Flag and Delete only when
-/// the folder generation of the message is known (they change mail, so they
-/// must be bound to it).
-pub fn offered_actions(target: &ToastTarget) -> Vec<ToastActionKind> {
-    let mut actions = vec![ToastActionKind::Reply];
-    if target.uid_validity.is_some() {
-        actions.extend([ToastActionKind::Flag, ToastActionKind::Delete]);
-    }
-    actions
+/// The buttons a toast is issued with. Every target carries its folder
+/// generation, so all three are bound to it (Flag and Delete change mail).
+pub fn offered_actions(_target: &ToastTarget) -> Vec<ToastActionKind> {
+    vec![ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete]
 }
 
 /// What a toast activation does.
@@ -1560,7 +1547,7 @@ mod toast_tests {
     use super::*;
 
     fn target() -> ToastTarget {
-        ToastTarget { account_id: "acc 1".into(), folder: "INBOX".into(), uid: 42, uid_validity: Some(7) }
+        ToastTarget { account_id: "acc 1".into(), folder: "INBOX".into(), uid: 42, uid_validity: 7 }
     }
 
     fn single_notice() -> Notice {
@@ -1652,9 +1639,9 @@ mod toast_tests {
 
     #[test]
     fn action_arguments_round_trip() {
-        let tricky = ToastTarget { account_id: "a&b=c d".into(), folder: "Entrada/Ñandú &1".into(), uid: 4_000_000_000, uid_validity: Some(1) };
+        let tricky = ToastTarget { account_id: "a&b=c d".into(), folder: "Entrada/Ñandú &1".into(), uid: 4_000_000_000, uid_validity: 1 };
         for kind in [ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete] {
-            for t in [target(), tricky.clone(), ToastTarget { uid_validity: None, ..target() }] {
+            for t in [target(), tricky.clone()] {
                 assert_eq!(parse_action(&encode_action(kind, &t)), Some((kind, t.clone())), "{kind:?} {t:?}");
             }
         }
@@ -1749,7 +1736,6 @@ mod toast_tests {
             action_payload(ToastActionKind::Reply, &target()),
             serde_json::json!({ "action": "reply", "accountId": "acc 1", "folder": "INBOX", "uid": 42, "uidValidity": 7 })
         );
-        assert_eq!(action_payload(ToastActionKind::Reply, &ToastTarget { uid_validity: None, ..target() })["uidValidity"], serde_json::Value::Null);
     }
 }
 
@@ -1761,8 +1747,8 @@ mod activation_tests {
         NewMessage { uid: 42, from: "Ana".into(), email: "ana@x.org".into(), subject: "Hi".into(), preview: String::new(), uid_validity }
     }
 
-    fn issued(validity: Option<u32>) -> ToastTarget {
-        let notice = plan("me@example.com", &[message(validity)], Locale::En, true).remove(0);
+    fn issued(validity: u32) -> ToastTarget {
+        let notice = plan("me@example.com", &[message(Some(validity))], Locale::En, true).remove(0);
         target_for("acc", &notice).unwrap()
     }
 
@@ -1771,7 +1757,7 @@ mod activation_tests {
         let notice = plan("me@example.com", &[message(Some(123_456))], Locale::En, true).remove(0);
         assert_eq!(notice.uid_validity, Some(123_456));
         let target = target_for("acc", &notice).unwrap();
-        assert_eq!(target, ToastTarget { account_id: "acc".into(), folder: "INBOX".into(), uid: 42, uid_validity: Some(123_456) });
+        assert_eq!(target, ToastTarget { account_id: "acc".into(), folder: "INBOX".into(), uid: 42, uid_validity: 123_456 });
         let xml = toast_xml(&notice, Some(&target), &ToastAssets::default());
         assert!(xml.contains("validity=123456"), "{xml}");
         // A grouped notice has no target.
@@ -1780,16 +1766,14 @@ mod activation_tests {
     }
 
     #[test]
-    fn an_unknown_generation_offers_only_reply() {
+    fn an_unknown_generation_issues_no_target_and_so_no_buttons() {
         let notice = plan("me@example.com", &[message(None)], Locale::En, true).remove(0);
         assert_eq!(notice.uid_validity, None);
-        let target = target_for("acc", &notice).unwrap();
-        assert_eq!(offered_actions(&target), vec![ToastActionKind::Reply]);
-        let xml = toast_xml(&notice, Some(&target), &ToastAssets::default());
-        assert_eq!(xml.matches("<action ").count(), 1, "{xml}");
-        assert!(xml.contains(r#"<action content="Reply""#), "{xml}");
-        assert!(!xml.contains("Flag") && !xml.contains("Delete") && !xml.contains("action=flag") && !xml.contains("action=delete"), "{xml}");
-        assert_eq!(offered_actions(&issued(Some(3))), vec![ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete]);
+        // No ref without a UIDVALIDITY: nothing unbound can ever be issued.
+        assert_eq!(target_for("acc", &notice), None);
+        let xml = toast_xml(&notice, None, &ToastAssets::default());
+        assert!(!xml.contains("<action ") && !xml.contains("<actions>"), "{xml}");
+        assert_eq!(offered_actions(&issued(3)), vec![ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete]);
     }
 
     fn run(arguments: Option<&str>, issued: Option<&ToastTarget>) -> (Activation, Vec<(ToastActionKind, ToastTarget)>) {
@@ -1800,7 +1784,7 @@ mod activation_tests {
 
     #[test]
     fn an_offered_button_for_the_issued_target_runs_once() {
-        let target = issued(Some(7));
+        let target = issued(7);
         for kind in [ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete] {
             let (decision, executed) = run(Some(&encode_action(kind, &target)), Some(&target));
             assert_eq!(decision, Activation::Run(kind));
@@ -1810,7 +1794,7 @@ mod activation_tests {
 
     #[test]
     fn the_toast_body_opens_without_running_anything() {
-        let target = issued(Some(7));
+        let target = issued(7);
         for args in [None, Some(""), Some("action=open")] {
             assert_eq!(run(args, Some(&target)), (Activation::Open, vec![]));
             assert_eq!(run(args, None), (Activation::Open, vec![]));
@@ -1819,25 +1803,22 @@ mod activation_tests {
 
     #[test]
     fn a_different_target_or_an_unoffered_action_is_rejected_without_executing() {
-        let target = issued(Some(7));
+        let target = issued(7);
         let other_uid = ToastTarget { uid: 43, ..target.clone() };
         let other_account = ToastTarget { account_id: "other".into(), ..target.clone() };
         let other_folder = ToastTarget { folder: "Trash".into(), ..target.clone() };
-        let other_generation = ToastTarget { uid_validity: Some(8), ..target.clone() };
-        let no_generation = ToastTarget { uid_validity: None, ..target.clone() };
-        for forged in [&other_uid, &other_account, &other_folder, &other_generation, &no_generation] {
+        let other_generation = ToastTarget { uid_validity: 8, ..target.clone() };
+        for forged in [&other_uid, &other_account, &other_folder, &other_generation] {
             for kind in [ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete] {
                 let (decision, executed) = run(Some(&encode_action(kind, forged)), Some(&target));
                 assert_eq!((decision, executed.len()), (Activation::Rejected, 0), "{kind:?} {forged:?}");
             }
         }
-        // Flag/Delete were never offered for a toast without a known generation.
-        let reply_only = issued(None);
-        for kind in [ToastActionKind::Flag, ToastActionKind::Delete] {
-            let (decision, executed) = run(Some(&encode_action(kind, &reply_only)), Some(&reply_only));
-            assert_eq!((decision, executed.len()), (Activation::Rejected, 0), "{kind:?}");
+        // Arguments without a UIDVALIDITY describe no message at all.
+        for kind in [ToastActionKind::Reply, ToastActionKind::Flag, ToastActionKind::Delete] {
+            let unbound = format!("action={}&account=acc&folder=INBOX&uid=42", kind.as_str());
+            assert_eq!(run(Some(&unbound), Some(&target)), (Activation::Rejected, vec![]), "{unbound}");
         }
-        assert_eq!(run(Some(&encode_action(ToastActionKind::Reply, &reply_only)), Some(&reply_only)).0, Activation::Run(ToastActionKind::Reply));
         // Malformed arguments, or a button argument on a toast with no target.
         for bad in ["garbage", "action=flag", "action=archive&account=acc&folder=INBOX&uid=42&validity=7"] {
             assert_eq!(run(Some(bad), Some(&target)), (Activation::Rejected, vec![]), "{bad}");

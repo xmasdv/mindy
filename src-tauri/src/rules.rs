@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::drafts::Stream;
 use crate::error::{AppError, AppResult};
 use crate::imap;
+use crate::message_ref::FolderRef;
 use crate::model::Address;
 use crate::notifications::NewMessage;
 use crate::store::write_atomic;
@@ -580,15 +581,33 @@ impl Progress {
     }
 }
 
+//// What a rule run is bound to: the account, its lock and its special-folder
+/// mapping. The watcher and "apply now" both build this from the account, so
+/// the Junk action resolves the folder exactly as the interface does (manual
+/// mapping > SPECIAL-USE > names), whichever path runs the rule.
+pub struct RuleEnv<'a> {
+    pub account_id: &'a str,
+    /// The account's lock, shared by "apply now" and the watcher.
+    pub lock: &'a tokio::sync::Mutex<()>,
+    pub mapping: &'a crate::model::SpecialFolders,
+}
+
+impl RuleEnv<'_> {
+    /// The INBOX at the UIDVALIDITY the UIDs were read under.
+    fn inbox(&self, uid_validity: u32) -> FolderRef {
+        FolderRef { account_id: self.account_id.to_string(), folder: INBOX.to_string(), uid_validity }
+    }
+}
+
 /// Applies planned actions to messages in the INBOX: flags first, then one
-/// targeted UID MOVE per destination. Every mutation first re-selects the
-/// INBOX and aborts unless its UIDVALIDITY is still `validity`, the one the
-/// UIDs were read under. A failure leaves those messages where they are and
-/// is reported in `errors`.
+/// targeted UID MOVE per destination. Every mutation goes through
+/// `select_bound`, which re-selects the INBOX and aborts unless its UIDVALIDITY
+/// is still the one of `inbox`, the one the UIDs were read under. A failure
+/// leaves those messages where they are and is reported in `errors`.
 pub async fn execute<S: Stream>(
     session: &mut Session<S>,
     planned: &[(u32, Plan)],
-    validity: u32,
+    inbox: &FolderRef,
     progress: &Progress,
     mapping: &crate::model::SpecialFolders,
 ) -> Executed {
@@ -601,7 +620,7 @@ pub async fn execute<S: Stream>(
             continue;
         }
         progress.begin();
-        match imap::set_flag_checked(session, INBOX, &uids, flag, true, Some(validity)).await {
+        match imap::set_flag(session, inbox, &uids, flag, true).await {
             Ok(()) => done.flagged += uids.len(),
             Err(e) => done.errors.push(format!("could not set {flag}: {e}")),
         }
@@ -626,7 +645,7 @@ pub async fn execute<S: Stream>(
     }
     for (folder, uids) in targets {
         progress.begin();
-        let result = imap::move_messages_checked(session, INBOX, &uids, &folder, Some(validity)).await;
+        let result = imap::move_messages(session, inbox, &uids, &folder, imap::MovePolicy::Any).await;
         if matches!(result, Ok(()) | Err(imap::MoveError::MarkedDeleted(_))) {
             progress.record_gone(&uids);
         }
@@ -645,44 +664,19 @@ pub async fn execute<S: Stream>(
 /// Runs the rules on freshly arrived INBOX messages, which were read under
 /// UIDVALIDITY `validity`. Returns the messages still in the INBOX afterwards
 /// (the ones to notify about) and any problems. Evaluation and execution hold
-/// `lock` (the account's, shared with "apply now") and read the envelopes
-/// again under it; a message that has gone meanwhile is neither handled nor
-/// announced. Never fails: an unreadable envelope, a changed UIDVALIDITY or a
-/// refused move leaves the message in the INBOX. A message copied but not
-/// expunged counts as handled (it is marked deleted).
+/// the account's lock and read the envelopes again under it; a message that
+/// has gone meanwhile is neither handled nor announced. `progress` records
+/// what was changed, so a caller that gives up on the run (a timeout) knows
+/// which messages were not touched. Never fails: an unreadable envelope, a
+/// changed UIDVALIDITY or a refused move leaves the message in the INBOX. A
+/// message copied but not expunged counts as handled (it is marked deleted).
 pub async fn apply_new<S: Stream>(
     session: &mut Session<S>,
+    env: &RuleEnv<'_>,
     rules: &[Rule],
     fresh: Vec<NewMessage>,
     validity: Option<u32>,
-    lock: &tokio::sync::Mutex<()>,
-) -> (Vec<NewMessage>, Vec<String>) {
-    apply_new_tracked(session, rules, fresh, validity, lock, &Progress::default()).await
-}
-
-/// [`apply_new`] that records in `progress` what it changed, so a caller that
-/// gives up on it (a timeout) knows which messages were not touched.
-pub async fn apply_new_tracked<S: Stream>(
-    session: &mut Session<S>,
-    rules: &[Rule],
-    fresh: Vec<NewMessage>,
-    validity: Option<u32>,
-    lock: &tokio::sync::Mutex<()>,
     progress: &Progress,
-) -> (Vec<NewMessage>, Vec<String>) {
-    apply_new_mapped(session, rules, fresh, validity, lock, progress, &crate::model::SpecialFolders::default()).await
-}
-
-/// [`apply_new_tracked`] resolving the Junk folder with the account's manual
-/// special-folder mapping (the same resolver as the interface).
-pub async fn apply_new_mapped<S: Stream>(
-    session: &mut Session<S>,
-    rules: &[Rule],
-    fresh: Vec<NewMessage>,
-    validity: Option<u32>,
-    lock: &tokio::sync::Mutex<()>,
-    progress: &Progress,
-    mapping: &crate::model::SpecialFolders,
 ) -> (Vec<NewMessage>, Vec<String>) {
     if rules.is_empty() || fresh.is_empty() {
         return (fresh, Vec::new());
@@ -690,7 +684,7 @@ pub async fn apply_new_mapped<S: Stream>(
     let Some(validity) = validity else {
         return (fresh, vec!["the server did not report UIDVALIDITY; rules were not applied".to_string()]);
     };
-    let _guard = lock.lock().await;
+    let _guard = env.lock.lock().await;
     let uids: Vec<u32> = fresh.iter().map(|m| m.uid).collect();
     let facts = match imap::fetch_rule_facts(session, &uids).await {
         Ok(facts) => facts,
@@ -705,7 +699,7 @@ pub async fn apply_new_mapped<S: Stream>(
     if planned.is_empty() {
         return (fresh, Vec::new());
     }
-    let done = execute(session, &planned, validity, progress, mapping).await;
+    let done = execute(session, &planned, &env.inbox(validity), progress, env.mapping).await;
     let remaining = fresh
         .into_iter()
         .filter(|m| !done.moved.contains(&m.uid) && !done.marked_deleted.contains(&m.uid))
@@ -728,20 +722,10 @@ pub struct ApplyResult {
 }
 
 /// Runs one rule (even a disabled one) on the messages already in the INBOX.
-/// Holds `lock` (the account's, shared with the watcher) from the SEARCH on.
+/// Holds the account's lock (shared with the watcher) from the SEARCH on.
 /// Fails only when the rule matched messages and nothing it planned worked.
-pub async fn apply_now<S: Stream>(session: &mut Session<S>, rule: &Rule, lock: &tokio::sync::Mutex<()>) -> AppResult<ApplyResult> {
-    apply_now_mapped(session, rule, lock, &crate::model::SpecialFolders::default()).await
-}
-
-/// [`apply_now`] resolving the Junk folder with the account's manual mapping.
-pub async fn apply_now_mapped<S: Stream>(
-    session: &mut Session<S>,
-    rule: &Rule,
-    lock: &tokio::sync::Mutex<()>,
-    mapping: &crate::model::SpecialFolders,
-) -> AppResult<ApplyResult> {
-    let _guard = lock.lock().await;
+pub async fn apply_now<S: Stream>(session: &mut Session<S>, env: &RuleEnv<'_>, rule: &Rule) -> AppResult<ApplyResult> {
+    let _guard = env.lock.lock().await;
     let (candidates, validity) = imap::search_uids(session, INBOX, &search_criteria(rule), APPLY_NOW_LIMIT).await?;
     let validity = validity
         .ok_or_else(|| AppError::Imap("The server did not report UIDVALIDITY; the rule was not applied".into()))?;
@@ -756,7 +740,7 @@ pub async fn apply_now_mapped<S: Stream>(
     if to_apply.is_empty() {
         return Ok(ApplyResult { matched, moved: 0, marked_deleted: 0, errors: Vec::new() });
     }
-    let done = execute(session, &to_apply, validity, &Progress::default(), mapping).await;
+    let done = execute(session, &to_apply, &env.inbox(validity), &Progress::default(), env.mapping).await;
     if done.moved.is_empty() && done.marked_deleted.is_empty() && done.flagged == 0 && !done.errors.is_empty() {
         return Err(AppError::Imap(done.errors.join("; ")));
     }
@@ -1136,6 +1120,33 @@ mod tests {
         tokio::sync::Mutex::new(())
     }
 
+    /// "Apply now" with the default (automatic) special-folder mapping.
+    async fn now<S: Stream>(session: &mut Session<S>, rule: &Rule) -> AppResult<ApplyResult> {
+        apply_now(session, &RuleEnv { account_id: "a", lock: &lock(), mapping: &Default::default() }, rule).await
+    }
+
+    /// The watcher's path: rules on new mail with the account's mapping.
+    async fn new_mail_mapped<S: Stream>(
+        session: &mut Session<S>,
+        rules: &[Rule],
+        fresh: Vec<NewMessage>,
+        validity: Option<u32>,
+        progress: &Progress,
+        mapping: &crate::model::SpecialFolders,
+    ) -> (Vec<NewMessage>, Vec<String>) {
+        apply_new(session, &RuleEnv { account_id: "a", lock: &lock(), mapping }, rules, fresh, validity, progress).await
+    }
+
+    async fn new_mail<S: Stream>(
+        session: &mut Session<S>,
+        rules: &[Rule],
+        fresh: Vec<NewMessage>,
+        validity: Option<u32>,
+        progress: &Progress,
+    ) -> (Vec<NewMessage>, Vec<String>) {
+        new_mail_mapped(session, rules, fresh, validity, progress, &Default::default()).await
+    }
+
     #[test]
     fn address_fields_match_the_mailbox_address_exactly_never_the_display_name() {
         let r = |field: Field, op: Op, value: &str| rule("r", vec![cond(field, op, value)], vec![Action::Flag]);
@@ -1171,7 +1182,7 @@ mod tests {
         assert!(mapping.set("junk", Some("Basura".into())));
         let server = Arc::new(Server::new(&[5], &[1], "MOVE UIDPLUS"));
         let (mut session, handle) = connect(&server).await;
-        let result = apply_now_mapped(&mut session, &rule, &lock(), &mapping).await.unwrap();
+        let result = apply_now(&mut session, &RuleEnv { account_id: "a", lock: &lock(), mapping: &mapping }, &rule).await.unwrap();
         assert_eq!((result.matched, result.moved), (1, 1), "{result:?}");
         assert_eq!(server.mutations(), ["UID MOVE 5 \"Basura\""]);
         drop(session);
@@ -1179,10 +1190,34 @@ mod tests {
         // No Junk folder known and none mapped: the message stays where it is.
         let server = Arc::new(Server::new(&[5], &[1], "MOVE UIDPLUS"));
         let (mut session, handle) = connect(&server).await;
-        let result = apply_now(&mut session, &rule, &lock()).await;
+        let result = now(&mut session, &rule).await;
         assert!(result.is_err(), "{result:?}");
         assert!(server.mutations().is_empty());
         assert_eq!(server.inbox(), [5]);
+        drop(session);
+        handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_watcher_path_resolves_junk_with_the_manual_mapping_too() {
+        // The same rule through the new-mail path: Junk is the folder the user mapped, never a default.
+        let rule = bob_rule(vec![Action::Junk]);
+        let mut mapping = crate::model::SpecialFolders::default();
+        assert!(mapping.set("junk", Some("Basura".into())));
+        let server = Arc::new(Server::new(&[5], &[1], "MOVE UIDPLUS"));
+        let (mut session, handle) = connect(&server).await;
+        let (remaining, errors) = new_mail_mapped(&mut session, std::slice::from_ref(&rule), vec![message(5)], Some(1), &Progress::default(), &mapping).await;
+        assert!(remaining.is_empty() && errors.is_empty(), "{remaining:?} {errors:?}");
+        assert_eq!(server.mutations(), ["UID MOVE 5 \"Basura\""]);
+        drop(session);
+        handle.await.unwrap();
+        // Without a mapping and without a Junk folder on the server nothing moves and the problem is reported.
+        let server = Arc::new(Server::new(&[5], &[1], "MOVE UIDPLUS"));
+        let (mut session, handle) = connect(&server).await;
+        let (remaining, errors) = new_mail(&mut session, &[rule], vec![message(5)], Some(1), &Progress::default()).await;
+        assert_eq!(remaining.len(), 1);
+        assert!(errors.iter().any(|e| e.contains("no Junk folder")), "{errors:?}");
+        assert!(server.mutations().is_empty());
         drop(session);
         handle.await.unwrap();
     }
@@ -1193,9 +1228,9 @@ mod tests {
         let server = Arc::new(Server::new(&[5], &[2], "MOVE UIDPLUS"));
         let (mut session, handle) = connect(&server).await;
         let rule = bob_rule(vec![Action::MarkRead, Action::Move { folder: "Bob".into() }]);
-        let (remaining, errors) = apply_new(&mut session, &[rule], vec![message(5)], Some(1), &lock()).await;
+        let (remaining, errors) = new_mail(&mut session, &[rule], vec![message(5)], Some(1), &Progress::default()).await;
         assert_eq!(remaining.iter().map(|m| m.uid).collect::<Vec<_>>(), [5], "it stays and is announced");
-        assert!(errors.iter().any(|e| e.contains("The folder changed on the server")), "{errors:?}");
+        assert!(errors.iter().any(|e| e.contains(&AppError::StaleFolder.to_string())), "{errors:?}");
         assert_eq!(server.mutations(), Vec::<String>::new());
         assert_eq!(server.inbox(), [5]);
         drop(session);
@@ -1205,8 +1240,8 @@ mod tests {
         let server = Arc::new(Server::new(&[5], &[1, 2], "MOVE UIDPLUS"));
         let (mut session, handle) = connect(&server).await;
         let rule = bob_rule(vec![Action::MarkRead, Action::Move { folder: "Bob".into() }]);
-        let result = apply_now(&mut session, &rule, &lock()).await;
-        assert!(matches!(result, Err(AppError::Imap(ref m)) if m.contains("The folder changed on the server")), "{result:?}");
+        let result = now(&mut session, &rule).await;
+        assert!(matches!(result, Err(AppError::Imap(ref m)) if m.contains(&AppError::StaleFolder.to_string())), "{result:?}");
         assert_eq!(server.mutations(), Vec::<String>::new());
         assert_eq!(server.inbox(), [5]);
         drop(session);
@@ -1218,7 +1253,7 @@ mod tests {
         let server = Arc::new(Server::new(&[5], &[1], "MOVE"));
         let (mut session, handle) = connect(&server).await;
         let rule = bob_rule(vec![Action::Move { folder: "Bob".into() }]);
-        let (remaining, errors) = apply_new(&mut session, &[rule], vec![message(5)], None, &lock()).await;
+        let (remaining, errors) = new_mail(&mut session, &[rule], vec![message(5)], None, &Progress::default()).await;
         assert_eq!((remaining.len(), errors.len()), (1, 1));
         assert!(server.log.lock().unwrap().iter().all(|c| !c.starts_with("UID ") && !c.starts_with("SELECT")));
         drop(session);
@@ -1229,7 +1264,7 @@ mod tests {
     async fn the_address_rule_moves_the_real_sender_and_not_the_display_name_lookalike() {
         let server = Arc::new(Server::new(&[5, 6], &[1], "MOVE"));
         let (mut session, handle) = connect(&server).await;
-        let result = apply_now(&mut session, &bob_rule(vec![Action::Move { folder: "Bob".into() }]), &lock()).await.unwrap();
+        let result = now(&mut session, &bob_rule(vec![Action::Move { folder: "Bob".into() }])).await.unwrap();
         assert_eq!(result, ApplyResult { matched: 1, moved: 1, marked_deleted: 0, errors: vec![] });
         assert_eq!(server.inbox(), [6]);
         assert_eq!(server.mutations(), ["UID MOVE 5 \"Bob\""]);
@@ -1248,8 +1283,8 @@ mod tests {
         let (mut watch_session, h2) = connect(&server).await;
         let rule = bob_rule(vec![Action::Move { folder: "Bob".into() }]);
         let (applied, (remaining, errors)) = tokio::join!(
-            apply_now(&mut now_session, &rule, &guard),
-            apply_new(&mut watch_session, std::slice::from_ref(&rule), vec![message(5)], Some(1), &guard),
+            apply_now(&mut now_session, &RuleEnv { account_id: "a", lock: &guard, mapping: &Default::default() }, &rule),
+            apply_new(&mut watch_session, &RuleEnv { account_id: "a", lock: &guard, mapping: &Default::default() }, std::slice::from_ref(&rule), vec![message(5)], Some(1), &Progress::default()),
         );
         assert!(applied.is_ok() && errors.is_empty(), "{applied:?} {errors:?}");
         assert_eq!(server.count("UID MOVE "), 1, "{:?}", server.log.lock().unwrap());
@@ -1265,21 +1300,21 @@ mod tests {
         let server = Arc::new(Server { fail_expunge: true, ..Server::new(&[5], &[1], "UIDPLUS") });
         let (mut session, handle) = connect(&server).await;
         let rule = bob_rule(vec![Action::Move { folder: "Bob".into() }]);
-        let result = apply_now(&mut session, &rule, &lock()).await.unwrap();
+        let result = now(&mut session, &rule).await.unwrap();
         assert_eq!((result.matched, result.moved, result.marked_deleted), (1, 0, 1));
         assert_eq!(result.errors.len(), 1);
         assert!(result.errors[0].contains("marked deleted"), "{:?}", result.errors);
         assert_eq!(server.mutations(), ["UID COPY 5 \"Bob\"", "UID STORE 5 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 5"]);
 
         // The watcher neither announces it nor copies it again: it is \Deleted.
-        let (remaining, errors) = apply_new(&mut session, &[rule.clone()], vec![message(5)], Some(1), &lock()).await;
+        let (remaining, errors) = new_mail(&mut session, &[rule.clone()], vec![message(5)], Some(1), &Progress::default()).await;
         assert!(remaining.is_empty(), "{remaining:?}");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(server.count("UID COPY"), 1, "no second COPY: {:?}", server.log.lock().unwrap());
         assert_eq!(server.mutations().len(), 3);
 
         // Neither does running the rule again: the SEARCH excludes \Deleted messages.
-        let again = apply_now(&mut session, &rule, &lock()).await.unwrap();
+        let again = now(&mut session, &rule).await.unwrap();
         assert_eq!((again.matched, again.moved, again.marked_deleted), (0, 0, 0));
         assert!(server.log.lock().unwrap().iter().any(|c| c.starts_with("UID SEARCH") && c.contains("UNDELETED")));
         assert_eq!(server.count("UID COPY"), 1);
@@ -1293,13 +1328,13 @@ mod tests {
         let (mut session, handle) = connect(&server).await;
         let rule = bob_rule(vec![Action::MarkRead]);
         let progress = Progress::default();
-        let (remaining, errors) = apply_new_tracked(&mut session, &[rule.clone()], vec![message(5)], Some(1), &lock(), &progress).await;
+        let (remaining, errors) = new_mail(&mut session, &[rule.clone()], vec![message(5)], Some(1), &progress).await;
         assert_eq!(remaining.iter().map(|m| m.uid).collect::<Vec<_>>(), [5]);
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains("could not set seen"), "{errors:?}");
         assert!(progress.mutated() && progress.gone().is_empty());
         // "Apply now" fails when the only thing it planned was refused.
-        assert!(apply_now(&mut session, &rule, &lock()).await.is_err());
+        assert!(now(&mut session, &rule).await.is_err());
         drop(session);
         handle.await.unwrap();
     }
@@ -1311,7 +1346,7 @@ mod tests {
         let progress = Progress::default();
         assert!(!progress.mutated());
         let rule = bob_rule(vec![Action::Move { folder: "Bob".into() }]);
-        let (remaining, _) = apply_new_tracked(&mut session, &[rule], vec![message(5), message(6)], Some(1), &lock(), &progress).await;
+        let (remaining, _) = new_mail(&mut session, &[rule], vec![message(5), message(6)], Some(1), &progress).await;
         assert_eq!(remaining.iter().map(|m| m.uid).collect::<Vec<_>>(), [6]);
         assert!(progress.mutated());
         assert_eq!(progress.gone(), HashSet::from([5]));
@@ -1324,11 +1359,11 @@ mod tests {
         let server = Arc::new(Server { fail_move: true, ..Server::new(&[5], &[1], "MOVE") });
         let (mut session, handle) = connect(&server).await;
         let both = bob_rule(vec![Action::MarkRead, Action::Move { folder: "Bob".into() }]);
-        let result = apply_now(&mut session, &both, &lock()).await.unwrap();
+        let result = now(&mut session, &both).await.unwrap();
         assert_eq!((result.matched, result.moved, result.marked_deleted), (1, 0, 0));
         assert_eq!(result.errors.len(), 1, "the failed move is reported: {:?}", result.errors);
         let only_move = bob_rule(vec![Action::Move { folder: "Bob".into() }]);
-        assert!(apply_now(&mut session, &only_move, &lock()).await.is_err());
+        assert!(now(&mut session, &only_move).await.is_err());
         drop(session);
         handle.await.unwrap();
     }

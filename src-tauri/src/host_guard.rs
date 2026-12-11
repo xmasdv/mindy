@@ -98,7 +98,7 @@ impl HostGuard {
     /// On success the attempt is counted against the budget.
     pub fn acquire(&self, key: &str, label: &str) -> AppResult<()> {
         let now = Instant::now();
-        let mut hosts = self.hosts.lock().unwrap();
+        let mut hosts = crate::state::lock(&self.hosts);
         let host = hosts.entry(key.to_string()).or_default();
         while host.started.front().is_some_and(|t| now.duration_since(*t) >= WINDOW) {
             host.started.pop_front();
@@ -132,7 +132,7 @@ impl HostGuard {
     /// Records how an attempt ended. Failures back off the whole host.
     pub fn report(&self, key: &str, label: &str, outcome: Outcome) {
         let now = Instant::now();
-        let mut hosts = self.hosts.lock().unwrap();
+        let mut hosts = crate::state::lock(&self.hosts);
         let host = hosts.entry(key.to_string()).or_default();
         match outcome {
             Outcome::Reached => {
@@ -158,7 +158,7 @@ impl HostGuard {
     /// How long `key` is paused for the user's accounts, if it is.
     pub fn wait(&self, key: &str) -> Option<Duration> {
         let now = Instant::now();
-        let hosts = self.hosts.lock().unwrap();
+        let hosts = crate::state::lock(&self.hosts);
         let host = hosts.get(key)?;
         if let Some(until) = host.blocked_until.filter(|u| *u > now) {
             return Some(until - now);
@@ -173,7 +173,7 @@ impl HostGuard {
     /// The error to show for a failed attempt: after repeated timeouts it
     /// is the firewall warning, otherwise the original error.
     pub fn explain(&self, key: &str, error: AppError) -> AppError {
-        let timeouts = self.hosts.lock().unwrap().get(key).map_or(0, |h| h.timeouts);
+        let timeouts = crate::state::lock(&self.hosts).get(key).map_or(0, |h| h.timeouts);
         if timeouts >= TIMEOUTS_BEFORE_WARNING && classify_error(&error) == Outcome::NoAnswer {
             AppError::HostUnresponsive { wait: self.wait(key).unwrap_or_default() }
         } else {
@@ -241,10 +241,10 @@ mod tests {
         assert!(server.connect(&guard, "1.2.3.4").await.is_err());
         let err = server.connect(&guard, "1.2.3.4").await.unwrap_err();
         assert_eq!(server.connects.get(), 1, "B never reached the network");
-        assert_eq!(
-            err.to_string(),
-            "Mindy pausó las conexiones a mail.example.com para no ser bloqueado por el servidor; reintenta en 1 min"
-        );
+        // Typed, not text: the interface words it in its own language from the kind and detail.
+        assert_eq!(err.kind(), crate::error::ErrorKind::HostPaused);
+        assert_eq!(err.detail().as_deref(), Some("mail.example.com"));
+        assert!(matches!(err, AppError::HostPaused { minutes: 1, .. }), "{err:?}");
         assert_eq!(err.retry_after(), Some(Duration::from_secs(60)));
         // Another host is unaffected.
         assert!(server.connect(&guard, "5.6.7.8").await.is_ok());
@@ -295,21 +295,21 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn three_timeouts_in_a_row_show_the_firewall_warning_and_success_clears_it() {
         let guard = HostGuard::default();
-        let warning = "El servidor no responde. Puede que tu IP esté bloqueada por el firewall del hosting.";
         let server = Server::new(vec![no_answer(), no_answer(), no_answer()]);
         for n in 1..=3 {
             let err = server.connect(&guard, "h").await.unwrap_err();
             if n < 3 {
-                assert_eq!(err.to_string(), format!("Could not reach the server: mail.example.com {NO_ANSWER}"));
+                assert_eq!(err.kind(), crate::error::ErrorKind::Network);
+                assert!(err.to_string().contains(NO_ANSWER), "{err}");
             } else {
-                assert_eq!(err.to_string(), warning);
+                assert_eq!(err.kind(), crate::error::ErrorKind::HostUnresponsive);
             }
             advance(guard.wait("h").unwrap() + Duration::from_secs(1)).await;
         }
         // While paused, the user keeps seeing the warning.
         assert_eq!(server.connect(&guard, "h").await.is_ok(), true); // script exhausted: reachable again
         assert_eq!(guard.wait("h"), None);
-        assert_eq!(guard.hosts.lock().unwrap()["h"].timeouts, 0);
+        assert_eq!(crate::state::lock(&guard.hosts)["h"].timeouts, 0);
     }
 
     #[tokio::test(start_paused = true)]
@@ -323,11 +323,9 @@ mod tests {
         let err = server.connect(&guard, "h").await.unwrap_err();
         assert_eq!(server.connects.get() as usize, MAX_CONNECTS_PER_WINDOW);
         // The oldest connection is 30 min old, so 30 min remain.
-        assert!(
-            err.to_string().ends_with("reintenta en 30 min"),
-            "{err}"
-        );
-        assert!(err.to_string().starts_with("Mindy pausó las conexiones a mail.example.com"));
+        assert_eq!(err.kind(), crate::error::ErrorKind::HostPaused);
+        assert!(matches!(err, AppError::HostPaused { minutes: 30, .. }), "{err:?}");
+        assert_eq!(err.detail().as_deref(), Some("mail.example.com"));
         // Still exhausted shortly before the oldest slot expires.
         advance(Duration::from_secs(29 * 60)).await;
         assert!(server.connect(&guard, "h").await.is_err());

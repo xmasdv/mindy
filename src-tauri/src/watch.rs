@@ -154,7 +154,8 @@ impl Triage for StoreTriage {
             let state = self.app.state::<crate::state::AppState>();
             state.account(&self.account_id).await.map(|a| a.special_folders).unwrap_or_default()
         };
-        let (remaining, errors) = crate::rules::apply_new_mapped(session, &rules, fresh, validity, &lock, progress, &mapping).await;
+        let env = crate::rules::RuleEnv { account_id: &self.account_id, lock: &lock, mapping: &mapping };
+        let (remaining, errors) = crate::rules::apply_new(session, &env, &rules, fresh, validity, progress).await;
         for error in errors {
             crate::logging::log(&self.account_id, "rules", &error);
         }
@@ -284,7 +285,7 @@ impl Watchers {
     /// Records the watcher of an account, cancelling the one it replaces.
     fn register(&self, account_id: &str) -> watch::Receiver<bool> {
         let (stop, cancel) = watch::channel(false);
-        if let Some(old) = self.running.lock().unwrap().insert(account_id.to_string(), stop) {
+        if let Some(old) = crate::state::lock(&self.running).insert(account_id.to_string(), stop) {
             let _ = old.send(true);
         }
         cancel
@@ -292,7 +293,7 @@ impl Watchers {
 
     /// Stops the watcher of an account; it logs out and ends its task.
     pub fn stop(&self, account_id: &str) {
-        if let Some(stop) = self.running.lock().unwrap().remove(account_id) {
+        if let Some(stop) = crate::state::lock(&self.running).remove(account_id) {
             let _ = stop.send(true);
         }
     }
@@ -452,11 +453,11 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
                 let session = bounded(TIMING.op, "connect", app.state::<AppState>().connect(&account)).await?;
                 if every.is_some() {
                     tokio::select! {
-                        r = check_once_with(session, &mut last_seen, &mut validity, TIMING, &triage, &mut retries, &mut on_new) => r.map(|()| Flow::Checked),
+                        r = check_once(session, &mut last_seen, &mut validity, TIMING, &triage, &mut retries, &mut on_new) => r.map(|()| Flow::Checked),
                         _ = cancel.changed() => Ok(Flow::Stop),
                     }
                 } else {
-                    watch_session_with(
+                    watch_session(
                         session,
                         &mut last_seen,
                         &mut validity,
@@ -558,25 +559,10 @@ async fn examine_inbox<S: Stream>(
     Ok((*last_seen.get_or_insert(baseline), mailbox.uid_validity))
 }
 
-/// One interval check: examine INBOX, announce what is above `last_seen`,
-/// and log out. No connection is held between checks.
-#[cfg(test)]
-async fn check_once<S, N>(
-    session: Session<S>,
-    last_seen: &mut Option<u32>,
-    validity: &mut Option<u32>,
-    timing: Timing,
-    on_new: &mut N,
-) -> AppResult<()>
-where
-    S: Stream,
-    N: FnMut(Vec<NewMessage>),
-{
-    check_once_with(session, last_seen, validity, timing, &NoTriage, &mut 0, on_new).await
-}
-
-/// [`check_once`] with the account's rules applied before announcing.
-async fn check_once_with<S, R, N>(
+/// One interval check: examine INBOX, announce what is above `last_seen`
+/// (after the account's rules ran on it), and log out. No connection is held
+/// between checks.
+async fn check_once<S, R, N>(
     mut session: Session<S>,
     last_seen: &mut Option<u32>,
     validity: &mut Option<u32>,
@@ -621,31 +607,8 @@ enum Woken {
 /// IDLE is renewed (DONE + IDLE) at the interval `learner` has learned, so it
 /// ends before the server would close it. A closed IDLE is recorded in
 /// `learner`, which outlives the connection.
-#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-async fn watch_session<S, N, T>(
-    session: Session<S>,
-    last_seen: &mut Option<u32>,
-    validity: &mut Option<u32>,
-    attempt: &mut u32,
-    cancel: &mut watch::Receiver<bool>,
-    wake: &mut watch::Receiver<u64>,
-    learner: &mut IdleLearner,
-    timing: Timing,
-    on_new: &mut N,
-    on_state: &mut T,
-) -> AppResult<()>
-where
-    S: Stream,
-    N: FnMut(Vec<NewMessage>),
-    T: FnMut(WatchState),
-{
-    watch_session_with(session, last_seen, validity, attempt, cancel, wake, learner, timing, &NoTriage, &mut 0, on_new, on_state).await
-}
-
-/// [`watch_session`] with the account's rules applied before announcing.
-#[allow(clippy::too_many_arguments)]
-async fn watch_session_with<S, R, N, T>(
+async fn watch_session<S, R, N, T>(
     mut session: Session<S>,
     last_seen: &mut Option<u32>,
     validity: &mut Option<u32>,
@@ -772,7 +735,8 @@ fn announce_new(app: &AppHandle, account: &Account, messages: Vec<NewMessage>) {
         let sound = app.state::<NotificationSettings>().sound();
         for notice in notifications::plan(&account.email, &messages, locale, sound) {
             // The id lets a click find its message (see shell::notification_clicked).
-            let id = app.state::<crate::shell::NotificationTargets>().register(&account.id, notice.uid);
+            let target = notifications::target_for(&account.id, &notice);
+            let id = app.state::<crate::shell::NotificationTargets>().register(&account.id, target);
             let _ = notifications::show_logged(app, &account.id, id, &notice);
         }
     }
@@ -926,6 +890,8 @@ mod tests {
                     &mut wake,
                     &mut learner,
                     FAST,
+                    &NoTriage,
+                    &mut 0,
                     &mut on_new,
                     &mut on_state,
                 ),
@@ -1007,6 +973,8 @@ mod tests {
             &mut wake,
             learner,
             TIMING,
+            &NoTriage,
+            &mut 0,
             &mut on_new,
             &mut on_state,
         )
@@ -1213,7 +1181,7 @@ mod tests {
         let (mut last_seen, mut validity) = (Some(4), Some(1));
         let mut announced = Vec::new();
         let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
-        check_once(session, &mut last_seen, &mut validity, FAST, &mut on_new).await.unwrap();
+        check_once(session, &mut last_seen, &mut validity, FAST, &NoTriage, &mut 0, &mut on_new).await.unwrap();
         let commands = server.await.unwrap();
         assert_eq!(uids(&announced), [5]);
         assert_eq!(last_seen, Some(5));
@@ -1240,7 +1208,7 @@ mod tests {
             let (mut last_seen, mut validity) = (saved, saved_validity);
             let mut announced = Vec::new();
             let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
-            check_once(session, &mut last_seen, &mut validity, FAST, &mut on_new).await.unwrap();
+            check_once(session, &mut last_seen, &mut validity, FAST, &NoTriage, &mut 0, &mut on_new).await.unwrap();
             let commands = server.await.unwrap();
             let want = format!("UID FETCH 5:* {}", crate::imap::NEW_MAIL_ITEMS);
             assert!(commands.contains(&want), "{commands:?}");
@@ -1257,7 +1225,7 @@ mod tests {
         let session = Client::new(client).login("user", "password").await.unwrap();
         let (mut last_seen, mut validity) = (None, None);
         let mut on_new = |_: Vec<NewMessage>| {};
-        let result = check_once(session, &mut last_seen, &mut validity, FAST, &mut on_new).await;
+        let result = check_once(session, &mut last_seen, &mut validity, FAST, &NoTriage, &mut 0, &mut on_new).await;
         assert!(matches!(result, Err(AppError::Network(_))), "{result:?}");
         server.abort();
     }
@@ -1352,13 +1320,20 @@ mod tests {
         assert_eq!(backoff_delay(u32::MAX), BACKOFF_CAP);
     }
 
-    /// Applies fixed rules, as the store-backed triage does.
-    struct FixedRules(Vec<crate::rules::Rule>);
+    /// Applies fixed rules, as the store-backed triage does (same `RuleEnv`, with the account's mapping).
+    struct FixedRules(Vec<crate::rules::Rule>, crate::model::SpecialFolders);
+
+    impl FixedRules {
+        fn new(rules: Vec<crate::rules::Rule>) -> Self {
+            FixedRules(rules, Default::default())
+        }
+    }
 
     impl Triage for FixedRules {
         async fn triage<S: Stream>(&self, session: &mut Session<S>, validity: Option<u32>, fresh: Vec<NewMessage>, progress: &Progress) -> Vec<NewMessage> {
             let lock = tokio::sync::Mutex::new(());
-            crate::rules::apply_new_tracked(session, &self.0, fresh, validity, &lock, progress).await.0
+            let env = crate::rules::RuleEnv { account_id: "a", lock: &lock, mapping: &self.1 };
+            crate::rules::apply_new(session, &env, &self.0, fresh, validity, progress).await.0
         }
     }
 
@@ -1409,6 +1384,8 @@ mod tests {
                 format!("* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* OK [UIDNEXT 7] next\r\n{tag} OK [READ-WRITE] done\r\n")
             } else if command.starts_with("UID FETCH ") {
                 format!("{}{}{tag} OK fetch\r\n", envelope(5, "bob", "ex.com"), envelope(6, "carol", "ex.com"))
+            } else if command.starts_with("LIST ") {
+                format!("* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Basura\"\r\n{tag} OK list\r\n")
             } else if command == "LOGOUT" {
                 format!("* BYE bye\r\n{tag} OK logout\r\n")
             } else {
@@ -1447,8 +1424,8 @@ mod tests {
             log.lock().unwrap().push("ANNOUNCE".to_string());
             announced.extend(m);
         };
-        let triage = FixedRules(vec![move_bob_rule()]);
-        check_once_with(session, &mut last_seen, &mut validity, FAST, &triage, &mut 0, &mut on_new).await.unwrap();
+        let triage = FixedRules::new(vec![move_bob_rule()]);
+        check_once(session, &mut last_seen, &mut validity, FAST, &triage, &mut 0, &mut on_new).await.unwrap();
         server.await.unwrap();
         let commands = log.lock().unwrap().clone();
         let position = |p: &dyn Fn(&String) -> bool| commands.iter().position(|c| p(c)).unwrap_or_else(|| panic!("{commands:?}"));
@@ -1458,6 +1435,28 @@ mod tests {
         assert!(commands.iter().all(|c| !c.contains("EXPUNGE") && !c.starts_with("UID MOVE 6")), "{commands:?}");
         assert_eq!(uids(&announced), [6], "the moved message is not announced");
         assert_eq!(last_seen, Some(6));
+    }
+
+    #[tokio::test]
+    async fn the_watcher_sends_junk_mail_to_the_folder_the_account_mapped() {
+        // The watcher's triage resolves Junk through the account's manual mapping, never a default.
+        let mut mapping = crate::model::SpecialFolders::default();
+        assert!(mapping.set("junk", Some("Basura".into())));
+        let mut junk_bob = move_bob_rule();
+        junk_bob.actions = vec![crate::rules::Action::Junk];
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (client, server) = tokio::io::duplex(65536);
+        let server = tokio::spawn(serve_rules(server, log.clone()));
+        let session = Client::new(client).login("user", "password").await.unwrap();
+        let (mut last_seen, mut validity) = (Some(4), Some(1));
+        let mut announced = Vec::new();
+        let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
+        let triage = FixedRules(vec![junk_bob], mapping);
+        check_once(session, &mut last_seen, &mut validity, FAST, &triage, &mut 0, &mut on_new).await.unwrap();
+        server.await.unwrap();
+        let commands = log.lock().unwrap().clone();
+        assert!(commands.iter().any(|c| c == "UID MOVE 5 \"Basura\""), "{commands:?}");
+        assert_eq!(uids(&announced), [6], "the junked message is not announced");
     }
 
     #[tokio::test]
@@ -1502,8 +1501,8 @@ mod tests {
         let (mut last_seen, mut validity) = (Some(4), Some(1));
         let mut announced = Vec::new();
         let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
-        let triage = FixedRules(vec![move_bob_rule()]);
-        check_once_with(session, &mut last_seen, &mut validity, FAST, &triage, &mut 0, &mut on_new).await.unwrap();
+        let triage = FixedRules::new(vec![move_bob_rule()]);
+        check_once(session, &mut last_seen, &mut validity, FAST, &triage, &mut 0, &mut on_new).await.unwrap();
         failing.await.unwrap();
         assert_eq!(uids(&announced), [5]);
         assert!(log.lock().unwrap().iter().any(|c| c.starts_with("UID MOVE 5 ")));
@@ -1524,7 +1523,7 @@ mod tests {
         let mut validity = Some(1);
         let mut announced = Vec::new();
         let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
-        let result = check_once_with(session, last_seen, &mut validity, FAST, triage, retries, &mut on_new).await;
+        let result = check_once(session, last_seen, &mut validity, FAST, triage, retries, &mut on_new).await;
         server.abort();
         let commands = log.lock().unwrap().clone();
         (result, announced, commands)
@@ -1556,7 +1555,7 @@ mod tests {
         assert!(result.is_err() && announced.is_empty());
         assert_eq!((last_seen, retries), (Some(4), 1));
         // Next cycle: UID 5 has meanwhile been marked \Deleted (by apply-now), so only 6 is handled.
-        let triage = FixedRules(vec![move_bob_rule()]);
+        let triage = FixedRules::new(vec![move_bob_rule()]);
         let (result, announced, commands) = check(&triage, &mut last_seen, &mut retries, &[5]).await;
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(uids(&announced), [6]);
@@ -1577,7 +1576,7 @@ mod tests {
     #[tokio::test]
     async fn mail_marked_deleted_is_neither_announced_nor_triaged() {
         let (mut last_seen, mut retries) = (Some(4), 0);
-        let triage = FixedRules(vec![move_bob_rule()]);
+        let triage = FixedRules::new(vec![move_bob_rule()]);
         let (result, announced, commands) = check(&triage, &mut last_seen, &mut retries, &[5]).await;
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(uids(&announced), [6]);
@@ -1597,7 +1596,7 @@ mod tests {
         let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
         let slow = Timing { op: Duration::from_secs(30), ..FAST };
         let outcome =
-            tokio::time::timeout(Duration::from_millis(100), check_once_with(session, &mut last_seen, &mut validity, slow, &Hanging, &mut 0, &mut on_new)).await;
+            tokio::time::timeout(Duration::from_millis(100), check_once(session, &mut last_seen, &mut validity, slow, &Hanging, &mut 0, &mut on_new)).await;
         server.abort();
         assert!(outcome.is_err(), "the check was cancelled");
         assert!(announced.is_empty());

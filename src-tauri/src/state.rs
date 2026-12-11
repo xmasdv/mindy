@@ -21,6 +21,20 @@ use crate::store::AccountStore;
 /// A whole connect (TCP, TLS, login) that takes longer counts as no answer.
 const CONNECT_LIMIT: Duration = Duration::from_secs(45);
 
+/// The default limit for one operation on an account's session, the wait for
+/// the session and a reconnect included. When it fires the session is
+/// evicted (see [`run_bounded`]); callers with slower or faster work pass
+/// their own limit through `with_session_for` / `with_session_once_for`.
+pub const OP_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Locks a std mutex, taking the data back if a panicking holder poisoned it:
+/// the data these mutexes guard (maps, counters) stays consistent between
+/// statements, so poisoning must not turn into a second panic. The one helper
+/// used everywhere instead of `lock().unwrap()`.
+pub fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn trimmed(server: crate::model::ServerConfig) -> crate::model::ServerConfig {
     crate::model::ServerConfig { host: server.host.trim().to_string(), ..server }
 }
@@ -33,6 +47,8 @@ pub struct AppState {
     secret_store: Arc<dyn SecretStore>,
     sessions: std::sync::Mutex<HashMap<String, SessionSlot>>,
     tokens: Mutex<HashMap<String, AccessToken>>,
+    /// One lock per account so concurrent callers share a single token refresh.
+    refreshing: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     guard: HostGuard,
 }
 
@@ -94,6 +110,41 @@ where
     }
 }
 
+/// [`run_on_session`] under the central time limit: waiting for the slot, a
+/// reconnect and the operation together may take at most `limit`. When it
+/// runs out while holding the session the session is EVICTED (the slot is
+/// emptied), because the operation was cut off in the middle of an exchange
+/// and the stream may hold half-read responses that would desynchronise the
+/// next command; the next operation reconnects. Failing to even get the slot in
+/// time evicts nothing (somebody else owns that session).
+async fn run_bounded<'c, S, T, C, P, F>(
+    slot: &Mutex<Option<S>>,
+    limit: Duration,
+    connect: C,
+    probe: P,
+    op: F,
+    replay: Replay,
+) -> AppResult<T>
+where
+    C: FnMut() -> BoxFuture<'c, AppResult<S>>,
+    P: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<()>>,
+    F: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<T>>,
+{
+    let started = tokio::time::Instant::now();
+    let Ok(mut guard) = tokio::time::timeout(limit, slot.lock()).await else {
+        return Err(AppError::Timeout);
+    };
+    let left = limit.saturating_sub(started.elapsed());
+    let outcome = tokio::time::timeout(left, run_on_session(&mut guard, connect, probe, op, replay)).await;
+    match outcome {
+        Ok(result) => result,
+        Err(_) => {
+            *guard = None;
+            Err(AppError::Timeout)
+        }
+    }
+}
+
 impl AppState {
     pub fn new(store: AccountStore, accounts: Vec<Account>, secret_store: Arc<dyn SecretStore>) -> Self {
         Self {
@@ -102,6 +153,7 @@ impl AppState {
             secret_store,
             sessions: Default::default(),
             tokens: Default::default(),
+            refreshing: Default::default(),
             guard: HostGuard::default(),
         }
     }
@@ -261,7 +313,8 @@ impl AppState {
     /// in again with its current settings.
     async fn drop_connections(&self, account_id: &str) {
         self.tokens.lock().await.remove(account_id);
-        let slot = self.sessions.lock().unwrap().remove(account_id);
+        lock(&self.refreshing).remove(account_id);
+        let slot = lock(&self.sessions).remove(account_id);
         if let Some(slot) = slot {
             if let Some(mut session) = slot.lock().await.take() {
                 let _ = session.logout().await;
@@ -320,28 +373,46 @@ impl AppState {
                 AppError::Auth("No saved password; remove the account and add it again".into())
             }),
             AuthMethod::GoogleOauth => {
-                let mut tokens = self.tokens.lock().await;
-                if let Some(token) = tokens.get(&account.id).filter(|t| t.is_valid()) {
-                    return Ok(Credential::Bearer(token.token.clone()));
-                }
-                let refresh_token = secret.ok_or_else(|| {
-                    AppError::Auth("Google sign-in expired; remove the account and add it again".into())
-                })?;
-                let token = oauth::refresh(&GoogleClient::from_env()?, &refresh_token).await?;
-                let bearer = token.token.clone();
-                tokens.insert(account.id.clone(), token);
+                let bearer = self
+                    .bearer(&account.id, || async move {
+                        let refresh_token = secret.ok_or_else(|| {
+                            AppError::Auth("Google sign-in expired; remove the account and add it again".into())
+                        })?;
+                        oauth::refresh(&GoogleClient::from_env()?, &refresh_token).await
+                    })
+                    .await?;
                 Ok(Credential::Bearer(bearer))
             }
         }
     }
 
+    /// The account's valid access token, calling `refresh` only when there is
+    /// none. The refresh is single-flight per account (callers that arrive
+    /// meanwhile wait for it and reuse its token) and the shared `tokens` map
+    /// is NOT locked while it runs, so one slow token endpoint never stalls
+    /// the other accounts.
+    async fn bearer<F, Fut>(&self, account_id: &str, refresh: F) -> AppResult<String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = AppResult<AccessToken>>,
+    {
+        if let Some(token) = self.tokens.lock().await.get(account_id).filter(|t| t.is_valid()) {
+            return Ok(token.token.clone());
+        }
+        let flight = lock(&self.refreshing).entry(account_id.to_string()).or_default().clone();
+        let _single = flight.lock().await;
+        // Another caller may have refreshed while this one waited its turn.
+        if let Some(token) = self.tokens.lock().await.get(account_id).filter(|t| t.is_valid()) {
+            return Ok(token.token.clone());
+        }
+        let token = refresh().await?;
+        let bearer = token.token.clone();
+        self.tokens.lock().await.insert(account_id.to_string(), token);
+        Ok(bearer)
+    }
+
     fn slot(&self, account_id: &str) -> SessionSlot {
-        self.sessions
-            .lock()
-            .unwrap()
-            .entry(account_id.to_string())
-            .or_default()
-            .clone()
+        lock(&self.sessions).entry(account_id.to_string()).or_default().clone()
     }
 
     /// Opens a new, independent IMAP session (never the shared cached one).
@@ -390,33 +461,50 @@ impl AppState {
 
     /// Runs a read or idempotent operation on the account's IMAP session. A
     /// broken session is dropped, reopened once, and the operation retried
-    /// once.
+    /// once. Bounded by [`OP_TIMEOUT`].
     pub async fn with_session<T, F>(&self, account_id: &str, op: F) -> AppResult<T>
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
-        self.run(account_id, op, Replay::Allowed).await
+        self.run(account_id, op, Replay::Allowed, OP_TIMEOUT).await
+    }
+
+    /// [`with_session`](Self::with_session) with another time limit.
+    pub async fn with_session_for<T, F>(&self, account_id: &str, limit: Duration, op: F) -> AppResult<T>
+    where
+        F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
+    {
+        self.run(account_id, op, Replay::Allowed, limit).await
     }
 
     /// Runs an operation that must not happen twice, such as a move, delete,
     /// or append. A cached session that no longer answers is replaced before
-    /// starting; once the operation has begun it is never repeated.
+    /// starting; once the operation has begun it is never repeated. Bounded by
+    /// [`OP_TIMEOUT`].
     pub async fn with_session_once<T, F>(&self, account_id: &str, op: F) -> AppResult<T>
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
-        self.run(account_id, op, Replay::Never).await
+        self.run(account_id, op, Replay::Never, OP_TIMEOUT).await
     }
 
-    async fn run<T, F>(&self, account_id: &str, op: F, replay: Replay) -> AppResult<T>
+    /// [`with_session_once`](Self::with_session_once) with another time limit.
+    pub async fn with_session_once_for<T, F>(&self, account_id: &str, limit: Duration, op: F) -> AppResult<T>
+    where
+        F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
+    {
+        self.run(account_id, op, Replay::Never, limit).await
+    }
+
+    async fn run<T, F>(&self, account_id: &str, op: F, replay: Replay, limit: Duration) -> AppResult<T>
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
         let account = self.account(account_id).await?;
         let slot = self.slot(account_id);
-        let mut guard = slot.lock().await;
-        run_on_session(
-            &mut guard,
+        run_bounded(
+            &*slot,
+            limit,
             || Box::pin(self.connect(&account)),
             |s| Box::pin(async move { s.noop().await.map_err(AppError::from) }),
             op,
@@ -966,6 +1054,90 @@ mod tests {
         assert_eq!(c.runs.load(Ordering::SeqCst), 1);
         assert_eq!(c.connects.load(Ordering::SeqCst), 0);
         assert!(slot.is_some());
+    }
+
+    #[test]
+    fn operations_have_a_central_default_limit_of_one_minute() {
+        assert_eq!(OP_TIMEOUT, Duration::from_secs(60));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hung_operation_times_out_evicts_the_session_and_the_next_one_reconnects() {
+        let c = counters();
+        let slot = Mutex::new(Some(FakeSession { alive: true }));
+        // The server stops answering in the middle of an exchange.
+        let hung: AppResult<u32> = run_bounded(
+            &slot,
+            OP_TIMEOUT,
+            || {
+                c.connects.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Ok(FakeSession { alive: true }) })
+            },
+            |_s| Box::pin(async { Ok(()) }),
+            |_s| Box::pin(std::future::pending()),
+            Replay::Allowed,
+        )
+        .await;
+        assert!(matches!(hung, Err(AppError::Timeout)), "{hung:?}");
+        assert_eq!(hung.unwrap_err().kind(), crate::error::ErrorKind::Timeout);
+        assert!(slot.lock().await.is_none(), "the half-read session must not be reused");
+        assert_eq!(c.connects.load(Ordering::SeqCst), 0);
+        // The next operation opens a fresh session and works.
+        let next: AppResult<u32> = run_bounded(
+            &slot,
+            OP_TIMEOUT,
+            || {
+                c.connects.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Ok(FakeSession { alive: true }) })
+            },
+            |_s| Box::pin(async { Ok(()) }),
+            |_s| Box::pin(async { Ok(7) }),
+            Replay::Allowed,
+        )
+        .await;
+        assert_eq!(next.unwrap(), 7);
+        assert_eq!(c.connects.load(Ordering::SeqCst), 1);
+        assert!(slot.lock().await.is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_too_long_for_a_busy_session_times_out_without_evicting_it() {
+        let slot = Mutex::new(Some(FakeSession { alive: true }));
+        let busy = slot.lock().await; // another operation owns the session
+        let waited: AppResult<u32> = run_bounded(
+            &slot,
+            Duration::from_secs(5),
+            || Box::pin(async { Ok(FakeSession { alive: true }) }),
+            |_s| Box::pin(async { Ok(()) }),
+            |_s| Box::pin(async { Ok(1) }),
+            Replay::Allowed,
+        )
+        .await;
+        assert!(matches!(waited, Err(AppError::Timeout)), "{waited:?}");
+        drop(busy);
+        assert!(slot.lock().await.is_some(), "the owner's session is untouched");
+    }
+
+    #[tokio::test]
+    async fn the_token_refresh_does_not_hold_the_tokens_lock_and_is_single_flight() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let calls = AtomicUsize::new(0);
+        let refresh = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let state = &state;
+            async move {
+                // The shared map stays free while the (slow) network call runs.
+                assert!(state.tokens.try_lock().is_ok(), "tokens locked during the refresh");
+                tokio::task::yield_now().await;
+                Ok(AccessToken { token: "fresh".into(), expires_at: std::time::Instant::now() + Duration::from_secs(600) })
+            }
+        };
+        let (a, b) = tokio::join!(state.bearer("a1", refresh), state.bearer("a1", refresh));
+        assert_eq!((a.unwrap().as_str(), b.unwrap().as_str()), ("fresh", "fresh"));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "the second caller reused the first one's token");
+        // A valid cached token needs no refresh at all.
+        assert_eq!(state.bearer("a1", || async { panic!("must not refresh") }).await.unwrap(), "fresh");
     }
 
     #[tokio::test]

@@ -54,16 +54,16 @@ pub struct MemoryStore(Mutex<HashMap<String, String>>);
 
 impl SecretStore for MemoryStore {
     fn get(&self, account_id: &str) -> AppResult<Option<String>> {
-        Ok(self.0.lock().unwrap().get(account_id).cloned())
+        Ok(crate::state::lock(&self.0).get(account_id).cloned())
     }
 
     fn set(&self, account_id: &str, secret: &str) -> AppResult<()> {
-        self.0.lock().unwrap().insert(account_id.into(), secret.into());
+        crate::state::lock(&self.0).insert(account_id.into(), secret.into());
         Ok(())
     }
 
     fn delete(&self, account_id: &str) -> AppResult<()> {
-        self.0.lock().unwrap().remove(account_id);
+        crate::state::lock(&self.0).remove(account_id);
         Ok(())
     }
 }

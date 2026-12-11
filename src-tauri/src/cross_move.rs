@@ -16,11 +16,14 @@ use serde::Serialize;
 
 use crate::drafts::{append_message, Stream};
 use crate::error::{AppError, AppResult};
+use crate::imap::select_bound;
+use crate::message_ref::FolderRef;
 
 /// Largest message copied between accounts (it is held in memory).
 pub const MAX_MESSAGE_BYTES: u32 = 50 * 1024 * 1024;
 
 pub const NO_UIDPLUS: &str = "copied but original kept because the server lacks UIDPLUS";
+/// The reason shown for the messages not attempted once the source folder turned out to be another generation.
 pub const STALE_FOLDER: &str = "The folder changed on the server since the list was loaded. Refresh the list and try again.";
 const FOLDER_CHANGED: &str = "copied but original kept because the source folder changed";
 
@@ -67,30 +70,20 @@ pub enum Removal {
 }
 
 pub fn too_large(size: u32) -> AppError {
-    AppError::Invalid(format!(
+    AppError::TooLarge(format!(
         "This message is {:.1} MB; moving between accounts is limited to {} MB.",
         f64::from(size) / (1024.0 * 1024.0),
         MAX_MESSAGE_BYTES / (1024 * 1024)
     ))
 }
 
-/// Reads one message without marking it read. Refuses (before any fetch) when
-/// the folder is not the generation the list was read from, and refuses
-/// oversized or unsized messages before downloading them. Only FETCH
-/// responses for the requested UID are used.
-pub async fn read_source<S: Stream>(
-    session: &mut Session<S>,
-    folder: &str,
-    uid: u32,
-    expected_uid_validity: u32,
-) -> AppResult<SourceMessage> {
-    let mailbox = session.examine(folder).await?;
-    let uid_validity = mailbox
-        .uid_validity
-        .ok_or_else(|| AppError::Imap("The folder has no UIDVALIDITY".into()))?;
-    if uid_validity != expected_uid_validity {
-        return Err(AppError::Invalid(STALE_FOLDER.into()));
-    }
+/// Reads one message without marking it read. Refuses (before any fetch, with
+/// [`AppError::StaleFolder`]) when the folder is not the generation the list
+/// was read from, and refuses oversized or unsized messages before downloading
+/// them. Only FETCH responses for the requested UID are used.
+pub async fn read_source<S: Stream>(session: &mut Session<S>, folder: &FolderRef, uid: u32) -> AppResult<SourceMessage> {
+    select_bound(session, folder, false).await?;
+    let uid_validity = folder.uid_validity;
     let metas: Vec<_> = session
         .uid_fetch(uid.to_string(), "(FLAGS INTERNALDATE RFC822.SIZE)")
         .await?
@@ -169,17 +162,19 @@ async fn run_checked<S: Stream>(session: &mut Session<S>, command: String) -> Ap
     }
 }
 
-/// Removes the source copy by UID, only with UIDPLUS and an unchanged UIDVALIDITY.
-/// A refused STORE leaves the original untouched (an `Imap` error); a refused
-/// EXPUNGE leaves it marked deleted (`MarkedDeleted`); a broken connection is a
-/// `Network` error whose outcome is unknown.
-pub async fn remove_source<S: Stream>(session: &mut Session<S>, folder: &str, uid: u32, uid_validity: u32) -> AppResult<Removal> {
+/// Removes the source copy by UID, only with UIDPLUS and an unchanged UIDVALIDITY
+/// (checked by [`select_bound`]; the copy already exists, so another generation
+/// keeps the original instead of failing). A refused STORE leaves the original
+/// untouched (an `Imap` error); a refused EXPUNGE leaves it marked deleted
+/// (`MarkedDeleted`); a broken connection is a `Network` error whose outcome is unknown.
+pub async fn remove_source<S: Stream>(session: &mut Session<S>, folder: &FolderRef, uid: u32) -> AppResult<Removal> {
     if !session.capabilities().await?.has_str("UIDPLUS") {
         return Ok(Removal::Kept(NO_UIDPLUS));
     }
-    let mailbox = session.select(folder).await?;
-    if mailbox.uid_validity != Some(uid_validity) {
-        return Ok(Removal::Kept(FOLDER_CHANGED));
+    match select_bound(session, folder, true).await {
+        Ok(_) => {}
+        Err(AppError::StaleFolder) => return Ok(Removal::Kept(FOLDER_CHANGED)),
+        Err(e) => return Err(e),
     }
     run_checked(session, format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)")).await?;
     match run_checked(session, format!("UID EXPUNGE {uid}")).await {
@@ -252,6 +247,10 @@ mod tests {
 
     const BODY: &[u8] = b"Subject: x\r\n\r\nbody";
 
+    fn fref(folder: &str, validity: u32) -> FolderRef {
+        FolderRef { account_id: "a".into(), folder: folder.into(), uid_validity: validity }
+    }
+
     impl Script {
         fn new(caps: &'static str) -> Self {
             Script { caps, size: BODY.len() as u32, refuse_append: false, validity: 3, meta_uid: 7, omit_size: false, body_uid: 7, unsolicited: "", refuse: "", drop_on: "" }
@@ -313,11 +312,11 @@ mod tests {
     async fn run(src: Script, dst: Script) -> (MoveResult, Vec<String>, Vec<String>) {
         let (mut s, sh) = spawn(src).await;
         let (mut d, dh) = spawn(dst).await;
-        let result = match read_source(&mut s, "INBOX", 7, 3).await {
+        let result = match read_source(&mut s, &fref("INBOX", 3), 7).await {
             Err(e) => failed_read(7, &e),
             Ok(message) => match store_copy(&mut d, "Archive", &message).await {
                 Err(e) => failed(7, &e),
-                Ok(()) => after_removal(7, remove_source(&mut s, "INBOX", 7, message.uid_validity).await),
+                Ok(()) => after_removal(7, remove_source(&mut s, &fref("INBOX", message.uid_validity), 7).await),
             },
         };
         (result, finish(s, sh).await, finish(d, dh).await)
@@ -367,7 +366,7 @@ mod tests {
     #[tokio::test]
     async fn changed_uidvalidity_keeps_the_original() {
         let (mut s, sh) = spawn(Script::new("UIDPLUS")).await;
-        let removal = remove_source(&mut s, "INBOX", 7, 99).await.unwrap();
+        let removal = remove_source(&mut s, &fref("INBOX", 99), 7).await.unwrap();
         assert_eq!(removal, Removal::Kept(FOLDER_CHANGED));
         let src = finish(s, sh).await;
         assert!(src.iter().all(|c| !c.contains("STORE") && !c.contains("EXPUNGE")));
@@ -380,7 +379,7 @@ mod tests {
         assert_eq!(result.status, MoveStatus::Failed);
         assert_eq!(
             result.reason.as_deref(),
-            Some("This message is 50.0 MB; moving between accounts is limited to 50 MB.")
+            Some("Too large: This message is 50.0 MB; moving between accounts is limited to 50 MB.")
         );
         assert_eq!(src, ["EXAMINE \"INBOX\"", "UID FETCH 7 (FLAGS INTERNALDATE RFC822.SIZE)"]);
         assert!(dst.is_empty());
@@ -443,8 +442,8 @@ mod tests {
     #[tokio::test]
     async fn another_folder_generation_is_refused_before_any_fetch_or_append() {
         let (mut s, sh) = spawn(Script { validity: 4, ..Script::new("UIDPLUS") }).await;
-        let err = read_source(&mut s, "INBOX", 7, 3).await.unwrap_err();
-        assert_eq!(err.to_string(), STALE_FOLDER);
+        let err = read_source(&mut s, &fref("INBOX", 3), 7).await.unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::StaleFolder);
         assert_eq!(finish(s, sh).await, ["EXAMINE \"INBOX\""]);
     }
 

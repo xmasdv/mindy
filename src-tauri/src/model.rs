@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
+pub use crate::message_ref::MessageRef;
 
 /// How a mail server connection is secured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,13 +257,15 @@ pub struct FolderStatus {
     pub total: u32,
 }
 
-/// Message count and UIDVALIDITY of a folder at one moment.
+/// What the "empty folder" confirmation is bound to: the folder generation
+/// (`uidValidity`) and the highest UID (`maxUid`) at confirmation time. The
+/// server never reports a folder without UIDVALIDITY here, so both are required.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderSnapshot {
     pub count: u32,
-    /// `None` when the server did not report one (emptying is then refused).
-    pub uid_validity: Option<u32>,
+    pub uid_validity: u32,
+    pub max_uid: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -301,8 +304,10 @@ pub enum RemoteImages {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDetail {
-    pub uid: u32,
-    pub folder: String,
+    /// The message's identity (`accountId`, `folder`, `uidValidity`, `uid`), flattened
+    /// into the object so the interface keeps one ref with the content it read.
+    #[serde(flatten)]
+    pub message: MessageRef,
     pub subject: String,
     pub from: Vec<Address>,
     pub to: Vec<Address>,
@@ -354,16 +359,10 @@ pub struct OutgoingMessage {
     pub draft: Option<DraftRef>,
 }
 
-/// A draft on the server. The UID alone is meaningless: it only identifies a
-/// message within one account's folder while UIDVALIDITY is unchanged.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DraftRef {
-    pub account_id: String,
-    pub folder: String,
-    pub uid: u32,
-    pub uid_validity: u32,
-}
+/// A draft on the server: a message ref into the account's Drafts folder (the
+/// UID alone is meaningless, it only identifies a message while UIDVALIDITY is
+/// unchanged).
+pub type DraftRef = MessageRef;
 
 /// A file on disk to attach.
 #[derive(Debug, Clone, Deserialize)]
@@ -379,14 +378,13 @@ pub struct AttachmentFile {
     pub size: u64,
 }
 
-/// Attachments to carry over when forwarding.
+/// Attachments to carry over when forwarding: the original message (bound to
+/// its folder generation, so another message is never forwarded by mistake)
+/// and the attachment indexes as reported by `get_message`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForwardAttachments {
-    pub account_id: String,
-    pub folder: String,
-    pub uid: u32,
-    /// Attachment indexes as reported by `get_message`.
+    pub message: MessageRef,
     pub indexes: Vec<usize>,
 }
 

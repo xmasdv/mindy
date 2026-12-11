@@ -43,7 +43,7 @@ impl Language {
         Self { path, locale: Mutex::new(locale) }
     }
 
-    pub fn read(&self) -> Locale { *self.locale.lock().unwrap() }
+    pub fn read(&self) -> Locale { *crate::state::lock(&self.locale) }
 
     pub fn set(&self, value: &str) -> AppResult<()> {
         let locale = match value {
@@ -51,7 +51,7 @@ impl Language {
             "es-419" => Locale::Es419,
             _ => return Err(AppError::Invalid("Unsupported language".into())),
         };
-        let mut current = self.locale.lock().unwrap();
+        let mut current = crate::state::lock(&self.locale);
         let json = serde_json::to_vec_pretty(&Settings { locale })
             .map_err(|e| AppError::Storage(e.to_string()))?;
         crate::store::write_atomic(&self.path, &json)?;

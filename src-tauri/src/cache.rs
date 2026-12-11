@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::keychain::SecretStore;
+use crate::message_ref::{FolderRef, MessageRef};
 use crate::model::{Address, MessageSummary};
 use crate::store::write_atomic;
 
@@ -480,7 +481,9 @@ impl CacheStore {
                 if !pending.accounts.iter().any(|a| a == account_id) {
                     pending.accounts.push(account_id.to_string());
                 }
-                let _ = self.write_pending(&pending);
+                if let Err(pending_error) = self.write_pending(&pending) {
+                    crate::logging::log(account_id, "header-index", &format!("could not record the file for a retry at the next start: {pending_error}"));
+                }
                 Err(AppError::Storage(format!(
                     "the local header index of the removed account could not be deleted ({e}); it will be retried at the next start"
                 )))
@@ -571,7 +574,9 @@ impl CacheStore {
             Some(true) => data.folders.get(folder).cloned(),
             Some(false) => {
                 data.folders.remove(folder);
-                let _ = self.write(account_id, &data);
+                if let Err(e) = self.write(account_id, &data) {
+                    crate::logging::log(account_id, "header-index", &format!("could not discard the stale rows of {folder}: {e}"));
+                }
                 None
             }
             None => None,
@@ -603,32 +608,34 @@ impl CacheStore {
         self.write(account_id, &data)
     }
 
-    /// Changes an existing folder index in place. Does nothing while off or
-    /// when the folder is not cached.
-    fn update_folder(&self, account_id: &str, folder: &str, change: impl FnOnce(&mut FolderIndex)) -> AppResult<()> {
+    /// Changes an existing folder index in place. The index is keyed by the
+    /// folder AND its UIDVALIDITY: a change meant for another generation of
+    /// the folder (its UIDs are other messages) touches nothing. Does nothing
+    /// while off or when the folder is not cached.
+    fn update_folder(&self, folder: &FolderRef, change: impl FnOnce(&mut FolderIndex)) -> AppResult<()> {
         let _guard = self.guard();
-        if !self.active() || self.is_removed(account_id) {
+        if !self.active() || self.is_removed(&folder.account_id) {
             return Ok(());
         }
-        let mut data = self.read(account_id)?;
-        match data.folders.get_mut(folder) {
-            Some(index) => change(index),
-            None => return Ok(()),
+        let mut data = self.read(&folder.account_id)?;
+        match data.folders.get_mut(&folder.folder) {
+            Some(index) if index.uid_validity == folder.uid_validity => change(index),
+            _ => return Ok(()),
         }
-        self.write(account_id, &data)
+        self.write(&folder.account_id, &data)
     }
 
     /// Messages were deleted or moved out of the folder.
-    pub fn forget_messages(&self, account_id: &str, folder: &str, uids: &[u32]) -> AppResult<()> {
-        self.update_folder(account_id, folder, |i| i.remove(uids))
+    pub fn forget_messages(&self, folder: &FolderRef, uids: &[u32]) -> AppResult<()> {
+        self.update_folder(folder, |i| i.remove(uids))
     }
 
-    pub fn set_flag(&self, account_id: &str, folder: &str, uids: &[u32], flag: &str, enabled: bool) -> AppResult<()> {
-        self.update_folder(account_id, folder, |i| i.set_flag(uids, flag, enabled))
+    pub fn set_flag(&self, folder: &FolderRef, uids: &[u32], flag: &str, enabled: bool) -> AppResult<()> {
+        self.update_folder(folder, |i| i.set_flag(uids, flag, enabled))
     }
 
-    pub fn opened(&self, account_id: &str, folder: &str, uid: u32) -> AppResult<()> {
-        self.update_folder(account_id, folder, |i| i.opened(uid))
+    pub fn opened(&self, message: &MessageRef) -> AppResult<()> {
+        self.update_folder(&message.folder_ref(), |i| i.opened(message.uid))
     }
 }
 
@@ -689,6 +696,14 @@ mod tests {
 
     fn uids(index: &FolderIndex) -> Vec<u32> {
         index.messages.iter().map(|m| m.uid).collect()
+    }
+
+    fn fr_in(account: &str, folder: &str, validity: u32) -> FolderRef {
+        FolderRef { account_id: account.into(), folder: folder.into(), uid_validity: validity }
+    }
+
+    fn fr(account: &str, validity: u32) -> FolderRef {
+        fr_in(account, "INBOX", validity)
     }
 
     fn file(dir: &TempDir, account: &str) -> PathBuf {
@@ -901,18 +916,37 @@ mod tests {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
         store.store_folder("acc-1", "INBOX", index(1, &[1, 2, 3])).unwrap();
-        store.set_flag("acc-1", "INBOX", &[1, 2], "seen", true).unwrap();
-        store.set_flag("acc-1", "INBOX", &[2], "flagged", true).unwrap();
-        store.set_flag("acc-1", "INBOX", &[3], "answered", true).unwrap();
-        store.set_flag("acc-1", "INBOX", &[3], "bogus", true).unwrap();
-        store.forget_messages("acc-1", "INBOX", &[1]).unwrap();
-        store.opened("acc-1", "INBOX", 3).unwrap();
-        store.forget_messages("acc-1", "Nowhere", &[1]).unwrap();
+        store.set_flag(&fr("acc-1", 1), &[1, 2], "seen", true).unwrap();
+        store.set_flag(&fr("acc-1", 1), &[2], "flagged", true).unwrap();
+        store.set_flag(&fr("acc-1", 1), &[3], "answered", true).unwrap();
+        store.set_flag(&fr("acc-1", 1), &[3], "bogus", true).unwrap();
+        store.forget_messages(&fr("acc-1", 1), &[1]).unwrap();
+        store.opened(&fr("acc-1", 1).message(3)).unwrap();
+        store.forget_messages(&fr_in("acc-1", "Nowhere", 1), &[1]).unwrap();
 
         let rows = store.snapshot("acc-1", "INBOX").unwrap().messages;
         assert_eq!(rows.iter().map(|m| m.uid).collect::<Vec<_>>(), vec![3, 2]);
         assert!(rows[0].answered && rows[0].seen);
         assert!(rows[1].seen && rows[1].flagged && !rows[1].answered);
+    }
+
+    #[test]
+    fn changes_meant_for_another_generation_of_the_folder_touch_nothing() {
+        let dir = TempDir::new();
+        let store = CacheStore::new(&dir.0, keys(7));
+        store.store_folder("acc-1", "INBOX", index(1, &[1, 2])).unwrap();
+        // UIDVALIDITY 2: these UIDs are other messages than the cached ones.
+        store.set_flag(&fr("acc-1", 2), &[1, 2], "seen", true).unwrap();
+        store.forget_messages(&fr("acc-1", 2), &[2]).unwrap();
+        store.opened(&fr("acc-1", 2).message(1)).unwrap();
+        let rows = store.snapshot("acc-1", "INBOX").unwrap().messages;
+        assert_eq!(rows.iter().map(|m| m.uid).collect::<Vec<_>>(), vec![2, 1]);
+        assert!(rows.iter().all(|m| !m.seen));
+        // The same calls on the cached generation apply.
+        store.set_flag(&fr("acc-1", 1), &[1], "seen", true).unwrap();
+        store.forget_messages(&fr("acc-1", 1), &[2]).unwrap();
+        let rows = store.snapshot("acc-1", "INBOX").unwrap().messages;
+        assert_eq!(rows.iter().map(|m| (m.uid, m.seen)).collect::<Vec<_>>(), vec![(1, true)]);
     }
 
     #[test]
@@ -935,7 +969,7 @@ mod tests {
         store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
         store.remove_account("acc-1").unwrap();
         store.store_folder("acc-1", "INBOX", index(1, &[1, 2])).unwrap();
-        store.set_flag("acc-1", "INBOX", &[1], "seen", true).unwrap();
+        store.set_flag(&fr("acc-1", 1), &[1], "seen", true).unwrap();
         assert!(!file(&dir, "acc-1").exists());
     }
 
@@ -995,7 +1029,7 @@ mod tests {
         assert!(store.handle("acc-1").is_none());
 
         store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
-        store.set_flag("acc-1", "INBOX", &[1], "seen", true).unwrap();
+        store.set_flag(&fr("acc-1", 1), &[1], "seen", true).unwrap();
         assert!(!dir.0.join(DIR_NAME).exists(), "nothing is written while off");
         assert_eq!(store.snapshot("acc-1", "INBOX"), None);
         assert_eq!(store.folder("acc-1", "INBOX", 1), None);
@@ -1021,7 +1055,7 @@ mod tests {
         assert!(first.enabled(), "the first instance has not noticed yet");
 
         first.store_folder("acc-1", "INBOX", index(1, &[1, 2])).unwrap();
-        first.set_flag("acc-1", "INBOX", &[1], "seen", true).unwrap();
+        first.set_flag(&fr("acc-1", 1), &[1], "seen", true).unwrap();
         assert!(!dir.0.join(DIR_NAME).exists(), "its write was refused");
         assert!(!first.enabled(), "and it now knows the index is off");
     }
@@ -1041,7 +1075,7 @@ mod tests {
                     while !stop.load(Ordering::SeqCst) {
                         round += 1;
                         let _ = store.store_folder(&format!("acc-{n}"), "INBOX", index(1, &[round]));
-                        let _ = store.set_flag(&format!("acc-{n}"), "INBOX", &[round], "seen", true);
+                        let _ = store.set_flag(&fr(&format!("acc-{n}"), 1), &[round], "seen", true);
                     }
                 })
             })

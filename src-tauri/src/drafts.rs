@@ -236,8 +236,9 @@ async fn find_by_message_id<S: Stream>(session: &mut Session<S>, folder: &str, m
 }
 
 /// Flags and expunges exactly one UID, and only when the server supports UID
-/// EXPUNGE, the folder is the given one and its UIDVALIDITY is unchanged. A
-/// mailbox-wide EXPUNGE could delete other clients' messages.
+/// EXPUNGE and the folder is the given one. Its UIDVALIDITY is checked by
+/// `select_bound` (a changed one is [`AppError::StaleFolder`], nothing is
+/// changed). A mailbox-wide EXPUNGE could delete other clients' messages.
 async fn delete_in<S: Stream>(session: &mut Session<S>, folder: &str, draft: &DraftRef) -> AppResult<bool> {
     if draft.uid == 0 || draft.folder != folder {
         return Ok(false);
@@ -245,19 +246,16 @@ async fn delete_in<S: Stream>(session: &mut Session<S>, folder: &str, draft: &Dr
     if !session.capabilities().await?.has_str("UIDPLUS") {
         return Ok(false);
     }
-    let mailbox = session.select(folder).await?;
-    if mailbox.uid_validity != Some(draft.uid_validity) {
-        return Ok(false);
-    }
+    imap::select_bound(session, &draft.folder_ref(), true).await?;
     let uid = draft.uid;
     session.run_command_and_check_ok(format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)")).await?;
     let _: Vec<_> = futures::TryStreamExt::try_collect(session.uid_expunge(uid.to_string()).await?).await?;
     Ok(true)
 }
 
-/// Deletes one draft. Refuses (error) one that belongs to another account, and
-/// returns false when it was kept for safety (no UIDPLUS, other folder, or the
-/// folder's UIDVALIDITY changed).
+/// Deletes one draft. Refuses (error) one that belongs to another account or
+/// whose folder generation changed ([`AppError::StaleFolder`]), and returns
+/// false when it was kept for safety (no UIDPLUS, or another folder).
 pub async fn delete_draft<S: Stream>(session: &mut Session<S>, account_id: &str, draft: &DraftRef) -> AppResult<bool> {
     if draft.account_id != account_id {
         return Err(AppError::Invalid("That draft belongs to another account; it was kept.".into()));
@@ -274,45 +272,33 @@ pub async fn delete_draft_in<S: Stream>(session: &mut Session<S>, folder: &str, 
     delete_in(session, folder, draft).await
 }
 
-/// Fetches a draft from this account's Drafts folder, recording where it lives.
-pub async fn read_draft<S: Stream>(
-    session: &mut Session<S>,
-    account_id: &str,
-    uid: u32,
-    allow_remote_images: bool,
-    trusted: &[String],
-) -> AppResult<DraftDetail> {
-    let folder = drafts_folder(session).await?;
-    read_draft_in(session, &folder, account_id, uid, allow_remote_images, trusted).await
-}
-
-/// [`read_draft`] from an already resolved Drafts folder.
+/// Fetches a draft from the account's Drafts folder (already resolved as
+/// `folder`). The ref must name that very folder and is bound to its
+/// generation by `select_bound`, so a UID of another folder or generation never
+/// opens some other message as a draft.
 pub async fn read_draft_in<S: Stream>(
     session: &mut Session<S>,
     folder: &str,
-    account_id: &str,
-    uid: u32,
+    draft: &DraftRef,
     allow_remote_images: bool,
     trusted: &[String],
 ) -> AppResult<DraftDetail> {
-    let folder = folder.to_owned();
-    let mailbox = session.examine(&folder).await?;
-    let uid_validity = mailbox
-        .uid_validity
-        .ok_or_else(|| AppError::Imap("The Drafts folder has no UIDVALIDITY".into()))?;
-    let fetches: Vec<_> = futures::TryStreamExt::try_collect(session.uid_fetch(uid.to_string(), "BODY.PEEK[]").await?).await?;
+    if !crate::model::same_mailbox(&draft.folder, folder) {
+        return Err(AppError::Refused("That message is not in this account's Drafts folder".into()));
+    }
+    imap::select_bound(session, &draft.folder_ref(), false).await?;
+    let fetches: Vec<_> = futures::TryStreamExt::try_collect(session.uid_fetch(draft.uid.to_string(), "BODY.PEEK[]").await?).await?;
     let raw = fetches
         .iter()
         .find_map(|f| f.body().map(<[u8]>::to_vec))
-        .ok_or_else(|| AppError::Imap("Message no longer exists".into()))?;
-    let draft = DraftRef { account_id: account_id.into(), folder, uid, uid_validity };
-    parse_draft(&raw, draft, allow_remote_images, trusted)
+        .ok_or_else(|| AppError::NotFound("Message no longer exists".into()))?;
+    parse_draft(&raw, draft.clone(), allow_remote_images, trusted)
 }
 
-/// Reads a raw draft back into composer fields. Remote images stay blocked,
+// Reads a raw draft back into composer fields. Remote images stay blocked,
 /// as in the reader, unless approved or the sender is trusted.
 pub fn parse_draft(raw: &[u8], draft: DraftRef, allow_remote_images: bool, trusted: &[String]) -> AppResult<DraftDetail> {
-    let message = imap::parse_message(raw, &draft.folder, draft.uid, allow_remote_images, trusted)?;
+    let message = imap::parse_message(raw, &draft, allow_remote_images, trusted)?;
     let parsed = mail_parser::MessageParser::default()
         .parse(raw)
         .ok_or_else(|| AppError::Imap("Could not read the draft".into()))?;
@@ -626,9 +612,9 @@ mod tests {
         let (result, commands) = transcript(script.clone(), |mut s| async move { (delete_draft(&mut s, "a", &other).await, s) }).await;
         assert!(!result.unwrap());
         assert!(!has_mutation(&commands) && !commands.iter().any(|c| c.starts_with("SELECT")), "{commands:?}");
-        // UIDVALIDITY changed.
+        // UIDVALIDITY changed: a typed refusal, nothing flagged or expunged.
         let (result, commands) = transcript(Script { validity: 9, ..script }, |mut s| async move { (delete_draft(&mut s, "a", &old("a", 7)).await, s) }).await;
-        assert!(!result.unwrap());
+        assert_eq!(result.unwrap_err().kind(), crate::error::ErrorKind::StaleFolder);
         assert!(!has_mutation(&commands), "{commands:?}");
         // Without UIDPLUS nothing is flagged or expunged.
         let (result, commands) = transcript(Script::new("SPECIAL-USE"), |mut s| async move { (delete_draft(&mut s, "a", &old("a", 7)).await, s) }).await;
@@ -642,7 +628,7 @@ mod tests {
     fn parses_draft_fields_bcc_and_identity() {
         let d = parse_draft(RAW, old("a", 5), true, &[]).unwrap();
         assert_eq!(d.draft, old("a", 5));
-        assert_eq!(d.message.uid, 5);
+        assert_eq!(d.message.message.uid, 5);
         assert_eq!(d.message.subject, "Plan");
         assert_eq!(d.message.to[0].email, "bob@example.com");
         assert_eq!(d.message.cc[0].email, "c@example.com");

@@ -18,6 +18,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 use crate::error::{AppError, AppResult};
 use crate::language::{Language, Locale};
+use crate::message_ref::MessageRef;
 
 const FILE_NAME: &str = "general.json";
 const TRAY_ID: &str = "main";
@@ -99,14 +100,16 @@ impl GeneralSettings {
     }
 }
 
-/// What the interface opens when a notification is clicked.
+/// What the interface opens when a notification is clicked: a message, bound
+/// to its folder generation (`{ kind: "message", accountId, folder, uidValidity,
+/// uid }`), or only a folder (`{ kind: "folder", accountId, folder }`, a grouped
+/// notice: nothing is read by UID, so no generation is involved).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OpenTarget {
-    pub account_id: String,
-    pub folder: String,
-    /// `None` opens the folder only (a grouped notice).
-    pub uid: Option<u32>,
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum OpenTarget {
+    Message(MessageRef),
+    #[serde(rename_all = "camelCase")]
+    Folder { account_id: String, folder: String },
 }
 
 /// Remembers which message each shown notification stands for, so a click
@@ -117,12 +120,17 @@ pub struct NotificationTargets {
 }
 
 impl NotificationTargets {
-    /// Records a target and returns the notification id to show it with.
-    pub fn register(&self, account_id: &str, uid: Option<u32>) -> i32 {
-        let mut guard = self.inner.lock().unwrap();
+    /// Records a target and returns the notification id to show it with: the
+    /// message when there is one, else (a grouped notice) the account's INBOX.
+    pub fn register(&self, account_id: &str, message: Option<MessageRef>) -> i32 {
+        let mut guard = crate::state::lock(&self.inner);
         guard.0 = if guard.0 >= i32::MAX - 1 { 1 } else { guard.0 + 1 };
         let id = guard.0;
-        guard.1.insert(id, OpenTarget { account_id: account_id.to_string(), folder: "INBOX".into(), uid });
+        let target = match message {
+            Some(message) => OpenTarget::Message(message),
+            None => OpenTarget::Folder { account_id: account_id.to_string(), folder: "INBOX".into() },
+        };
+        guard.1.insert(id, target);
         while guard.1.len() > MAX_TARGETS {
             guard.1.pop_first();
         }
@@ -131,7 +139,7 @@ impl NotificationTargets {
 
     /// The target of a clicked notification; each is used once.
     pub fn take(&self, id: i32) -> Option<OpenTarget> {
-        self.inner.lock().unwrap().1.remove(&id)
+        crate::state::lock(&self.inner).1.remove(&id)
     }
 }
 
@@ -320,24 +328,36 @@ mod tests {
     #[test]
     fn a_clicked_notification_maps_to_its_message_once() {
         let targets = NotificationTargets::default();
-        let one = targets.register("acc", Some(42));
+        let message = MessageRef { account_id: "acc".into(), folder: "INBOX".into(), uid_validity: 7, uid: 42 };
+        let one = targets.register("acc", Some(message.clone()));
         let group = targets.register("acc", None);
         assert_ne!(one, group);
-        assert_eq!(
-            targets.take(one),
-            Some(OpenTarget { account_id: "acc".into(), folder: "INBOX".into(), uid: Some(42) })
-        );
+        assert_eq!(targets.take(one), Some(OpenTarget::Message(message)));
         assert_eq!(targets.take(one), None);
-        assert_eq!(targets.take(group).unwrap().uid, None);
+        assert_eq!(targets.take(group), Some(OpenTarget::Folder { account_id: "acc".into(), folder: "INBOX".into() }));
         assert_eq!(targets.take(9999), None);
+    }
+
+    #[test]
+    fn the_open_target_the_interface_receives_names_the_generation_or_only_the_folder() {
+        let message = MessageRef { account_id: "acc".into(), folder: "INBOX".into(), uid_validity: 7, uid: 42 };
+        assert_eq!(
+            serde_json::to_value(OpenTarget::Message(message)).unwrap(),
+            serde_json::json!({ "kind": "message", "accountId": "acc", "folder": "INBOX", "uidValidity": 7, "uid": 42 })
+        );
+        assert_eq!(
+            serde_json::to_value(OpenTarget::Folder { account_id: "acc".into(), folder: "INBOX".into() }).unwrap(),
+            serde_json::json!({ "kind": "folder", "accountId": "acc", "folder": "INBOX" })
+        );
     }
 
     #[test]
     fn only_the_newest_targets_are_remembered() {
         let targets = NotificationTargets::default();
-        let first = targets.register("acc", Some(1));
+        let at = |uid: u32| Some(MessageRef { account_id: "acc".into(), folder: "INBOX".into(), uid_validity: 7, uid });
+        let first = targets.register("acc", at(1));
         for uid in 2..=(MAX_TARGETS as u32 + 1) {
-            targets.register("acc", Some(uid));
+            targets.register("acc", at(uid));
         }
         assert_eq!(targets.take(first), None);
     }
