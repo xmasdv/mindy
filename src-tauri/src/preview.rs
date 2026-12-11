@@ -55,7 +55,7 @@ pub const PART_SLICE_RETRY_BYTES: u32 = 32768;
 /// Built from IMAP `BODYSTRUCTURE`; nothing here touches the network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PartNode {
-    Multipart { subtype: String, children: Vec<PartNode> },
+    Multipart { subtype: String, attachment: bool, children: Vec<PartNode> },
     Leaf { ty: String, subtype: String, charset: Option<String>, encoding: String, octets: u32, attachment: bool },
 }
 
@@ -91,8 +91,8 @@ pub fn candidates(root: &PartNode) -> Vec<Candidate> {
 
 fn walk(node: &PartNode, path: &mut Vec<u32>, plain: &mut Option<Candidate>, html: &mut Option<Candidate>) {
     match node {
-        PartNode::Multipart { subtype, children } => {
-            if subtype.eq_ignore_ascii_case("encrypted") {
+        PartNode::Multipart { subtype, attachment, children } => {
+            if *attachment || subtype.eq_ignore_ascii_case("encrypted") {
                 return;
             }
             for (i, child) in children.iter().enumerate() {
@@ -338,7 +338,7 @@ fn decode_entities(s: &str) -> String {
     while let Some(pos) = rest.find('&') {
         out.push_str(&rest[..pos]);
         let after = &rest[pos + 1..];
-        let decoded = after.find(';').filter(|&end| end > 0 && end <= 10).and_then(|end| {
+        let decoded = after.as_bytes().iter().take(11).position(|&b| b == b';').filter(|&end| end > 0).and_then(|end| {
             let body = &after[..end];
             let ch = if let Some(num) = body.strip_prefix('#') {
                 let code = match num.strip_prefix(['x', 'X']) {
@@ -486,7 +486,7 @@ mod tests {
     }
 
     fn multi(subtype: &str, children: Vec<PartNode>) -> PartNode {
-        PartNode::Multipart { subtype: subtype.into(), children }
+        PartNode::Multipart { subtype: subtype.into(), attachment: false, children }
     }
 
     fn cand(html: bool, charset: &str, encoding: &str) -> Candidate {
@@ -596,6 +596,31 @@ mod tests {
         let attachment_only = multi("mixed", vec![leaf("application", "pdf", "base64", 9000, true)]);
         assert!(candidates(&attachment_only).is_empty());
         assert!(candidates(&leaf("text", "plain", "7bit", 0, false)).is_empty());
+    }
+
+    #[test]
+    fn many_ampersands_without_semicolon_stay_literal() {
+        let input = "&a ".repeat(5000);
+        assert_eq!(clean_preview(&input), "&a ".repeat(5000).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_PREVIEW_CHARS).collect::<String>().trim_end().to_string());
+        assert_eq!(decode_entities("&&&&&&&&&&&&&&&&&&&&;"), "&&&&&&&&&&&&&&&&&&&&;");
+        assert_eq!(decode_entities("&amp;&0123456789ab;x"), "&&0123456789ab;x");
+    }
+
+    #[test]
+    fn attached_multipart_subtree_is_skipped() {
+        let tree = PartNode::Multipart {
+            subtype: "mixed".into(),
+            attachment: false,
+            children: vec![
+                leaf("text", "html", "7bit", 90, false),
+                PartNode::Multipart {
+                    subtype: "alternative".into(),
+                    attachment: true,
+                    children: vec![leaf("text", "plain", "7bit", 10, false)],
+                },
+            ],
+        };
+        assert_eq!(candidates(&tree).iter().map(Candidate::section_string).collect::<Vec<_>>(), vec!["1"]);
     }
 
     #[test]

@@ -285,9 +285,11 @@ fn summary(fetch: &Fetch) -> Option<MessageSummary> {
     })
 }
 
-/// Distinct (section, size) FETCH commands allowed per round, so a page never
-/// costs an unbounded number of round trips.
-const MAX_PREVIEW_GROUPS: usize = 8;
+/// Distinct-section FETCH commands allowed per round (hard cap), so a page
+/// never costs an unbounded number of round trips. Sections are processed in
+/// order, so one round covers up to 32 distinct sections, far more than a page
+/// of real mail has; any beyond that stay unknown (`None`) and are retried.
+const MAX_PREVIEW_GROUPS: usize = 32;
 
 fn part_node(bs: &async_imap::imap_proto::BodyStructure<'_>) -> crate::preview::PartNode {
     use async_imap::imap_proto::{BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentEncoding};
@@ -319,6 +321,7 @@ fn part_node(bs: &async_imap::imap_proto::BodyStructure<'_>) -> crate::preview::
     match bs {
         BodyStructure::Multipart { common, bodies, .. } => PartNode::Multipart {
             subtype: common.ty.subtype.to_string(),
+            attachment: common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment")),
             children: bodies.iter().map(part_node).collect(),
         },
         BodyStructure::Basic { common, other, .. }
@@ -1320,6 +1323,58 @@ pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> AppResult<()>
 
 #[cfg(test)]
 mod tests {
+    use async_imap::imap_proto::{
+        BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentDisposition, ContentEncoding, ContentType,
+    };
+    use std::borrow::Cow;
+
+    fn common(ty: &'static str, subtype: &'static str, attachment: bool) -> BodyContentCommon<'static> {
+        BodyContentCommon {
+            ty: ContentType { ty: Cow::Borrowed(ty), subtype: Cow::Borrowed(subtype), params: None },
+            disposition: attachment.then(|| ContentDisposition { ty: Cow::Borrowed("attachment"), params: None }),
+            language: None,
+            location: None,
+        }
+    }
+
+    fn text(subtype: &'static str) -> BodyStructure<'static> {
+        BodyStructure::Text {
+            common: common("TEXT", subtype, false),
+            other: BodyContentSinglePart {
+                id: None,
+                md5: None,
+                description: None,
+                transfer_encoding: ContentEncoding::SevenBit,
+                octets: 100,
+            },
+            lines: 3,
+            extension: None,
+        }
+    }
+
+    fn multipart(subtype: &'static str, attachment: bool, bodies: Vec<BodyStructure<'static>>) -> BodyStructure<'static> {
+        BodyStructure::Multipart { common: common("MULTIPART", subtype, attachment), bodies, extension: None }
+    }
+
+    fn sections(bs: &BodyStructure<'_>) -> Vec<String> {
+        crate::preview::candidates(&super::part_node(bs)).iter().map(|c| c.section_string()).collect()
+    }
+
+    #[test]
+    fn attached_multipart_text_is_never_a_preview_candidate() {
+        let mixed = multipart(
+            "MIXED",
+            false,
+            vec![text("HTML"), multipart("ALTERNATIVE", true, vec![text("PLAIN"), text("HTML")])],
+        );
+        assert_eq!(sections(&mixed), vec!["1"]);
+        let only_attached = multipart("MIXED", false, vec![multipart("ALTERNATIVE", true, vec![text("PLAIN")])]);
+        assert!(sections(&only_attached).is_empty());
+        // The same layout without the attachment disposition is inline text.
+        let inline = multipart("MIXED", false, vec![multipart("ALTERNATIVE", false, vec![text("PLAIN"), text("HTML")])]);
+        assert_eq!(sections(&inline), vec!["1.1", "1.2"]);
+    }
+
     use super::*;
 
     #[test]
