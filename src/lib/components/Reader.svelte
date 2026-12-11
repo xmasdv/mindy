@@ -12,7 +12,6 @@
   import { canOfferImages, spamActions } from "#lib/spam";
   import { moveGroups } from "#lib/move-targets";
   import Icon from "./Icon.svelte";
-  import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
   import { chipKeyOpens } from "#lib/attachment-open";
   import { displayAttachmentName } from "#lib/attachment-risk";
   import { refOf, type AttachmentInfo } from "#lib/types";
@@ -109,7 +108,7 @@
     { label: showOriginal ? tr("Show formatted", "Mostrar con formato") : tr("Show original", "Mostrar original"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
   ]);
 
-  let chipMenu = $state<{ x: number; y: number; items: ContextItem[] } | null>(null);
+  let chipMenu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
   async function openAtt(a: AttachmentInfo) {
     if (!detail) return;
@@ -269,7 +268,7 @@
           {/if}
 
           {#if chipMenu}
-            <ContextMenu x={chipMenu.x} y={chipMenu.y} items={chipMenu.items} label={tr("Attachment actions", "Acciones del adjunto")} onclose={() => (chipMenu = null)} />
+            <Menu x={chipMenu.x} y={chipMenu.y} items={chipMenu.items} label={tr("Attachment actions", "Acciones del adjunto")} onclose={() => (chipMenu = null)} />
           {/if}
 
           {#if imagesBlocked}
@@ -507,7 +506,7 @@
     color: var(--text-secondary);
   }
   .attachments li:focus-visible {
-    outline: 2px solid var(--accent, currentColor);
+    outline: 2px solid var(--border-focus);
     outline-offset: 1px;
   }
   .att-name {
@@ -551,7 +550,7 @@
   }
   /* Mail HTML is authored for light backgrounds; in the dark theme present it on its own light sheet. */
   :global(:root[data-theme="dark"]) .body {
-    background: #ffffff;
+    background: var(--mail-sheet-bg);
     padding: var(--space-3) var(--space-4);
   }
   .plain {
@@ -564,7 +563,7 @@
     max-width: 90ch;
   }
   :global(:root[data-theme="dark"]) .plain {
-    color: #172033;
+    color: var(--mail-sheet-text);
   }
   .loading {
     display: flex;

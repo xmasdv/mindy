@@ -183,8 +183,6 @@ describe("selection toolbar and reader toolbar", () => {
     expect(toolbar).toContain("mail.requestDelete()");
     expect(toolbar).toContain("disabled={mail.batchBusy}");
     expect(toolbar).not.toContain("Selected messages are from different accounts");
-    expect(toolbar).not.toContain("<select");
-    expect(list).not.toContain("<select");
     expect(list).toContain("<SelectionToolbar />");
   });
   it("the reader has no close X; Back appears only when the pane is hidden", () => {

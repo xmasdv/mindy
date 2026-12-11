@@ -1,6 +1,6 @@
 <script lang="ts">
+  import { createTypeahead, dismissOnOutside, isTypeaheadKey, placeInViewport } from "#lib/popup";
   import Icon from "./Icon.svelte";
-  import Menu, { type MenuItem } from "./Menu.svelte";
 
   interface Option {
     value: string;
@@ -19,28 +19,89 @@
   }
   let { value, options, label, disabled = false, variant = "bare", placeholder = "", id, class: className = "", onchange }: Props = $props();
 
-  let trigger: HTMLButtonElement;
-  let menu = $state<{ x: number; y: number; width: number } | null>(null);
+  const uid = $props.id();
+  const listId = `${uid}-list`;
+  const optionId = (index: number) => `${uid}-opt-${index}`;
+
+  let trigger = $state<HTMLButtonElement>();
+  let list = $state<HTMLUListElement>();
+  let open = $state<{ x: number; y: number; width: number } | null>(null);
+  let active = $state(0);
+  let left = $state(-9999);
+  let top = $state(-9999);
+  const typeahead = createTypeahead();
 
   const selected = $derived(options.find((o) => o.value === value));
   const current = $derived(selected?.label ?? placeholder);
-  const items = $derived(
-    options.map((o): MenuItem => ({ label: o.label, icon: o.value === value ? "check" : "blank", run: () => onchange(o.value) })),
-  );
 
-  function open() {
-    if (disabled) return;
+  function show() {
+    if (disabled || !trigger) return;
     const rect = trigger.getBoundingClientRect();
-    menu = { x: rect.left, y: rect.bottom + 4, width: rect.width };
+    active = Math.max(0, options.findIndex((o) => o.value === value));
+    open = { x: rect.left, y: rect.bottom + 4, width: rect.width };
   }
-  function close() {
-    menu = null;
-    trigger?.focus();
+  function close(restoreFocus = true) {
+    open = null;
+    if (restoreFocus) trigger?.focus();
   }
-  function onkeydown(event: KeyboardEvent) {
+  function choose(index: number) {
+    const option = options[index];
+    close();
+    if (option) onchange(option.value);
+  }
+
+  // Place the listbox, move focus into it, and dismiss on outside interaction.
+  $effect(() => {
+    if (!open || !list) return;
+    const rect = list.getBoundingClientRect();
+    const placed = placeInViewport(open.x, open.y, rect.width, rect.height, { width: window.innerWidth, height: window.innerHeight });
+    left = placed.left;
+    top = placed.top;
+    list.focus();
+    return dismissOnOutside(list, () => close(false), trigger);
+  });
+  // Keep the active option visible while navigating.
+  $effect(() => {
+    if (open && list) list.querySelector<HTMLElement>(`#${CSS.escape(optionId(active))}`)?.scrollIntoView?.({ block: "nearest" });
+  });
+
+  function onTriggerKeydown(event: KeyboardEvent) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      open();
+      show();
+    }
+  }
+
+  function onListKeydown(event: KeyboardEvent) {
+    const last = options.length - 1;
+    const pressed = event.key;
+    if (pressed === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    } else if (pressed === "ArrowDown") {
+      event.preventDefault();
+      active = active >= last ? 0 : active + 1;
+    } else if (pressed === "ArrowUp") {
+      event.preventDefault();
+      active = active <= 0 ? last : active - 1;
+    } else if (pressed === "Home") {
+      event.preventDefault();
+      active = 0;
+    } else if (pressed === "End") {
+      event.preventDefault();
+      active = last;
+    } else if (pressed === "Enter" || pressed === " ") {
+      event.preventDefault();
+      choose(active);
+    } else if (pressed === "Tab") {
+      close();
+    } else if (isTypeaheadKey(event)) {
+      const hit = typeahead(pressed, options.map((o) => o.label), active);
+      if (hit >= 0) {
+        event.preventDefault();
+        active = hit;
+      }
     }
   }
 </script>
@@ -52,19 +113,97 @@
   class={["themed-select", variant, className]}
   aria-label={label}
   aria-haspopup="listbox"
-  aria-expanded={menu !== null}
+  aria-expanded={open !== null}
+  aria-controls={open ? listId : undefined}
   {disabled}
-  onclick={open}
-  {onkeydown}
+  onclick={() => (open ? close() : show())}
+  onkeydown={onTriggerKeydown}
 >
   <span class={["value", !selected && placeholder && "placeholder"]}>{current}</span>
   <Icon name="chevronDown" size={14} />
 </button>
-{#if menu}
-  <Menu x={menu.x} y={menu.y} minWidth={variant === "field" ? menu.width : undefined} {items} {label} onclose={close} />
+{#if open}
+  <ul
+    bind:this={list}
+    id={listId}
+    class="listbox"
+    role="listbox"
+    aria-label={label}
+    tabindex="-1"
+    aria-activedescendant={optionId(active)}
+    style:left="{left}px"
+    style:top="{top}px"
+    style:min-width={variant === "field" ? `${open.width}px` : undefined}
+    onkeydown={onListKeydown}
+  >
+    {#each options as option, index (index)}
+      <!-- Keyboard operation lives on the listbox (aria-activedescendant); options only need the pointer. -->
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <li
+        id={optionId(index)}
+        role="option"
+        class={["option", index === active && "active"]}
+        aria-selected={option.value === value}
+        onpointermove={() => (active = index)}
+        onclick={() => choose(index)}
+      >
+        <span class="ico">{#if option.value === value}<Icon name="check" size={15} />{/if}</span>
+        <span class="text">{option.label}</span>
+      </li>
+    {/each}
+  </ul>
 {/if}
 
 <style>
+  .listbox {
+    position: fixed;
+    z-index: 60;
+    min-width: 190px;
+    max-height: 60vh;
+    overflow-y: auto;
+    margin: 0;
+    padding: var(--space-1);
+    list-style: none;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    background: var(--surface-overlay);
+    color: var(--text-primary);
+    box-shadow: var(--overlay-shadow);
+    animation: listbox-in var(--dur-fast) var(--ease);
+    outline: none;
+  }
+  @keyframes listbox-in {
+    from {
+      opacity: 0;
+      transform: translateY(-2px);
+    }
+  }
+  .option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 6px 10px 6px 8px;
+    border-radius: var(--radius-sm);
+    white-space: nowrap;
+    cursor: default;
+  }
+  .option.active {
+    background: var(--selection-rest);
+  }
+  .ico {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 16px;
+    color: var(--text-secondary);
+  }
+  .text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .themed-select {
     /* Explicit: a parent `.field` class must not turn the row into a column. */
     flex-direction: row;

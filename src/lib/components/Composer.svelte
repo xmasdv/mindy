@@ -1192,7 +1192,7 @@
     pointer-events: none;
   }
   .warn {
-    color: #b42318;
+    color: var(--status-danger);
   }
   .note {
     display: flex;
