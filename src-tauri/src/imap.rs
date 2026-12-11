@@ -1112,6 +1112,33 @@ pub fn require_native_move(has_move: bool) -> AppResult<()> {
     }
 }
 
+/// The IMAP verbs a native-only move issues, in order: the (re)select that
+/// checks UIDVALIDITY, then `UID MOVE`. Refused when MOVE is not advertised;
+/// COPY, STORE and EXPUNGE are never part of the plan.
+pub fn native_move_plan(has_move: bool) -> AppResult<&'static [&'static str]> {
+    require_native_move(has_move)?;
+    Ok(&["SELECT", "UID MOVE"])
+}
+
+/// Moves messages with the server's `UID MOVE` and nothing else: it asks for
+/// the capabilities itself, refuses without MOVE (see [`native_move_plan`]),
+/// reselects `folder` and refuses unless its UIDVALIDITY is `expected_validity`,
+/// then issues `UID MOVE`. Never falls back to COPY + STORE + EXPUNGE.
+pub async fn move_native_checked<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    uids: &[u32],
+    target: &str,
+    expected_validity: u32,
+) -> AppResult<()> {
+    let set = uid_set(uids)?;
+    let caps = session.capabilities().await?;
+    native_move_plan(caps.has_str("MOVE"))?;
+    select_bound(session, folder, Some(expected_validity)).await?;
+    session.uid_mv(&set, target).await?;
+    Ok(())
+}
+
 pub async fn move_messages(
     session: &mut ImapSession,
     folder: &str,
@@ -1222,6 +1249,16 @@ pub async fn append_sent(session: &mut ImapSession, raw: &[u8]) -> AppResult<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_native_move_plan_never_includes_copy_store_or_expunge() {
+        let plan = native_move_plan(true).unwrap();
+        assert_eq!(plan, ["SELECT", "UID MOVE"]);
+        for verb in plan {
+            assert!(!["COPY", "STORE", "EXPUNGE"].iter().any(|bad| verb.contains(bad)), "{verb}");
+        }
+        assert!(native_move_plan(false).is_err(), "no MOVE: no plan at all, so not even UIDPLUS is used");
+    }
 
     #[test]
     fn a_notification_delete_is_refused_without_native_move() {

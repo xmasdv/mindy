@@ -619,9 +619,8 @@ pub async fn run_toast_action(app: &AppHandle, kind: crate::notifications::Toast
                 .with_session_once(account_id, |s| {
                     let folder = folder.clone();
                     Box::pin(async move {
-                        // Toasts only ever use the server's own MOVE, never COPY + STORE + EXPUNGE.
-                        let capabilities = s.capabilities().await?;
-                        imap::require_native_move(capabilities.has_str("MOVE"))?;
+                        // Toasts only ever use the server's own MOVE (move_native_checked
+                        // refuses without it), never COPY + STORE + EXPUNGE.
                         let folders = imap::list_folders(s).await?;
                         let trash = folders
                             .iter()
@@ -631,11 +630,7 @@ pub async fn run_toast_action(app: &AppHandle, kind: crate::notifications::Toast
                         if trash == folder {
                             return Err(AppError::Invalid("The message is already in the Trash".into()));
                         }
-                        imap::move_messages_checked(s, &folder, &[uid], &trash, Some(validity))
-                            .await
-                            .map_err(|e| match e {
-                                imap::MoveError::Failed(e) | imap::MoveError::MarkedDeleted(e) => e,
-                            })
+                        imap::move_native_checked(s, &folder, &[uid], &trash, validity).await
                     })
                 })
                 .await?;
