@@ -182,7 +182,7 @@
           >
             <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
             <ProviderIcon provider={providerOf(account.imap.host)} accountId={account.id} size={16} />
-            <span class="name">{account.displayName || account.email}</span>
+            <span class="name" title={account.displayName ? `${account.displayName} <${account.email}>` : account.email}>{account.displayName || account.email}</span>
             {#if mail.watcherErrors[account.id]}
               <span
                 class="warn"
