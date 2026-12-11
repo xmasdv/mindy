@@ -1,5 +1,4 @@
 mod attachment_open;
-#[allow(dead_code)] // wired into attachment saving in the next commit
 mod attachment_safety;
 mod css;
 pub mod brand_logos;
@@ -271,6 +270,7 @@ pub fn run() {
             commands::report_spam,
             commands::send_message,
             commands::save_attachment,
+            commands::attachment_risk,
             commands::open_attachment,
             commands::pick_attachments,
             commands::describe_attachments,

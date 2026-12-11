@@ -15,6 +15,7 @@
   import Icon from "./Icon.svelte";
   import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
   import { chipKeyOpens } from "#lib/attachment-open";
+  import { displayAttachmentName, riskWarning, type RiskWarning } from "#lib/attachment-risk";
   import type { AttachmentInfo } from "#lib/types";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
@@ -123,15 +124,40 @@
       y: event.clientY,
       items: [
         { label: tr("Open", "Abrir"), icon: "paperclip", run: () => void openAtt(a) },
-        { label: tr("Save…", "Guardar…"), icon: "download", run: () => void save(a.index) },
+        { label: tr("Save…", "Guardar…"), icon: "download", run: () => void save(a) },
       ],
     };
   }
 
-  async function save(index: number) {
+  /** A risky attachment waiting for the user's "Guardar igual". */
+  let riskyPending = $state<{ att: AttachmentInfo; warning: RiskWarning } | null>(null);
+
+  async function save(a: AttachmentInfo) {
     if (!detail) return;
-    saving = index;
-    await mail.saveAttachment(detail.uid, index);
+    saving = a.index;
+    try {
+      let warning: RiskWarning | null = null;
+      try {
+        warning = riskWarning(await api.attachmentRisk(a.filename));
+      } catch {
+        warning = null; // the scan after saving still runs
+      }
+      if (warning) {
+        riskyPending = { att: a, warning };
+        return;
+      }
+      await mail.saveAttachment(detail.uid, a.index);
+    } finally {
+      saving = null;
+    }
+  }
+
+  async function saveRisky() {
+    const pending = riskyPending;
+    riskyPending = null;
+    if (!pending || !detail) return;
+    saving = pending.att.index;
+    await mail.saveAttachment(detail.uid, pending.att.index);
     saving = null;
   }
 
@@ -253,12 +279,12 @@
                   oncontextmenu={(e) => showChipMenu(e, a)}
                 >
                   <Icon name="paperclip" size={14} />
-                  <span class="att-name" title={a.filename}>{a.filename || tr("attachment", "archivo adjunto")}</span>
+                  <span class="att-name" title={displayAttachmentName(a.filename)}>{displayAttachmentName(a.filename) || tr("attachment", "archivo adjunto")}</span>
                   <span class="att-size num">{formatSize(a.size)}</span>
                   <button class="icon-btn small" type="button" aria-label={tr(`Open ${a.filename}`, `Abrir ${a.filename}`)} title={tr("Open", "Abrir")} onclick={() => void openAtt(a)}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
                   </button>
-                  <button class="icon-btn small" type="button" aria-label={tr(`Save ${a.filename}`, `Guardar ${a.filename}`)} title={tr("Save…", "Guardar…")} disabled={saving === a.index} onclick={() => save(a.index)}>
+                  <button class="icon-btn small" type="button" aria-label={tr(`Save ${a.filename}`, `Guardar ${a.filename}`)} title={tr("Save…", "Guardar…")} disabled={saving === a.index} onclick={() => void save(a)}>
                     {#if saving === a.index}<span class="spinner"></span>{:else}<Icon name="download" size={14} />{/if}
                   </button>
                 </li>
@@ -298,6 +324,18 @@
     </div>
   {/if}
 </section>
+
+{#if riskyPending}
+  {@const w = riskyPending.warning}
+  <ConfirmDialog
+    title={tr(w.title.en, w.title.es)}
+    message={tr(w.message.en, w.message.es)}
+    confirmLabel={tr(w.confirm.en, w.confirm.es)}
+    danger
+    onconfirm={() => void saveRisky()}
+    oncancel={() => (riskyPending = null)}
+  />
+{/if}
 
 <!-- With the reading pane hidden the list is not on screen, so the reader asks itself. -->
 {#if mail.pendingDelete && view.pane === "hidden"}
