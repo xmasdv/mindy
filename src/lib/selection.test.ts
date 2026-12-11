@@ -741,4 +741,36 @@ describe("drag from cached rows and across accounts", () => {
     expect(same).not.toHaveBeenCalled();
   });
 
+
+  it("a generation-changing reload of the unified list clears selection, cursor and reader; Move then reaches no message", async () => {
+    mail.accounts = [{ id: "a", email: "a@x" }] as never;
+    archiveFolders();
+    vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+    vi.spyOn(api, "folderStatus").mockResolvedValue([]);
+    const unified = (validity: number) => ({
+      messages: [{ ...row("a", "INBOX", 7, 0), rowId: undefined, uidValidity: validity }],
+      total: 1, cursor: null, failures: [],
+    }) as never;
+    const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(unified(5));
+    await mail.selectUnified("all");
+    const first = mail.messages[0];
+    const firstRow = mail.rowId(first);
+    mail.selectedRows = [firstRow];
+    mail.cursorUid = firstRow;
+    mail.openUid = firstRow;
+
+    list.mockResolvedValue(unified(6)); // the folder was recreated: UID 7 is another message
+    await mail.loadList();
+    expect(mail.rowId(mail.messages[0])).not.toBe(firstRow);
+    expect(mail.selectedRows).toEqual([]);
+    expect(mail.cursorUid).toBeNull();
+    expect(mail.openUid).toBeNull();
+
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    await mail.moveSelected("a", "Archive");
+    expect(same).not.toHaveBeenCalled();
+    expect(across).not.toHaveBeenCalled();
+  });
+
 });

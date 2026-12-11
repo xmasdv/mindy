@@ -303,14 +303,25 @@ class MailStore {
     return this.unified ? `unified:${this.unifiedView}` : this.current ? `${this.current.accountId}\u0000${this.current.folder}` : "";
   }
 
+  /** Row ids (of `before`) whose account, folder and UID are listed again under a different generation. */
+  private regeneratedRows(before: MessageSummary[], after: MessageSummary[]): Set<number> {
+    const key = (m: MessageSummary) => `${m.accountId}\u0000${m.folder}\u0000${m.uid}`;
+    const now = new Map(after.map((m) => [key(m), m.uidValidity ?? null]));
+    return new Set(before.filter((m) => now.has(key(m)) && now.get(key(m)) !== (m.uidValidity ?? null)).map((m) => this.rowId(m)));
+  }
+
   private tagRows(list: MessageSummary[]): MessageSummary[] {
     return list.map((m) => {
-      const key = `${m.accountId}\u0000${m.folder}\u0000${m.uid}`;
-      let rowId = this.rowIds.get(key);
+      // The generation is part of the identity: the same UID after a UIDVALIDITY change is another message.
+      const key = `${m.accountId}\u0000${m.folder}\u0000${m.uid}\u0000${m.uidValidity ?? ""}`;
+      const base = `${m.accountId}\u0000${m.folder}\u0000${m.uid}`;
+      // A row that does not report its generation keeps the id the same message already had.
+      let rowId = this.rowIds.get(key) ?? (m.uidValidity == null ? this.rowIds.get(base) : undefined);
       if (rowId === undefined) {
         rowId = this.nextRowId++;
         this.rowIds.set(key, rowId);
       }
+      this.rowIds.set(base, rowId);
       return { ...m, rowId };
     });
   }
@@ -774,9 +785,16 @@ class MailStore {
       const stale = failed.length && !searching ? await this.cachedInboxes(failed, this.unifiedView) : [];
       if (token !== this.listToken) return;
       const wasCached = new Set(this.messages.filter((m) => m.cached).map((m) => this.rowId(m)));
+      const before = this.messages;
       this.messages = this.tagRows([...page.messages, ...stale].sort(byNewest));
       this.checkGesture();
       if (wasCached.size) this.dropStaleSelection(wasCached);
+      // The same UID under another generation is another message: selection, cursor and reader must not carry over.
+      const regenerated = this.regeneratedRows(before, this.messages);
+      if (regenerated.size) {
+        this.dropStaleSelection(regenerated);
+        if (this.openUid !== null && regenerated.has(this.openUid)) this.closeReader();
+      }
       // A message that was open live but is only cached now (its account failed) must not stay readable.
       if (this.openUid !== null && this.openIsCached) this.closeReader();
       this.syncError = null;
