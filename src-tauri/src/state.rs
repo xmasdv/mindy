@@ -249,7 +249,7 @@ impl AppState {
         Ok(())
     }
 
-    /// Adopts the authserv-id a listing learned (see `trusted::learn_authserv`),
+    /// Adopts the authserv-id the watcher learned (see `trusted::AuthservLearner`),
     /// unless one is already known. `listed` is the account as the listing saw
     /// it: when its mail server has been edited since, the id belongs to the old
     /// server and is dropped.

@@ -31,6 +31,20 @@ export function replaceRows(s: MailStore, next: ListRow[]) {
   checkGesture(s, kept);
 }
 
+/**
+ * A background refresh: the fresh first page replaces the part of the list it covers; the later pages already
+ * loaded stay. Returns the merged rows and how many older rows were kept, or null when the list cannot be
+ * merged (not all rows are live: cached or display rows) and must be replaced outright.
+ */
+function mergeFirstPage(old: ListRow[], fresh: ListRow[], complete: boolean): { rows: ListRow[]; kept: number } | null {
+  if (!old.every(isActionable)) return null;
+  const oldest = fresh.at(-1);
+  const ids = new Set(fresh.map((m) => m.id));
+  // Rows inside page 1's range that the page no longer has are gone from the server: reconcile drops them.
+  const kept = complete || !oldest ? [] : old.filter((m) => !ids.has(m.id) && byNewest(m, oldest) > 0);
+  return { rows: [...fresh, ...kept].sort(byNewest), kept: kept.length };
+}
+
 export function resetList(s: MailStore) {
   s.listToken++;
   s.viewEpoch++;
@@ -139,7 +153,7 @@ async function showCachedUnified(s: MailStore, token: number) {
   adoptCached(s, rows.sort(byNewest).slice(0, PAGE_SIZE));
 }
 
-async function loadUnified(s: MailStore, showCached = false) {
+async function loadUnified(s: MailStore, showCached = false, merge = false) {
   const token = ++s.listToken;
   s.listLoading = true;
   s.loadingMore = false;
@@ -161,11 +175,13 @@ async function loadUnified(s: MailStore, showCached = false) {
     const failed = page.failures.map((f) => f.accountId);
     const stale = failed.length && !searching ? await cachedInboxes(failed, s.unifiedView) : [];
     if (token !== s.listToken) return;
-    replaceRows(s, [...unifiedRows(page.messages), ...stale].sort(byNewest));
+    const rows = [...unifiedRows(page.messages), ...stale].sort(byNewest);
+    const merged = merge && !stale.length && !page.failures.length ? mergeFirstPage(s.messages, rows, page.cursor === null) : null;
+    replaceRows(s, merged ? merged.rows : rows);
     s.syncError = null;
     s.total = page.total;
     s.page = 0;
-    s.unifiedCursor = page.cursor;
+    s.unifiedCursor = merged?.kept ? s.unifiedCursor : page.cursor;
     s.unifiedFailures = page.failures;
   } catch (e) {
     if (token !== s.listToken) return;
@@ -214,8 +230,9 @@ async function loadMoreUnified(s: MailStore) {
   }
 }
 
-export async function loadList(s: MailStore, showCached = false) {
-  if (s.unified) return loadUnified(s, showCached);
+/** `merge`: a background refresh that keeps the pages loaded after the first (see mergeFirstPage). */
+export async function loadList(s: MailStore, showCached = false, merge = false) {
+  if (s.unified) return loadUnified(s, showCached, merge);
   const loc = s.current;
   if (!loc) return;
   const token = ++s.listToken;
@@ -228,11 +245,15 @@ export async function loadList(s: MailStore, showCached = false) {
     const page = await api.listMessages(loc.accountId, loc.folder, 0, PAGE_SIZE);
     if (token !== s.listToken) return;
     s.syncError = null;
+    // A new generation of the folder means the loaded pages are of another folder: never merged.
+    const sameGeneration = s.listValidity === (page.uidValidity ?? null);
     s.listValidity = page.uidValidity ?? null;
     s.rememberRecipients(loc.accountId, page.messages);
-    replaceRows(s, folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.listValidity }).sort(byNewest));
+    const fresh = folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.listValidity }).sort(byNewest);
+    const merged = merge && sameGeneration ? mergeFirstPage(s.messages, fresh, page.messages.length < PAGE_SIZE) : null;
+    replaceRows(s, merged ? merged.rows : fresh);
     s.total = page.total;
-    s.page = 0;
+    s.page = merged?.kept ? s.page : 0;
     s.searchActive = false;
   } catch (e) {
     if (token !== s.listToken) return;

@@ -819,12 +819,11 @@ impl Judge {
 }
 
 /// What one listing needs to settle `sender_verified`, resolved once: the
-/// authserv-id in force, whether the folder is Junk, and the id the listing
-/// itself learned (see [`Verdict::learn`]).
+/// authserv-id in force and whether the folder is Junk. A listing never learns
+/// the authserv-id: only the watcher does, from newly delivered mail.
 struct Verdict {
     authserv: Option<String>,
     in_junk: bool,
-    learned: Option<String>,
 }
 
 impl Verdict {
@@ -853,29 +852,7 @@ impl Verdict {
         Self {
             authserv: judge.authserv.clone(),
             in_junk,
-            learned: None,
         }
-    }
-
-    /// While the account's authserv-id is unknown, adopts the one this
-    /// listing's own headers agree on (`trusted::learn_authserv`), so the very
-    /// page that taught it is judged with it.
-    fn learn(&mut self, fetches: &[Fetch]) {
-        let headers: Vec<&[u8]> = fetches.iter().filter_map(Fetch::header).collect();
-        self.learn_from(&headers);
-    }
-
-    /// [`Verdict::learn`] on the header blocks of one listing.
-    fn learn_from(&mut self, headers: &[&[u8]]) {
-        if self.authserv.is_some() {
-            return;
-        }
-        let samples: Vec<(String, String)> = headers
-            .iter()
-            .filter_map(|raw| crate::trusted::authserv_sample(raw))
-            .collect();
-        self.learned = crate::trusted::learn_authserv(&samples);
-        self.authserv = self.learned.clone();
     }
 
     /// The one sender verdict (`SenderCheck`), applied to a header block.
@@ -1099,15 +1076,14 @@ async fn attach_previews<S: Stream>(
 const SUMMARY_ITEMS: &str = "(UID FLAGS ENVELOPE INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM AUTHENTICATION-RESULTS)])";
 
 /// Newest-first messages `skip..skip + count` read from the server. Previews
-/// already in the index (`known`) are reused; only the others are fetched. The
-/// page is also what the account's authserv-id is learned from.
+/// already in the index (`known`) are reused; only the others are fetched.
 async fn fetch_slice(
     session: &mut ImapSession,
     exists: u32,
     skip: u32,
     count: u32,
     known: &std::collections::HashMap<u32, String>,
-    verdict: &mut Verdict,
+    verdict: &Verdict,
 ) -> AppResult<Vec<MessageSummary>> {
     let Some(seq) = offset_sequence(exists, skip, count) else {
         return Ok(Vec::new());
@@ -1117,7 +1093,6 @@ async fn fetch_slice(
         .await?
         .try_collect()
         .await?;
-    verdict.learn(&fetches);
     let (mut have, mut missing): (Vec<MessageSummary>, Vec<MessageSummary>) = verdict
         .summaries(&fetches)
         .into_iter()
@@ -1319,33 +1294,25 @@ async fn sync_index(
     Ok(index)
 }
 
-/// A newest-first slice of a folder: its size, its UIDVALIDITY, the messages
-/// and the authserv-id the listing learned for the account, if it did.
+/// A newest-first slice of a folder: its size, its UIDVALIDITY and the messages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slice {
     pub exists: u32,
     pub uid_validity: Option<u32>,
     pub messages: Vec<MessageSummary>,
-    pub learned_authserv: Option<String>,
 }
 
 impl Slice {
     /// The slice as the page `page` of `page_size` messages of `folder`.
-    pub fn into_page(
-        self,
-        folder: &str,
-        page: u32,
-        page_size: u32,
-    ) -> (MessagePage, Option<String>) {
-        let page = MessagePage {
+    pub fn into_page(self, folder: &str, page: u32, page_size: u32) -> MessagePage {
+        MessagePage {
             folder: folder.to_string(),
             total: self.exists,
             page,
             page_size,
             uid_validity: self.uid_validity,
             messages: self.messages,
-        };
-        (page, self.learned_authserv)
+        }
     }
 }
 
@@ -1364,16 +1331,15 @@ pub async fn list_slice(
 ) -> AppResult<Slice> {
     let mailbox = session.examine(folder).await?;
     let exists = mailbox.exists;
-    let mut verdict = Verdict::resolve(session, folder, judge).await?;
+    let verdict = Verdict::resolve(session, folder, judge).await?;
     let none = std::collections::HashMap::new();
     let Some((cache, validity)) = cache.as_ref().zip(mailbox.uid_validity) else {
         // No index, or no UIDs to key it on: read from the server only.
-        let messages = fetch_slice(session, exists, skip, count, &none, &mut verdict).await?;
+        let messages = fetch_slice(session, exists, skip, count, &none, &verdict).await?;
         return Ok(Slice {
             exists,
             uid_validity: mailbox.uid_validity,
             messages,
-            learned_authserv: verdict.learned,
         });
     };
     let cap = cache.store.cap();
@@ -1392,7 +1358,7 @@ pub async fn list_slice(
         .iter()
         .filter_map(|m| m.preview.clone().map(|p| (m.uid, p)))
         .collect();
-    let messages = fetch_slice(session, exists, skip, count, &known, &mut verdict).await?;
+    let messages = fetch_slice(session, exists, skip, count, &known, &verdict).await?;
     // Rows are added only next to what the index already holds, so it always
     // covers the newest messages without holes.
     if (skip as usize) <= index.messages.len() {
@@ -1405,7 +1371,6 @@ pub async fn list_slice(
         exists,
         uid_validity: Some(validity),
         messages,
-        learned_authserv: verdict.learned,
     })
 }
 
@@ -4674,31 +4639,23 @@ mod sender_verdict_tests {
     }
 
     #[test]
-    fn a_listing_learns_the_authserv_id_and_judges_its_own_page_with_it() {
-        let page: Vec<Vec<u8>> = ["a.com", "b.com", "c.com", "a.com", "b.com"]
+    fn a_listing_never_learns_an_authserv_id_so_an_unknown_id_verifies_nobody() {
+        let page: Vec<Vec<u8>> = ["a.com", "b.com", "c.com", "a.com", "b.com", "d.com"]
             .iter()
             .map(|d| {
                 headers(
                     &format!("x@{d}"),
-                    &[&format!("mx.mailhost.test; dmarc=pass header.from={d}")],
+                    &[&format!("mx.foreign.test; dmarc=pass header.from={d}")],
                 )
             })
             .collect();
-        let refs: Vec<&[u8]> = page.iter().map(Vec::as_slice).collect();
-        let mut v = Verdict::new(&judge(None), false);
-        v.learn_from(&refs);
-        assert_eq!(v.learned.as_deref(), Some(AUTHSERV));
-        assert!(v.verified(&page[0]));
-        // Too few messages or too few domains learn nothing and verify nothing.
-        let mut few = Verdict::new(&judge(None), false);
-        few.learn_from(&refs[..4]);
-        assert_eq!(few.learned, None);
-        assert!(!few.verified(&page[0]));
-        // A known id is never replaced by a learned one.
-        let mut known = Verdict::new(&judge(Some("other.test")), false);
-        known.learn_from(&refs);
-        assert_eq!(known.learned, None);
+        let v = Verdict::new(&judge(None), false);
+        assert_eq!(v.authserv, None);
+        assert!(page.iter().all(|raw| !v.verified(raw)));
+        // A known id stays what the account says, whatever the page carries.
+        let known = Verdict::new(&judge(Some("other.test")), false);
         assert_eq!(known.authserv.as_deref(), Some("other.test"));
+        assert!(page.iter().all(|raw| !known.verified(raw)));
     }
 
     #[test]

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "#lib/api";
 import { emptyDraft } from "#lib/format";
 import { mail } from "#lib/store.svelte";
+import { toasts } from "#lib/toast.svelte";
 import { live, refOfRow, resetStore, rowKey } from "#lib/test-support";
 import type { Account, MessageDetail } from "#lib/types";
 import Composer from "./Composer.svelte";
@@ -177,5 +178,69 @@ describe("reader attachment chips", () => {
     expect(open).toHaveBeenCalledTimes(1);
     await user.dblClick(chip);
     expect(open).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a sent reply during its undo window", () => {
+  afterEach(() => vi.useRealTimers());
+
+  async function sendInline() {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+    render(Reader);
+    mail.startCompose("reply");
+    await tick();
+    const region = await screen.findByRole("region", { name: "Reply" });
+    const sendButton = await vi.waitFor(() => {
+      const b = document.querySelector<HTMLButtonElement>(".cmdbar .cmd.primary");
+      if (!b || b.disabled) throw new Error("not ready");
+      return b;
+    }, { timeout: 3000 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    sendButton.click();
+    await vi.advanceTimersByTimeAsync(100);
+    return { send, region };
+  }
+
+  it("is not cancelled when the reader goes away (folder switch, dropped row): it goes out and the toast stays", async () => {
+    const { send } = await sendInline();
+    mail.closeReader();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(screen.queryByRole("region", { name: "Reply" })).toBeNull();
+    expect(toasts.items.some((t) => /Sending in \d s/.test(t.message))).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it("opening another message leaves the send alone", async () => {
+    const { send } = await sendInline();
+    mail.messages = [...mail.messages, live("a", "INBOX", 9, 1, { seen: true })];
+    vi.spyOn(api, "getMessage").mockResolvedValue({ ...detail, uid: 9 } as never);
+    await mail.open(rowKey(mail.messages[1]));
+    expect(mail.openKey).toBe(rowKey(mail.messages[1]));
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("the modal composer's Close does not cancel it either; only Undo send does", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+    const view = render(Composer, { draft: { ...emptyDraft("a"), to: "x@y.z", subject: "Hi" } });
+    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
+    const sendButton = await vi.waitFor(() => {
+      const b = within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement;
+      if (b.disabled) throw new Error("not ready");
+      return b;
+    }, { timeout: 3000 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    sendButton.click();
+    await vi.advanceTimersByTimeAsync(100);
+    within(dialog).getByRole("button", { name: "Close", hidden: true }).click();
+    await vi.advanceTimersByTimeAsync(0);
+    view.unmount();
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

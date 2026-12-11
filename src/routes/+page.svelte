@@ -283,8 +283,8 @@
   {/key}
 {/if}
 
-{#if mail.pendingDelete}
-  {@const text = permanentDeleteText(mail.pendingDelete.length)}
+{#if mail.pendingDeleteCounts}
+  {@const text = permanentDeleteText(mail.pendingDeleteCounts.permanent, mail.pendingDeleteCounts.moved)}
   <ConfirmDialog
     title={tr(text.title.en, text.title.es)}
     message={tr(text.message.en, text.message.es)}

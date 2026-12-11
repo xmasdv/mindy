@@ -137,16 +137,27 @@ pub trait Triage: Sync {
     fn failed(&self, _error: &AppError, _announce: bool) {}
 
     /// The authserv-id of the account being watched (`None` until learned),
-    /// which the sender check of its new mail needs. Required, so a triage
-    /// cannot be built without saying whose mail it watches.
-    fn authserv(&self) -> Option<&str>;
+    /// which the sender check of its new mail needs. Read when asked (every
+    /// check), so an id learned meanwhile is used at once. Required, so a
+    /// triage cannot be built without saying whose mail it watches.
+    fn authserv(&self) -> impl Future<Output = Option<String>> + Send;
+
+    /// Lets the triage learn from the newly delivered INBOX mail of a check
+    /// (before it is triaged). Nothing by default.
+    fn learn(&self, _fresh: &[NewMessage]) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 }
 
 /// Applies the account's enabled rules from the rule store.
 struct StoreTriage {
     app: AppHandle,
     account_id: String,
-    authserv: Option<String>,
+    /// The account as this connection saw it (its mail server decides whether
+    /// a learned id still applies).
+    account: Account,
+    /// The watcher's accumulation of authserv-id samples, kept across checks.
+    learner: Arc<Mutex<crate::trusted::AuthservLearner>>,
 }
 
 impl Triage for StoreTriage {
@@ -189,8 +200,39 @@ impl Triage for StoreTriage {
         remaining
     }
 
-    fn authserv(&self) -> Option<&str> {
-        self.authserv.as_deref()
+    async fn authserv(&self) -> Option<String> {
+        self.app
+            .state::<AppState>()
+            .account(&self.account_id)
+            .await
+            .ok()
+            .and_then(|a| a.authserv_id)
+    }
+
+    async fn learn(&self, fresh: &[NewMessage]) {
+        if self.authserv().await.is_some() {
+            return;
+        }
+        let learned = {
+            let mut learner = self
+                .learner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            learner.observe_mail(
+                fresh
+                    .iter()
+                    .map(|m| (m.uid_validity, m.uid, m.check.authserv_sample())),
+            )
+        };
+        if let Some(id) = learned
+            && let Err(e) = self
+                .app
+                .state::<AppState>()
+                .learn_authserv(&self.account, &id)
+                .await
+        {
+            crate::logging::log_error(&self.account_id, Stage::TrustedSenders, &e);
+        }
     }
 
     fn failed(&self, error: &AppError, announce: bool) {
@@ -498,6 +540,7 @@ async fn run(
     let mut validity: Option<u32> = None;
     let mut retries = 0u32;
     let mut learner = IdleLearner::default();
+    let authserv_learner = Arc::new(Mutex::new(crate::trusted::AuthservLearner::default()));
     loop {
         let e_wait: Option<Duration>;
         if *cancel.borrow() {
@@ -530,7 +573,8 @@ async fn run(
             let triage = StoreTriage {
                 app: app.clone(),
                 account_id: account.id.clone(),
-                authserv: account.authserv_id.clone(),
+                account: account.clone(),
+                learner: Arc::clone(&authserv_learner),
             };
             async {
                 let session = bounded(TIMING.op, "connect", app.state::<AppState>().connect(&account)).await?;
@@ -662,12 +706,14 @@ where
     N: FnMut(Vec<NewMessage>),
 {
     let (last, observed) = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
+    let authserv = triage.authserv().await;
     let fresh = bounded(
         timing.op,
         "fetch",
-        imap::fetch_new(&mut session, last, observed, triage.authserv()),
+        imap::fetch_new(&mut session, last, observed, authserv.as_deref()),
     )
     .await?;
+    triage.learn(&fresh).await;
     if let Some(newest) = fresh.last().map(|m| m.uid) {
         // The cursor moves only once the batch is triaged and announced.
         let (shown, failure) =
@@ -751,12 +797,14 @@ where
     loop {
         // Always fetch after a wait: a timeout, or an EXISTS that arrived
         // before IDLE started or while it was ending, must not be missed.
+        let authserv = triage.authserv().await;
         let fresh = bounded(
             timing.op,
             "fetch",
-            imap::fetch_new(&mut session, last, observed, triage.authserv()),
+            imap::fetch_new(&mut session, last, observed, authserv.as_deref()),
         )
         .await?;
+        triage.learn(&fresh).await;
         if let Some(newest) = fresh.last().map(|m| m.uid) {
             // The cursor moves only once the batch is triaged and announced.
             let (shown, failure) =
@@ -898,7 +946,7 @@ mod tests {
             fresh
         }
 
-        fn authserv(&self) -> Option<&str> {
+        async fn authserv(&self) -> Option<String> {
             None
         }
     }
@@ -1747,7 +1795,7 @@ mod tests {
                 .0
         }
 
-        fn authserv(&self) -> Option<&str> {
+        async fn authserv(&self) -> Option<String> {
             None
         }
     }
@@ -1766,7 +1814,7 @@ mod tests {
             std::future::pending().await
         }
 
-        fn authserv(&self) -> Option<&str> {
+        async fn authserv(&self) -> Option<String> {
             None
         }
     }
@@ -1787,7 +1835,7 @@ mod tests {
             std::future::pending().await
         }
 
-        fn authserv(&self) -> Option<&str> {
+        async fn authserv(&self) -> Option<String> {
             None
         }
     }

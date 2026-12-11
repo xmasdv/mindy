@@ -68,8 +68,8 @@ pub struct Account {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub credential_version: u32,
     /// The authserv-id under which this account's mail server writes its
-    /// `Authentication-Results` header. Learned from listings, never guessed per
-    /// message (see `trusted::learn_authserv`); until it is known no sender counts
+    /// `Authentication-Results` header. Learned from new INBOX mail the watcher sees, never guessed per
+    /// message (see `trusted::AuthservLearner`); until it is known no sender counts
     /// as verified. Reset when the servers change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authserv_id: Option<String>,

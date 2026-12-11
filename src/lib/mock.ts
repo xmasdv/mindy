@@ -691,7 +691,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const moved = list.filter((m) => uids.includes(m.uid));
       store.set(`${sourceAccount}|${sourceFolder}`, list.filter((m) => !uids.includes(m.uid)));
       folderMessages(targetAccount, targetFolder).push(...moved.map((m) => ({ ...m, accountId: targetAccount, folder: targetFolder, uid: nextUid++ })));
-      return uids.map((uid) => ({ uid, status: "moved", reason: null }));
+      return uids.map((uid) => ({ uid, status: "moved" }));
     }
     case "move_messages":
     case "delete_messages": {

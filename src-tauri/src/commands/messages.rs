@@ -11,25 +11,12 @@ use crate::cache::{CacheStore, CachedPage};
 use crate::cross_move::{self, MoveResult};
 use crate::error::{AppError, AppResult, Cause, invalid};
 use crate::imap;
-use crate::logging::Stage;
 use crate::message_ref::{FolderRef, MessageRef, group_by_folder, single_folder};
-use crate::model::{
-    Account, MessageDetail, MessageFlag, MessagePage, MessageSummary, same_mailbox,
-};
+use crate::model::{MessageDetail, MessageFlag, MessagePage, MessageSummary, same_mailbox};
 use crate::search::{MAX_RESULTS, SearchFilters, SearchScope, build_criteria, merge_hits};
 use crate::state::AppState;
 use crate::trusted::{SenderCheck, TrustedSenders};
 use crate::unified::{self, AccountPage, Criterion, Cursor, UnifiedFailure, UnifiedPage};
-
-/// Persists the authserv-id a listing learned for `account`. A failure to save
-/// only means the next listing learns it again, so it is logged, not returned.
-async fn adopt_authserv(state: &AppState, account: &Account, learned: Option<String>) {
-    if let Some(id) = learned
-        && let Err(e) = state.learn_authserv(account, &id).await
-    {
-        crate::logging::log_error(&account.id, Stage::TrustedSenders, &e);
-    }
-}
 
 /// One account's answer to a unified listing or search.
 struct Fetched {
@@ -37,16 +24,14 @@ struct Fetched {
     total: u32,
     uid_validity: Option<u32>,
     messages: Vec<MessageSummary>,
-    learned_authserv: Option<String>,
 }
 
 /// What a fan-out over accounts produced: the pages that answered, the
-/// accounts that did not, the combined size, and the ids to adopt.
+/// accounts that did not and the combined size.
 struct Collected {
     pages: Vec<AccountPage>,
     failures: Vec<UnifiedFailure>,
     total: u32,
-    learned: Vec<(String, String)>,
 }
 
 /// The one way every unified view turns per-account outcomes into pages and failures.
@@ -55,15 +40,11 @@ fn collect_pages(results: Vec<(String, AppResult<Fetched>)>) -> Collected {
         pages: Vec::new(),
         failures: Vec::new(),
         total: 0,
-        learned: Vec::new(),
     };
     for (account_id, fetched) in results {
         match fetched {
             Ok(f) => {
                 out.total = out.total.saturating_add(f.total);
-                if let Some(id) = f.learned_authserv {
-                    out.learned.push((account_id.clone(), id));
-                }
                 out.pages.push(AccountPage {
                     account_id,
                     offset: f.offset,
@@ -76,15 +57,6 @@ fn collect_pages(results: Vec<(String, AppResult<Fetched>)>) -> Collected {
         }
     }
     out
-}
-
-/// Adopts what the accounts of a fan-out learned.
-async fn adopt_learned(state: &AppState, accounts: &[Account], learned: Vec<(String, String)>) {
-    for (account_id, id) in learned {
-        if let Some(account) = accounts.iter().find(|a| a.id == account_id) {
-            adopt_authserv(state, account, Some(id)).await;
-        }
-    }
 }
 
 /// The folder generation shared by `messages`, or a refusal when they span several folders.
@@ -135,9 +107,7 @@ pub async fn list_messages(
             })
         })
         .await?;
-    let (listed, learned) = slice.into_page(&folder, page, page_size);
-    adopt_authserv(&state, &account, learned).await;
-    Ok(listed)
+    Ok(slice.into_page(&folder, page, page_size))
 }
 
 /// The INBOX of every account merged newest first. Accounts that cannot be
@@ -172,14 +142,12 @@ pub async fn list_unified_inbox(
                 total: slice.exists,
                 uid_validity: slice.uid_validity,
                 messages: slice.messages,
-                learned_authserv: slice.learned_authserv,
             })
         }
     })
     .await;
 
     let collected = collect_pages(results);
-    adopt_learned(state, &accounts, collected.learned).await;
     let merged = unified::merge(collected.pages, page_size as usize);
     let cursor = unified::next_cursor(&cursor, &merged);
     Ok(UnifiedPage {
@@ -220,7 +188,6 @@ pub async fn search_unified(
                 total: found,
                 uid_validity,
                 messages,
-                learned_authserv: None,
             })
         }
     })
@@ -307,7 +274,7 @@ pub async fn search_messages(
                 if query.is_empty() {
                     let limit = SEARCH_LIMIT as u32;
                     let slice = imap::list_slice(s, &folder, 0, limit, None, &judge).await?;
-                    Ok(slice.into_page(&folder, 0, limit).0)
+                    Ok(slice.into_page(&folder, 0, limit))
                 } else {
                     imap::search(s, &folder, &query, SEARCH_LIMIT, &judge).await
                 }
@@ -661,13 +628,12 @@ mod tests {
     }
 
     #[test]
-    fn per_account_outcomes_become_pages_typed_failures_and_learned_ids() {
+    fn per_account_outcomes_become_pages_typed_failures() {
         let answered = Fetched {
             offset: 3,
             total: 7,
             uid_validity: Some(1),
             messages: Vec::new(),
-            learned_authserv: Some("mx.mailhost.test".into()),
         };
         let collected = collect_pages(vec![
             ("a".to_string(), Ok(answered)),
@@ -677,10 +643,6 @@ mod tests {
         assert_eq!((collected.pages[0].offset, collected.total), (3, 7));
         assert_eq!(collected.failures.len(), 1);
         assert_eq!(collected.failures[0].kind, crate::error::ErrorKind::Timeout);
-        assert_eq!(
-            collected.learned,
-            vec![("a".to_string(), "mx.mailhost.test".to_string())]
-        );
     }
 
     #[test]

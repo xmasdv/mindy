@@ -77,13 +77,13 @@ export function watcherStatus(s: MailStore, event: WatcherStatusEvent) {
 }
 
 /** A watcher saw a change: update badges and, when it is on screen, the list. */
-function mailChanged(s: MailStore, accountId: string, folder: string) {
+export function mailChanged(s: MailStore, accountId: string, folder: string) {
   void s.refreshStatus(accountId, [folder]);
   const visible = s.unified ? folder.toUpperCase() === "INBOX" : s.current?.accountId === accountId && s.current.folder === folder;
   if (!visible || s.searchActive) return;
   clearTimeout(s.refreshTimer);
   // Several events often arrive together (EXISTS, then flags).
-  s.refreshTimer = setTimeout(() => void loadList(s), 300);
+  s.refreshTimer = setTimeout(() => void loadList(s, false, true), 300);
 }
 
 // ---------- Accounts ----------

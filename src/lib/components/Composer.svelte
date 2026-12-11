@@ -7,8 +7,7 @@
   import { signatureKindFor } from "#lib/signatures";
   import { addressLabel, formatFullDate, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
   import { mail } from "#lib/store.svelte";
-  import { createUndoSend, UNDO_SEND_MS } from "#lib/undo-send";
-  import { showUndoSendToast } from "#lib/compose-undo";
+  import { startPendingSend, type PendingSend } from "#lib/pending-send";
   import { putHandoff, takeHandoff } from "#lib/compose-handoff";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { parseSender, senderOptions, senderValue, showSender } from "#lib/compose-sender";
@@ -52,10 +51,9 @@
   let pending = $state(false);
   let uncertain = $state(false);
   let confirmRetry = $state(false);
-  const delayedSend = createUndoSend(async (dispatch: () => Promise<void>) => {
-    pending = false;
-    await dispatch();
-  }, UNDO_SEND_MS);
+  /** The send waiting out its undo window; it outlives this component (see pending-send.ts). */
+  let pendingSend: PendingSend | null = null;
+  let gone = false;
   let error = $state<string | null>(null);
   let toEl = $state<HTMLInputElement>();
   let identityState = $state<IdentitySelectionState>({ accountId: "", selectedId: "", identities: [], error: null, loading: false });
@@ -184,7 +182,8 @@
         if (!finished && !done && !sending) void autosave.flush().catch(() => {});
       }
       autosave.stop();
-      delayedSend.cancel();
+      gone = true;
+      pendingSend?.detach();
       unlisten?.();
       // Never leave a composer registered that no longer has a screen.
       if (inline && !finished) mail.closeCompose();
@@ -382,7 +381,8 @@
   /** Closing keeps the work: the draft is saved to the server first. */
   async function requestClose() {
     if (pending) {
-      delayedSend.cancel();
+      // Closing never cancels a send; only Undo does. The send carries on without this composer.
+      close();
       return;
     }
     if (sending || closing) return;
@@ -547,25 +547,36 @@
         : null,
     };
     pending = true;
-    const undoToast = showUndoSendToast(() => delayedSend.cancel());
+    const handle = startPendingSend({
+      draft: snapshot,
+      recipients: { to, cc, bcc },
+      content,
+      identityId: identityState.selectedId || null,
+      saved: binding.forAccount(snapshot.accountId),
+      message: outgoing(),
+    }, () => { if (!gone) pending = false; });
+    pendingSend = handle;
     try {
-      const identityId = identityState.selectedId || null;
       // The backend removes the server draft once the message has been accepted.
-      const result = await delayedSend.start(() => mail.send(snapshot, { to, cc, bcc }, content, identityId, binding.forAccount(snapshot.accountId)));
-      if (result === "sent") {
+      const result = await handle.result;
+      if (!gone && result === "sent") {
         done = true;
         close();
       }
     } catch (e) {
-      uncertain = true;
-      error = `${tr("Delivery may have succeeded. Check Sent before retrying.", "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.")} ${userMessage(e)}`;
+      if (!gone) {
+        uncertain = true;
+        error = `${tr("Delivery may have succeeded. Check Sent before retrying.", "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.")} ${userMessage(e)}`;
+      }
     } finally {
-      toasts.dismiss(undoToast);
-      pending = false;
-      sending = false;
-      if (!done) {
-        autosave.start();
-        if (savedKey !== null && stateKey() !== savedKey) autosave.touch();
+      pendingSend = null;
+      if (!gone) {
+        pending = false;
+        sending = false;
+        if (!done) {
+          autosave.start();
+          if (savedKey !== null && stateKey() !== savedKey) autosave.touch();
+        }
       }
     }
   }
@@ -692,14 +703,14 @@
 
     {#if pending && !inline}
       <!-- A modal makes the page (and its toasts) inert, so it keeps its own undo. -->
-      <p class="note" role="status">{tr("Sending in 5 seconds. Undo or close to cancel and keep editing.", "Se enviará en 5 segundos. Deshaz el envío o cierra para cancelarlo y seguir editando.")}</p>
+      <p class="note" role="status">{tr("Sending in 5 seconds. Undo to cancel and keep editing.", "Se enviará en 5 segundos. Deshaz el envío para cancelarlo y seguir editando.")}</p>
     {/if}
     <footer>
       <button class="btn primary" type="submit" disabled={sending || !editorReady || overLimit}>
         {#if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={15} /> {tr("Send", "Enviar")}{/if}
       </button>
       <button class="btn quiet" type="button" onclick={() => (confirm = "discard")} disabled={sending || closing}>{tr("Discard", "Descartar")}</button>
-      {#if pending && !inline}<button class="btn" type="button" onclick={() => delayedSend.cancel()}>{tr("Undo send", "Deshacer envío")}</button>{/if}
+      {#if pending && !inline}<button class="btn" type="button" onclick={() => pendingSend?.cancel()}>{tr("Undo send", "Deshacer envío")}</button>{/if}
       <span class="hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
       <span class="grow"></span>
       <span class="draft-status" role="status" aria-live="polite">

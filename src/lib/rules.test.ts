@@ -154,11 +154,11 @@ describe("rule editor and list helpers", () => {
   });
 
   it("reports a partial run and copied-but-not-removed messages", () => {
-    const partial = { matched: 3, moved: 1, markedDeleted: 1, errors: [{ kind: "refused" as const }] };
+    const partial = { matched: 3, moved: 1, markedDeleted: 1, errors: [{ kind: "move" as const, cause: { kind: "refused" as const } }] };
     expect(appliedPartially(partial)).toBe(true);
     expect(appliedPartially({ errors: [] })).toBe(false);
     expect(appliedText(partial)).toBe(
-      "Rule applied to 3 existing messages (1 moved). 1 copied but still marked as deleted in the Inbox. Some actions failed: The server refused the request.",
+      "Rule applied to 3 existing messages (1 moved). 1 copied but still marked as deleted in the Inbox. Some actions failed: Couldn't move the messages: The server refused the request.",
     );
     expect(appliedText({ matched: 1, moved: 1, markedDeleted: 0, errors: [] })).toBe("Rule applied to 1 existing message (1 moved).");
   });

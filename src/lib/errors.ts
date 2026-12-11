@@ -32,8 +32,17 @@ export interface ErrorReason {
   detail?: string;
 }
 
-/** A rule problem (`Problem` in rules.rs): a reason that may name the failure it came from. */
-export interface RuleProblem extends ErrorReason {
+/** The kinds of rule problem (`ProblemKind` in rules.rs); a test pins this list to the backend's. */
+export const RULE_PROBLEM_KINDS = [
+  "set_flag", "no_junk_folder", "find_junk_folder", "move", "marked_deleted", "read_new",
+  "no_uid_validity", "unreadable", "no_id", "duplicate_id", "invalid",
+] as const;
+export type RuleProblemKind = (typeof RULE_PROBLEM_KINDS)[number];
+
+/** A rule problem (`Problem` in rules.rs): its kind, an optional code or folder, and the failure it came from. */
+export interface RuleProblem {
+  kind: RuleProblemKind;
+  detail?: string;
   cause?: ErrorReason;
 }
 
@@ -233,9 +242,24 @@ export const QUALIFIER_MESSAGES: Record<string, () => string> = {
 /** The `invalid` detail codes that have a wording (for the test that compares them with the backend's list). */
 export const INVALID_CODES: readonly string[] = Object.keys(INVALID_MESSAGES);
 
+/** The wording of each rule problem; `detail` is the folder or flag it names. */
+export const RULE_PROBLEMS: Record<Exclude<RuleProblemKind, "invalid">, (detail?: string) => string> = {
+  set_flag: () => tr("Couldn't mark the messages.", "No se pudieron marcar los correos."),
+  no_junk_folder: () => tr("This account has no Junk folder.", "Esta cuenta no tiene carpeta de correo no deseado."),
+  find_junk_folder: () => tr("Couldn't look up the Junk folder.", "No se pudo ubicar la carpeta de correo no deseado."),
+  move: (d) => d ? tr(`Couldn't move the messages to "${d}".`, `No se pudieron mover los correos a «${d}».`) : tr("Couldn't move the messages.", "No se pudieron mover los correos."),
+  marked_deleted: (d) => d ? tr(`The messages were copied to "${d}" but are still in the Inbox, marked as deleted.`, `Los correos se copiaron a «${d}», pero siguen en la bandeja de entrada marcados como eliminados.`) : tr("The messages were copied but are still in the Inbox, marked as deleted.", "Los correos se copiaron, pero siguen en la bandeja de entrada marcados como eliminados."),
+  read_new: () => tr("Couldn't read the new messages.", "No se pudieron leer los correos nuevos."),
+  no_uid_validity: () => tr("The server didn't identify the folder, so nothing was changed.", "El servidor no identificó la carpeta, así que no se cambió nada."),
+  unreadable: () => tr("This rule can't be read.", "No se puede leer esta regla."),
+  no_id: () => tr("This rule has no identifier.", "Esta regla no tiene identificador."),
+  duplicate_id: () => tr("Another rule has the same identifier.", "Otra regla tiene el mismo identificador."),
+};
+
 /** A rule problem's text: its own wording, followed by the failure it came from when it names one. */
 export function problemMessage(p: RuleProblem): string {
-  return p.cause ? `${inSentence(userMessage(p))}: ${userMessage(p.cause)}` : userMessage(p);
+  const own = p.kind === "invalid" ? userMessage({ kind: "invalid", detail: p.detail }) : RULE_PROBLEMS[p.kind](p.detail);
+  return p.cause ? `${inSentence(own)}: ${userMessage(p.cause)}` : own;
 }
 
 function worded(map: Record<string, () => string>, detail: string | undefined): string | null {

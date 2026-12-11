@@ -13,8 +13,10 @@
 //! Which header counts: only one that carries the account's authserv-id (the
 //! name the receiving server puts first in its own `Authentication-Results`).
 //! Of those, the topmost is read; lower ones may have been written by the
-//! sender. The id is learned per account ([`learn_authserv`]); while it is
-//! unknown nothing is verified. Residual limit, documented in
+//! sender. A header without an id (first token `spf=pass`) never counts. The
+//! id is learned per account ([`AuthservLearner`]) only from new INBOX mail the
+//! watcher sees; while it is unknown nothing is verified. A `From` with more
+//! than one address is never verified. Residual limit, documented in
 //! `docs/SECURITY.md`: a server that adds no header of its own while a sender
 //! forges one carrying the learned id cannot be told apart.
 
@@ -64,23 +66,44 @@ pub fn header_values(raw: &[u8], name: &str) -> Vec<String> {
 }
 
 /// The domain of the one `From` address of a message; `None` when there is not
-/// exactly one `From` header or its address has no usable domain.
+/// exactly one `From` header, when that header holds more than one address (or
+/// a group), or when its address has no usable domain. A message that names
+/// several senders is never verified: the interface shows only the first.
 pub fn from_domain(raw: &[u8]) -> Option<String> {
     let mut from = header_values(raw, "from");
     if from.len() != 1 {
         return None;
     }
     let value = from.remove(0);
-    let address = match (value.rfind('<'), value.rfind('>')) {
-        (Some(open), Some(close)) if open < close => &value[open + 1..close],
-        _ => value
-            .split_whitespace()
-            .find(|t| t.contains('@'))
-            .unwrap_or(""),
+    // Comments and quoted display names cannot hold the address; without them
+    // a single address has exactly one `@` and no list or group separators.
+    let bare = strip_quoted(&strip_comments(&value));
+    if bare.matches('@').count() != 1 || bare.contains([',', ';', ':']) {
+        return None;
+    }
+    let address = match (bare.find('<'), bare.rfind('>')) {
+        (Some(open), Some(close)) if open < close => &bare[open + 1..close],
+        _ => bare.split_whitespace().find(|t| t.contains('@'))?,
     };
     let (_, host) = address.trim().rsplit_once('@')?;
     let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
     registrable_domain(&host).map(|_| host)
+}
+
+/// Removes every quoted string (`"like this"`, with escapes).
+fn strip_quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut quoted, mut escaped) = (false, false);
+    for c in text.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ if !quoted => out.push(c),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Removes RFC 5322 comments (`(like this)`, nested) outside quoted strings.
@@ -134,19 +157,21 @@ fn split_semicolons(text: &str) -> Vec<String> {
     parts
 }
 
-/// The authserv-id of an `Authentication-Results` value (lowercase).
-fn authserv_id(header: &str) -> String {
+/// The authserv-id of an `Authentication-Results` value (lowercase). `None`
+/// when the header has none: a first token containing `=` is a result
+/// (`spf=pass`), the id-less form some servers write, and anyone can forge it.
+fn authserv_id(header: &str) -> Option<String> {
     let cleaned = strip_comments(header);
     let first = split_semicolons(&cleaned)
         .into_iter()
         .next()
         .unwrap_or_default();
-    first
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .trim_matches('"')
-        .to_ascii_lowercase()
+    let token = first.split_whitespace().next().unwrap_or_default();
+    if token.contains('=') {
+        return None;
+    }
+    let id = token.trim_matches('"').to_ascii_lowercase();
+    (!id.is_empty()).then_some(id)
 }
 
 /// One `dmarc=<result>` entry: the result and the `header.from` it names.
@@ -204,7 +229,7 @@ pub fn dmarc_pass(auth_results: &[String], from_domain: &str, authserv: Option<&
     let expected = expected.trim().to_ascii_lowercase();
     let Some(top) = auth_results
         .iter()
-        .find(|h| authserv_id(h) == expected && !expected.is_empty())
+        .find(|h| !expected.is_empty() && authserv_id(h).as_deref() == Some(expected.as_str()))
     else {
         return false;
     };
@@ -227,6 +252,9 @@ pub struct SenderCheck {
     from_domain: Option<String>,
     dmarc_pass: bool,
     in_junk: bool,
+    /// What the message says about the receiving server's authserv-id, for the
+    /// watcher's learning (see `authserv_sample`).
+    sample: Option<(String, String)>,
 }
 
 impl SenderCheck {
@@ -243,6 +271,7 @@ impl SenderCheck {
             from_domain,
             dmarc_pass,
             in_junk,
+            sample: authserv_sample(raw),
         }
     }
 
@@ -252,7 +281,13 @@ impl SenderCheck {
             from_domain: None,
             dmarc_pass: false,
             in_junk,
+            sample: None,
         }
+    }
+
+    /// The sample this message gives the watcher's authserv-id learning.
+    pub fn authserv_sample(&self) -> Option<&(String, String)> {
+        self.sample.as_ref()
     }
 
     /// The authenticated `From` domain, when the message passed.
@@ -270,12 +305,12 @@ impl SenderCheck {
     }
 }
 
-/// Messages a listing must contain before an authserv-id is adopted.
+/// Messages the watcher must have seen before an authserv-id is adopted.
 const LEARN_MIN_MESSAGES: usize = 5;
 /// Distinct sender organisational domains those messages must come from.
 const LEARN_MIN_DOMAINS: usize = 3;
 
-/// One listing sample for [`learn_authserv`]: the `From` organisational domain
+/// One new-mail sample for [`learn_authserv`]: the `From` organisational domain
 /// and the authserv-id of the topmost `Authentication-Results` header. `None`
 /// when the message has no usable `From` or no such header.
 pub(crate) fn authserv_sample(raw: &[u8]) -> Option<(String, String)> {
@@ -283,11 +318,10 @@ pub(crate) fn authserv_sample(raw: &[u8]) -> Option<(String, String)> {
     let top = header_values(raw, "authentication-results")
         .into_iter()
         .next()?;
-    let id = authserv_id(&top);
-    (!id.is_empty()).then_some((org, id))
+    authserv_id(&top).map(|id| (org, id))
 }
 
-/// The account's authserv-id, learned from one listing: at least
+/// The account's authserv-id, learned from new mail: at least
 /// [`LEARN_MIN_MESSAGES`] samples from at least [`LEARN_MIN_DOMAINS`] distinct
 /// sender organisational domains, all with the same authserv-id (compared
 /// case-insensitively). Different domains agreeing on one id means the id
@@ -311,6 +345,73 @@ pub(crate) fn learn_authserv(samples: &[(String, String)]) -> Option<String> {
         .filter(|d| !d.is_empty())
         .collect();
     (domains.len() >= LEARN_MIN_DOMAINS).then_some(id)
+}
+
+/// Most samples the watcher keeps while it waits for the rule to be met.
+const LEARN_KEEP: usize = 50;
+
+/// The watcher's per-account accumulation of new-mail samples. It lives as long
+/// as the watcher, so the rule (see [`learn_authserv`]) can be met over several
+/// checks. Listings never feed it: only mail newly delivered to the INBOX after
+/// the watcher started does.
+#[derive(Debug, Default)]
+pub struct AuthservLearner {
+    samples: Vec<(String, String)>,
+    /// The folder generation and highest UID already counted: a batch the
+    /// watcher fetches again (it stays pending) is not counted twice.
+    counted: Option<(Option<u32>, u32)>,
+}
+
+impl AuthservLearner {
+    /// Counts the newly delivered messages of one watcher check, each as
+    /// `(uid_validity, uid, sample)`, oldest first. Messages at or below the
+    /// UID already counted are skipped; another UIDVALIDITY starts over.
+    /// Returns the id once the rule is met.
+    pub fn observe_mail<'a>(
+        &mut self,
+        mail: impl IntoIterator<Item = (Option<u32>, u32, Option<&'a (String, String)>)>,
+    ) -> Option<String> {
+        let mut samples = Vec::new();
+        for (validity, uid, sample) in mail {
+            match self.counted {
+                Some((v, top)) if v == validity && uid <= top => continue,
+                Some((v, _)) if v != validity => {
+                    self.samples.clear();
+                    samples.clear();
+                }
+                _ => {}
+            }
+            self.counted = Some((validity, uid));
+            samples.extend(sample.cloned());
+        }
+        self.observe(&samples)
+    }
+
+    /// Adds `samples`. A sample whose id differs from the accumulated one
+    /// resets the accumulation (it restarts from that sample). Returns the id
+    /// once the rule is met, and forgets the samples.
+    pub fn observe(&mut self, samples: &[(String, String)]) -> Option<String> {
+        for sample in samples {
+            let id = sample.1.trim().to_ascii_lowercase();
+            if self
+                .samples
+                .first()
+                .is_some_and(|(_, first)| first.trim().to_ascii_lowercase() != id)
+            {
+                self.samples.clear();
+            }
+            self.samples.push(sample.clone());
+        }
+        if self.samples.len() > LEARN_KEEP {
+            let extra = self.samples.len() - LEARN_KEEP;
+            self.samples.drain(..extra);
+        }
+        let learned = learn_authserv(&self.samples);
+        if learned.is_some() {
+            self.samples.clear();
+        }
+        learned
+    }
 }
 
 const FILE_NAME: &str = "trusted_senders.json";
@@ -703,6 +804,152 @@ mod tests {
             Some("example.com")
         );
         assert!(!SenderCheck::unverified(false).verified());
+    }
+
+    #[test]
+    fn a_from_with_several_addresses_is_never_verified() {
+        for from in [
+            "a@example.com, b@other.test",
+            "B <b@other.test>, A <a@example.com>",
+            "A <a@example.com>, B <b@other.test>",
+            "team: a@example.com, b@example.com;",
+        ] {
+            assert_eq!(from_domain(&msg(&[], from)), None, "{from:?}");
+            let check = SenderCheck::from_headers(&msg(&[PASS], from), false, Some(AUTH));
+            assert!(!check.verified(), "{from:?}");
+            assert_eq!(check.authenticated_domain(), None);
+        }
+        // A comma inside a quoted display name is still one address.
+        assert_eq!(
+            from_domain(&msg(&[], "\"Doe, Ana\" <ana@example.com>")).as_deref(),
+            Some("example.com")
+        );
+    }
+
+    #[test]
+    fn an_id_less_header_gives_no_sample_and_never_verifies() {
+        let idless = "spf=pass smtp.mailfrom=example.com; dmarc=pass header.from=example.com";
+        let raw = msg(&[idless], "ana@example.com");
+        assert_eq!(authserv_sample(&raw), None);
+        assert_eq!(
+            SenderCheck::from_headers(&raw, false, None).authserv_sample(),
+            None
+        );
+        // Not even for an id spelled like its first result.
+        for id in ["spf=pass", ""] {
+            assert!(!SenderCheck::from_headers(&raw, false, Some(id)).verified());
+        }
+        // A forged pass underneath an id-less header does not help either.
+        let forged = msg(
+            &["spf=pass; dmarc=pass header.from=example.com", PASS],
+            "ana@example.com",
+        );
+        assert_eq!(authserv_sample(&forged), None);
+        assert!(!SenderCheck::from_headers(&forged, false, Some("spf=pass")).verified());
+        let forged_below = msg(
+            &[
+                "spf=pass; dmarc=pass",
+                "spf=pass; dmarc=pass header.from=example.com",
+            ],
+            "ana@example.com",
+        );
+        assert!(!SenderCheck::from_headers(&forged_below, false, Some(AUTH)).verified());
+    }
+
+    #[test]
+    fn the_learner_accumulates_across_checks_and_a_conflicting_id_resets_it() {
+        let mut learner = AuthservLearner::default();
+        assert_eq!(learner.observe(&[sample("a.com", "mx")]), None);
+        assert_eq!(
+            learner.observe(&[sample("b.com", "mx"), sample("a.com", "mx")]),
+            None
+        );
+        // A different id throws the earlier samples away.
+        assert_eq!(learner.observe(&[sample("c.com", "evil")]), None);
+        assert_eq!(
+            learner.observe(&[sample("a.com", "mx"), sample("b.com", "mx")]),
+            None
+        );
+        assert_eq!(
+            learner.observe(&[sample("c.com", "mx"), sample("d.com", "mx")]),
+            None
+        );
+        assert_eq!(
+            learner
+                .observe(&[sample("e.com", "MX"), sample("a.com", "mx")])
+                .as_deref(),
+            Some("mx")
+        );
+        // Learned: the samples are forgotten.
+        assert_eq!(learner.observe(&[sample("a.com", "mx")]), None);
+    }
+
+    #[test]
+    fn new_mail_is_counted_once_across_checks_and_only_when_it_has_a_sample() {
+        let (a, b, c, d) = (
+            sample("a.com", "mx"),
+            sample("b.com", "mx"),
+            sample("c.com", "mx"),
+            sample("d.com", "mx"),
+        );
+        let mut learner = AuthservLearner::default();
+        // Check 1: two messages; one without an id-less sample counts for nothing.
+        assert_eq!(
+            learner.observe_mail([(Some(1), 10, Some(&a)), (Some(1), 11, None)]),
+            None
+        );
+        // Check 2 fetches UID 10 and 11 again (pending batch): not counted twice.
+        assert_eq!(
+            learner.observe_mail([
+                (Some(1), 10, Some(&a)),
+                (Some(1), 11, None),
+                (Some(1), 12, Some(&b)),
+            ]),
+            None
+        );
+        assert_eq!(
+            learner.observe_mail([(Some(1), 13, Some(&c)), (Some(1), 14, Some(&d))]),
+            None
+        );
+        // Five counted messages from four domains: learned on the fifth.
+        assert_eq!(
+            learner.observe_mail([(Some(1), 15, Some(&a))]).as_deref(),
+            Some("mx")
+        );
+    }
+
+    #[test]
+    fn a_new_uid_validity_starts_the_count_over() {
+        let (a, b) = (sample("a.com", "mx"), sample("b.com", "mx"));
+        let mut learner = AuthservLearner::default();
+        learner.observe_mail([(Some(1), 5, Some(&a)), (Some(1), 6, Some(&b))]);
+        let c = sample("c.com", "mx");
+        learner.observe_mail([(Some(2), 1, Some(&c))]);
+        // Only the message of the new generation is left; three more do not
+        // reach five messages.
+        assert_eq!(
+            learner.observe_mail([
+                (Some(2), 2, Some(&a)),
+                (Some(2), 3, Some(&b)),
+                (Some(2), 4, Some(&c)),
+            ]),
+            None
+        );
+    }
+
+    #[test]
+    fn the_learner_needs_three_domains_however_many_messages() {
+        let mut learner = AuthservLearner::default();
+        for _ in 0..20 {
+            assert_eq!(
+                learner.observe(&[sample("a.com", "mx"), sample("b.com", "mx")]),
+                None
+            );
+        }
+        assert_eq!(
+            learner.observe(&[sample("c.com", "mx")]).as_deref(),
+            Some("mx")
+        );
     }
 
     #[test]

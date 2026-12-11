@@ -23,13 +23,15 @@ type Undo = () => void;
 /**
  * The ONE "must sync first" step. Rows that are only display rows (header index, or a list without a
  * generation) have no identity to act on: the list is synced, which replaces them with live rows of the same
- * messages. Resolves true when every row that is still listed is live; otherwise tells the user and nothing is touched.
+ * messages. Resolves true when every requested row is still listed and live; otherwise (a row vanished, or could not be synced) tells the user and nothing is touched.
  */
 export async function syncFirst(s: MailStore, keys: string[]): Promise<boolean> {
   const listed = () => keys.map((key) => s.find(key)).filter((m): m is ListRow => !!m);
-  if (listed().every(isActionable)) return true;
-  await s.loadList();
-  if (listed().every(isActionable)) return true;
+  // Every requested row must still resolve: rows that vanished are never skipped silently.
+  const ready = () => listed().length === keys.length && listed().every(isActionable);
+  if (ready()) return true;
+  if (!listed().every(isActionable)) await s.loadList();
+  if (ready()) return true;
   toasts.error(s.displayOnly
     ? tr("The folder could not be synced, so nothing was changed. Try again when you are online.", "No se pudo sincronizar la carpeta, así que no se cambió nada. Inténtalo de nuevo con conexión.")
     : tr("The list changed before this ran, so nothing was changed.", "La lista cambió antes de ejecutar esto, así que no se cambió nada."));
@@ -175,12 +177,15 @@ export function toggleRead(s: MailStore, keys: string[]) {
 /** Rows waiting for the "delete permanently" confirmation: the exact refs (grouped), nothing else. */
 export interface PendingDelete {
   groups: Group[];
+  /** How many of those rows are not in Trash: they are moved there, not deleted for good. */
+  moved: number;
 }
 
-function askPermanent(s: MailStore, groups: Group[]) {
+function askPermanent(s: MailStore, groups: Group[], inTrash: (g: Group) => boolean = () => true) {
   // Only refs still on screen are asked about; a replaced list has already dropped the prompt.
   const present = groups.filter((g) => g.keys.every((key) => s.find(key)));
-  s.pending = present.length ? { groups: present } : null;
+  const moved = present.filter((g) => !inTrash(g)).reduce((n, g) => n + g.keys.length, 0);
+  s.pending = present.length ? { groups: present, moved } : null;
 }
 
 /**
@@ -193,7 +198,7 @@ export async function requestDelete(s: MailStore, rows: string[] | null = null) 
   if (!groups?.length) return;
   // Inside the resolved Trash a delete is permanent: always ask first, even for one message.
   if (needsPermanentConfirm(groups.map((g) => s.folderRole(g.folder.accountId, g.folder.folder)))) {
-    askPermanent(s, groups);
+    askPermanent(s, groups, (g) => s.folderRole(g.folder.accountId, g.folder.folder) === "trash");
     return;
   }
   await deleteRows(s, keys);

@@ -43,7 +43,7 @@ jobs:
           $heading = '(?m)^## \[' + [regex]::Escape($version) + '\] - (\S+)\s*$'
           $entry = [regex]::Match((Get-Content -Raw CHANGELOG.md), $heading)
           if (-not $entry.Success) { throw "CHANGELOG.md has no '## [$version] - YYYY-MM-DD' entry." }
-          if ($entry.Groups[1].Value -notmatch '^\d{4}-\d{2}-\d{2}$') { throw "CHANGELOG.md still has the '$($entry.Groups[1].Value)' placeholder for $version: set the release date before tagging." }
+          if ($entry.Groups[1].Value -notmatch '^\d{4}-\d{2}-\d{2}$') { throw "CHANGELOG.md still has the '$($entry.Groups[1].Value)' placeholder for ${version}: set the release date before tagging." }
 
       - name: Prepare trusted updater configuration
         id: updater

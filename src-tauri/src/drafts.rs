@@ -202,7 +202,17 @@ pub async fn save_draft_in<S: Stream>(
         && old.account_id == account_id
         && *old != *new
     {
-        previous_removed = delete_in(session, &folder, old).await.unwrap_or(false);
+        // The new draft is stored either way. A broken connection is the
+        // caller's to see (it drops the session); any other refusal is logged
+        // and the old draft is reported as kept.
+        previous_removed = match delete_in(session, &folder, old).await {
+            Ok(removed) => removed,
+            Err(e @ AppError::Network(_)) => return Err(e),
+            Err(e) => {
+                crate::logging::log_error(account_id, crate::logging::Stage::Send, &e);
+                false
+            }
+        };
     }
     Ok(DraftSaved {
         draft,
@@ -361,6 +371,8 @@ mod tests {
         refuse_before_continue: bool,
         /// Send `* BYE` and close the connection instead of answering the APPEND.
         bye_before_continue: bool,
+        /// Close the connection without answering a command with this prefix.
+        hang_up_on: &'static str,
         /// Untagged lines sent after the literal, before the tagged completion.
         before_done: &'static str,
     }
@@ -378,6 +390,7 @@ mod tests {
                 before_continue: "",
                 refuse_before_continue: false,
                 bye_before_continue: false,
+                hang_up_on: "",
                 before_done: "",
             }
         }
@@ -403,6 +416,9 @@ mod tests {
                 let (tag, command) = line.trim_end().split_once(' ').unwrap();
                 commands.push(command.to_owned());
                 let refused = !script.fail.is_empty() && command.starts_with(script.fail);
+                if !script.hang_up_on.is_empty() && command.starts_with(script.hang_up_on) {
+                    break;
+                }
                 let response = if command == "CAPABILITY" {
                     format!(
                         "* CAPABILITY IMAP4rev1 {}\r\n{tag} OK capability\r\n",
@@ -796,6 +812,26 @@ mod tests {
             .await;
         assert!(!result.unwrap().previous_removed);
         assert!(!has_mutation(&commands));
+    }
+
+    #[tokio::test]
+    async fn a_connection_lost_while_removing_the_previous_draft_is_a_network_error() {
+        let (result, _) = transcript(
+            Script {
+                hang_up_on: "UID STORE",
+                ..Script::new("SPECIAL-USE UIDPLUS")
+            },
+            |mut s| async move {
+                (
+                    save_draft(&mut s, "a", b"x", "abc@mindy", saved("a", 7).as_ref()).await,
+                    s,
+                )
+            },
+        )
+        .await;
+        let err = result.unwrap_err();
+        assert!(matches!(err, AppError::Network(_)), "{err:?}");
+        assert!(crate::state::is_connection_error(&err));
     }
 
     #[tokio::test]

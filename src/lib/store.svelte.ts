@@ -262,6 +262,12 @@ class MailStore {
     return this.pending ? this.pending.groups.flatMap((g: Group) => g.keys) : null;
   }
 
+  /** What the confirmation covers: rows deleted for good, and rows that are only moved to Trash. */
+  get pendingDeleteCounts(): { permanent: number; moved: number } | null {
+    const keys = this.pendingDelete;
+    return keys && this.pending ? { permanent: keys.length - this.pending.moved, moved: this.pending.moved } : null;
+  }
+
   cancelDelete() {
     this.pending = null;
   }

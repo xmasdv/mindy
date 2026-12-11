@@ -11,12 +11,12 @@ export function needsPermanentConfirm(roles: (string | null | undefined)[]): boo
 }
 
 /** The confirmation text. */
-export function permanentDeleteText(count: number): { title: { en: string; es: string }; message: { en: string; es: string }; confirm: { en: string; es: string } } {
+export function permanentDeleteText(count: number, moved = 0): { title: { en: string; es: string }; message: { en: string; es: string }; confirm: { en: string; es: string } } {
   return {
     title: { en: "Delete permanently?", es: "¿Eliminar definitivamente?" },
     message: {
-      en: `Permanently delete ${count} ${count === 1 ? "message" : "messages"}. This can't be undone.`,
-      es: `Eliminar definitivamente ${count} ${count === 1 ? "correo" : "correos"}. No se puede deshacer.`,
+      en: `Permanently delete ${count} ${count === 1 ? "message" : "messages"}. This can't be undone.${moved ? ` The other ${moved} will be moved to Trash.` : ""}`,
+      es: `Eliminar definitivamente ${count} ${count === 1 ? "correo" : "correos"}. No se puede deshacer.${moved ? ` ${moved === 1 ? "El otro se moverá" : `Los otros ${moved} se moverán`} a la papelera.` : ""}`,
     },
     confirm: { en: `Delete ${count}`, es: `Eliminar ${count}` },
   };
