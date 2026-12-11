@@ -115,7 +115,7 @@ impl SpecialFolders {
         let chosen: Vec<(&'static str, &str)> = SPECIAL_ROLES.iter().filter_map(|r| self.get(r).map(|p| (*r, p))).collect();
         chosen
             .iter()
-            .filter(|(role, path)| chosen.iter().any(|(other, p)| other != role && p == path))
+            .filter(|(role, path)| chosen.iter().any(|(other, p)| other != role && same_mailbox(p, path)))
             .map(|(role, path)| (*role, (*path).to_owned()))
             .collect()
     }
@@ -125,7 +125,7 @@ impl SpecialFolders {
         match self.conflicts().first() {
             None => Ok(()),
             Some((_, path)) => {
-                let roles: Vec<&str> = self.conflicts().iter().filter(|(_, p)| p == path).map(|(r, _)| *r).collect();
+                let roles: Vec<&str> = self.conflicts().iter().filter(|(_, p)| same_mailbox(p, path)).map(|(r, _)| *r).collect();
                 Err(AppError::Invalid(format!("“{path}” cannot be used for more than one role ({}); choose a different folder for each", roles.join(", "))))
             }
         }
@@ -410,4 +410,10 @@ mod tests {
         assert!(out.contains("<redacted>"), "{out}");
         assert!(out.contains("ana@example.com"), "{out}");
     }
+}
+
+/// Whether two mailbox paths name the same mailbox: byte-equal, or both the
+/// reserved INBOX name, which IMAP treats case-insensitively.
+pub fn same_mailbox(a: &str, b: &str) -> bool {
+    a == b || (a.eq_ignore_ascii_case("INBOX") && b.eq_ignore_ascii_case("INBOX"))
 }

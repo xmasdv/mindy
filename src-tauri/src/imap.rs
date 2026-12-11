@@ -283,7 +283,7 @@ pub fn apply_special_folders(folders: &mut [Folder], mapping: &crate::model::Spe
     // The contested path itself serves no role at all, neither the manual
     // ones nor one the server flagged or its name suggests.
     for (_, path) in &conflicted {
-        for f in folders.iter_mut().filter(|f| &f.path == path && f.role.as_deref() != Some("inbox")) {
+        for f in folders.iter_mut().filter(|f| crate::model::same_mailbox(&f.path, path) && f.role.as_deref() != Some("inbox")) {
             f.role = None;
         }
     }
@@ -306,7 +306,7 @@ pub fn apply_special_folders(folders: &mut [Folder], mapping: &crate::model::Spe
 /// roles: its role is unresolved, so no message action may touch it until the
 /// user fixes Carpetas especiales. Called before any SELECT or mutation.
 pub fn ensure_source_not_contested(mapping: &crate::model::SpecialFolders, folder: &str) -> AppResult<()> {
-    if mapping.conflicts().iter().any(|(_, path)| path == folder) {
+    if mapping.conflicts().iter().any(|(_, path)| crate::model::same_mailbox(path, folder)) {
         return Err(AppError::Invalid(format!("“{folder}” is assigned to more than one special role; fix Carpetas especiales first")));
     }
     Ok(())
@@ -417,7 +417,7 @@ pub async fn empty_folder<S: crate::drafts::Stream>(
     expected_validity: u32,
     mapping: &crate::model::SpecialFolders,
 ) -> AppResult<u32> {
-    if mapping.conflicts().iter().any(|(_, path)| path == folder) {
+    if mapping.conflicts().iter().any(|(_, path)| crate::model::same_mailbox(path, folder)) {
         return Err(AppError::Invalid("This folder is assigned to more than one special role; fix Carpetas especiales first".into()));
     }
     let folders = list_folders_mapped(session, mapping).await?;
@@ -1689,7 +1689,7 @@ pub async fn delete_messages_on<S: crate::drafts::Stream>(
     let set = uid_set(uids)?;
     // A contested source is refused before anything is listed or selected; the
     // user is asked (the dialog also shows the duplicate to fix).
-    if mapping.conflicts().iter().any(|(_, path)| path == folder) {
+    if mapping.conflicts().iter().any(|(_, path)| crate::model::same_mailbox(path, folder)) {
         return Err(AppError::SpecialFolderMissing("trash".into()));
     }
     let folders = list_folders_mapped(session, mapping).await?;
@@ -2323,6 +2323,17 @@ mod special_folder_tests {
         assert!(result.is_err(), "{result:?}");
         assert!(!commands.iter().any(|c| c.starts_with("SELECT")
             || c.contains("STORE") || c.contains("EXPUNGE")), "{commands:?}");
+    }
+
+    #[tokio::test]
+    async fn inbox_case_alias_cannot_bypass_contested_source_guards() {
+        let list = "* LIST () \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let mut both = mapping("drafts", "Inbox");
+        assert!(both.set("sent", Some("Inbox".into())));
+        assert!(ensure_source_not_contested(&both, "INBOX").is_err());
+        let (result, commands) = delete_transcript_in("INBOX", "UIDPLUS", list, &both).await;
+        assert!(matches!(result, Err(AppError::SpecialFolderMissing(ref r)) if r == "trash"));
+        assert!(commands.iter().all(|c| c == "CAPABILITY"), "{commands:?}");
     }
 
     #[tokio::test]
