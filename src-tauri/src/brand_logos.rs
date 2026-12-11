@@ -104,7 +104,13 @@ impl Scope<'_> {
         let Some(host) = url.host_str() else { return false };
         let host = host.trim_end_matches('.');
         match self {
-            Scope::Within(domain) => within_domain(host, domain),
+            // Same registrable domain, not just a textual suffix: a private
+            // suffix nested under the sender (tenant.s3.amazonaws.com under
+            // amazonaws.com) belongs to someone else.
+            Scope::Within(domain) => {
+                within_domain(host, domain)
+                    && registrable_domain(host).is_some_and(|d| d.eq_ignore_ascii_case(domain))
+            }
             Scope::Host(only) => host == only,
         }
     }
@@ -1132,6 +1138,21 @@ impl BrandLogos {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn site_icons_cannot_cross_a_nested_private_suffix() {
+        let scope = Scope::Within("amazonaws.com");
+        let home = url::Url::parse("https://amazonaws.com/").unwrap();
+        let icon = url::Url::parse("https://tenant.s3.amazonaws.com/icon.png").unwrap();
+        assert_eq!(
+            registrable_domain(icon.host_str().unwrap()).as_deref(),
+            Some("tenant.s3.amazonaws.com")
+        );
+        assert!(!scope.allows(&icon));
+        assert!(next_hop(&home, icon.as_str(), 0, scope).is_err());
+        let ok = url::Url::parse("https://www.amazonaws.com/favicon.ico").unwrap();
+        assert!(scope.allows(&ok));
+    }
+
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
