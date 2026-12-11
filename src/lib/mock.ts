@@ -145,6 +145,7 @@ const signatureData: SignaturesData = {
     { id: "sig-2", name: "Personal", html: "<p>Ada</p>" },
   ],
   defaults: { "demo-1": "sig-1" },
+  replyDefaults: { "demo-1": "sig-2" },
 };
 
 const store = new Map<string, MockMessage[]>();
@@ -682,12 +683,19 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       for (const [account, id] of Object.entries(signatureData.defaults)) {
         if (id === args.id) delete signatureData.defaults[account];
       }
+      for (const [account, id] of Object.entries(signatureData.replyDefaults)) {
+        if (id === args.id) delete signatureData.replyDefaults[account];
+      }
       return null;
     }
     case "set_default_signature": {
       const accountId = str(args, "accountId");
-      if (args.signatureId) signatureData.defaults[accountId] = str(args, "signatureId");
-      else delete signatureData.defaults[accountId];
+      const kind = args.kind ?? "both";
+      for (const [which, map] of [["new", signatureData.defaults], ["reply", signatureData.replyDefaults]] as const) {
+        if (kind !== "both" && kind !== which) continue;
+        if (args.signatureId) map[accountId] = str(args, "signatureId");
+        else delete map[accountId];
+      }
       return null;
     }
     case "export_message":
