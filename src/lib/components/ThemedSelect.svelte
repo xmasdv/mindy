@@ -11,14 +11,19 @@
     options: Option[];
     label: string;
     disabled?: boolean;
+    variant?: "bare" | "field";
+    placeholder?: string;
+    id?: string;
+    class?: string;
     onchange: (value: string) => void;
   }
-  let { value, options, label, disabled = false, onchange }: Props = $props();
+  let { value, options, label, disabled = false, variant = "bare", placeholder = "", id, class: className = "", onchange }: Props = $props();
 
   let trigger: HTMLButtonElement;
   let menu = $state<{ x: number; y: number } | null>(null);
 
-  const current = $derived(options.find((o) => o.value === value)?.label ?? "");
+  const selected = $derived(options.find((o) => o.value === value));
+  const current = $derived(selected?.label ?? placeholder);
   const items = $derived(
     options.map((o): MenuItem => ({ label: o.label, icon: o.value === value ? "check" : "blank", run: () => onchange(o.value) })),
   );
@@ -43,7 +48,8 @@
 <button
   bind:this={trigger}
   type="button"
-  class="themed-select"
+  {id}
+  class={["themed-select", variant, className]}
   aria-label={label}
   aria-haspopup="listbox"
   aria-expanded={menu !== null}
@@ -51,7 +57,7 @@
   onclick={open}
   {onkeydown}
 >
-  <span class="value">{current}</span>
+  <span class={["value", !selected && placeholder && "placeholder"]}>{current}</span>
   <Icon name="chevronDown" size={14} />
 </button>
 {#if menu}
@@ -60,6 +66,8 @@
 
 <style>
   .themed-select {
+    /* Explicit: a parent `.field` class must not turn the row into a column. */
+    flex-direction: row;
     flex: 1;
     min-width: 0;
     display: flex;
@@ -88,6 +96,30 @@
   }
   .themed-select :global(svg) {
     flex: none;
+    color: var(--text-secondary);
+  }
+  .themed-select.field {
+    flex: none;
+    width: 100%;
+    min-height: 32px;
+    height: auto;
+    padding: 6px 10px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--surface-base);
+    transition:
+      border-color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease);
+  }
+  .themed-select.field:hover:not(:disabled) {
+    border-color: var(--border-strong);
+  }
+  .themed-select.field:focus-visible {
+    outline: none;
+    border-color: var(--border-focus);
+    box-shadow: 0 0 0 1px var(--border-focus);
+  }
+  .value.placeholder {
     color: var(--text-secondary);
   }
   .value {

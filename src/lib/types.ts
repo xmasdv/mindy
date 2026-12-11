@@ -298,3 +298,52 @@ export function applyWatcherStatus(
   else delete next[event.accountId];
   return next;
 }
+
+// ---- Mail rules (mirrors src-tauri/src/rules.rs) ----
+/** "fromAddress" / "toAddress" are exact mailbox-address matches (never the display name). */
+export type RuleField = "from" | "to" | "subject" | "fromAddress" | "toAddress";
+export type RuleOp = "contains" | "equals";
+export type RuleMatch = "all" | "any";
+
+export interface RuleCondition {
+  field: RuleField;
+  op: RuleOp;
+  value: string;
+}
+
+export type RuleAction = { type: "move"; folder: string } | { type: "markRead" } | { type: "flag" } | { type: "junk" };
+
+export interface Rule {
+  /** Empty for a rule that was not saved yet. */
+  id: string;
+  accountId: string;
+  enabled: boolean;
+  name: string;
+  conditions: RuleCondition[];
+  match: RuleMatch;
+  actions: RuleAction[];
+  stopProcessing: boolean;
+}
+
+/** Result of running one rule on the current INBOX. */
+export interface ApplyRuleResult {
+  matched: number;
+  moved: number;
+  /** Copied elsewhere but only marked deleted in the INBOX (the expunge failed). */
+  markedDeleted: number;
+  /** What failed for the rest; the run is partial when not empty. */
+  errors: string[];
+}
+
+/** A rule in rules.json that is skipped (never run) because it is malformed. */
+export interface InvalidRule {
+  id: string;
+  accountId: string;
+  name: string;
+  reason: string;
+}
+
+export interface RuleList {
+  rules: Rule[];
+  invalid: InvalidRule[];
+}

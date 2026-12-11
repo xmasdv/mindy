@@ -23,6 +23,9 @@ import type {
   DraftDetail,
   DraftRef,
   DraftSaved,
+  Rule,
+  ApplyRuleResult,
+  RuleList,
   Signature,
   SignaturesData,
   SignatureDefaultKind,
@@ -144,6 +147,13 @@ export const api = {
   listIdentities: (accountId: string) => call<Identity[]>("list_identities", { accountId }),
   saveIdentity: (accountId: string, identity: Identity) => call<Identity>("save_identity", { accountId, identity }),
   deleteIdentity: (accountId: string, id: string) => call<null>("delete_identity", { accountId, id }),
+  listRules: (accountId: string) => call<RuleList>("list_rules", { accountId }),
+  saveRule: (rule: Rule) => call<Rule>("save_rule", { rule }),
+  deleteRule: (accountId: string, id: string) => call<null>("delete_rule", { accountId, id }),
+  /** `ids` must list every rule of the account once, in the new running order. */
+  reorderRules: (accountId: string, ids: string[]) => call<Rule[]>("reorder_rules", { accountId, ids }),
+  /** Runs one rule on the messages currently in the INBOX (rules otherwise run on new mail only). */
+  applyRuleNow: (ruleId: string) => call<ApplyRuleResult>("apply_rule_now", { ruleId }),
   listSignatures: () => call<SignaturesData>("list_signatures"),
   saveSignature: (signature: Signature) => call<Signature>("save_signature", { signature }),
   deleteSignature: (id: string) => call<null>("delete_signature", { id }),
