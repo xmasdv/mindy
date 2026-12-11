@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
+### Changed
+
+- **Redesign in a native Windows 11 style:** larger 14 px text and clearer hierarchy, contrast that meets WCAG AA in both themes, one accent color, unread shown by a dot and bold text, and the open message with its own background.
+- **Message list:** title and search in one header, filters as a compact segmented control, and the selection actions replace the header instead of pushing the list down.
+- **Sidebar:** Compose on top, Favorites (All inboxes, Unread, Flagged), then each account once with its folders; notifications are a bell in the footer. Below 1150 px the sidebar becomes an icon rail.
+- **Light theme** uses white and neutral surfaces; the dark theme keeps its colors.
+- **Composer:** account and identity combined in From, Attach in the formatting toolbar, Send and Discard in the footer, and undo send as a notice with a 5-second countdown.
+
+### Added
+
+- **Reply inside the reader:** Reply, Reply all and Forward open an inline composer below the message header; Open in window moves the draft to a separate window without losing anything.
+- A visible **Open** button on each attachment.
+
 ## [0.1.5] - 2026-12-10
 
 ### Added
