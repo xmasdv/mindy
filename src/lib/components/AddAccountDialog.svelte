@@ -5,6 +5,7 @@
   import { isValidEmail } from "#lib/format";
   import { mail } from "#lib/store.svelte";
   import type { Account, Security } from "#lib/types";
+  import { discoveryPatch, emailDomain, type DiscoverField } from "#lib/autodiscover";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -114,9 +115,67 @@
   function choosePreset(id: PresetId) {
     presetTouched = true;
     applyPreset(id);
+    if (id !== "custom") for (const f of ALL_FIELDS) edited.add(f);
+  }
+
+  // ---- Autodiscovery ----
+  const ALL_FIELDS: DiscoverField[] = ["username", "imapHost", "imapPort", "imapSecurity", "smtpHost", "smtpPort", "smtpSecurity"];
+  const edited = new Set<DiscoverField>();
+  let discoverState = $state<"idle" | "detecting" | "found" | "failed">("idle");
+  let discoverDomain = $state("");
+  let discoverRun = 0;
+  let discoverTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastDiscovered = "";
+
+  function touch(field: DiscoverField) {
+    edited.add(field);
+  }
+
+  function cancelDiscovery() {
+    clearTimeout(discoverTimer);
+    discoverRun++;
+    if (discoverState === "detecting") discoverState = "idle";
+  }
+
+  function onEmailBlur() {
+    const address = email.trim();
+    if (!isValidEmail(address) || address.toLowerCase() === lastDiscovered) return;
+    cancelDiscovery();
+    const run = discoverRun;
+    discoverDomain = emailDomain(address);
+    discoverTimer = setTimeout(() => void runDiscovery(address, run), 300);
+  }
+
+  async function runDiscovery(address: string, run: number) {
+    discoverState = "detecting";
+    let found = null;
+    try {
+      found = await api.discoverMailSettings(address);
+    } catch {
+      found = null;
+    }
+    if (run !== discoverRun) return; // stale: the email changed meanwhile
+    lastDiscovered = address.toLowerCase();
+    if (!found) {
+      discoverState = "failed";
+      advanced = true;
+      return;
+    }
+    const patch = discoveryPatch(found, edited);
+    if (patch.username !== undefined) username = patch.username;
+    if (patch.imapHost !== undefined) imapHost = patch.imapHost;
+    if (patch.imapPort !== undefined) imapPort = patch.imapPort;
+    if (patch.imapSecurity !== undefined) imapSecurity = patch.imapSecurity;
+    if (patch.smtpHost !== undefined) smtpHost = patch.smtpHost;
+    if (patch.smtpPort !== undefined) smtpPort = patch.smtpPort;
+    if (patch.smtpSecurity !== undefined) smtpSecurity = patch.smtpSecurity;
+    discoverState = "found";
   }
 
   function onEmailInput() {
+    cancelDiscovery();
+    lastDiscovered = "";
+    if (discoverState !== "detecting") discoverState = "idle";
     if (presetTouched) return;
     const domain = email.split("@")[1]?.trim().toLowerCase() ?? "";
     const detected = DOMAIN_PRESETS[domain] ?? (domain.startsWith("yahoo.") ? "yahoo" : null);
@@ -254,6 +313,7 @@
             type="email"
             bind:value={email}
             oninput={onEmailInput}
+            onblur={onEmailBlur}
             placeholder="you@example.com"
             autocomplete="email"
             spellcheck="false"
@@ -262,6 +322,11 @@
             disabled={busy}
           />
           {#if attempted && errors.email}<span id="acc-email-err" class="field-error"><Icon name="alert" size={14} />{errors.email}</span>{/if}
+          <span class="hint" role="status" aria-live="polite">
+            {#if discoverState === "detecting"}<span class="spinner"></span> {tr("Detecting server…", "Detectando servidor…")}
+            {:else if discoverState === "found"}{tr(`Settings detected for ${discoverDomain}`, `Configuración detectada para ${discoverDomain}`)}
+            {:else if discoverState === "failed"}{tr("Could not detect; fill in the details", "No se pudo detectar; completa los datos")}{/if}
+          </span>
         </div>
 
         <div class="field">
@@ -292,39 +357,39 @@
           <div class="grid">
             <div class="field span2">
               <label for="acc-user">{tr("Username", "Nombre de usuario")}</label>
-              <input id="acc-user" class="input" bind:value={username} placeholder={tr("Same as email", "Igual que el correo")} spellcheck="false" disabled={busy} />
+              <input id="acc-user" class="input" bind:value={username} oninput={() => touch("username")} placeholder={tr("Same as email", "Igual que el correo")} spellcheck="false" disabled={busy} />
             </div>
 
             <div class="field">
               <label for="imap-host">{tr("IMAP server", "Servidor IMAP")}</label>
-              <input id="imap-host" class="input" bind:value={imapHost} placeholder="imap.example.com" spellcheck="false" aria-invalid={attempted && !!errors.imapHost} disabled={busy} />
+              <input id="imap-host" class="input" bind:value={imapHost} oninput={() => touch("imapHost")} placeholder="imap.example.com" spellcheck="false" aria-invalid={attempted && !!errors.imapHost} disabled={busy} />
               {#if attempted && errors.imapHost}<span class="field-error">{errors.imapHost}</span>{/if}
             </div>
             <div class="pair">
               <div class="field">
                 <label for="imap-port">{tr("Port", "Puerto")}</label>
-                <input id="imap-port" class="input num" type="number" min="1" max="65535" bind:value={imapPort} aria-invalid={attempted && !!errors.imapPort} disabled={busy} />
+                <input id="imap-port" class="input num" type="number" min="1" max="65535" bind:value={imapPort} oninput={() => touch("imapPort")} aria-invalid={attempted && !!errors.imapPort} disabled={busy} />
               </div>
               <div class="field">
                 <label for="imap-sec">{tr("Security", "Seguridad")}</label>
-                <ThemedSelect id="imap-sec" variant="field" label={tr("Security", "Seguridad")} value={imapSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => (imapSecurity = v as Security)} />
+                <ThemedSelect id="imap-sec" variant="field" label={tr("Security", "Seguridad")} value={imapSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => { touch("imapSecurity"); imapSecurity = v as Security; }} />
               </div>
             </div>
             {#if attempted && errors.imapPort}<span class="field-error span2">{errors.imapPort}</span>{/if}
 
             <div class="field">
               <label for="smtp-host">{tr("SMTP server", "Servidor SMTP")}</label>
-              <input id="smtp-host" class="input" bind:value={smtpHost} placeholder="smtp.example.com" spellcheck="false" aria-invalid={attempted && !!errors.smtpHost} disabled={busy} />
+              <input id="smtp-host" class="input" bind:value={smtpHost} oninput={() => touch("smtpHost")} placeholder="smtp.example.com" spellcheck="false" aria-invalid={attempted && !!errors.smtpHost} disabled={busy} />
               {#if attempted && errors.smtpHost}<span class="field-error">{errors.smtpHost}</span>{/if}
             </div>
             <div class="pair">
               <div class="field">
                 <label for="smtp-port">{tr("Port", "Puerto")}</label>
-                <input id="smtp-port" class="input num" type="number" min="1" max="65535" bind:value={smtpPort} aria-invalid={attempted && !!errors.smtpPort} disabled={busy} />
+                <input id="smtp-port" class="input num" type="number" min="1" max="65535" bind:value={smtpPort} oninput={() => touch("smtpPort")} aria-invalid={attempted && !!errors.smtpPort} disabled={busy} />
               </div>
               <div class="field">
                 <label for="smtp-sec">{tr("Security", "Seguridad")}</label>
-                <ThemedSelect id="smtp-sec" variant="field" label={tr("Security", "Seguridad")} value={smtpSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => (smtpSecurity = v as Security)} />
+                <ThemedSelect id="smtp-sec" variant="field" label={tr("Security", "Seguridad")} value={smtpSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => { touch("smtpSecurity"); smtpSecurity = v as Security; }} />
               </div>
             </div>
             {#if attempted && errors.smtpPort}<span class="field-error span2">{errors.smtpPort}</span>{/if}

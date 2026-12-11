@@ -50,6 +50,12 @@ pub fn google_sign_in_available() -> bool {
     GoogleClient::from_env().is_ok()
 }
 
+/// Looks up IMAP/SMTP settings for an address. Sends no credentials.
+#[tauri::command]
+pub async fn discover_mail_settings(email: String) -> AppResult<Option<crate::autodiscover::Discovered>> {
+    crate::autodiscover::discover(&email).await
+}
+
 fn trimmed_server(server: ServerConfig) -> ServerConfig {
     ServerConfig { host: server.host.trim().to_string(), ..server }
 }

@@ -261,6 +261,16 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return accounts;
     case "google_sign_in_available":
       return true;
+    case "discover_mail_settings": {
+      const domain = String(args.email ?? "").split("@").pop()?.toLowerCase() ?? "";
+      if (domain !== "gmail.com") return null;
+      return {
+        source: "builtin",
+        username: String(args.email),
+        imap: { host: "imap.gmail.com", port: 993, security: "tls" },
+        smtp: { host: "smtp.gmail.com", port: 465, security: "tls" },
+      };
+    }
     case "add_password_account": {
       const input = args.input as NewPasswordAccount;
       if (input.password === "wrong") throw "IMAP login failed: authentication failed";
