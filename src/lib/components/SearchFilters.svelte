@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
+  import ThemedSelect from "./ThemedSelect.svelte";
   import type { DatePreset, SearchOptions } from "#lib/search-all";
   import type { SearchScope } from "#lib/types";
 
@@ -35,10 +36,16 @@
       <div id="search-filters" class="filters" role="dialog" aria-label={tr("Search filters", "Filtros de búsqueda")} tabindex="-1" {onkeydown}>
         <label class="field">
           <span>{tr("Search in", "Buscar en")}</span>
-          <select class="select" value={options.scope} onchange={(e) => onscope(e.currentTarget.value as SearchScope)}>
-            <option value="inboxes">{tr("Inboxes", "Bandejas de entrada")}</option>
-            <option value="all">{tr("All folders", "Todas las carpetas")}</option>
-          </select>
+          <ThemedSelect
+            variant="field"
+            label={tr("Search in", "Buscar en")}
+            value={options.scope}
+            options={[
+              { value: "inboxes", label: tr("Inboxes", "Bandejas de entrada") },
+              { value: "all", label: tr("All folders", "Todas las carpetas") },
+            ]}
+            onchange={(v) => onscope(v as SearchScope)}
+          />
         </label>
         {#if options.scope === "all"}
           <p class="note">{tr("Trash, Junk and “All Mail” folders are skipped. Searching every folder can take longer.", "Se omiten las carpetas Papelera, Correo no deseado y “Todos los mensajes”. Buscar en todas las carpetas puede tardar más.")}</p>
@@ -49,9 +56,13 @@
         </label>
         <label class="field">
           <span>{tr("Date", "Fecha")}</span>
-          <select class="select" bind:value={options.date}>
-            {#each DATES as d (d.value)}<option value={d.value}>{tr(d.en, d.es)}</option>{/each}
-          </select>
+          <ThemedSelect
+            variant="field"
+            label={tr("Date", "Fecha")}
+            value={options.date}
+            options={DATES.map((d) => ({ value: d.value, label: tr(d.en, d.es) }))}
+            onchange={(v) => (options.date = v as DatePreset)}
+          />
         </label>
         {#if options.date === "custom"}
           <label class="field">

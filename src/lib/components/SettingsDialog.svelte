@@ -2,6 +2,7 @@
   import { tr, currentLocale, setLocale } from "#lib/locale.svelte";
   import { SETTINGS_CATEGORIES, getLastCategory, moveCategory, setLastCategory, type SettingsCategory } from "#lib/settings-nav";
   import { tick } from "svelte";
+  import ThemedSelect from "./ThemedSelect.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import Card from "./settings/Card.svelte";
@@ -19,6 +20,11 @@
 
   /** Optional category to open; otherwise the last one used this session. */
   let { onclose, category: initial }: { onclose: () => void; category?: SettingsCategory } = $props();
+
+  const LOCALE_OPTIONS = [
+    { value: "es-419", label: "Español (Latinoamérica)" },
+    { value: "en", label: "English" },
+  ];
 
   // svelte-ignore state_referenced_locally -- the prop only seeds the initial category
   let current = $state<SettingsCategory>(setLastCategory(initial ?? getLastCategory()));
@@ -56,9 +62,7 @@
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={onclose}><Icon name="x" /></button>
     </header>
     <div class="layout">
-      <select class="select compact-nav" aria-label={tr("Settings category", "Categoría de configuración")} value={current} onchange={(e) => select(e.currentTarget.value as SettingsCategory)}>
-        {#each SETTINGS_CATEGORIES as c (c)}<option value={c}>{META[c].title()}</option>{/each}
-      </select>
+      <ThemedSelect class="compact-nav" variant="field" label={tr("Settings category", "Categoría de configuración")} value={current} options={SETTINGS_CATEGORIES.map((c) => ({ value: c, label: META[c].title() }))} onchange={(v) => select(v as SettingsCategory)} />
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <nav class="nav" aria-label={tr("Settings categories", "Categorías de configuración")} onkeydown={onnavkeydown}>
         {#each SETTINGS_CATEGORIES as c (c)}
@@ -82,10 +86,7 @@
           <GeneralSettings />
           <Card>
             <Row label={tr("Language", "Idioma")} hint={tr("Applies immediately, including notification text.", "Se aplica de inmediato, incluido el texto de las notificaciones.")}>
-              <select class="select" aria-label={tr("Language", "Idioma")} value={currentLocale()} onchange={(e) => setLocale(e.currentTarget.value as "en" | "es-419")}>
-                <option value="es-419">Español (Latinoamérica)</option>
-                <option value="en">English</option>
-              </select>
+              <ThemedSelect variant="field" label={tr("Language", "Idioma")} value={currentLocale()} options={LOCALE_OPTIONS} onchange={(v) => setLocale(v as "en" | "es-419")} />
             </Row>
           </Card>
         {:else if current === "appearance"}
@@ -137,7 +138,7 @@
     display: grid;
     grid-template-columns: 220px 1fr;
   }
-  .compact-nav {
+  .layout :global(.compact-nav) {
     display: none;
   }
   .nav {
@@ -199,8 +200,8 @@
     .nav {
       display: none;
     }
-    .compact-nav {
-      display: block;
+    .layout :global(.compact-nav) {
+      display: flex;
       margin: var(--space-3) var(--space-4) 0;
     }
     .pane {

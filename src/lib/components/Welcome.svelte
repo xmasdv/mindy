@@ -1,8 +1,13 @@
 <script lang="ts">
   import { mail } from "#lib/store.svelte";
+  import ThemedSelect from "./ThemedSelect.svelte";
   import { tr, currentLocale, setLocale } from "#lib/locale.svelte";
   import Icon from "./Icon.svelte";
   import Logo from "./Logo.svelte";
+  const LOCALE_OPTIONS = [
+    { value: "es-419", label: "Español (Latinoamérica)" },
+    { value: "en", label: "English" },
+  ];
 </script>
 
 <main class="welcome">
@@ -10,10 +15,7 @@
     <span class="logo"><Logo size={56} /></span>
     <h1>{tr("Welcome to Mindy", "Te damos la bienvenida a Mindy")}</h1>
     <label>{tr("Language", "Idioma")}
-      <select class="select" value={currentLocale()} onchange={(event) => setLocale(event.currentTarget.value as "en" | "es-419")}>
-        <option value="es-419">Español (Latinoamérica)</option>
-        <option value="en">English</option>
-      </select>
+      <ThemedSelect variant="field" label={tr("Language", "Idioma")} value={currentLocale()} options={LOCALE_OPTIONS} onchange={(v) => setLocale(v as "en" | "es-419")} />
     </label>
     <p>
       {tr("A fast, calm mail client that works directly with your mail server. Nothing is downloaded to this computer — your mail stays online.", "Un cliente de correo rápido y sencillo que se conecta directamente a tu servidor. No se descarga nada a esta computadora: tu correo permanece en línea.")}

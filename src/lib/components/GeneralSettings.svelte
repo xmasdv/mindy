@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import ThemedSelect from "./ThemedSelect.svelte";
   import { api } from "#lib/api";
   import { applyGeneralSetting } from "#lib/app-shell";
   import { tr } from "#lib/locale.svelte";
@@ -42,10 +43,16 @@
     <Switch checked={settings?.keepInTray ?? true} disabled={!settings || busy} onchange={(v) => change("keepInTray", v, api.setKeepInTray)} />
   </Row>
   <Row label={tr("Keyboard", "Teclado")} hint={tr("Shortcut style: Mindy, Outlook or Gmail. Single-key shortcuts never fire while you type. Press ? to see the active list.", "Estilo de atajos: Mindy, Outlook o Gmail. Los atajos de una sola tecla nunca se activan mientras escribes. Presiona ? para ver la lista activa.")}>
-    <select class="select" aria-label={tr("Keyboard shortcuts", "Atajos de teclado")} value={keyboard.preset} onchange={(e) => keyboard.set(parsePreset(e.currentTarget.value))}>
-      <option value="mindy">Mindy</option>
-      <option value="outlook">Outlook</option>
-      <option value="gmail">Gmail</option>
-    </select>
+    <ThemedSelect
+      variant="field"
+      label={tr("Keyboard shortcuts", "Atajos de teclado")}
+      value={keyboard.preset}
+      options={[
+        { value: "mindy", label: "Mindy" },
+        { value: "outlook", label: "Outlook" },
+        { value: "gmail", label: "Gmail" },
+      ]}
+      onchange={(v) => keyboard.set(parsePreset(v))}
+    />
   </Row>
 </Card>

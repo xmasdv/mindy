@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
+  import ThemedSelect from "./ThemedSelect.svelte";
   import { api, errorMessage } from "#lib/api";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
@@ -216,12 +217,13 @@
           <span class="who" role="cell" title={account.email}>{account.email}</span>
           {#each [["new", mail.signatureDefaults, tr("New messages", "Mensajes nuevos")], ["reply", mail.signatureReplyDefaults, tr("Replies and forwards", "Respuestas y reenvíos")]] as const as [kind, map, label] (kind)}
             <span role="cell">
-              <select class="select" value={map[account.id] ?? ""} onchange={(e) => setDefault(account.id, e.currentTarget.value, kind)} aria-label={`${label}: ${account.email}`}>
-                <option value="">{tr("None", "Ninguna")}</option>
-                {#each mail.visibleSignatures as s (s.id)}
-                  <option value={s.id}>{s.name}</option>
-                {/each}
-              </select>
+              <ThemedSelect
+                variant="field"
+                label={`${label}: ${account.email}`}
+                value={map[account.id] ?? ""}
+                options={[{ value: "", label: tr("None", "Ninguna") }, ...mail.visibleSignatures.map((s) => ({ value: s.id, label: s.name }))]}
+                onchange={(v) => setDefault(account.id, v, kind)}
+              />
             </span>
           {/each}
         </div>
@@ -402,7 +404,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .tr .select {
+  .tr :global(.themed-select) {
     width: 100%;
   }
   @media (max-width: 640px) {

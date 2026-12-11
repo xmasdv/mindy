@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
+  import ThemedSelect from "./ThemedSelect.svelte";
   import { onMount } from "svelte";
   import { api, errorMessage } from "#lib/api";
   import { IdentitySelection, type IdentitySelectionState } from "#lib/identity-selection";
@@ -76,9 +77,7 @@
     <Card>
       <div class="account">
         <label for="identity-account">{tr("Account", "Cuenta")}</label>
-        <select id="identity-account" class="select" aria-label={tr("Identity account", "Cuenta de la identidad")} value={view.accountId} disabled={busy} onchange={(e) => switchAccount(e.currentTarget.value)}>
-          {#each mail.accounts as account (account.id)}<option value={account.id}>{account.email}</option>{/each}
-        </select>
+        <ThemedSelect id="identity-account" variant="field" label={tr("Identity account", "Cuenta de la identidad")} value={view.accountId} options={mail.accounts.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={switchAccount} />
       </div>
       {#if view.loading}<p class="note">{tr("Loading identities…", "Cargando identidades…")}</p>{/if}
       {#if view.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {view.error}</div>{/if}
@@ -135,7 +134,7 @@
   .head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 var(--space-2); }
   h4 { margin: 0; font-size: var(--text-sm); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); }
   .account, .item { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-4); }
-  .account .select { width: 260px; max-width: 60%; }
+  .account :global(.themed-select) { width: 260px; max-width: 60%; }
   .note { margin: 0; padding: var(--space-3) var(--space-4); color: var(--text-secondary); }
   .text { display: flex; flex-direction: column; min-width: 0; }
   .title { font-weight: 600; overflow-wrap: anywhere; }
