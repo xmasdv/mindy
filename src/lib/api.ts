@@ -25,6 +25,7 @@ import type {
   DraftSaved,
   Rule,
   ApplyRuleResult,
+  RuleList,
   Signature,
   SignaturesData,
   SignatureDefaultKind,
@@ -146,7 +147,7 @@ export const api = {
   listIdentities: (accountId: string) => call<Identity[]>("list_identities", { accountId }),
   saveIdentity: (accountId: string, identity: Identity) => call<Identity>("save_identity", { accountId, identity }),
   deleteIdentity: (accountId: string, id: string) => call<null>("delete_identity", { accountId, id }),
-  listRules: (accountId: string) => call<Rule[]>("list_rules", { accountId }),
+  listRules: (accountId: string) => call<RuleList>("list_rules", { accountId }),
   saveRule: (rule: Rule) => call<Rule>("save_rule", { rule }),
   deleteRule: (accountId: string, id: string) => call<null>("delete_rule", { accountId, id }),
   /** `ids` must list every rule of the account once, in the new running order. */

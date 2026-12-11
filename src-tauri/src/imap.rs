@@ -674,12 +674,25 @@ pub async fn fetch_rule_facts<S: crate::drafts::Stream>(
     Ok(out)
 }
 
-/// UIDs in `folder` matching a complete SEARCH program, newest first.
-pub async fn search_uids(session: &mut ImapSession, folder: &str, criteria: &str) -> AppResult<Vec<u32>> {
-    session.select(folder).await?;
+/// The newest `limit` UIDs in `folder` matching a complete SEARCH program
+/// (newest first), with the UIDVALIDITY of the selection they were found in.
+/// Only `limit` UIDs are kept and sorted, however many the server reports.
+pub async fn search_uids<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    criteria: &str,
+    limit: usize,
+) -> AppResult<(Vec<u32>, Option<u32>)> {
+    let mailbox = session.select(folder).await?;
     let mut uids: Vec<u32> = session.uid_search(criteria).await?.into_iter().collect();
+    if limit == 0 {
+        uids.clear();
+    } else if uids.len() > limit {
+        uids.select_nth_unstable_by(limit - 1, |a, b| b.cmp(a));
+        uids.truncate(limit);
+    }
     uids.sort_unstable_by(|a, b| b.cmp(a));
-    Ok(uids)
+    Ok((uids, mailbox.uid_validity))
 }
 
 /// Server-side search for a fixed flag keyword (`UNSEEN` or `FLAGGED`).
@@ -1003,13 +1016,35 @@ pub async fn set_flag_on<S: crate::drafts::Stream>(
     flag: &str,
     enabled: bool,
 ) -> AppResult<()> {
+    set_flag_checked(session, folder, uids, flag, enabled, None).await
+}
+
+/// Selects `folder` and, when `expected` is given, refuses to go on unless its
+/// UIDVALIDITY is still that value: the UIDs were chosen under it.
+async fn select_bound<S: crate::drafts::Stream>(session: &mut Session<S>, folder: &str, expected: Option<u32>) -> AppResult<()> {
+    let mailbox = session.select(folder).await?;
+    match expected {
+        Some(expected) => validity_matches(expected, mailbox.uid_validity),
+        None => Ok(()),
+    }
+}
+
+/// [`set_flag_on`] bound to the UIDVALIDITY the UIDs were chosen under.
+pub async fn set_flag_checked<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    uids: &[u32],
+    flag: &str,
+    enabled: bool,
+    expected_validity: Option<u32>,
+) -> AppResult<()> {
     let flag = match flag {
         "seen" => "\\Seen",
         "flagged" => "\\Flagged",
         "answered" => "\\Answered",
         other => return Err(AppError::Invalid(format!("Unknown flag: {other}"))),
     };
-    session.select(folder).await?;
+    select_bound(session, folder, expected_validity).await?;
     let op = if enabled { "+FLAGS.SILENT" } else { "-FLAGS.SILENT" };
     let _: Vec<Fetch> = session
         .uid_store(uid_set(uids)?, format!("{op} ({flag})"))
@@ -1031,22 +1066,54 @@ pub async fn move_messages(
 pub async fn move_messages_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug>(
     session: &mut Session<S>, folder: &str, uids: &[u32], target: &str,
 ) -> AppResult<()> {
-    let set = uid_set(uids)?;
-    let caps = session.capabilities().await?;
+    move_messages_checked(session, folder, uids, target, None).await.map_err(|e| match e {
+        MoveError::Failed(e) | MoveError::MarkedDeleted(e) => e,
+    })
+}
+
+/// Why a move did not complete.
+#[derive(Debug)]
+pub enum MoveError {
+    /// Nothing was removed from the source folder.
+    Failed(AppError),
+    /// The messages were copied and marked `\Deleted` in the source folder,
+    /// but the targeted EXPUNGE failed: they are copied, not yet gone.
+    MarkedDeleted(AppError),
+}
+
+/// [`move_messages_on`] bound to the UIDVALIDITY the UIDs were chosen under
+/// (checked before any COPY, STORE or MOVE). A failed EXPUNGE after a
+/// successful COPY and STORE is [`MoveError::MarkedDeleted`].
+pub async fn move_messages_checked<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    uids: &[u32],
+    target: &str,
+    expected_validity: Option<u32>,
+) -> Result<(), MoveError> {
+    let set = uid_set(uids).map_err(MoveError::Failed)?;
+    let caps = session.capabilities().await.map_err(|e| MoveError::Failed(e.into()))?;
     // Never use a mailbox-wide EXPUNGE for moves: it could delete other clients'
     // unrelated messages. Refuse before COPY if targeted expunge is unavailable.
     if !caps.has_str("MOVE") && !caps.has_str("UIDPLUS") {
-        return Err(AppError::Imap("Moving messages requires server MOVE or UIDPLUS support".into()));
+        return Err(MoveError::Failed(AppError::Imap("Moving messages requires server MOVE or UIDPLUS support".into())));
     }
-    session.select(folder).await?;
+    select_bound(session, folder, expected_validity).await.map_err(MoveError::Failed)?;
     if caps.has_str("MOVE") {
-        session.uid_mv(&set, target).await?;
+        session.uid_mv(&set, target).await.map_err(|e| MoveError::Failed(e.into()))?;
     } else {
-        session.uid_copy(&set, target).await?;
+        session.uid_copy(&set, target).await.map_err(|e| MoveError::Failed(e.into()))?;
         // uid_store's response stream does not propagate a tagged NO reliably.
         // Check the completion before issuing the irreversible expunge.
-        session.run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)")).await?;
-        let _: Vec<_> = session.uid_expunge(&set).await?.try_collect().await?;
+        session
+            .run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)"))
+            .await
+            .map_err(|e| MoveError::Failed(e.into()))?;
+        // The expunge stream hides a tagged NO as well, so check the completion.
+        session
+            .run_command_and_check_ok(format!("UID EXPUNGE {set}"))
+            .await
+            .map_err(|e| MoveError::MarkedDeleted(e.into()))?;
     }
     Ok(())
 }

@@ -22,7 +22,7 @@ use crate::model::{
 use crate::notifications::NotificationSettings;
 use crate::language::Language;
 use crate::oauth::{self, GoogleClient};
-use crate::rules::{ApplyResult, Rule, RuleStore};
+use crate::rules::{ApplyResult, Rule, RuleList, RuleStore};
 use crate::signatures::{DefaultScope, Signature, SignatureStore, Signatures};
 use crate::smtp;
 use crate::state::AppState;
@@ -890,9 +890,9 @@ pub async fn delete_identity(state: State<'_, AppState>, store: State<'_, Identi
 }
 
 #[tauri::command]
-pub async fn list_rules(state: State<'_, AppState>, store: State<'_, RuleStore>, account_id: String) -> AppResult<Vec<Rule>> {
+pub async fn list_rules(state: State<'_, AppState>, store: State<'_, RuleStore>, account_id: String) -> AppResult<RuleList> {
     state.account(&account_id).await?;
-    store.list(&account_id)
+    store.list_all(&account_id)
 }
 
 #[tauri::command]
@@ -926,10 +926,12 @@ pub async fn apply_rule_now(
     rule_id: String,
 ) -> AppResult<ApplyResult> {
     let rule = store.find(&rule_id)?;
+    let lock = store.account_lock(&rule.account_id);
     state
         .with_session_once(&rule.account_id, |s| {
             let rule = rule.clone();
-            Box::pin(async move { crate::rules::apply_now(s, &rule).await })
+            let lock = lock.clone();
+            Box::pin(async move { crate::rules::apply_now(s, &rule, &lock).await })
         })
         .await
 }

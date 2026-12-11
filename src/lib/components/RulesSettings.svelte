@@ -2,10 +2,10 @@
   import { onMount } from "svelte";
   import { api, errorMessage } from "#lib/api";
   import { tr } from "#lib/locale.svelte";
-    import { appliedText, describeRule, dropIds, emptyRule, MAX_RULE_ITEMS, reorderedIds, ruleFolderLabel, ruleProblem, targetFolders } from "#lib/rules";
+    import { appliedPartially, appliedText, describeRule, dropIds, emptyRule, MAX_RULE_ITEMS, reorderedIds, ruleFolderLabel, ruleProblem, targetFolders } from "#lib/rules";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
-  import type { Rule, RuleAction } from "#lib/types";
+  import type { InvalidRule, Rule, RuleAction } from "#lib/types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
@@ -14,6 +14,7 @@
 
   let accountId = $state("");
   let rules = $state<Rule[]>([]);
+  let invalid = $state<InvalidRule[]>([]);
   let loading = $state(false);
   let busy = $state(false);
   let error = $state<string | null>(null);
@@ -47,13 +48,17 @@
     accountId = id;
     editing = null;
     rules = [];
+    invalid = [];
     error = null;
     if (!id) return;
     loading = true;
     if (!mail.folders[id]) void mail.loadFolders(id);
     try {
       const list = await api.listRules(id);
-      if (mine === token) rules = list;
+      if (mine === token) {
+        rules = list.rules;
+        invalid = list.invalid;
+      }
     } catch (e) {
       if (mine === token) error = errorMessage(e);
     } finally {
@@ -93,7 +98,7 @@
   const runNow = (rule: Rule) =>
     guarded(async () => {
       const result = await api.applyRuleNow(rule.id);
-      toasts.success(appliedText(result.matched, result.moved));
+      toasts[appliedPartially(result) ? "error" : "success"](appliedText(result));
       if (result.matched) void mail.refresh();
     });
 
@@ -136,7 +141,7 @@
       if (applyExisting) {
         try {
           const result = await api.applyRuleNow(saved.id);
-          toasts.success(appliedText(result.matched, result.moved));
+          toasts[appliedPartially(result) ? "error" : "success"](appliedText(result));
           if (result.matched) void mail.refresh();
         } catch (e) {
           toasts.error(tr(`Could not apply the rule to existing mail: ${errorMessage(e)}`, `No se pudo aplicar la regla al correo existente: ${errorMessage(e)}`));
@@ -219,6 +224,22 @@
       <p class="hint empty">{tr("No rules for this account yet. Right-click a message and choose “Create rule…”, or add one here.", "Aún no hay reglas para esta cuenta. Haz clic derecho en un mensaje y elige “Crear regla…”, o agrega una aquí.")}</p>
     {/if}
 
+    {#if invalid.length}
+      <div class="alert" role="alert">
+        <strong>{tr("Some saved rules cannot run and were skipped:", "Algunas reglas guardadas no se pueden ejecutar y se omitieron:")}</strong>
+        <ul class="skipped">
+          {#each invalid as item, i (i)}
+            <li>
+              <span>{item.name || tr("(unnamed rule)", "(regla sin nombre)")} — {item.reason}</span>
+              {#if item.id}
+                <button class="btn quiet small" type="button" disabled={busy} onclick={() => guarded(async () => { await api.deleteRule(accountId, item.id); invalid = invalid.filter((x) => x !== item); })}>{tr("Delete", "Eliminar")}</button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
+
     {#if editing}
       <form class="editor" onsubmit={(e) => { e.preventDefault(); void saveEditing(); }} aria-label={editing.id ? tr("Edit rule", "Editar regla") : tr("New rule", "Nueva regla")}>
         <h4>{editing.id ? tr("Edit rule", "Editar regla") : tr("New rule", "Nueva regla")}</h4>
@@ -241,11 +262,17 @@
                 <option value="from">{tr("Sender", "Remitente")}</option>
                 <option value="to">{tr("Recipient", "Destinatario")}</option>
                 <option value="subject">{tr("Subject", "Asunto")}</option>
+                <option value="fromAddress">{tr("Sender address (exact)", "Dirección del remitente (exacta)")}</option>
+                <option value="toAddress">{tr("Recipient address (exact)", "Dirección del destinatario (exacta)")}</option>
               </select>
-              <select class="select" aria-label={tr("Comparison", "Comparación")} bind:value={condition.op} disabled={busy}>
-                <option value="contains">{tr("contains", "contiene")}</option>
-                <option value="equals">{tr("is", "es")}</option>
-              </select>
+              {#if condition.field === "fromAddress" || condition.field === "toAddress"}
+                <span class="exact">{tr("is", "es")}</span>
+              {:else}
+                <select class="select" aria-label={tr("Comparison", "Comparación")} bind:value={condition.op} disabled={busy}>
+                  <option value="contains">{tr("contains", "contiene")}</option>
+                  <option value="equals">{tr("is", "es")}</option>
+                </select>
+              {/if}
               <input class="input grow" aria-label={tr("Value", "Valor")} bind:value={condition.value} disabled={busy} maxlength="256" />
               <button class="btn quiet small" type="button" aria-label={tr("Remove condition", "Quitar condición")} disabled={busy || editing.conditions.length === 1} onclick={() => editing?.conditions.splice(i, 1)}>✕</button>
             </div>
@@ -311,6 +338,20 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+  }
+  .skipped {
+    margin: var(--space-2) 0 0;
+    padding-left: var(--space-4);
+  }
+  .skipped li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+  }
+  .exact {
+    padding: 0 var(--space-2);
   }
   .hint {
     margin: 0;

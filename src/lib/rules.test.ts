@@ -1,19 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockInvoke } from "./mock";
 import {
+  appliedPartially,
   appliedText,
   buildQuickRule,
+  defaultQuickField,
   defaultRuleName,
   describeRule,
   dropIds,
   emptyRule,
+  quickAddress,
+  quickFields,
   reorderedIds,
   ruleFolderLabel,
   ruleProblem,
   seedFromMessage,
   targetFolders,
 } from "./rules";
-import type { ApplyRuleResult, Folder, MessagePage, Rule } from "./types";
+import type { ApplyRuleResult, Folder, MessagePage, Rule, RuleList } from "./types";
 
 const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
 vi.mock("#lib/locale.svelte", () => ({
@@ -26,27 +30,42 @@ const folder = (path: string, role: string | null = null, selectable = true): Fo
 describe("create rule dialog prefill", () => {
   beforeEach(() => (locale.value = "en"));
 
-  it("prefills the sender of the right-clicked message and its account", () => {
+  it("prefills the addresses of the right-clicked message and its account", () => {
     const from = [{ name: "Grace", email: "grace@navy.example" }];
-    expect(seedFromMessage({ from }, "demo-1")).toEqual({ accountId: "demo-1", email: "grace@navy.example" });
+    const to = [{ name: null, email: "me@mindy.test" }];
+    expect(seedFromMessage({ from, to }, "demo-1")).toEqual({ accountId: "demo-1", from: "grace@navy.example", to: "me@mindy.test" });
     // Rows of a combined view carry their own account.
-    expect(seedFromMessage({ from, accountId: "demo-2" }, "demo-1")).toEqual({ accountId: "demo-2", email: "grace@navy.example" });
+    expect(seedFromMessage({ from, accountId: "demo-2" }, "demo-1")).toEqual({ accountId: "demo-2", from: "grace@navy.example", to: null });
   });
 
-  it("offers no rule for a message without sender or account", () => {
+  it("offers no rule for a message without addresses or account", () => {
     expect(seedFromMessage({ from: [] }, "demo-1")).toBeNull();
-    expect(seedFromMessage({ from: [{ name: null, email: " " }] }, "demo-1")).toBeNull();
+    expect(seedFromMessage({ from: [{ name: null, email: " " }], to: [] }, "demo-1")).toBeNull();
     expect(seedFromMessage({ from: [{ name: null, email: "a@b.c" }] }, null)).toBeNull();
   });
 
-  it("builds 'sender is <email> → move to folder', with the optional mark as read first", () => {
+  it("starts on the sender ('Remitente'), offers the recipient too, and prefills the matching address", () => {
+    const both = { accountId: "a", from: "grace@navy.example", to: "me@mindy.test" };
+    expect(defaultQuickField(both)).toBe("fromAddress");
+    expect(quickFields(both)).toEqual(["fromAddress", "toAddress"]);
+    expect(quickAddress(both, "fromAddress")).toBe("grace@navy.example");
+    expect(quickAddress(both, "toAddress")).toBe("me@mindy.test");
+    // Only the sides that have an address are offered; without a sender it starts on the recipient.
+    const toOnly = { accountId: "a", from: null, to: "me@mindy.test" };
+    expect(defaultQuickField(toOnly)).toBe("toAddress");
+    expect(quickFields(toOnly)).toEqual(["toAddress"]);
+    expect(quickAddress(toOnly, "fromAddress")).toBe("");
+    expect(quickFields({ accountId: "a", from: "x@y.z", to: null })).toEqual(["fromAddress"]);
+  });
+
+  it("builds 'sender address is <email> → move to folder', with the optional mark as read first", () => {
     const rule = buildQuickRule({ accountId: "a", email: " bob@ex.com ", folder: "Receipts", markRead: false });
     expect(rule).toEqual({
       id: "",
       accountId: "a",
       enabled: true,
       name: "bob@ex.com → Receipts",
-      conditions: [{ field: "from", op: "equals", value: "bob@ex.com" }],
+      conditions: [{ field: "fromAddress", op: "equals", value: "bob@ex.com" }],
       match: "all",
       actions: [{ type: "move", folder: "Receipts" }],
       stopProcessing: false,
@@ -56,6 +75,12 @@ describe("create rule dialog prefill", () => {
       { type: "move", folder: "Receipts" },
     ]);
     expect(defaultRuleName("bob@ex.com", "")).toBe("bob@ex.com");
+  });
+
+  it("builds a recipient rule when the user picks 'Destinatario'", () => {
+    const rule = buildQuickRule({ accountId: "a", email: "me@mindy.test", folder: "Mine", markRead: false, field: "toAddress" });
+    expect(rule.conditions).toEqual([{ field: "toAddress", op: "equals", value: "me@mindy.test" }]);
+    expect(rule.name).toBe("To: me@mindy.test → Mine");
   });
 
   it("lists selectable folders except the INBOX as targets", () => {
@@ -116,10 +141,23 @@ describe("rule editor and list helpers", () => {
     expect(describeRule(rule)).toBe("If sender is “bob@ex.com” or subject contains “invoice”: mark as read, move to Receipts");
     locale.value = "es-419";
     expect(describeRule({ ...rule, match: "all" })).toBe("Si remitente es “bob@ex.com” y asunto contiene “invoice”: marcar como leído, mover a Receipts");
-    expect(appliedText(2, 2)).toBe("Regla aplicada a 2 mensajes existentes (2 movidos).");
-    expect(appliedText(0, 0)).toBe("Ningún mensaje existente coincide con esta regla.");
+    expect(appliedText({ matched: 2, moved: 2 })).toBe("Regla aplicada a 2 mensajes existentes (2 movidos).");
+    expect(appliedText({ matched: 0, moved: 0 })).toBe("Ningún mensaje existente coincide con esta regla.");
     locale.value = "en";
-    expect(appliedText(1, 1)).toBe("Rule applied to 1 existing message (1 moved).");
+    expect(appliedText({ matched: 1, moved: 1 })).toBe("Rule applied to 1 existing message (1 moved).");
+    expect(describeRule({ ...rule, conditions: [{ field: "toAddress", op: "equals", value: "me@x.com" }] })).toBe(
+      "If recipient address is “me@x.com”: mark as read, move to Receipts",
+    );
+  });
+
+  it("reports a partial run and copied-but-not-removed messages", () => {
+    const partial = { matched: 3, moved: 1, markedDeleted: 1, errors: ["could not move to Bob: NO"] };
+    expect(appliedPartially(partial)).toBe(true);
+    expect(appliedPartially({ errors: [] })).toBe(false);
+    expect(appliedText(partial)).toBe(
+      "Rule applied to 3 existing messages (1 moved). 1 copied but still marked as deleted in the Inbox. Some actions failed: could not move to Bob: NO",
+    );
+    expect(appliedText({ matched: 1, moved: 1, markedDeleted: 0, errors: [] })).toBe("Rule applied to 1 existing message (1 moved).");
   });
 });
 
@@ -131,18 +169,18 @@ describe("browser preview rules (settings list)", () => {
     const two = (await mockInvoke("save_rule", { rule: quick("demo-1", "b@x.com", "Archive") })) as Rule;
     const other = (await mockInvoke("save_rule", { rule: quick("demo-2", "c@x.com", "Archive") })) as Rule;
     expect(one.id).not.toBe("");
-    expect(await mockInvoke("list_rules", { accountId: "demo-1" })).toEqual([one, two]);
-    expect(await mockInvoke("list_rules", { accountId: "demo-2" })).toEqual([other]);
+    expect(await mockInvoke("list_rules", { accountId: "demo-1" })).toEqual({ rules: [one, two], invalid: [] });
+    expect(await mockInvoke("list_rules", { accountId: "demo-2" })).toEqual({ rules: [other], invalid: [] });
 
     const off = (await mockInvoke("save_rule", { rule: { ...one, enabled: false } })) as Rule;
     expect(off.enabled).toBe(false);
     expect(await mockInvoke("reorder_rules", { accountId: "demo-1", ids: [two.id, one.id] })).toEqual([two, off]);
-    expect(((await mockInvoke("list_rules", { accountId: "demo-1" })) as Rule[]).map((r) => r.id)).toEqual([two.id, one.id]);
+    expect(((await mockInvoke("list_rules", { accountId: "demo-1" })) as RuleList).rules.map((r) => r.id)).toEqual([two.id, one.id]);
 
     await mockInvoke("delete_rule", { accountId: "demo-1", id: one.id });
     await mockInvoke("delete_rule", { accountId: "demo-1", id: two.id });
     await mockInvoke("delete_rule", { accountId: "demo-2", id: other.id });
-    expect(await mockInvoke("list_rules", { accountId: "demo-1" })).toEqual([]);
+    expect(await mockInvoke("list_rules", { accountId: "demo-1" })).toEqual({ rules: [], invalid: [] });
   });
 
   it("rejects invalid input and leaves the stored list unchanged", async () => {
@@ -164,10 +202,10 @@ describe("browser preview rules (settings list)", () => {
     const expected = inbox.messages.filter((m) => m.from[0]?.email === sender).length;
     const rule = (await mockInvoke("save_rule", { rule: buildQuickRule({ accountId: "demo-1", email: sender, folder: "Receipts", markRead: true }) })) as Rule;
     const result = (await mockInvoke("apply_rule_now", { ruleId: rule.id })) as ApplyRuleResult;
-    expect(result).toEqual({ matched: expected, moved: expected });
+    expect(result).toEqual({ matched: expected, moved: expected, markedDeleted: 0, errors: [] });
     const after = (await mockInvoke("list_messages", { accountId: "demo-1", folder: "INBOX", page: 0, pageSize: 200 })) as MessagePage;
     expect(after.messages.some((m) => m.from[0]?.email === sender)).toBe(false);
-    expect(await mockInvoke("apply_rule_now", { ruleId: rule.id })).toEqual({ matched: 0, moved: 0 });
+    expect(await mockInvoke("apply_rule_now", { ruleId: rule.id })).toEqual({ matched: 0, moved: 0, markedDeleted: 0, errors: [] });
     await mockInvoke("delete_rule", { accountId: "demo-1", id: rule.id });
   });
 });

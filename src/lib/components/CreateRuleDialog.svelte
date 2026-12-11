@@ -2,10 +2,11 @@
   import { onMount } from "svelte";
   import { api, errorMessage } from "#lib/api";
   import { tr } from "#lib/locale.svelte";
-    import { appliedText, buildQuickRule, ruleFolderLabel, targetFolders, type RuleSeed } from "#lib/rules";
+  import { appliedPartially, appliedText, buildQuickRule, defaultQuickField, quickAddress, quickFields, ruleFolderLabel, targetFolders, type QuickField, type RuleSeed } from "#lib/rules";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import Modal from "./Modal.svelte";
+  import Segmented from "./settings/Segmented.svelte";
 
   let { seed, onclose }: { seed: RuleSeed; onclose: () => void } = $props();
 
@@ -13,6 +14,12 @@
   const accountId = seed.accountId;
   const account = $derived(mail.accounts.find((a) => a.id === accountId));
   const folders = $derived(targetFolders(mail.folders[accountId]));
+  // svelte-ignore state_referenced_locally -- the seed is fixed while the dialog is open
+  let field = $state<QuickField>(defaultQuickField(seed));
+  const address = $derived(quickAddress(seed, field));
+  const fieldOptions = $derived(
+    quickFields(seed).map((f) => ({ value: f, label: f === "fromAddress" ? tr("Sender", "Remitente") : tr("Recipient", "Destinatario") })),
+  );
   let folder = $state("");
   let applyExisting = $state(false);
   let markRead = $state(false);
@@ -24,17 +31,17 @@
   });
 
   async function save() {
-    if (!folder || busy) return;
+    if (!folder || !address || busy) return;
     busy = true;
     error = null;
     try {
-      const saved = await api.saveRule(buildQuickRule({ accountId, email: seed.email, folder, markRead }));
+      const saved = await api.saveRule(buildQuickRule({ accountId, email: address, folder, markRead, field }));
       toasts.success(tr("Rule created. It runs while Mindy is open.", "Regla creada. Se ejecuta mientras Mindy está abierto."));
       onclose();
       if (applyExisting) {
         try {
           const result = await api.applyRuleNow(saved.id);
-          toasts.success(appliedText(result.matched, result.moved));
+          toasts[appliedPartially(result) ? "error" : "success"](appliedText(result));
           if (result.moved || result.matched) void mail.refresh();
         } catch (e) {
           toasts.error(tr(`Could not apply the rule to existing mail: ${errorMessage(e)}`, `No se pudo aplicar la regla al correo existente: ${errorMessage(e)}`));
@@ -50,8 +57,12 @@
 <Modal label={tr("Create rule", "Crear regla")} width="460px" onrequestclose={onclose}>
   <form class="rule-dialog" onsubmit={(e) => { e.preventDefault(); void save(); }}>
     <h2>{tr("Create rule", "Crear regla")}</h2>
+    <div class="field">
+      <span class="field-label">{tr("Match the address of the", "Coincidir con la dirección del")}</span>
+      <Segmented options={fieldOptions} name="rule-field" label={tr("Sender or recipient", "Remitente o destinatario")} value={field} onchange={(f) => (field = f)} />
+    </div>
     <p class="when">
-      {tr("If the sender is", "Si el remitente es")} <strong>{seed.email}</strong>
+      {field === "fromAddress" ? tr("If the sender is", "Si el remitente es") : tr("If the recipient is", "Si el destinatario es")} <strong>{address}</strong>
       {#if account}<span class="hint">· {account.email}</span>{/if}
     </p>
     <div class="field">
@@ -67,7 +78,7 @@
     {#if error}<div class="alert" role="alert">{error}</div>{/if}
     <div class="actions">
       <button class="btn" type="button" onclick={onclose} disabled={busy}>{tr("Cancel", "Cancelar")}</button>
-      <button class="btn primary" type="submit" disabled={!folder || busy}>
+      <button class="btn primary" type="submit" disabled={!folder || !address || busy}>
         {#if busy}<span class="spinner"></span>{/if}
         {tr("Save", "Guardar")}
       </button>

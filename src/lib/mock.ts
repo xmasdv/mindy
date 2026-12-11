@@ -87,10 +87,17 @@ function normalizeRule(input: Rule): Rule {
 
 function ruleMatches(rule: Rule, m: MessageSummary): boolean {
   const people = (list: Address[]) => list.flatMap((a) => (a.name?.trim() ? [a.email, a.name] : [a.email]));
-  const texts = (field: string) => (field === "subject" ? [m.subject] : people(field === "from" ? m.from : m.to));
+  const emails = (list: Address[]) => list.map((a) => a.email);
+  const texts = (field: string) => {
+    if (field === "subject") return [m.subject];
+    if (field === "fromAddress") return emails(m.from);
+    if (field === "toAddress") return emails(m.to);
+    return people(field === "from" ? m.from : m.to);
+  };
   const test = (c: Rule["conditions"][number]) => {
     const wanted = c.value.trim().toLowerCase();
-    return texts(c.field).some((t) => (c.op === "equals" ? t.trim().toLowerCase() === wanted : t.toLowerCase().includes(wanted)));
+    const exact = c.field === "fromAddress" || c.field === "toAddress";
+    return texts(c.field).some((t) => (c.op === "equals" || exact ? t.trim().toLowerCase() === wanted : t.toLowerCase().includes(wanted)));
   };
   return rule.conditions.length > 0 && (rule.match === "all" ? rule.conditions.every(test) : rule.conditions.some(test));
 }
@@ -614,7 +621,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     }
     case "list_rules":
-      return structuredClone(ruleAccount(str(args, "accountId")));
+      return { rules: structuredClone(ruleAccount(str(args, "accountId"))), invalid: [] };
     case "save_rule": {
       const rule = normalizeRule(args.rule as Rule);
       const list = ruleAccount(rule.accountId);
@@ -661,7 +668,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         store.set(`${rule.accountId}|INBOX`, inbox.filter((m) => !hits.includes(m)));
         folderMessages(rule.accountId, target).push(...hits.map((m) => ({ ...m, uid: nextUid++ })));
       }
-      return { matched: hits.length, moved: target && target !== "INBOX" ? hits.length : 0 };
+      return { matched: hits.length, moved: target && target !== "INBOX" ? hits.length : 0, markedDeleted: 0, errors: [] };
     }
     case "list_signatures":
       return structuredClone(signatureData);
