@@ -17,6 +17,7 @@
     /** The dialog closed; `saved` is true only when a mapping was stored. */
     onclose: (saved: boolean) => void;
   }
+  const uid = $props.id();
   let { accountId, focus = null, asking = false, onclose }: Props = $props();
 
   const account = $derived(mail.accounts.find((a) => a.id === accountId));
@@ -74,9 +75,9 @@
   }
 </script>
 
-<Modal label={tr("Special folders", "Carpetas especiales")} width="540px" onrequestclose={() => !saving && onclose(false)}>
+<Modal labelledby="{uid}-title" width="540px" onrequestclose={() => !saving && onclose(false)}>
   <form class="special" onsubmit={(event) => { event.preventDefault(); void save(); }}>
-    <h2>{tr("Special folders", "Carpetas especiales")}</h2>
+    <h2 id="{uid}-title">{tr("Special folders", "Carpetas especiales")}</h2>
     <p class="who">{account?.email ?? ""}</p>
     {#if asking && focus}
       <p class="ask" role="status">{roleQuestion(focus, account?.email ?? "")}</p>

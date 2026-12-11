@@ -3,15 +3,11 @@ import { api } from "./api";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { deleteNeedsConfirm, deleteSummary, showBackToList } from "./list-actions";
-import reader from "./components/Reader.svelte?raw";
-import toolbar from "./components/SelectionToolbar.svelte?raw";
-import list from "./components/MessageList.svelte?raw";
 import { keysOf, live, ref, resetStore, typedError } from "./test-support";
 import { replaceRows } from "./mail/list";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
-import page from "../routes/+page.svelte?raw";
 
 let k: number[] = [];
 const seed = (folderRole: string | null = null) => {
@@ -152,15 +148,12 @@ describe("bulk delete inside Trash", () => {
     expect(toasts.success).toHaveBeenCalledWith("2 messages deleted permanently");
   });
 
-  it("cancelling keeps everything and the one dialog lives in the page", () => {
+  it("cancelling keeps everything (the one dialog lives in the page: see routes/page.test.ts)", () => {
     mail.selectedRows = [k[0], k[1]];
     mail.requestDelete();
     mail.cancelDelete();
     expect(mail.pendingDelete).toBeNull();
     expect(mail.messages).toHaveLength(4);
-    expect(page).toContain("permanentDeleteText(mail.pendingDelete.length)");
-    expect(page).toContain("oncancel={() => mail.cancelDelete()}");
-    expect(list).not.toContain("pendingDelete");
   });
 });
 
@@ -175,20 +168,8 @@ describe("delete helpers", () => {
   });
 });
 
-describe("selection toolbar and reader toolbar", () => {
-  it("is one row with the requested actions and no old select + Mover button", () => {
-    for (const s of ["Archive", "Junk", "Mark as read", "Mark as unread", "Move to…", "Delete", "Clear selection"]) expect(toolbar).toContain(s);
-    expect(toolbar).toContain("seleccionados");
-    expect(toolbar).toContain("flex-wrap: nowrap");
-    expect(toolbar).toContain("mail.requestDelete()");
-    expect(toolbar).toContain("disabled={mail.batchBusy}");
-    expect(toolbar).not.toContain("Selected messages are from different accounts");
-    expect(list).toContain("<SelectionToolbar />");
-  });
-  it("the reader has no close X; Back appears only when the pane is hidden", () => {
-    expect(reader).not.toContain('Close message');
-    expect(reader).toContain("showBackToList(view.pane)");
-    expect(reader.indexOf("showBackToList")).toBeLessThan(reader.indexOf('title={tr("Reply (Ctrl+R)"'));
+describe("reader Back button rule", () => {
+  it("Back appears only when the list pane is hidden (the rendered toolbar is tested in components/Chrome.test.ts)", () => {
     expect(showBackToList("hidden")).toBe(true);
     expect(showBackToList("right")).toBe(false);
     expect(showBackToList("bottom")).toBe(false);

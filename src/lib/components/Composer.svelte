@@ -29,6 +29,7 @@
   /** Same limit the backend enforces on the attachments of one message. */
   const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
+  const uid = $props.id();
   let { draft: initial, inline = false, cmdTarget = null }: { draft: ComposeDraft; inline?: boolean; cmdTarget?: HTMLElement | null } = $props();
 
   // The page mounts one composer for every draft; while the reply is inline in the
@@ -197,6 +198,7 @@
     savedKey = handoff ? (handoff.savedKey ?? "") : stateKey();
     // Replies start in the body (before the quote); others in To.
     requestAnimationFrame(() => {
+      if (ed.isDestroyed) return;
       if (handoff) ed.commands.focus("end");
       else if (start.mode === "reply" || start.mode === "replyAll") ed.commands.focus("start");
       else toEl?.focus();
@@ -631,7 +633,7 @@
     {onkeydown}
   >
     <header>
-      <h2>{titles[draft.mode]}</h2>
+      <h2 id="{uid}-title">{titles[draft.mode]}</h2>
       <span class="grow"></span>
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={requestClose} disabled={(sending && !pending) || closing}><Icon name="x" /></button>
     </header>
@@ -805,7 +807,7 @@
   {#if inline}
     {@render inlineForm()}
   {:else}
-    <Modal label={titles[draft.mode]} width="760px" onrequestclose={requestClose}>{@render form()}</Modal>
+    <Modal labelledby="{uid}-title" width="760px" onrequestclose={requestClose}>{@render form()}</Modal>
   {/if}
 {/if}
 

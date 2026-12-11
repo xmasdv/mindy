@@ -500,331 +500,6 @@ impl NotificationSettings {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::TempDir;
-
-    fn new_message(uid: u32, from: &str, subject: &str) -> NewMessage {
-        NewMessage {
-            uid,
-            from: from.into(),
-            email: String::new(),
-            check: SenderCheck::unverified(false),
-            subject: subject.into(),
-            preview: String::new(),
-            uid_validity: None,
-        }
-    }
-
-    fn with_preview(uid: u32, from: &str, subject: &str, preview: &str) -> NewMessage {
-        NewMessage {
-            preview: preview.into(),
-            ..new_message(uid, from, subject)
-        }
-    }
-
-    #[test]
-    fn up_to_three_messages_get_one_notification_each() {
-        let batch = vec![
-            new_message(1, "Ana", "Lunch?"),
-            new_message(2, "Bob", "Invoice"),
-        ];
-        let notices = plan("me@example.com", &batch, Locale::En, true);
-        assert_eq!(notices.len(), 2);
-        assert_eq!(
-            (
-                notices[0].title.as_str(),
-                notices[0].body.as_str(),
-                notices[0].uid
-            ),
-            ("Ana", "Lunch?", Some(1))
-        );
-        assert_eq!(
-            (
-                notices[1].title.as_str(),
-                notices[1].body.as_str(),
-                notices[1].uid
-            ),
-            ("Bob", "Invoice", Some(2))
-        );
-        assert!(notices.iter().all(|n| n.sound));
-        assert_eq!(notices[0].avatar, Avatar::Single(badge_for("Ana", "")));
-        let three = [
-            new_message(1, "A", "s"),
-            new_message(2, "B", "s"),
-            new_message(3, "C", "s"),
-        ];
-        assert_eq!(plan("x", &three, Locale::En, true).len(), 3);
-    }
-
-    #[test]
-    fn the_body_is_the_subject_then_the_preview_on_a_second_line() {
-        let batch = [with_preview(
-            1,
-            "Ana",
-            "Lunch?",
-            "  Are you free\n at   noon? ",
-        )];
-        let notices = plan("me@example.com", &batch, Locale::En, true);
-        assert_eq!(notices[0].title, "Ana");
-        assert_eq!(notices[0].body, "Lunch?\nAre you free at noon?");
-    }
-
-    #[test]
-    fn a_missing_preview_leaves_only_the_subject_line() {
-        let notices = plan(
-            "a",
-            &[with_preview(1, "Ana", "Hi", "   ")],
-            Locale::En,
-            true,
-        );
-        assert_eq!(notices[0].body, "Hi");
-    }
-
-    #[test]
-    fn a_long_preview_is_cut_to_one_hundred_twenty_characters() {
-        let long = "á".repeat(250);
-        let notices = plan(
-            "a",
-            &[with_preview(1, "Ana", "Hi", &long)],
-            Locale::En,
-            true,
-        );
-        let preview = notices[0].body.split('\n').nth(1).unwrap();
-        assert_eq!(preview.chars().count(), 120);
-        assert!(preview.ends_with('\u{2026}'));
-        let exact = "b".repeat(120);
-        let notices = plan(
-            "a",
-            &[with_preview(1, "Ana", "Hi", &exact)],
-            Locale::En,
-            true,
-        );
-        assert_eq!(notices[0].body.split('\n').nth(1).unwrap(), exact);
-    }
-
-    fn from_email(uid: u32, name: &str, email: &str) -> NewMessage {
-        NewMessage {
-            email: email.into(),
-            check: SenderCheck::unverified(false),
-            ..new_message(uid, name, "Hi")
-        }
-    }
-
-    #[test]
-    fn more_than_three_messages_are_grouped_with_account_and_senders() {
-        let batch = vec![
-            from_email(1, "Grace Hopper", "grace@x.org"),
-            from_email(2, "Grace Hopper", "GRACE@x.org"),
-            from_email(3, "DV Distribuidora", "dv@x.org"),
-            from_email(4, "", "gas@x.org"),
-        ];
-        let en = &plan("me@example.com", &batch, Locale::En, true)[0];
-        assert_eq!(en.title, "4 new emails");
-        assert_eq!(
-            en.body,
-            "me@example.com\nGrace Hopper, DV Distribuidora, gas@x.org"
-        );
-        assert_eq!(en.uid, None);
-        match &en.avatar {
-            Avatar::Cluster(badges) => assert_eq!(badges.len(), 3),
-            other => panic!("expected a cluster, got {other:?}"),
-        }
-        let es = &plan("me@example.com", &batch, Locale::Es419, true)[0];
-        assert_eq!(es.title, "4 correos nuevos");
-    }
-
-    #[test]
-    fn a_group_names_three_senders_then_counts_the_rest() {
-        let batch: Vec<_> = (1..=6)
-            .map(|i| from_email(i, &format!("S{i}"), &format!("s{i}@x.org")))
-            .collect();
-        assert_eq!(
-            plan("a@x.org", &batch, Locale::Es419, true)[0].body,
-            "a@x.org\nS1, S2, S3 y 3 más"
-        );
-        assert_eq!(
-            plan("a@x.org", &batch, Locale::En, true)[0].body,
-            "a@x.org\nS1, S2, S3 and 3 more"
-        );
-    }
-
-    #[test]
-    fn a_group_from_one_sender_gets_a_single_avatar() {
-        let batch: Vec<_> = (1..=4)
-            .map(|i| from_email(i, "Ana Ruiz", "ana@x.org"))
-            .collect();
-        let notice = &plan("a@x.org", &batch, Locale::En, true)[0];
-        assert_eq!(notice.body, "a@x.org\nAna Ruiz");
-        assert_eq!(
-            notice.avatar,
-            Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"))
-        );
-    }
-
-    #[test]
-    fn the_sound_flag_reaches_single_and_grouped_notices() {
-        let one = plan("a", &[new_message(1, "Ana", "Hi")], Locale::En, false);
-        assert!(!one[0].sound);
-        let batch: Vec<_> = (1..=4).map(|i| new_message(i, "Ana", "Hi")).collect();
-        assert!(!plan("a", &batch, Locale::En, false)[0].sound);
-        assert!(plan("a", &batch, Locale::En, true)[0].sound);
-    }
-
-    #[test]
-    fn blank_sender_and_subject_get_readable_fallbacks() {
-        let notices = plan(
-            "me@example.com",
-            &[new_message(1, "  ", "")],
-            Locale::En,
-            true,
-        );
-        assert_eq!(notices[0].title, "Unknown sender");
-        assert_eq!(notices[0].body, "(No subject)");
-        let notices = plan(
-            "me@example.com",
-            &[from_email(1, " ", "ana@x.org")],
-            Locale::En,
-            true,
-        );
-        assert_eq!(notices[0].title, "ana@x.org");
-    }
-
-    #[test]
-    fn a_body_splits_into_two_toast_lines() {
-        assert_eq!(split_body("Subject"), ("Subject", None));
-        assert_eq!(split_body("Subject\nPreview"), ("Subject", Some("Preview")));
-        assert_eq!(split_body("Subject\n  "), ("Subject", None));
-    }
-
-    #[test]
-    fn the_log_text_of_an_attempt_is_ok_or_the_error() {
-        assert_eq!(outcome_text(&Ok(())), "ok");
-        assert_eq!(outcome_text(&Err("boom".into())), "error: boom");
-    }
-
-    #[test]
-    fn no_messages_means_no_notifications() {
-        assert!(plan("me@example.com", &[], Locale::En, true).is_empty());
-    }
-
-    #[test]
-    fn spanish_notices_translate_only_authored_text() {
-        let notice = plan("cuenta", &[new_message(1, "", "")], Locale::Es419, true);
-        assert_eq!(notice[0].title, "Remitente desconocido");
-        assert_eq!(notice[0].body, "(Sin asunto)");
-        let notice = plan(
-            "cuenta",
-            &[with_preview(1, "Alice", "Subject", "Hola")],
-            Locale::Es419,
-            true,
-        );
-        assert_eq!(notice[0].title, "Alice");
-        assert_eq!(notice[0].body, "Subject\nHola");
-        let batch: Vec<_> = (1..=4)
-            .map(|i| new_message(i, "Alice", "Subject"))
-            .collect();
-        assert_eq!(
-            plan("cuenta", &batch, Locale::Es419, true)[0].title,
-            "4 correos nuevos"
-        );
-    }
-
-    #[test]
-    fn sound_defaults_on_and_persists_with_the_other_setting() {
-        let dir = TempDir::new();
-        let settings = NotificationSettings::new(SettingsStore::new(&dir.0));
-        assert!(settings.sound());
-        settings.set_sound(false).unwrap();
-        settings.set_enabled(false).unwrap();
-        let reloaded = NotificationSettings::new(SettingsStore::new(&dir.0));
-        assert!(!reloaded.sound());
-        assert!(!reloaded.enabled());
-        reloaded.set_enabled(true).unwrap();
-        assert!(!NotificationSettings::new(SettingsStore::new(&dir.0)).sound());
-    }
-
-    #[test]
-    fn an_old_settings_file_without_sound_keeps_sound_on() {
-        let dir = TempDir::new();
-        std::fs::write(
-            dir.0.join("notifications.json"),
-            br#"{"notificationsEnabled": false}"#,
-        )
-        .unwrap();
-        let settings = SettingsStore::new(&dir.0).load().unwrap();
-        assert!(!settings.notifications_enabled);
-        assert!(settings.sound_enabled);
-    }
-
-    #[test]
-    fn settings_default_to_enabled_when_the_file_is_missing() {
-        let dir = TempDir::new();
-        assert!(
-            SettingsStore::new(&dir.0)
-                .load()
-                .unwrap()
-                .notifications_enabled
-        );
-        assert!(NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
-    }
-
-    #[test]
-    fn settings_round_trip_through_the_file() {
-        let dir = TempDir::new();
-        let store = SettingsStore::new(&dir.0);
-        store
-            .save(&Settings {
-                notifications_enabled: false,
-                sound_enabled: false,
-            })
-            .unwrap();
-        assert!(!store.load().unwrap().notifications_enabled);
-        let raw = std::fs::read_to_string(dir.0.join("notifications.json")).unwrap();
-        assert!(raw.contains("\"notificationsEnabled\""), "{raw}");
-        assert!(raw.contains("\"soundEnabled\""), "{raw}");
-        let leftovers: Vec<_> = std::fs::read_dir(&dir.0)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(
-            leftovers.len(),
-            1,
-            "no temporary file stays behind: {leftovers:?}"
-        );
-    }
-
-    #[test]
-    fn switching_notifications_persists_across_restarts() {
-        let dir = TempDir::new();
-        let settings = NotificationSettings::new(SettingsStore::new(&dir.0));
-        settings.set_enabled(false).unwrap();
-        assert!(!settings.enabled());
-        assert!(!NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
-        settings.set_enabled(true).unwrap();
-        assert!(NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
-    }
-
-    #[test]
-    fn unreadable_settings_fall_back_to_enabled() {
-        let dir = TempDir::new();
-        std::fs::write(dir.0.join("notifications.json"), b"{not json").unwrap();
-        assert!(SettingsStore::new(&dir.0).load().is_err());
-        assert!(NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
-    }
-
-    #[test]
-    fn a_failed_save_leaves_the_live_value_unchanged() {
-        let dir = TempDir::new();
-        // A directory where the file should go makes the rename fail.
-        std::fs::create_dir(dir.0.join("notifications.json")).unwrap();
-        let settings = NotificationSettings::new(SettingsStore::new(&dir.0));
-        assert!(settings.enabled());
-        assert!(settings.set_enabled(false).is_err());
-        assert!(settings.enabled());
-    }
-}
 // ---------------------------------------------------------------------------
 // Toast avatars
 //
@@ -1285,132 +960,6 @@ fn avatar_dir(identifier: &str) -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     base.join(identifier).join("avatars")
-}
-
-#[cfg(test)]
-mod avatar_tests {
-    use super::*;
-    use crate::test_support::TempDir;
-
-    #[test]
-    fn avatar_colors_are_deterministic_and_mirror_the_interface() {
-        assert_eq!(avatar_color("ana@x.org"), avatar_color("  ANA@x.org "));
-        assert!(PALETTE.contains(&avatar_color("someone@else.org")));
-        // FNV-1a of "a" is 0xe40c292c; 0xe40c292c % 12 = 4 (src/lib/avatar.ts).
-        assert_eq!(hash_utf16("a"), 0xe40c_292c);
-        assert_eq!(avatar_color("a"), PALETTE[4]);
-    }
-
-    #[test]
-    fn initials_follow_the_interface_rules() {
-        assert_eq!(initials("Grace Brewster Hopper", "g@x.org"), "GH");
-        assert_eq!(initials("ana", "a@x.org"), "A");
-        assert_eq!(initials("  ", "maria.lopez@x.org"), "ML");
-        assert_eq!(initials("\"Óscar\"", "o@x.org"), "Ó");
-        assert_eq!(initials("", ""), "?");
-        assert_eq!(badge_for("ana@x.org", "ana@x.org").initials, "A");
-    }
-
-    fn png_size(png: &[u8]) -> (u32, u32) {
-        (
-            u32::from_be_bytes(png[16..20].try_into().unwrap()),
-            u32::from_be_bytes(png[20..24].try_into().unwrap()),
-        )
-    }
-
-    #[test]
-    fn a_single_avatar_is_a_valid_png_of_the_requested_size() {
-        let avatar = Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"));
-        let png = avatar_png(&avatar, 64).unwrap();
-        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
-        assert_eq!(&png[12..16], b"IHDR");
-        assert_eq!(png_size(&png), (64, 64));
-        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
-        assert_eq!(&png[png.len() - 12..png.len() - 8], &[0, 0, 0, 0]);
-        assert_eq!(png_size(&avatar_png(&avatar, 96).unwrap()), (96, 96));
-        assert!(avatar_png(&Avatar::None, 64).is_none());
-    }
-
-    #[test]
-    fn the_rendered_circle_is_colored_inside_and_transparent_in_the_corners() {
-        let badge = badge_for("Ana Ruiz", "ana@x.org");
-        let pixels = rasterize(&Avatar::Single(badge.clone()), 48);
-        assert_eq!(pixels.len(), 48 * 48 * 4);
-        assert_eq!(pixels[3], 0, "corner is transparent");
-        // Left edge of the circle at mid height: solid and in the sender's color.
-        let mid = (24 * 48 + 3) * 4;
-        assert_eq!(
-            &pixels[mid..mid + 4],
-            &[badge.color[0], badge.color[1], badge.color[2], 255]
-        );
-        // Some pixel is the white of the initials.
-        assert!(pixels.chunks(4).any(|p| p == [255, 255, 255, 255]));
-    }
-
-    #[test]
-    fn a_cluster_draws_a_grey_backdrop_with_the_senders_circles() {
-        let badges = vec![
-            badge_for("A B", "a@x.org"),
-            badge_for("C D", "c@x.org"),
-            badge_for("E F", "e@x.org"),
-        ];
-        let png = avatar_png(&Avatar::Cluster(badges.clone()), 96).unwrap();
-        assert_eq!(png_size(&png), (96, 96));
-        let pixels = rasterize(&Avatar::Cluster(badges.clone()), 96);
-        let at = |x: usize, y: usize| &pixels[(y * 96 + x) * 4..(y * 96 + x) * 4 + 4];
-        assert_eq!(at(2, 48)[..3].to_vec(), CLUSTER_BACKGROUND.to_vec());
-        // The first circle's centre (17,19 of 48) is not covered by its initials' gap row.
-        assert!(
-            badges
-                .iter()
-                .any(|b| (0..96).any(|x| at(x, 38)[..3] == b.color[..]))
-        );
-    }
-
-    #[test]
-    fn avatars_are_cached_by_content_and_pruned_to_the_newest() {
-        let dir = TempDir::new();
-        let avatars = dir.0.join("avatars");
-        let one = Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"));
-        let path = cached_avatar(&avatars, &one).unwrap();
-        assert_eq!(cached_avatar(&avatars, &one).unwrap(), path);
-        assert_eq!(
-            &std::fs::read(&path).unwrap()[..4],
-            &[0x89, b'P', b'N', b'G']
-        );
-        assert_ne!(
-            cached_avatar(&avatars, &Avatar::Single(badge_for("Bob Z", "bob@x.org"))).unwrap(),
-            path
-        );
-        assert!(cached_avatar(&avatars, &Avatar::None).is_none());
-
-        let old = std::time::SystemTime::UNIX_EPOCH;
-        for i in 0..5u64 {
-            let p = avatars.join(format!("old{i}.png"));
-            std::fs::write(&p, b"x").unwrap();
-            let file = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
-            file.set_modified(old + std::time::Duration::from_secs(i + 1))
-                .unwrap();
-        }
-        std::fs::write(avatars.join("keep.txt"), b"x").unwrap();
-        prune_avatars(&avatars, 3);
-        let mut left: Vec<String> = std::fs::read_dir(&avatars)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".png"))
-            .collect();
-        left.sort();
-        assert_eq!(left.len(), 3);
-        for gone in ["old0.png", "old1.png", "old2.png", "old3.png"] {
-            assert!(
-                !left.contains(&gone.to_string()),
-                "{gone} is the oldest and is removed"
-            );
-        }
-        assert!(left.contains(&"old4.png".to_string()));
-        assert!(avatars.join("keep.txt").exists());
-        assert!(path.exists(), "the newest files survive");
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1926,6 +1475,458 @@ fn run_in_background(app: &tauri::AppHandle, kind: ToastActionKind, target: Toas
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    fn new_message(uid: u32, from: &str, subject: &str) -> NewMessage {
+        NewMessage {
+            uid,
+            from: from.into(),
+            email: String::new(),
+            check: SenderCheck::unverified(false),
+            subject: subject.into(),
+            preview: String::new(),
+            uid_validity: None,
+        }
+    }
+
+    fn with_preview(uid: u32, from: &str, subject: &str, preview: &str) -> NewMessage {
+        NewMessage {
+            preview: preview.into(),
+            ..new_message(uid, from, subject)
+        }
+    }
+
+    #[test]
+    fn up_to_three_messages_get_one_notification_each() {
+        let batch = vec![
+            new_message(1, "Ana", "Lunch?"),
+            new_message(2, "Bob", "Invoice"),
+        ];
+        let notices = plan("me@example.com", &batch, Locale::En, true);
+        assert_eq!(notices.len(), 2);
+        assert_eq!(
+            (
+                notices[0].title.as_str(),
+                notices[0].body.as_str(),
+                notices[0].uid
+            ),
+            ("Ana", "Lunch?", Some(1))
+        );
+        assert_eq!(
+            (
+                notices[1].title.as_str(),
+                notices[1].body.as_str(),
+                notices[1].uid
+            ),
+            ("Bob", "Invoice", Some(2))
+        );
+        assert!(notices.iter().all(|n| n.sound));
+        assert_eq!(notices[0].avatar, Avatar::Single(badge_for("Ana", "")));
+        let three = [
+            new_message(1, "A", "s"),
+            new_message(2, "B", "s"),
+            new_message(3, "C", "s"),
+        ];
+        assert_eq!(plan("x", &three, Locale::En, true).len(), 3);
+    }
+
+    #[test]
+    fn the_body_is_the_subject_then_the_preview_on_a_second_line() {
+        let batch = [with_preview(
+            1,
+            "Ana",
+            "Lunch?",
+            "  Are you free\n at   noon? ",
+        )];
+        let notices = plan("me@example.com", &batch, Locale::En, true);
+        assert_eq!(notices[0].title, "Ana");
+        assert_eq!(notices[0].body, "Lunch?\nAre you free at noon?");
+    }
+
+    #[test]
+    fn a_missing_preview_leaves_only_the_subject_line() {
+        let notices = plan(
+            "a",
+            &[with_preview(1, "Ana", "Hi", "   ")],
+            Locale::En,
+            true,
+        );
+        assert_eq!(notices[0].body, "Hi");
+    }
+
+    #[test]
+    fn a_long_preview_is_cut_to_one_hundred_twenty_characters() {
+        let long = "á".repeat(250);
+        let notices = plan(
+            "a",
+            &[with_preview(1, "Ana", "Hi", &long)],
+            Locale::En,
+            true,
+        );
+        let preview = notices[0].body.split('\n').nth(1).unwrap();
+        assert_eq!(preview.chars().count(), 120);
+        assert!(preview.ends_with('\u{2026}'));
+        let exact = "b".repeat(120);
+        let notices = plan(
+            "a",
+            &[with_preview(1, "Ana", "Hi", &exact)],
+            Locale::En,
+            true,
+        );
+        assert_eq!(notices[0].body.split('\n').nth(1).unwrap(), exact);
+    }
+
+    fn from_email(uid: u32, name: &str, email: &str) -> NewMessage {
+        NewMessage {
+            email: email.into(),
+            check: SenderCheck::unverified(false),
+            ..new_message(uid, name, "Hi")
+        }
+    }
+
+    #[test]
+    fn more_than_three_messages_are_grouped_with_account_and_senders() {
+        let batch = vec![
+            from_email(1, "Grace Hopper", "grace@x.org"),
+            from_email(2, "Grace Hopper", "GRACE@x.org"),
+            from_email(3, "DV Distribuidora", "dv@x.org"),
+            from_email(4, "", "gas@x.org"),
+        ];
+        let en = &plan("me@example.com", &batch, Locale::En, true)[0];
+        assert_eq!(en.title, "4 new emails");
+        assert_eq!(
+            en.body,
+            "me@example.com\nGrace Hopper, DV Distribuidora, gas@x.org"
+        );
+        assert_eq!(en.uid, None);
+        match &en.avatar {
+            Avatar::Cluster(badges) => assert_eq!(badges.len(), 3),
+            other => panic!("expected a cluster, got {other:?}"),
+        }
+        let es = &plan("me@example.com", &batch, Locale::Es419, true)[0];
+        assert_eq!(es.title, "4 correos nuevos");
+    }
+
+    #[test]
+    fn a_group_names_three_senders_then_counts_the_rest() {
+        let batch: Vec<_> = (1..=6)
+            .map(|i| from_email(i, &format!("S{i}"), &format!("s{i}@x.org")))
+            .collect();
+        assert_eq!(
+            plan("a@x.org", &batch, Locale::Es419, true)[0].body,
+            "a@x.org\nS1, S2, S3 y 3 más"
+        );
+        assert_eq!(
+            plan("a@x.org", &batch, Locale::En, true)[0].body,
+            "a@x.org\nS1, S2, S3 and 3 more"
+        );
+    }
+
+    #[test]
+    fn a_group_from_one_sender_gets_a_single_avatar() {
+        let batch: Vec<_> = (1..=4)
+            .map(|i| from_email(i, "Ana Ruiz", "ana@x.org"))
+            .collect();
+        let notice = &plan("a@x.org", &batch, Locale::En, true)[0];
+        assert_eq!(notice.body, "a@x.org\nAna Ruiz");
+        assert_eq!(
+            notice.avatar,
+            Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"))
+        );
+    }
+
+    #[test]
+    fn the_sound_flag_reaches_single_and_grouped_notices() {
+        let one = plan("a", &[new_message(1, "Ana", "Hi")], Locale::En, false);
+        assert!(!one[0].sound);
+        let batch: Vec<_> = (1..=4).map(|i| new_message(i, "Ana", "Hi")).collect();
+        assert!(!plan("a", &batch, Locale::En, false)[0].sound);
+        assert!(plan("a", &batch, Locale::En, true)[0].sound);
+    }
+
+    #[test]
+    fn blank_sender_and_subject_get_readable_fallbacks() {
+        let notices = plan(
+            "me@example.com",
+            &[new_message(1, "  ", "")],
+            Locale::En,
+            true,
+        );
+        assert_eq!(notices[0].title, "Unknown sender");
+        assert_eq!(notices[0].body, "(No subject)");
+        let notices = plan(
+            "me@example.com",
+            &[from_email(1, " ", "ana@x.org")],
+            Locale::En,
+            true,
+        );
+        assert_eq!(notices[0].title, "ana@x.org");
+    }
+
+    #[test]
+    fn a_body_splits_into_two_toast_lines() {
+        assert_eq!(split_body("Subject"), ("Subject", None));
+        assert_eq!(split_body("Subject\nPreview"), ("Subject", Some("Preview")));
+        assert_eq!(split_body("Subject\n  "), ("Subject", None));
+    }
+
+    #[test]
+    fn the_log_text_of_an_attempt_is_ok_or_the_error() {
+        assert_eq!(outcome_text(&Ok(())), "ok");
+        assert_eq!(outcome_text(&Err("boom".into())), "error: boom");
+    }
+
+    #[test]
+    fn no_messages_means_no_notifications() {
+        assert!(plan("me@example.com", &[], Locale::En, true).is_empty());
+    }
+
+    #[test]
+    fn spanish_notices_translate_only_authored_text() {
+        let notice = plan("cuenta", &[new_message(1, "", "")], Locale::Es419, true);
+        assert_eq!(notice[0].title, "Remitente desconocido");
+        assert_eq!(notice[0].body, "(Sin asunto)");
+        let notice = plan(
+            "cuenta",
+            &[with_preview(1, "Alice", "Subject", "Hola")],
+            Locale::Es419,
+            true,
+        );
+        assert_eq!(notice[0].title, "Alice");
+        assert_eq!(notice[0].body, "Subject\nHola");
+        let batch: Vec<_> = (1..=4)
+            .map(|i| new_message(i, "Alice", "Subject"))
+            .collect();
+        assert_eq!(
+            plan("cuenta", &batch, Locale::Es419, true)[0].title,
+            "4 correos nuevos"
+        );
+    }
+
+    #[test]
+    fn sound_defaults_on_and_persists_with_the_other_setting() {
+        let dir = TempDir::new();
+        let settings = NotificationSettings::new(SettingsStore::new(&dir.0));
+        assert!(settings.sound());
+        settings.set_sound(false).unwrap();
+        settings.set_enabled(false).unwrap();
+        let reloaded = NotificationSettings::new(SettingsStore::new(&dir.0));
+        assert!(!reloaded.sound());
+        assert!(!reloaded.enabled());
+        reloaded.set_enabled(true).unwrap();
+        assert!(!NotificationSettings::new(SettingsStore::new(&dir.0)).sound());
+    }
+
+    #[test]
+    fn an_old_settings_file_without_sound_keeps_sound_on() {
+        let dir = TempDir::new();
+        std::fs::write(
+            dir.0.join("notifications.json"),
+            br#"{"notificationsEnabled": false}"#,
+        )
+        .unwrap();
+        let settings = SettingsStore::new(&dir.0).load().unwrap();
+        assert!(!settings.notifications_enabled);
+        assert!(settings.sound_enabled);
+    }
+
+    #[test]
+    fn settings_default_to_enabled_when_the_file_is_missing() {
+        let dir = TempDir::new();
+        assert!(
+            SettingsStore::new(&dir.0)
+                .load()
+                .unwrap()
+                .notifications_enabled
+        );
+        assert!(NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
+    }
+
+    #[test]
+    fn settings_round_trip_through_the_file() {
+        let dir = TempDir::new();
+        let store = SettingsStore::new(&dir.0);
+        store
+            .save(&Settings {
+                notifications_enabled: false,
+                sound_enabled: false,
+            })
+            .unwrap();
+        assert!(!store.load().unwrap().notifications_enabled);
+        let raw = std::fs::read_to_string(dir.0.join("notifications.json")).unwrap();
+        assert!(raw.contains("\"notificationsEnabled\""), "{raw}");
+        assert!(raw.contains("\"soundEnabled\""), "{raw}");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            leftovers.len(),
+            1,
+            "no temporary file stays behind: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn switching_notifications_persists_across_restarts() {
+        let dir = TempDir::new();
+        let settings = NotificationSettings::new(SettingsStore::new(&dir.0));
+        settings.set_enabled(false).unwrap();
+        assert!(!settings.enabled());
+        assert!(!NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
+        settings.set_enabled(true).unwrap();
+        assert!(NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
+    }
+
+    #[test]
+    fn unreadable_settings_fall_back_to_enabled() {
+        let dir = TempDir::new();
+        std::fs::write(dir.0.join("notifications.json"), b"{not json").unwrap();
+        assert!(SettingsStore::new(&dir.0).load().is_err());
+        assert!(NotificationSettings::new(SettingsStore::new(&dir.0)).enabled());
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_live_value_unchanged() {
+        let dir = TempDir::new();
+        // A directory where the file should go makes the rename fail.
+        std::fs::create_dir(dir.0.join("notifications.json")).unwrap();
+        let settings = NotificationSettings::new(SettingsStore::new(&dir.0));
+        assert!(settings.enabled());
+        assert!(settings.set_enabled(false).is_err());
+        assert!(settings.enabled());
+    }
+}
+
+#[cfg(test)]
+mod avatar_tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    #[test]
+    fn avatar_colors_are_deterministic_and_mirror_the_interface() {
+        assert_eq!(avatar_color("ana@x.org"), avatar_color("  ANA@x.org "));
+        assert!(PALETTE.contains(&avatar_color("someone@else.org")));
+        // FNV-1a of "a" is 0xe40c292c; 0xe40c292c % 12 = 4 (src/lib/avatar.ts).
+        assert_eq!(hash_utf16("a"), 0xe40c_292c);
+        assert_eq!(avatar_color("a"), PALETTE[4]);
+    }
+
+    #[test]
+    fn initials_follow_the_interface_rules() {
+        assert_eq!(initials("Grace Brewster Hopper", "g@x.org"), "GH");
+        assert_eq!(initials("ana", "a@x.org"), "A");
+        assert_eq!(initials("  ", "maria.lopez@x.org"), "ML");
+        assert_eq!(initials("\"Óscar\"", "o@x.org"), "Ó");
+        assert_eq!(initials("", ""), "?");
+        assert_eq!(badge_for("ana@x.org", "ana@x.org").initials, "A");
+    }
+
+    fn png_size(png: &[u8]) -> (u32, u32) {
+        (
+            u32::from_be_bytes(png[16..20].try_into().unwrap()),
+            u32::from_be_bytes(png[20..24].try_into().unwrap()),
+        )
+    }
+
+    #[test]
+    fn a_single_avatar_is_a_valid_png_of_the_requested_size() {
+        let avatar = Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"));
+        let png = avatar_png(&avatar, 64).unwrap();
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(png_size(&png), (64, 64));
+        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+        assert_eq!(&png[png.len() - 12..png.len() - 8], &[0, 0, 0, 0]);
+        assert_eq!(png_size(&avatar_png(&avatar, 96).unwrap()), (96, 96));
+        assert!(avatar_png(&Avatar::None, 64).is_none());
+    }
+
+    #[test]
+    fn the_rendered_circle_is_colored_inside_and_transparent_in_the_corners() {
+        let badge = badge_for("Ana Ruiz", "ana@x.org");
+        let pixels = rasterize(&Avatar::Single(badge.clone()), 48);
+        assert_eq!(pixels.len(), 48 * 48 * 4);
+        assert_eq!(pixels[3], 0, "corner is transparent");
+        // Left edge of the circle at mid height: solid and in the sender's color.
+        let mid = (24 * 48 + 3) * 4;
+        assert_eq!(
+            &pixels[mid..mid + 4],
+            &[badge.color[0], badge.color[1], badge.color[2], 255]
+        );
+        // Some pixel is the white of the initials.
+        assert!(pixels.chunks(4).any(|p| p == [255, 255, 255, 255]));
+    }
+
+    #[test]
+    fn a_cluster_draws_a_grey_backdrop_with_the_senders_circles() {
+        let badges = vec![
+            badge_for("A B", "a@x.org"),
+            badge_for("C D", "c@x.org"),
+            badge_for("E F", "e@x.org"),
+        ];
+        let png = avatar_png(&Avatar::Cluster(badges.clone()), 96).unwrap();
+        assert_eq!(png_size(&png), (96, 96));
+        let pixels = rasterize(&Avatar::Cluster(badges.clone()), 96);
+        let at = |x: usize, y: usize| &pixels[(y * 96 + x) * 4..(y * 96 + x) * 4 + 4];
+        assert_eq!(at(2, 48)[..3].to_vec(), CLUSTER_BACKGROUND.to_vec());
+        // The first circle's centre (17,19 of 48) is not covered by its initials' gap row.
+        assert!(
+            badges
+                .iter()
+                .any(|b| (0..96).any(|x| at(x, 38)[..3] == b.color[..]))
+        );
+    }
+
+    #[test]
+    fn avatars_are_cached_by_content_and_pruned_to_the_newest() {
+        let dir = TempDir::new();
+        let avatars = dir.0.join("avatars");
+        let one = Avatar::Single(badge_for("Ana Ruiz", "ana@x.org"));
+        let path = cached_avatar(&avatars, &one).unwrap();
+        assert_eq!(cached_avatar(&avatars, &one).unwrap(), path);
+        assert_eq!(
+            &std::fs::read(&path).unwrap()[..4],
+            &[0x89, b'P', b'N', b'G']
+        );
+        assert_ne!(
+            cached_avatar(&avatars, &Avatar::Single(badge_for("Bob Z", "bob@x.org"))).unwrap(),
+            path
+        );
+        assert!(cached_avatar(&avatars, &Avatar::None).is_none());
+
+        let old = std::time::SystemTime::UNIX_EPOCH;
+        for i in 0..5u64 {
+            let p = avatars.join(format!("old{i}.png"));
+            std::fs::write(&p, b"x").unwrap();
+            let file = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+            file.set_modified(old + std::time::Duration::from_secs(i + 1))
+                .unwrap();
+        }
+        std::fs::write(avatars.join("keep.txt"), b"x").unwrap();
+        prune_avatars(&avatars, 3);
+        let mut left: Vec<String> = std::fs::read_dir(&avatars)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".png"))
+            .collect();
+        left.sort();
+        assert_eq!(left.len(), 3);
+        for gone in ["old0.png", "old1.png", "old2.png", "old3.png"] {
+            assert!(
+                !left.contains(&gone.to_string()),
+                "{gone} is the oldest and is removed"
+            );
+        }
+        assert!(left.contains(&"old4.png".to_string()));
+        assert!(avatars.join("keep.txt").exists());
+        assert!(path.exists(), "the newest files survive");
+    }
 }
 
 #[cfg(test)]

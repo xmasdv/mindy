@@ -1,0 +1,53 @@
+// @vitest-environment happy-dom
+import { cleanup, render, screen, within } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
+import { tick } from "svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mail } from "#lib/store.svelte";
+import { live, resetStore } from "#lib/test-support";
+import { rowKey } from "#lib/mail/rows";
+import { modals } from "#lib/modal-state.svelte";
+import type { Account } from "#lib/types";
+import Page from "./+page.svelte";
+
+vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
+
+beforeEach(() => resetStore(mail));
+afterEach(cleanup);
+
+describe("the page owns the one permanent-delete confirmation", () => {
+  it("shows it for the pending rows, and Cancel drops the request without deleting", async () => {
+    const user = userEvent.setup();
+    mail.messages = [live("a", "Trash", 1, 1), live("a", "Trash", 2, 1)];
+    render(Page);
+    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    mail.selectedRows = mail.messages.map(rowKey);
+    mail.requestDelete();
+    await tick();
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete permanently?", hidden: true });
+    expect(dialog.textContent).toContain("Permanently delete 2 messages. This can't be undone.");
+    expect(document.querySelectorAll("[role=alertdialog]")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Cancel", hidden: true }));
+    expect(mail.pendingDelete).toBeNull();
+    expect(mail.messages).toHaveLength(2);
+  });
+
+  it("keyboard shortcuts stay off while a Modal is open and come back when it closes", async () => {
+    const user = userEvent.setup();
+    mail.accounts = [{ id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account];
+    mail.messages = [live("a", "Trash", 1, 1)];
+    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    render(Page);
+    mail.selectedRows = mail.messages.map(rowKey);
+    mail.requestDelete();
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete permanently?", hidden: true });
+    await user.keyboard("{Control>}n{/Control}");
+    expect(mail.compose).toBeNull();
+    expect(mail.addAccountOpen).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel", hidden: true }));
+    await tick();
+    expect(modals.open).toBe(false);
+    await user.keyboard("{Control>}n{/Control}");
+    expect(mail.compose?.mode).toBe("new");
+  });
+});

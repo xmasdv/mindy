@@ -199,7 +199,7 @@
 
   function onload() {
     cleanup?.();
-    const doc = frame.contentDocument;
+    const doc = frame?.contentDocument;
     if (!doc) return;
     installLinkGuards(doc);
     // The page-level suppression does not reach this document: keep the native menu only to copy selected text.

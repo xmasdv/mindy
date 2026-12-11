@@ -15,6 +15,7 @@
   import RichTextEditor from "./RichTextEditor.svelte";
   import Card from "./settings/Card.svelte";
 
+  const uid = $props.id();
   // Images picked from disk are optimized by the backend; this only limits the browser fallback.
   const MAX_IMAGE_BYTES = 300_000;
 
@@ -241,10 +242,10 @@
 {/if}
 
 {#if selectedId !== null}
-  <Modal label={selectedId ? tr("Edit signature", "Editar firma") : tr("New signature", "Nueva firma")} width="620px" onrequestclose={done}>
+  <Modal labelledby="{uid}-title" width="620px" onrequestclose={done}>
     <div class="sheet">
       <header class="sheet-head">
-        <h3>{selectedId ? tr("Edit signature", "Editar firma") : tr("New signature", "Nueva firma")}</h3>
+        <h3 id="{uid}-title">{selectedId ? tr("Edit signature", "Editar firma") : tr("New signature", "Nueva firma")}</h3>
         <span class="status" role="status" aria-live="polite">{statusText}</span>
       </header>
       <label class="field">

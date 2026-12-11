@@ -13,6 +13,7 @@
   import Modal from "./Modal.svelte";
   import Card from "./settings/Card.svelte";
 
+  const uid = $props.id();
   let view = $state<IdentitySelectionState>({ accountId: "", selectedId: "", identities: [], error: null, loading: false });
   const selection = new IdentitySelection(api.listIdentities, (state) => { view = state; });
   /** The sheet: null when closed, "" for a new identity, else the id being edited. */
@@ -104,9 +105,9 @@
 {/if}
 
 {#if editing !== null}
-  <Modal label={editing ? tr("Edit identity", "Editar identidad") : tr("New identity", "Nueva identidad")} width="460px" onrequestclose={() => !busy && closeSheet()}>
+  <Modal labelledby="{uid}-title" width="460px" onrequestclose={() => !busy && closeSheet()}>
     <form class="sheet" onsubmit={(e) => { e.preventDefault(); void save(); }}>
-      <h3>{editing ? tr("Edit identity", "Editar identidad") : tr("New identity", "Nueva identidad")}</h3>
+      <h3 id="{uid}-title">{editing ? tr("Edit identity", "Editar identidad") : tr("New identity", "Nueva identidad")}</h3>
       <label class="field"><span class="field-label">{tr("Display name", "Nombre visible")}</span><input class="input" bind:value={displayName} disabled={busy} /></label>
       <label class="field"><span class="field-label">{tr("Sender address", "Dirección del remitente")}</span><input class="input" type="email" bind:value={email} disabled={busy} /><span class="hint">{tr("Your provider must allow this address.", "Tu proveedor debe permitir esta dirección.")}</span></label>
       <label class="field"><span class="field-label">{tr("Reply-To (optional)", "Responder a (opcional)")}</span><input class="input" type="email" bind:value={replyTo} disabled={busy} /></label>

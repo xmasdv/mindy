@@ -10,6 +10,7 @@
   import ThemedSelect from "./ThemedSelect.svelte";
   import Segmented from "./settings/Segmented.svelte";
 
+  const uid = $props.id();
   let { seed, onclose }: { seed: RuleSeed; onclose: () => void } = $props();
 
   // svelte-ignore state_referenced_locally -- the seed is fixed while the dialog is open
@@ -56,9 +57,9 @@
   }
 </script>
 
-<Modal label={tr("Create rule", "Crear regla")} width="460px" onrequestclose={onclose}>
+<Modal labelledby="{uid}-title" width="460px" onrequestclose={onclose}>
   <form class="rule-dialog" onsubmit={(e) => { e.preventDefault(); void save(); }}>
-    <h2>{tr("Create rule", "Crear regla")}</h2>
+    <h2 id="{uid}-title">{tr("Create rule", "Crear regla")}</h2>
     <div class="field">
       <span class="field-label">{tr("Match the address of the", "Coincidir con la dirección del")}</span>
       <Segmented options={fieldOptions} name="rule-field" label={tr("Sender or recipient", "Remitente o destinatario")} value={field} onchange={(f) => (field = f)} />

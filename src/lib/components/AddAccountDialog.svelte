@@ -63,6 +63,7 @@
     "fastmail.fm": "fastmail",
   };
 
+  const uid = $props.id();
   let { onclose }: { onclose: () => void } = $props();
 
   let googleAvailable = $state(false);
@@ -298,10 +299,10 @@
   }
 </script>
 
-<Modal label={tr("Add account", "Agregar cuenta")} width="520px" onrequestclose={requestClose}>
+<Modal labelledby="{uid}-title" width="520px" onrequestclose={requestClose}>
   <div class="dialog">
     <header>
-      <h2>{tr("Add account", "Agregar cuenta")}</h2>
+      <h2 id="{uid}-title">{tr("Add account", "Agregar cuenta")}</h2>
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={requestClose} disabled={submitting}>
         <Icon name="x" />
       </button>

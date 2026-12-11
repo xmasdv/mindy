@@ -18,6 +18,7 @@
   import AccountsSettings from "./AccountsSettings.svelte";
 
   /** Optional category to open; otherwise the last one used this session. */
+  const uid = $props.id();
   let { onclose, category: initial }: { onclose: () => void; category?: SettingsCategory } = $props();
 
   // svelte-ignore state_referenced_locally -- the prop only seeds the initial category
@@ -50,10 +51,10 @@
   }
 </script>
 
-<Modal label={tr("Settings", "Configuración")} width="880px" onrequestclose={onclose}>
+<Modal labelledby="{uid}-title" width="880px" onrequestclose={onclose}>
   <div class="dialog">
     <header>
-      <h2>{tr("Settings", "Configuración")}</h2>
+      <h2 id="{uid}-title">{tr("Settings", "Configuración")}</h2>
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={onclose}><Icon name="x" /></button>
     </header>
     <div class="layout">

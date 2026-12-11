@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { modals } from "#lib/modal-state.svelte";
 
   /** The one dialog primitive: modal semantics, labelling, focus trap, Escape and focus restore. */
   interface Props {
@@ -23,10 +24,12 @@
   $effect(() => {
     const previous = document.activeElement as HTMLElement | null;
     dialog.showModal();
+    const release = modals.register();
     // Browsers focus the autofocus/first control themselves; make that explicit so focus is always inside.
     if (!dialog.contains(document.activeElement)) (dialog.querySelector<HTMLElement>("[autofocus]") ?? tabbables()[0] ?? dialog).focus();
     return () => {
       unmounting = true;
+      release();
       if (dialog.open) dialog.close();
       // Return focus to the invoker.
       if (previous && document.contains(previous)) previous.focus();

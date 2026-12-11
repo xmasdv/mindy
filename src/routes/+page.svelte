@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
+  import { modals } from "#lib/modal-state.svelte";
   import AddAccountDialog from "#lib/components/AddAccountDialog.svelte";
   import Composer from "#lib/components/Composer.svelte";
   import MessageList from "#lib/components/MessageList.svelte";
@@ -115,8 +116,8 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
-    const modalOpen =
-      !!mail.compose || mail.addAccountOpen || ui.settingsOpen || ui.shortcutsOpen || !!ui.ruleSeed || !!document.querySelector("dialog[open]");
+    // Every dialog is a Modal, which owns the open-modal state; an inline reply is not one but still owns the keyboard.
+    const modalOpen = modals.open || !!mail.compose;
     const target = event.target as HTMLElement | null;
     const typing = isEditable(target);
     const match = matchShortcut(event, { typing, modalOpen }, keyboard.preset);

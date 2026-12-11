@@ -5,6 +5,8 @@ import { tick } from "svelte";
 import { describe, expect, it, vi } from "vitest";
 import ConfirmDialog from "./ConfirmDialog.svelte";
 import LinkWarningDialog from "./LinkWarningDialog.svelte";
+import ShortcutsDialog from "./ShortcutsDialog.svelte";
+import { modals } from "#lib/modal-state.svelte";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
@@ -68,5 +70,39 @@ describe("dialogs (Modal primitive)", () => {
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(dialog.textContent).toContain("bank.example");
     expect(dialog.textContent).toContain("evil.test");
+  });
+});
+
+describe("open-modal state (owned by the Modal primitive)", () => {
+  it("is open exactly while a Modal is mounted, counting nested dialogs", async () => {
+    expect(modals.open).toBe(false);
+    const first = confirm();
+    await tick();
+    expect(modals.open).toBe(true);
+    const second = render(LinkWarningDialog, { shownHost: "a.example", realHost: "b.test", onconfirm: vi.fn(), oncancel: vi.fn() });
+    await tick();
+    first.unmount();
+    expect(modals.open).toBe(true);
+    second.unmount();
+    expect(modals.open).toBe(false);
+  });
+
+  it("never reads the DOM: a bare <dialog open> does not count", () => {
+    const stray = document.createElement("dialog");
+    stray.setAttribute("open", "");
+    document.body.append(stray);
+    expect(modals.open).toBe(false);
+    stray.remove();
+  });
+});
+
+describe("dialog titles", () => {
+  it("a dialog with a visible title is named by it (aria-labelledby), not by a separate aria-label", async () => {
+    render(ShortcutsDialog, { onclose: vi.fn() });
+    await tick();
+    const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts", hidden: true });
+    const id = dialog.getAttribute("aria-labelledby")!;
+    expect(document.getElementById(id)?.textContent).toBe("Keyboard shortcuts");
+    expect(dialog.hasAttribute("aria-label")).toBe(false);
   });
 });

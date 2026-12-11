@@ -13,6 +13,7 @@
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
+  const uid = $props.id();
   let { onclose }: { onclose: () => void } = $props();
 
   const GROUPS: ShortcutGroup[] = ["Messages", "Navigation", "Composer", "General"];
@@ -22,10 +23,10 @@
   );
 </script>
 
-<Modal label={tr("Keyboard shortcuts", "Atajos de teclado")} width="560px" onrequestclose={onclose}>
+<Modal labelledby="{uid}-title" width="560px" onrequestclose={onclose}>
   <div class="dialog">
     <header>
-      <h2>{tr("Keyboard shortcuts", "Atajos de teclado")}</h2>
+      <h2 id="{uid}-title">{tr("Keyboard shortcuts", "Atajos de teclado")}</h2>
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={onclose}><Icon name="x" /></button>
     </header>
     <div class="body">

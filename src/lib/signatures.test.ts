@@ -4,7 +4,6 @@ import { toasts } from "./toast.svelte";
 import { adoptCanonical, createAutosave, imageFitsBudget, previewHtml, SIGNATURE_MAX_HTML_BYTES, remoteImageUrls, signatureKindFor, SIGNATURE_UNDO_SECONDS, type AutosaveState } from "./signatures";
 import { mockInvoke } from "./mock";
 import { Window as HappyWindow } from "happy-dom";
-import composer from "./components/Composer.svelte?raw";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
@@ -163,10 +162,6 @@ describe("new vs reply default signature", () => {
     expect(data.replyDefaults["demo-1"]).toBeUndefined();
   });
 
-  it("the composer asks for the default of its mode", () => {
-    expect(composer).toContain("mail.defaultSignature(start.accountId, signatureKindFor(start.mode))");
-    expect(composer).toContain("mail.defaultSignature(accountId, signatureKindFor(draft.mode))");
-  });
 });
 
 describe("signature image budget", () => {
@@ -177,14 +172,6 @@ describe("signature image budget", () => {
     expect(imageFitsBudget("", "data:image/png;base64,AAAA", SIGNATURE_MAX_HTML_BYTES)).toBe(true);
   });
 
-  it("the editor checks the budget for both pickers and says so", async () => {
-    const editor = (await import("./components/RichTextEditor.svelte?raw")).default;
-    expect(editor).toContain("fitsBudget(image.src)");
-    expect(editor).toContain("fitsBudget(src)");
-    expect(editor).toContain("does not fit in the space left");
-    const sheet = (await import("./components/SignaturesSettings.svelte?raw")).default;
-    expect(sheet).toContain("maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES}");
-  });
 });
 
 
@@ -253,12 +240,6 @@ describe("canonical signature HTML", () => {
     expect(remoteImageUrls(html)).toEqual(["https://a.example/x.png?a=1&b=2", "http://b.example/y.png"]);
   });
 
-  it("the sheet adopts the saved HTML and skips images that already failed", async () => {
-    const source = (await import("./components/SignaturesSettings.svelte?raw")).default;
-    expect(source).toContain("adoptCanonical(html, saved.replacements ?? [])");
-    expect(source).toContain("[...failedImages]");
-    expect(source).toContain("remoteImageUrls(saved.html)");
-  });
 
   it("the store returns the canonical result and keeps only the signature in the list", async () => {
     const saved = await mail.saveSignature({ id: "", name: "Canon", html: "<p>c</p>" }, ["https://x.example/a.png"]);

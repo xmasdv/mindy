@@ -137,3 +137,57 @@ describe("native controls", () => {
     expect(bad).toEqual([]);
   });
 });
+
+// ---- dialogs -------------------------------------------------------------------------------------------------
+describe("dialog naming", () => {
+  /** Every <Modal> in a file, with the names of its attributes and the static text of `labelledby`. */
+  function modals(text: string) {
+    const found: { line: number; attrs: Map<string, string> }[] = [];
+    const ast = parse(text, { modern: true }) as unknown as { fragment: Node };
+    const walk = (node: unknown) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) return node.forEach(walk);
+      const n = node as Node;
+      if (n.type === "Component" && n.name === "Modal") {
+        const attrs = new Map<string, string>();
+        for (const a of n.attributes as Node[]) {
+          if (a.type !== "Attribute") continue;
+          const value = Array.isArray(a.value) ? (a.value as Node[]).map((v) => (v.type === "Text" ? String(v.data) : v.type === "ExpressionTag" ? "{expr}" : "")).join("") : "";
+          attrs.set(String(a.name), value);
+        }
+        found.push({ line: text.slice(0, n.start as number).split("\n").length, attrs });
+      }
+      for (const [key, child] of Object.entries(n)) if (key !== "type" && key !== "start" && key !== "end") walk(child);
+    };
+    walk(ast.fragment);
+    return found;
+  }
+
+  it("a Modal is named by its visible title (labelledby pointing at an id in the same file), never by aria-label", () => {
+    const bad: string[] = [];
+    let count = 0;
+    for (const [path, text] of files) {
+      if (path.endsWith("/Modal.svelte")) continue;
+      for (const modal of modals(text)) {
+        count++;
+        const where = `${path}:${modal.line}`;
+        const target = modal.attrs.get("labelledby");
+        if (modal.attrs.has("label")) bad.push(`${where} uses label= (every dialog here has a visible title: use labelledby)`);
+        if (!target) bad.push(`${where} has no labelledby`);
+        else if (!text.includes(`id="${target.replace("{expr}", "{uid}")}"`)) bad.push(`${where} labelledby "${target}" does not match an element id in the file (use {uid}-… from $props.id())`);
+      }
+    }
+    expect(count).toBeGreaterThan(8);
+    expect(bad).toEqual([]);
+  });
+
+  it("only the Modal primitive renders a <dialog>, and a role=dialog elsewhere must be named", () => {
+    const bad = files.filter(([path, text]) => !path.endsWith("/Modal.svelte") && /<dialog[\s>]/.test(text)).map(([path]) => path);
+    expect(bad).toEqual([]);
+    for (const [path, text] of files) {
+      for (const m of text.matchAll(/<(?:div|section)[^>]*role="(?:alert)?dialog"[^>]*>/g)) {
+        expect(m[0], path).toMatch(/aria-label(?:ledby)?=/);
+      }
+    }
+  });
+});

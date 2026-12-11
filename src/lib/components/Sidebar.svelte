@@ -18,6 +18,7 @@
   import Modal from "./Modal.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
 
+  const uid = $props.id();
   let { rail = false, collapsible = false, ontoggle }: { rail?: boolean; collapsible?: boolean; ontoggle?: () => void } = $props();
 
   let menu = $state<{ x: number; y: number; account: Account } | null>(null);
@@ -326,9 +327,9 @@
 {/if}
 
 {#if folderForm}
-  <Modal label={folderForm.mode === "create" ? tr("New folder", "Nueva carpeta") : tr("Rename folder", "Cambiar nombre de carpeta")} onrequestclose={() => !folderBusy && (folderForm = null)}>
+  <Modal labelledby="{uid}-folder-title" onrequestclose={() => !folderBusy && (folderForm = null)}>
     <form class="folder-form" onsubmit={(event) => { event.preventDefault(); void saveFolder(); }}>
-      <h2>{folderForm.mode === "create" ? tr("New folder", "Nueva carpeta") : tr("Rename folder", "Cambiar nombre de carpeta")}</h2>
+      <h2 id="{uid}-folder-title">{folderForm.mode === "create" ? tr("New folder", "Nueva carpeta") : tr("Rename folder", "Cambiar nombre de carpeta")}</h2>
       <p>{tr("Account", "Cuenta")}: {folderForm.account.email}</p>
       {#if folderForm.mode === "create"}
         <p class="folder-hint">{folderForm.parent ? tr(`Inside: ${folderLabel(folderForm.parent)}`, `Dentro de: ${folderLabel(folderForm.parent)}`) : tr("At the account root", "En la raíz de la cuenta")}</p>
@@ -347,9 +348,9 @@
 
 {#if moveForm}
   {@const targets = moveTargets(moveForm.folder, mail.folders[moveForm.account.id] ?? [])}
-  <Modal label={tr("Move folder", "Mover carpeta")} onrequestclose={() => !folderBusy && (moveForm = null)}>
+  <Modal labelledby="{uid}-move-title" onrequestclose={() => !folderBusy && (moveForm = null)}>
     <form class="folder-form" onsubmit={(event) => { event.preventDefault(); void saveMove(); }}>
-      <h2>{tr("Move folder", "Mover carpeta")}</h2>
+      <h2 id="{uid}-move-title">{tr("Move folder", "Mover carpeta")}</h2>
       <p>{folderLabel(moveForm.folder)} · {moveForm.account.email}</p>
       <label class="field" for="move-parent">{tr("Move under", "Mover dentro de")}</label>
       <ThemedSelect
