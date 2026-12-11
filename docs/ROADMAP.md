@@ -4,12 +4,12 @@ Phases are ordered by dependency, not dates. Items in later phases are intention
 
 | Phase | Status | Theme |
 |---|---|---|
-| 1. MVP preview | Built | Usable always-online multi-account IMAP client |
+| 1.0 | Released | Usable always-online multi-account IMAP client |
 | 2. Hardening | Next | Trust, distribution and real-world testing |
 | 3. Next features | Planned | Google Calendar and Contacts (with contact photos), more providers |
 | 4. Later | Ideas | Unscheduled |
 
-## Phase 1: MVP preview (built)
+## Released in 1.0
 
 Implemented and documented in the [user guide](USER_GUIDE.md):
 
@@ -24,8 +24,8 @@ Implemented and documented in the [user guide](USER_GUIDE.md):
 - IMAP IDLE desktop notifications; clicking one opens the message.
 - Optional encrypted local header index so folders open instantly (headers only, erasable).
 - Light, dark and system themes; English and Español (Latinoamérica); keyboard shortcuts.
-- Signed updater: official releases since 0.1.1 check for updates and install only after you confirm.
-- Unsigned Windows installer built by CI.
+- Signed updater: official releases check for updates and install only after you confirm.
+- Windows installer built by CI (not yet Authenticode-signed).
 
 ## Phase 2: Hardening
 
@@ -33,8 +33,7 @@ Implemented and documented in the [user guide](USER_GUIDE.md):
 - **Signed releases:** Windows Authenticode signing so SmartScreen stops warning (see [RELEASING.md](RELEASING.md)).
 - **Google OAuth verification** to lift the 100-test-user and 7-day refresh-token limits.
 - **macOS and Linux builds** in CI and official bundles (today they can be built from source but the repository only configures the Windows NSIS target and CI runs on Windows).
-- Run `npm test` in CI (CI currently runs check, build and `cargo test`).
-- Native review of the security-sensitive modules before a stable release.
+- Independent external review of the security-sensitive modules.
 - UIDVALIDITY handling in the background watchers.
 
 ## Phase 3: Next

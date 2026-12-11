@@ -1,6 +1,6 @@
 # Releases and updates
 
-Releases are built by [`.github/workflows/release.yml`](../.github/workflows/release.yml) when a version tag such as `v0.1.1` is pushed. The workflow runs the backend tests, builds the Windows NSIS installer and attaches it to a **draft release**. The maintainer reviews the draft, adds release notes and publishes it.
+Releases are built by [`.github/workflows/release.yml`](../.github/workflows/release.yml) when a version tag such as `v1.0.0` is pushed. The workflow runs the frontend tests, type-check and backend tests (`cargo test --locked`), builds the Windows NSIS installer and attaches it to a **draft release**. The maintainer reviews the draft, adds release notes and publishes it.
 
 The Windows installer is not Authenticode-signed, so Windows SmartScreen may warn before installing. This is separate from update signing, described below.
 
@@ -29,11 +29,16 @@ The private key never enters the repository or build logs. The maintainer keeps 
 
 ## Publishing checklist
 
-1. Bump the version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`, and update `CHANGELOG.md`.
+1. Make sure CI is green on the commit to release (a tag must never point at a red commit). Bump the version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`, and update `CHANGELOG.md`.
 2. Merge to `main` and run the [installer smoke test](INSTALLER-TESTING.md).
-3. Push the tag: `git tag -a vX.Y.Z -m "Mindy X.Y.Z" && git push origin vX.Y.Z`.
+3. Push the tag: `git tag -a v1.0.0 -m "Mindy 1.0.0" && git push origin v1.0.0` (replace `1.0.0` with the version).
 4. Review the draft release: the installer, its `.sig` file and `latest.json` (version, `windows-x86_64` URL and signature).
-5. Add release notes and publish it as a regular release.
+5. Add release notes from `docs/release-notes/` and publish it as a regular release (not a prerelease).
+6. Only after the new release is published and verified as latest, delete superseded releases if wanted. Publish first, delete after, so `releases/latest` never points at nothing. Keep the git tags.
+
+## Immutable releases
+
+Enable **immutable releases** in the repository settings: once published, a release's assets and tag can no longer be changed or replaced. Fix a bad release with a new version, never by editing it. Because the draft is edited before it is published, review every asset before publishing.
 
 ## Related documents
 

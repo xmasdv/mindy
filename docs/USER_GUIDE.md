@@ -270,7 +270,7 @@ The source of truth is [`src/lib/shortcuts.ts`](../src/lib/shortcuts.ts). Mindy 
 
 ## Updates
 
-**Settings → Updates** shows whether updates are available. Official releases since 0.1.1 include a trusted signing key and HTTPS update endpoint (see [RELEASING.md](RELEASING.md)): they check at startup, show the available version, and install only after you choose **Install update…** and confirm. Mindy verifies the update's signature before installing; any network or signature error leaves your current version untouched. Builds from source without that configuration have no update source and report that updates are unavailable; install new versions from the [Releases page](https://github.com/xmasdv/mindy/releases).
+**Settings → Updates** shows whether updates are available. Official releases include a trusted signing key and HTTPS update endpoint (see [RELEASING.md](RELEASING.md)): they check at startup, show the available version, and install only after you choose **Install update…** and confirm. Mindy verifies the update's signature before installing; any network or signature error leaves your current version untouched. Builds from source without that configuration have no update source and report that updates are unavailable; install new versions from the [Releases page](https://github.com/xmasdv/mindy/releases).
 
 ## About
 
@@ -280,7 +280,7 @@ The source of truth is [`src/lib/shortcuts.ts`](../src/lib/shortcuts.ts). Mindy 
 
 | Problem | Try |
 |---|---|
-| Windows warns "Windows protected your PC" | Expected for the unsigned preview. Use **More info → Run anyway** only for files from this repository's Releases. |
+| Windows warns "Windows protected your PC" | Expected: the installer is not yet Authenticode-signed. Use **More info → Run anyway** only for files from this repository's Releases. |
 | "Sign in with Google" is missing | Your build has no Google OAuth client. Use IMAP with an app password instead. |
 | Google sign-in stops working after a week | Google testing mode limits refresh tokens to seven days. Sign in again. |
 | Login fails for Gmail/iCloud/Yahoo/Fastmail | Use an app password, and make sure IMAP is enabled for the account. |

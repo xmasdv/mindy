@@ -1,7 +1,13 @@
 {
   "name": "mindy",
-  "version": "0.2.0",
+  "private": true,
+  "version": "1.0.0",
   "description": "Fast, private, always-online open-source desktop email client for people who juggle several accounts.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xmasdv/mindy.git"
+  },
+  "homepage": "https://github.com/xmasdv/mindy#readme",
   "type": "module",
   "imports": {
     "#lib": "./src/lib",
