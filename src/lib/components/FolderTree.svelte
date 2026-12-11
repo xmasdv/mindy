@@ -2,6 +2,7 @@
   import { folderLabel, folderRole, type FolderNode } from "#lib/format";
   import { tr } from "#lib/locale.svelte";
   import type { Folder } from "#lib/types";
+  import { mail } from "#lib/store.svelte";
   import Icon from "./Icon.svelte";
   import FolderTree from "./FolderTree.svelte";
 
@@ -43,7 +44,7 @@
       aria-expanded={hasChildren ? isOpen : undefined}
     >
       <div
-        class={["row", selectedPath === node.folder?.path && selectable && "selected"]}
+        class={["row", selectedPath === node.folder?.path && selectable && "selected", selectable && mail.dragHover?.accountId === accountId && mail.dragHover.folder === node.folder?.path && "drop-hover"]}
         style:padding-inline-start="{8 + depth * 14}px"
         role="presentation"
         oncontextmenu={(event) => {
@@ -114,6 +115,11 @@
   }
   .row.selected {
     background: var(--nav-selected-bg);
+  }
+  .row.drop-hover {
+    background: var(--nav-selected-bg);
+    outline: 2px solid var(--accent, currentColor);
+    outline-offset: -2px;
   }
   .row.selected::before {
     content: "";

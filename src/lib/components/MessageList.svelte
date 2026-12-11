@@ -6,6 +6,7 @@
   import { tr, currentLocale } from "#lib/locale.svelte";
   import type { MessageSummary } from "#lib/types";
   import { actionRows, listKeyAction, QUICK_FILTERS, type QuickFilter } from "#lib/list-actions";
+  import { dragBadgeText, dropTargetAt } from "#lib/drag-move";
   import Icon from "./Icon.svelte";
   import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
   import QuickFilters from "./QuickFilters.svelte";
@@ -73,15 +74,45 @@
     return () => window.removeEventListener("mindy:move", open);
   });
 
+  // The row keeps pointer capture during a drag, so the folder under the cursor comes from coordinates.
+  let captured: { el: Element; id: number } | null = null;
+  let badge = $state<{ x: number; y: number } | null>(null);
+
+  function releaseCapture() {
+    if (captured) {
+      try { captured.el.releasePointerCapture(captured.id); } catch { /* already released */ }
+      captured = null;
+    }
+  }
+
   function pointerMove(event: PointerEvent) {
-    if (mail.updatePointerMove(event.pointerId, event.clientX, event.clientY)) suppressClick = true;
+    if (mail.updatePointerMove(event.pointerId, event.clientX, event.clientY)) {
+      suppressClick = true;
+      badge = { x: event.clientX, y: event.clientY };
+      mail.updateDragHover(dropTargetAt(event.clientX, event.clientY));
+    }
   }
 
   function pointerUp(event: PointerEvent) {
-    const element = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-move-account][data-move-folder]");
-    const accountId = element?.dataset.moveAccount;
-    const folder = element?.dataset.moveFolder;
-    void mail.endPointerMove(event.pointerId, accountId !== undefined && folder !== undefined ? { accountId, folder } : null);
+    releaseCapture();
+    badge = null;
+    void mail.endPointerMove(event.pointerId, dropTargetAt(event.clientX, event.clientY));
+  }
+
+  function pointerCancel(event: PointerEvent) {
+    releaseCapture();
+    badge = null;
+    mail.cancelPointerMove(event.pointerId);
+  }
+
+  function onWindowKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape" && mail.dragRows.length) {
+      event.preventDefault();
+      event.stopPropagation();
+      releaseCapture();
+      badge = null;
+      mail.cancelPointerMove();
+    }
   }
 
   const folder = $derived(mail.currentFolder);
@@ -228,7 +259,11 @@
   }
 </script>
 
-<svelte:window onpointerdown={onWindowPointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={(event) => mail.cancelPointerMove(event.pointerId)} onblur={() => mail.cancelPointerMove()} />
+<svelte:window onpointerdown={onWindowPointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerCancel} onblur={() => { releaseCapture(); badge = null; mail.cancelPointerMove(); }} onkeydowncapture={onWindowKeydown} />
+
+{#if badge && mail.dragRows.length}
+  <div class="drag-badge" style:left="{badge.x + 14}px" style:top="{badge.y + 14}px" aria-hidden="true">{dragBadgeText(mail.dragRows.length, currentLocale() !== "en")}</div>
+{/if}
 
 <section class="pane" aria-label={tr("Messages", "Mensajes")}>
   {#if mail.selectedRows.length}
@@ -393,7 +428,13 @@
             if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
             suppressClick = false;
             mail.beginPointerMove(row, event.pointerId, event.clientX, event.clientY);
+            releaseCapture();
+            try {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              captured = { el: event.currentTarget, id: event.pointerId };
+            } catch { /* capture is best-effort */ }
           }}
+          ondragstart={(event) => event.preventDefault()}
           oncontextmenu={(event) => {
             event.preventDefault();
             openMenu(event.clientX, event.clientY, row);
@@ -725,7 +766,26 @@
     border-radius: var(--radius-md);
     cursor: default;
     user-select: none;
+    -webkit-user-select: none;
+    -webkit-user-drag: none;
+    touch-action: none;
     transition: background-color var(--dur-fast) var(--ease);
+  }
+  .row :global(*) {
+    -webkit-user-drag: none;
+    user-select: none;
+  }
+  .drag-badge {
+    position: fixed;
+    z-index: 1000;
+    pointer-events: none;
+    padding: 4px 10px;
+    border-radius: var(--radius-md);
+    background: var(--accent, #2563eb);
+    color: #fff;
+    font-size: var(--text-body);
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+    white-space: nowrap;
   }
   .row:hover {
     background: var(--selection-hover);

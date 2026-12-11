@@ -466,3 +466,93 @@ describe("mark as read setting in open()", () => {
     expect(mail.reading).toEqual({ mode: "delay", seconds: 60 });
   });
 });
+
+describe("drag from cached rows and across accounts", () => {
+  const cachedRow = (uid: number): MessageSummary => ({ ...row("a", "INBOX", uid, uid), accountId: undefined, folder: undefined, rowId: undefined, cached: true, uidValidity: 5 });
+  const liveRow = (uid: number): MessageSummary => ({ ...cachedRow(uid), cached: false, uidValidity: undefined });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    mail.unified = false;
+    mail.current = { accountId: "a", folder: "INBOX" };
+    mail.selectedRows = [];
+    mail.folders = {
+      a: [{ path: "Target", name: "Target", delimiter: "/", role: null, selectable: true }],
+      b: [{ path: "Other", name: "Other", delimiter: "/", role: null, selectable: true }],
+    };
+    mail.accounts = [{ id: "a", email: "a@x" }, { id: "b", email: "b@x" }] as never;
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+    vi.spyOn(toasts, "error").mockImplementation(() => 0);
+  });
+
+  it("starts a drag on a cached row, refreshes, then moves the live row of the same generation", async () => {
+    mail.messages = [cachedRow(7)];
+    mail.total = 1;
+    const refresh = vi.spyOn(mail, "loadList").mockImplementation(async () => {
+      mail.messages = [liveRow(7)];
+      (mail as unknown as { listValidity: number }).listValidity = 5;
+    });
+    const move = vi.spyOn(mail, "moveSelected").mockResolvedValue();
+    mail.beginPointerMove(7, 1, 0, 0);
+    expect(mail.updatePointerMove(1, 20, 0)).toBe(true);
+    expect(mail.dragRows).toEqual([7]);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(move).toHaveBeenCalledExactlyOnceWith("a", "Target", [7]);
+  });
+
+  it("never moves cached rows when the server cannot confirm them or the generation changed", async () => {
+    const move = vi.spyOn(mail, "moveSelected").mockResolvedValue();
+    mail.messages = [cachedRow(7)];
+    vi.spyOn(mail, "loadList").mockResolvedValue(); // still display-only (offline)
+    mail.beginPointerMove(7, 1, 0, 0);
+    mail.updatePointerMove(1, 20, 0);
+    await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
+    expect(move).not.toHaveBeenCalled();
+    expect(toasts.error).toHaveBeenCalledTimes(1);
+
+    mail.messages = [cachedRow(7)];
+    vi.spyOn(mail, "loadList").mockImplementation(async () => {
+      mail.messages = [liveRow(7)];
+      (mail as unknown as { listValidity: number }).listValidity = 6;
+    });
+    mail.beginPointerMove(7, 2, 0, 0);
+    mail.updatePointerMove(2, 20, 0);
+    await mail.endPointerMove(2, { accountId: "a", folder: "Target" });
+    expect(move).not.toHaveBeenCalled();
+    expect(toasts.error).toHaveBeenCalledTimes(2);
+  });
+
+  it("dropping a unified row on another account's folder uses the cross-account move", async () => {
+    mail.unified = true;
+    mail.current = null;
+    mail.messages = [{ ...row("a", "INBOX", 1, 101), uidValidity: 9 }];
+    const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([{ uid: 1, status: "moved" } as never]);
+    const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    const ok = vi.spyOn(toasts, "show").mockImplementation(() => 0);
+    vi.spyOn(toasts, "success").mockImplementation(() => 0);
+    mail.beginPointerMove(101, 1, 0, 0);
+    mail.updatePointerMove(1, 20, 0);
+    await mail.endPointerMove(1, { accountId: "b", folder: "Other" });
+    expect(across).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], 9, "b", "Other");
+    expect(same).not.toHaveBeenCalled();
+    expect(toasts.success).toHaveBeenCalled();
+    ok.mockRestore();
+  });
+
+  it("highlights only valid folders and Escape (cancel) clears the drag and the highlight", () => {
+    mail.messages = [liveRow(7)];
+    mail.beginPointerMove(7, 1, 0, 0);
+    mail.updateDragHover({ accountId: "a", folder: "Target" });
+    expect(mail.dragHover).toBeNull(); // not dragging yet
+    mail.updatePointerMove(1, 20, 0);
+    mail.updateDragHover({ accountId: "a", folder: "Target" });
+    expect(mail.dragHover).toEqual({ accountId: "a", folder: "Target" });
+    mail.updateDragHover({ accountId: "a", folder: "Missing" });
+    expect(mail.dragHover).toBeNull();
+    mail.updateDragHover({ accountId: "b", folder: "Other" });
+    mail.cancelPointerMove();
+    expect(mail.dragRows).toEqual([]);
+    expect(mail.dragHover).toBeNull();
+  });
+});

@@ -3,6 +3,7 @@
 // while the server answers; it can be switched off and erased in Settings.
 import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
 import { selectRow } from "./selection";
+import { movePath } from "./drag-move";
 import { actionRows, clampSeconds, deleteNeedsConfirm, deleteSummary, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
 import { resumedDraft } from "./drafts";
 import { hasCriteria } from "./search-all";
@@ -134,6 +135,8 @@ class MailStore {
   specialDialog = $state<{ accountId: string; focus: SpecialRole | null; asking: boolean; resolve: ((saved: boolean) => void) | null } | null>(null);
   specialBusy = $state(false);
   dragRows = $state<number[]>([]);
+  /** The valid sidebar folder under the cursor while dragging (highlighted by the folder tree). */
+  dragHover = $state<{ accountId: string; folder: string } | null>(null);
   private pointerMove: { row: number; pointerId: number; x: number; y: number; dragging: boolean } | null = null;
 
   cursorUid = $state<number | null>(null);
@@ -687,7 +690,7 @@ class MailStore {
 
   /** Cached rows as display-only list rows (the index keeps no recipients or size). */
   private cachedRows(page: CachedPage | null, extra: Partial<MessageSummary> = {}): MessageSummary[] {
-    return (page?.messages ?? []).map((r): MessageSummary => ({ to: [], size: 0, ...r, ...extra, cached: true }));
+    return (page?.messages ?? []).map((r): MessageSummary => ({ to: [], size: 0, uidValidity: page?.uidValidity, ...r, ...extra, cached: true }));
   }
 
   /** Whether cached rows may replace an empty list: the server has not answered, or it failed first. */
@@ -961,7 +964,8 @@ class MailStore {
   }
 
   beginPointerMove(row: number, pointerId: number, x: number, y: number) {
-    if (this.batchBusy || !this.find(row) || this.find(row)?.cached) return;
+    // Cached rows may start a drag too: the drop refreshes the list first (see endPointerMove).
+    if (this.batchBusy || !this.find(row)) return;
     this.cancelPointerMove();
     this.pointerMove = { row, pointerId, x, y, dragging: false };
   }
@@ -981,17 +985,47 @@ class MailStore {
     if (pointerId !== undefined && this.pointerMove?.pointerId !== pointerId) return;
     this.pointerMove = null;
     this.dragRows = [];
+    this.dragHover = null;
+  }
+
+  /** Highlights the folder under the cursor when it can accept the drag. */
+  updateDragHover(target: { accountId: string; folder: string } | null) {
+    const valid = !!target && this.dragRows.length > 0 && !!this.folders[target.accountId]?.some((f) => f.selectable && f.path === target.folder);
+    const next = valid ? target : null;
+    if (next?.accountId !== this.dragHover?.accountId || next?.folder !== this.dragHover?.folder) this.dragHover = next;
   }
 
   async endPointerMove(pointerId: number, target: { accountId: string; folder: string } | null) {
     const gesture = this.pointerMove;
     if (!gesture || gesture.pointerId !== pointerId) return;
-    const rows = [...this.dragRows];
+    let rows = [...this.dragRows];
     this.cancelPointerMove(pointerId);
     if (!gesture.dragging || !target || this.batchBusy) return;
+    if (!this.folders[target.accountId]?.some((folder) => folder.selectable && folder.path === target.folder)) return;
+    if (rows.some((row) => this.find(row)?.cached)) {
+      // Header-index rows: their UIDs are only trusted once the server list confirms the same generation.
+      const wanted = rows.map((row) => {
+        const m = this.find(row);
+        return { loc: this.locationOf(m), uid: m?.uid, validity: m?.uidValidity ?? null };
+      });
+      await this.loadList();
+      if (this.displayOnly) {
+        toasts.error(tr("The folder could not be synced, so the messages were not moved. Try again when you are online.", "No se pudo sincronizar la carpeta, así que no se movieron los mensajes. Inténtalo de nuevo con conexión."));
+        return;
+      }
+      const live = wanted.map((w) => this.messages.find((m) => {
+        const loc = this.locationOf(m);
+        const validity = m.uidValidity ?? (m.accountId ? null : this.listValidity);
+        return !m.cached && m.uid === w.uid && loc?.accountId === w.loc?.accountId && loc?.folder === w.loc?.folder && w.validity !== null && validity === w.validity;
+      }));
+      if (live.some((m) => !m)) {
+        toasts.error(tr("The folder changed while syncing, so the messages were not moved.", "La carpeta cambió al sincronizar, así que no se movieron los mensajes."));
+        return;
+      }
+      rows = live.map((m) => this.rowId(m!));
+    }
     const groups = this.selectedGroups(rows);
-    if (!groups.length || groups.reduce((n, group) => n + group.rows.length, 0) !== rows.length ||
-        !this.folders[target.accountId]?.some((folder) => folder.selectable && folder.path === target.folder)) return;
+    if (!groups.length || groups.reduce((n, group) => n + group.rows.length, 0) !== rows.length) return;
     await this.moveSelected(target.accountId, target.folder, rows);
   }
 
@@ -1190,7 +1224,7 @@ class MailStore {
     this.batchBusy = true;
     try {
       for (const g of groups) {
-        if (g.accountId !== accountId) {
+        if (movePath(g.accountId, accountId) === "cross-account") {
           // Another account's folder: copy then remove, one message at a time.
           for (let i = 0; i < g.uids.length; i++) {
             if (crossTotal > 1) {
