@@ -8,16 +8,55 @@
   import Switch from "./settings/Switch.svelte";
   import { toasts } from "#lib/toast.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import { filterSenders } from "#lib/trusted-senders";
 
   let enabled = $state<boolean | null>(null);
   let busy = $state(false);
   let confirming = $state(false);
   let removing = $state<string | null>(null);
+  let query = $state("");
+  let confirmingAll = $state(false);
+
+  const visible = $derived(filterSenders(mail.trustedSenders, query));
 
   async function removeSender(email: string) {
     removing = email;
     await mail.untrustSender(email);
     removing = null;
+    if (mail.trustedSenders.includes(email)) return;
+    toasts.countdown(
+      (s) => tr(`Removed ${email} (${s}s)`, `Se quitó ${email} (${s}s)`),
+      6,
+      {
+        label: tr("Undo", "Deshacer"),
+        run: async () => {
+          try {
+            await api.trustSender(email);
+          } catch (e) {
+            toasts.error(tr(`Could not restore sender: ${errorMessage(e)}`, `No se pudo restaurar el remitente: ${errorMessage(e)}`));
+          }
+          await mail.loadTrustedSenders();
+        },
+      },
+    );
+  }
+
+  async function removeAll() {
+    const all = [...mail.trustedSenders];
+    if (!all.length) return;
+    busy = true;
+    try {
+      for (const email of all.slice(0, -1)) await api.untrustSender(email);
+      // The store method also drops cached message details and reloads the list.
+      await mail.untrustSender(all[all.length - 1]);
+    } catch (e) {
+      toasts.error(tr(`Could not remove senders: ${errorMessage(e)}`, `No se pudieron quitar los remitentes: ${errorMessage(e)}`));
+      await mail.loadTrustedSenders();
+    } finally {
+      busy = false;
+      confirmingAll = false;
+      query = "";
+    }
   }
 
   onMount(async () => {
@@ -62,14 +101,30 @@
     <span class="count">{mail.trustedSenders.length}</span>
   </Row>
   {#if mail.trustedSenders.length}
-    <ul class="senders" aria-label={tr("Trusted senders", "Remitentes de confianza")}>
-      {#each mail.trustedSenders as email (email)}
-        <li>
-          <span class="email" title={email}>{email}</span>
-          <button class="btn small" type="button" disabled={removing === email} aria-label={tr(`Remove ${email}`, `Quitar ${email}`)} onclick={() => removeSender(email)}>{tr("Remove", "Quitar")}</button>
-        </li>
-      {/each}
-    </ul>
+    <div class="tools">
+      <input
+        class="input search"
+        type="search"
+        bind:value={query}
+        placeholder={tr("Search by email or domain", "Buscar por correo o dominio")}
+        aria-label={tr("Search trusted senders", "Buscar remitentes de confianza")}
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button class="btn small quiet" type="button" disabled={busy} onclick={() => (confirmingAll = true)}>{tr("Remove all", "Quitar todos")}</button>
+    </div>
+    {#if visible.length}
+      <ul class="senders" aria-label={tr("Trusted senders", "Remitentes de confianza")}>
+        {#each visible as email (email)}
+          <li>
+            <span class="email" title={email}>{email}</span>
+            <button class="x" type="button" disabled={removing === email || busy} aria-label={tr(`Remove ${email}`, `Quitar ${email}`)} title={tr("Remove", "Quitar")} onclick={() => removeSender(email)}>×</button>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="empty">{tr("No results", "Sin resultados")}</p>
+    {/if}
   {:else}
     <p class="empty">{tr("No trusted senders yet.", "Todavía no hay remitentes de confianza.")}</p>
   {/if}
@@ -83,6 +138,18 @@
     <button class="btn small" type="button" disabled={busy || enabled === null} onclick={() => (confirming = true)}>{tr("Erase local index", "Borrar índice local")}</button>
   </Row>
 </Card>
+
+{#if confirmingAll}
+  <ConfirmDialog
+    title={tr("Remove all trusted senders?", "¿Quitar todos los remitentes de confianza?")}
+    message={tr(`Remote images will be blocked again for all ${mail.trustedSenders.length} trusted senders.`, `Las imágenes remotas volverán a bloquearse para los ${mail.trustedSenders.length} remitentes de confianza.`)}
+    confirmLabel={tr("Remove all", "Quitar todos")}
+    danger
+    {busy}
+    onconfirm={removeAll}
+    oncancel={() => (confirmingAll = false)}
+  />
+{/if}
 
 {#if confirming}
   <ConfirmDialog
@@ -106,17 +173,32 @@
     padding: var(--space-3) var(--space-4);
     color: var(--text-secondary);
   }
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+    border-top: 1px solid var(--border-subtle);
+  }
+  .search {
+    flex: 1;
+    min-width: 0;
+  }
   .senders {
     margin: 0;
     padding: 0;
     list-style: none;
+    max-height: 236px;
+    overflow-y: auto;
+    border-top: 1px solid var(--border-subtle);
   }
   .senders li {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
-    padding: 6px var(--space-3) 6px var(--space-4);
+    min-height: 32px;
+    padding: 2px var(--space-3) 2px var(--space-4);
   }
   .senders li + li {
     border-top: 1px solid var(--border-subtle);
@@ -127,9 +209,39 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .x {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm, 4px);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .x:hover:not(:disabled) {
+    background: var(--bg-hover, var(--border-subtle));
+    color: var(--text-primary, inherit);
+  }
+  .x:focus-visible {
+    outline: 2px solid var(--accent, currentColor);
+    outline-offset: 1px;
+  }
+  .x:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
   .btn.small {
     min-height: 26px;
     padding: 2px 10px;
     font-size: var(--text-sm);
+  }
+  .btn.quiet {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-secondary);
   }
 </style>
