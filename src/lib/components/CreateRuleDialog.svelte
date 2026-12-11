@@ -6,6 +6,7 @@
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import Modal from "./Modal.svelte";
+  import ThemedSelect from "./ThemedSelect.svelte";
   import Segmented from "./settings/Segmented.svelte";
 
   let { seed, onclose }: { seed: RuleSeed; onclose: () => void } = $props();
@@ -67,10 +68,16 @@
     </p>
     <div class="field">
       <label for="rule-folder">{tr("Move to", "Mover a")}</label>
-      <select id="rule-folder" class="select" bind:value={folder} disabled={busy}>
-        <option value="" disabled>{folders.length || !mail.foldersLoading[accountId] ? tr("Choose a folder…", "Elige una carpeta…") : tr("Loading folders…", "Cargando carpetas…")}</option>
-        {#each folders as f (f.path)}<option value={f.path}>{ruleFolderLabel(f)}</option>{/each}
-      </select>
+      <ThemedSelect
+        id="rule-folder"
+        variant="field"
+        label={tr("Move to", "Mover a")}
+        value={folder}
+        options={folders.map((f) => ({ value: f.path, label: ruleFolderLabel(f) }))}
+        placeholder={folders.length || !mail.foldersLoading[accountId] ? tr("Choose a folder…", "Elige una carpeta…") : tr("Loading folders…", "Cargando carpetas…")}
+        disabled={busy}
+        onchange={(v) => (folder = v)}
+      />
     </div>
     <label class="check"><input type="checkbox" bind:checked={markRead} disabled={busy} /> <span>{tr("Mark as read", "Marcar como leído")}</span></label>
     <label class="check"><input type="checkbox" bind:checked={applyExisting} disabled={busy} /> <span>{tr("Also apply to existing messages", "Aplicar también a los correos existentes")}</span></label>

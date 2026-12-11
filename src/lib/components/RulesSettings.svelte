@@ -11,7 +11,7 @@
   import Menu, { type MenuItem } from "./Menu.svelte";
   import Card from "./settings/Card.svelte";
   import Switch from "./settings/Switch.svelte";
-
+  import ThemedSelect from "./ThemedSelect.svelte";
   let accountId = $state("");
   let rules = $state<Rule[]>([]);
   let invalid = $state<InvalidRule[]>([]);
@@ -178,9 +178,7 @@
     {#if mail.accounts.length > 1}
       <label class="field">
         <span class="field-label">{tr("Account", "Cuenta")}</span>
-        <select class="select" aria-label={tr("Rules account", "Cuenta de las reglas")} value={accountId} disabled={busy} onchange={(e) => void load(e.currentTarget.value)}>
-          {#each mail.accounts as account (account.id)}<option value={account.id}>{account.email}</option>{/each}
-        </select>
+        <ThemedSelect variant="field" label={tr("Rules account", "Cuenta de las reglas")} value={accountId} options={mail.accounts.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={(v) => void load(v)} />
       </label>
     {/if}
 
@@ -251,27 +249,49 @@
         <fieldset>
           <legend>{tr("Conditions", "Condiciones")}</legend>
           {#if editing.conditions.length > 1}
-            <select class="select inline" aria-label={tr("How conditions combine", "Cómo se combinan las condiciones")} bind:value={editing.match} disabled={busy}>
-              <option value="all">{tr("Match all conditions", "Cumplir todas las condiciones")}</option>
-              <option value="any">{tr("Match any condition", "Cumplir cualquier condición")}</option>
-            </select>
+            <ThemedSelect
+              variant="field"
+              class="inline"
+              label={tr("How conditions combine", "Cómo se combinan las condiciones")}
+              value={editing.match}
+              options={[
+                { value: "all", label: tr("Match all conditions", "Cumplir todas las condiciones") },
+                { value: "any", label: tr("Match any condition", "Cumplir cualquier condición") },
+              ]}
+              disabled={busy}
+              onchange={(v) => editing && (editing.match = v as Rule["match"])}
+            />
           {/if}
           {#each editing.conditions as condition, i (i)}
             <div class="line">
-              <select class="select" aria-label={tr("Field", "Campo")} bind:value={condition.field} disabled={busy}>
-                <option value="from">{tr("Sender", "Remitente")}</option>
-                <option value="to">{tr("Recipient", "Destinatario")}</option>
-                <option value="subject">{tr("Subject", "Asunto")}</option>
-                <option value="fromAddress">{tr("Sender address (exact)", "Dirección del remitente (exacta)")}</option>
-                <option value="toAddress">{tr("Recipient address (exact)", "Dirección del destinatario (exacta)")}</option>
-              </select>
+              <ThemedSelect
+                variant="field"
+                label={tr("Field", "Campo")}
+                value={condition.field}
+                options={[
+                  { value: "from", label: tr("Sender", "Remitente") },
+                  { value: "to", label: tr("Recipient", "Destinatario") },
+                  { value: "subject", label: tr("Subject", "Asunto") },
+                  { value: "fromAddress", label: tr("Sender address (exact)", "Dirección del remitente (exacta)") },
+                  { value: "toAddress", label: tr("Recipient address (exact)", "Dirección del destinatario (exacta)") },
+                ]}
+                disabled={busy}
+                onchange={(v) => (condition.field = v as typeof condition.field)}
+              />
               {#if condition.field === "fromAddress" || condition.field === "toAddress"}
                 <span class="exact">{tr("is", "es")}</span>
               {:else}
-                <select class="select" aria-label={tr("Comparison", "Comparación")} bind:value={condition.op} disabled={busy}>
-                  <option value="contains">{tr("contains", "contiene")}</option>
-                  <option value="equals">{tr("is", "es")}</option>
-                </select>
+                <ThemedSelect
+                  variant="field"
+                  label={tr("Comparison", "Comparación")}
+                  value={condition.op}
+                  options={[
+                    { value: "contains", label: tr("contains", "contiene") },
+                    { value: "equals", label: tr("is", "es") },
+                  ]}
+                  disabled={busy}
+                  onchange={(v) => (condition.op = v as typeof condition.op)}
+                />
               {/if}
               <input class="input grow" aria-label={tr("Value", "Valor")} bind:value={condition.value} disabled={busy} maxlength="256" />
               <button class="btn quiet small" type="button" aria-label={tr("Remove condition", "Quitar condición")} disabled={busy || editing.conditions.length === 1} onclick={() => editing?.conditions.splice(i, 1)}>✕</button>
@@ -284,18 +304,33 @@
           <legend>{tr("Actions", "Acciones")}</legend>
           {#each editing.actions as action, i (i)}
             <div class="line">
-              <select class="select" aria-label={tr("Action", "Acción")} value={action.type} disabled={busy} onchange={(e) => setActionType(i, e.currentTarget.value as RuleAction["type"])}>
-                <option value="move">{tr("Move to folder", "Mover a la carpeta")}</option>
-                <option value="markRead">{tr("Mark as read", "Marcar como leído")}</option>
-                <option value="flag">{tr("Flag", "Destacar")}</option>
-                <option value="junk">{tr("Mark as junk", "Marcar como no deseado")}</option>
-              </select>
+              <ThemedSelect
+                variant="field"
+                label={tr("Action", "Acción")}
+                value={action.type}
+                options={[
+                  { value: "move", label: tr("Move to folder", "Mover a la carpeta") },
+                  { value: "markRead", label: tr("Mark as read", "Marcar como leído") },
+                  { value: "flag", label: tr("Flag", "Destacar") },
+                  { value: "junk", label: tr("Mark as junk", "Marcar como no deseado") },
+                ]}
+                disabled={busy}
+                onchange={(v) => setActionType(i, v as RuleAction["type"])}
+              />
               {#if action.type === "move"}
-                <select class="select grow" aria-label={tr("Folder", "Carpeta")} bind:value={action.folder} disabled={busy}>
-                  <option value="" disabled>{tr("Choose a folder…", "Elige una carpeta…")}</option>
-                  {#if action.folder && !folderOptions(action.folder).known}<option value={action.folder}>{action.folder}</option>{/if}
-                  {#each folders as f (f.path)}<option value={f.path}>{ruleFolderLabel(f)}</option>{/each}
-                </select>
+                <ThemedSelect
+                  variant="field"
+                  class="grow"
+                  label={tr("Folder", "Carpeta")}
+                  value={action.folder}
+                  options={[
+                    ...(action.folder && !folderOptions(action.folder).known ? [{ value: action.folder, label: action.folder }] : []),
+                    ...folders.map((f) => ({ value: f.path, label: ruleFolderLabel(f) })),
+                  ]}
+                  placeholder={tr("Choose a folder…", "Elige una carpeta…")}
+                  disabled={busy}
+                  onchange={(v) => (action.folder = v)}
+                />
               {/if}
               <button class="btn quiet small" type="button" aria-label={tr("Remove action", "Quitar acción")} disabled={busy || editing.actions.length === 1} onclick={() => editing?.actions.splice(i, 1)}>✕</button>
             </div>
@@ -436,15 +471,20 @@
     align-items: center;
     gap: var(--space-2);
   }
-  .line .select {
-    width: auto;
-  }
-  .line .grow {
+  .line .input.grow {
     flex: 1 1 160px;
     width: auto;
     min-width: 0;
   }
-  .select.inline {
+  .line :global(.themed-select.field) {
+    width: auto;
+  }
+  .line :global(.themed-select.field.grow) {
+    flex: 1 1 160px;
+    width: auto;
+    min-width: 0;
+  }
+  .rules :global(.themed-select.field.inline) {
     width: auto;
     align-self: flex-start;
   }
