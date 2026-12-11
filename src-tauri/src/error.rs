@@ -30,6 +30,10 @@ pub enum AppError {
     /// interface asks the user to pick one. The text is parsed by the interface.
     #[error("special-folder-missing:{0}")]
     SpecialFolderMissing(String),
+    /// A delete would remove messages for good (they already are in Trash) and
+    /// the caller did not say the user confirmed. Nothing was changed. The text is parsed by the interface.
+    #[error("confirm-permanent-delete")]
+    ConfirmPermanent,
     #[error("Credential store error: {0}")]
     Secret(String),
     #[error("Could not save settings: {0}")]

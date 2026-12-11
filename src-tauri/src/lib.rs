@@ -266,6 +266,7 @@ pub fn run() {
             commands::move_messages,
             commands::move_across_accounts,
             commands::delete_messages,
+            commands::report_spam,
             commands::send_message,
             commands::save_attachment,
             commands::open_attachment,
