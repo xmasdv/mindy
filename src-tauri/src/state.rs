@@ -148,6 +148,17 @@ impl AppState {
         Ok(())
     }
 
+    /// Saves the account's manual special-folder mapping (`None` per role =
+    /// automatic). Unknown accounts are refused and nothing is written.
+    pub async fn set_special_folders(&self, account_id: &str, mapping: crate::model::SpecialFolders) -> AppResult<()> {
+        let mut accounts = self.accounts.lock().await;
+        let mut next = accounts.clone();
+        next.iter_mut().find(|a| a.id == account_id).ok_or(AppError::AccountNotFound)?.special_folders = mapping;
+        self.store.save(&next)?;
+        *accounts = next;
+        Ok(())
+    }
+
     /// Removes an account's credential, settings, token, and session. The
     /// credential goes first: if it cannot be deleted the account stays, so
     /// no secret is left behind without an account to remove it from.
@@ -337,7 +348,7 @@ mod tests {
             imap: ServerConfig { host: "imap.example.com".into(), port: 993, security: Security::Tls },
             smtp: ServerConfig { host: "smtp.example.com".into(), port: 465, security: Security::Tls },
             auth: AuthMethod::Password,
-            check_minutes: None,
+            check_minutes: None, special_folders: Default::default(),
         }
     }
 
@@ -401,6 +412,21 @@ mod tests {
 
         state.set_check_minutes("a1", None).await.unwrap();
         assert_eq!(state.account("a1").await.unwrap().check_minutes, None);
+    }
+
+    #[tokio::test]
+    async fn special_folder_mapping_persists_and_unknown_account_changes_nothing() {
+        let dir = TempDir::new();
+        let (state, _memory) = state(&dir);
+        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        let mut mapping = crate::model::SpecialFolders::default();
+        assert!(mapping.set("trash", Some("Basura".into())));
+        state.set_special_folders("a1", mapping.clone()).await.unwrap();
+        assert_eq!(state.account("a1").await.unwrap().special_folders, mapping);
+        assert_eq!(AccountStore::new(&dir.0).load().unwrap()[0].special_folders, mapping);
+        let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
+        assert!(matches!(state.set_special_folders("zz", Default::default()).await, Err(AppError::AccountNotFound)));
+        assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
     }
 
     #[test]

@@ -45,6 +45,70 @@ pub struct Account {
     /// the automatic mode: a live IDLE connection. User-entered setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_minutes: Option<u32>,
+    /// Folders the user picked by hand for the special roles. Absent roles are
+    /// detected automatically. Older `accounts.json` files have no such field.
+    #[serde(default, skip_serializing_if = "SpecialFolders::is_empty")]
+    pub special_folders: SpecialFolders,
+}
+
+/// The roles a user may map by hand, in display order.
+pub const SPECIAL_ROLES: [&str; 5] = ["trash", "junk", "drafts", "sent", "archive"];
+
+/// Manual special-folder mapping of one account: full IMAP paths, `None` = automatic.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpecialFolders {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub junk: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drafts: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<String>,
+}
+
+impl SpecialFolders {
+    pub fn is_empty(&self) -> bool {
+        SPECIAL_ROLES.iter().all(|r| self.get(r).is_none())
+    }
+
+    /// The mapped path of `role`, if the user chose one.
+    pub fn get(&self, role: &str) -> Option<&str> {
+        match role {
+            "trash" => self.trash.as_deref(),
+            "junk" => self.junk.as_deref(),
+            "drafts" => self.drafts.as_deref(),
+            "sent" => self.sent.as_deref(),
+            "archive" => self.archive.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Sets or clears (`None` or blank) one role; false for an unknown role.
+    pub fn set(&mut self, role: &str, path: Option<String>) -> bool {
+        let path = path.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty());
+        let slot = match role {
+            "trash" => &mut self.trash,
+            "junk" => &mut self.junk,
+            "drafts" => &mut self.drafts,
+            "sent" => &mut self.sent,
+            "archive" => &mut self.archive,
+            _ => return false,
+        };
+        *slot = path;
+        true
+    }
+}
+
+/// What the interface needs to edit the mapping: the saved choice and what
+/// automatic detection finds (SPECIAL-USE, then names) with no mapping applied.
+#[derive(Debug, Clone, Serialize)]
+pub struct SpecialFoldersInfo {
+    pub mapping: SpecialFolders,
+    pub detected: SpecialFolders,
 }
 
 /// The periodic check intervals an account may choose, in minutes.

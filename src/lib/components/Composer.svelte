@@ -343,7 +343,7 @@
     draftStatus = "saving";
     try {
       // The backend appends first and removes the previous draft only afterwards.
-      const saved = await api.saveDraft(message, previous);
+      const saved = await mail.withRole(message.accountId, () => api.saveDraft(message, previous));
       if (epoch !== binding.epoch) {
         // The sender changed meanwhile: that draft stays with its own account
         // and this composer starts over for the new one.

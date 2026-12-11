@@ -217,6 +217,8 @@ pub fn run() {
             commands::remove_account,
             commands::set_check_interval,
             commands::list_folders,
+            commands::get_special_folders,
+            commands::set_special_folders,
             commands::create_folder,
             commands::rename_folder,
             commands::delete_folder,

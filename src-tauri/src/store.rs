@@ -124,7 +124,7 @@ mod tests {
             imap: ServerConfig { host: "imap.example.com".into(), port: 993, security: Security::Tls },
             smtp: ServerConfig { host: "smtp.example.com".into(), port: 587, security: Security::StartTls },
             auth: AuthMethod::Password,
-            check_minutes: None,
+            check_minutes: None, special_folders: Default::default(),
         }
     }
 
@@ -229,6 +229,25 @@ mod tests {
         let raw = std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap();
         assert!(!raw.contains("checkMinutes"));
         assert_eq!(store.load().unwrap()[0].check_minutes, None);
+    }
+
+    #[test]
+    fn special_folders_round_trip_and_old_files_load_as_automatic() {
+        let dir = TempDir::new();
+        let store = AccountStore::new(&dir.0);
+        let mut chosen = account("a1", "ana@example.com");
+        assert!(chosen.special_folders.set("trash", Some("Basura".into())));
+        assert!(chosen.special_folders.set("archive", Some("Archivo/2024".into())));
+        store.save(&[chosen.clone()]).unwrap();
+        let raw = std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap();
+        assert!(raw.contains("\"specialFolders\"") && raw.contains("\"trash\": \"Basura\"") && !raw.contains("junk"));
+        assert_eq!(store.load().unwrap(), vec![chosen]);
+        // A file written before the field existed, and one with the field absent after saving none.
+        let old = r#"[{"id":"a1","displayName":"Ana","email":"ana@example.com","username":"ana@example.com","imap":{"host":"i","port":993,"security":"tls"},"smtp":{"host":"s","port":587,"security":"starttls"},"auth":"password"}]"#;
+        std::fs::write(dir.0.join(FILE_NAME), old).unwrap();
+        assert!(store.load().unwrap()[0].special_folders.is_empty());
+        store.save(&[account("a2", "bob@example.com")]).unwrap();
+        assert!(!std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap().contains("specialFolders"));
     }
 
     #[test]

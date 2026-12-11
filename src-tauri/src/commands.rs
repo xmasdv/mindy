@@ -17,7 +17,7 @@ use crate::identities::{Identity, IdentityStore};
 use crate::model::{
     Account, AttachmentFile, AuthMethod, DraftRef, Folder, FolderStatus, MessageDetail, MessagePage,
     NewPasswordAccount,
-    OutgoingMessage, Security, ServerConfig,
+    OutgoingMessage, Security, ServerConfig, SpecialFolders, SpecialFoldersInfo, SPECIAL_ROLES,
 };
 use crate::notifications::NotificationSettings;
 use crate::language::Language;
@@ -76,7 +76,7 @@ pub async fn add_password_account(
         imap: trimmed_server(input.imap),
         smtp: trimmed_server(input.smtp),
         auth: AuthMethod::Password,
-        check_minutes: None,
+        check_minutes: None, special_folders: Default::default(),
     };
     crate::store::validate_new(&state.accounts().await, &account)?;
     if input.password.is_empty() {
@@ -118,7 +118,7 @@ pub async fn add_google_account(
         imap: ServerConfig { host: GMAIL_IMAP_HOST.into(), port: 993, security: Security::Tls },
         smtp: ServerConfig { host: "smtp.gmail.com".into(), port: 465, security: Security::Tls },
         auth: AuthMethod::GoogleOauth,
-        check_minutes: None,
+        check_minutes: None, special_folders: Default::default(),
     };
     crate::store::validate_new(&state.accounts().await, &account)?;
     let session =
@@ -176,9 +176,45 @@ pub async fn remove_account(
 
 #[tauri::command]
 pub async fn list_folders(state: State<'_, AppState>, account_id: String) -> AppResult<Vec<Folder>> {
+    let mapping = state.account(&account_id).await?.special_folders;
     state
-        .with_session(&account_id, |s| Box::pin(imap::list_folders(s)))
+        .with_session(&account_id, |s| {
+            let mapping = mapping.clone();
+            Box::pin(async move { imap::list_folders_mapped(s, &mapping).await })
+        })
         .await
+}
+
+/// The saved manual special-folder mapping and what automatic detection finds
+/// without it (to label "Automático (…)" choices).
+#[tauri::command]
+pub async fn get_special_folders(state: State<'_, AppState>, account_id: String) -> AppResult<SpecialFoldersInfo> {
+    let mapping = state.account(&account_id).await?.special_folders;
+    let folders = state.with_session(&account_id, |s| Box::pin(imap::list_folders(s))).await?;
+    let mut detected = SpecialFolders::default();
+    for role in SPECIAL_ROLES {
+        let found = folders.iter().find(|f| f.role.as_deref() == Some(role) && f.selectable);
+        detected.set(role, found.map(|f| f.path.clone()));
+    }
+    Ok(SpecialFoldersInfo { mapping, detected })
+}
+
+/// Saves the mapping. Every chosen path must be a selectable folder of the
+/// account; otherwise nothing is saved. A missing role means automatic.
+#[tauri::command]
+pub async fn set_special_folders(state: State<'_, AppState>, account_id: String, mapping: SpecialFolders) -> AppResult<()> {
+    state.account(&account_id).await?;
+    if !mapping.is_empty() {
+        let folders = state.with_session(&account_id, |s| Box::pin(imap::list_folders(s))).await?;
+        for role in SPECIAL_ROLES {
+            if let Some(path) = mapping.get(role) {
+                if !folders.iter().any(|f| f.path == path && f.selectable && f.role.as_deref() != Some("inbox")) {
+                    return Err(AppError::Invalid(format!("“{path}” is not a folder of this account")));
+                }
+            }
+        }
+    }
+    state.set_special_folders(&account_id, mapping).await
 }
 
 #[tauri::command]
@@ -736,10 +772,11 @@ pub async fn delete_messages(
     folder: String,
     uids: Vec<u32>,
 ) -> AppResult<()> {
+    let mapping = state.account(&account_id).await?.special_folders;
     state
         .with_session_once(&account_id, |s| {
-            let (folder, uids) = (folder.clone(), uids.clone());
-            Box::pin(async move { imap::delete_messages(s, &folder, &uids).await })
+            let (folder, uids, mapping) = (folder.clone(), uids.clone(), mapping.clone());
+            Box::pin(async move { imap::delete_messages(s, &folder, &uids, &mapping).await })
         })
         .await?;
     if let Err(e) = cache.forget_messages(&account_id, &folder, &uids) {
@@ -776,8 +813,11 @@ pub async fn send_message(
     if let Some(draft) = message.draft.clone() {
         let removed = state
             .with_session_once(&account.id, |s| {
-                let (account_id, draft) = (account.id.clone(), draft.clone());
-                Box::pin(async move { drafts::delete_draft(s, &account_id, &draft).await })
+                let (account_id, draft, mapping) = (account.id.clone(), draft.clone(), account.special_folders.clone());
+                Box::pin(async move {
+                    let folder = drafts::drafts_folder_for(s, &mapping).await?;
+                    drafts::delete_draft_in(s, &folder, &account_id, &draft).await
+                })
             })
             .await;
         if let Err(e) = removed {
@@ -788,8 +828,8 @@ pub async fn send_message(
     if !account.imap.host.eq_ignore_ascii_case(GMAIL_IMAP_HOST) {
         let appended = state
             .with_session_once(&account.id, |s| {
-                let raw = raw.clone();
-                Box::pin(async move { imap::append_sent(s, &raw).await })
+                let (raw, mapping) = (raw.clone(), account.special_folders.clone());
+                Box::pin(async move { imap::append_sent(s, &raw, &mapping).await })
             })
             .await;
         if let Err(e) = appended {
@@ -831,8 +871,11 @@ pub async fn save_draft(
     // APPEND is not idempotent: never replayed.
     state
         .with_session_once(&account.id, |s| {
-            let (raw, message_id, previous, account_id) = (raw.clone(), message_id.clone(), previous.clone(), account.id.clone());
-            Box::pin(async move { drafts::save_draft(s, &account_id, &raw, &message_id, previous.as_ref()).await })
+            let (raw, message_id, previous, account_id, mapping) = (raw.clone(), message_id.clone(), previous.clone(), account.id.clone(), account.special_folders.clone());
+            Box::pin(async move {
+                let folder = drafts::drafts_folder_for(s, &mapping).await?;
+                drafts::save_draft_in(s, &folder, &account_id, &raw, &message_id, previous.as_ref()).await
+            })
         })
         .await
 }
@@ -851,10 +894,14 @@ pub async fn get_draft(
         Vec::new()
     });
     let allow = allow_remote_images.unwrap_or(false);
+    let mapping = state.account(&account_id).await?.special_folders;
     state
         .with_session(&account_id, |s| {
-            let (account_id, trusted) = (account_id.clone(), trusted.clone());
-            Box::pin(async move { drafts::read_draft(s, &account_id, uid, allow, &trusted).await })
+            let (account_id, trusted, mapping) = (account_id.clone(), trusted.clone(), mapping.clone());
+            Box::pin(async move {
+                let folder = drafts::drafts_folder_for(s, &mapping).await?;
+                drafts::read_draft_in(s, &folder, &account_id, uid, allow, &trusted).await
+            })
         })
         .await
 }
@@ -863,10 +910,14 @@ pub async fn get_draft(
 /// A draft that belongs to another account is refused.
 #[tauri::command]
 pub async fn delete_draft(state: State<'_, AppState>, account_id: String, draft: DraftRef) -> AppResult<bool> {
+    let mapping = state.account(&account_id).await?.special_folders;
     state
         .with_session_once(&account_id, |s| {
-            let (account_id, draft) = (account_id.clone(), draft.clone());
-            Box::pin(async move { drafts::delete_draft(s, &account_id, &draft).await })
+            let (account_id, draft, mapping) = (account_id.clone(), draft.clone(), mapping.clone());
+            Box::pin(async move {
+                let folder = drafts::drafts_folder_for(s, &mapping).await?;
+                drafts::delete_draft_in(s, &folder, &account_id, &draft).await
+            })
         })
         .await
 }

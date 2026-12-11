@@ -130,6 +130,7 @@
     return [
       { label: tr("New folder…", "Nueva carpeta…"), icon: "plus", run: () => openFolderForm("create", account) },
       { label: tr("Refresh folders", "Actualizar carpetas"), icon: "refresh", run: () => void mail.loadFolders(account.id) },
+      { label: tr("Special folders…", "Carpetas especiales…"), icon: "folder", run: () => mail.openSpecialFolders(account.id) },
       { label: tr("Remove account…", "Eliminar cuenta…"), icon: "trash", danger: true, run: () => (confirmRemove = account) },
     ];
   }

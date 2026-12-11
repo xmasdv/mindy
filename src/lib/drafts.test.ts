@@ -165,6 +165,7 @@ describe("opening from Drafts", () => {
   it("passes the draft UID to send so the backend removes it after delivery", async () => {
     const send = vi.spyOn(api, "sendMessage").mockResolvedValue(null);
     vi.spyOn(mail, "draftsChanged").mockResolvedValue();
+    vi.spyOn(mail, "ensureRole").mockResolvedValue(true);
     const draft = { mode: "new" as const, accountId: "acc", to: "", cc: "", bcc: "", subject: "s", quote: "", inReplyTo: null, references: [], forward: null };
     const ref: DraftRef = { accountId: "acc", folder: "Drafts", uid: 9, uidValidity: 3 };
     await mail.send(draft, { to: ["a@example.com"], cc: [], bcc: [] }, { html: "<p>x</p>", text: "x", attachments: [], forward: null }, null, ref);

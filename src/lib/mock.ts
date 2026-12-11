@@ -16,8 +16,10 @@ import type {
   Rule,
   Signature,
   SignaturesData,
+  SpecialFolders,
   UnifiedPage,
 } from "./types";
+import { applyMapping, SPECIAL_ROLES } from "./special-folders";
 
 type Args = Record<string, unknown>;
 
@@ -122,6 +124,37 @@ function foldersFor(): Folder[] {
     f("Projects/Website"),
     f("Receipts"),
   ];
+}
+
+// Browser preview: each account keeps its own folder list and manual special-folder mapping.
+// demo-2 has no recognizable Trash ("Basura"), so deleting there asks which folder it is.
+const folderLists = new Map<string, Folder[]>();
+const mockMappings = new Map<string, SpecialFolders>();
+function accountFolders(accountId: string): Folder[] {
+  let list = folderLists.get(accountId);
+  if (!list) {
+    list = foldersFor().map((f) => (accountId === "demo-2" && f.path === "Trash" ? { ...f, path: "Basura", name: "Basura", role: null } : f));
+    folderLists.set(accountId, list);
+  }
+  return list;
+}
+function resolvedFolders(accountId: string): Folder[] {
+  return applyMapping(accountFolders(accountId), mockMappings.get(accountId) ?? {});
+}
+const leafOf = (path: string) => path.split("/").pop() ?? path;
+const inTree = (path: string, root: string) => path === root || path.startsWith(root + "/");
+/** Moves a folder (and its subfolders and messages) to a new path. */
+function relocate(accountId: string, from: string, to: string) {
+  const list = accountFolders(accountId);
+  for (const f of list) {
+    if (!inTree(f.path, from)) continue;
+    const next = to + f.path.slice(from.length);
+    for (const [key, value] of [...store.entries()]) {
+      if (key === `${accountId}|${f.path}`) { store.delete(key); store.set(`${accountId}|${next}`, value); }
+    }
+    f.path = next;
+    f.name = leafOf(next);
+  }
 }
 
 const people: Address[] = [
@@ -298,7 +331,69 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     }
     case "list_folders":
-      return foldersFor();
+      return resolvedFolders(str(args, "accountId"));
+    case "get_special_folders": {
+      const accountId = str(args, "accountId");
+      if (!accounts.some((a) => a.id === accountId)) throw "Account not found";
+      const detected: SpecialFolders = {};
+      for (const role of SPECIAL_ROLES) {
+        const found = accountFolders(accountId).find((f) => f.role === role && f.selectable);
+        if (found) detected[role] = found.path;
+      }
+      return { mapping: { ...(mockMappings.get(accountId) ?? {}) }, detected };
+    }
+    case "set_special_folders": {
+      const accountId = str(args, "accountId");
+      if (!accounts.some((a) => a.id === accountId)) throw "Account not found";
+      const requested = (args.mapping ?? {}) as SpecialFolders;
+      const next: SpecialFolders = {};
+      for (const role of SPECIAL_ROLES) {
+        const path = requested[role];
+        if (!path) continue;
+        if (!accountFolders(accountId).some((f) => f.path === path && f.selectable && f.role !== "inbox")) throw `“${path}” is not a folder of this account`;
+        next[role] = path;
+      }
+      mockMappings.set(accountId, next);
+      return null;
+    }
+    case "create_folder": {
+      const accountId = str(args, "accountId");
+      const name = str(args, "name");
+      if (accountFolders(accountId).some((f) => f.path === name)) throw "That folder already exists";
+      accountFolders(accountId).push({ path: name, name: leafOf(name), delimiter: "/", role: null, selectable: true });
+      return null;
+    }
+    case "rename_folder": {
+      relocate(str(args, "accountId"), str(args, "folder"), str(args, "name"));
+      return null;
+    }
+    case "delete_folder": {
+      const accountId = str(args, "accountId");
+      const root = str(args, "folder");
+      folderLists.set(accountId, accountFolders(accountId).filter((f) => !inTree(f.path, root)));
+      return null;
+    }
+    case "move_folder": {
+      const folder = str(args, "folder");
+      const parent = args.parent ? String(args.parent) : null;
+      relocate(str(args, "accountId"), folder, parent ? `${parent}/${leafOf(folder)}` : leafOf(folder));
+      return null;
+    }
+    case "empty_folder": {
+      const accountId = str(args, "accountId");
+      const folder = str(args, "folder");
+      const role = resolvedFolders(accountId).find((f) => f.path === folder)?.role;
+      if (role !== "trash" && role !== "junk") throw "Only Trash and Junk folders can be emptied";
+      const count = folderMessages(accountId, folder).length;
+      store.set(`${accountId}|${folder}`, []);
+      return count;
+    }
+    case "mark_folder_read": {
+      const list = folderMessages(str(args, "accountId"), str(args, "folder"));
+      const unread = list.filter((m) => !m.seen);
+      for (const m of unread) m.seen = true;
+      return unread.length;
+    }
     case "list_messages": {
       const list = sorted(folderMessages(str(args, "accountId"), str(args, "folder")));
       const page = Number(args.page);
@@ -502,7 +597,10 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "delete_messages": {
       const accountId = str(args, "accountId");
       const folder = str(args, "folder");
-      const target = command === "delete_messages" ? "Trash" : str(args, "target");
+      const trashPath = resolvedFolders(accountId).find((f) => f.role === "trash")?.path ?? null;
+      // Like the backend: with no known Trash nothing is deleted or hidden.
+      if (command === "delete_messages" && !trashPath) throw "special-folder-missing:trash";
+      const target = command === "delete_messages" ? (trashPath as string) : str(args, "target");
       const list = folderMessages(accountId, folder);
       const uids = args.uids as number[];
       const moved = list.filter((m) => uids.includes(m.uid));
@@ -511,7 +609,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         list.filter((m) => !uids.includes(m.uid)),
       );
       if (folder !== target || command === "move_messages") {
-        if (folder !== "Trash" || command === "move_messages") {
+        if (folder !== trashPath || command === "move_messages") {
           folderMessages(accountId, target).push(...moved.map((m) => ({ ...m, uid: nextUid++ })));
         }
       }

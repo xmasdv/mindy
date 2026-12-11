@@ -36,6 +36,8 @@ import type {
   UnifiedPage,
   SearchFilters,
   SearchScope,
+  SpecialFolders,
+  SpecialFoldersInfo,
 } from "./types";
 
 export const PAGE_SIZE = 50;
@@ -81,6 +83,9 @@ export const api = {
     call<Account>("add_google_account", { loginHint: loginHint || null }),
   removeAccount: (accountId: string) => call<null>("remove_account", { accountId }),
   listFolders: (accountId: string) => call<Folder[]>("list_folders", { accountId }),
+  getSpecialFolders: (accountId: string) => call<SpecialFoldersInfo>("get_special_folders", { accountId }),
+  /** Saves the manual special-folder mapping; a role left out is automatic. */
+  setSpecialFolders: (accountId: string, mapping: SpecialFolders) => call<null>("set_special_folders", { accountId, mapping }),
   createFolder: (accountId: string, name: string) => call<null>("create_folder", { accountId, name }),
   renameFolder: (accountId: string, folder: string, name: string) => call<null>("rename_folder", { accountId, folder, name }),
   deleteFolder: (accountId: string, folder: string) => call<null>("delete_folder", { accountId, folder }),
