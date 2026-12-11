@@ -269,6 +269,55 @@ describe("the (uid, generation) pair is fixed before the first await", () => {
     expect(del.mock.calls.some((c) => c[4] === 8)).toBe(false);
   });
 
+  it("a refusal after a refresh without UID 4 neither re-inserts the old row nor prompts", async () => {
+    seed();
+    let refuse!: (e: string) => void;
+    const del = vi.spyOn(api, "deleteMessages")
+      .mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }))
+      .mockResolvedValue("deleted");
+    const first = mail.deleteMessage(4);
+    await vi.waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+    setGeneration(8);
+    mail.messages = [plain(9)]; // the refreshed page has no UID 4
+    refuse("confirm-permanent-delete");
+    await first;
+    expect(mail.messages.map((m) => m.uid)).toEqual([9]);
+    expect(mail.pendingDelete).toBeNull();
+    await mail.confirmDelete();
+    expect(del).toHaveBeenCalledTimes(1);
+  });
+
+  it("bulk: a failed delete after such a refresh does not re-insert old rows either", async () => {
+    seed();
+    let fail!: (e: string) => void;
+    const del = vi.spyOn(api, "deleteMessages").mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const first = mail.deleteRows([4, 5]);
+    await vi.waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+    setGeneration(8);
+    mail.messages = [plain(9)];
+    fail("confirm-permanent-delete");
+    await first;
+    expect(mail.messages.map((m) => m.uid)).toEqual([9]);
+    expect(mail.pendingDelete).toBeNull();
+    // An ordinary failure is rolled back the same careful way.
+    seed();
+    const del2 = vi.spyOn(api, "deleteMessages").mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const second = mail.deleteRows([4, 5]);
+    await vi.waitFor(() => expect(del2).toHaveBeenCalledTimes(1));
+    setGeneration(8);
+    mail.messages = [plain(9)];
+    fail("Mail server error: boom");
+    await second;
+    expect(mail.messages.map((m) => m.uid)).toEqual([9]);
+  });
+
+  it("without a refresh the failed row is still put back", async () => {
+    seed();
+    vi.spyOn(api, "deleteMessages").mockRejectedValue("Mail server error: boom");
+    await mail.deleteMessage(4);
+    expect(mail.messages.map((m) => m.uid).sort()).toEqual([4, 5]);
+  });
+
   it("entering and leaving folder search clears the prompt", async () => {
     seed();
     vi.spyOn(api, "deleteMessages").mockRejectedValue("confirm-permanent-delete");

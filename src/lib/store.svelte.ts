@@ -1195,7 +1195,7 @@ class MailStore {
         // What the server really did decides the message, not where we thought the folder was.
         if (resolveOutcome(result, inTrash) === "deleted") permanentCount += g.uids.length;
       } catch (e) {
-        for (const r of [...removed].reverse()) this.restoreLocal(view, r);
+        for (const r of [...removed].reverse()) this.restoreLocal(view, r, listGen);
         if (e instanceof RolePromptCancelled) {
           cancelled = true;
           continue;
@@ -1245,6 +1245,7 @@ class MailStore {
     const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
     const groups = this.selectedGroups([...rows]).filter((g) => (this.folderRole(g.accountId, g.folder) === "junk") !== spam);
     if (!groups.length) return;
+    const listGen = this.listValidity;
     this.specialBusy = true;
     let done = 0;
     try {
@@ -1267,7 +1268,7 @@ class MailStore {
           void this.refreshStatus(g.accountId, [g.folder, ...(spam ? [] : ["INBOX"])]);
           done += g.uids.length;
         } catch (e) {
-          for (const r of [...removed].reverse()) this.restoreLocal(view, r);
+          for (const r of [...removed].reverse()) this.restoreLocal(view, r, listGen);
           if (e instanceof RolePromptCancelled) continue;
           toasts.error(tr(`Could not update messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron actualizar los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
         }
@@ -1648,7 +1649,13 @@ class MailStore {
     void this.open(row);
   }
 
-  private restoreLocal(view: string, removed: { message: MessageSummary; index: number }) {
+  /**
+   * Puts a removed row back after a failed action. With `listGen` (the list generation the row
+   * was read under) a folder list that moved to another generation is left as the server shows it:
+   * the old row's UID would mean another message there.
+   */
+  private restoreLocal(view: string, removed: { message: MessageSummary; index: number }, listGen?: number | null) {
+    if (listGen !== undefined && !this.unified && this.listValidity !== listGen) return;
     if (this.viewKey() !== view || this.messages.some((m) => this.rowId(m) === this.rowId(removed.message))) return;
     this.messages.splice(Math.min(removed.index, this.messages.length), 0, removed.message);
     this.total += 1;
@@ -1680,7 +1687,7 @@ class MailStore {
       const text = deleteToastText(resolveOutcome(result, inTrashNow), 1);
       toasts.success(tr(text.en, text.es));
     } catch (e) {
-      this.restoreLocal(view, removed);
+      this.restoreLocal(view, removed, listGen);
       if (isConfirmPermanent(e)) {
         // Only while the list still is the one the message came from; the target is this exact message.
         if (this.viewKey() === view && (this.unified || this.listValidity === listGen)) this.askPermanent(view, [target]);
@@ -1704,6 +1711,8 @@ class MailStore {
     if (target === loc.folder) return;
     const view = this.viewKey();
     const uid = m.uid;
+    // Captured before awaiting: a refreshed list of another generation must not get this row back.
+    const listGen = this.listValidity;
     const removed = this.removeLocal(row);
     if (!removed) return;
     try {
@@ -1713,7 +1722,7 @@ class MailStore {
       const name = this.folders[loc.accountId]?.find((f) => f.path === target);
       toasts.success(tr(`Moved to ${name ? folderLabel(name) : target}`, `Movido a ${name ? folderLabel(name) : target}`));
     } catch (e) {
-      this.restoreLocal(view, removed);
+      this.restoreLocal(view, removed, listGen);
       toasts.error(tr(`Could not move message: ${errorMessage(e)}`, `No se pudo mover el mensaje: ${errorMessage(e)}`));
     }
   }
