@@ -122,6 +122,12 @@
 
   function choosePreset(id: PresetId) {
     presetTouched = true;
+    if (id !== "custom") {
+      // An explicit provider choice wins: no pending or later lookup may replace it.
+      cancelDiscovery();
+      discoverState = "idle";
+      lastDiscovered = email.trim().toLowerCase();
+    }
     applyPreset(id, true);
   }
 
@@ -214,7 +220,7 @@
     if (presetTouched) return;
     presetId = "custom";
     const domain = email.split("@")[1]?.trim().toLowerCase() ?? "";
-    const detected = DOMAIN_PRESETS[domain] ?? (domain.startsWith("yahoo.") ? "yahoo" : null);
+    const detected = DOMAIN_PRESETS[domain] ?? (/^yahoo\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/.test(domain) ? "yahoo" : null);
     if (detected) applyPreset(detected);
   }
 
