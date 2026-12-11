@@ -1421,7 +1421,7 @@ pub async fn move_messages_checked<S: crate::drafts::Stream>(
     Ok(())
 }
 
-async fn expunge_uids(session: &mut ImapSession, set: &str, uidplus: bool) -> AppResult<()> {
+async fn expunge_uids<S: crate::drafts::Stream>(session: &mut Session<S>, set: &str, uidplus: bool) -> AppResult<()> {
     let _: Vec<Fetch> = session
         .uid_store(set, "+FLAGS.SILENT (\\Deleted)")
         .await?
