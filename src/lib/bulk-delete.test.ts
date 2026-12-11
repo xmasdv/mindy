@@ -10,7 +10,7 @@ import list from "./components/MessageList.svelte?raw";
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
 const msg = (accountId: string, folder: string, uid: number, rowId: number) =>
-  ({ accountId, folder, uid, rowId, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
+  ({ accountId, folder, uid, rowId, uidValidity: 5, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
 
 function seed(folderRole: string | null = null) {
   vi.restoreAllMocks();
@@ -132,7 +132,7 @@ describe("bulk delete inside Trash", () => {
     mail.selectedRows = [101, 102];
     mail.requestDelete();
     await mail.confirmDelete();
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 2], true);
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 2], true, 5);
     expect(mail.pendingDelete).toBeNull();
     expect(toasts.success).toHaveBeenCalledWith("2 messages deleted permanently");
   });

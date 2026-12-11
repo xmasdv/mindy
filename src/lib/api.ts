@@ -162,8 +162,9 @@ export const api = {
     call<MoveResult[]>("move_across_accounts", { sourceAccountId, sourceFolder, uids, expectedUidValidity, targetAccountId, targetFolder }),
   /** Resolves to what the server really did: moved to Trash, or removed for good. */
   /** `allowPermanent` is only true after the user confirmed: without it the server refuses to delete for good. */
-  deleteMessages: (accountId: string, folder: string, uids: number[], allowPermanent = false) =>
-    call<DeleteOutcome | null>("delete_messages", { accountId, folder, uids, allowPermanent }),
+  /** A permanent delete also needs `expectedUidValidity` (the generation the UIDs were listed under). */
+  deleteMessages: (accountId: string, folder: string, uids: number[], allowPermanent = false, expectedUidValidity: number | null = null) =>
+    call<DeleteOutcome | null>("delete_messages", { accountId, folder, uids, allowPermanent, expectedUidValidity }),
   /** Es spam (move to Junk, mark read, $Junk when allowed) or No es spam (back to INBOX, $NotJunk). */
   reportSpam: (accountId: string, folder: string, uids: number[], expectedUidValidity: number, spam: boolean) =>
     call<null>("report_spam", { accountId, folder, uids, expectedUidValidity, spam }),

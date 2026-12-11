@@ -650,6 +650,10 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       // Like the backend: with no known Trash nothing is deleted or hidden.
       if (command === "delete_messages" && !trashPath) throw "special-folder-missing:trash";
       if (command === "delete_messages" && folder === trashPath && args.allowPermanent !== true) throw "confirm-permanent-delete";
+      if (command === "delete_messages" && folder === trashPath) {
+        if (typeof args.expectedUidValidity !== "number") throw "Could not confirm that the messages are still the same ones; refresh the list and try again. Nothing was deleted.";
+        if (args.expectedUidValidity !== MOCK_UID_VALIDITY) throw "The folder changed on the server; refresh the list and try again";
+      }
       const outcome = command === "delete_messages" ? (folder === trashPath ? "deleted" : "trashed") : null;
       const target = command === "delete_messages" ? (trashPath as string) : str(args, "target");
       const list = folderMessages(accountId, folder);

@@ -10,6 +10,12 @@ export function isConfirmPermanent(error: unknown): boolean {
   return text.includes("confirm-permanent-delete");
 }
 
+/** The backend found the folder is no longer the generation the UIDs were listed under. */
+export function isStaleFolder(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return text.includes("The folder changed on the server");
+}
+
 /** Deleting inside the (resolved) Trash is permanent; Shift+Delete elsewhere is not supported. */
 export function needsPermanentConfirm(roles: (string | null | undefined)[]): boolean {
   return roles.some((role) => role === "trash");

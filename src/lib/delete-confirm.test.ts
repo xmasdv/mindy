@@ -36,7 +36,7 @@ vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: ()
 
 describe("a single permanent delete asks first", () => {
   const row = (rowId: number, uid: number) =>
-    ({ accountId: "a", folder: "Trash", uid, rowId, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
+    ({ accountId: "a", folder: "Trash", uid, rowId, uidValidity: 9, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
 
   function seed() {
     vi.restoreAllMocks();
@@ -69,7 +69,7 @@ describe("a single permanent delete asks first", () => {
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue("trashed");
     mail.requestDelete(101, true);
     await mail.confirmDelete();
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Trash", [1], true);
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Trash", [1], true, 9);
     expect(toasts.success).toHaveBeenCalledWith("Moved to Trash");
   });
 });
@@ -78,7 +78,7 @@ import { isConfirmPermanent } from "./delete-confirm";
 
 describe("the backend decides when a delete is permanent", () => {
   const msg = (rowId: number, uid: number) =>
-    ({ accountId: "a", folder: "Work", uid, rowId, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
+    ({ accountId: "a", folder: "Work", uid, rowId, uidValidity: 9, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
 
   function seed() {
     vi.restoreAllMocks();
@@ -128,7 +128,7 @@ describe("the backend decides when a delete is permanent", () => {
     mail.requestDelete(101, true);
     await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101]));
     await mail.confirmDelete();
-    expect(del).toHaveBeenLastCalledWith("a", "Work", [1], true);
+    expect(del).toHaveBeenLastCalledWith("a", "Work", [1], true, 9);
     expect(mail.messages.map((m) => m.rowId)).toEqual([102]);
   });
 
@@ -151,7 +151,47 @@ describe("the backend decides when a delete is permanent", () => {
     mail.requestDelete();
     await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101, 102]));
     await mail.confirmDelete();
-    expect(del).toHaveBeenLastCalledWith("a", "Work", [1, 2], true);
+    expect(del).toHaveBeenLastCalledWith("a", "Work", [1, 2], true, 9);
     expect(mail.messages).toHaveLength(0);
+  });
+
+  it("without a known folder generation the confirmed retry is refused locally", async () => {
+    const del = seed();
+    mail.messages = [{ ...(msg(101, 1) as object), uidValidity: null } as never];
+    mail.requestDelete(101, true);
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101]));
+    await mail.confirmDelete();
+    expect(del).toHaveBeenCalledTimes(1); // only the unconfirmed attempt
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("Nothing was deleted"));
+    expect(mail.messages).toHaveLength(1);
+  });
+
+  it("a validity mismatch from the server keeps the message and refreshes the list", async () => {
+    const del = seed();
+    const load = vi.spyOn(mail, "loadList").mockResolvedValue();
+    del.mockImplementation(async (_a, _f, _u, allow) => {
+      if (!allow) throw "confirm-permanent-delete";
+      throw "Mail server error: The folder changed on the server; refresh the list and try again";
+    });
+    mail.requestDelete(101, true);
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101]));
+    await mail.confirmDelete();
+    expect(mail.pendingDelete).toBeNull();
+    expect(load).toHaveBeenCalled();
+    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102]);
+  });
+
+  it("navigating away clears the prompt for good, not just hides it", async () => {
+    const del = seed();
+    mail.unified = false;
+    mail.current = { accountId: "a", folder: "Work" };
+    mail.requestDelete(101, true);
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101]));
+    vi.spyOn(mail, "loadList").mockResolvedValue();
+    await mail.selectFolder("a", "Other");
+    mail.current = { accountId: "a", folder: "Work" }; // back to the origin
+    expect(mail.pendingDelete).toBeNull();
+    await mail.confirmDelete();
+    expect(del).toHaveBeenCalledTimes(1);
   });
 });

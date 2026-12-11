@@ -9,7 +9,7 @@ import { hasCriteria } from "./search-all";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { crossMoveProgress, crossMoveSummary, tallyResults, targetLabel, emptyTally } from "./move-targets";
 import { inOrder } from "./accounts-settings";
-import { deleteToastText, isConfirmPermanent, needsPermanentConfirm, resolveOutcome } from "./delete-confirm";
+import { deleteToastText, isConfirmPermanent, isStaleFolder, needsPermanentConfirm, resolveOutcome } from "./delete-confirm";
 import { spamToastText } from "./spam";
 import { toasts } from "./toast.svelte";
 import { SIGNATURE_UNDO_SECONDS } from "./signatures";
@@ -532,6 +532,7 @@ class MailStore {
       if (id === accountId && inTree(path)) this.detailCache.delete(key);
     }
     if (!this.unified && this.current?.accountId === accountId && inTree(this.current.folder)) {
+      this.pendingState = null; // a pending permanent-delete prompt belongs to the list it came from
       this.current = null;
       this.searchActive = false;
       this.searchQuery = "";
@@ -640,6 +641,7 @@ class MailStore {
         }
       }
     } else if (this.current?.accountId === accountId) {
+      this.pendingState = null; // a pending permanent-delete prompt belongs to the list it came from
       this.current = null;
       this.resetList();
       const next = this.accounts[0];
@@ -677,6 +679,7 @@ class MailStore {
     this.unified = true;
     this.unifiedView = "search";
     this.allSearch = { query: q, filters: { ...filters }, scope };
+    this.pendingState = null; // a pending permanent-delete prompt belongs to the list it came from
     this.current = null;
     this.resetList();
     this.searchActive = true;
@@ -693,6 +696,7 @@ class MailStore {
     this.allSearch = null;
     this.unified = true;
     this.unifiedView = view;
+    this.pendingState = null; // a pending permanent-delete prompt belongs to the list it came from
     this.current = null;
     this.searchActive = false;
     this.searchQuery = "";
@@ -703,6 +707,7 @@ class MailStore {
 
   async selectFolder(accountId: string, folder: string) {
     this.unified = false;
+    this.pendingState = null; // a pending permanent-delete prompt belongs to the list it came from
     this.current = { accountId, folder };
     this.searchActive = false;
     this.searchQuery = "";
@@ -1167,10 +1172,16 @@ class MailStore {
         continue;
       }
       if (this.viewKey() !== view) return;
+      // Deleting for good is bound to the folder generation the UIDs were listed under.
+      if (allowPermanent && g.validity === null && this.folderRole(g.accountId, g.folder) === "trash") {
+        failed += g.uids.length;
+        toasts.error(tr("Could not confirm that the messages are still the same ones; refresh the list and try again. Nothing was deleted.", "No se pudo confirmar que sean los mismos mensajes; actualiza la lista e inténtalo de nuevo. No se eliminó nada."));
+        continue;
+      }
       const removed = g.rows.filter((row) => this.rowIsTarget(row, g)).map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
       this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
       try {
-        const result = await this.withRole(g.accountId, () => (allowPermanent ? api.deleteMessages(g.accountId, g.folder, g.uids, true) : api.deleteMessages(g.accountId, g.folder, g.uids)));
+        const result = await this.withRole(g.accountId, () => (allowPermanent ? api.deleteMessages(g.accountId, g.folder, g.uids, true, g.validity) : api.deleteMessages(g.accountId, g.folder, g.uids)));
         g.uids.forEach((uid) => this.detailCache.delete(this.cacheKey(g.accountId, g.folder, uid)));
         void this.refreshStatus(g.accountId, [g.folder]);
         deleted += g.uids.length;
@@ -1188,6 +1199,8 @@ class MailStore {
           continue;
         }
         failed += g.uids.length;
+        // The folder was recreated since the list was read: nothing was deleted; show the real list.
+        if (isStaleFolder(e) && this.viewKey() === view) void this.loadList();
         toasts.error(tr(`Could not delete messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron eliminar los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
       }
     }
@@ -1647,7 +1660,7 @@ class MailStore {
     const removed = this.removeLocal(row, true);
     if (!removed) return;
     try {
-      const result = await this.withRole(loc.accountId, () => (allowPermanent ? api.deleteMessages(loc.accountId, loc.folder, [uid], true) : api.deleteMessages(loc.accountId, loc.folder, [uid])));
+      const result = await this.withRole(loc.accountId, () => (allowPermanent ? api.deleteMessages(loc.accountId, loc.folder, [uid], true, m.uidValidity ?? (m.accountId ? null : this.listValidity)) : api.deleteMessages(loc.accountId, loc.folder, [uid])));
       this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
       void this.refreshStatus(loc.accountId, [loc.folder]);
       const text = deleteToastText(resolveOutcome(result, inTrashNow), 1);
@@ -1663,6 +1676,7 @@ class MailStore {
         toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
         return;
       }
+      if (isStaleFolder(e) && this.viewKey() === view) void this.loadList();
       toasts.error(tr(`Could not delete message: ${errorMessage(e)}`, `No se pudo eliminar el mensaje: ${errorMessage(e)}`));
     }
   }

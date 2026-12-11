@@ -1692,6 +1692,9 @@ pub enum DeleteOutcome {
     Deleted,
 }
 
+/// Why a permanent delete is refused when the folder generation of the UIDs is unknown.
+pub const NO_VALIDITY_DELETE: &str = "Could not confirm that the messages are still the same ones; refresh the list and try again. Nothing was deleted.";
+
 /// Why a permanent delete is refused on a server without UIDPLUS.
 pub const NO_UIDPLUS_DELETE: &str = "This server does not support UIDPLUS, so Mindy cannot permanently delete just the selected messages: a plain EXPUNGE would also remove other messages that something else marked as deleted. Nothing was deleted. Move them to another folder or delete them with your mail provider's own tools.";
 
@@ -1705,8 +1708,9 @@ pub async fn delete_messages(
     uids: &[u32],
     mapping: &crate::model::SpecialFolders,
     allow_permanent: bool,
+    expected_validity: Option<u32>,
 ) -> AppResult<DeleteOutcome> {
-    delete_messages_on(session, folder, uids, mapping, allow_permanent).await
+    delete_messages_on(session, folder, uids, mapping, allow_permanent, expected_validity).await
 }
 
 pub async fn delete_messages_on<S: crate::drafts::Stream>(
@@ -1715,6 +1719,7 @@ pub async fn delete_messages_on<S: crate::drafts::Stream>(
     uids: &[u32],
     mapping: &crate::model::SpecialFolders,
     allow_permanent: bool,
+    expected_validity: Option<u32>,
 ) -> AppResult<DeleteOutcome> {
     let set = uid_set(uids)?;
     // A contested source is refused before anything is listed or selected; the
@@ -1730,10 +1735,15 @@ pub async fn delete_messages_on<S: crate::drafts::Stream>(
             if !allow_permanent {
                 return Err(AppError::ConfirmPermanent);
             }
+            // Deleting for good is bound to the folder generation the UIDs came from: without it, refuse.
+            let Some(expected) = expected_validity else {
+                return Err(AppError::Invalid(NO_VALIDITY_DELETE.into()));
+            };
             if !session.capabilities().await?.has_str("UIDPLUS") {
                 return Err(AppError::Imap(NO_UIDPLUS_DELETE.into()));
             }
-            session.select(folder).await?;
+            // A different generation is refused before any STORE or EXPUNGE.
+            select_bound(session, folder, Some(expected)).await?;
             expunge_uids(session, &set).await.map(|()| DeleteOutcome::Deleted)
         }
     }
@@ -2327,6 +2337,11 @@ mod special_folder_tests {
     }
 
     async fn delete_transcript_perm(folder: &str, caps: &str, list: &str, mapping: &SpecialFolders, allow_permanent: bool) -> (AppResult<()>, Vec<String>) {
+        delete_transcript_bound(folder, caps, list, mapping, allow_permanent, Some(7)).await
+    }
+
+    /// The server's folders have UIDVALIDITY 7.
+    async fn delete_transcript_bound(folder: &str, caps: &str, list: &str, mapping: &SpecialFolders, allow_permanent: bool, validity: Option<u32>) -> (AppResult<()>, Vec<String>) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let (client, server) = tokio::io::duplex(4096);
         let (caps, list) = (caps.to_owned(), list.to_owned());
@@ -2343,13 +2358,15 @@ mod special_folder_tests {
                     format!("* CAPABILITY IMAP4rev1 {caps}\r\n{tag} OK capability\r\n")
                 } else if command.starts_with("LIST ") {
                     format!("{list}{tag} OK list\r\n")
+                } else if command.starts_with("SELECT ") {
+                    format!("* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] select\r\n")
                 } else { format!("{tag} OK done\r\n") };
                 write.write_all(response.as_bytes()).await.unwrap();
             }
             commands
         });
         let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = delete_messages_on(&mut session, folder, &[4, 5], mapping, allow_permanent).await.map(|_| ());
+        let result = delete_messages_on(&mut session, folder, &[4, 5], mapping, allow_permanent, validity).await.map(|_| ());
         drop(session);
         let mut commands = server.await.unwrap();
         assert!(commands.remove(0).starts_with("LOGIN "));
@@ -2398,6 +2415,28 @@ mod special_folder_tests {
         let (result, commands) = delete_transcript_perm("INBOX", "MOVE UIDPLUS", list, &mapping("trash", "Basura"), false).await;
         assert!(result.is_ok(), "{result:?}");
         assert!(commands.iter().any(|c| c.starts_with("UID MOVE 4,5")), "{commands:?}");
+    }
+
+    #[tokio::test]
+    async fn permanent_delete_needs_the_matching_uidvalidity() {
+        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let mutates = |commands: &[String]| commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE"));
+        // Missing: refused before anything is selected.
+        let (result, commands) = delete_transcript_bound("Trash", "MOVE UIDPLUS", list, &SpecialFolders::default(), true, None).await;
+        assert!(matches!(result, Err(AppError::Invalid(ref m)) if m == NO_VALIDITY_DELETE), "{result:?}");
+        assert!(!mutates(&commands) && !commands.iter().any(|c| c.starts_with("SELECT")), "{commands:?}");
+        // Mismatched: selected to compare, but no STORE or EXPUNGE.
+        let (result, commands) = delete_transcript_bound("Trash", "MOVE UIDPLUS", list, &SpecialFolders::default(), true, Some(8)).await;
+        assert!(matches!(result, Err(AppError::Imap(ref m)) if m.contains("The folder changed on the server")), "{result:?}");
+        assert!(!mutates(&commands), "{commands:?}");
+        // Matching: proceeds with exactly those UIDs.
+        let (result, commands) = delete_transcript_bound("Trash", "MOVE UIDPLUS", list, &SpecialFolders::default(), true, Some(7)).await;
+        assert!(result.is_ok(), "{result:?}");
+        let tail: Vec<&str> = commands.iter().skip_while(|c| !c.starts_with("SELECT")).map(String::as_str).collect();
+        assert_eq!(tail, ["SELECT \"Trash\"", "UID STORE 4,5 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 4,5"]);
+        // Moving to Trash does not need it.
+        let (result, _) = delete_transcript_bound("INBOX", "MOVE UIDPLUS", list, &SpecialFolders::default(), false, None).await;
+        assert!(result.is_ok(), "{result:?}");
     }
 
     #[tokio::test]
