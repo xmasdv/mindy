@@ -9,6 +9,9 @@
 //!   length is capped while preserving the extension.
 //! - [`risk`] classifies a name as safe, dangerous (executable/script-like
 //!   extension) or a deceptive double extension (`factura.pdf.exe`).
+//! - [`refuses_open`] is the one gate for opening a file: Mindy's own list
+//!   ([`risk`], on the received and on the sanitized name) **or** Windows'
+//!   opinion (`AssocIsDangerous` on the effective extension) refuses it.
 //! - [`write_mark_of_the_web`] tags a saved file with the Windows
 //!   `Zone.Identifier` stream (ZoneId=3, Internet) so SmartScreen/Office
 //!   treat it as downloaded. It is a no-op on other platforms.
@@ -72,6 +75,36 @@ const DANGEROUS_EXTENSIONS: &[&str] = &[
     "docm",
     "xlsm",
     "pptm",
+    // Remote desktop files, Office add-ins and macro templates, Windows search/library
+    // and settings shortcuts, web shortcuts, cabinet/update packages, ActiveX, archived
+    // web pages, ClickOnce, Access runtimes and Python scripts.
+    "rdp",
+    "xll",
+    "xlam",
+    "ppam",
+    "dotm",
+    "xltm",
+    "ppsm",
+    "wsc",
+    "sct",
+    "library-ms",
+    "settingcontent-ms",
+    "search-ms",
+    "searchconnector-ms",
+    "website",
+    "diagcab",
+    "msu",
+    "cab",
+    "ocx",
+    "mht",
+    "mhtml",
+    "xbap",
+    "mde",
+    "ade",
+    "adp",
+    "accde",
+    "py",
+    "pyw",
 ];
 
 /// Extensions users expect to be harmless documents/media; when one of these
@@ -212,6 +245,43 @@ pub fn risk(name: &str) -> Risk {
         }
     }
     Risk::Dangerous { ext: real.clone() }
+}
+
+/// The extension Windows will act on, with its dot and lowercase (`.exe`): the
+/// last one of the sanitized name (so bidi/format characters, forbidden characters
+/// and trailing dots or spaces cannot hide it). `None` when there is none.
+fn effective_extension(name: &str) -> Option<String> {
+    let clean = safe_attachment_name(name);
+    let (_, ext) = clean.rsplit_once('.')?;
+    (!ext.is_empty()).then(|| format!(".{}", ext.to_ascii_lowercase()))
+}
+
+/// Asks Windows whether files with this extension (`.ext`) are dangerous
+/// (`AssocIsDangerous`: the shell's own risk list). Always false elsewhere.
+#[cfg(windows)]
+fn windows_says_dangerous(extension: &str) -> bool {
+    use windows::Win32::UI::Shell::AssocIsDangerous;
+    use windows::core::HSTRING;
+    // SAFETY: the argument is a valid, NUL-terminated wide string that outlives the call.
+    unsafe { AssocIsDangerous(&HSTRING::from(extension)).as_bool() }
+}
+
+#[cfg(not(windows))]
+fn windows_says_dangerous(_extension: &str) -> bool {
+    false
+}
+
+/// [`refuses_open`] with the operating system's answer injected (`ask` receives
+/// the effective extension with its dot, only when the name has one).
+pub fn refuses_open_with(name: &str, ask: impl Fn(&str) -> bool) -> bool {
+    risk(name) != Risk::Safe
+        || risk(&safe_attachment_name(name)) != Risk::Safe
+        || effective_extension(name).is_some_and(|ext| ask(&ext))
+}
+
+/// Whether a file must not be opened: Mindy's list or Windows says dangerous.
+pub fn refuses_open(name: &str) -> bool {
+    refuses_open_with(name, windows_says_dangerous)
 }
 
 /// Result of [`scan_and_mark`].
@@ -503,7 +573,101 @@ mod tests {
                 Risk::Dangerous { ext: e.to_string() }
             );
         }
-        assert_eq!(DANGEROUS_EXTENSIONS.len(), 46);
+        assert_eq!(DANGEROUS_EXTENSIONS.len(), 73);
+        let mut sorted = DANGEROUS_EXTENSIONS.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), DANGEROUS_EXTENSIONS.len(), "no duplicates");
+    }
+
+    #[test]
+    fn the_extended_dangerous_list_is_refused_with_every_spelling() {
+        let added = [
+            "rdp",
+            "xll",
+            "xlam",
+            "ppam",
+            "dotm",
+            "xltm",
+            "ppsm",
+            "wsc",
+            "sct",
+            "library-ms",
+            "settingcontent-ms",
+            "search-ms",
+            "searchconnector-ms",
+            "website",
+            "diagcab",
+            "msu",
+            "cab",
+            "ocx",
+            "mht",
+            "mhtml",
+            "xbap",
+            "mde",
+            "ade",
+            "adp",
+            "accde",
+            "py",
+            "pyw",
+        ];
+        for ext in added {
+            for name in [
+                format!("file.{ext}"),
+                format!("FILE.{}", ext.to_uppercase()),
+                format!("file.{ext}. ."),
+                format!("file.{ext}\u{202E}"),
+            ] {
+                assert!(refuses_open_with(&name, |_| false), "{name}");
+                assert_ne!(risk(&name), Risk::Safe, "{name}");
+            }
+            assert_eq!(
+                risk(&format!("report.pdf.{ext}")),
+                Risk::DoubleExtension {
+                    shown: "pdf".into(),
+                    real: ext.into()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn windows_gets_a_say_on_the_effective_extension() {
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let ask = |ext: &str, danger: &'static str| {
+            asked.borrow_mut().push(ext.to_string());
+            ext == danger
+        };
+        // Safe by Mindy's list, dangerous by Windows' opinion: refused.
+        assert!(refuses_open_with("notes.foo", |e| ask(e, ".foo")));
+        assert!(!refuses_open_with("notes.txt", |e| ask(e, ".foo")));
+        // The extension is asked the way Windows sees it: sanitized, lowercase, with the dot.
+        asked.borrow_mut().clear();
+        assert!(refuses_open_with("Report.FOO. .", |e| ask(e, ".foo")));
+        assert!(refuses_open_with("invoice\u{202E}fdp.foo", |e| ask(
+            e, ".foo"
+        )));
+        assert!(refuses_open_with("a<b>:c.foo", |e| ask(e, ".foo")));
+        assert_eq!(*asked.borrow(), vec![".foo", ".foo", ".foo"]);
+        // Names without an extension are never asked about; Mindy's own list needs no oracle.
+        asked.borrow_mut().clear();
+        assert!(!refuses_open_with("README", |e| ask(e, ".foo")));
+        assert!(!refuses_open_with("file.", |e| ask(e, ".foo")));
+        assert!(asked.borrow().is_empty());
+        assert!(refuses_open_with("setup.exe", |_| false));
+        assert!(refuses_open_with("factura.pdf.exe", |_| false));
+        // Either one is enough, both safe opens.
+        assert!(!refuses_open_with("photo.jpg", |_| false));
+        assert_eq!(effective_extension("a.tar.GZ").as_deref(), Some(".gz"));
+        assert_eq!(effective_extension(".exe").as_deref(), Some(".exe"));
+        assert_eq!(effective_extension("noext"), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn without_windows_only_mindys_list_decides() {
+        assert!(!refuses_open("notes.foo"));
+        assert!(refuses_open("x.rdp"));
     }
 
     #[test]

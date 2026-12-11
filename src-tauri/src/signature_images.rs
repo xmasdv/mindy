@@ -5,15 +5,13 @@
 //! message never depends on a server the recipient's client may block, and
 //! nothing is downloaded when sending.
 //!
-//! Limits: only `http`/`https`, 10 s per image, 3 redirects (never from
-//! https to http), 2 MB while streaming, `Content-Type` must be PNG, JPEG,
-//! GIF or WebP and the magic bytes must agree. No cookies or credentials.
-//! Destinations: every hop (the first request and each redirect) is resolved
-//! by Mindy and must be a public internet address (no loopback, private,
-//! link-local, CGNAT, multicast, documentation, ULA or IPv4-mapped forms);
-//! the request is pinned to the vetted address, so DNS cannot change its mind
-//! between the check and the connection. URLs with a user name or password are
-//! refused and system proxies are not used.
+//! Fetching goes through [`crate::safe_http`] (https only, 10 s per image, 3
+//! redirects, 2 MB while streaming, every hop resolved, vetted as a public
+//! internet address and pinned, no proxy, cookies or credentials; see that
+//! module). Here the `Content-Type` must be PNG, JPEG, GIF or WebP and the
+//! magic bytes ([`ImageKind::sniff`], shared with brand logos) must agree.
+//! An `http` image is refused with a reason and, because the signature
+//! sanitizer keeps only `https`, removed on save.
 //! A failing image is left as it was and reported; it never fails a save.
 //! Embedded images are budgeted against the signature size limit: one that
 //! does not fit keeps its link and is reported.
@@ -27,7 +25,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::time::Duration;
 
@@ -36,7 +33,11 @@ use image::{DynamicImage, ExtendedColorType, ImageEncoder, ImageFormat};
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
+use crate::safe_http::{self, ImageKind as Kind, Policy};
 use crate::signatures::MAX_HTML_BYTES;
+
+#[cfg(test)]
+pub(crate) use crate::safe_http::allow_test_loopback_port;
 
 /// Largest download of one remote image.
 const MAX_DOWNLOAD_BYTES: usize = 2 * 1024 * 1024;
@@ -51,60 +52,6 @@ const MAX_PIXELS: u64 = 25_000_000;
 /// Images processed per signature.
 const MAX_IMAGES: usize = 20;
 const JPEG_QUALITY: u8 = 82;
-
-/// Image formats mail clients show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Png,
-    Jpeg,
-    Gif,
-    Webp,
-}
-
-impl Kind {
-    /// Recognizes the format by its magic bytes.
-    fn sniff(bytes: &[u8]) -> Option<Self> {
-        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            Some(Self::Png)
-        } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-            Some(Self::Jpeg)
-        } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-            Some(Self::Gif)
-        } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-            Some(Self::Webp)
-        } else {
-            None
-        }
-    }
-
-    fn from_mime(mime: &str) -> Option<Self> {
-        match mime {
-            "image/png" => Some(Self::Png),
-            "image/jpeg" => Some(Self::Jpeg),
-            "image/gif" => Some(Self::Gif),
-            "image/webp" => Some(Self::Webp),
-            _ => None,
-        }
-    }
-
-    fn mime(self) -> &'static str {
-        match self {
-            Self::Png => "image/png",
-            Self::Jpeg => "image/jpeg",
-            Self::Gif => "image/gif",
-            Self::Webp => "image/webp",
-        }
-    }
-
-    fn format(self) -> ImageFormat {
-        match self {
-            Self::Png => ImageFormat::Png,
-            Self::Jpeg => ImageFormat::Jpeg,
-            Self::Gif => ImageFormat::Gif,
-            Self::Webp => ImageFormat::WebP,
-        }
-    }
-}
 
 /// An image ready to be stored in a signature.
 #[derive(Debug, Clone)]
@@ -127,7 +74,9 @@ impl Prepared {
 
 /// Validates and, when worthwhile, optimizes image bytes.
 fn prepare(bytes: &[u8]) -> Result<Prepared, String> {
-    let kind = Kind::sniff(bytes).ok_or("not a PNG, JPEG, GIF or WebP image")?;
+    let kind = Kind::sniff(bytes)
+        .filter(|k| *k != Kind::Ico)
+        .ok_or("not a PNG, JPEG, GIF or WebP image")?;
     let (width, height) = image::ImageReader::with_format(Cursor::new(bytes), kind.format())
         .into_dimensions()
         .map_err(|e| format!("unreadable image: {e}"))?;
@@ -354,212 +303,31 @@ fn collect_sources(html: &str) -> Vec<String> {
     seen
 }
 
-pub(crate) const MAX_REDIRECTS: usize = 3;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Room kept for attributes added when the signature is serialized and sanitized.
 const BUDGET_MARGIN: usize = 512;
 
-// Ports of the loopback servers tests may fetch from. Production has no
-// allowance: loopback is never a valid destination.
-#[cfg(test)]
-thread_local! {
-    static TEST_LOOPBACK_PORTS: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Test-only: lets the current test fetch from `127.0.0.1:port`.
-#[cfg(test)]
-pub(crate) fn allow_test_loopback_port(port: u16) {
-    TEST_LOOPBACK_PORTS.with(|p| p.borrow_mut().push(port));
-}
-
-fn test_loopback_allowed(ip: IpAddr, port: u16) -> bool {
-    #[cfg(test)]
-    {
-        ip.is_loopback() && TEST_LOOPBACK_PORTS.with(|p| p.borrow().contains(&port))
-    }
-    #[cfg(not(test))]
-    {
-        let _ = (ip, port);
-        false
-    }
-}
-
-fn is_public_v4(ip: Ipv4Addr) -> bool {
-    let o = ip.octets();
-    !(ip.is_unspecified()
-        || ip.is_loopback()
-        || ip.is_private()
-        || ip.is_link_local()
-        || ip.is_broadcast()
-        || ip.is_multicast()
-        || ip.is_documentation()
-        || o[0] == 0 // "this network"
-        || (o[0] == 100 && (o[1] & 0xc0) == 64) // CGNAT 100.64.0.0/10
-        || (o[0] == 192 && o[1] == 0 && o[2] == 0) // IETF protocol assignments
-        || (o[0] == 198 && (o[1] & 0xfe) == 18) // benchmarking
-        || o[0] >= 240) // reserved
-}
-
-/// Whether the address is on the public internet. IPv4-mapped IPv6
-/// addresses are judged by their IPv4 address; any other
-/// IPv6 address must be global unicast (2000::/3) outside the special-use blocks.
-fn is_public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_public_v4(v4),
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_public_v4(v4);
-            }
-            let s = v6.segments();
-            (s[0] & 0xe000) == 0x2000 // default-deny: only 2000::/3 (so all of ::/96 is denied)
-                && s[0] != 0x3ffe // retired 6bone 3ffe::/16
-                && !(s[0] == 0x2001 && s[1] < 0x0200) // 2001::/23 IETF protocol assignments (Teredo, ORCHID)
-                && !(s[0] == 0x2001 && s[1] == 0x0db8) // 2001:db8::/32 documentation (outside the /23)
-                && s[0] != 0x2002 // 6to4
-                && !(s[0] == 0x3fff && (s[1] & 0xf000) == 0) // 3fff::/20 documentation
-        }
-    }
-}
-
-fn check_destination(ip: IpAddr, port: u16) -> Result<(), String> {
-    if is_public_ip(ip) || test_loopback_allowed(ip, port) {
-        Ok(())
-    } else {
-        Err("the address is not a public internet address".into())
-    }
-}
-
-/// Checks one hop's destination. For a host name, resolves it, requires every
-/// answer to be public and returns the address the request must be pinned to.
-pub(crate) async fn vet(url: &url::Url) -> Result<Option<(String, SocketAddr)>, String> {
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err("only http and https addresses are supported".into());
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err("addresses with a user name or password are not allowed".into());
-    }
-    let port = url.port_or_known_default().ok_or("invalid address")?;
-    match url.host().ok_or("invalid address")? {
-        url::Host::Ipv4(ip) => check_destination(IpAddr::V4(ip), port).map(|_| None),
-        url::Host::Ipv6(ip) => check_destination(IpAddr::V6(ip), port).map(|_| None),
-        url::Host::Domain(domain) => {
-            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((domain, port))
-                .await
-                .map_err(|_| "could not resolve the host".to_string())?
-                .collect();
-            let first = *addrs.first().ok_or("could not resolve the host")?;
-            for addr in &addrs {
-                check_destination(addr.ip(), port)?;
-            }
-            Ok(Some((domain.to_string(), first)))
-        }
-    }
-}
-
-/// Downloads one image, enforcing the limits while streaming.
+/// Downloads one image over https under the shared outbound policy, then checks
+/// that its declared type and its magic bytes agree.
 async fn download(url: &str) -> Result<Vec<u8>, String> {
-    tokio::time::timeout(FETCH_TIMEOUT, fetch(url))
-        .await
-        .unwrap_or_else(|_| Err("timed out after 10 seconds".into()))
-}
-
-/// Follows redirects by hand so that every hop is vetted and pinned.
-async fn fetch(url: &str) -> Result<Vec<u8>, String> {
-    crate::install_tls_provider();
-    let mut current = url::Url::parse(url.trim_matches(|c: char| c.is_ascii_whitespace()))
-        .map_err(|_| "invalid address".to_string())?;
-    let mut redirects = 0;
-    let mut response = loop {
-        let pinned = vet(&current).await?;
-        let mut builder = reqwest::Client::builder()
-            .timeout(FETCH_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            // A proxy would make the connection somewhere Mindy has not vetted.
-            .no_proxy()
-            .user_agent("Mindy");
-        if let Some((host, addr)) = pinned {
-            builder = builder.resolve(&host, addr);
-        }
-        let client = builder.build().map_err(|e| e.to_string())?;
-        let response = client
-            .get(current.clone())
-            .header("Accept", "image/png,image/jpeg,image/gif,image/webp")
-            .send()
-            .await
-            .map_err(request_error)?;
-        if !response.status().is_redirection() {
-            break response;
-        }
-        let location = response
-            .headers()
-            .get(reqwest::header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string)
-            .ok_or("a redirect without a destination")?;
-        let next = current
-            .join(&location)
-            .map_err(|_| "a redirect to an invalid address".to_string())?;
-        if redirects >= MAX_REDIRECTS {
-            return Err("too many redirects".into());
-        }
-        if current.scheme() == "https" && next.scheme() != "https" {
-            return Err("a redirect from https to http is not allowed".into());
-        }
-        redirects += 1;
-        current = next;
-    };
-    if !response.status().is_success() {
-        return Err(format!(
-            "the server answered HTTP {}",
-            response.status().as_u16()
-        ));
-    }
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(|v| {
-            v.split(';')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_ascii_lowercase()
-        })
-        .unwrap_or_default();
-    let Some(declared) = Kind::from_mime(&content_type) else {
-        let shown = if content_type.is_empty() {
+    let mut policy = Policy::new(MAX_DOWNLOAD_BYTES, FETCH_TIMEOUT);
+    policy.accept = "image/png,image/jpeg,image/gif,image/webp";
+    let response = safe_http::get(url, &policy).await.map_err(|e| match e {
+        AppError::Timeout => "timed out after 10 seconds".to_string(),
+        other => safe_http::reason(&other),
+    })?;
+    let Some(declared) = Kind::from_mime(&response.content_type) else {
+        let shown = if response.content_type.is_empty() {
             "none"
         } else {
-            content_type.as_str()
+            response.content_type.as_str()
         };
         return Err(format!("not a supported image (Content-Type: {shown})"));
     };
-    let too_large = || "larger than 2 MB".to_string();
-    if response
-        .content_length()
-        .is_some_and(|n| n > MAX_DOWNLOAD_BYTES as u64)
-    {
-        return Err(too_large());
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
-        if bytes.len() + chunk.len() > MAX_DOWNLOAD_BYTES {
-            return Err(too_large());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    if Kind::sniff(&bytes) != Some(declared) {
+    if Kind::sniff(&response.bytes) != Some(declared) {
         return Err("the content does not match its image type".into());
     }
-    Ok(bytes)
-}
-
-fn request_error(e: reqwest::Error) -> String {
-    if e.is_timeout() {
-        "timed out after 10 seconds".into()
-    } else {
-        format!("could not download: {}", e.without_url())
-    }
+    Ok(response.bytes)
 }
 
 /// Bytes of a `data:image/...;base64,` URI.
@@ -1176,113 +944,11 @@ mod tests {
         )
     }
 
-    #[test]
-    fn only_public_addresses_are_accepted() {
-        let public = [
-            "8.8.8.8",
-            "1.1.1.1",
-            "93.184.216.34",
-            "100.63.255.255",
-            "100.128.0.1",
-            "2606:4700:4700::1111",
-            "2a00:1450:4001::200e",
-        ];
-        for ip in public {
-            assert!(is_public_ip(ip.parse().unwrap()), "{ip} should be public");
-        }
-        let private = [
-            "127.0.0.1",
-            "127.255.255.254",
-            "10.0.0.1",
-            "172.16.0.1",
-            "172.31.255.255",
-            "192.168.1.1",
-            "169.254.169.254",
-            "100.64.0.1",
-            "100.127.255.255",
-            "0.0.0.0",
-            "0.1.2.3",
-            "224.0.0.1",
-            "239.255.255.250",
-            "255.255.255.255",
-            "192.0.2.1",
-            "198.51.100.7",
-            "203.0.113.9",
-            "198.18.0.1",
-            "240.0.0.1",
-            "192.0.0.1",
-            "::",
-            "::1",
-            "fc00::1",
-            "fd12:3456::1",
-            "fe80::1",
-            "febf::1",
-            "ff02::1",
-            "2001:db8::1",
-            "::ffff:127.0.0.1",
-            "::ffff:10.0.0.1",
-            "::ffff:169.254.169.254",
-            "::ffff:100.64.0.1",
-            "::127.0.0.1",
-            "::8.8.8.8",
-            "::808:808",
-            "3ffe::1",
-            "3ffe:831f::1",
-            "64:ff9b::7f00:1",
-            "2002:7f00:1::1",
-            "fec0::1",
-        ];
-        for ip in private {
-            assert!(
-                !is_public_ip(ip.parse().unwrap()),
-                "{ip} must not be public"
-            );
-        }
-        assert!(is_public_ip("::ffff:8.8.8.8".parse().unwrap()));
-    }
-
-    #[test]
-    fn discard_only_ipv6_is_not_public() {
-        let denied = [
-            "100::",
-            "100::1",
-            "100:0:0:1::1", // 100::/64 discard-only
-            "2001::1",
-            "2001:1::1",
-            "2001:db8::1",
-            "2001:1ff::1", // 2001::/23 incl. documentation
-            "2002::1",
-            "2002:808:808::1", // 6to4
-            "3fff::1",
-            "3fff:fff::1", // documentation
-            "64:ff9b::808:808",
-            "64:ff9b:1::1",
-            "4000::1",
-            "1000::1",
-            "8000::1",
-            "e000::1",
-        ];
-        for ip in denied {
-            let ip: IpAddr = ip.parse().unwrap();
-            assert!(!is_public_ip(ip), "{ip} must not be public");
-        }
-        for ip in [
-            "2000::1",
-            "2001:200::1",
-            "2400:cb00::1",
-            "3fff:1000::1",
-            "2a03:2880::1",
-            "3fff:ffff::1",
-        ] {
-            assert!(is_public_ip(ip.parse().unwrap()), "{ip} should be public");
-        }
-    }
-
     #[tokio::test]
     async fn loopback_is_rejected_without_the_test_allowance() {
         let (port, hits) = counting_listener().await; // port not allowed
         for host in ["127.0.0.1", "localhost", "[::1]"] {
-            let url = format!("http://{host}:{port}/logo.png");
+            let url = format!("https://{host}:{port}/logo.png");
             let report = embed_images(&format!(r#"<p>Ana</p><img src="{url}">"#), &[]).await;
             assert_eq!(report.failures.len(), 1, "{host}");
             assert!(
@@ -1300,7 +966,7 @@ mod tests {
     #[tokio::test]
     async fn a_redirect_to_a_private_address_is_rejected_before_connecting() {
         let (target_port, target_hits) = counting_listener().await; // not allowed
-        let location = format!("http://127.0.0.1:{target_port}/secret.png");
+        let location = format!("https://127.0.0.1:{target_port}/secret.png");
         let (base, _) = serve(vec![
             (
                 "/go",
@@ -1315,7 +981,7 @@ mod tests {
                 "/meta",
                 Reply {
                     status: "302 Found",
-                    headers: vec![("Location", "http://169.254.169.254/latest".into())],
+                    headers: vec![("Location", "https://169.254.169.254/latest".into())],
                     body: vec![],
                     stream: false,
                 },
@@ -1334,6 +1000,33 @@ mod tests {
             );
         }
         assert_eq!(target_hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn http_images_are_refused_without_a_request_and_the_reason_says_to_use_https() {
+        let (port, hits) = counting_listener().await;
+        for url in [
+            format!("http://127.0.0.1:{port}/a.png"),
+            "http://cdn.example/a.png".to_string(),
+        ] {
+            let html = format!(r#"<p>Ana</p><img src="{url}">"#);
+            let report = embed_images(&html, &[]).await;
+            assert_eq!(report.html, html, "{url}: left as it was");
+            assert_eq!(report.failures.len(), 1, "{url}");
+            assert!(
+                report.failures[0]
+                    .reason
+                    .contains("only https addresses are supported"),
+                "{}",
+                report.failures[0].reason
+            );
+            assert!(
+                report.failures[0].reason.contains("use https"),
+                "{}",
+                report.failures[0].reason
+            );
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

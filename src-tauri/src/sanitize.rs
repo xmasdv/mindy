@@ -117,7 +117,7 @@ pub struct Sanitized {
 enum Images {
     /// Inline `data:` images only.
     Inline,
-    /// Absolute `http`/`https` images too: approved by the reader.
+    /// Absolute `https` images too (`http` sources are upgraded to `https`): approved by the reader.
     Remote,
     /// `https` images too: chosen by the user in HTML they write.
     HttpsOnly,
@@ -170,12 +170,19 @@ fn filter_attribute<'u>(
         // load, and only when allowed.
         ("img", "src") if lower.starts_with("http://") || lower.starts_with("https://") => {
             seen_remote.store(true, Ordering::Relaxed);
-            let allowed = match images {
-                Images::Inline => false,
-                Images::Remote => true,
-                Images::HttpsOnly => lower.starts_with("https://"),
-            };
-            allowed.then(|| Cow::Borrowed(trimmed))
+            let is_https = lower.starts_with("https://");
+            match images {
+                Images::Inline => None,
+                // The page's CSP loads https images only: an http source is
+                // upgraded (never fetched in the clear); if the host has no
+                // https the image simply does not show.
+                Images::Remote if is_https => Some(Cow::Borrowed(trimmed)),
+                Images::Remote => Some(Cow::Owned(format!(
+                    "https://{}",
+                    &trimmed["http://".len()..]
+                ))),
+                Images::HttpsOnly => is_https.then(|| Cow::Borrowed(trimmed)),
+            }
         }
         ("img", "src") => None,
         ("a", "href") if lower.starts_with("data:") => None,
@@ -380,6 +387,32 @@ mod tests {
         assert!(!out.contains("onclick"), "{out}");
         assert!(!out.contains("x.example"), "{out}");
         assert!(!out.contains("iframe"), "{out}");
+    }
+
+    #[test]
+    fn approved_remote_images_never_keep_a_plain_http_source() {
+        let out = sanitize_html_with(
+            r#"<img src="http://cdn.example/a.png"><img src="https://cdn.example/b.png">"#,
+            true,
+        );
+        assert!(out.remote_images);
+        assert!(
+            out.html.contains(r#"src="https://cdn.example/a.png""#),
+            "{}",
+            out.html
+        );
+        assert!(
+            out.html.contains(r#"src="https://cdn.example/b.png""#),
+            "{}",
+            out.html
+        );
+        assert!(!out.html.contains("http://"), "{}", out.html);
+        let blocked = sanitize_html_with(r#"<img src="http://cdn.example/a.png">"#, false);
+        assert!(
+            blocked.remote_images && !blocked.html.contains("cdn.example"),
+            "{}",
+            blocked.html
+        );
     }
 
     #[test]

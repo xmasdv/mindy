@@ -25,14 +25,20 @@ describe("logoDomain", () => {
 });
 
 describe("senderLogo", () => {
-  it("asks the backend once per host and remembers the answer", async () => {
+  it("asks the backend once per host and message and remembers the answer", async () => {
     getSenderLogo.mockResolvedValue("data:image/png;base64,AAAA");
-    const [a, b, c] = await Promise.all([senderLogo("a@x.example.com"), senderLogo("b@X.example.com"), senderLogo("c@other.org")]);
+    const [a, b, c] = await Promise.all([senderLogo("a@x.example.com", "m1"), senderLogo("b@X.example.com", "m1"), senderLogo("c@other.org", "m1")]);
     expect(a).toBe("data:image/png;base64,AAAA");
     expect(b).toBe(a);
     expect(c).toBe(a);
     expect(getSenderLogo).toHaveBeenCalledTimes(2);
-    await senderLogo("d@x.example.com");
+    await senderLogo("d@x.example.com", "m1");
+    expect(getSenderLogo).toHaveBeenCalledTimes(2);
+  });
+  it("never reuses one message's answer for another message of the same domain", async () => {
+    getSenderLogo.mockResolvedValueOnce("data:image/png;base64,AAAA").mockResolvedValueOnce(null);
+    expect(await senderLogo("a@bank.example", "verified")).toBe("data:image/png;base64,AAAA");
+    expect(await senderLogo("a@bank.example", "forged")).toBeNull();
     expect(getSenderLogo).toHaveBeenCalledTimes(2);
   });
   it("never asks for unusable addresses and treats failures as no logo", async () => {
