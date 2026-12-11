@@ -20,7 +20,7 @@
   let { value, options, label, disabled = false, variant = "bare", placeholder = "", id, class: className = "", onchange }: Props = $props();
 
   let trigger: HTMLButtonElement;
-  let menu = $state<{ x: number; y: number } | null>(null);
+  let menu = $state<{ x: number; y: number; width: number } | null>(null);
 
   const selected = $derived(options.find((o) => o.value === value));
   const current = $derived(selected?.label ?? placeholder);
@@ -31,7 +31,7 @@
   function open() {
     if (disabled) return;
     const rect = trigger.getBoundingClientRect();
-    menu = { x: rect.left, y: rect.bottom + 4 };
+    menu = { x: rect.left, y: rect.bottom + 4, width: rect.width };
   }
   function close() {
     menu = null;
@@ -61,7 +61,7 @@
   <Icon name="chevronDown" size={14} />
 </button>
 {#if menu}
-  <Menu x={menu.x} y={menu.y} {items} {label} onclose={close} />
+  <Menu x={menu.x} y={menu.y} minWidth={variant === "field" ? menu.width : undefined} {items} {label} onclose={close} />
 {/if}
 
 <style>

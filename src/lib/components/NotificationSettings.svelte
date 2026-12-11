@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, errorMessage } from "#lib/api";
   import { tr } from "#lib/locale.svelte";
+  import ThemedSelect from "./ThemedSelect.svelte";
   import { CHECK_OPTIONS, checkValue, parseCheckValue } from "#lib/check-interval";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
@@ -34,16 +35,13 @@
   <Card>
     {#each mail.accounts as account (account.id)}
       <Row label={tr("Check for new mail", "Buscar correo nuevo")} hint={account.email}>
-        <select
-          class="select"
-          aria-label={tr(`Check for new mail: ${account.email}`, `Buscar correo nuevo: ${account.email}`)}
+        <ThemedSelect
+          variant="field"
+          label={tr(`Check for new mail: ${account.email}`, `Buscar correo nuevo: ${account.email}`)}
           value={checkValue(account.checkMinutes)}
-          onchange={(e) => mail.setCheckInterval(account.id, parseCheckValue(e.currentTarget.value))}
-        >
-          {#each CHECK_OPTIONS as option (option.value)}
-            <option value={option.value}>{tr(option.en, option.es)}</option>
-          {/each}
-        </select>
+          options={CHECK_OPTIONS.map((o) => ({ value: o.value, label: tr(o.en, o.es) }))}
+          onchange={(v) => mail.setCheckInterval(account.id, parseCheckValue(v))}
+        />
       </Row>
     {/each}
   </Card>

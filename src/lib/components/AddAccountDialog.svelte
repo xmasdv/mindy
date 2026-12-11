@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
+  import ThemedSelect from "./ThemedSelect.svelte";
   import { api, errorMessage } from "#lib/api";
   import { isValidEmail } from "#lib/format";
   import { mail } from "#lib/store.svelte";
@@ -75,6 +76,10 @@
   let advanced = $state(false);
   let imapHost = $state("");
   let imapPort = $state(993);
+  const SECURITY_OPTIONS = [
+    { value: "tls", label: "TLS" },
+    { value: "starttls", label: "STARTTLS" },
+  ];
   let imapSecurity = $state<Security>("tls");
   let smtpHost = $state("");
   let smtpPort = $state(465);
@@ -302,10 +307,7 @@
               </div>
               <div class="field">
                 <label for="imap-sec">{tr("Security", "Seguridad")}</label>
-                <select id="imap-sec" class="select" bind:value={imapSecurity} disabled={busy}>
-                  <option value="tls">TLS</option>
-                  <option value="starttls">STARTTLS</option>
-                </select>
+                <ThemedSelect id="imap-sec" variant="field" label={tr("Security", "Seguridad")} value={imapSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => (imapSecurity = v as Security)} />
               </div>
             </div>
             {#if attempted && errors.imapPort}<span class="field-error span2">{errors.imapPort}</span>{/if}
@@ -322,10 +324,7 @@
               </div>
               <div class="field">
                 <label for="smtp-sec">{tr("Security", "Seguridad")}</label>
-                <select id="smtp-sec" class="select" bind:value={smtpSecurity} disabled={busy}>
-                  <option value="tls">TLS</option>
-                  <option value="starttls">STARTTLS</option>
-                </select>
+                <ThemedSelect id="smtp-sec" variant="field" label={tr("Security", "Seguridad")} value={smtpSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => (smtpSecurity = v as Security)} />
               </div>
             </div>
             {#if attempted && errors.smtpPort}<span class="field-error span2">{errors.smtpPort}</span>{/if}

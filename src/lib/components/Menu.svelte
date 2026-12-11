@@ -18,9 +18,11 @@
     y: number;
     items: MenuItem[];
     label: string;
+    /** Optional minimum width in px (e.g. the width of the trigger). */
+    minWidth?: number;
     onclose: () => void;
   }
-  let { x, y, items, label, onclose }: Props = $props();
+  let { x, y, items, label, minWidth, onclose }: Props = $props();
 
   let el: HTMLDivElement;
   let left = $state(0);
@@ -65,7 +67,7 @@
   }
 </script>
 
-<div bind:this={el} class="menu" role="menu" aria-label={label} tabindex="-1" style:left="{left}px" style:top="{top}px" {onkeydown}>
+<div bind:this={el} class="menu" role="menu" aria-label={label} tabindex="-1" style:left="{left}px" style:top="{top}px" style:min-width={minWidth ? `${minWidth}px` : undefined} {onkeydown}>
   {#each items as item, index (index)}
     {#if item.heading}
       <div class="heading" role="presentation">{item.label}</div>
