@@ -29,6 +29,7 @@ pub mod smtp;
 pub mod shell;
 pub mod state;
 pub mod store;
+mod tls;
 pub mod trusted;
 pub mod unified;
 pub mod watch;
