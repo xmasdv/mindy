@@ -1798,7 +1798,10 @@ class MailStore {
       const path = await api.saveAttachment(loc.accountId, loc.folder, uid, index);
       if (path) toasts.success(tr(`Saved to ${path}`, `Guardado en ${path}`));
     } catch (e) {
-      toasts.error(tr(`Could not save attachment: ${errorMessage(e)}`, `No se pudo guardar el archivo adjunto: ${errorMessage(e)}`));
+      const msg = errorMessage(e);
+      // Windows blocked it: its own wording says it all.
+      if (msg.startsWith("Windows bloqueó")) toasts.error(msg);
+      else toasts.error(tr(`Could not save attachment: ${msg}`, `No se pudo guardar el archivo adjunto: ${msg}`));
     }
   }
 

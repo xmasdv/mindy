@@ -15,6 +15,7 @@
   import Icon from "./Icon.svelte";
   import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
   import { chipKeyOpens } from "#lib/attachment-open";
+  import { displayAttachmentName } from "#lib/attachment-risk";
   import type { AttachmentInfo } from "#lib/types";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
@@ -123,16 +124,20 @@
       y: event.clientY,
       items: [
         { label: tr("Open", "Abrir"), icon: "paperclip", run: () => void openAtt(a) },
-        { label: tr("Save…", "Guardar…"), icon: "download", run: () => void save(a.index) },
+        { label: tr("Save…", "Guardar…"), icon: "download", run: () => void save(a) },
       ],
     };
   }
 
-  async function save(index: number) {
+  /** The backend classifies the name chosen in the save dialog and asks before writing a risky file. */
+  async function save(a: AttachmentInfo) {
     if (!detail) return;
-    saving = index;
-    await mail.saveAttachment(detail.uid, index);
-    saving = null;
+    saving = a.index;
+    try {
+      await mail.saveAttachment(detail.uid, a.index);
+    } finally {
+      saving = null;
+    }
   }
 
   let actionBusy = $state(false);
@@ -253,12 +258,12 @@
                   oncontextmenu={(e) => showChipMenu(e, a)}
                 >
                   <Icon name="paperclip" size={14} />
-                  <span class="att-name" title={a.filename}>{a.filename || tr("attachment", "archivo adjunto")}</span>
+                  <span class="att-name" title={displayAttachmentName(a.filename)}>{displayAttachmentName(a.filename) || tr("attachment", "archivo adjunto")}</span>
                   <span class="att-size num">{formatSize(a.size)}</span>
                   <button class="icon-btn small" type="button" aria-label={tr(`Open ${a.filename}`, `Abrir ${a.filename}`)} title={tr("Open", "Abrir")} onclick={() => void openAtt(a)}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
                   </button>
-                  <button class="icon-btn small" type="button" aria-label={tr(`Save ${a.filename}`, `Guardar ${a.filename}`)} title={tr("Save…", "Guardar…")} disabled={saving === a.index} onclick={() => save(a.index)}>
+                  <button class="icon-btn small" type="button" aria-label={tr(`Save ${a.filename}`, `Guardar ${a.filename}`)} title={tr("Save…", "Guardar…")} disabled={saving === a.index} onclick={() => void save(a)}>
                     {#if saving === a.index}<span class="spinner"></span>{:else}<Icon name="download" size={14} />{/if}
                   </button>
                 </li>

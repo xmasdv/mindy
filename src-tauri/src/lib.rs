@@ -1,4 +1,5 @@
 mod attachment_open;
+mod attachment_safety;
 mod css;
 pub mod brand_logos;
 pub mod autodiscover;
