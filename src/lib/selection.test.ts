@@ -776,4 +776,25 @@ describe("drag from cached rows and across accounts", () => {
     expect(across).not.toHaveBeenCalled();
   });
 
+
+  it("a folder-search refresh cannot move a replacement through the old reader", async () => {
+    const page = (uidValidity: number, subject: string) => ({
+      messages: [{ ...liveRow(7), subject }], total: 1, uidValidity,
+    });
+    vi.spyOn(api, "searchMessages")
+      .mockResolvedValueOnce(page(5, "old message") as never)
+      .mockResolvedValueOnce(page(6, "replacement") as never);
+    const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
+    await mail.search("message");
+    mail.selectedRows = [7];
+    mail.cursorUid = 7;
+    mail.openUid = 7;
+    await mail.refresh();
+    if (mail.openUid !== null) await mail.moveMessage(mail.openUid, "Target");
+    expect(move).not.toHaveBeenCalled();
+    expect(mail.openUid).toBeNull();
+    expect(mail.cursorUid).toBeNull();
+    expect(mail.selectedRows).toEqual([]);
+  });
+
 });

@@ -1014,11 +1014,19 @@ class MailStore {
     try {
       const page = await api.searchMessages(loc.accountId, loc.folder, q);
       if (token !== this.listToken) return;
-      this.listValidity = page.uidValidity ?? this.listValidity;
+      // Like loadList: another folder generation means other messages behind the same UIDs.
+      const generationChanged = this.listValidity !== null && page.uidValidity != null && page.uidValidity !== this.listValidity;
+      // A page without a generation must not inherit an older one: its rows stay
+      // unbound, so moves and deletes refuse them and ask for a refresh.
+      this.listValidity = page.uidValidity ?? null;
       this.rememberRecipients(loc.accountId, page.messages);
       this.cancelPointerMove();
       this.listRevision++;
       this.messages = [...page.messages].sort(byNewest);
+      if (generationChanged) {
+        this.dropStaleSelection("all");
+        this.closeReader();
+      }
       this.total = page.total;
       this.keepCursorValid();
     } catch (e) {
