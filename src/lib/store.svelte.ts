@@ -293,7 +293,9 @@ class MailStore {
 
   /** Identifies the list on screen, to drop results that arrive after it changed. */
   private viewKey() {
-    return this.unified ? `unified:${this.unifiedView}` : this.current ? `${this.current.accountId}\u0000${this.current.folder}` : "";
+    if (this.unified) return `unified:${this.unifiedView}`;
+    // Folder search is another list than the folder itself.
+    return this.current ? `${this.current.accountId}\u0000${this.current.folder}${this.searchActive ? "\u0000search" : ""}` : "";
   }
 
   private tagRows(list: MessageSummary[]): MessageSummary[] {
@@ -875,6 +877,7 @@ class MailStore {
       }
       this.total = page.total;
       this.page = 0;
+      if (this.searchActive) this.pendingState = null; // leaving folder search: another list
       this.searchActive = false;
       this.keepCursorValid();
     } catch (e) {
@@ -926,6 +929,7 @@ class MailStore {
     this.searchQuery = q;
     this.searchActive = true;
     this.listLoading = true;
+    this.pendingState = null; // entering folder search: another list
     this.listError = null;
     this.syncError = null;
     try {
@@ -957,6 +961,7 @@ class MailStore {
       return;
     }
     this.searchActive = false;
+    this.pendingState = null; // leaving folder search: another list
     this.searchQuery = "";
     this.selectedRows = [];
     this.selectionAnchor = null;
@@ -1157,6 +1162,8 @@ class MailStore {
   async deleteRows(rows: number[], allowPermanent = false, targets?: DeleteGroup[], originView?: string) {
     const view = originView ?? this.viewKey();
     if (this.viewKey() !== view) return;
+    // The generation of the list the UIDs come from, captured before any await.
+    const listGen = this.listValidity;
     const needConfirm: DeleteGroup[] = [];
     const wasOpen = this.openUid;
     const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
@@ -1195,7 +1202,8 @@ class MailStore {
         }
         // The server decided this would delete for good: nothing changed, ask the user.
         if (isConfirmPermanent(e)) {
-          needConfirm.push(g);
+          // Only if the list was not refreshed into another generation meanwhile (its UIDs would mean other messages).
+          if (this.unified || this.listValidity === listGen) needConfirm.push(g);
           continue;
         }
         failed += g.uids.length;
@@ -1650,17 +1658,23 @@ class MailStore {
     const m = this.find(row);
     const loc = this.locationOf(m);
     if (!loc || !m || m.cached) return;
+    // The target pair (uid, generation) is fixed now, before the first await: a refresh must not re-pair them.
+    const view = this.viewKey();
+    const uid = m.uid;
+    const listGen = this.listValidity;
+    const uidValidity = m.uidValidity ?? (m.accountId ? null : listGen);
+    const target: DeleteGroup = { accountId: loc.accountId, folder: loc.folder, uids: [uid], rows: [row], validity: uidValidity };
     const inTrashNow = this.folders[loc.accountId]?.find((f) => f.path === loc.folder)?.role === "trash";
     if (!inTrashNow && !(await this.ensureRole(loc.accountId, "trash", false))) {
       toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
       return;
     }
-    const view = this.viewKey();
-    const uid = m.uid;
+    // The row must still be that very message after the wait.
+    if (this.viewKey() !== view || !this.rowIsTarget(row, target)) return;
     const removed = this.removeLocal(row, true);
     if (!removed) return;
     try {
-      const result = await this.withRole(loc.accountId, () => (allowPermanent ? api.deleteMessages(loc.accountId, loc.folder, [uid], true, m.uidValidity ?? (m.accountId ? null : this.listValidity)) : api.deleteMessages(loc.accountId, loc.folder, [uid])));
+      const result = await this.withRole(loc.accountId, () => (allowPermanent ? api.deleteMessages(loc.accountId, loc.folder, [uid], true, uidValidity) : api.deleteMessages(loc.accountId, loc.folder, [uid])));
       this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
       void this.refreshStatus(loc.accountId, [loc.folder]);
       const text = deleteToastText(resolveOutcome(result, inTrashNow), 1);
@@ -1669,7 +1683,7 @@ class MailStore {
       this.restoreLocal(view, removed);
       if (isConfirmPermanent(e)) {
         // Only while the list still is the one the message came from; the target is this exact message.
-        if (this.viewKey() === view) this.askPermanent(view, [{ accountId: loc.accountId, folder: loc.folder, uids: [uid], rows: [row], validity: m.uidValidity ?? (m.accountId ? null : this.listValidity) }]);
+        if (this.viewKey() === view && (this.unified || this.listValidity === listGen)) this.askPermanent(view, [target]);
         return;
       }
       if (e instanceof RolePromptCancelled) {
