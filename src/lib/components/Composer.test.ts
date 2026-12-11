@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "#lib/api";
+import { takeHandoff } from "#lib/compose-handoff";
 import { emptyDraft } from "#lib/format";
+import { claimSend } from "#lib/pending-registry";
 import { mail } from "#lib/store.svelte";
 import { toasts } from "#lib/toast.svelte";
 import { live, refOfRow, resetStore, rowKey } from "#lib/test-support";
@@ -262,9 +264,13 @@ describe("Send with edits not yet saved", () => {
     return { view, dialog, sendButton };
   }
 
-  it("flushes them to Drafts without delaying the send, and the send removes that draft afterwards", async () => {
+  const undoToast = () => toasts.items.find((t) => t.action?.label === "Undo");
+  const sending = () => toasts.items.some((t) => /Sending in \d s/.test(t.message));
+
+  it("saves them once before the snapshot, shows 'Saving draft…', and sends from the new draft", async () => {
     const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
-    const save = vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: false });
+    let finish!: () => void;
+    const save = vi.spyOn(api, "saveDraft").mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ draft: ref(7), previousRemoved: true }); }));
     const del = vi.spyOn(api, "deleteDraft").mockResolvedValue(true);
     const { dialog, sendButton } = await openModal();
     await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
@@ -272,15 +278,81 @@ describe("Send with edits not yet saved", () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(save).toHaveBeenCalledTimes(1);
     expect((save.mock.calls[0][0] as { subject: string }).subject).toBe("Hi again");
+    expect(sendButton.textContent).toContain("Saving draft…");
+    expect(sending()).toBe(false);
+    await vi.advanceTimersByTimeAsync(10000); // the wait is not raced against a client timeout
     expect(send).not.toHaveBeenCalled();
-    expect(del).not.toHaveBeenCalled();
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sending()).toBe(true);
     await vi.advanceTimersByTimeAsync(5500);
+    expect(save).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][4]).toEqual(ref(7));
     expect(del).not.toHaveBeenCalled();
   });
 
-  it("is registered before any await: a save in flight and the composer unmounted at once still send the message", async () => {
+  it("a saved draft with an attachment: the send uses the new draft's attachment source, never the removed UID", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const save = vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: true });
+    const get = vi.spyOn(api, "getDraft").mockResolvedValue({
+      message: { ...ref(7), subject: "Hi again", to: [], cc: [], references: [], html: "", remoteImages: "none", attachments: [{ index: 0, filename: "a.pdf", contentType: "application/pdf", size: 10 }] },
+      bcc: [], inReplyTo: null, identityId: null, draft: ref(7),
+    } as never);
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+    render(Composer, { draft: {
+      ...emptyDraft("a"), to: "x@y.z", subject: "Hi",
+      forward: { ref: ref(4), attachments: [{ index: 0, filename: "a.pdf", size: 10 }] },
+      resume: { draft: ref(4), html: "<p>hi</p>", identityId: null, remoteImages: "none" },
+    } });
+    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
+    const sendButton = await vi.waitFor(() => {
+      const b = within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement;
+      if (b.disabled) throw new Error("not ready");
+      return b;
+    }, { timeout: 3000 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    sendButton.click();
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0][1]).toEqual(ref(4));
+    expect(send).toHaveBeenCalledTimes(1);
+    const [, , content, , saved] = send.mock.calls[0] as unknown as [unknown, unknown, { forward: { message: { uid: number }; indexes: number[] } }, unknown, unknown];
+    expect(saved).toEqual(ref(7));
+    expect(content.forward).toMatchObject({ message: { uid: 7 }, indexes: [0] });
+    expect(JSON.stringify(send.mock.calls[0])).not.toContain('"uid":4');
+    expect(get.mock.calls.every(([r]) => (r as { uid: number }).uid === 7)).toBe(true);
+  });
+
+  it("a failed pre-snapshot save does not block: the undo window starts and the message goes out from memory", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    vi.spyOn(api, "saveDraft").mockRejectedValue(new Error("Drafts down"));
+    const { dialog, sendButton } = await openModal();
+    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    sendButton.click();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sending()).toBe(true);
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][4]).toBeNull();
+  });
+
+  it("after the snapshot a hanging saveDraft/getDraft cannot delay the send", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const save = vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: true });
+    const { dialog, sendButton } = await openModal();
+    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    sendButton.click();
+    await vi.advanceTimersByTimeAsync(100);
+    save.mockReturnValue(new Promise(() => {}));
+    vi.spyOn(api, "getDraft").mockReturnValue(new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("an unmount while the pre-snapshot save is in flight still snapshots, claims and sends", async () => {
     const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
     let finish!: () => void;
     vi.spyOn(api, "saveDraft").mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ draft: ref(8), previousRemoved: false }); }));
@@ -289,11 +361,77 @@ describe("Send with edits not yet saved", () => {
     await vi.advanceTimersByTimeAsync(4100); // the autosave starts and hangs
     sendButton.click();
     view.unmount();
-    expect(toasts.items.some((t) => /Sending in \d s/.test(t.message))).toBe(true);
-    await vi.advanceTimersByTimeAsync(5500);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sending()).toBe(false);
     finish();
     await vi.advanceTimersByTimeAsync(0);
+    expect(sending()).toBe(true);
+    await mail.resumeDraft(ref(8));
+    expect(toasts.items.some((t) => t.message === "This message is being sent.")).toBe(true);
+    await vi.advanceTimersByTimeAsync(5500);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][4]).toEqual(ref(8));
+  });
+
+  it("Undo after the composer is gone reopens the message from memory without any awaited IMAP call", async () => {
+    vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: true });
+    const { view, dialog, sendButton } = await openModal();
+    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    sendButton.click();
+    await vi.advanceTimersByTimeAsync(100);
+    view.unmount();
+    mail.compose = null;
+    const get = vi.spyOn(api, "getDraft").mockReturnValue(new Promise(() => {}));
+    const save = vi.spyOn(api, "saveDraft").mockReturnValue(new Promise(() => {}));
+    save.mockClear();
+    undoToast()!.action!.run();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mail.compose).toMatchObject({ subject: "Hi again" });
+    expect(takeHandoff()).toMatchObject({ saved: ref(7) });
+    expect(get).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("a delivery failure after the composer is gone reopens it with the uncertain-delivery warning and retry confirmation", async () => {
+    vi.spyOn(mail, "send").mockRejectedValue(new Error("boom"));
+    const { view, sendButton } = await openModal();
+    sendButton.click();
+    await vi.advanceTimersByTimeAsync(100);
+    view.unmount();
+    mail.compose = null;
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(mail.compose).not.toBeNull();
+    vi.useRealTimers();
+    render(Composer, { draft: mail.compose! });
+    expect(await screen.findByText(/Delivery may have succeeded/)).toBeTruthy();
+    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
+    const retry = await vi.waitFor(() => {
+      const b = within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement;
+      if (b.disabled) throw new Error("not ready");
+      return b;
+    }, { timeout: 3000 });
+    retry.click();
+    expect(await screen.findByText("Send again?")).toBeTruthy();
+  });
+
+  it("Send refuses a draft that another send has claimed", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const save = vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: true });
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+    render(Composer, { draft: { ...emptyDraft("a"), to: "x@y.z", subject: "Hi", resume: { draft: ref(4), html: "<p>hi</p>", identityId: null, remoteImages: "none" } } });
+    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
+    const sendButton = await vi.waitFor(() => {
+      const b = within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement;
+      if (b.disabled) throw new Error("not ready");
+      return b;
+    }, { timeout: 3000 });
+    const claim = claimSend(ref(4));
+    sendButton.click();
+    await tick();
+    expect(await screen.findByText("This message is being sent.")).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    claim.release();
   });
 });

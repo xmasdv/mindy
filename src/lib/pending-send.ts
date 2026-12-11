@@ -10,18 +10,16 @@ import type { ComposeDraft } from "./format";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { createUndoSend, UNDO_SEND_MS } from "./undo-send";
-import { registerSend } from "./pending-registry";
-import { refKey, type DraftRef, type ForwardAttachments } from "./types";
+import { claimSend } from "./pending-registry";
+import type { DraftRef, ForwardAttachments } from "./types";
 
 export interface PendingSendInput {
   draft: ComposeDraft;
   recipients: { to: string[]; cc: string[]; bcc: string[] };
   content: { html: string; text: string; attachments: { path: string }[]; forward: ForwardAttachments | null };
   identityId: string | null;
-  /** The draft known when Send was pressed. */
+  /** The final draft, left by the pre-send save. The backend removes it after success; nothing replaces it meanwhile. */
   saved: DraftRef | null;
-  /** Resolves to the draft after the edits made before Send were flushed to Drafts (never rejects). */
-  settled?: Promise<DraftRef | null>;
   /** What the composer needs to come back exactly as it was (see compose-handoff.ts). */
   restore: Pick<ComposeHandoff, "files" | "forwarded" | "signatureId" | "signatureTouched" | "showCcBcc">;
 }
@@ -37,46 +35,37 @@ export interface PendingSend {
 
 export function startPendingSend(input: PendingSendInput, onDispatch: () => void = () => {}): PendingSend {
   let detached = false;
-  const { id, keys, done } = registerSend();
-  let current = input.saved;
-  if (current) keys.add(refKey(current));
-  /** The draft the send must remove afterwards: the one left by the flush of the last edits, if any. */
-  const draftNow = async () => {
-    const flushed = await (input.settled ?? Promise.resolve(current)).catch(() => current);
-    current = flushed ?? current;
-    if (current) keys.add(refKey(current));
-    return current;
-  };
-  void draftNow();
+  // Claimed synchronously: from this moment the draft can be neither opened nor sent again.
+  const claim = claimSend(input.saved);
 
   const undo = createUndoSend(async (dispatch: () => Promise<void>) => {
     onDispatch();
     await dispatch();
   }, UNDO_SEND_MS);
   const toast = showUndoSendToast(() => undo.cancel());
+  // SMTP goes out from the snapshot; no IMAP work is awaited (the backend removes the draft after success).
   const result = undo
-    .start(async () => mail.send(input.draft, input.recipients, input.content, input.identityId, await draftNow()))
+    .start(async () => mail.send(input.draft, input.recipients, input.content, input.identityId, input.saved))
     .finally(() => {
       toasts.dismiss(toast);
-      done();
+      claim.release();
     });
 
-  const reopen = async () => {
-    const saved = await draftNow();
+  const reopen = (uncertain: boolean) => {
     mail.restoreUnsent({
       draft: { ...input.draft, resume: null },
-      handoff: { ...input.restore, html: input.content.html, identityId: input.identityId, saved, savedKey: null, imagesBlocked: false },
+      handoff: { ...input.restore, html: input.content.html, identityId: input.identityId, saved: input.saved, savedKey: null, imagesBlocked: false, ...(uncertain ? { uncertain } : {}) },
     });
   };
   void result.then(
-    async (outcome) => {
-      if (detached && outcome === "cancelled") await reopen();
+    (outcome) => {
+      if (detached && outcome === "cancelled") reopen(false);
     },
-    async (e) => {
+    (e) => {
       if (!detached) return;
       toasts.error(tr(`Could not send the message: ${userMessage(e)}. It is open again so you can send or save it.`, `No se pudo enviar el mensaje: ${userMessage(e)}. Se abrió de nuevo para que lo envíes o lo guardes.`));
-      await reopen();
+      reopen(true);
     },
   );
-  return { id, result, cancel: () => undo.cancel(), detach: () => { detached = true; } };
+  return { id: claim.id, result, cancel: () => undo.cancel(), detach: () => { detached = true; } };
 }

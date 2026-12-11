@@ -28,6 +28,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   resetStore(mail);
   mail.unsent = [];
+  mail.compose = null;
   takeHandoff();
   toasts.items.splice(0);
   send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
@@ -74,6 +75,29 @@ describe("un envío en su ventana para deshacer", () => {
     const pending = startPendingSend(input({ saved: draftRef(4) }));
     await mail.resumeDraft(draftRef(4));
     expect(getDraft).not.toHaveBeenCalled();
+    expect(toasts.items.some((t) => t.message === "Este mensaje se está enviando.")).toBe(true);
+    pending.cancel();
+  });
+
+  it("un fallo con entrega incierta reabre el mensaje con la advertencia y el aviso en español", async () => {
+    send.mockRejectedValue(new Error("boom"));
+    const pending = startPendingSend(input());
+    pending.detach();
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
+    await expect(pending.result).rejects.toThrow("boom");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(takeHandoff()).toMatchObject({ uncertain: true });
+    expect(toasts.items.some((t) => t.message.includes("Se abrió de nuevo"))).toBe(true);
+  });
+
+  it("si el envío reclama el borrador mientras se descarga, se rechaza con el aviso en español", async () => {
+    let finish!: (d: never) => void;
+    vi.spyOn(api, "getDraft").mockReturnValue(new Promise((resolve) => { finish = resolve as never; }));
+    const opening = mail.resumeDraft(draftRef(21));
+    const pending = startPendingSend(input({ saved: draftRef(21) }));
+    finish({ message: { to: [], cc: [], references: [], attachments: [], html: "", subject: "" }, bcc: [], inReplyTo: null } as never);
+    await opening;
+    expect(mail.compose).toBeNull();
     expect(toasts.items.some((t) => t.message === "Este mensaje se está enviando.")).toBe(true);
     pending.cancel();
   });

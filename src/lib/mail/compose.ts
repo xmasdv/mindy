@@ -89,6 +89,11 @@ export async function resumeDraft(s: MailStore, draft: DraftRef) {
   try {
     // Remote images stay blocked until the user approves them, as in the reader.
     const detail = await api.getDraft(draft, false);
+    // A send may have claimed the draft while it was being fetched.
+    if (isSendPending(draft)) {
+      toasts.info(tr(SEND_PENDING_EN, SEND_PENDING_ES));
+      return;
+    }
     if (s.compose) return;
     s.composeInline = false;
     s.compose = resumedDraft(draft.accountId, detail);

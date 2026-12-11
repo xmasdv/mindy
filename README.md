@@ -193,6 +193,10 @@ Mindy sends no telemetry. Besides your own mail servers it contacts only the hos
 
 Collaboration is very welcome, from typo fixes and translations to protocol edge cases and new providers. Start with [CONTRIBUTING.md](CONTRIBUTING.md), look for issues labeled [`good first issue`](https://github.com/xmasdv/mindy/labels/good%20first%20issue) or [`help wanted`](https://github.com/xmasdv/mindy/labels/help%20wanted), and read the [Code of Conduct](CODE_OF_CONDUCT.md). Security issues go through [SECURITY.md](SECURITY.md), never public issues.
 
+## Acknowledgements
+
+Mindy was built using [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell), an open-source development environment.
+
 ## License
 
 Mindy is licensed under the [MIT License](LICENSE). Mindy is an independent project written from scratch. The Mindy name and logo are not covered by the license: forks are welcome under their own name.

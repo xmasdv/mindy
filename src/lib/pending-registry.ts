@@ -1,23 +1,22 @@
-// Sends waiting out their undo window, keyed by client id and by the drafts they carry, so a draft
-// that is being sent cannot be opened or sent a second time.
+// Drafts claimed by a send waiting out its undo window (or being delivered), so the same draft cannot be
+// opened or sent a second time. A claim is made synchronously when the send starts and released when it ends.
 import { refKey, type DraftRef } from "./types";
 
-const inFlight = new Map<string, Set<string>>();
+const claims = new Map<string, string | null>();
 let counter = 0;
 
 export const SEND_PENDING_EN = "This message is being sent.";
 export const SEND_PENDING_ES = "Este mensaje se está enviando.";
 
-/** Registers a send; the returned keys set is where its drafts are added. */
-export function registerSend(): { id: string; keys: Set<string>; done(): void } {
+/** Claims a send (and the draft it will remove, if any); `release` ends the claim. */
+export function claimSend(draft: DraftRef | null): { id: string; release(): void } {
   const id = `send-${++counter}`;
-  const keys = new Set<string>();
-  inFlight.set(id, keys);
-  return { id, keys, done: () => void inFlight.delete(id) };
+  claims.set(id, draft ? refKey(draft) : null);
+  return { id, release: () => void claims.delete(id) };
 }
 
-/** Whether this draft is being sent right now. */
+/** Whether this draft is claimed by a send right now. */
 export function isSendPending(draft: DraftRef): boolean {
   const key = refKey(draft);
-  return [...inFlight.values()].some((keys) => keys.has(key));
+  return [...claims.values()].some((claimed) => claimed === key);
 }

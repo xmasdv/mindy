@@ -8,6 +8,7 @@
   import { addressLabel, formatFullDate, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
   import { mail } from "#lib/store.svelte";
   import { startPendingSend, type PendingSend } from "#lib/pending-send";
+  import { isSendPending, SEND_PENDING_EN, SEND_PENDING_ES } from "#lib/pending-registry";
   import { putHandoff, takeHandoff } from "#lib/compose-handoff";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { parseSender, senderOptions, senderValue, showSender } from "#lib/compose-sender";
@@ -49,12 +50,16 @@
   let menu = $state<{ x: number; y: number; label: string; items: MenuItem[] } | null>(null);
   let sending = $state(false);
   let pending = $state(false);
-  let uncertain = $state(false);
+  let uncertain = $state(handoff?.uncertain ?? false);
   let confirmRetry = $state(false);
   /** The send waiting out its undo window; it outlives this component (see pending-send.ts). */
   let pendingSend: PendingSend | null = null;
   let gone = false;
-  let error = $state<string | null>(null);
+  let preparing = $state(false);
+  /** Body captured when Send was pressed: the editor may be destroyed while the pre-send save is in flight. */
+  let frozen: { html: string; text: string } | null = null;
+  const uncertainWarning = () => tr("Delivery may have succeeded. Check Sent before retrying.", "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.");
+  let error = $state<string | null>(handoff?.uncertain ? uncertainWarning() : null);
   let toEl = $state<HTMLInputElement>();
   let identityState = $state<IdentitySelectionState>({ accountId: "", selectedId: "", identities: [], error: null, loading: false });
   const identities = new IdentitySelection(api.listIdentities, (state) => { identityState = state; });
@@ -97,8 +102,6 @@
   let finished = false;
   /** Set once the message was sent: nothing may recreate its draft. */
   let done = false;
-  /** While Send flushes the last edits to Drafts: the one save allowed once `sending` is set. */
-  let finalFlush = false;
 
   const senders = $derived(senderOptions(mail.accounts, draft.accountId, identityState.identities, draft.mode === "new"));
   const senderShown = $derived(showSender(mail.accounts, identityState.identities));
@@ -289,8 +292,8 @@
       cc: validRecipients(draft.cc),
       bcc: validRecipients(draft.bcc),
       subject: draft.subject,
-      body: editor?.getText() ?? "",
-      html: editor?.getHTML() ?? "",
+      body: frozen?.text ?? editor?.getText() ?? "",
+      html: frozen?.html ?? editor?.getHTML() ?? "",
       inReplyTo: draft.inReplyTo,
       references: [...draft.references],
       attachments: files.map((f) => ({ path: f.path })),
@@ -317,7 +320,7 @@
   }
 
   async function saveDraft() {
-    if (done || (sending && !finalFlush) || !editor || !editorReady) return;
+    if (done || !editor || !editorReady) return;
     if (imagesBlocked) {
       const reason = tr(
         "Remote images in this draft are hidden. Show them or remove them to save.",
@@ -504,20 +507,13 @@
     }
   }
 
-  /** Saves the edits made since the last save to Drafts; the draft it leaves is the one the send removes afterwards. */
-  async function flushBeforeSend(accountId: string): Promise<DraftRef | null> {
-    try {
-      if (savedKey !== null) await saveBeforeClose(autosave, stateKey, () => savedKey);
-    } catch {
-      // The draft keeps its last saved state; the message itself is held by the pending send.
-    } finally {
-      finalFlush = false;
-    }
-    return binding.forAccount(accountId);
-  }
-
   async function send(retryConfirmed = false) {
     if (sending) return;
+    const claimed = binding.forAccount(draft.accountId);
+    if (claimed && isSendPending(claimed)) {
+      error = tr(SEND_PENDING_EN, SEND_PENDING_ES);
+      return;
+    }
     if (uncertain && !retryConfirmed) {
       confirmRetry = true;
       return;
@@ -546,22 +542,34 @@
       error = tr(`Attachments total ${formatSize(attachmentBytes)}; the limit is 25 MB.`, `Los archivos adjuntos suman ${formatSize(attachmentBytes)}; el límite es 25 MB.`);
       return;
     }
-    // Snapshot and registration happen before any await: from here on the message is on its way and
-    // nothing (unmounting, another message, a slow save) can lose it. No autosave may rewrite the draft
-    // afterwards, except the flush of the edits made before Send, which does not delay the send.
+    // Sequential: freeze what was pressed, let the last edits reach Drafts through the normal save path
+    // (which rebinds the draft reference and the attachment sources), then snapshot and claim in one step.
+    // The wait is bounded by the backend, not here; a failed save never blocks the send, which then goes from memory.
+    // This keeps running after an unmount: the closure owns the state.
+    const html = editor.getHTML();
+    const text = editor.getText();
+    frozen = { html, text };
     sending = true;
-    finalFlush = true;
+    preparing = true;
+    autosave.stop();
+    try {
+      await autosave.settle();
+      if (savedKey !== null && (stateKey() !== savedKey || attachmentsStale)) await saveDraft().catch(() => {});
+    } finally {
+      preparing = false;
+      frozen = null;
+    }
+    // From here to the outcome nothing saves or replaces the draft.
     const forward = draft.forward;
-    const snapshot = $state.snapshot(draft) as ComposeDraft;
+    const snapshot = { ...($state.snapshot(draft) as ComposeDraft), resume: null };
     const content = {
-      html: editor.getHTML(),
-      text: editor.getText(),
+      html,
+      text,
       attachments: files.map((f) => ({ path: f.path })),
       forward: forward && forwarded.length
         ? { message: forward.ref, indexes: forwarded.map((f) => f.index) }
         : null,
     };
-    const settled = flushBeforeSend(snapshot.accountId);
     pending = true;
     const handle = startPendingSend({
       draft: snapshot,
@@ -569,7 +577,6 @@
       content,
       identityId: identityState.selectedId || null,
       saved: binding.forAccount(snapshot.accountId),
-      settled,
       restore: {
         files: $state.snapshot(files) as AttachmentFile[],
         forwarded: $state.snapshot(forwarded) as ForwardChip[],
@@ -579,6 +586,7 @@
       },
     }, () => { if (!gone) pending = false; });
     pendingSend = handle;
+    if (gone) handle.detach();
     try {
       // The backend removes the server draft once the message has been accepted.
       const result = await handle.result;
@@ -589,7 +597,7 @@
     } catch (e) {
       if (!gone) {
         uncertain = true;
-        error = `${tr("Delivery may have succeeded. Check Sent before retrying.", "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.")} ${userMessage(e)}`;
+        error = `${uncertainWarning()} ${userMessage(e)}`;
       }
     } finally {
       pendingSend = null;
@@ -730,7 +738,7 @@
     {/if}
     <footer>
       <button class="btn primary" type="submit" disabled={sending || !editorReady || overLimit}>
-        {#if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={15} /> {tr("Send", "Enviar")}{/if}
+        {#if preparing}<span class="spinner"></span> {tr("Saving draft…", "Guardando borrador…")}{:else if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={15} /> {tr("Send", "Enviar")}{/if}
       </button>
       <button class="btn quiet" type="button" onclick={() => (confirm = "discard")} disabled={sending || closing}>{tr("Discard", "Descartar")}</button>
       {#if pending && !inline}<button class="btn" type="button" onclick={() => pendingSend?.cancel()}>{tr("Undo send", "Deshacer envío")}</button>{/if}
@@ -755,7 +763,7 @@
       <!-- svelte-ignore a11y_interactive_supports_focus, a11y_no_noninteractive_element_interactions -- the toolbar only forwards the composer's shortcut keys (onkeydown) and is itself a labelled toolbar -->
       <div class="cmdbar" role="toolbar" aria-label={tr("Compose commands", "Comandos de redacción")} use:portal={cmdTarget} {onkeydown}>
         <button class="cmd primary" type="button" onclick={() => void send()} disabled={sending || !editorReady || overLimit}>
-          {#if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={16} /> {tr("Send", "Enviar")}{/if}
+          {#if preparing}<span class="spinner"></span> {tr("Saving draft…", "Guardando borrador…")}{:else if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={16} /> {tr("Send", "Enviar")}{/if}
         </button>
         <span class="sep" aria-hidden="true"></span>
         <button class="cmd" type="button" onclick={attach} disabled={sending} title={tr("Attach files", "Adjuntar archivos")}><Icon name="paperclip" size={16} /> <span class="lbl">{tr("Attach", "Adjuntar")}</span></button>

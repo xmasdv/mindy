@@ -28,6 +28,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   resetStore(mail);
   mail.unsent = [];
+  mail.compose = null;
   takeHandoff();
   toasts.items.splice(0);
   send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
@@ -114,17 +115,59 @@ describe("a send waiting out its undo window", () => {
     expect(await two.result).toBe("cancelled");
   });
 
-  it("removes the draft left by the last flush, and waits for that flush rather than using a stale reference", async () => {
-    let flushed!: (ref: DraftRef) => void;
-    const settled = new Promise<DraftRef | null>((resolve) => { flushed = resolve; });
-    const pending = startPendingSend(input({ saved: draftRef(4), settled }));
+  it("dispatches from the snapshot with its final draft; a hanging saveDraft/getDraft cannot delay it", async () => {
+    const save = vi.spyOn(api, "saveDraft").mockReturnValue(new Promise(() => {}));
+    const get = vi.spyOn(api, "getDraft").mockReturnValue(new Promise(() => {}));
+    const pending = startPendingSend(input({ saved: draftRef(9) }));
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
-    expect(send).not.toHaveBeenCalled();
-    flushed(draftRef(9));
-    await vi.advanceTimersByTimeAsync(0);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][4]).toEqual(draftRef(9));
     expect(await pending.result).toBe("sent");
+    expect(save).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("Undo after the composer is gone restores at once from memory, awaiting no IMAP call", async () => {
+    const imap = [
+      vi.spyOn(api, "saveDraft").mockReturnValue(new Promise(() => {})),
+      vi.spyOn(api, "getDraft").mockReturnValue(new Promise(() => {})),
+      vi.spyOn(api, "deleteDraft").mockReturnValue(new Promise(() => {})),
+    ];
+    const pending = startPendingSend(input({ saved: draftRef(4) }));
+    pending.detach();
+    pending.cancel();
+    await pending.result;
+    expect(mail.compose).toMatchObject({ subject: "Re: Plan" });
+    expect(takeHandoff()).toMatchObject({ saved: draftRef(4), html: "<p>ok</p>" });
+    expect(imap.every((m) => m.mock.calls.length === 0)).toBe(true);
+  });
+
+  it("a failed send after the composer is gone restores with the uncertain-delivery warning; a plain Undo does not", async () => {
+    send.mockRejectedValue(new Error("boom"));
+    const failed = startPendingSend(input({ saved: draftRef(4) }));
+    failed.detach();
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
+    await expect(failed.result).rejects.toThrow("boom");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(takeHandoff()).toMatchObject({ uncertain: true, saved: draftRef(4) });
+    mail.compose = null;
+    const undone = startPendingSend(input());
+    undone.detach();
+    undone.cancel();
+    await undone.result;
+    expect(takeHandoff()?.uncertain).toBeUndefined();
+  });
+
+  it("an uncertain failure with another composer open is queued with its warning", async () => {
+    send.mockRejectedValue(new Error("boom"));
+    mail.compose = { ...emptyDraft("a"), subject: "Other" };
+    const pending = startPendingSend(input());
+    pending.detach();
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
+    await expect(pending.result).rejects.toThrow("boom");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mail.unsent).toHaveLength(1);
+    expect(mail.unsent[0].handoff.uncertain).toBe(true);
   });
 });
 
@@ -143,12 +186,34 @@ describe("a draft whose send is pending", () => {
     expect(getDraft).toHaveBeenCalledTimes(1);
   });
 
-  it("is also held under the reference the flush produced", async () => {
-    const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(new Error("not reached"));
-    const pending = startPendingSend(input({ saved: draftRef(4), settled: Promise.resolve(draftRef(9)) }));
-    await vi.advanceTimersByTimeAsync(0);
+  it("is claimed synchronously, and released when the send succeeds or fails", async () => {
+    const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(new Error("opened"));
+    const ok = startPendingSend(input({ saved: draftRef(9) }));
     await mail.resumeDraft(draftRef(9));
     expect(getDraft).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
+    await ok.result;
+    await mail.resumeDraft(draftRef(9));
+    expect(getDraft).toHaveBeenCalledTimes(1);
+    send.mockRejectedValue(new Error("boom"));
+    const bad = startPendingSend(input({ saved: draftRef(8) }));
+    const failed = expect(bad.result).rejects.toThrow("boom");
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
+    await failed;
+    await mail.resumeDraft(draftRef(8));
+    expect(getDraft).toHaveBeenCalledTimes(2);
+  });
+
+  it("is refused when the claim is made while its fetch is in flight", async () => {
+    let finish!: (d: never) => void;
+    const getDraft = vi.spyOn(api, "getDraft").mockReturnValue(new Promise((resolve) => { finish = resolve as never; }));
+    const opening = mail.resumeDraft(draftRef(12));
+    const pending = startPendingSend(input({ saved: draftRef(12) }));
+    finish({ message: { to: [], cc: [], references: [], attachments: [], html: "", subject: "" }, bcc: [], inReplyTo: null } as never);
+    await opening;
+    expect(getDraft).toHaveBeenCalledTimes(1);
+    expect(mail.compose).toBeNull();
+    expect(toasts.items.some((t) => t.message === "This message is being sent.")).toBe(true);
     pending.cancel();
   });
 
