@@ -27,7 +27,7 @@ describe("settings navigation", () => {
     expect(moveCategory("reading", "Home")).toBe("general");
     expect(moveCategory("reading", "End")).toBe("about");
     expect(moveCategory("reading", "Enter")).toBeNull();
-    expect(SETTINGS_CATEGORIES).toHaveLength(8);
+    expect(SETTINGS_CATEGORIES).toHaveLength(9);
     expect(isSettingsCategory("about")).toBe(true);
   });
 });

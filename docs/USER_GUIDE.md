@@ -2,7 +2,7 @@
 
 This guide explains every feature of Mindy as it exists today. Items that are planned but not built are listed at the end under [Not available yet](#not-available-yet). If something here does not match what you see, please [open an issue](https://github.com/xmasdv/mindy/issues/new/choose).
 
-Contents: [Concepts](#concepts) · [Accounts](#accounts) · [Navigating](#navigating-folders-and-the-unified-inbox) · [Notifications](#notifications) · [Reading](#reading-messages) · [Remote images](#remote-images) · [Searching](#searching) · [Writing](#writing-messages) · [Signatures](#signatures) · [Identities](#sender-identities) · [Undo send](#undo-send) · [Triage](#triage-select-move-archive-junk-delete) · [Folders](#managing-folders) · [Print and export](#print-save-as-pdf-and-export) · [Appearance](#appearance) · [Language](#language) · [Shortcuts](#keyboard-shortcuts) · [Updates](#updates) · [Troubleshooting](#troubleshooting)
+Contents: [Concepts](#concepts) · [Accounts](#accounts) · [Navigating](#navigating-folders-and-the-unified-inbox) · [Notifications](#notifications) · [Reading](#reading-messages) · [Remote images](#remote-images) · [Searching](#searching) · [Writing](#writing-messages) · [Signatures](#signatures) · [Identities](#sender-identities) · [Rules](#rules) · [Undo send](#undo-send) · [Triage](#triage-select-move-archive-junk-delete) · [Folders](#managing-folders) · [Print and export](#print-save-as-pdf-and-export) · [Appearance](#appearance) · [Language](#language) · [Shortcuts](#keyboard-shortcuts) · [Updates](#updates) · [Troubleshooting](#troubleshooting)
 
 ## Concepts
 
@@ -108,6 +108,17 @@ Signatures are sanitized when saved and stored locally as settings. Deleting a s
 ## Sender identities
 
 Open **Settings → Composing**, choose an account, and add an alias with a **display name**, **sender address** and optional **Reply-To**. Edit or delete aliases the same way. In the composer pick the alias in **From**; **Account default** uses the account's own address. Your provider must allow sending from the alias address; Mindy still signs in to SMTP with the selected account. Aliases are stored per account, and only the values you enter are saved.
+
+## Rules
+
+Rules sort incoming mail for you, for example "move everything from this sender to a folder".
+
+- **Quick rule:** right-click a message → **Create rule…**. The dialog is prefilled with *If the sender is <address>*; choose the folder in **Move to**, and optionally tick **Mark as read** and **Also apply to existing messages**. **Save** creates the rule.
+- **Manage rules:** **Settings → Rules** lists the rules of each account. Use the switch to turn a rule on or off, **Edit**, **Delete**, **Apply now** (runs it on the current Inbox), and drag a rule or use the ↑ ↓ buttons to change the order. **+ New rule** opens the editor: any number of conditions (*sender*, *recipient* or *subject* **contains** / **is**, not case sensitive), **match all** or **any**, and actions (**move to folder**, **mark as read**, **flag**, **mark as junk**). *Stop processing more rules* ends the list for a matching message.
+- **How they run:** rules are evaluated in order on each new message that arrives in the Inbox. A message moved by a rule leaves the Inbox and does not trigger a notification; mail that stays in the Inbox notifies as usual. After a rule moves a message, later rules no longer apply to it. Moves use the server's targeted MOVE (never a mailbox-wide expunge); if a move fails, the message stays in the Inbox.
+- **Applying to existing mail:** "Apply to existing messages" and **Apply now** search the Inbox on the server (up to the newest 1000 matches) and apply the rule's actions, then report how many messages matched and moved.
+- **Rules only run while Mindy is open** (the tray counts as open). Mail that arrives while Mindy is closed is not sorted automatically; use **Apply now** on a rule afterwards. Server-side rules (Sieve) are planned for later.
+- Rules are saved per account in `rules.json` in Mindy's settings folder; only what you enter is stored, never message content.
 
 ## Undo send
 

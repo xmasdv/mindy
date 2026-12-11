@@ -216,7 +216,7 @@ async fn mutate_folder_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpi
     Ok(())
 }
 
-pub async fn list_folders(session: &mut ImapSession) -> AppResult<Vec<Folder>> {
+pub async fn list_folders<S: crate::drafts::Stream>(session: &mut Session<S>) -> AppResult<Vec<Folder>> {
     let names: Vec<_> = session.list(Some(""), Some("*")).await?.try_collect().await?;
     let mut folders: Vec<Folder> = names
         .iter()
@@ -647,6 +647,41 @@ pub async fn fetch_new<S: crate::drafts::Stream>(session: &mut Session<S>, last_
     Ok(fresh)
 }
 
+/// The sender, recipients and subject of messages, for evaluating rules.
+pub async fn fetch_rule_facts<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    uids: &[u32],
+) -> AppResult<std::collections::HashMap<u32, crate::rules::Facts>> {
+    let mut out = std::collections::HashMap::new();
+    for chunk in uids.chunks(200) {
+        let fetches: Vec<Fetch> = session.uid_fetch(uid_set(chunk)?, "(UID ENVELOPE)").await?.try_collect().await?;
+        for f in &fetches {
+            let Some(uid) = f.uid else { continue };
+            let envelope = f.envelope();
+            out.insert(
+                uid,
+                crate::rules::Facts {
+                    from: addresses(envelope.and_then(|e| e.from.as_ref())),
+                    to: addresses(envelope.and_then(|e| e.to.as_ref())),
+                    subject: envelope
+                        .and_then(|e| e.subject.as_deref())
+                        .map(decode_header_value)
+                        .unwrap_or_default(),
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// UIDs in `folder` matching a complete SEARCH program, newest first.
+pub async fn search_uids(session: &mut ImapSession, folder: &str, criteria: &str) -> AppResult<Vec<u32>> {
+    session.select(folder).await?;
+    let mut uids: Vec<u32> = session.uid_search(criteria).await?.into_iter().collect();
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(uids)
+}
+
 /// Server-side search for a fixed flag keyword (`UNSEEN` or `FLAGGED`).
 /// Returns the number of matches and the newest `limit` of them.
 pub async fn search_flag(
@@ -958,6 +993,16 @@ pub async fn set_flag(
     flag: &str,
     enabled: bool,
 ) -> AppResult<()> {
+    set_flag_on(session, folder, uids, flag, enabled).await
+}
+
+pub async fn set_flag_on<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    uids: &[u32],
+    flag: &str,
+    enabled: bool,
+) -> AppResult<()> {
     let flag = match flag {
         "seen" => "\\Seen",
         "flagged" => "\\Flagged",
@@ -983,7 +1028,7 @@ pub async fn move_messages(
     move_messages_on(session, folder, uids, target).await
 }
 
-async fn move_messages_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug>(
+pub async fn move_messages_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug>(
     session: &mut Session<S>, folder: &str, uids: &[u32], target: &str,
 ) -> AppResult<()> {
     let set = uid_set(uids)?;

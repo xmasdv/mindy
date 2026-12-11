@@ -15,6 +15,7 @@
   import NotificationSettings from "./NotificationSettings.svelte";
   import AboutSettings from "./AboutSettings.svelte";
   import PrivacySettings from "./PrivacySettings.svelte";
+  import RulesSettings from "./RulesSettings.svelte";
 
   /** Optional category to open; otherwise the last one used this session. */
   let { onclose, category: initial }: { onclose: () => void; category?: SettingsCategory } = $props();
@@ -28,6 +29,7 @@
     reading: { icon: "mail", title: () => tr("Reading", "Lectura"), desc: () => tr("When messages are marked as read and how remote images behave.", "Cuándo se marcan como leídos los mensajes y cómo se tratan las imágenes remotas.") },
     notifications: { icon: "bell", title: () => tr("Notifications", "Notificaciones"), desc: () => tr("Desktop alerts for new mail.", "Avisos de escritorio para correo nuevo.") },
     composing: { icon: "compose", title: () => tr("Composing", "Redacción"), desc: () => tr("Signatures and sender identities.", "Firmas e identidades de remitente.") },
+    rules: { icon: "move", title: () => tr("Rules", "Reglas"), desc: () => tr("Sort incoming mail automatically. Rules only run while Mindy is open.", "Ordena el correo entrante automáticamente. Las reglas solo se ejecutan mientras Mindy está abierto.") },
     privacy: { icon: "lock", title: () => tr("Privacy and security", "Privacidad y seguridad"), desc: () => tr("Trusted senders and the encrypted local index.", "Remitentes de confianza e índice local cifrado.") },
     updates: { icon: "download", title: () => tr("Updates", "Actualizaciones"), desc: () => tr("Check for and install new versions.", "Busca e instala versiones nuevas.") },
     about: { icon: "alert", title: () => tr("About", "Acerca de"), desc: () => tr("Version, license and support.", "Versión, licencia y soporte.") },
@@ -97,6 +99,8 @@
             <SignaturesSettings />
             <IdentitiesSettings />
           </div>
+        {:else if current === "rules"}
+          <RulesSettings />
         {:else if current === "privacy"}
           <PrivacySettings />
         {:else if current === "updates"}

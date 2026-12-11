@@ -1,6 +1,6 @@
 // Navigation state for the settings window: categories, last opened one (kept for the session)
 // and keyboard movement through the list. Pure UI, never stored.
-export const SETTINGS_CATEGORIES = ["general", "appearance", "reading", "notifications", "composing", "privacy", "updates", "about"] as const;
+export const SETTINGS_CATEGORIES = ["general", "appearance", "reading", "notifications", "composing", "rules", "privacy", "updates", "about"] as const;
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 export const DEFAULT_CATEGORY: SettingsCategory = "general";

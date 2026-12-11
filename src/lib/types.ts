@@ -292,3 +292,34 @@ export function applyWatcherStatus(
   else delete next[event.accountId];
   return next;
 }
+
+// ---- Mail rules (mirrors src-tauri/src/rules.rs) ----
+export type RuleField = "from" | "to" | "subject";
+export type RuleOp = "contains" | "equals";
+export type RuleMatch = "all" | "any";
+
+export interface RuleCondition {
+  field: RuleField;
+  op: RuleOp;
+  value: string;
+}
+
+export type RuleAction = { type: "move"; folder: string } | { type: "markRead" } | { type: "flag" } | { type: "junk" };
+
+export interface Rule {
+  /** Empty for a rule that was not saved yet. */
+  id: string;
+  accountId: string;
+  enabled: boolean;
+  name: string;
+  conditions: RuleCondition[];
+  match: RuleMatch;
+  actions: RuleAction[];
+  stopProcessing: boolean;
+}
+
+/** Result of running one rule on the current INBOX. */
+export interface ApplyRuleResult {
+  matched: number;
+  moved: number;
+}
