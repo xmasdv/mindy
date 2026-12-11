@@ -1,18 +1,16 @@
+// Deprecated shim: the list and the reader share src/lib/avatar.ts.
+// `avatarHue` only remains for callers that still tint with hsl(); it derives from the shared color.
+import { avatarColor, initials as sharedInitials } from "./avatar";
 import type { Address } from "./types";
 
-/** Up to two initials from a display name, falling back to the address local part. */
-export function initials(a: Address | undefined): string {
-  const source = (a?.name?.trim() || a?.email?.split("@")[0] || "").replace(/[^\p{L}\p{N}\s._-]/gu, "");
-  const words = source.split(/[\s._-]+/).filter(Boolean);
-  if (!words.length) return "?";
-  const letters = words.length === 1 ? [...words[0]!].slice(0, 2) : [[...words[0]!][0], [...words[words.length - 1]!][0]];
-  return letters.join("").toUpperCase();
-}
+export const initials = (a: Address | undefined): string => sharedInitials(a);
 
-/** Deterministic hue (0-359) per sender, so the same person always gets the same color. */
+/** Hue (0-359) of the shared avatar color for this sender. */
 export function avatarHue(a: Address | undefined): number {
-  const key = (a?.email || a?.name || "").trim().toLowerCase();
-  let h = 0;
-  for (const ch of key) h = (h * 31 + ch.codePointAt(0)!) >>> 0;
-  return h % 360;
+  const hex = avatarColor((a?.email || a?.name || "").trim());
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  if (!d) return 0;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return Math.round((h * 60 + 360) % 360) % 360;
 }

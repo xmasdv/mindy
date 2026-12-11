@@ -16,6 +16,8 @@
   import Menu, { type MenuItem } from "./Menu.svelte";
   import Modal from "./Modal.svelte";
 
+  let { rail = false, collapsible = false, ontoggle }: { rail?: boolean; collapsible?: boolean; ontoggle?: () => void } = $props();
+
   let menu = $state<{ x: number; y: number; account: Account } | null>(null);
   let confirmRemove = $state<Account | null>(null);
   let removing = $state(false);
@@ -87,43 +89,67 @@
 
 </script>
 
-<nav class="sidebar" aria-label={tr("Accounts and folders", "Cuentas y carpetas")}>
+<nav class={["sidebar", rail && "rail"]} aria-label={tr("Accounts and folders", "Cuentas y carpetas")}>
+  {#if rail}
+    <div class="rail-col">
+      <button type="button" class="rail-btn" aria-label={tr("Expand sidebar", "Expandir barra lateral")} title={tr("Expand sidebar", "Expandir barra lateral")} aria-expanded="false" onclick={() => ontoggle?.()}>
+        <Icon name="all" size={18} />
+      </button>
+      <button type="button" class="rail-btn primary" aria-label={tr("Compose", "Redactar")} title={tr("New message (Ctrl+N)", "Nuevo mensaje (Ctrl+N)")} onclick={() => mail.startCompose("new")}>
+        <Icon name="compose" size={18} />
+      </button>
+      <div class="rail-sep"></div>
+      <button type="button" class={["rail-btn", mail.unified && mail.unifiedView === "all" && "selected"]} aria-label={tr("All inboxes", "Todas las bandejas")} title={tr("All inboxes", "Todas las bandejas")} onclick={() => mail.selectUnified("all")}>
+        <Icon name="inbox" size={18} />
+        {#if mail.unifiedUnseen}<span class="rail-dot" aria-hidden="true"></span>{/if}
+      </button>
+      <button type="button" class={["rail-btn", mail.unified && mail.unifiedView === "unseen" && "selected"]} aria-label={tr("Unread", "No leídos")} title={tr("Unread", "No leídos")} onclick={() => mail.selectUnified("unseen")}>
+        <Icon name="mail" size={18} />
+      </button>
+      <button type="button" class={["rail-btn", mail.unified && mail.unifiedView === "flagged" && "selected"]} aria-label={tr("Flagged", "Destacados")} title={tr("Flagged", "Destacados")} onclick={() => mail.selectUnified("flagged")}>
+        <Icon name="star" size={18} />
+      </button>
+      <div class="rail-sep"></div>
+      <div class="rail-accounts">
+        {#each mail.accounts as account (account.id)}
+          {@const here = !mail.unified && mail.current?.accountId === account.id}
+          <button type="button" class={["rail-btn", here && "selected"]} aria-label={account.displayName || account.email} title={account.email} onclick={() => mail.expandAndOpenInbox(account.id)}>
+            <ProviderIcon provider={providerOf(account.imap.host)} accountId={account.id} size={18} />
+            {#if mail.unseenOf(account.id, "INBOX")}<span class="rail-dot" aria-hidden="true"></span>{/if}
+          </button>
+        {/each}
+      </div>
+      <button type="button" class="rail-btn" aria-pressed={mail.notificationsEnabled} aria-label={mail.notificationsEnabled ? tr("Desktop notifications are on", "Las notificaciones de escritorio están activadas") : tr("Desktop notifications are off", "Las notificaciones de escritorio están desactivadas")} title={mail.notificationsEnabled ? tr("Desktop notifications are on", "Las notificaciones de escritorio están activadas") : tr("Desktop notifications are off", "Las notificaciones de escritorio están desactivadas")} onclick={() => mail.setNotifications(!mail.notificationsEnabled)}>
+        <Icon name={mail.notificationsEnabled ? "bell" : "bellOff"} size={17} />
+      </button>
+      <button type="button" class="rail-btn" aria-label={tr("Settings", "Configuración")} title={tr("Settings", "Configuración")} onclick={() => (ui.settingsOpen = true)}>
+        <Icon name="settings" size={17} />
+      </button>
+    </div>
+  {:else}
   <div class="brand" data-tauri-drag-region>
     <span class="mark" data-tauri-drag-region><Logo size={22} /></span>
     <span class="word" data-tauri-drag-region>Mindy</span>
-    <button class="compose btn primary" type="button" onclick={() => mail.startCompose("new")} title={tr("New message (Ctrl+N)", "Nuevo mensaje (Ctrl+N)")}>
-      <Icon name="compose" size={15} /> {tr("Compose", "Redactar")}
+    {#if collapsible}
+      <button type="button" class="rail-btn small" aria-label={tr("Collapse sidebar", "Contraer barra lateral")} title={tr("Collapse sidebar", "Contraer barra lateral")} aria-expanded="true" onclick={() => ontoggle?.()}>
+        <Icon name="chevronRight" size={14} />
+      </button>
+    {/if}
+  </div>
+  <div class="compose-wrap">
+    <button class="compose btn primary block" type="button" onclick={() => mail.startCompose("new")} title={tr("New message (Ctrl+N)", "Nuevo mensaje (Ctrl+N)")}>
+      <Icon name="compose" size={16} /> {tr("Compose", "Redactar")}
     </button>
   </div>
 
   <div class="accounts">
     {#if mail.accounts.length}
-      <h2 class="section">{tr("Inboxes", "Bandejas de entrada")}</h2>
-      {#each mail.accounts as account (account.id)}
-        {@const unread = mail.unseenOf(account.id, "INBOX")}
-        {@const here = !mail.unified && mail.current?.accountId === account.id && mail.current.folder.toUpperCase() === "INBOX"}
-        <button
-          type="button"
-          class={["item", here && "selected"]}
-          aria-current={here ? "true" : undefined}
-          title={account.email}
-          onclick={() => mail.expandAndOpenInbox(account.id)}
-        >
-          <ProviderIcon provider={providerOf(account.imap.host)} accountId={account.id} />
-          <span class="name">{account.email}</span>
-          {#if unread}<span class="badge num" aria-label={tr(`${unread} unread`, `${unread} sin leer`)}>{unread}</span>{/if}
-        </button>
-      {/each}
-
       <h2 class="section">{tr("Favorites", "Favoritos")}</h2>
-      {#if mail.accounts.length >= 2}
-        <!-- Shown with two or more accounts; with one it would duplicate its Inbox. -->
-        <button type="button" class={["item", mail.unified && mail.unifiedView === "all" && "selected"]} aria-current={mail.unified && mail.unifiedView === "all" ? "true" : undefined} onclick={() => mail.selectUnified("all")}>
-          <Icon name="inbox" size={16} />
-          <span class="name">{tr("All inboxes", "Todas las bandejas de entrada")}</span>
-          {#if mail.unifiedUnseen}<span class="badge num" aria-label={tr(`${mail.unifiedUnseen} unread`, `${mail.unifiedUnseen} sin leer`)}>{mail.unifiedUnseen}</span>{/if}
-        </button>
-      {/if}
+      <button type="button" class={["item", mail.unified && mail.unifiedView === "all" && "selected"]} aria-current={mail.unified && mail.unifiedView === "all" ? "true" : undefined} onclick={() => mail.selectUnified("all")}>
+        <Icon name="inbox" size={16} />
+        <span class="name">{tr("All inboxes", "Todas las bandejas")}</span>
+        {#if mail.unifiedUnseen}<span class="badge num" aria-label={tr(`${mail.unifiedUnseen} unread`, `${mail.unifiedUnseen} sin leer`)}>{mail.unifiedUnseen}</span>{/if}
+      </button>
       <button type="button" class={["item", mail.unified && mail.unifiedView === "unseen" && "selected"]} aria-current={mail.unified && mail.unifiedView === "unseen" ? "true" : undefined} onclick={() => mail.selectUnified("unseen")}>
         <Icon name="mail" size={16} />
         <span class="name">{tr("Unread", "No leídos")}</span>
@@ -133,8 +159,7 @@
         <Icon name="star" size={16} />
         <span class="name">{tr("Flagged", "Destacados")}</span>
       </button>
-
-      <h2 class="section">{tr("Folders", "Carpetas")}</h2>
+      <div class="section-gap"></div>
     {/if}
     {#each mail.accounts as account (account.id)}
       {@const open = !!mail.expanded[account.id]}
@@ -157,12 +182,7 @@
           >
             <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
             <ProviderIcon provider={providerOf(account.imap.host)} accountId={account.id} size={16} />
-            <span class="who">
-              <span class="name">{account.displayName || account.email}</span>
-              {#if account.displayName && account.displayName !== account.email}
-                <span class="email">{account.email}</span>
-              {/if}
-            </span>
+            <span class="name">{account.displayName || account.email}</span>
             {#if mail.watcherErrors[account.id]}
               <span
                 class="warn"
@@ -216,23 +236,24 @@
   </div>
 
   <div class="foot">
+    <button type="button" class="add" onclick={() => (mail.addAccountOpen = true)}>
+      <Icon name="plus" size={15} /> {tr("Add account", "Agregar cuenta")}
+    </button>
     <button
       type="button"
-      class="add"
+      class="gear"
       aria-pressed={mail.notificationsEnabled}
+      aria-label={mail.notificationsEnabled ? tr("Desktop notifications are on", "Las notificaciones de escritorio están activadas") : tr("Desktop notifications are off", "Las notificaciones de escritorio están desactivadas")}
       title={mail.notificationsEnabled ? tr("Desktop notifications are on", "Las notificaciones de escritorio están activadas") : tr("Desktop notifications are off", "Las notificaciones de escritorio están desactivadas")}
       onclick={() => mail.setNotifications(!mail.notificationsEnabled)}
     >
-      <Icon name={mail.notificationsEnabled ? "bell" : "bellOff"} size={15} />
-      {mail.notificationsEnabled ? tr("Notifications on", "Notificaciones activadas") : tr("Notifications off", "Notificaciones desactivadas")}
-    </button>
-    <button type="button" class="add" onclick={() => (mail.addAccountOpen = true)}>
-      <Icon name="plus" size={15} /> {tr("Add account", "Agregar cuenta")}
+      <Icon name={mail.notificationsEnabled ? "bell" : "bellOff"} size={16} />
     </button>
     <button type="button" class="gear" aria-label={tr("Settings", "Configuración")} title={tr("Settings", "Configuración")} onclick={() => (ui.settingsOpen = true)}>
       <Icon name="settings" size={16} />
     </button>
   </div>
+  {/if}
 </nav>
 
 {#if menu}
@@ -311,11 +332,17 @@
     font-size: var(--text-lg);
     letter-spacing: 0.01em;
   }
+  .compose-wrap {
+    padding: 0 var(--space-3) var(--space-2);
+  }
   .compose {
-    min-height: 28px;
-    padding: 4px 10px;
-    gap: 6px;
-    font-size: var(--text-md);
+    min-height: 36px;
+    gap: var(--space-2);
+    font-size: var(--text-body);
+    font-weight: 600;
+  }
+  .section-gap {
+    height: var(--space-2);
   }
   .compose:focus-visible {
     outline-color: var(--nav-focus);
@@ -342,11 +369,13 @@
     gap: var(--space-2);
     width: 100%;
     margin: 1px 0;
-    padding: 5px 10px;
+    min-height: 32px;
+    padding: 0 10px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--nav-text);
+    font-size: var(--text-body);
     text-align: start;
     transition: background-color var(--dur-fast) var(--ease);
   }
@@ -382,8 +411,8 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: var(--danger, #c0392b);
-    color: #fff;
+    background: var(--status-danger);
+    color: var(--text-inverse);
     font-size: var(--text-xs);
     font-weight: 700;
     text-align: center;
@@ -404,30 +433,21 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: 5px 4px 5px 6px;
+    min-height: 32px;
+    padding: 0 4px 0 6px;
     border: 0;
     background: transparent;
     color: var(--nav-text);
+    font-size: var(--text-body);
     text-align: start;
   }
   .account-toggle > :global(svg) {
     color: var(--nav-text-secondary);
   }
-  .who {
-    display: flex;
-    flex-direction: column;
+  .account-toggle .name {
+    flex: 1;
     min-width: 0;
-    line-height: 1.25;
-  }
-  .who .name {
     font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .who .email {
-    font-size: var(--text-sm);
-    color: var(--nav-text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -443,12 +463,6 @@
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--nav-text-secondary);
-    opacity: 0;
-    transition: opacity var(--dur-fast) var(--ease);
-  }
-  .account-head:hover .more,
-  .more:focus-visible {
-    opacity: 1;
   }
   .more:hover {
     color: var(--nav-text);
@@ -534,5 +548,79 @@
   .add:hover {
     background: var(--nav-hover);
     color: var(--nav-text);
+  }
+  /* Icon rail (narrow windows) */
+  .sidebar.rail {
+    background: var(--nav-bg-rail);
+  }
+  .rail-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    height: 100%;
+    padding: var(--space-2) 0;
+  }
+  .rail-accounts {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    scrollbar-width: none;
+  }
+  .rail-sep {
+    width: 24px;
+    height: 1px;
+    margin: var(--space-1) 0;
+    background: var(--nav-border);
+  }
+  .rail-btn {
+    position: relative;
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--nav-text-secondary);
+  }
+  .rail-btn.small {
+    width: 28px;
+    height: 28px;
+  }
+  .rail-btn:hover {
+    background: var(--nav-hover);
+    color: var(--nav-text);
+  }
+  .rail-btn.selected {
+    background: var(--nav-selected);
+    color: var(--nav-edge);
+  }
+  .rail-btn.primary {
+    background: var(--action-primary);
+    color: var(--action-primary-text);
+  }
+  .rail-btn.primary:hover {
+    background: var(--action-primary-hover);
+  }
+  .rail-btn:focus-visible {
+    outline: 2px solid var(--nav-focus);
+    outline-offset: -2px;
+  }
+  .rail-dot {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--data-unread);
+    box-shadow: 0 0 0 2px var(--nav-bg-rail);
   }
 </style>

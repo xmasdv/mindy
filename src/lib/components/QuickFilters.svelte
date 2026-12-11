@@ -18,30 +18,37 @@
 <style>
   .filters {
     display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
-    padding: 0 var(--space-3) var(--space-2);
+    flex: none;
+    margin: 0 var(--space-3) var(--space-2);
+    height: 28px;
+    padding: 2px;
+    gap: 2px;
+    border-radius: var(--radius-md);
+    background: var(--surface-sunken);
   }
   .chip {
-    padding: 2px 10px;
-    min-height: 24px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-pill);
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-secondary);
     font-size: var(--text-sm);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     transition:
       background-color var(--dur-fast) var(--ease),
-      color var(--dur-fast) var(--ease),
-      border-color var(--dur-fast) var(--ease);
+      color var(--dur-fast) var(--ease);
   }
   .chip:hover {
-    background: var(--selection-hover);
+    background: var(--action-quiet-hover);
     color: var(--text-primary);
   }
   .chip.on {
-    border-color: var(--selection-edge);
-    background: var(--selection-active);
+    background: var(--surface-raised);
+    box-shadow: 0 0 0 1px var(--border-default);
     color: var(--text-primary);
     font-weight: 600;
   }

@@ -28,8 +28,16 @@
   // Hidden reading pane: the reader replaces the list while a message is open.
   const showList = $derived(view.pane !== "hidden" || mail.openUid === null);
   const showReader = $derived(view.pane !== "hidden" || mail.openUid !== null);
+  // Below this window width the sidebar becomes an icon rail (expandable).
+  const NARROW_BELOW = 1150;
+  const RAIL_WIDTH = 48;
+  let windowWidth = $state(1280);
+  let navOpen = $state(false);
+  const narrow = $derived(windowWidth < NARROW_BELOW);
+  const rail = $derived(narrow && !navOpen);
+  const navWidth = $derived(rail ? RAIL_WIDTH : sidebarWidth);
   const gridColumns = $derived(
-    view.pane === "right" ? `${sidebarWidth}px 0 ${listWidth}px 0 minmax(320px, 1fr)` : `${sidebarWidth}px 0 minmax(320px, 1fr)`,
+    view.pane === "right" ? `${navWidth}px 0 ${listWidth}px 0 minmax(320px, 1fr)` : `${navWidth}px 0 minmax(320px, 1fr)`,
   );
   const gridRows = $derived(view.pane === "bottom" ? "minmax(180px, 42%) minmax(220px, 1fr)" : "minmax(0, 1fr)");
 
@@ -189,7 +197,7 @@
   }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} bind:innerWidth={windowWidth} />
 
 {#if !mail.accountsLoaded}
   <div class="boot" aria-busy="true" aria-label={tr("Loading Mindy", "Cargando Mindy")}></div>
@@ -197,18 +205,18 @@
   <Welcome />
 {:else}
   <div class="shell" style:grid-template-columns={gridColumns} style:grid-template-rows={gridRows}>
-    <div class="slot" style:grid-column="1" style:grid-row="1 / -1"><Sidebar /></div>
+    <div class="slot" style:grid-column="1" style:grid-row="1 / -1"><Sidebar {rail} collapsible={narrow} ontoggle={() => (navOpen = !navOpen)} /></div>
     <!-- Focusable window splitter (ARIA separator pattern). -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
-      class="splitter"
+      class={["splitter", rail && "off"]}
       role="separator"
       aria-orientation="vertical"
       aria-label={tr("Resize folder pane", "Cambiar el ancho del panel de carpetas")}
       aria-valuenow={sidebarWidth}
       aria-valuemin={180}
       aria-valuemax={420}
-      tabindex="0"
+      tabindex={rail ? -1 : 0}
       style:grid-column="2"
       style:grid-row="1 / -1"
       onpointerdown={(e) => startResize("sidebar", e)}
@@ -289,6 +297,19 @@
     width: 0;
     border-inline-start: 1px solid var(--border-subtle);
     outline: none;
+  }
+  .splitter.off {
+    pointer-events: none;
+  }
+  .splitter.off::after {
+    display: none;
+  }
+  /* Reader typography and padding: subject 21px, article padding scales with the pane width. */
+  .shell .slot :global(article) {
+    padding-inline: clamp(var(--space-4), 4vw, var(--space-8));
+  }
+  .shell .slot :global(h2.subject) {
+    font-size: var(--text-subject);
   }
   .splitter::after {
     content: "";

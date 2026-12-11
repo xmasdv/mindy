@@ -4,7 +4,7 @@
   import { mail } from "#lib/store.svelte";
   import { tr, currentLocale } from "#lib/locale.svelte";
   import type { MessageSummary } from "#lib/types";
-  import { actionRows, listKeyAction } from "#lib/list-actions";
+  import { actionRows, listKeyAction, QUICK_FILTERS, type QuickFilter } from "#lib/list-actions";
   import Icon from "./Icon.svelte";
   import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
   import QuickFilters from "./QuickFilters.svelte";
@@ -28,7 +28,9 @@
   let options = $state({ ...defaultOptions(), scope: loadScope() });
   let filtersOpen = $state(false);
   let searchBox = $state<HTMLDivElement>();
-  const filterCount = $derived(activeFilterCount(options));
+  const filterCount = $derived(mail.unified ? activeFilterCount(options) : mail.quickFilter === "all" ? 0 : 1);
+  const quickLabel = (f: QuickFilter) =>
+    f === "all" ? tr("All", "Todos") : f === "unread" ? tr("Unread", "No leídos") : f === "flagged" ? tr("Flagged", "Destacados") : tr("With attachments", "Con adjuntos");
 
   function runSearch() {
     if (!mail.unified) return void mail.search(query);
@@ -86,7 +88,6 @@
   const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
   const compact = $derived(view.density === "compact");
   const groups = $derived(groupByDate(mail.visibleMessages));
-  const unreadLoaded = $derived(mail.messages.reduce((n, m) => n + (m.seen ? 0 : 1), 0));
   const filtered = $derived(mail.quickFilter !== "all");
 
   // ---- Context menu: acts on the selection when the clicked row is in it, else on that row ----
@@ -220,67 +221,64 @@
 <svelte:window onpointerdown={onWindowPointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={(event) => mail.cancelPointerMove(event.pointerId)} onblur={() => mail.cancelPointerMove()} />
 
 <section class="pane" aria-label={tr("Messages", "Mensajes")}>
-  <header class="toolbar" data-tauri-drag-region>
-    <div class="title" data-tauri-drag-region>
-      <h1>{mail.unified ? mail.unifiedTitle : folder ? folderLabel(folder) : tr("Mail", "Correo")}</h1>
-      {#if mail.unified}
-        <span class="sub">{tr(`${mail.accounts.length} ${mail.accounts.length === 1 ? "account" : "accounts"}`, `${mail.accounts.length} ${mail.accounts.length === 1 ? "cuenta" : "cuentas"}`)}</span>
-      {:else if mail.currentAccount}
-        <span class="sub">{mail.currentAccount.email}</span>
-      {/if}
-    </div>
-    <button
-      class="icon-btn"
-      type="button"
-      aria-label={tr("Refresh", "Actualizar")}
-      title={tr("Refresh", "Actualizar")}
-      disabled={(!mail.current && !mail.unified) || mail.listLoading}
-      onclick={() => mail.refresh()}
-    >
-      <span class={["spin-wrap", mail.listLoading && "spinning"]}><Icon name="refresh" /></span>
-    </button>
-  </header>
-
-  <div class="searchbox" bind:this={searchBox}>
-    <div class="search">
-      <Icon name="search" size={15} />
-      <input
-        bind:this={searchInput}
-        bind:value={query}
-        type="search"
-        placeholder={mail.unified ? tr("Search all accounts", "Buscar en todas las cuentas") : tr("Search this folder", "Buscar en esta carpeta")}
-        aria-label={mail.unified ? tr("Search all accounts (press Enter)", "Buscar en todas las cuentas (presiona Enter)") : tr("Search this folder (press Enter)", "Buscar en esta carpeta (presiona Enter)")}
-        spellcheck="false"
-        disabled={!mail.current && !mail.unified}
-        onkeydown={onSearchKey}
-      />
-      {#if mail.unified}
-        <button
-          class={["filters-btn", filterCount > 0 && "on"]}
-          type="button"
-          aria-haspopup="dialog"
-          aria-expanded={filtersOpen}
-          aria-controls="search-filters"
-          title={tr("Search filters", "Filtros de búsqueda")}
-          onclick={() => (filtersOpen = !filtersOpen)}
-        >
-          {tr("Filters", "Filtros")}{filterCount ? ` (${filterCount})` : ""}
-          <Icon name="chevronDown" size={12} />
-        </button>
-      {/if}
-      {#if query || mail.searchActive}
-        <button class="clear" type="button" aria-label={tr("Clear search", "Borrar búsqueda")} onclick={clear}><Icon name="x" size={14} /></button>
-      {:else}
-        <kbd aria-hidden="true">/</kbd>
-      {/if}
-    </div>
-    {#if mail.unified && filtersOpen}
-      <SearchFilters bind:options onsearch={runSearch} onreset={resetFilters} onscope={setScope} onclose={() => (filtersOpen = false)} />
-    {/if}
-  </div>
-
   {#if mail.selectedRows.length}
+    <!-- The selection toolbar replaces the header in place. -->
     <SelectionToolbar />
+  {:else}
+    <header class="toolbar" data-tauri-drag-region>
+      <h1 class="title" data-tauri-drag-region title={mail.unified ? undefined : mail.currentAccount?.email}>{mail.unified ? mail.unifiedTitle : folder ? folderLabel(folder) : tr("Mail", "Correo")}</h1>
+      <div class="searchbox" bind:this={searchBox}>
+        <div class="search">
+          <Icon name="search" size={15} />
+          <input
+            bind:this={searchInput}
+            bind:value={query}
+            type="search"
+            placeholder={mail.unified ? tr("Search all accounts", "Buscar en todas las cuentas") : tr("Search this folder", "Buscar en esta carpeta")}
+            aria-label={mail.unified ? tr("Search all accounts (press Enter)", "Buscar en todas las cuentas (presiona Enter)") : tr("Search this folder (press Enter)", "Buscar en esta carpeta (presiona Enter)")}
+            spellcheck="false"
+            disabled={!mail.current && !mail.unified}
+            onkeydown={onSearchKey}
+          />
+          {#if query || mail.searchActive}
+            <button class="clear" type="button" aria-label={tr("Clear search", "Borrar búsqueda")} onclick={clear}><Icon name="x" size={14} /></button>
+          {:else}
+            <kbd aria-hidden="true">/</kbd>
+          {/if}
+        </div>
+        {#if mail.unified && filtersOpen}
+          <SearchFilters bind:options onsearch={runSearch} onreset={resetFilters} onscope={setScope} onclose={() => (filtersOpen = false)} />
+        {:else if !mail.unified && filtersOpen}
+          <div id="search-filters" class="quick-pop" role="dialog" aria-label={tr("Filter messages", "Filtrar mensajes")}>
+            {#each QUICK_FILTERS as f (f)}
+              <button type="button" class={["pop-item", mail.quickFilter === f && "on"]} aria-pressed={mail.quickFilter === f} onclick={() => { mail.setQuickFilter(f); filtersOpen = false; }}>{quickLabel(f)}</button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+      <button
+        class={["icon-btn", "filters-btn", filterCount > 0 && "on"]}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={filtersOpen}
+        aria-controls="search-filters"
+        title={tr("Filters", "Filtros")}
+        aria-label={filterCount ? tr(`Filters (${filterCount})`, `Filtros (${filterCount})`) : tr("Filters", "Filtros")}
+        onclick={() => (filtersOpen = !filtersOpen)}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6 8v6l-4-2v-4z" /></svg>{#if filterCount}<span class="fcount num">{filterCount}</span>{/if}
+      </button>
+      <button
+        class="icon-btn"
+        type="button"
+        aria-label={tr("Refresh", "Actualizar")}
+        title={tr("Refresh", "Actualizar")}
+        disabled={(!mail.current && !mail.unified) || mail.listLoading}
+        onclick={() => mail.refresh()}
+      >
+        <span class={["spin-wrap", mail.listLoading && "spinning"]}><Icon name="refresh" /></span>
+      </button>
+    </header>
   {/if}
 
   <QuickFilters />
@@ -320,10 +318,6 @@
       {#if mail.unified && mail.allSearch?.filters.hasAttachments}
         · {tr("attachment filter is approximate", "el filtro de adjuntos es aproximado")}
       {/if}
-    </div>
-  {:else if !mail.searchActive && mail.total > 0 && !mail.listLoading}
-    <div class="banner num" aria-live="polite">
-      {tr(`${mail.total.toLocaleString(currentLocale())} ${mail.total === 1 ? "message" : "messages"}`, `${mail.total.toLocaleString(currentLocale())} ${mail.total === 1 ? "mensaje" : "mensajes"}`)}{unreadLoaded ? tr(` · ${unreadLoaded} unread loaded`, ` · ${unreadLoaded} sin leer cargados`) : ""}
     </div>
   {/if}
 
@@ -404,7 +398,7 @@
         >
           <span class="dot" aria-hidden="true"></span>
           {#if !compact}
-            <span class="avatar" aria-hidden="true" style:background={person ? avatarColor(person.email) : "var(--text-disabled)"}>{initials(person)}</span>
+            <span class="avatar" aria-hidden="true" style:background={avatarColor(person?.email ?? "")}>{initials(person)}</span>
           {/if}
           <div class="content">
           <div class="line1">
@@ -475,20 +469,13 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
-    min-height: 52px;
+    padding: 0 var(--space-2) 0 var(--space-4);
+    height: 48px;
+    flex: none;
   }
-  .title > :global(*) {
-    pointer-events: none;
-  }
-  .title {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    line-height: 1.2;
-  }
-  h1 {
+  h1.title {
+    flex: 0 1 auto;
+    max-width: 40%;
     margin: 0;
     font-size: var(--text-lg);
     font-weight: 600;
@@ -496,13 +483,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .sub {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.2;
   }
   .spin-wrap {
     display: grid;
@@ -512,31 +493,64 @@
   }
   .searchbox {
     position: relative;
+    flex: 1;
+    min-width: 0;
   }
   .filters-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
+    position: relative;
     flex: none;
-    height: 22px;
-    padding: 0 6px;
+  }
+  .filters-btn.on {
+    color: var(--selection-edge);
+  }
+  .fcount {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    min-width: 14px;
+    padding: 0 3px;
+    border-radius: var(--radius-pill);
+    background: var(--action-primary);
+    color: var(--action-primary-text);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 14px;
+    text-align: center;
+  }
+  .quick-pop {
+    position: absolute;
+    z-index: 5;
+    top: calc(100% + 4px);
+    right: 0;
+    min-width: 180px;
+    padding: var(--space-1);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-overlay);
+    box-shadow: var(--overlay-shadow);
+  }
+  .pop-item {
+    display: block;
+    width: 100%;
+    min-height: 32px;
+    padding: 4px 10px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--text-secondary);
-    font-size: var(--text-xs);
-    cursor: pointer;
-  }
-  .filters-btn:hover,
-  .filters-btn.on {
     color: var(--text-primary);
-    background: color-mix(in srgb, var(--selection-edge) 18%, transparent);
+    text-align: start;
+  }
+  .pop-item:hover {
+    background: var(--action-quiet-hover);
+  }
+  .pop-item.on {
+    background: var(--selection-open);
+    font-weight: 600;
   }
   .search {
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    margin: 0 var(--space-3) var(--space-2);
     padding: 0 6px 0 10px;
     height: 32px;
     border: 1px solid var(--border-default);
@@ -562,7 +576,7 @@
     display: none;
   }
   .search input::placeholder {
-    color: var(--text-disabled);
+    color: var(--text-placeholder);
   }
   .clear {
     display: grid;
@@ -639,9 +653,8 @@
     -webkit-line-clamp: 2;
     line-clamp: 2;
     overflow: hidden;
-    font-size: var(--text-sm);
+    font-size: var(--text-preview);
     color: var(--text-secondary);
-    opacity: 0.85;
   }
   /* Compact: one line, no avatar or preview. */
   .row.compact {
@@ -683,6 +696,7 @@
     gap: 10px;
     margin: 0 var(--space-2);
     padding: 8px 10px 8px 22px;
+    font-size: var(--text-body);
     border-radius: var(--radius-md);
     cursor: default;
     user-select: none;
@@ -729,19 +743,6 @@
   .unread .dot {
     background: var(--data-unread);
   }
-  /* New mail stands out with its own surface, not only the dot. */
-  .row.unread {
-    background: var(--unread-surface);
-  }
-  .row.unread:hover {
-    background: var(--unread-surface-hover);
-  }
-  .row.unread.open {
-    background: var(--selection-open);
-  }
-  .row.unread.open:hover {
-    background: var(--selection-open-hover);
-  }
   .line1,
   .line2 {
     display: flex;
@@ -780,10 +781,6 @@
     font-weight: 600;
     color: var(--text-primary);
   }
-  .unread .date {
-    color: var(--data-unread);
-    font-weight: 600;
-  }
   .star {
     flex: none;
     display: grid;
@@ -795,7 +792,7 @@
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--text-disabled);
+    color: var(--text-secondary);
     opacity: 0;
     transition:
       opacity var(--dur-fast) var(--ease),
