@@ -12,11 +12,11 @@ const FILE_SUFFIXES = new Set([
   "svg", "html", "htm", "exe", "msi", "mp3", "mp4", "json", "xml", "js", "css", "rtf", "md", "py", "ts",
 ]);
 
-// Zero-width, soft hyphen, word joiner, BOM and bidi controls.
-const HIDDEN_CHARS = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u00AD]/g;
+// All Unicode format characters (zero-width, bidi controls, U+206A-206F, BOM...) plus the soft hyphen.
+const HIDDEN_CHARS = /[\p{Cf}\u00AD]/gu;
 
 const URL_TEXT =
-  /^(?:https?:\/\/)?((?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,}\.?)(?::\d+)?(?:[/?#]\S*)?$/iu;
+  /^(?:https?:\/\/)?((?:[\p{L}\p{N}\p{M}](?:[\p{L}\p{N}\p{M}-]*[\p{L}\p{N}\p{M}])?\.)+\p{L}{2,}\.?)(?::\d+)?(?:[/?#]\S*)?$/iu;
 
 export interface ShownHost {
   /** Lowercase ASCII (punycode) host without trailing dot. */
@@ -28,7 +28,7 @@ export interface ShownHost {
 /** Host of text that looks like a URL/domain (scheme optional), or null. */
 export function shownHostFromText(text: string): ShownHost | null {
   const trimmed = text.trim();
-  const cleaned = trimmed.replace(HIDDEN_CHARS, "").trim();
+  const cleaned = trimmed.replace(HIDDEN_CHARS, "").trim().normalize("NFC");
   const hidden = text.replace(HIDDEN_CHARS, "").length !== text.length;
   const m = URL_TEXT.exec(cleaned);
   if (!m) return null;
@@ -36,7 +36,7 @@ export function shownHostFromText(text: string): ShownHost | null {
   const tld = host.slice(host.lastIndexOf(".") + 1);
   if (FILE_SUFFIXES.has(tld) && !/^https?:\/\//i.test(cleaned) && !host.startsWith("www.")) return null;
   try {
-    host = new URL("http://" + host).hostname;
+    host = new URL("http://" + host.normalize("NFC")).hostname;
   } catch {
     return null;
   }
@@ -83,19 +83,28 @@ export function assessLink(href: string, visibleText: string): LinkAssessment {
   return { safe: true };
 }
 
+export interface LabelImage {
+  getAttribute(name: string): string | null;
+}
+
 export interface LabelSource {
   innerText?: string;
   textContent?: string | null;
-  querySelectorAll(selector: string): ArrayLike<{ getAttribute(name: string): string | null }>;
+  querySelectorAll(selector: string): ArrayLike<LabelImage>;
 }
 
-/** Rendered label of an anchor: innerText plus the alt text of images inside (alt only when no text). */
-export function labelOf(a: LabelSource): string {
+/**
+ * Rendered label of an anchor: its rendered text when there is any; otherwise the alt text of the
+ * images actually rendered (isRendered rejects display:none, visibility:hidden, zero-size images).
+ */
+export function labelOf(a: LabelSource, isRendered?: (img: LabelImage) => boolean): string {
   const text = (a.innerText ?? a.textContent ?? "").trim();
-  const alts = Array.from(a.querySelectorAll("img"))
+  if (text) return text;
+  return Array.from(a.querySelectorAll("img"))
+    .filter((i) => isRendered?.(i) ?? true)
     .map((i) => (i.getAttribute("alt") ?? "").trim())
-    .filter(Boolean);
-  return [text, ...alts].filter(Boolean).join(" ");
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** Click gate: opens safe links at once; deceptive ones wait for confirm(). */

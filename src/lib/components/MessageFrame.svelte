@@ -93,6 +93,14 @@
   let guardCleanup: (() => void) | null = null;
   let earlyRaf = 0;
 
+  // Only images that are actually painted contribute alt text (the frame CSS hides src-less images).
+  function imgRendered(img: Element): boolean {
+    const style = img.ownerDocument.defaultView?.getComputedStyle(img);
+    if (style && (style.display === "none" || style.visibility === "hidden")) return false;
+    const r = img.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+
   function installLinkGuards(doc: Document) {
     if (guardedDoc === doc) return;
     guardCleanup?.();
@@ -106,7 +114,7 @@
         doc.getElementById(href.slice(1))?.scrollIntoView();
         return;
       }
-      gate.handle(a.href, labelOf(a as unknown as Parameters<typeof labelOf>[0]));
+      gate.handle(a.href, labelOf(a as unknown as Parameters<typeof labelOf>[0], imgRendered as Parameters<typeof labelOf>[1]));
       pending = gate.pending;
     };
     // Show the real destination on hover (delegated from the parent; the frame runs no scripts).

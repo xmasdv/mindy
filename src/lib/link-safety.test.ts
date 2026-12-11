@@ -133,7 +133,19 @@ const anchor = (innerText: string, alts: (string | null)[] = []) => ({
 describe("labelOf", () => {
   it("uses rendered text", () => expect(labelOf(anchor("  paypal.com "))).toBe("paypal.com"));
   it("falls back to alt text when no text", () => expect(labelOf(anchor("", ["paypal.com"]))).toBe("paypal.com"));
-  it("appends alt text to text", () => expect(labelOf(anchor("Ir", ["paypal.com", null, " "]))).toBe("Ir paypal.com"));
+  it("uses only rendered text when present, ignoring alt", () => expect(labelOf(anchor("Ir", ["paypal.com"]))).toBe("Ir"));
+  it("skips images that are not rendered", () => {
+    const a = {
+      innerText: "",
+      querySelectorAll: () => [
+        { getAttribute: () => "hidden.example" },
+        { getAttribute: () => "shown.example" },
+      ],
+    };
+    expect(labelOf(a, (i) => i.getAttribute("alt") === "shown.example")).toBe("shown.example");
+    expect(labelOf(a, () => false)).toBe("");
+  });
+  it("joins alts of several rendered images", () => expect(labelOf(anchor("", ["a", null, " b "]))).toBe("a b"));
   it("falls back to textContent without innerText", () => {
     expect(labelOf({ textContent: " x.com ", querySelectorAll: () => [] })).toBe("x.com");
   });
@@ -144,6 +156,18 @@ describe("labelOf", () => {
 });
 
 describe("createLinkGate", () => {
+  it("does not let image metadata cancel a visible host warning", () => {
+    const open = vi.fn();
+    const gate = createLinkGate(open);
+    gate.handle("https://destination.example", labelOf(anchor("https://shown.example", ["icon"])));
+    expect(open).not.toHaveBeenCalled();
+    expect(gate.pending?.realHost).toBe("destination.example");
+  });
+  it("checks displayed hosts with combining marks or invisible format characters", () => {
+    for (const shown of ["https://cafe\u0301.example", "https://sho\u206An.example"]) {
+      warns("https://destination.example", shown);
+    }
+  });
   it("opens safe links immediately", () => {
     const open = vi.fn();
     const g = createLinkGate(open);
