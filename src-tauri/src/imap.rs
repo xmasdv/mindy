@@ -280,6 +280,13 @@ pub fn apply_special_folders(folders: &mut [Folder], mapping: &crate::model::Spe
             }
         }
     }
+    // The contested path itself serves no role at all, neither the manual
+    // ones nor one the server flagged or its name suggests.
+    for (_, path) in &conflicted {
+        for f in folders.iter_mut().filter(|f| &f.path == path && f.role.as_deref() != Some("inbox")) {
+            f.role = None;
+        }
+    }
     for role in crate::model::SPECIAL_ROLES {
         if conflicted.iter().any(|(r, _)| *r == role) {
             continue;
@@ -400,6 +407,9 @@ pub async fn empty_folder<S: crate::drafts::Stream>(
     expected_validity: u32,
     mapping: &crate::model::SpecialFolders,
 ) -> AppResult<u32> {
+    if mapping.conflicts().iter().any(|(_, path)| path == folder) {
+        return Err(AppError::Invalid("This folder is assigned to more than one special role; fix Carpetas especiales first".into()));
+    }
     let folders = list_folders_mapped(session, mapping).await?;
     let role = folders.iter().find(|f| f.path == folder).and_then(|f| f.role.as_deref());
     if !can_empty(role) {
@@ -2288,6 +2298,40 @@ mod special_folder_tests {
         assert_eq!(result.unwrap(), 2);
         assert_eq!(commands.iter().filter(|c| c.starts_with("SELECT")).count(), 2);
         assert!(commands.iter().any(|c| c == "EXPUNGE"));
+    }
+
+    #[tokio::test]
+    async fn server_trash_cannot_be_emptied_when_its_path_has_conflicting_manual_roles() {
+        let mut both = mapping("drafts", "Trash");
+        assert!(both.set("sent", Some("Trash".into())));
+        let (result, commands) = empty_with("UIDPLUS", "Trash", 5, &both).await;
+        assert!(result.is_err(), "{result:?}");
+        assert!(!commands.iter().any(|c| c.starts_with("SELECT")
+            || c.contains("STORE") || c.contains("EXPUNGE")), "{commands:?}");
+    }
+
+    #[tokio::test]
+    async fn delete_does_not_use_a_trash_whose_path_has_conflicting_manual_roles() {
+        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let mut both = mapping("drafts", "Trash");
+        assert!(both.set("sent", Some("Trash".into())));
+        for folder in ["INBOX", "Trash"] {
+            let (result, commands) = delete_transcript_in(folder, "MOVE UIDPLUS", list, &both).await;
+            assert!(matches!(result, Err(AppError::SpecialFolderMissing(ref r)) if r == "trash"), "{folder}: {result:?}");
+            assert!(!commands.iter().any(|c| c.contains("MOVE") && c.starts_with("UID") || c.contains("STORE") || c.contains("EXPUNGE") || c.contains("COPY") || c.starts_with("SELECT")), "{commands:?}");
+        }
+    }
+
+    #[test]
+    fn a_contested_path_keeps_no_detected_role_while_other_paths_keep_theirs() {
+        let mut list = vec![folder("INBOX", Some("inbox")), folder("Trash", Some("trash")), folder("Spam", Some("junk")), folder("Entwürfe", Some("drafts"))];
+        let mut both = mapping("drafts", "Trash");
+        assert!(both.set("sent", Some("Trash".into())));
+        apply_special_folders(&mut list, &both);
+        assert_eq!(list[1].role, None);
+        assert_eq!(list[2].role.as_deref(), Some("junk"));
+        assert_eq!(list[0].role.as_deref(), Some("inbox"));
+        assert_eq!(list[3].role, None, "the contested drafts role is unresolved, not given to another folder");
     }
 
     #[tokio::test]
