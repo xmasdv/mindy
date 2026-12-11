@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DiscoveredSettings } from "./autodiscover";
+import type { DeleteOutcome } from "./delete-confirm";
 import type {
   Account,
   Identity,
@@ -123,6 +124,8 @@ export const api = {
   /** Searches every account at once (newest first, at most 200). Server-side each time; failures are per account. */
   searchAll: (query: string, filters: SearchFilters, scope: SearchScope) =>
     call<UnifiedPage>("search_all", { query, filters, scope }),
+  /** Windows taskbar overlay badge with the unread total (0 clears it; no-op elsewhere). */
+  setTaskbarBadge: (count: number) => call<null>("set_taskbar_badge", { count }),
   getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
   setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
   /** The sender's brand logo as a data URI (null: none, lookups off, or unusable address). */
@@ -159,8 +162,14 @@ export const api = {
   /** `expectedUidValidity`: the generation of the source list; the server refuses another one. */
   moveAcrossAccounts: (sourceAccountId: string, sourceFolder: string, uids: number[], expectedUidValidity: number, targetAccountId: string, targetFolder: string) =>
     call<MoveResult[]>("move_across_accounts", { sourceAccountId, sourceFolder, uids, expectedUidValidity, targetAccountId, targetFolder }),
-  deleteMessages: (accountId: string, folder: string, uids: number[]) =>
-    call<null>("delete_messages", { accountId, folder, uids }),
+  /** Resolves to what the server really did: moved to Trash, or removed for good. */
+  /** `allowPermanent` is only true after the user confirmed: without it the server refuses to delete for good. */
+  /** A permanent delete also needs `expectedUidValidity` (the generation the UIDs were listed under). */
+  deleteMessages: (accountId: string, folder: string, uids: number[], allowPermanent = false, expectedUidValidity: number | null = null) =>
+    call<DeleteOutcome | null>("delete_messages", { accountId, folder, uids, allowPermanent, expectedUidValidity }),
+  /** Es spam (move to Junk, mark read, $Junk when allowed) or No es spam (back to INBOX, $NotJunk). */
+  reportSpam: (accountId: string, folder: string, uids: number[], expectedUidValidity: number, spam: boolean) =>
+    call<null>("report_spam", { accountId, folder, uids, expectedUidValidity, spam }),
   sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
   saveAttachment: (accountId: string, folder: string, uid: number, index: number) =>
     call<string | null>("save_attachment", { accountId, folder, uid, index }),

@@ -22,6 +22,7 @@ pub mod paging;
 pub mod preview;
 pub mod rules;
 pub mod sanitize;
+pub mod taskbar_badge;
 pub mod search;
 pub mod signature_images;
 pub mod signatures;
@@ -29,6 +30,7 @@ pub mod smtp;
 pub mod shell;
 pub mod state;
 pub mod store;
+mod tls;
 pub mod trusted;
 pub mod unified;
 pub mod watch;
@@ -245,6 +247,7 @@ pub fn run() {
             commands::set_language,
             commands::get_notifications_enabled,
             commands::set_notifications_enabled,
+            commands::set_taskbar_badge,
             commands::get_notification_sound,
             commands::get_sender_logo,
             commands::get_brand_logos_enabled,
@@ -263,6 +266,7 @@ pub fn run() {
             commands::move_messages,
             commands::move_across_accounts,
             commands::delete_messages,
+            commands::report_spam,
             commands::send_message,
             commands::save_attachment,
             commands::open_attachment,

@@ -3,16 +3,19 @@
 // while the server answers; it can be switched off and erased in Settings.
 import { api, errorMessage, onMailEvents, PAGE_SIZE } from "./api";
 import { selectRow } from "./selection";
-import { actionRows, clampSeconds, deleteNeedsConfirm, deleteSummary, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
+import { actionRows, clampSeconds, deleteSummary, filterMessages, parseReading, type FilterableMessage, type QuickFilter, type ReadingSettings } from "./list-actions";
 import { resumedDraft } from "./drafts";
 import { hasCriteria } from "./search-all";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { crossMoveProgress, crossMoveSummary, tallyResults, targetLabel, emptyTally } from "./move-targets";
 import { inOrder } from "./accounts-settings";
+import { deleteToastText, isConfirmPermanent, isStaleFolder, needsPermanentConfirm, resolveOutcome } from "./delete-confirm";
+import { spamToastText } from "./spam";
 import { toasts } from "./toast.svelte";
 import { SIGNATURE_UNDO_SECONDS } from "./signatures";
 import { OPEN_PROGRESS_BYTES } from "./attachment-open";
 import { tr } from "#lib/locale.svelte";
+import { BADGE_KEY, createBadgeSync, parseBadgeSetting } from "./taskbar-badge";
 import { folderForRole, RolePromptCancelled, withRolePrompt } from "./special-folders";
 import type { SpecialFolders, SpecialRole } from "./types";
 import type {
@@ -38,6 +41,9 @@ import type {
 } from "./types";
 import { applyWatcherStatus } from "./types";
 
+/** Messages of one folder of one account, as the list resolved them (UIDs only mean something there). */
+interface DeleteGroup { accountId: string; folder: string; uids: number[]; rows: number[]; validity: number | null }
+
 export type UnifiedView = "all" | "unseen" | "flagged" | "search";
 
 interface Location {
@@ -53,6 +59,14 @@ function byNewest(a: MessageSummary, b: MessageSummary): number {
 }
 
 const READING_KEY = "mindy.ui.reading";
+
+function loadTaskbarBadge(): boolean {
+  try {
+    return parseBadgeSetting(localStorage.getItem(BADGE_KEY));
+  } catch {
+    return true;
+  }
+}
 
 function loadReading(): ReadingSettings {
   try {
@@ -127,6 +141,15 @@ class MailStore {
   reading = $state<ReadingSettings>(loadReading());
   private readTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** Show the unread total on the taskbar icon (a UI setting kept in localStorage). */
+  taskbarBadge = $state(loadTaskbarBadge());
+  private badgeSync = createBadgeSync((count) => api.setTaskbarBadge(count));
+
+  /** Pushes the unified unread total to the taskbar badge (debounced; call after counts or the setting change). */
+  syncTaskbarBadge() {
+    this.badgeSync.update(this.unifiedUnseen, this.taskbarBadge);
+  }
+
   selectedRows = $state<number[]>([]);
   selectionAnchor = $state<number | null>(null);
   batchBusy = $state(false);
@@ -164,6 +187,8 @@ class MailStore {
   private listToken = 0;
   /** UIDVALIDITY of the folder list on screen, sent back when opening a message. */
   private listValidity: number | null = null;
+  /** Bumped on every list replacement: an optimistic rollback only runs on the very list it was made on. */
+  private listRevision = 0;
   /** UIDVALIDITY of the folder list on screen (for the notification buttons). */
   get loadedValidity(): number | null {
     return this.listValidity;
@@ -240,6 +265,16 @@ class MailStore {
     this.selectionAnchor = null;
   }
 
+  setTaskbarBadge(enabled: boolean) {
+    this.taskbarBadge = enabled;
+    this.syncTaskbarBadge();
+    try {
+      localStorage.setItem(BADGE_KEY, String(enabled));
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
   setReading(next: Partial<ReadingSettings>) {
     this.reading = { mode: next.mode ?? this.reading.mode, seconds: clampSeconds(next.seconds ?? this.reading.seconds) };
     try {
@@ -288,7 +323,9 @@ class MailStore {
 
   /** Identifies the list on screen, to drop results that arrive after it changed. */
   private viewKey() {
-    return this.unified ? `unified:${this.unifiedView}` : this.current ? `${this.current.accountId}\u0000${this.current.folder}` : "";
+    if (this.unified) return `unified:${this.unifiedView}`;
+    // Folder search is another list than the folder itself.
+    return this.current ? `${this.current.accountId}\u0000${this.current.folder}${this.searchActive ? "\u0000search" : ""}` : "";
   }
 
   private tagRows(list: MessageSummary[]): MessageSummary[] {
@@ -346,6 +383,7 @@ class MailStore {
       if (!this.accounts.some((a) => a.id === accountId)) return;
       const known = (this.status[accountId] ??= {});
       for (const r of results) known[r.path] = r;
+      this.syncTaskbarBadge();
     } catch {
       /* the next event or refresh tries again */
     }
@@ -437,6 +475,7 @@ class MailStore {
     try {
       const list = await api.listFolders(accountId);
       this.folders[accountId] = list;
+      this.dropJunkImageDetails(accountId);
       void this.refreshStatus(
         accountId,
         list.filter((f) => f.selectable).map((f) => f.path).slice(0, 60),
@@ -447,6 +486,25 @@ class MailStore {
       return [];
     } finally {
       this.foldersLoading[accountId] = false;
+    }
+  }
+
+  /**
+   * A body fetched with remote images allowed must not outlive its folder becoming Junk
+   * (a changed mapping or a refreshed list): drop it, and refetch it if it is the open one.
+   */
+  private dropJunkImageDetails(accountId: string) {
+    let reopen = false;
+    for (const [key, detail] of [...this.detailCache]) {
+      const [id, folder] = key.split("\u0000");
+      if (id !== accountId || detail.remoteImages !== "shown" || this.folderRole(id, folder) !== "junk") continue;
+      this.detailCache.delete(key);
+      const loc = this.activeLocation;
+      if (this.detail && loc && key === this.cacheKey(loc.accountId, loc.folder, this.detail.uid)) reopen = true;
+    }
+    if (reopen && this.openUid !== null) {
+      this.detail = null;
+      void this.open(this.openUid);
     }
   }
 
@@ -507,6 +565,7 @@ class MailStore {
       if (id === accountId && inTree(path)) this.detailCache.delete(key);
     }
     if (!this.unified && this.current?.accountId === accountId && inTree(this.current.folder)) {
+      this.pendingState = null; // a pending permanent-delete prompt belongs to the list it came from
       this.current = null;
       this.searchActive = false;
       this.searchQuery = "";
@@ -597,6 +656,7 @@ class MailStore {
     delete this.folders[accountId];
     delete this.recipientMemory[accountId];
     delete this.status[accountId];
+    this.syncTaskbarBadge();
     delete this.expanded[accountId];
     for (const key of [...this.detailCache.keys()]) {
       if (key.startsWith(`${accountId}\u0000`)) this.detailCache.delete(key);
@@ -615,6 +675,7 @@ class MailStore {
         }
       }
     } else if (this.current?.accountId === accountId) {
+      this.pendingState = null; // a pending permanent-delete prompt belongs to the list it came from
       this.current = null;
       this.resetList();
       const next = this.accounts[0];
@@ -631,6 +692,7 @@ class MailStore {
     this.selectionAnchor = null;
     this.quickFilter = "all";
     this.cancelPointerMove();
+    this.listRevision++;
     this.messages = [];
     this.total = 0;
     this.page = 0;
@@ -652,6 +714,7 @@ class MailStore {
     this.unified = true;
     this.unifiedView = "search";
     this.allSearch = { query: q, filters: { ...filters }, scope };
+    this.pendingState = null; // a pending permanent-delete prompt belongs to the list it came from
     this.current = null;
     this.resetList();
     this.searchActive = true;
@@ -668,6 +731,7 @@ class MailStore {
     this.allSearch = null;
     this.unified = true;
     this.unifiedView = view;
+    this.pendingState = null; // a pending permanent-delete prompt belongs to the list it came from
     this.current = null;
     this.searchActive = false;
     this.searchQuery = "";
@@ -678,6 +742,7 @@ class MailStore {
 
   async selectFolder(accountId: string, folder: string) {
     this.unified = false;
+    this.pendingState = null; // a pending permanent-delete prompt belongs to the list it came from
     this.current = { accountId, folder };
     this.searchActive = false;
     this.searchQuery = "";
@@ -696,6 +761,7 @@ class MailStore {
   }
 
   private adoptCached(rows: MessageSummary[]) {
+    this.listRevision++;
     this.messages = rows;
     this.total = rows.length;
     this.page = 0;
@@ -762,6 +828,7 @@ class MailStore {
       const stale = failed.length && !searching ? await this.cachedInboxes(failed, this.unifiedView) : [];
       if (token !== this.listToken) return;
       const wasCached = new Set(this.messages.filter((m) => m.cached).map((m) => this.rowId(m)));
+      this.listRevision++;
       this.messages = this.tagRows([...page.messages, ...stale].sort(byNewest));
       if (wasCached.size) this.dropStaleSelection(wasCached);
       // A message that was open live but is only cached now (its account failed) must not stay readable.
@@ -835,6 +902,7 @@ class MailStore {
       const wasCached = new Set(this.messages.filter((m) => m.cached).map((m) => this.rowId(m)));
       this.listValidity = newValidity;
       this.rememberRecipients(loc.accountId, page.messages);
+      this.listRevision++;
       this.messages = [...page.messages].sort(byNewest);
       // UIDs of another folder generation (or of cached rows) mean other messages: nothing carries over.
       if (generationChanged) {
@@ -845,6 +913,7 @@ class MailStore {
       }
       this.total = page.total;
       this.page = 0;
+      if (this.searchActive) this.pendingState = null; // leaving folder search: another list
       this.searchActive = false;
       this.keepCursorValid();
     } catch (e) {
@@ -896,6 +965,7 @@ class MailStore {
     this.searchQuery = q;
     this.searchActive = true;
     this.listLoading = true;
+    this.pendingState = null; // entering folder search: another list
     this.listError = null;
     this.syncError = null;
     try {
@@ -903,12 +973,14 @@ class MailStore {
       if (token !== this.listToken) return;
       this.listValidity = page.uidValidity ?? this.listValidity;
       this.rememberRecipients(loc.accountId, page.messages);
+      this.listRevision++;
       this.messages = [...page.messages].sort(byNewest);
       this.total = page.total;
       this.keepCursorValid();
     } catch (e) {
       if (token !== this.listToken) return;
       this.listError = errorMessage(e);
+      this.listRevision++;
       this.messages = [];
     } finally {
       if (token === this.listToken) this.listLoading = false;
@@ -927,6 +999,7 @@ class MailStore {
       return;
     }
     this.searchActive = false;
+    this.pendingState = null; // leaving folder search: another list
     this.searchQuery = "";
     this.selectedRows = [];
     this.selectionAnchor = null;
@@ -996,14 +1069,17 @@ class MailStore {
   }
 
   private selectedGroups(rows = this.selectedRows) {
-    const groups: { accountId: string; folder: string; uids: number[]; rows: number[]; validity: number | null }[] = [];
+    const groups: DeleteGroup[] = [];
     for (const row of rows) {
       const message = this.find(row);
       const loc = this.locationOf(message);
       if (!message || message.cached || !loc) continue;
-      let group = groups.find((g) => g.accountId === loc.accountId && g.folder === loc.folder);
       // The generation of the list the row came from (unified rows carry their own).
-      if (!group) groups.push((group = { ...loc, uids: [], rows: [], validity: message.uidValidity ?? (message.accountId ? null : this.listValidity) }));
+      // Rows read under different generations never share a group: each UID is only
+      // ever sent with the generation it was listed under.
+      const validity = message.uidValidity ?? (message.accountId ? null : this.listValidity);
+      let group = groups.find((g) => g.accountId === loc.accountId && g.folder === loc.folder && g.validity === validity);
+      if (!group) groups.push((group = { ...loc, uids: [], rows: [], validity }));
       group.uids.push(message.uid);
       group.rows.push(row);
     }
@@ -1060,44 +1136,84 @@ class MailStore {
     }
   }
 
-  /** Rows waiting for the "delete permanently" confirmation. */
-  pendingDelete = $state<number[] | null>(null);
+  /**
+   * The "delete permanently" confirmation: the rows shown, the view they came from and the exact
+   * targets (account, folder, UIDs). Confirming deletes those targets and nothing else.
+   */
+  private pendingState = $state<{ rows: number[]; view: string; groups: DeleteGroup[] } | null>(null);
+
+  /** Rows waiting for confirmation; null (and discarded) once the list moved away from where they came from. */
+  get pendingDelete(): number[] | null {
+    const pending = this.pendingState;
+    return pending && pending.view === this.viewKey() ? pending.rows : null;
+  }
+
+  set pendingDelete(value: null) {
+    this.pendingState = value;
+  }
+
+  private askPermanent(view: string, groups: DeleteGroup[]) {
+    this.pendingState = { rows: groups.flatMap((g) => g.rows), view, groups };
+  }
 
   /**
    * Delete key / context menu / toolbar: acts on the whole selection when `row` is part of it
    * (or there is no row), else on that row. Permanent deletes (inside Trash) ask first.
    */
-  requestDelete(row: number | null = null) {
-    const rows = row === null ? [...this.selectedRows] : actionRows(row, this.selectedRows);
+  requestDelete(row: number | null = null, only = false) {
+    const rows = row === null ? [...this.selectedRows] : only ? [row] : actionRows(row, this.selectedRows);
     const groups = this.selectedGroups(rows);
     if (!groups.length) return;
-    if (rows.length === 1) {
-      void this.deleteMessage(rows[0]);
+    // Inside the resolved Trash a delete is permanent: always ask first, even for one message.
+    if (needsPermanentConfirm(groups.map((g) => this.folderRole(g.accountId, g.folder)))) {
+      this.askPermanent(this.viewKey(), groups);
       return;
     }
-    if (deleteNeedsConfirm(groups.map((g) => this.folders[g.accountId]?.find((f) => f.path === g.folder)?.role))) {
-      this.pendingDelete = groups.flatMap((g) => g.rows);
-      return;
-    }
-    void this.deleteRows(rows);
+    if (rows.length === 1) void this.deleteMessage(rows[0]);
+    else void this.deleteRows(rows);
+  }
+
+  /** The resolved role of a loaded folder (null when it has none or is not loaded). */
+  folderRole(accountId: string, folder: string): string | null {
+    return this.folders[accountId]?.find((f) => f.path === folder)?.role ?? null;
+  }
+
+  /** The folder role of a list row (the open message's folder for the reader). */
+  roleOfRow(row: number | null): string | null {
+    const loc = this.locationOf(this.find(row));
+    return loc ? this.folderRole(loc.accountId, loc.folder) : null;
   }
 
   async confirmDelete() {
-    const rows = this.pendingDelete;
-    this.pendingDelete = null;
-    if (rows?.length) await this.deleteRows(rows);
+    const pending = this.pendingState;
+    this.pendingState = null;
+    // A prompt whose list is gone is dropped; the targets are never re-resolved against another view.
+    if (!pending?.rows.length || pending.view !== this.viewKey()) return;
+    await this.deleteRows(pending.rows, true, pending.groups, pending.view);
+  }
+
+  /** True while this row still is the very message of the target (same account, folder and UID). */
+  private rowIsTarget(row: number, g: DeleteGroup): boolean {
+    const m = this.find(row);
+    const loc = this.locationOf(m);
+    return !!m && !!loc && loc.accountId === g.accountId && loc.folder === g.folder && m.uid === g.uids[g.rows.indexOf(row)];
   }
 
   /** Deletes the given rows (moves to Trash, or deletes for good inside Trash). */
-  async deleteRows(rows: number[]) {
-    const view = this.viewKey();
+  async deleteRows(rows: number[], allowPermanent = false, targets?: DeleteGroup[], originView?: string) {
+    const view = originView ?? this.viewKey();
+    if (this.viewKey() !== view) return;
+    // The generation and revision of the list the UIDs come from, captured before any await.
+    const listGen = this.listValidity;
+    const revision = this.listRevision;
+    const needConfirm: DeleteGroup[] = [];
     const wasOpen = this.openUid;
     const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
     let deleted = 0;
     let failed = 0;
-    let permanent = false;
+    let permanentCount = 0;
     let cancelled = false;
-    for (const g of this.selectedGroups(rows)) {
+    for (const g of targets ?? this.selectedGroups(rows)) {
       // Deleting needs a Trash: ask before anything leaves the list. Inside Trash it deletes for good.
       const inTrash = this.folders[g.accountId]?.find((f) => f.path === g.folder)?.role === "trash";
       if (!inTrash && !(await this.ensureRole(g.accountId, "trash", false))) {
@@ -1105,28 +1221,50 @@ class MailStore {
         continue;
       }
       if (this.viewKey() !== view) return;
-      const removed = g.rows.map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
+      // Every delete (to Trash or for good) is bound to the folder generation the UIDs were listed under.
+      if (g.validity === null) {
+        failed += g.uids.length;
+        toasts.error(tr("Could not confirm that the messages are still the same ones; refresh the list and try again. Nothing was deleted.", "No se pudo confirmar que sean los mismos mensajes; actualiza la lista e inténtalo de nuevo. No se eliminó nada."));
+        if (this.viewKey() === view) void this.loadList();
+        continue;
+      }
+      const removed = g.rows.filter((row) => this.rowIsTarget(row, g)).map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
       this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
       try {
-        await this.withRole(g.accountId, () => api.deleteMessages(g.accountId, g.folder, g.uids));
+        const result = await this.withRole(g.accountId, () => api.deleteMessages(g.accountId, g.folder, g.uids, allowPermanent, g.validity));
         g.uids.forEach((uid) => this.detailCache.delete(this.cacheKey(g.accountId, g.folder, uid)));
         void this.refreshStatus(g.accountId, [g.folder]);
         deleted += g.uids.length;
-        permanent ||= this.folders[g.accountId]?.find((f) => f.path === g.folder)?.role === "trash";
+        // What the server really did decides the message, not where we thought the folder was.
+        if (resolveOutcome(result, inTrash) === "deleted") permanentCount += g.uids.length;
       } catch (e) {
-        for (const r of [...removed].reverse()) this.restoreLocal(view, r);
+        for (const r of [...removed].reverse()) this.restoreLocal(view, r, revision, listGen);
         if (e instanceof RolePromptCancelled) {
           cancelled = true;
           continue;
         }
+        // The server decided this would delete for good: nothing changed, ask the user.
+        if (isConfirmPermanent(e)) {
+          // Only if the list was not refreshed into another generation meanwhile (its UIDs would mean other messages).
+          if (this.unified || this.listValidity === listGen) needConfirm.push(g);
+          continue;
+        }
         failed += g.uids.length;
+        // The folder was recreated since the list was read: nothing was deleted; show the real list.
+        if (isStaleFolder(e) && this.viewKey() === view) void this.loadList();
         toasts.error(tr(`Could not delete messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron eliminar los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
       }
     }
     if (this.viewKey() === view && wasOpen !== null && this.openUid === null && !this.find(wasOpen)) this.openNeighbour(openIndex);
+    if (needConfirm.length && this.viewKey() === view) this.askPermanent(view, needConfirm);
     if (cancelled) toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
     if (deleted) {
-      const text = deleteSummary(deleted, failed, permanent);
+      const trashedCount = deleted - permanentCount;
+      const text = permanentCount && trashedCount
+        ? { en: `${trashedCount} messages moved to Trash; ${permanentCount} deleted permanently`, es: `${trashedCount} mensajes movidos a la papelera; ${permanentCount} eliminados permanentemente` }
+        : deleted === 1 && !failed
+          ? deleteToastText(permanentCount ? "deleted" : "trashed", 1)
+          : deleteSummary(deleted, failed, permanentCount > 0);
       if (failed) toasts.info(tr(text.en, text.es));
       else toasts.success(tr(text.en, text.es));
     }
@@ -1136,6 +1274,57 @@ class MailStore {
   async composeFor(row: number, mode: "reply" | "replyAll" | "forward") {
     if (this.openUid !== row || !this.detail) await this.open(row);
     if (this.openUid === row && this.detail) this.startCompose(mode);
+  }
+
+  /**
+   * Es spam / No es spam on rows: Es spam acts on rows outside Junk (moves to the resolved
+   * Junk, asking for it when unknown), No es spam on rows in Junk (back to INBOX). The
+   * backend marks read / sets the keywords only when the server allows it.
+   */
+  async reportSpam(spam: boolean, rows = this.selectedRows) {
+    if (this.batchBusy || this.specialBusy) return;
+    const view = this.viewKey();
+    const wasOpen = this.openUid;
+    const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
+    const groups = this.selectedGroups([...rows]).filter((g) => (this.folderRole(g.accountId, g.folder) === "junk") !== spam);
+    if (!groups.length) return;
+    const listGen = this.listValidity;
+    const revision = this.listRevision;
+    this.specialBusy = true;
+    let done = 0;
+    try {
+      for (const g of groups) {
+        if (spam && !(await this.ensureRole(g.accountId, "junk", false))) {
+          toasts.info(tr("Nothing was moved: no Junk folder was chosen.", "No se movió nada: no se eligió la carpeta de correo no deseado."));
+          continue;
+        }
+        if (this.viewKey() !== view) return;
+        if (g.validity === null) {
+          toasts.error(tr("The folder list is out of date. Refresh it and try again.", "La lista de la carpeta está desactualizada. Actualízala e inténtalo de nuevo."));
+          continue;
+        }
+        const validity = g.validity;
+        const removed = g.rows.map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
+        this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
+        try {
+          await this.withRole(g.accountId, () => api.reportSpam(g.accountId, g.folder, g.uids, validity, spam));
+          g.uids.forEach((uid) => this.detailCache.delete(this.cacheKey(g.accountId, g.folder, uid)));
+          void this.refreshStatus(g.accountId, [g.folder, ...(spam ? [] : ["INBOX"])]);
+          done += g.uids.length;
+        } catch (e) {
+          for (const r of [...removed].reverse()) this.restoreLocal(view, r, revision, listGen);
+          if (e instanceof RolePromptCancelled) continue;
+          toasts.error(tr(`Could not update messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron actualizar los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
+        }
+      }
+      if (this.viewKey() === view && wasOpen !== null && this.openUid === null && !this.find(wasOpen)) this.openNeighbour(openIndex);
+    } finally {
+      this.specialBusy = false;
+    }
+    if (done) {
+      const text = spamToastText(spam, done);
+      toasts.success(tr(text.en, text.es));
+    }
   }
 
   async moveToSpecial(role: "archive" | "junk", rows = this.selectedRows) {
@@ -1312,7 +1501,12 @@ class MailStore {
     if (summary && !defer) summary.seen = true; // optimistic: get_message marks read
 
     const key = this.cacheKey(loc.accountId, loc.folder, uid);
-    const cached = this.detailCache.get(key);
+    let cached = this.detailCache.get(key);
+    // Never serve a body fetched with images allowed for a folder that is Junk now.
+    if (cached && cached.remoteImages === "shown" && this.folderRole(loc.accountId, loc.folder) === "junk") {
+      this.detailCache.delete(key);
+      cached = undefined;
+    }
     if (cached) {
       this.detail = cached;
       this.detailLoading = false;
@@ -1499,33 +1693,74 @@ class MailStore {
     void this.open(row);
   }
 
-  private restoreLocal(view: string, removed: { message: MessageSummary; index: number }) {
+  /**
+   * Puts a removed row back after a failed action. With `listGen` (the list generation the row
+   * was read under) a folder list that moved to another generation is left as the server shows it:
+   * the old row's UID would mean another message there.
+   */
+  private restoreLocal(view: string, removed: { message: MessageSummary; index: number }, revision: number, listGen?: number | null) {
+    // The list was replaced meanwhile (refresh, search, folder change): it already shows what the
+    // server has. Putting a row from the old list back could pair its UID with another message.
+    if (revision !== this.listRevision) return;
+    if (listGen !== undefined && !this.unified && this.listValidity !== listGen) return;
+    // Unified rows carry their own generation: when the list now shows that folder under another
+    // one, the old row's UID would mean another message there.
+    if (this.unified && removed.message.accountId) {
+      const old = this.locationOf(removed.message);
+      const moved = this.messages.some((m) => {
+        const loc = this.locationOf(m);
+        return !!old && !!loc && loc.accountId === old.accountId && loc.folder === old.folder && (m.uidValidity ?? null) !== (removed.message.uidValidity ?? null);
+      });
+      if (moved) return;
+    }
     if (this.viewKey() !== view || this.messages.some((m) => this.rowId(m) === this.rowId(removed.message))) return;
     this.messages.splice(Math.min(removed.index, this.messages.length), 0, removed.message);
     this.total += 1;
   }
 
-  async deleteMessage(row: number) {
+  async deleteMessage(row: number, allowPermanent = false) {
     const m = this.find(row);
     const loc = this.locationOf(m);
     if (!loc || !m || m.cached) return;
+    // The target pair (uid, generation) is fixed now, before the first await: a refresh must not re-pair them.
+    const view = this.viewKey();
+    const uid = m.uid;
+    const listGen = this.listValidity;
+    const revision = this.listRevision;
+    const uidValidity = m.uidValidity ?? (m.accountId ? null : listGen);
+    const target: DeleteGroup = { accountId: loc.accountId, folder: loc.folder, uids: [uid], rows: [row], validity: uidValidity };
     const inTrashNow = this.folders[loc.accountId]?.find((f) => f.path === loc.folder)?.role === "trash";
     if (!inTrashNow && !(await this.ensureRole(loc.accountId, "trash", false))) {
       toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
       return;
     }
-    const view = this.viewKey();
-    const uid = m.uid;
+    // The row must still be that very message after the wait.
+    if (this.viewKey() !== view || !this.rowIsTarget(row, target)) return;
+    if (uidValidity === null) {
+      toasts.error(tr("Could not confirm that the message is still the same one; refresh the list and try again. Nothing was deleted.", "No se pudo confirmar que sea el mismo mensaje; actualiza la lista e inténtalo de nuevo. No se eliminó nada."));
+      void this.loadList();
+      return;
+    }
     const removed = this.removeLocal(row, true);
     if (!removed) return;
     try {
-      await this.withRole(loc.accountId, () => api.deleteMessages(loc.accountId, loc.folder, [uid]));
+      const result = await this.withRole(loc.accountId, () => api.deleteMessages(loc.accountId, loc.folder, [uid], allowPermanent, uidValidity));
       this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
       void this.refreshStatus(loc.accountId, [loc.folder]);
-      const inTrash = this.folders[loc.accountId]?.find((f) => f.path === loc.folder)?.role === "trash";
-      toasts.success(inTrash ? tr("Message deleted permanently", "Mensaje eliminado permanentemente") : tr("Moved to Trash", "Movido a la papelera"));
+      const text = deleteToastText(resolveOutcome(result, inTrashNow), 1);
+      toasts.success(tr(text.en, text.es));
     } catch (e) {
-      this.restoreLocal(view, removed);
+      this.restoreLocal(view, removed, revision, listGen);
+      if (isConfirmPermanent(e)) {
+        // Only while the list still is the one the message came from; the target is this exact message.
+        if (this.viewKey() === view && (this.unified || this.listValidity === listGen)) this.askPermanent(view, [target]);
+        return;
+      }
+      if (e instanceof RolePromptCancelled) {
+        toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
+        return;
+      }
+      if (isStaleFolder(e) && this.viewKey() === view) void this.loadList();
       toasts.error(tr(`Could not delete message: ${errorMessage(e)}`, `No se pudo eliminar el mensaje: ${errorMessage(e)}`));
     }
   }
@@ -1539,6 +1774,9 @@ class MailStore {
     if (target === loc.folder) return;
     const view = this.viewKey();
     const uid = m.uid;
+    // Captured before awaiting: a refreshed list of another generation must not get this row back.
+    const listGen = this.listValidity;
+    const revision = this.listRevision;
     const removed = this.removeLocal(row);
     if (!removed) return;
     try {
@@ -1548,7 +1786,7 @@ class MailStore {
       const name = this.folders[loc.accountId]?.find((f) => f.path === target);
       toasts.success(tr(`Moved to ${name ? folderLabel(name) : target}`, `Movido a ${name ? folderLabel(name) : target}`));
     } catch (e) {
-      this.restoreLocal(view, removed);
+      this.restoreLocal(view, removed, revision, listGen);
       toasts.error(tr(`Could not move message: ${errorMessage(e)}`, `No se pudo mover el mensaje: ${errorMessage(e)}`));
     }
   }

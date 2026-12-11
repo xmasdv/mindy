@@ -281,6 +281,7 @@ describe("open the next message after removing the open one", () => {
     mail.messages = [1, 2, 3].map((uid) => ({ uid, seen: true, flagged: false, subject: `m${uid}`, from: [], to: [], date: null, size: 0, hasAttachments: false } as never));
     mail.total = 3;
     mail.openUid = 2;
+    (mail as unknown as { listValidity: number | null }).listValidity = 5;
     const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openUid = row; });
     mail.folders = { ...mail.folders, a: [...(mail.folders.a ?? []), { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
@@ -297,6 +298,7 @@ describe("open the next message after removing the open one", () => {
     mail.messages = [1, 2].map((uid) => ({ uid, seen: true, flagged: false, subject: `m${uid}`, from: [], to: [], date: null, size: 0, hasAttachments: false } as never));
     mail.total = 2;
     mail.openUid = 2;
+    (mail as unknown as { listValidity: number | null }).listValidity = 5;
     const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openUid = row; });
     mail.folders = { ...mail.folders, a: [...(mail.folders.a ?? []), { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
@@ -376,9 +378,10 @@ describe("quick filters and list keys", () => {
     expect(flag).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 4], "flagged", true);
     expect(mail.messages.map((m) => m.flagged)).toEqual([true, true, true, true]);
     mail.folders = { ...mail.folders, a: [...(mail.folders.a ?? []), { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    mail.messages = mail.messages.map((m) => ({ ...m, uidValidity: 5 }));
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
     await mail.deleteRows([1, 2]);
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 2]);
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 2], false, 5);
     expect(mail.messages.map((m) => m.uid)).toEqual([3, 4]);
     expect(mail.total).toBe(2);
   });

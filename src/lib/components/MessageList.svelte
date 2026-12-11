@@ -6,6 +6,8 @@
   import { tr, currentLocale } from "#lib/locale.svelte";
   import type { MessageSummary } from "#lib/types";
   import { actionRows, listKeyAction, QUICK_FILTERS, type QuickFilter } from "#lib/list-actions";
+  import { permanentDeleteText } from "#lib/delete-confirm";
+  import { spamActions } from "#lib/spam";
   import Icon from "./Icon.svelte";
   import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
   import QuickFilters from "./QuickFilters.svelte";
@@ -122,6 +124,7 @@
       ...g.targets.map((t) => ({ label: t.label, icon: t.icon, run: () => void mail.moveSelected(t.accountId, t.path, rows) })),
     ]);
     const [row] = rows;
+    const spam = spamActions(rows.map((r) => mail.roleOfRow(r)));
     const ruleSeed = one && messages[0] ? seedFromMessage(messages[0], mail.current?.accountId ?? null) : null;
     return [
       { label: tr("Reply", "Responder"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "reply") },
@@ -132,7 +135,8 @@
         : { label: tr("Mark as read", "Marcar como leído"), icon: "check", separator: true, disabled: busy, run: () => void mail.setSelectedSeen(true, rows) },
       { label: allFlagged ? tr("Remove flag", "Quitar destacado") : tr("Flag", "Destacar"), icon: "star", run: () => void mail.setRowsFlagged(rows, !allFlagged) },
       { label: tr("Archive", "Archivar"), icon: "archive", separator: true, disabled: busy, run: () => void mail.moveToSpecial("archive", rows) },
-      { label: tr("Mark as junk", "Marcar como correo no deseado"), icon: "junk", disabled: busy, run: () => void mail.moveToSpecial("junk", rows) },
+      ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(true, rows) }] : []),
+      ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(false, rows) }] : []),
       {
         label: tr("Move to…", "Mover a…"),
         icon: "move",
@@ -449,11 +453,12 @@
   </div>
 </section>
 
-{#if mail.pendingDelete}
+{#if mail.pendingDelete && view.pane !== "hidden"}
+  {@const text = permanentDeleteText(mail.pendingDelete.length)}
   <ConfirmDialog
-    title={tr("Delete permanently?", "¿Eliminar permanentemente?")}
-    message={tr(`${mail.pendingDelete.length} messages will be deleted permanently. This can't be undone.`, `${mail.pendingDelete.length} mensajes se eliminarán permanentemente. Esta acción no se puede deshacer.`)}
-    confirmLabel={tr(`Delete ${mail.pendingDelete.length}`, `Eliminar ${mail.pendingDelete.length}`)}
+    title={tr(text.title.en, text.title.es)}
+    message={tr(text.message.en, text.message.es)}
+    confirmLabel={tr(text.confirm.en, text.confirm.es)}
     danger
     onconfirm={() => void mail.confirmDelete()}
     oncancel={() => (mail.pendingDelete = null)}
