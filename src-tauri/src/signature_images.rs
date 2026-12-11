@@ -296,7 +296,7 @@ fn collect_sources(html: &str) -> Vec<String> {
     seen
 }
 
-const MAX_REDIRECTS: usize = 3;
+pub(crate) const MAX_REDIRECTS: usize = 3;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Room kept for attributes added when the signature is serialized and sanitized.
 const BUDGET_MARGIN: usize = 512;
@@ -373,7 +373,7 @@ fn check_destination(ip: IpAddr, port: u16) -> Result<(), String> {
 
 /// Checks one hop's destination. For a host name, resolves it, requires every
 /// answer to be public and returns the address the request must be pinned to.
-async fn vet(url: &url::Url) -> Result<Option<(String, SocketAddr)>, String> {
+pub(crate) async fn vet(url: &url::Url) -> Result<Option<(String, SocketAddr)>, String> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err("only http and https addresses are supported".into());
     }

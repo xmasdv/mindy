@@ -52,6 +52,8 @@ pub struct Notice {
     pub attribution: Option<String>,
     /// Labels of the Reply / Flag / Delete buttons; `None` (a grouped notice) has no buttons.
     pub labels: Option<ActionLabels>,
+    /// Sender address, to look for a cached brand logo (empty for none).
+    pub email: String,
 }
 
 /// Button labels of a single-message toast.
@@ -131,6 +133,7 @@ pub fn plan(account_label: &str, messages: &[NewMessage], locale: Locale, sound:
                 avatar,
                 attribution,
                 labels: Some(action_labels(locale)),
+                email: m.email.trim().to_string(),
             }
         })
         .collect()
@@ -177,6 +180,7 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
         avatar: if badges.len() == 1 { Avatar::Single(badges[0].clone()) } else { Avatar::Cluster(badges) },
         attribution: None,
         labels: None,
+        email: String::new(),
     }
 }
 
@@ -195,9 +199,14 @@ pub fn show(app: &tauri::AppHandle, id: i32, notice: &Notice, target: Option<&To
     use windows::Foundation::TypedEventHandler;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
 
+    use tauri::Manager;
     let identifier = app.config().identifier.clone();
+    // A cached raster brand logo (never fetched here) replaces the initials.
+    let logo = matches!(notice.avatar, Avatar::Single(_))
+        .then(|| app.try_state::<crate::brand_logos::BrandLogos>().and_then(|l| l.cached_toast_png(&notice.email)))
+        .flatten();
     let assets = ToastAssets {
-        avatar_uri: cached_avatar(&avatar_dir(&identifier), &notice.avatar).map(|p| file_uri(&p)),
+        avatar_uri: logo.or_else(|| cached_avatar(&avatar_dir(&identifier), &notice.avatar)).map(|p| file_uri(&p)),
         icon_uris: target
             .filter(|_| notice.labels.is_some())
             .and_then(|_| toast_icons_dir(std::env::var_os("LOCALAPPDATA"), &identifier))

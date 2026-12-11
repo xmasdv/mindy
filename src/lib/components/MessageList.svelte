@@ -12,6 +12,7 @@
   import SelectionToolbar from "./SelectionToolbar.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { accountColor, avatarColor, initials } from "#lib/avatar";
+  import SenderAvatar from "./SenderAvatar.svelte";
   import { groupByDate } from "#lib/date-groups";
   import { view } from "#lib/view.svelte";
   import { ui } from "#lib/ui.svelte";
@@ -404,7 +405,7 @@
         >
           <span class="dot" aria-hidden="true"></span>
           {#if !compact}
-            <span class="avatar" aria-hidden="true" style:background={avatarColor(person?.email ?? "")}>{initials(person)}</span>
+            <SenderAvatar email={showRecipients ? "" : (person?.email ?? "")} label={initials(person)} background={avatarColor(person?.email ?? "")} />
           {/if}
           <div class="content">
           <div class="line1">
@@ -663,18 +664,6 @@
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--text-secondary);
-  }
-  .avatar {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    color: #fff;
-    font-size: var(--text-sm);
-    font-weight: 600;
-    line-height: 1;
   }
   .content {
     flex: 1;
