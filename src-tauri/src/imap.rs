@@ -10,7 +10,6 @@ use std::cmp::Reverse;
 use async_imap::{Authenticator, Client, Session};
 use futures::TryStreamExt;
 use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use crate::cache::{newest_new_uids, CacheSync, Delta, FlagUpdate, FolderIndex, Presence, MAX_NEW_FETCH};
@@ -43,19 +42,10 @@ impl Authenticator for XOAuth2 {
     }
 }
 
-fn tls_connector() -> TlsConnector {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    TlsConnector::from(Arc::new(config))
-}
-
 async fn tls_wrap(host: &str, tcp: TcpStream) -> AppResult<TlsStream<TcpStream>> {
     let name = rustls::pki_types::ServerName::try_from(host.to_owned())
         .map_err(|_| AppError::Invalid(format!("Invalid server name: {host}")))?;
-    tls_connector()
+    crate::tls::connector()
         .connect(name, tcp)
         .await
         .map_err(|e| AppError::Network(format!("TLS with {host} failed: {e}")))

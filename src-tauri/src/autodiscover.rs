@@ -8,7 +8,6 @@
 //!
 //! No credentials are ever sent, and no third-party database is consulted.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -243,12 +242,6 @@ pub fn smtp_candidates(domain: &str) -> Vec<ServerConfig> {
     list
 }
 
-fn tls_connector() -> tokio_rustls::TlsConnector {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
-    tokio_rustls::TlsConnector::from(Arc::new(config))
-}
 
 async fn read_reply(stream: &mut TcpStream) -> std::io::Result<String> {
     use tokio::io::AsyncReadExt;
@@ -289,7 +282,7 @@ async fn probe_inner(candidate: &ServerConfig) -> Option<()> {
         }
     }
     // Certificate validation against `name` is on: a mismatch fails here.
-    let mut tls = tls_connector().connect(name, tcp).await.ok()?;
+    let mut tls = crate::tls::connector().connect(name, tcp).await.ok()?;
     let _ = tls.shutdown().await;
     Some(())
 }
