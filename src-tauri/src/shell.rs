@@ -164,6 +164,8 @@ impl NotificationTargets {
 fn request_quit(app: &AppHandle) {
     if app.get_webview_window(MAIN_WINDOW).is_some() {
         let _ = app.emit("shell:quit-requested", ());
+    } else {
+        app.exit(0);
     }
 }
 
