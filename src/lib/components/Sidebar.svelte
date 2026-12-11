@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { buildFolderTree } from "#lib/format";
+  import { buildFolderTree, folderLabel } from "#lib/format";
   import { tr } from "#lib/locale.svelte";
-  import { canManageFolder, deletionMessage, deleteIfConfirmed } from "#lib/folder-actions";
+  import { canMoveToRoot, childPath, deletionMessage, deleteIfConfirmed, emptyMessage, folderLeaf, folderMenuEntries, folderNameError, hasSubfolders, moveTargets, renamedPath } from "#lib/folder-actions";
   import { errorMessage } from "#lib/api";
   import { toasts } from "#lib/toast.svelte";
   import { mail } from "#lib/store.svelte";
@@ -15,6 +15,7 @@
   import Logo from "./Logo.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import Modal from "./Modal.svelte";
+  import ThemedSelect from "./ThemedSelect.svelte";
 
   let { rail = false, collapsible = false, ontoggle }: { rail?: boolean; collapsible?: boolean; ontoggle?: () => void } = $props();
 
@@ -22,35 +23,89 @@
   let confirmRemove = $state<Account | null>(null);
   let removing = $state(false);
   let folderMenu = $state<{ x: number; y: number; account: Account; folder: Folder } | null>(null);
-  let folderForm = $state<{ mode: "create" | "rename"; account: Account; folder?: Folder } | null>(null);
+  let folderForm = $state<{ mode: "create" | "rename"; account: Account; folder?: Folder; parent?: Folder | null } | null>(null);
   let folderName = $state("");
+  let folderFormError = $state("");
   let confirmFolder = $state<{ account: Account; folder: Folder } | null>(null);
+  let confirmEmpty = $state<{ account: Account; folder: Folder; count: number | null } | null>(null);
+  let moveForm = $state<{ account: Account; folder: Folder; parent: string } | null>(null);
   let folderBusy = $state(false);
 
-  function openFolderForm(mode: "create" | "rename", account: Account, folder?: Folder) {
-    folderName = folder?.path ?? "";
-    folderForm = { mode, account, folder };
+  /** The hierarchy delimiter of an account (every folder shares one). */
+  const delimiterOf = (account: Account) => mail.folders[account.id]?.find((f) => f.delimiter)?.delimiter ?? null;
+
+  function openFolderForm(mode: "create" | "rename", account: Account, folder?: Folder, parent: Folder | null = null) {
+    folderName = mode === "rename" && folder ? folderLeaf(folder) : "";
+    folderFormError = "";
+    folderForm = { mode, account, folder, parent };
+  }
+
+  async function askEmpty(account: Account, folder: Folder) {
+    await mail.refreshStatus(account.id, [folder.path]);
+    confirmEmpty = { account, folder, count: mail.status[account.id]?.[folder.path]?.total ?? null };
+  }
+
+  async function markRead(account: Account, folder: Folder) {
+    try {
+      const count = await mail.markFolderRead(account.id, folder.path);
+      toasts.success(tr(`Marked ${count} as read`, `${count} marcados como leídos`));
+    } catch (error) {
+      toasts.error(tr(`Could not mark as read: ${errorMessage(error)}`, `No se pudo marcar como leído: ${errorMessage(error)}`));
+    }
   }
 
   function folderMenuItems(account: Account, folder: Folder): MenuItem[] {
-    const disabled = !canManageFolder(folder, mail.folders[account.id] ?? []);
-    return [
-      { label: tr("Rename folder…", "Cambiar nombre de carpeta…"), disabled, run: () => openFolderForm("rename", account, folder) },
-      { label: tr("Delete folder…", "Eliminar carpeta…"), danger: true, disabled, run: () => (confirmFolder = { account, folder }) },
-    ];
+    const labels = {
+      newSubfolder: { label: tr("New subfolder…", "Nueva subcarpeta…"), icon: "plus", run: () => openFolderForm("create", account, undefined, folder) },
+      rename: { label: tr("Rename…", "Renombrar…"), icon: "name", run: () => openFolderForm("rename", account, folder) },
+      move: { label: tr("Move to…", "Mover a…"), icon: "move", run: () => (moveForm = { account, folder, parent: "" }) },
+      markRead: { label: tr("Mark all as read", "Marcar todo como leído"), icon: "check", run: () => void markRead(account, folder) },
+      empty: { label: tr("Empty folder…", "Vaciar carpeta…"), icon: "trash", danger: true, run: () => void askEmpty(account, folder) },
+      delete: { label: tr("Delete folder…", "Eliminar carpeta…"), icon: "remove", danger: true, run: () => (confirmFolder = { account, folder }) },
+    };
+    return folderMenuEntries(folder, mail.folders[account.id] ?? []).map((entry) => ({ ...labels[entry.action], disabled: !entry.enabled }));
   }
 
   async function saveFolder() {
-    if (!folderForm || folderBusy || !folderName.trim()) return;
-    const { mode, account, folder } = folderForm;
+    if (!folderForm || folderBusy) return;
+    const { mode, account, folder, parent } = folderForm;
+    const delimiter = folder?.delimiter ?? parent?.delimiter ?? delimiterOf(account);
+    const problem = folderNameError(folderName, delimiter);
+    if (problem) { folderFormError = problem; return; }
     folderBusy = true;
     try {
-      if (mode === "create") await mail.createFolder(account.id, folderName);
-      else if (folder) await mail.renameFolder(account.id, folder.path, folderName);
+      if (mode === "create") await mail.createFolder(account.id, childPath(parent ?? null, folderName, delimiter));
+      else if (folder) await mail.renameFolder(account.id, folder.path, renamedPath(folder, folderName));
       toasts.success(mode === "create" ? tr("Folder created", "Carpeta creada") : tr("Folder renamed", "Nombre de carpeta cambiado"));
       folderForm = null;
     } catch (error) {
       toasts.error(tr(`Could not ${mode} folder: ${errorMessage(error)}`, `No se pudo ${mode === "create" ? "crear la carpeta" : "cambiar el nombre de la carpeta"}: ${errorMessage(error)}`));
+    } finally { folderBusy = false; }
+  }
+
+  async function saveMove() {
+    if (!moveForm || folderBusy) return;
+    const { account, folder, parent } = moveForm;
+    folderBusy = true;
+    try {
+      await mail.moveFolder(account.id, folder.path, parent || null);
+      toasts.success(tr("Folder moved", "Carpeta movida"));
+      moveForm = null;
+    } catch (error) {
+      toasts.error(tr(`Could not move folder: ${errorMessage(error)}`, `No se pudo mover la carpeta: ${errorMessage(error)}`));
+    } finally { folderBusy = false; }
+  }
+
+  async function emptyIt() {
+    if (!confirmEmpty || folderBusy) return;
+    const { account, folder } = confirmEmpty;
+    folderBusy = true;
+    try {
+      const count = await mail.emptyFolder(account.id, folder.path);
+      toasts.success(tr(`Deleted ${count} message(s)`, `Se eliminaron ${count} mensaje(s)`));
+      confirmEmpty = null;
+    } catch (error) {
+      toasts.error(tr(`Could not empty folder: ${errorMessage(error)}`, `No se pudo vaciar la carpeta: ${errorMessage(error)}`));
     } finally { folderBusy = false; }
   }
 
@@ -269,9 +324,13 @@
     <form class="folder-form" onsubmit={(event) => { event.preventDefault(); void saveFolder(); }}>
       <h2>{folderForm.mode === "create" ? tr("New folder", "Nueva carpeta") : tr("Rename folder", "Cambiar nombre de carpeta")}</h2>
       <p>{tr("Account", "Cuenta")}: {folderForm.account.email}</p>
-      <label class="field" for="folder-name">{tr("Full folder path", "Ruta completa de la carpeta")}</label>
-      <input id="folder-name" class="input" bind:value={folderName} required disabled={folderBusy} autocomplete="off" />
-      <p class="folder-hint">{tr("For nested folders, use the hierarchy delimiter supplied by your mail server.", "Para carpetas anidadas, usa el separador de jerarquía proporcionado por tu servidor de correo.")}</p>
+      {#if folderForm.mode === "create"}
+        <p class="folder-hint">{folderForm.parent ? tr(`Inside: ${folderLabel(folderForm.parent)}`, `Dentro de: ${folderLabel(folderForm.parent)}`) : tr("At the account root", "En la raíz de la cuenta")}</p>
+      {/if}
+      <label class="field" for="folder-name">{tr("Folder name", "Nombre de la carpeta")}</label>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input id="folder-name" class="input" bind:value={folderName} oninput={() => (folderFormError = "")} required disabled={folderBusy} autocomplete="off" autofocus />
+      {#if folderFormError}<p class="folder-error-text" role="alert">{folderFormError}</p>{/if}
       <div class="folder-actions">
         <button class="btn" type="button" disabled={folderBusy} onclick={() => (folderForm = null)}>{tr("Cancel", "Cancelar")}</button>
         <button class="btn primary" type="submit" disabled={folderBusy || !folderName.trim()}>{folderForm.mode === "create" ? tr("Create", "Crear") : tr("Rename", "Cambiar nombre")}</button>
@@ -280,8 +339,39 @@
   </Modal>
 {/if}
 
+{#if moveForm}
+  {@const targets = moveTargets(moveForm.folder, mail.folders[moveForm.account.id] ?? [])}
+  <Modal label={tr("Move folder", "Mover carpeta")} onrequestclose={() => !folderBusy && (moveForm = null)}>
+    <form class="folder-form" onsubmit={(event) => { event.preventDefault(); void saveMove(); }}>
+      <h2>{tr("Move folder", "Mover carpeta")}</h2>
+      <p>{folderLabel(moveForm.folder)} · {moveForm.account.email}</p>
+      <label class="field" for="move-parent">{tr("Move under", "Mover dentro de")}</label>
+      <ThemedSelect
+        id="move-parent"
+        variant="field"
+        label={tr("Destination folder", "Carpeta de destino")}
+        value={moveForm.parent}
+        options={[
+          ...(canMoveToRoot(moveForm.folder) ? [{ value: "", label: tr("Account root", "Raíz de la cuenta") }] : []),
+          ...targets.map((t) => ({ value: t.path, label: t.path })),
+        ]}
+        placeholder={tr("Choose a folder", "Elige una carpeta")}
+        onchange={(value) => moveForm && (moveForm.parent = value)}
+      />
+      <div class="folder-actions">
+        <button class="btn" type="button" disabled={folderBusy} onclick={() => (moveForm = null)}>{tr("Cancel", "Cancelar")}</button>
+        <button class="btn primary" type="submit" disabled={folderBusy || (moveForm.parent === "" && !canMoveToRoot(moveForm.folder))}>{tr("Move", "Mover")}</button>
+      </div>
+    </form>
+  </Modal>
+{/if}
+
+{#if confirmEmpty}
+  <ConfirmDialog title={tr("Empty folder?", "¿Vaciar carpeta?")} message={emptyMessage(confirmEmpty.account.email, folderLabel(confirmEmpty.folder), confirmEmpty.count)} confirmLabel={tr("Empty folder", "Vaciar carpeta")} danger busy={folderBusy} onconfirm={emptyIt} oncancel={() => !folderBusy && (confirmEmpty = null)} />
+{/if}
+
 {#if confirmFolder}
-  <ConfirmDialog title={tr("Delete folder?", "¿Eliminar carpeta?")} message={deletionMessage(confirmFolder.account.email, confirmFolder.folder.path)} confirmLabel={tr("Delete folder", "Eliminar carpeta")} danger busy={folderBusy} onconfirm={removeFolder} oncancel={() => !folderBusy && (confirmFolder = null)} />
+  <ConfirmDialog title={tr("Delete folder?", "¿Eliminar carpeta?")} message={deletionMessage(confirmFolder.account.email, confirmFolder.folder.path, hasSubfolders(confirmFolder.folder, mail.folders[confirmFolder.account.id] ?? []))} confirmLabel={tr("Delete folder", "Eliminar carpeta")} danger busy={folderBusy} onconfirm={removeFolder} oncancel={() => !folderBusy && (confirmFolder = null)} />
 {/if}
 
 {#if confirmRemove}
@@ -302,6 +392,7 @@
   .folder-form p { color: var(--text-secondary); }
   .folder-form .input { width: 100%; }
   .folder-hint { font-size: var(--text-sm); }
+  .folder-error-text { margin: var(--space-1) 0 0; font-size: var(--text-sm); color: var(--status-danger); }
   .folder-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
   .sidebar {
     display: flex;

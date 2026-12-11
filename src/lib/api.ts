@@ -84,6 +84,11 @@ export const api = {
   createFolder: (accountId: string, name: string) => call<null>("create_folder", { accountId, name }),
   renameFolder: (accountId: string, folder: string, name: string) => call<null>("rename_folder", { accountId, folder, name }),
   deleteFolder: (accountId: string, folder: string) => call<null>("delete_folder", { accountId, folder }),
+  moveFolder: (accountId: string, folder: string, parent: string | null) => call<null>("move_folder", { accountId, folder, parent }),
+  /** Permanently deletes every message of a Trash or Junk folder; returns how many. */
+  emptyFolder: (accountId: string, folder: string, expectedUidValidity: number | null = null) =>
+    call<number>("empty_folder", { accountId, folder, expectedUidValidity }),
+  markFolderRead: (accountId: string, folder: string) => call<number>("mark_folder_read", { accountId, folder }),
   listMessages: (accountId: string, folder: string, page: number, pageSize = PAGE_SIZE) =>
     call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
   /** Headers kept in the encrypted local index; empty when it is off or the folder was never opened. */

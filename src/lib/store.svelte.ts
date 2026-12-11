@@ -468,6 +468,35 @@ class MailStore {
     await this.loadFolders(accountId);
   }
 
+  async moveFolder(accountId: string, folder: string, parent: string | null) {
+    const delimiter = this.folders[accountId]?.find((f) => f.path === folder)?.delimiter ?? null;
+    await api.moveFolder(accountId, folder, parent);
+    this.clearChangedFolder(accountId, folder, delimiter);
+    await this.loadFolders(accountId);
+  }
+
+  async emptyFolder(accountId: string, folder: string): Promise<number> {
+    const count = await api.emptyFolder(accountId, folder);
+    this.dropFolderCache(accountId, folder);
+    await this.refreshStatus(accountId, [folder]);
+    if (!this.unified && this.current?.accountId === accountId && this.current.folder === folder) await this.selectFolder(accountId, folder);
+    return count;
+  }
+
+  async markFolderRead(accountId: string, folder: string): Promise<number> {
+    const count = await api.markFolderRead(accountId, folder);
+    await this.refreshStatus(accountId, [folder]);
+    if (!this.unified && this.current?.accountId === accountId && this.current.folder === folder) await this.selectFolder(accountId, folder);
+    return count;
+  }
+
+  private dropFolderCache(accountId: string, folder: string) {
+    for (const key of this.detailCache.keys()) {
+      const [id, path] = key.split("\u0000");
+      if (id === accountId && path === folder) this.detailCache.delete(key);
+    }
+  }
+
   toggleAccount(accountId: string) {
     const open = !this.expanded[accountId];
     this.expanded[accountId] = open;

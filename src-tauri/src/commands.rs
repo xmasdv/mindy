@@ -205,6 +205,31 @@ pub async fn delete_folder(state: State<'_, AppState>, account_id: String, folde
     }).await
 }
 
+#[tauri::command]
+pub async fn move_folder(state: State<'_, AppState>, account_id: String, folder: String, parent: Option<String>) -> AppResult<()> {
+    state.with_session_once(&account_id, |s| {
+        let (folder, parent) = (folder.clone(), parent.clone());
+        Box::pin(async move { imap::move_folder(s, &folder, parent.as_deref()).await })
+    }).await
+}
+
+/// Permanently deletes every message of a Trash or Junk folder; returns the count.
+#[tauri::command]
+pub async fn empty_folder(state: State<'_, AppState>, account_id: String, folder: String, expected_uid_validity: Option<u32>) -> AppResult<u32> {
+    state.with_session_once(&account_id, |s| {
+        let folder = folder.clone();
+        Box::pin(async move { imap::empty_folder(s, &folder, expected_uid_validity).await })
+    }).await
+}
+
+#[tauri::command]
+pub async fn mark_folder_read(state: State<'_, AppState>, account_id: String, folder: String) -> AppResult<u32> {
+    state.with_session(&account_id, |s| {
+        let folder = folder.clone();
+        Box::pin(async move { imap::mark_folder_read(s, &folder).await })
+    }).await
+}
+
 /// The locally cached headers of a folder (sender, subject, date, flags,
 /// preview) with the UIDVALIDITY they belong to, newest first, without touching
 /// the server. `None` when the index is off or the folder was never opened.

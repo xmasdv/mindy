@@ -165,6 +165,216 @@ fn role_of(name: &str, attributes: &[NameAttribute<'_>]) -> Option<String> {
     })
 }
 
+/// Lowercases, strips Latin accents and collapses whitespace so folder names
+/// compare equal across spellings ("Éléments supprimés" == "elements supprimes").
+pub fn fold_name(value: &str) -> String {
+    let folded: String = value
+        .trim()
+        .chars()
+        .flat_map(|c| c.to_lowercase())
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
+            other => other,
+        })
+        .collect();
+    folded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Common folder names per role (en, es, pt, it, fr, de, nl and provider
+/// variants). Compared through [`fold_name`], so accents and case do not matter.
+const NAME_ROLES: &[(&str, &[&str])] = &[
+    ("trash", &[
+        "Trash", "Deleted Items", "Deleted Messages", "Bin", "Papelera", "Elementos eliminados",
+        "Lixeira", "Lixo", "Itens excluídos", "Cestino", "Posta eliminata", "Corbeille",
+        "Éléments supprimés", "Papierkorb", "Gelöschte Elemente", "Prullenbak", "Verwijderde items",
+    ]),
+    ("junk", &[
+        "Junk", "Junk E-mail", "Junk Email", "Spam", "Bulk Mail", "Correo no deseado",
+        "Lixo eletrônico", "Posta indesiderata", "Courrier indésirable", "Indésirables",
+        "Junk-E-Mail", "Ongewenste e-mail",
+    ]),
+    ("drafts", &[
+        "Drafts", "Draft", "Borradores", "Rascunhos", "Bozze", "Brouillons", "Entwürfe", "Concepten",
+    ]),
+    ("sent", &[
+        "Sent", "Sent Items", "Sent Mail", "Sent Messages", "Enviados", "Elementos enviados",
+        "Itens enviados", "Posta inviata", "Inviati", "Éléments envoyés", "Envoyés",
+        "Gesendete Elemente", "Gesendet", "Verzonden items",
+    ]),
+    ("archive", &["Archive", "Archives", "Archivo", "Arquivo", "Archivio", "Archiv", "Archief"]),
+];
+
+/// Strips a leading `prefix` + separator (case-insensitive) from `path`.
+fn strip_container<'a>(path: &'a str, prefix: &str, delimiter: Option<&str>) -> Option<&'a str> {
+    let head = path.get(..prefix.len())?;
+    if !head.eq_ignore_ascii_case(prefix) {
+        return None;
+    }
+    let after = &path[prefix.len()..];
+    let sep = after.chars().next()?;
+    let is_sep = delimiter.is_some_and(|d| d.starts_with(sep)) || sep == '/' || sep == '.';
+    is_sep.then(|| &after[sep.len_utf8()..])
+}
+
+/// The role a folder's *name* suggests, for servers that give no SPECIAL-USE
+/// flag. Only a top-level folder, one directly under `INBOX` (any delimiter) or
+/// one inside `[Gmail]`/`[Google Mail]` qualifies: "Projects/Sent" never does.
+pub fn name_role(path: &str, delimiter: Option<&str>) -> Option<&'static str> {
+    let rest = ["INBOX", "[Gmail]", "[Google Mail]"]
+        .iter()
+        .find_map(|prefix| strip_container(path, prefix, delimiter))
+        .unwrap_or(path);
+    if rest.is_empty() || delimiter.is_some_and(|d| !d.is_empty() && rest.contains(d)) {
+        return None;
+    }
+    let wanted = fold_name(rest);
+    NAME_ROLES
+        .iter()
+        .find(|(_, names)| names.iter().any(|n| fold_name(n) == wanted))
+        .map(|(role, _)| *role)
+}
+
+/// Gives name-recognised roles to folders the server left without one. A role
+/// the server already assigned (SPECIAL-USE) is never overridden or duplicated;
+/// when several names match one role the shallowest, then shortest, path wins.
+pub fn assign_name_roles(folders: &mut [Folder]) {
+    for (role, _) in NAME_ROLES {
+        if folders.iter().any(|f| f.role.as_deref() == Some(role)) {
+            continue;
+        }
+        let best = folders
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.role.is_none() && f.selectable && name_role(&f.path, f.delimiter.as_deref()) == Some(role))
+            .min_by_key(|(_, f)| {
+                let depth = f.delimiter.as_deref().filter(|d| !d.is_empty()).map_or(0, |d| f.path.matches(d).count());
+                (depth, f.path.len(), f.path.clone())
+            })
+            .map(|(i, _)| i);
+        if let Some(i) = best {
+            folders[i].role = Some((*role).to_owned());
+        }
+    }
+}
+
+/// The new full path for moving `folder` under `parent` (`None` = account root),
+/// keeping its own name and using the server's hierarchy delimiter.
+pub fn move_target(folder: &str, parent: Option<&str>, delimiter: Option<&str>) -> AppResult<String> {
+    let invalid = |m: &str| AppError::Invalid(m.into());
+    let leaf = match delimiter.filter(|d| !d.is_empty()) {
+        Some(d) => folder.rsplit(d).next().unwrap_or(folder),
+        None => folder,
+    };
+    if leaf.trim().is_empty() {
+        return Err(invalid("Invalid folder path"));
+    }
+    let Some(parent) = parent.filter(|p| !p.is_empty()) else {
+        return Ok(leaf.to_owned());
+    };
+    let d = delimiter.filter(|d| !d.is_empty()).ok_or_else(|| invalid("This server has no folder hierarchy"))?;
+    if parent == folder || parent.strip_prefix(folder).is_some_and(|r| r.starts_with(d)) {
+        return Err(invalid("A folder cannot be moved into itself"));
+    }
+    Ok(format!("{parent}{d}{leaf}"))
+}
+
+/// Only Trash and Junk may be emptied.
+pub fn can_empty(role: Option<&str>) -> bool {
+    matches!(role, Some("trash" | "junk"))
+}
+
+/// Compresses UIDs into IMAP ranges ("1:3,7,9:10").
+pub fn uid_ranges(uids: &[u32]) -> String {
+    let mut sorted = uids.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut parts: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < sorted.len() {
+        let start = sorted[i];
+        let mut end = start;
+        while i + 1 < sorted.len() && sorted[i + 1] == end + 1 {
+            i += 1;
+            end = sorted[i];
+        }
+        parts.push(if start == end { start.to_string() } else { format!("{start}:{end}") });
+        i += 1;
+    }
+    parts.join(",")
+}
+
+/// A plain EXPUNGE removes every `\Deleted` message of the selected folder, so
+/// it is allowed only when a fresh SELECT shows the same UIDVALIDITY the UIDs
+/// were marked under.
+pub fn plain_expunge_allowed(marked_under: Option<u32>, now: Option<u32>) -> AppResult<()> {
+    match marked_under {
+        Some(v) => validity_matches(v, now),
+        None => Err(AppError::Imap("The server did not report UIDVALIDITY; refusing to expunge".into())),
+    }
+}
+
+/// Moves a folder under another parent (or the root) with one RENAME.
+pub async fn move_folder(session: &mut ImapSession, folder: &str, parent: Option<&str>) -> AppResult<()> {
+    let folders = list_folders(session).await?;
+    let delimiter = folders.iter().find(|f| f.path == folder).and_then(|f| f.delimiter.clone());
+    let target = move_target(folder, parent, delimiter.as_deref())?;
+    if target == folder {
+        return Ok(());
+    }
+    mutate_folder_on(session, crate::folder_management::Mutation::Rename(folder, &target)).await
+}
+
+/// Permanently deletes every message of a Trash or Junk folder; returns how many.
+pub async fn empty_folder<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    expected_validity: Option<u32>,
+) -> AppResult<u32> {
+    let folders = list_folders(session).await?;
+    let role = folders.iter().find(|f| f.path == folder).and_then(|f| f.role.as_deref());
+    if !can_empty(role) {
+        return Err(AppError::Invalid("Only Trash and Junk folders can be emptied".into()));
+    }
+    let caps = session.capabilities().await?;
+    let mailbox = session.select(folder).await?;
+    let validity = mailbox.uid_validity;
+    if let Some(expected) = expected_validity {
+        validity_matches(expected, validity)?;
+    }
+    let uids: Vec<u32> = session.uid_search("ALL").await?.into_iter().collect();
+    if uids.is_empty() {
+        return Ok(0);
+    }
+    let set = uid_ranges(&uids);
+    session.run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)")).await?;
+    if caps.has_str("UIDPLUS") {
+        session.run_command_and_check_ok(format!("UID EXPUNGE {set}")).await?;
+    } else {
+        let again = session.select(folder).await?;
+        plain_expunge_allowed(validity, again.uid_validity)?;
+        session.run_command_and_check_ok("EXPUNGE").await?;
+    }
+    Ok(uids.len() as u32)
+}
+
+/// Marks every unread message of a folder as read; returns how many.
+pub async fn mark_folder_read<S: crate::drafts::Stream>(session: &mut Session<S>, folder: &str) -> AppResult<u32> {
+    session.select(folder).await?;
+    let uids: Vec<u32> = session.uid_search("UNSEEN").await?.into_iter().collect();
+    for chunk in uids.chunks(500) {
+        let set = uid_ranges(chunk);
+        session.run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Seen)")).await?;
+    }
+    Ok(uids.len() as u32)
+}
+
 /// Fetch fresh mailbox metadata and validate before sending exactly one mutation.
 pub async fn mutate_folder(
     session: &mut ImapSession,
@@ -201,7 +411,10 @@ async fn mutate_folder_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpi
                     NameAttribute::Extension(value) if value.eq_ignore_ascii_case("\\HasChildren") || value.eq_ignore_ascii_case("\\HasNoChildren") => false,
                     _ => true,
                 });
-                mailboxes.push(Mailbox { path: row.name.to_string(), delimiter: row.delimiter.as_deref().map(str::to_owned), protected });
+                let delimiter = row.delimiter.as_deref().map(str::to_owned);
+                // A folder recognised only by name is just as special as a flagged one.
+                let protected = protected || name_role(row.name, delimiter.as_deref()).is_some();
+                mailboxes.push(Mailbox { path: row.name.to_string(), delimiter, protected });
             }
             Response::Done { tag, status, .. } if tag == &request => {
                 if *status != Status::Ok {
@@ -238,6 +451,7 @@ pub async fn list_folders<S: crate::drafts::Stream>(session: &mut Session<S>) ->
             }
         })
         .collect();
+    assign_name_roles(&mut folders);
     folders.sort_by_key(|f| (f.role.as_deref() != Some("inbox"), f.role.is_none(), f.path.to_lowercase()));
     Ok(folders)
 }
@@ -1414,5 +1628,90 @@ mod tests {
         assert_eq!(other.remote_images, RemoteImages::Blocked);
         let none = parse_message(SIMPLE, "INBOX", 1, true, &[]).unwrap();
         assert_eq!(none.remote_images, RemoteImages::None);
+    }
+}
+
+#[cfg(test)]
+mod folder_role_tests {
+    use super::*;
+
+    fn folder(path: &str, role: Option<&str>) -> Folder {
+        Folder { path: path.into(), name: path.rsplit('/').next().unwrap().into(), delimiter: Some("/".into()), role: role.map(Into::into), selectable: true }
+    }
+
+    #[test]
+    fn names_map_to_roles_in_many_languages_ignoring_case_and_accents() {
+        let cases = [
+            ("Deleted Items", "trash"), ("PAPELERA", "trash"), ("Itens excluídos", "trash"), ("itens excluidos", "trash"),
+            ("Éléments supprimés", "trash"), ("Gelöschte Elemente", "trash"), ("Verwijderde items", "trash"), ("Bin", "trash"),
+            ("Junk E-mail", "junk"), ("Correo no deseado", "junk"), ("Courrier indésirable", "junk"), ("Junk-E-Mail", "junk"),
+            ("Drafts", "drafts"), ("Entwürfe", "drafts"), ("Concepten", "drafts"),
+            ("Sent Items", "sent"), ("Elementos enviados", "sent"), ("Envoyés", "sent"), ("Verzonden items", "sent"),
+            ("Archivo", "archive"), ("Archief", "archive"), ("Archiv", "archive"),
+            ("[Gmail]/Papelera", "trash"), ("INBOX/Sent", "sent"),
+        ];
+        for (name, role) in cases {
+            assert_eq!(name_role(name, Some("/")), Some(role), "{name}");
+        }
+        assert_eq!(name_role("INBOX.Sent", Some(".")), Some("sent"));
+        assert_eq!(name_role("inbox.Drafts", Some(".")), Some("drafts"));
+    }
+
+    #[test]
+    fn nested_or_unknown_names_have_no_role() {
+        assert_eq!(name_role("Projects/Sent", Some("/")), None);
+        assert_eq!(name_role("INBOX/Work/Trash", Some("/")), None);
+        assert_eq!(name_role("Receipts", Some("/")), None);
+        assert_eq!(name_role("INBOX", Some("/")), None);
+        assert_eq!(name_role("Trash.Old", Some(".")), None);
+    }
+
+    #[test]
+    fn special_use_flags_win_over_names() {
+        let mut list = vec![folder("Trash", None), folder("Bin2", Some("trash")), folder("Drafts", None), folder("Junk E-mail", None)];
+        assign_name_roles(&mut list);
+        assert_eq!(list[0].role, None);
+        assert_eq!(list[1].role.as_deref(), Some("trash"));
+        assert_eq!(list[2].role.as_deref(), Some("drafts"));
+        assert_eq!(list[3].role.as_deref(), Some("junk"));
+    }
+
+    #[test]
+    fn several_name_matches_pick_the_root_folder() {
+        let mut list = vec![folder("INBOX/Sent", None), folder("Enviados", None), folder("Sent Items", None)];
+        assign_name_roles(&mut list);
+        let sent: Vec<_> = list.iter().filter(|f| f.role.as_deref() == Some("sent")).map(|f| f.path.as_str()).collect();
+        assert_eq!(sent, ["Enviados"]);
+    }
+
+    #[test]
+    fn move_target_uses_the_server_delimiter() {
+        assert_eq!(move_target("A/Notes", Some("B"), Some("/")).unwrap(), "B/Notes");
+        assert_eq!(move_target("INBOX.A.Notes", Some("INBOX.B"), Some(".")).unwrap(), "INBOX.B.Notes");
+        assert_eq!(move_target("A/Notes", None, Some("/")).unwrap(), "Notes");
+        assert_eq!(move_target("A.Notes", Some(""), Some(".")).unwrap(), "Notes");
+        assert!(move_target("A", Some("A"), Some("/")).is_err());
+        assert!(move_target("A", Some("A/B"), Some("/")).is_err());
+        assert!(move_target("A", Some("B"), None).is_err());
+        assert_eq!(move_target("AB", Some("A"), Some("/")).unwrap(), "A/AB");
+    }
+
+    #[test]
+    fn only_trash_and_junk_can_be_emptied() {
+        assert!(can_empty(Some("trash")));
+        assert!(can_empty(Some("junk")));
+        for role in [Some("inbox"), Some("sent"), Some("drafts"), Some("archive"), Some("all"), None] {
+            assert!(!can_empty(role));
+        }
+    }
+
+    #[test]
+    fn uid_ranges_compress_and_expunge_is_bound_to_uidvalidity() {
+        assert_eq!(uid_ranges(&[9, 1, 2, 3, 7, 10, 2]), "1:3,7,9:10");
+        assert_eq!(uid_ranges(&[5]), "5");
+        assert!(plain_expunge_allowed(Some(7), Some(7)).is_ok());
+        assert!(plain_expunge_allowed(Some(7), Some(8)).is_err());
+        assert!(plain_expunge_allowed(Some(7), None).is_err());
+        assert!(plain_expunge_allowed(None, None).is_err());
     }
 }

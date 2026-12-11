@@ -1,6 +1,7 @@
 <script lang="ts">
   import { openExternal } from "#lib/api";
   import { toasts } from "#lib/toast.svelte";
+  import { allowsFrameContextMenu } from "#lib/folder-actions";
   import { applyZoomAction, loadZoom, saveZoom, zoomKeyAction, zoomWheelAction, ZOOM_DEFAULT, type ZoomAction } from "#lib/reader-zoom";
   import { createHeightGuard, createMeasureScheduler, frameHeight } from "#lib/frame-size";
 
@@ -134,6 +135,11 @@
         })
         .catch(() => toasts.error("Could not open the link."));
     };
+    // The page-level suppression does not reach this document: keep the native menu only to copy selected text.
+    const oncontext = (event: MouseEvent) => {
+      if (!allowsFrameContextMenu(doc.getSelection()?.toString() ?? "")) event.preventDefault();
+    };
+    doc.addEventListener("contextmenu", oncontext);
     doc.addEventListener("click", onclick);
     doc.addEventListener("auxclick", onclick);
     doc.addEventListener("wheel", onWheel, { passive: false });
@@ -157,6 +163,7 @@
     measure();
     cleanup = () => {
       observer.disconnect();
+      doc.removeEventListener("contextmenu", oncontext);
       doc.removeEventListener("click", onclick);
       doc.removeEventListener("auxclick", onclick);
       doc.removeEventListener("wheel", onWheel);

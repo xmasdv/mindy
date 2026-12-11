@@ -146,9 +146,14 @@ When you press **Send**, Mindy waits **five seconds** before contacting the SMTP
 
 ## Managing folders
 
-- **Create:** open an account's **options** menu and choose **New folder…**. Enter the **full folder path**; for nested folders use the hierarchy delimiter your server uses (often `/` or `.`).
-- **Rename or delete:** use a folder's **options** button, then **Rename folder…** or **Delete folder…**. Deleting asks for confirmation and can permanently remove everything inside.
-- **Protected folders:** INBOX and any folder the server marks with a special role (Sent, Drafts, Trash, Junk, Archive, All Mail) cannot be renamed or deleted, nor can a folder that contains one.
+- **Open the menu:** right-click a folder or an account, or use its **⋯** button. Both open the same Mindy menu. Mindy hides the system (WebView) right-click menu everywhere except in text fields, and in the message body when text is selected (to copy it).
+- **New folder:** from the account menu, **Nueva carpeta** creates a folder at the account root. From a folder, **Nueva subcarpeta** creates one inside it. Type only the name; Mindy adds the server's hierarchy delimiter for you.
+- **Rename** changes a folder's name and keeps it under the same parent. **Mover a…** moves it under another folder or to the account root (a server RENAME of its whole path).
+- **Marcar todo como leído** marks every unread message in the folder as read.
+- **Vaciar carpeta** appears only on Trash and Junk. It asks for confirmation stating how many messages will go, then permanently deletes them all.
+- **Eliminar carpeta** asks for confirmation (and warns when the folder has subfolders); it can permanently remove everything inside.
+- **Protected folders:** INBOX and special folders (Sent, Drafts, Trash, Junk, Archive, All Mail) cannot be renamed, moved or deleted, nor can a folder that contains one. They can still hold subfolders and be marked as read.
+- **Special folders without a server role:** when the server gives no special-use flag for a role, Mindy recognises common names (case and accents ignored) in English, Spanish, Portuguese, Italian, French, German and Dutch, such as *Deleted Items*, *Papelera*, *Lixeira*, *Corbeille*, *Papierkorb*, *Junk E-mail*, *Borradores*, *Elementos enviados*, *Archivo*. They must be at the top level or directly under INBOX, show their localized name and icon, and sort with the other special folders. A flag from the server always wins; if several folders match one role, the top-level one is used.
 - If the connection drops mid-operation, check the server before retrying.
 
 ## Print, save as PDF and export

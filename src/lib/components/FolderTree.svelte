@@ -42,7 +42,16 @@
       aria-selected={selectedPath === node.folder?.path}
       aria-expanded={hasChildren ? isOpen : undefined}
     >
-      <div class={["row", selectedPath === node.folder?.path && selectable && "selected"]} style:padding-inline-start="{8 + depth * 14}px">
+      <div
+        class={["row", selectedPath === node.folder?.path && selectable && "selected"]}
+        style:padding-inline-start="{8 + depth * 14}px"
+        role="presentation"
+        oncontextmenu={(event) => {
+          if (!node.folder || !onoptions) return;
+          event.preventDefault();
+          onoptions(node.folder, event.clientX, event.clientY);
+        }}
+      >
         {#if hasChildren}
           <button
             type="button"
