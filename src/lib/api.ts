@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import type { DiscoveredSettings } from "./autodiscover";
 import type {
   Account,
   Identity,
@@ -18,6 +19,7 @@ import type {
   NewMailEvent,
   WatcherStatusEvent,
   NewPasswordAccount,
+  AccountUpdateInput,
   OpenMessageTarget,
   OutgoingMessage,
   AttachmentFile,
@@ -79,9 +81,14 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 export const api = {
   listAccounts: () => call<Account[]>("list_accounts"),
   googleSignInAvailable: () => call<boolean>("google_sign_in_available"),
+  discoverMailSettings: (email: string) => call<DiscoveredSettings | null>("discover_mail_settings", { email }),
   addPasswordAccount: (input: NewPasswordAccount) => call<Account>("add_password_account", { input }),
   addGoogleAccount: (loginHint?: string) =>
     call<Account>("add_google_account", { loginHint: loginHint || null }),
+  /** Saves an account edit; a changed server, username or password is tested by signing in first. */
+  updateAccount: (input: AccountUpdateInput) => call<Account>("update_account", { input }),
+  /** `ids` must list every account once, in the new order. */
+  reorderAccounts: (ids: string[]) => call<Account[]>("reorder_accounts", { ids }),
   removeAccount: (accountId: string) => call<null>("remove_account", { accountId }),
   listFolders: (accountId: string) => call<Folder[]>("list_folders", { accountId }),
   getSpecialFolders: (accountId: string) => call<SpecialFoldersInfo>("get_special_folders", { accountId }),

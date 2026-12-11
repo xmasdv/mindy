@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { THEMES, THEME_KEY, getTheme, loadThemePref, parseTheme, resolveTheme, saveThemePref } from "./themes";
+
+const mem = (init?: string) => {
+  const m = new Map<string, string>(init ? [[THEME_KEY, init]] : []);
+  return { m, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+};
+
+describe("theme registry", () => {
+  it("has unique ids, valid schemes, localized labels and Brisa as light", () => {
+    expect(new Set(THEMES.map((t) => t.id)).size).toBe(THEMES.length);
+    for (const t of THEMES) {
+      expect(["light", "dark"]).toContain(t.scheme);
+      expect(t.label.en && t.label.es).toBeTruthy();
+    }
+    expect(getTheme("brisa")?.scheme).toBe("light");
+  });
+  it("dark companions, when declared, exist and are dark", () => {
+    for (const t of THEMES as readonly { dark?: string }[]) if (t.dark) expect(getTheme(t.dark)?.scheme).toBe("dark");
+  });
+});
+
+describe("parse / resolve", () => {
+  it("accepts every registered id and system", () => {
+    for (const t of THEMES) expect(parseTheme(t.id)).toBe(t.id);
+    expect(parseTheme("system")).toBe("system");
+  });
+  it("falls back to system for unknown values", () => {
+    for (const v of ["neon", "", null, undefined, 3, {}, "constructor"]) expect(parseTheme(v)).toBe("system");
+  });
+  it("system follows Windows between light and dark", () => {
+    expect(resolveTheme("system", false)).toEqual({ scheme: "light", palette: "light" });
+    expect(resolveTheme("system", true)).toEqual({ scheme: "dark", palette: "dark" });
+  });
+  it("explicit themes ignore the system", () => {
+    expect(resolveTheme("brisa", true)).toEqual({ scheme: "light", palette: "brisa" });
+    expect(resolveTheme("dark", false).scheme).toBe("dark");
+  });
+});
+
+describe("persistence", () => {
+  it("round-trips a choice", () => {
+    const s = mem();
+    saveThemePref(s, "brisa");
+    expect(s.m.get(THEME_KEY)).toBe("brisa");
+    expect(loadThemePref(s)).toBe("brisa");
+  });
+  it("unknown saved value loads as system", () => {
+    expect(loadThemePref(mem("removed-theme"))).toBe("system");
+    expect(loadThemePref(mem())).toBe("system");
+  });
+  it("survives unavailable storage", () => {
+    const bad = { getItem: () => { throw new Error("x"); }, setItem: () => { throw new Error("x"); } };
+    expect(loadThemePref(bad)).toBe("system");
+    expect(() => saveThemePref(bad, "dark")).not.toThrow();
+    expect(loadThemePref(null)).toBe("system");
+  });
+});

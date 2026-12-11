@@ -531,7 +531,8 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
     }
 }
 
-/// Examines INBOX and settles the UID baseline, returning the last UID seen.
+/// Examines INBOX and settles the UID baseline, returning the last UID seen and
+/// the UIDVALIDITY this very examine reported (`None` when the server gave none).
 ///
 /// `last_seen` and `validity` outlive the connection: mail that arrived while
 /// disconnected is announced, unless UIDVALIDITY changed (UIDs were
@@ -542,7 +543,7 @@ async fn examine_inbox<S: Stream>(
     last_seen: &mut Option<u32>,
     validity: &mut Option<u32>,
     op: Duration,
-) -> AppResult<u32> {
+) -> AppResult<(u32, Option<u32>)> {
     let mailbox = bounded(op, "examine", session.examine(INBOX)).await?;
     if mailbox.uid_validity.is_some() && *validity != mailbox.uid_validity {
         if validity.is_some() {
@@ -554,7 +555,7 @@ async fn examine_inbox<S: Stream>(
         Some(next) => next.saturating_sub(1),
         None => bounded(op, "baseline", imap::highest_uid(session)).await?,
     };
-    Ok(*last_seen.get_or_insert(baseline))
+    Ok((*last_seen.get_or_insert(baseline), mailbox.uid_validity))
 }
 
 /// One interval check: examine INBOX, announce what is above `last_seen`,
@@ -589,8 +590,8 @@ where
     R: Triage,
     N: FnMut(Vec<NewMessage>),
 {
-    let last = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
-    let fresh = bounded(timing.op, "fetch", imap::fetch_new(&mut session, last)).await?;
+    let (last, observed) = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
+    let fresh = bounded(timing.op, "fetch", imap::fetch_new(&mut session, last, observed)).await?;
     if let Some(newest) = fresh.last().map(|m| m.uid) {
         // The cursor moves only once the batch is triaged and announced.
         let (shown, failure) = triaged(triage, &mut session, *validity, fresh, timing.op, retries).await;
@@ -667,7 +668,7 @@ where
     let can_idle = bounded(timing.op, "capability", session.capabilities()).await?.has_str("IDLE");
     // Existing mail never notifies; after a reconnect, mail that arrived in
     // the meantime does.
-    let mut last = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
+    let (mut last, observed) = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
     *attempt = 0;
     on_state(WatchState::Connected);
     let mut connected_at = Instant::now();
@@ -675,7 +676,7 @@ where
     loop {
         // Always fetch after a wait: a timeout, or an EXISTS that arrived
         // before IDLE started or while it was ending, must not be missed.
-        let fresh = bounded(timing.op, "fetch", imap::fetch_new(&mut session, last)).await?;
+        let fresh = bounded(timing.op, "fetch", imap::fetch_new(&mut session, last, observed)).await?;
         if let Some(newest) = fresh.last().map(|m| m.uid) {
             // The cursor moves only once the batch is triaged and announced.
             let (shown, failure) = triaged(triage, &mut session, *validity, fresh, timing.op, retries).await;

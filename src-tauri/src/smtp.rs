@@ -219,6 +219,38 @@ fn build_body(outgoing: &OutgoingMessage, files: &[FileAttachment]) -> Body {
     }))
 }
 
+/// The SMTP transport of an account. TLS is always required: either from the
+/// first byte or by upgrading with STARTTLS (a failed upgrade is an error).
+fn transport(account: &Account, credential: &Credential) -> AppResult<AsyncSmtpTransport<Tokio1Executor>> {
+    let host = account.smtp.host.trim();
+    let builder = match account.smtp.security {
+        Security::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(host),
+        Security::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host),
+    }
+    .map_err(|e| AppError::Smtp(e.to_string()))?;
+    let (secret, mechanisms) = match credential {
+        Credential::Password(password) => (password.clone(), vec![Mechanism::Plain, Mechanism::Login]),
+        Credential::Bearer(token) => (token.clone(), vec![Mechanism::Xoauth2]),
+    };
+    let login = Credentials::new(account.username.clone(), secret);
+    Ok(builder
+        .port(account.smtp.port)
+        .credentials(login)
+        .authentication(mechanisms)
+        .timeout(Some(Duration::from_secs(30)))
+        .build())
+}
+
+/// Connects to the account's SMTP server and signs in, without sending
+/// anything. Used to check edited server settings before they are saved.
+pub async fn test_connection(account: &Account, credential: &Credential) -> AppResult<()> {
+    match transport(account, credential)?.test_connection().await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(AppError::Smtp("The SMTP server did not accept the connection".into())),
+        Err(e) => Err(AppError::Smtp(e.to_string())),
+    }
+}
+
 /// Sends a message and returns its formatted bytes, so the caller can store
 /// a copy in the Sent folder.
 pub async fn send(
@@ -231,22 +263,7 @@ pub async fn send(
     let message = build_message_with_identity(account, outgoing, files, identity)?;
     let formatted = message.formatted();
 
-    let host = account.smtp.host.trim();
-    let builder = match account.smtp.security {
-        Security::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(host),
-        Security::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host),
-    }
-    .map_err(|e| AppError::Smtp(e.to_string()))?;
-    let (secret, mechanisms) = match credential {
-        Credential::Password(password) => (password.clone(), vec![Mechanism::Plain, Mechanism::Login]),
-        Credential::Bearer(token) => (token.clone(), vec![Mechanism::Xoauth2]),
-    };
-    let transport = builder
-        .port(account.smtp.port)
-        .credentials(Credentials::new(account.username.clone(), secret))
-        .authentication(mechanisms)
-        .timeout(Some(Duration::from_secs(30)))
-        .build();
+    let transport = transport(account, credential)?;
     transport
         .send(message)
         .await
@@ -269,7 +286,7 @@ mod tests {
             imap: ServerConfig { host: "imap.example.com".into(), port: 993, security: Security::Tls },
             smtp: ServerConfig { host: "smtp.example.com".into(), port: 465, security: Security::Tls },
             auth: AuthMethod::Password,
-            check_minutes: None, special_folders: Default::default(),
+            check_minutes: None, special_folders: Default::default(), credential_version: 0,
         }
     }
 

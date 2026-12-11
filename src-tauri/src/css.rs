@@ -1,65 +1,140 @@
-//! Conservative serialization of a small, resource-free subset of inline CSS.
+//! Conservative serialization of a small, resource-free subset of CSS: inline
+//! `style` attributes and `<style>` blocks share one property allowlist.
 
 #[derive(Clone, Copy)]
-enum Kind { Lengths, Color, Border, Keyword(&'static [&'static str]), Font }
+enum Kind { Lengths, Color, Border, Keyword(&'static [&'static str]), Font, Family, FontSize, LineHeight, Spacing }
 
 struct Declaration<'a> { name: &'a str, value: &'a str, kind: Kind }
 
+/// Longest declaration value or selector kept; anything longer is dropped.
+const MAX_VALUE: usize = 200;
+
+const DISPLAY: &[&str] = &["block", "inline", "inline-block", "none", "table", "table-row", "table-cell", "table-row-group", "table-header-group", "table-footer-group", "table-column", "table-column-group", "table-caption"];
+const BORDER_STYLES: &[&str] = &["solid", "dashed", "dotted", "double", "none"];
+const FONT_SIZES: &[&str] = &["xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "smaller", "larger"];
+const FONT_WEIGHTS: &[&str] = &["normal", "bold", "bolder", "lighter", "100", "200", "300", "400", "500", "600", "700", "800", "900"];
+
 fn length(s: &str) -> bool {
     if s == "0" { return true; }
-    let number = s.strip_suffix("px").or_else(|| s.strip_suffix('%'))
-        .or_else(|| s.strip_suffix("em")).or_else(|| s.strip_suffix("rem"));
+    let number = ["px", "%", "rem", "em", "pt"].iter().find_map(|u| s.strip_suffix(u));
     number.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '.') && n.parse::<f32>().is_ok_and(|v| v.is_finite() && v <= 10000.0))
+}
+
+/// Splits on whitespace that is not inside parentheses, so `rgb(1, 2, 3)` stays whole.
+fn tokens(s: &str) -> Vec<&str> {
+    let (mut out, mut depth, mut start) = (Vec::new(), 0i32, None);
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if c.is_ascii_whitespace() && depth <= 0 {
+            if let Some(st) = start.take() { out.push(&s[st..i]); }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(st) = start { out.push(&s[st..]); }
+    out
 }
 
 fn color(s: &str) -> bool {
     if let Some(hex) = s.strip_prefix('#') {
         return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
     }
-    matches!(s, "black" | "white" | "red" | "green" | "blue" | "gray" | "grey" | "silver" | "maroon" | "purple" | "fuchsia" | "lime" | "olive" | "yellow" | "navy" | "teal" | "aqua" | "transparent" | "currentcolor")
+    for function in ["rgba(", "rgb(", "hsla(", "hsl("] {
+        if let Some(inner) = s.strip_prefix(function).and_then(|r| r.strip_suffix(')')) {
+            return !inner.is_empty() && inner.len() <= 40 && inner.bytes().all(|c| c.is_ascii_digit() || matches!(c, b' ' | b',' | b'.' | b'%' | b'/'));
+        }
+    }
+    matches!(s, "black" | "white" | "red" | "green" | "blue" | "gray" | "grey" | "silver" | "maroon" | "purple" | "fuchsia" | "lime" | "olive" | "yellow" | "navy" | "teal" | "aqua" | "orange" | "brown" | "pink" | "transparent" | "currentcolor")
+}
+
+/// A comma-separated list of plain family names, bare or quoted: no functions or escapes.
+fn families(s: &str) -> bool {
+    !s.is_empty() && s.split(',').all(|family| {
+        let f = family.trim();
+        let f = f.strip_prefix('"').and_then(|r| r.strip_suffix('"'))
+            .or_else(|| f.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')))
+            .unwrap_or(f);
+        !f.is_empty() && f.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'-' | b'_'))
+    })
+}
+
+fn line_height(s: &str) -> bool {
+    s == "normal" || length(s) || s.parse::<f32>().is_ok_and(|n| n.is_finite() && (0.5..=5.0).contains(&n))
 }
 
 impl Declaration<'_> {
     fn valid(&self) -> bool {
         let v = self.value;
         match self.kind {
-            Kind::Lengths => { let parts: Vec<_> = v.split_ascii_whitespace().collect(); !parts.is_empty() && parts.len() <= 4 && parts.iter().all(|p| length(p) || *p == "auto") }
+            Kind::Lengths => { let parts = tokens(v); !parts.is_empty() && parts.len() <= 4 && parts.iter().all(|p| length(p) || *p == "auto" || *p == "none") }
             Kind::Color => color(v),
-            Kind::Border => { let parts: Vec<_> = v.split_ascii_whitespace().collect(); !parts.is_empty() && parts.len() <= 3 && parts.iter().all(|p| length(p) || color(p) || matches!(*p, "solid" | "dashed" | "dotted" | "double" | "none")) }
+            Kind::Border => { let parts = tokens(v); !parts.is_empty() && parts.len() <= 3 && parts.iter().all(|p| length(p) || color(p) || BORDER_STYLES.contains(p)) }
             Kind::Keyword(allowed) => allowed.contains(&v),
+            Kind::Family => families(v),
+            Kind::FontSize => length(v) || FONT_SIZES.contains(&v),
+            Kind::LineHeight => line_height(v),
+            Kind::Spacing => v == "normal" || length(v),
             Kind::Font => {
-                let Some((size_line, families)) = v.split_once(' ') else { return false };
-                let Some((size, line)) = size_line.split_once('/') else { return false };
-                length(size) && line.parse::<f32>().is_ok_and(|n| n.is_finite() && (0.5..=5.0).contains(&n))
-                    && families.split(',').all(|family| matches!(family.trim(), "arial" | "sans-serif" | "serif" | "monospace" | "verdana" | "georgia" | "tahoma"))
+                // [style] [weight] size[/line-height] family-list
+                let mut rest = v;
+                while let Some((word, tail)) = rest.split_once(' ') {
+                    if matches!(word, "italic" | "oblique") || FONT_WEIGHTS.contains(&word) { rest = tail.trim_start(); } else { break; }
+                }
+                let Some((size_line, list)) = rest.split_once(' ') else { return false };
+                let (size, line) = match size_line.split_once('/') { Some((s, l)) => (s, Some(l)), None => (size_line, None) };
+                (length(size) || FONT_SIZES.contains(&size)) && line.is_none_or(line_height) && families(list)
             },
         }
     }
 }
 
+/// Sanitizes a declaration list (a `style` attribute or the body of a rule): only
+/// allowlisted properties with resource-free values survive.
 pub fn sanitize_inline(input: &str) -> Option<String> {
     let mut output = Vec::new();
     for raw in input.split(';') {
         let Some((name, value)) = raw.split_once(':') else { continue };
         let name = name.trim().to_ascii_lowercase();
-        let original_value = value.trim();
+        let mut original_value = value.trim();
+        let mut important = false;
+        let lowered = original_value.to_ascii_lowercase();
+        if let Some(head) = lowered.strip_suffix("!important") {
+            original_value = original_value[..head.trim_end().len()].trim_end();
+            important = true;
+        }
+        if original_value.len() > MAX_VALUE { continue; }
         let value = original_value.to_ascii_lowercase();
         let kind = match name.as_str() {
-            "width" | "height" | "min-width" | "max-width" | "min-height" | "max-height" | "padding" | "padding-top" | "padding-right" | "padding-bottom" | "padding-left" | "margin" | "margin-top" | "margin-right" | "margin-bottom" | "margin-left" | "font-size" | "border-spacing" => Kind::Lengths,
-            "color" | "background" | "background-color" | "border-color" => Kind::Color,
+            "width" | "height" | "min-width" | "max-width" | "min-height" | "max-height" | "padding" | "padding-top" | "padding-right" | "padding-bottom" | "padding-left" | "margin" | "margin-top" | "margin-right" | "margin-bottom" | "margin-left" | "border-spacing"
+            | "border-width" | "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width"
+            | "border-radius" | "border-top-left-radius" | "border-top-right-radius" | "border-bottom-left-radius" | "border-bottom-right-radius" => Kind::Lengths,
+            "font-size" => Kind::FontSize,
+            "line-height" => Kind::LineHeight,
+            "letter-spacing" => Kind::Spacing,
+            "font-family" => Kind::Family,
+            "color" | "background" | "background-color" | "border-color" | "border-top-color" | "border-right-color" | "border-bottom-color" | "border-left-color" => Kind::Color,
             "border" | "border-top" | "border-right" | "border-bottom" | "border-left" => Kind::Border,
+            "border-style" | "border-top-style" | "border-right-style" | "border-bottom-style" | "border-left-style" => Kind::Keyword(BORDER_STYLES),
             "border-collapse" => Kind::Keyword(&["collapse", "separate"]),
+            "display" => Kind::Keyword(DISPLAY),
             "text-align" => Kind::Keyword(&["left", "right", "center", "justify", "start", "end"]),
             "vertical-align" => Kind::Keyword(&["top", "middle", "bottom", "baseline"]),
             "white-space" => Kind::Keyword(&["normal", "nowrap", "pre", "pre-wrap", "pre-line"]),
-            "font-weight" => Kind::Keyword(&["normal", "bold", "400", "700"]),
+            "font-weight" => Kind::Keyword(FONT_WEIGHTS),
             "font-style" => Kind::Keyword(&["normal", "italic", "oblique"]),
             "text-decoration" => Kind::Keyword(&["none", "underline", "line-through"]),
             "font" => Kind::Font,
             _ => continue,
         };
         let declaration = Declaration { name: &name, value: &value, kind };
-        if declaration.valid() { output.push(format!("{}: {}", declaration.name, if matches!(kind, Kind::Font) { original_value } else { declaration.value })); }
+        if declaration.valid() {
+            let shown = if matches!(kind, Kind::Font | Kind::Family) { original_value } else { declaration.value };
+            output.push(format!("{}: {}{}", declaration.name, shown, if important { " !important" } else { "" }));
+        }
     }
     (!output.is_empty()).then(|| output.join("; "))
 }
@@ -73,17 +148,48 @@ fn section<'i>(input: &mut Parser<'i>) -> &'i str {
     input.slice_from(start)
 }
 
-fn selectors(input: &str) -> Option<String> {
-    let mut out = Vec::new();
-    for selector in input.split(',') {
-        let selector = selector.trim();
-        let name = selector.strip_prefix('.').or_else(|| selector.strip_prefix('#')).unwrap_or(selector);
-        if name.is_empty() || !name.as_bytes()[0].is_ascii_alphabetic()
-            || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
-            return None;
-        }
-        out.push(selector);
+fn ident(b: &[u8], i: &mut usize) -> bool {
+    let ok = |c: u8| c.is_ascii_alphanumeric() || c == b'-' || c == b'_';
+    if *i < b.len() && (b[*i].is_ascii_alphabetic() || b[*i] == b'-' || b[*i] == b'_') {
+        while *i < b.len() && ok(b[*i]) { *i += 1; }
+        true
+    } else { false }
+}
+
+/// `tag`, `.class`, `#id` and chains of them such as `a.btn.primary`.
+fn compound(token: &str) -> bool {
+    let b = token.as_bytes();
+    let mut i = 0;
+    if !matches!(b.first(), Some(b'.' | b'#')) && !ident(b, &mut i) { return false; }
+    while i < b.len() {
+        if !matches!(b[i], b'.' | b'#') { return false; }
+        i += 1;
+        if !ident(b, &mut i) { return false; }
     }
+    true
+}
+
+/// One selector: compounds joined by descendant (space) or child (`>`) combinators.
+/// Pseudo-classes/elements (`:hover`), attributes, `*` and sibling combinators are
+/// unsupported, so a selector using them is ignored.
+fn selector(input: &str) -> Option<String> {
+    if input.len() > MAX_VALUE { return None; }
+    let spaced = input.replace('>', " > ");
+    let parts = spaced.split_ascii_whitespace().collect::<Vec<_>>();
+    let mut expect_compound = true;
+    for part in &parts {
+        if *part == ">" {
+            if expect_compound { return None; }
+            expect_compound = true;
+        } else if compound(part) {
+            expect_compound = false;
+        } else { return None; }
+    }
+    (!parts.is_empty() && !expect_compound).then(|| parts.join(" "))
+}
+
+fn selectors(input: &str) -> Option<String> {
+    let out = input.split(',').filter_map(|s| selector(s.trim())).collect::<Vec<_>>();
     (!out.is_empty()).then(|| out.join(", "))
 }
 
@@ -107,8 +213,10 @@ impl<'i> AtRuleParser<'i> for Rules {
     type AtRule = String;
     type Error = ();
     fn parse_prelude(&mut self, name: CowRcStr<'i>, input: &mut Parser<'i>) -> Result<String, ParseError<()>> {
-        let raw = section(input).trim();
+        let lowered = section(input).trim().to_ascii_lowercase();
         if !self.media_allowed || !name.eq_ignore_ascii_case("media") { return Err(ParseError::unexpected_token()); }
+        let raw = lowered.strip_prefix("only ").unwrap_or(&lowered);
+        let raw = raw.strip_prefix("screen and ").unwrap_or(raw).trim();
         let Some(inner) = raw.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else { return Err(ParseError::unexpected_token()); };
         let Some((feature, value)) = inner.split_once(':') else { return Err(ParseError::unexpected_token()); };
         let feature = feature.trim();
@@ -126,6 +234,9 @@ impl<'i> AtRuleParser<'i> for Rules {
     }
 }
 
+/// Sanitizes the text of a `<style>` block into rules that are safe to keep in the
+/// message document: simple selectors, allowlisted declarations, no at-rules but
+/// width `@media`.
 pub fn sanitize_stylesheet(css: &str) -> String {
     let mut parser = Parser::new(css);
     StyleSheetParser::new(&mut parser, &mut Rules { media_allowed: true }).filter_map(Result::ok).collect::<Vec<_>>().join(" ")

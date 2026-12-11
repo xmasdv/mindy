@@ -280,10 +280,11 @@
       <button
         class="icon-btn"
         type="button"
-        aria-label={tr("Refresh", "Actualizar")}
-        title={tr("Refresh", "Actualizar")}
-        disabled={(!mail.current && !mail.unified) || mail.listLoading}
-        onclick={() => mail.refresh()}
+        aria-label={mail.listLoading ? tr("Syncing…", "Sincronizando…") : tr("Refresh", "Actualizar")}
+        title={mail.listLoading ? tr("Syncing…", "Sincronizando…") : tr("Refresh", "Actualizar")}
+        aria-busy={mail.listLoading ? "true" : "false"}
+        disabled={!mail.current && !mail.unified}
+        onclick={() => { if (!mail.listLoading) mail.refresh(); }}
       >
         <span class={["spin-wrap", mail.listLoading && "spinning"]}><Icon name="refresh" /></span>
       </button>
@@ -305,10 +306,6 @@
     <div class="banner" role="alert">
       {tr("Could not sync with the server; showing saved headers, read-only.", "No se pudo sincronizar con el servidor; se muestran cabeceras guardadas, solo lectura.")} {mail.syncError}
       <button class="link" type="button" onclick={() => mail.refresh()}>{tr("Retry", "Reintentar")}</button>
-    </div>
-  {:else if mail.syncing && !mail.listError}
-    <div class="banner num" role="status" aria-live="polite">
-      <span class="spinner"></span> {tr("Syncing…", "Sincronizando…")}
     </div>
   {/if}
 
@@ -500,6 +497,16 @@
   .spinning {
     animation: spin 0.9s linear infinite;
   }
+  @media (prefers-reduced-motion: reduce) {
+    .spinning {
+      animation: sync-pulse 1.2s ease-in-out infinite;
+    }
+  }
+  @keyframes sync-pulse {
+    50% {
+      opacity: 0.35;
+    }
+  }
   .searchbox {
     position: relative;
     flex: 1;
@@ -641,6 +648,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .row.open .acct {
+    box-shadow: var(--selection-strong-chip-ring);
+  }
   .group-head {
     position: sticky;
     top: 0;
@@ -680,7 +690,7 @@
     line-clamp: 2;
     overflow: hidden;
     font-size: var(--text-preview);
-    color: var(--text-secondary);
+    color: var(--row-muted, var(--text-secondary));
   }
   /* Compact: one line, no avatar or preview. */
   .row.compact {
@@ -736,11 +746,16 @@
     box-shadow: inset 0 0 0 1px var(--border-default);
   }
   .row.open {
-    background: var(--selection-open);
+    background: var(--selection-strong-bg);
     box-shadow: none;
+    /* Text roles on a selected row; defaults equal the normal row colors (Brisa overrides the tokens). */
+    --row-text: var(--selection-strong-text);
+    --row-muted: var(--selection-strong-muted);
+    --row-dot: var(--selection-strong-dot);
+    --row-flag: var(--selection-strong-flag);
   }
   .row.open:hover {
-    background: var(--selection-open-hover);
+    background: var(--selection-strong-bg-hover);
   }
   .row.open::before {
     content: "";
@@ -750,7 +765,7 @@
     bottom: 8px;
     width: 2px;
     border-radius: 2px;
-    background: var(--selection-edge);
+    background: var(--selection-strong-edge);
   }
   .dot {
     position: absolute;
@@ -767,7 +782,7 @@
   }
   .row.compact { align-items: center; }
   .unread .dot {
-    background: var(--data-unread);
+    background: var(--row-dot, var(--data-unread));
   }
   .line1,
   .line2 {
@@ -782,16 +797,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--text-primary);
+    color: var(--row-text, var(--text-primary));
   }
   .answered {
-    color: var(--text-secondary);
+    color: var(--row-muted, var(--text-secondary));
     display: grid;
   }
   .date {
     flex: none;
     font-size: var(--text-sm);
-    color: var(--text-secondary);
+    color: var(--row-muted, var(--text-secondary));
   }
   .subject {
     flex: 1;
@@ -799,13 +814,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--text-secondary);
+    color: var(--row-muted, var(--text-secondary));
   }
   /* Unread uses weight without changing row geometry. */
   .unread .from,
   .unread .subject {
     font-weight: 600;
-    color: var(--text-primary);
+    color: var(--row-text, var(--text-primary));
   }
   .star {
     flex: none;
@@ -818,7 +833,7 @@
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--text-secondary);
+    color: var(--row-muted, var(--text-secondary));
     opacity: 0;
     transition:
       opacity var(--dur-fast) var(--ease),
@@ -831,10 +846,10 @@
     opacity: 1;
   }
   .star:hover {
-    color: var(--data-flagged);
+    color: var(--row-flag, var(--data-flagged));
   }
   .star.on {
-    color: var(--data-flagged);
+    color: var(--row-flag, var(--data-flagged));
   }
   .skel-row {
     display: flex;

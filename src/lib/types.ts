@@ -51,6 +51,16 @@ export interface NewPasswordAccount {
   smtp: ServerConfig;
 }
 
+/** Edit of an account; `password` null keeps the stored one. */
+export interface AccountUpdateInput {
+  id: string;
+  displayName: string;
+  username: string;
+  password: string | null;
+  imap: ServerConfig;
+  smtp: ServerConfig;
+}
+
 export type FolderRole = "inbox" | "sent" | "drafts" | "trash" | "junk" | "archive" | "all";
 
 export interface Folder {
