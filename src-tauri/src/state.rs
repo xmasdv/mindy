@@ -520,6 +520,8 @@ mod tests {
         let mut moved = edit("a1");
         moved.password = Some(String::new());
         moved.imap.host = " imap2.example.com ".into();
+        // An update is a full replacement of the editable fields.
+        moved.display_name = "Ana Maria".into();
         let seen = std::sync::Mutex::new(None);
         state
             .update_account(moved, |acc, cred| {
