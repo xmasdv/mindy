@@ -3,7 +3,7 @@
   import { Editor } from "@tiptap/core";
   import Image from "@tiptap/extension-image";
   import StarterKit from "@tiptap/starter-kit";
-  import { onMount, untrack } from "svelte";
+  import { onMount, untrack, type Snippet } from "svelte";
   import { QuotedOriginal, SignatureBlock, sanitizePastedHtml } from "#lib/editor/extensions";
 
   interface Props {
@@ -17,6 +17,8 @@
     maxImageBytes?: number;
     onchange?: (html: string) => void;
     onready?: (editor: Editor) => void;
+    /** Extra toolbar controls, shown after the formatting buttons (attach). */
+    extra?: Snippet;
   }
   let {
     content,
@@ -26,6 +28,7 @@
     maxImageBytes = 1_500_000,
     onchange,
     onready,
+    extra,
   }: Props = $props();
 
   let host: HTMLDivElement;
@@ -198,6 +201,7 @@
     <span class="sep" aria-hidden="true"></span>
     <button type="button" class="icon-btn" title={tr("Insert image", "Insertar imagen")} aria-label={tr("Insert image", "Insertar imagen")} {disabled} onclick={() => imageInput.click()}>{@render glyph("image")}</button>
     <button type="button" class="icon-btn" title={tr("Clear formatting", "Borrar formato")} aria-label={tr("Clear formatting", "Borrar formato")} {disabled} onclick={() => run((c) => c.clearNodes().unsetAllMarks())}>{@render glyph("clear")}</button>
+    {#if extra}<span class="sep" aria-hidden="true"></span>{@render extra()}{/if}
     <input bind:this={imageInput} class="sr-only" type="file" accept="image/*" tabindex="-1" aria-hidden="true" onchange={pickImage} />
   </div>
 

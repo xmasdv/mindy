@@ -32,3 +32,7 @@ export function createUndoSend<T>(transport: (message: T) => Promise<void>, dela
     },
   };
 }
+
+/** Grace period before a message leaves, in seconds; the toast counts it down. */
+export const UNDO_SEND_SECONDS = 5;
+export const UNDO_SEND_MS = UNDO_SEND_SECONDS * 1000;

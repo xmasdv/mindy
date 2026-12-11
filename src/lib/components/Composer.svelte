@@ -5,7 +5,10 @@
   import { applySignature, composeHtml } from "#lib/editor/extensions";
   import { formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
   import { mail } from "#lib/store.svelte";
-  import { createUndoSend } from "#lib/undo-send";
+  import { createUndoSend, UNDO_SEND_MS } from "#lib/undo-send";
+  import { showUndoSendToast } from "#lib/compose-undo";
+  import { putHandoff, takeHandoff } from "#lib/compose-handoff";
+  import { parseSender, senderOptions, senderValue, showSender } from "#lib/compose-sender";
   import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, saveBeforeClose, validRecipients } from "#lib/drafts";
   import { toasts } from "#lib/toast.svelte";
   import { IdentitySelection, type IdentitySelectionState } from "#lib/identity-selection";
@@ -20,12 +23,18 @@
   /** Same limit the backend enforces on the attachments of one message. */
   const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
-  let { draft: initial }: { draft: ComposeDraft } = $props();
+  let { draft: initial, inline = false }: { draft: ComposeDraft; inline?: boolean } = $props();
+
+  // The page mounts one composer for every draft; while the reply is inline in the
+  // reader, that one stays idle and the reader's own (inline) composer does the work.
+  const active = untrack(() => inline || !mail.composeInline);
+  // A reply moved out of the inline composer arrives with its work in progress.
+  const handoff = untrack(() => (active && !inline ? takeHandoff() : null));
 
   // Local editable copy; the initial snapshot decides "dirty".
   const start = untrack(() => $state.snapshot(initial)) as ComposeDraft;
   let draft = $state<ComposeDraft>({ ...start, references: [...start.references] });
-  let showCcBcc = $state(!!(start.cc || start.bcc));
+  let showCcBcc = $state(handoff?.showCcBcc ?? !!(start.cc || start.bcc));
   let sending = $state(false);
   let pending = $state(false);
   let uncertain = $state(false);
@@ -33,7 +42,7 @@
   const delayedSend = createUndoSend(async (dispatch: () => Promise<void>) => {
     pending = false;
     await dispatch();
-  }, 5000);
+  }, UNDO_SEND_MS);
   let error = $state<string | null>(null);
   let toEl = $state<HTMLInputElement>();
   let identityState = $state<IdentitySelectionState>({ accountId: "", selectedId: "", identities: [], error: null, loading: false });
@@ -46,23 +55,25 @@
   let initialContent = $state("");
   let initialHtml = "";
   let editorHtml = $state("");
-  let signatureId = $state("");
-  let signatureTouched = false;
+  let signatureId = $state(handoff?.signatureId ?? "");
+  let signatureTouched = handoff?.signatureTouched ?? false;
 
   // Attachments: files from disk, and the original's attachments when forwarding.
-  let files = $state<AttachmentFile[]>([]);
-  let forwarded = $state<ForwardChip[]>(start.forward ? start.forward.attachments.map((a) => ({ ...a })) : []);
+  let files = $state<AttachmentFile[]>(handoff ? handoff.files.map((f) => ({ ...f })) : []);
+  let forwarded = $state<ForwardChip[]>(handoff ? handoff.forwarded.map((a) => ({ ...a })) : start.forward ? start.forward.attachments.map((a) => ({ ...a })) : []);
   let dragging = $state(false);
 
   // Server draft: its UID in the Drafts folder, and what the last save contained.
   // It belongs to one account: switching the sender starts a new draft.
   const binding = createDraftBinding();
-  if (start.resume) binding.adopt(start.resume.draft, binding.epoch);
+  if (handoff) {
+    if (handoff.saved) binding.adopt(handoff.saved, binding.epoch);
+  } else if (start.resume) binding.adopt(start.resume.draft, binding.epoch);
   let hasDraft = $state(binding.ref !== null);
   const syncDraft = () => (hasDraft = binding.forAccount(draft.accountId) !== null);
   // Remote images of a resumed draft stay blocked until approved; saving while
   // blocked would silently strip them from the draft, so it waits for a choice.
-  let imagesBlocked = $state(start.resume?.remoteImages === "blocked");
+  let imagesBlocked = $state(handoff?.imagesBlocked ?? start.resume?.remoteImages === "blocked");
   let imagesBusy = $state(false);
   let draftStatus = $state<"idle" | "saving" | "saved" | "error">("idle");
   let draftError = $state("");
@@ -71,8 +82,19 @@
   let closing = $state(false);
   let confirm = $state<"discard" | "unsaved" | null>(null);
   let oldCopyNoted = false;
+  /** Closed for good, or moved to the modal composer: nothing may touch the compose state any more. */
+  let finished = false;
   /** Set once the message was sent: nothing may recreate its draft. */
   let done = false;
+
+  const senders = $derived(senderOptions(mail.accounts, draft.accountId, identityState.identities, draft.mode === "new"));
+  const senderShown = $derived(showSender(mail.accounts, identityState.identities));
+
+  function chooseSender(value: string) {
+    const next = parseSender(value);
+    if (next.accountId !== draft.accountId) chooseAccount(next.accountId);
+    else identities.select(next.identityId);
+  }
 
   const titles = $derived({ new: tr("New message", "Nuevo mensaje"), reply: tr("Reply", "Responder"), replyAll: tr("Reply all", "Responder a todos"), forward: tr("Forward", "Reenviar") });
 
@@ -100,9 +122,14 @@
   const overLimit = $derived(attachmentBytes > MAX_ATTACHMENT_BYTES);
 
   onMount(() => {
+    if (!active) return;
     let alive = true;
+    if (inline) mail.inlineCloser = async () => {
+      await requestClose();
+      return finished;
+    };
     void identities.switchAccount(start.accountId).then(() => {
-      const wanted = start.resume?.identityId;
+      const wanted = handoff ? handoff.identityId : start.resume?.identityId;
       if (!alive || !wanted) return;
       // Restoring the draft's identity is not an edit.
       const unchanged = savedKey !== null && stateKey() === savedKey;
@@ -112,9 +139,10 @@
     void mail.ensureSignatures().then(() => {
       if (!alive) return;
       // A resumed draft already contains its signature and quote.
-      const signature = start.resume ? null : mail.defaultSignature(start.accountId);
-      signatureId = signature?.id ?? "";
-      initialContent = start.resume ? start.resume.html : composeHtml(signature, start.quote);
+      const carried = handoff !== null || !!start.resume;
+      const signature = carried ? null : mail.defaultSignature(start.accountId);
+      if (!handoff) signatureId = signature?.id ?? "";
+      initialContent = handoff ? handoff.html : start.resume ? start.resume.html : composeHtml(signature, start.quote);
       editorReady = true;
     });
 
@@ -137,9 +165,16 @@
     }
     return () => {
       alive = false;
+      if (inline) {
+        mail.inlineCloser = null;
+        // The reader went away (message deleted, folder changed): keep the work in the server draft.
+        if (!finished && !done && !sending) void autosave.flush().catch(() => {});
+      }
       autosave.stop();
       delayedSend.cancel();
       unlisten?.();
+      // Never leave a composer registered that no longer has a screen.
+      if (inline && !finished) mail.closeCompose();
     };
   });
 
@@ -147,16 +182,40 @@
     editor = ed;
     initialHtml = ed.getHTML();
     editorHtml = initialHtml;
-    savedKey = stateKey();
+    savedKey = handoff ? (handoff.savedKey ?? "") : stateKey();
     // Replies start in the body (before the quote); others in To.
     requestAnimationFrame(() => {
-      if (start.mode === "reply" || start.mode === "replyAll") ed.commands.focus("start");
+      if (handoff) ed.commands.focus("end");
+      else if (start.mode === "reply" || start.mode === "replyAll") ed.commands.focus("start");
       else toEl?.focus();
     });
   }
 
   function close() {
-    mail.compose = null;
+    finished = true;
+    mail.closeCompose();
+  }
+
+  /** Moves this inline reply to the modal composer, keeping everything typed so far. */
+  async function popOut() {
+    if (!inline || !editor || sending || pending || closing || finished || confirm) return;
+    autosave.stop();
+    await autosave.settle();
+    const snapshot = $state.snapshot(draft) as ComposeDraft;
+    putHandoff({
+      html: editor.getHTML(),
+      identityId: identityState.selectedId || null,
+      signatureId,
+      signatureTouched,
+      files: $state.snapshot(files) as AttachmentFile[],
+      forwarded: $state.snapshot(forwarded) as ForwardChip[],
+      saved: binding.forAccount(draft.accountId),
+      savedKey,
+      showCcBcc,
+      imagesBlocked,
+    });
+    finished = true;
+    mail.popOutCompose({ ...snapshot, resume: null });
   }
 
   function outgoing(): OutgoingMessage {
@@ -427,6 +486,7 @@
         : null,
     };
     pending = true;
+    const undoToast = showUndoSendToast(() => delayedSend.cancel());
     try {
       const identityId = identityState.selectedId || null;
       // The backend removes the server draft once the message has been accepted.
@@ -439,6 +499,7 @@
       uncertain = true;
       error = `${tr("Delivery may have succeeded. Check Sent before retrying.", "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.")} ${errorMessage(e)}`;
     } finally {
+      toasts.dismiss(undoToast);
       pending = false;
       sending = false;
       if (!done) {
@@ -449,6 +510,13 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
+    // The modal handles Escape itself; inline, the form does.
+    if (inline && event.key === "Escape" && !event.defaultPrevented) {
+      event.preventDefault();
+      event.stopPropagation();
+      void requestClose();
+      return;
+    }
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       void send();
@@ -456,7 +524,7 @@
   }
 </script>
 
-<Modal label={titles[draft.mode]} width="760px" onrequestclose={requestClose}>
+{#snippet form()}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <form
     class="composer"
@@ -468,29 +536,28 @@
   >
     <header>
       <h2>{titles[draft.mode]}</h2>
+      <span class="grow"></span>
+      {#if inline}
+        <button class="btn quiet small" type="button" onclick={() => void popOut()} disabled={sending || closing || !editorReady} title={tr("Continue in a separate window", "Continuar en una ventana aparte")}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
+          {tr("Open in window", "Abrir en ventana")}
+        </button>
+      {/if}
       <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={requestClose} disabled={(sending && !pending) || closing}><Icon name="x" /></button>
     </header>
 
     <div class="fields">
-      {#if mail.accounts.length > 1}
+      {#if senderShown}
+        <!-- One list: the account and, when it has several, its sender identities. -->
         <label class="row">
           <span>{tr("From", "De")}</span>
-          <select class="bare" value={draft.accountId} onchange={(e) => chooseAccount(e.currentTarget.value)} disabled={sending || draft.mode !== "new"}>
-            {#each mail.accounts as a (a.id)}
-              <option value={a.id}>{a.displayName ? `${a.displayName} <${a.email}>` : a.email}</option>
+          <select class="bare" aria-label={tr("From", "De")} value={senderValue(draft.accountId, identityState.selectedId)} onchange={(e) => chooseSender(e.currentTarget.value)} disabled={sending || identityState.loading}>
+            {#each senders as option (option.value)}
+              <option value={option.value}>{option.label}</option>
             {/each}
           </select>
         </label>
       {/if}
-      <label class="row">
-        <span>{tr("Identity", "Identidad")}</span>
-        <select class="bare" aria-label={tr("Sender identity", "Identidad del remitente")} value={identityState.selectedId} onchange={(e) => identities.select(e.currentTarget.value)} disabled={sending || identityState.loading}>
-          <option value="">{tr("Account default", "Predeterminada de la cuenta")}</option>
-          {#each identityState.identities as identity (identity.id)}
-            <option value={identity.id}>{identity.displayName ? `${identity.displayName} <${identity.email}>` : identity.email}</option>
-          {/each}
-        </select>
-      </label>
       {#if identityState.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {identityState.error}</div>{/if}
       <div class="row">
         <span>{tr("To", "Para")}</span>
@@ -527,7 +594,13 @@
     </div>
 
     {#if editorReady}
-      <RichTextEditor content={initialContent} label={tr("Message body", "Cuerpo del mensaje")} disabled={sending} onchange={(html) => (editorHtml = html)} onready={editorReadyHandler} />
+      <div class="editor-wrap">
+        <RichTextEditor content={initialContent} label={tr("Message body", "Cuerpo del mensaje")} disabled={sending} onchange={(html) => (editorHtml = html)} onready={editorReadyHandler}>
+          {#snippet extra()}
+            <button class="attach" type="button" onclick={attach} disabled={sending} title={tr("Attach files", "Adjuntar archivos")}><Icon name="paperclip" size={15} /> {tr("Attach", "Adjuntar")}</button>
+          {/snippet}
+        </RichTextEditor>
+      </div>
     {:else}
       <div class="body-loading" aria-busy="true"></div>
     {/if}
@@ -567,30 +640,38 @@
       <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
     {/if}
 
-    {#if pending}
+    {#if pending && !inline}
+      <!-- A modal makes the page (and its toasts) inert, so it keeps its own undo. -->
       <p class="note" role="status">{tr("Sending in 5 seconds. Undo or close to cancel and keep editing.", "Se enviará en 5 segundos. Deshaz el envío o cierra para cancelarlo y seguir editando.")}</p>
     {/if}
     <footer>
-      {#if pending}<button class="btn" type="button" onclick={() => delayedSend.cancel()}>{tr("Undo send", "Deshacer envío")}</button>{/if}
       <button class="btn primary" type="submit" disabled={sending || !editorReady || overLimit}>
         {#if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={15} /> {tr("Send", "Enviar")}{/if}
       </button>
+      <button class="btn quiet" type="button" onclick={() => (confirm = "discard")} disabled={sending || closing}>{tr("Discard", "Descartar")}</button>
+      {#if pending && !inline}<button class="btn" type="button" onclick={() => delayedSend.cancel()}>{tr("Undo send", "Deshacer envío")}</button>{/if}
       <span class="hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
-      <button class="btn quiet" type="button" onclick={attach} disabled={sending} title={tr("Attach files", "Adjuntar archivos")}><Icon name="paperclip" size={15} /> {tr("Attach", "Adjuntar")}</button>
       <span class="grow"></span>
       <span class="draft-status" role="status" aria-live="polite">
         {#if draftStatus === "saving"}{tr("Saving draft…", "Guardando borrador…")}
         {:else if draftStatus === "saved"}{tr("Draft saved", "Borrador guardado")}
         {:else if draftStatus === "error"}<span class="warn">{tr("Draft not saved:", "No se guardó el borrador:")} {draftError}</span>{/if}
       </span>
-      <button class="btn quiet" type="button" onclick={() => (confirm = "discard")} disabled={sending || closing}>{tr("Discard", "Descartar")}</button>
     </footer>
 
     {#if dragging}
       <div class="drop" aria-hidden="true"><Icon name="paperclip" size={20} /> {tr("Drop files to attach", "Suelta archivos para adjuntarlos")}</div>
     {/if}
   </form>
-</Modal>
+{/snippet}
+
+{#if active}
+  {#if inline}
+    <div class="inline-composer" role="region" aria-label={titles[draft.mode]}>{@render form()}</div>
+  {:else}
+    <Modal label={titles[draft.mode]} width="760px" onrequestclose={requestClose}>{@render form()}</Modal>
+  {/if}
+{/if}
 
 {#if confirm === "discard"}
   <ConfirmDialog
@@ -632,10 +713,50 @@
     flex-direction: column;
     height: min(720px, calc(100vh - 48px));
   }
+  .inline-composer {
+    margin: var(--space-4) 0;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    background: var(--surface-base);
+    box-shadow: var(--overlay-shadow);
+    overflow: hidden;
+  }
+  .inline-composer .composer {
+    height: auto;
+  }
+  .editor-wrap {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .inline-composer .editor-wrap {
+    flex: none;
+    height: clamp(220px, 38vh, 420px);
+  }
+  .attach {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+  }
+  .attach:hover:not(:disabled) {
+    background: var(--action-quiet-hover);
+    color: var(--text-primary);
+  }
+  .attach:disabled {
+    opacity: 0.5;
+  }
   header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: var(--space-2);
     padding: var(--space-3) var(--space-3) var(--space-2) var(--space-5);
   }
   h2 {

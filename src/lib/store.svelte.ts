@@ -136,6 +136,10 @@ class MailStore {
   trustedSenders = $state<string[]>([]);
 
   compose = $state<ComposeDraft | null>(null);
+  /** The open composer is the inline one in the reader (replies and forwards) rather than the modal. */
+  composeInline = $state(false);
+  /** Registered by the inline composer: saves its draft and closes it; false when it must stay open. */
+  inlineCloser: (() => Promise<boolean>) | null = null;
   addAccountOpen = $state(false);
   settingsOpen = $state(false);
 
@@ -1153,6 +1157,11 @@ class MailStore {
 
   /** Opens a message; `row` is its row id (its UID outside the unified list). */
   async open(row: number) {
+    if (this.compose && this.composeInline) {
+      // An inline reply belongs to the open message: keep it, or save it before moving on.
+      if (row === this.openUid) return;
+      if (this.inlineCloser && !(await this.inlineCloser())) return;
+    }
     const summary = this.find(row);
     if (summary?.cached) return; // display-only until the server list replaces it
     const loc = this.locationOf(summary);
@@ -1451,13 +1460,27 @@ class MailStore {
       return;
     }
     if (mode === "new") {
+      this.composeInline = false;
       this.compose = emptyDraft(account.id);
       return;
     }
     const detail = this.detail;
     if (!detail) return;
+    this.composeInline = true;
     this.compose =
       mode === "forward" ? forwardDraft(account, detail) : replyDraft(account, detail, mode === "replyAll");
+  }
+
+  /** Moves the open inline composer to the modal one, which starts from `draft` (carrying the work in progress). */
+  popOutCompose(draft: ComposeDraft) {
+    this.composeInline = false;
+    this.compose = draft;
+  }
+
+  /** Closes whichever composer is open. */
+  closeCompose() {
+    this.compose = null;
+    this.composeInline = false;
   }
 
   /** Opens a server draft in the composer (its recipients, subject, body, identity, attachments). */
@@ -1470,6 +1493,7 @@ class MailStore {
       // Remote images stay blocked until the user approves them, as in the reader.
       const detail = await api.getDraft(accountId, uid, false);
       if (this.compose) return;
+      this.composeInline = false;
       this.compose = resumedDraft(accountId, detail);
     } catch (e) {
       toasts.error(tr(`Could not open the draft: ${errorMessage(e)}`, `No se pudo abrir el borrador: ${errorMessage(e)}`));
