@@ -176,7 +176,7 @@ describe("markup", () => {
   });
 
   it("the From line only shows when there is a choice", () => {
-    expect(composer).toMatch(/\{#if senderShown\}\s*<label class="rl from">/);
+    expect(composer).toMatch(/\{#if senderShown\}\s*<div class="rl from">/);
   });
 
   it("attachment chips have a visible Abrir button besides double-click", () => {

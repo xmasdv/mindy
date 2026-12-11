@@ -251,6 +251,19 @@
     width: 28px;
     height: 28px;
     font-size: var(--text-md);
+    color: var(--text-secondary);
+  }
+  .toolbar .icon-btn :is(b, i, u) {
+    color: inherit;
+    text-decoration-color: currentColor;
+  }
+  .toolbar .icon-btn:hover:not(:disabled) {
+    color: var(--text-primary);
+  }
+  /* Pressed formatting reads as selected, not as the flag colour icon buttons use elsewhere. */
+  .toolbar .icon-btn.active {
+    background: var(--action-quiet-hover);
+    color: var(--action-primary);
   }
   .sep {
     width: 1px;
@@ -271,7 +284,7 @@
     min-width: 200px;
   }
   .err {
-    color: #b42318;
+    color: var(--data-danger, #b42318);
     font-size: var(--text-sm);
   }
   .pad {
