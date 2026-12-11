@@ -1277,59 +1277,112 @@ pub async fn set_default_signature(
 }
 
 use crate::attachment_safety::{self, Risk, ScanOutcome};
+use crate::language::Locale;
+use tauri_plugin_dialog::{MessageDialogButtons, MessageDialogKind};
 
 /// Scanner signature (`scan_and_mark` in production, a mock in tests).
 type Scanner = fn(&std::path::Path, Option<&str>) -> Result<ScanOutcome, String>;
+/// Mark-of-the-Web writer (`write_mark_of_the_web` in production).
+type Marker = fn(&std::path::Path) -> std::io::Result<()>;
 
-/// What the interface needs to warn before saving a file.
-#[derive(serde::Serialize, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum AttachmentRisk {
-    Safe,
-    Dangerous { ext: String },
-    DoubleExtension { shown: String, real: String },
+/// Title, body and button labels (save anyway, cancel) of the confirmation
+/// shown before writing a risky file. `None` for a safe name.
+fn risk_prompt(risk: &Risk, locale: Locale) -> Option<(String, String, String, String)> {
+    let es = locale == Locale::Es419;
+    let title = if es { "Este archivo puede ser peligroso" } else { "This file may be dangerous" };
+    let trust = if es {
+        "Guárdalo solo si confías en quien lo envía."
+    } else {
+        "Only save it if you trust the sender."
+    };
+    let body = match risk {
+        Risk::Safe => return None,
+        Risk::DoubleExtension { shown, real } if es => {
+            format!("Parece un .{shown} pero en realidad es un .{real}. {trust}")
+        }
+        Risk::DoubleExtension { shown, real } => {
+            format!("It looks like a .{shown} but is actually a .{real}. {trust}")
+        }
+        Risk::Dangerous { ext } if es => {
+            format!("Es un archivo .{ext}, un tipo que puede ejecutar código en tu equipo. {trust}")
+        }
+        Risk::Dangerous { ext } => {
+            format!("This is a .{ext} file, a type that can run code on your computer. {trust}")
+        }
+    };
+    let (ok, cancel) = if es { ("Guardar igual", "Cancelar") } else { ("Save anyway", "Cancel") };
+    Some((title.into(), body, ok.into(), cancel.into()))
 }
 
-fn risk_of(name: &str) -> AttachmentRisk {
-    match attachment_safety::risk(name) {
-        Risk::Safe => AttachmentRisk::Safe,
-        Risk::Dangerous { ext } => AttachmentRisk::Dangerous { ext },
-        Risk::DoubleExtension { shown, real } => AttachmentRisk::DoubleExtension { shown, real },
-    }
+/// Native warning dialog (blocking: call from a blocking thread). True = save anyway.
+fn native_confirm(app: &AppHandle, locale: Locale, risk: &Risk) -> bool {
+    let Some((title, body, ok, cancel)) = risk_prompt(risk, locale) else { return true };
+    app.dialog()
+        .message(body)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(ok, cancel))
+        .blocking_show()
 }
 
-/// Classifies an attachment file name before it is saved (no I/O).
-#[tauri::command]
-pub fn attachment_risk(name: String) -> AttachmentRisk {
-    risk_of(&name)
-}
-
-/// Runs the scan on a file just written. On a block the file is removed and
-/// an error carrying the reason is returned; if the scan itself fails the file
-/// is kept (the fallback already wrote the Mark-of-the-Web) and it is logged.
-fn enforce_scan(path: &std::path::Path, source: &str, scan: Scanner) -> AppResult<()> {
+/// Runs the scan on a file just written. A block removes the file and returns
+/// an error with the reason (saying so if the file could not be removed). If
+/// the scan itself fails, the Mark-of-the-Web is written here; if that fails
+/// too the file is treated as blocked. Success always means either a clean
+/// scan or a written Mark-of-the-Web.
+fn enforce_scan(path: &std::path::Path, source: &str, scan: Scanner, mark: Marker) -> AppResult<()> {
+    let blocked = |reason: String| -> AppError {
+        let _ = std::fs::remove_file(path);
+        if path.exists() {
+            AppError::Invalid(format!(
+                "Windows bloqueó este archivo: {reason}. Además Mindy no pudo eliminarlo; bórralo manualmente: {}",
+                path.display()
+            ))
+        } else {
+            AppError::Invalid(format!("Windows bloqueó este archivo: {reason}"))
+        }
+    };
     match scan(path, Some(source)) {
         Ok(ScanOutcome::Clean) => Ok(()),
-        Ok(ScanOutcome::Blocked(reason)) => {
-            if path.exists() {
-                let _ = std::fs::remove_file(path);
-            }
-            Err(AppError::Invalid(format!("Windows bloqueó este archivo: {reason}")))
-        }
+        Ok(ScanOutcome::Blocked(reason)) => Err(blocked(reason)),
         Err(e) => {
             eprintln!("mindy: attachment scan unavailable: {e}");
-            Ok(())
+            match mark(path) {
+                Ok(()) => Ok(()),
+                Err(m) => Err(blocked(format!("no se pudo verificar el archivo ({e}; {m})"))),
+            }
         }
     }
 }
 
 /// Writes `bytes` to `path`, then has Windows scan and mark it (blocking thread).
-async fn write_scanned(path: &std::path::Path, bytes: &[u8], source: &str, scan: Scanner) -> AppResult<()> {
+async fn write_scanned(path: &std::path::Path, bytes: &[u8], source: &str, scan: Scanner, mark: Marker) -> AppResult<()> {
     tokio::fs::write(path, bytes).await.map_err(|e| AppError::Storage(e.to_string()))?;
     let (p, src) = (path.to_path_buf(), source.to_string());
-    tokio::task::spawn_blocking(move || enforce_scan(&p, &src, scan))
+    tokio::task::spawn_blocking(move || enforce_scan(&p, &src, scan, mark))
         .await
         .map_err(|e| AppError::Storage(e.to_string()))?
+}
+
+/// Saves to the path the user picked. The EFFECTIVE file name (the one chosen
+/// in the picker) is classified; a risky one needs `confirm` (run on a
+/// blocking thread) to return true, otherwise nothing is written (`false`).
+async fn save_checked<C>(path: &std::path::Path, bytes: &[u8], confirm: C, scan: Scanner, mark: Marker) -> AppResult<bool>
+where
+    C: FnOnce(Risk) -> bool + Send + 'static,
+{
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let risk = attachment_safety::risk(&name);
+    if risk != Risk::Safe {
+        let ok = tokio::task::spawn_blocking(move || confirm(risk))
+            .await
+            .map_err(|e| AppError::Storage(e.to_string()))?;
+        if !ok {
+            return Ok(false);
+        }
+    }
+    write_scanned(path, bytes, "mail", scan, mark).await?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -1361,8 +1414,17 @@ pub async fn save_attachment(
     let path = picked
         .into_path()
         .map_err(|e| AppError::Invalid(format!("Cannot save to that location: {e}")))?;
-    write_scanned(&path, &bytes, "mail", attachment_safety::scan_and_mark).await?;
-    Ok(Some(path.to_string_lossy().into_owned()))
+    let locale = app.state::<Language>().read();
+    let handle = app.clone();
+    let saved = save_checked(
+        &path,
+        &bytes,
+        move |risk| native_confirm(&handle, locale, &risk),
+        attachment_safety::scan_and_mark,
+        attachment_safety::write_mark_of_the_web,
+    )
+    .await?;
+    Ok(saved.then(|| path.to_string_lossy().into_owned()))
 }
 
 /// Opens an attachment with the default app. The bytes go to a fresh file in
@@ -1390,7 +1452,7 @@ pub async fn open_attachment(
         .await?;
     let path = tokio::task::spawn_blocking(move || {
         let path = crate::attachment_open::stage(&crate::attachment_open::open_root(), &name, &bytes)?;
-        enforce_scan(&path, "mail", attachment_safety::scan_and_mark)?;
+        enforce_scan(&path, "mail", attachment_safety::scan_and_mark, attachment_safety::write_mark_of_the_web)?;
         Ok::<_, AppError>(path)
     })
     .await
@@ -1483,16 +1545,6 @@ mod tests {
         assert_eq!(attachment_safety::safe_attachment_name(".."), "attachment");
     }
 
-    #[test]
-    fn risk_command_reports_dangerous_and_double_extensions() {
-        assert_eq!(risk_of("a.pdf"), AttachmentRisk::Safe);
-        assert_eq!(risk_of("run.exe"), AttachmentRisk::Dangerous { ext: "exe".into() });
-        assert_eq!(
-            risk_of("factura.pdf.exe"),
-            AttachmentRisk::DoubleExtension { shown: "pdf".into(), real: "exe".into() }
-        );
-    }
-
     fn scratch(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("mindy-scan-{tag}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
@@ -1509,12 +1561,18 @@ mod tests {
     fn scan_fails(_: &std::path::Path, _: Option<&str>) -> Result<ScanOutcome, String> {
         Err("service unavailable".into())
     }
+    fn mark_ok(_: &std::path::Path) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn mark_fails(_: &std::path::Path) -> std::io::Result<()> {
+        Err(std::io::Error::other("stream not supported"))
+    }
 
     #[tokio::test]
     async fn clean_scan_keeps_the_saved_file() {
         let dir = scratch("clean");
         let path = dir.join("ok.pdf");
-        write_scanned(&path, b"data", "mail", scan_clean).await.unwrap();
+        write_scanned(&path, b"data", "mail", scan_clean, mark_ok).await.unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"data");
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(&dir).unwrap();
@@ -1524,19 +1582,115 @@ mod tests {
     async fn blocked_scan_removes_the_file_and_reports_the_reason() {
         let dir = scratch("blocked");
         let path = dir.join("bad.exe");
-        let err = write_scanned(&path, b"data", "mail", scan_blocked).await.unwrap_err();
+        let err = write_scanned(&path, b"data", "mail", scan_blocked, mark_ok).await.unwrap_err();
         assert_eq!(err.to_string(), "Windows bloqueó este archivo: antivirus detected a threat");
         assert!(!path.exists());
         std::fs::remove_dir(&dir).unwrap();
     }
 
+    #[test]
+    fn blocked_file_that_cannot_be_deleted_says_so() {
+        // A directory at the path cannot be removed with remove_file.
+        let dir = scratch("undeletable");
+        let path = dir.join("stuck");
+        std::fs::create_dir(&path).unwrap();
+        let err = enforce_scan(&path, "mail", scan_blocked, mark_ok).unwrap_err().to_string();
+        assert!(err.starts_with("Windows bloqueó este archivo: antivirus detected a threat."), "{err}");
+        assert!(err.contains("no pudo eliminarlo"), "{err}");
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
     #[tokio::test]
-    async fn failed_scan_keeps_the_file() {
+    async fn failed_scan_with_mark_of_the_web_keeps_the_file() {
         let dir = scratch("fails");
         let path = dir.join("x.pdf");
-        write_scanned(&path, b"data", "mail", scan_fails).await.unwrap();
+        write_scanned(&path, b"data", "mail", scan_fails, mark_ok).await.unwrap();
         assert!(path.exists());
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_scan_and_failed_mark_of_the_web_is_blocked() {
+        let dir = scratch("fails-mark");
+        let path = dir.join("x.pdf");
+        let err = write_scanned(&path, b"data", "mail", scan_fails, mark_fails).await.unwrap_err();
+        assert!(err.to_string().starts_with("Windows bloqueó este archivo"), "{err}");
+        assert!(!path.exists());
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn risky_name_with_declined_confirmation_writes_nothing() {
+        let dir = scratch("declined");
+        let path = dir.join("invoice.exe");
+        let saved = save_checked(&path, b"MZ", |_| false, scan_clean, mark_ok).await.unwrap();
+        assert!(!saved);
+        assert!(!path.exists());
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn effective_name_is_classified_after_the_user_edits_it() {
+        // Original attachment was "report.pdf"; the user typed a different name.
+        for (name, expect) in [
+            ("invoice.exe.", Risk::Dangerous { ext: "exe".into() }),
+            ("report.exe", Risk::Dangerous { ext: "exe".into() }),
+            ("report.pdf.scr", Risk::DoubleExtension { shown: "pdf".into(), real: "scr".into() }),
+        ] {
+            let dir = scratch("effective");
+            let path = dir.join(name);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let saved = save_checked(
+                &path,
+                b"x",
+                move |r| {
+                    tx.send(r).unwrap();
+                    false
+                },
+                scan_clean,
+                mark_ok,
+            )
+            .await
+            .unwrap();
+            assert!(!saved, "{name}");
+            assert_eq!(rx.recv().unwrap(), expect, "{name}");
+            assert!(!path.exists());
+            std::fs::remove_dir(&dir).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn risky_name_with_accepted_confirmation_is_written_and_scanned() {
+        let dir = scratch("accepted");
+        let path = dir.join("tool.exe");
+        assert!(save_checked(&path, b"MZ", |_| true, scan_clean, mark_ok).await.unwrap());
+        assert!(path.exists());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn safe_name_never_asks() {
+        let dir = scratch("safe");
+        let path = dir.join("notes.txt");
+        let saved = save_checked(&path, b"hi", |_| panic!("must not ask"), scan_clean, mark_ok).await.unwrap();
+        assert!(saved && path.exists());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn prompt_names_the_real_extension_in_both_languages() {
+        let double = Risk::DoubleExtension { shown: "pdf".into(), real: "exe".into() };
+        let (title, body, ok, cancel) = risk_prompt(&double, Locale::Es419).unwrap();
+        assert_eq!(title, "Este archivo puede ser peligroso");
+        assert!(body.contains("Parece un .pdf pero en realidad es un .exe"));
+        assert_eq!((ok.as_str(), cancel.as_str()), ("Guardar igual", "Cancelar"));
+        let (_, body, ok, cancel) = risk_prompt(&Risk::Dangerous { ext: "scr".into() }, Locale::En).unwrap();
+        assert!(body.contains(".scr"));
+        assert_eq!((ok.as_str(), cancel.as_str()), ("Save anyway", "Cancel"));
+        assert!(risk_prompt(&Risk::Safe, Locale::En).is_none());
     }
 }

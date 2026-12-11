@@ -270,7 +270,6 @@ pub fn run() {
             commands::report_spam,
             commands::send_message,
             commands::save_attachment,
-            commands::attachment_risk,
             commands::open_attachment,
             commands::pick_attachments,
             commands::describe_attachments,

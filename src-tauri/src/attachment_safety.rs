@@ -28,6 +28,9 @@ const DANGEROUS_EXTENSIONS: &[&str] = &[
     "exe", "scr", "com", "pif", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
     "wsh", "hta", "lnk", "url", "msi", "msp", "mst", "reg", "cpl", "jar", "iso", "img", "vhd",
     "vhdx", "scf", "inf", "chm", "appref-ms",
+    // Also refused by "Abrir" before the shared classifier existed.
+    "dll", "msc", "gadget", "application", "appx", "msix", "ws", "ps1xml", "psc1", "sh", "app",
+    "apk", "docm", "xlsm", "pptm",
 ];
 
 /// Extensions users expect to be harmless documents/media; when one of these
@@ -58,6 +61,7 @@ fn is_format_char(c: char) -> bool {
         | 0x061C
         | 0x06DD
         | 0x070F
+        | 0x0890..=0x0891
         | 0x08E2
         | 0x180E
         | 0x200B..=0x200F
@@ -80,10 +84,11 @@ fn is_reserved_device(stem: &str) -> bool {
     match up.as_str() {
         "CON" | "PRN" | "AUX" | "NUL" => true,
         _ => {
-            let b = up.as_bytes();
-            b.len() == 4
+            // COM1-9 / LPT1-9, also with superscript digits (COM¹ COM² COM³, LPT¹ LPT² LPT³).
+            let chars: Vec<char> = up.chars().collect();
+            chars.len() == 4
                 && (up.starts_with("COM") || up.starts_with("LPT"))
-                && (b'1'..=b'9').contains(&b[3])
+                && matches!(chars[3], '1'..='9' | '\u{00B9}' | '\u{00B2}' | '\u{00B3}')
         }
     }
 }
@@ -133,7 +138,9 @@ pub fn safe_attachment_name(raw: &str) -> String {
 /// Classify the risk of opening/saving an attachment called `name`.
 pub fn risk(name: &str) -> Risk {
     let cleaned: String = name.chars().filter(|c| !is_format_char(*c)).collect();
+    // Windows ignores trailing dots and spaces: "invoice.exe." is "invoice.exe".
     let parts: Vec<String> = cleaned
+        .trim_end_matches(['.', ' '])
         .trim()
         .split('.')
         .map(|p| p.trim().to_ascii_lowercase())
@@ -402,7 +409,36 @@ mod tests {
                 Risk::Dangerous { ext: e.to_string() }
             );
         }
-        assert_eq!(DANGEROUS_EXTENSIONS.len(), 31);
+        assert_eq!(DANGEROUS_EXTENSIONS.len(), 46);
+    }
+
+    #[test]
+    fn trailing_dots_and_spaces_do_not_hide_the_extension() {
+        assert_eq!(risk("invoice.exe."), Risk::Dangerous { ext: "exe".into() });
+        assert_eq!(risk("invoice.exe. ."), Risk::Dangerous { ext: "exe".into() });
+        assert_eq!(
+            risk("a.pdf.exe. "),
+            Risk::DoubleExtension { shown: "pdf".into(), real: "exe".into() }
+        );
+        assert_eq!(risk("x.appref-ms"), Risk::Dangerous { ext: "appref-ms".into() });
+    }
+
+    #[test]
+    fn every_unicode_cf_range_is_stripped() {
+        for c in ['\u{0600}', '\u{0605}', '\u{06DD}', '\u{070F}', '\u{0890}', '\u{0891}', '\u{08E2}',
+                  '\u{180E}', '\u{2060}', '\u{2064}', '\u{206F}', '\u{FFF9}', '\u{FFFB}',
+                  '\u{110BD}', '\u{110CD}', '\u{13430}', '\u{1343F}', '\u{1BCA0}', '\u{1BCA3}',
+                  '\u{1D173}', '\u{1D17A}', '\u{E0001}', '\u{E0020}', '\u{E007F}'] {
+            assert_eq!(safe_attachment_name(&format!("a{c}b.txt")), "ab.txt", "{:?}", c);
+            assert_eq!(risk(&format!("a.p{c}df.e{c}xe")), Risk::DoubleExtension { shown: "pdf".into(), real: "exe".into() });
+        }
+    }
+
+    #[test]
+    fn superscript_device_aliases_are_prefixed() {
+        for n in ["COM\u{B9}", "COM\u{B2}.txt", "com\u{B3}", "LPT\u{B9}", "LPT\u{B2}.pdf", "lpt\u{B3}"] {
+            assert_eq!(safe_attachment_name(n), format!("_{n}"), "{n}");
+        }
     }
 
     #[test]

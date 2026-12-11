@@ -15,7 +15,7 @@
   import Icon from "./Icon.svelte";
   import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
   import { chipKeyOpens } from "#lib/attachment-open";
-  import { displayAttachmentName, riskWarning, type RiskWarning } from "#lib/attachment-risk";
+  import { displayAttachmentName } from "#lib/attachment-risk";
   import type { AttachmentInfo } from "#lib/types";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
@@ -129,36 +129,15 @@
     };
   }
 
-  /** A risky attachment waiting for the user's "Guardar igual". */
-  let riskyPending = $state<{ att: AttachmentInfo; warning: RiskWarning } | null>(null);
-
+  /** The backend classifies the name chosen in the save dialog and asks before writing a risky file. */
   async function save(a: AttachmentInfo) {
     if (!detail) return;
     saving = a.index;
     try {
-      let warning: RiskWarning | null = null;
-      try {
-        warning = riskWarning(await api.attachmentRisk(a.filename));
-      } catch {
-        warning = null; // the scan after saving still runs
-      }
-      if (warning) {
-        riskyPending = { att: a, warning };
-        return;
-      }
       await mail.saveAttachment(detail.uid, a.index);
     } finally {
       saving = null;
     }
-  }
-
-  async function saveRisky() {
-    const pending = riskyPending;
-    riskyPending = null;
-    if (!pending || !detail) return;
-    saving = pending.att.index;
-    await mail.saveAttachment(detail.uid, pending.att.index);
-    saving = null;
   }
 
   let actionBusy = $state(false);
@@ -324,18 +303,6 @@
     </div>
   {/if}
 </section>
-
-{#if riskyPending}
-  {@const w = riskyPending.warning}
-  <ConfirmDialog
-    title={tr(w.title.en, w.title.es)}
-    message={tr(w.message.en, w.message.es)}
-    confirmLabel={tr(w.confirm.en, w.confirm.es)}
-    danger
-    onconfirm={() => void saveRisky()}
-    oncancel={() => (riskyPending = null)}
-  />
-{/if}
 
 <!-- With the reading pane hidden the list is not on screen, so the reader asks itself. -->
 {#if mail.pendingDelete && view.pane === "hidden"}

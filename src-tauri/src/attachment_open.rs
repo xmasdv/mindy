@@ -8,17 +8,14 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, AppResult};
 
-/// Extensions that run code (or chain to code) when opened; Save is the way out.
-const DANGEROUS: &[&str] = &[
-    "exe", "msi", "msp", "bat", "cmd", "com", "scr", "pif", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh",
-    "jar", "lnk", "hta", "cpl", "reg", "dll", "msc", "gadget", "inf", "scf", "url", "appx", "msix", "application",
-    "ws", "ps1xml", "psc1", "sh", "app", "apk", "chm", "iso", "vhd", "vhdx", "docm", "xlsm", "pptm",
-];
-
 const RESERVED: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1",
-    "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "COM\u{B9}", "COM\u{B2}", "COM\u{B3}",
+    "LPT\u{B9}", "LPT\u{B2}", "LPT\u{B3}",
 ];
+
+/// Shown when a file is not opened because of its type.
+pub const REFUSED_MESSAGE: &str = "Por seguridad, Mindy no abre este tipo de archivo. Guardalo y revisalo antes.";
 
 const MAX_NAME: usize = 120;
 
@@ -66,13 +63,11 @@ pub fn sanitize_name(name: &str) -> String {
     format!("{stem}{ext}")
 }
 
-/// True when the (sanitized) name ends in an extension that executes code.
+/// True when the shared classifier ([`crate::attachment_safety::risk`]) rates
+/// either the received name or the staged (sanitized) name as risky.
 pub fn is_dangerous(name: &str) -> bool {
-    let name = sanitize_name(name);
-    match name.rsplit_once('.') {
-        Some((_, ext)) => DANGEROUS.contains(&ext.trim().to_ascii_lowercase().as_str()),
-        None => false,
-    }
+    use crate::attachment_safety::{risk, Risk};
+    risk(name) != Risk::Safe || risk(&sanitize_name(name)) != Risk::Safe
 }
 
 /// Creates a new, empty, never-before-used directory under `root` and returns
@@ -88,10 +83,7 @@ pub fn unique_path(root: &Path, name: &str) -> AppResult<PathBuf> {
 /// Refuses executables, then writes `bytes` to a fresh temp path and returns it.
 pub fn stage(root: &Path, name: &str, bytes: &[u8]) -> AppResult<PathBuf> {
     if is_dangerous(name) {
-        return Err(AppError::Invalid(
-            "For your safety Mindy won't open this type of file. Use Save instead and check it before running it."
-                .into(),
-        ));
+        return Err(AppError::Invalid(REFUSED_MESSAGE.into()));
     }
     let path = unique_path(root, name)?;
     std::fs::write(&path, bytes).map_err(|e| AppError::Storage(e.to_string()))?;
@@ -117,6 +109,8 @@ mod tests {
         assert_eq!(sanitize_name("CON"), "_CON");
         assert_eq!(sanitize_name("nul.txt"), "_nul.txt");
         assert_eq!(sanitize_name("Com1.pdf"), "_Com1.pdf");
+        assert_eq!(sanitize_name("COM\u{B9}.txt"), "_COM\u{B9}.txt");
+        assert_eq!(sanitize_name("lpt\u{B3}"), "_lpt\u{B3}");
         assert_eq!(sanitize_name("console.txt"), "console.txt");
     }
 
@@ -129,7 +123,7 @@ mod tests {
 
     #[test]
     fn refuses_executable_and_script_extensions() {
-        for n in ["a.exe", "A.EXE", "x.msi", "x.bat", "x.cmd", "x.com", "x.scr", "x.ps1", "x.vbs", "x.js", "x.jar", "x.lnk", "x.hta", "doc.pdf.exe", "x.exe. ", "dir\\x.exe"] {
+        for n in ["a.exe", "A.EXE", "x.msi", "x.bat", "x.cmd", "x.com", "x.scr", "x.ps1", "x.vbs", "x.js", "x.jar", "x.lnk", "x.hta", "doc.pdf.exe", "x.exe. ", "dir\\x.exe", "invoice.exe.", "a.pdf.scr", "x.appref-ms", "x.dll", "m.docm"] {
             assert!(is_dangerous(n), "{n}");
         }
         for n in ["a.pdf", "photo.jpg", "notes", "archive.zip", "x.json", "exe"] {
@@ -141,7 +135,11 @@ mod tests {
     fn stage_refuses_dangerous_files_without_writing() {
         let root = std::env::temp_dir().join(format!("mindy-open-test-{}", uuid::Uuid::new_v4()));
         let err = stage(&root, "setup.exe", b"MZ").unwrap_err();
-        assert!(err.to_string().contains("Save"), "{err}");
+        assert_eq!(err.to_string(), REFUSED_MESSAGE);
+        assert!(!root.exists());
+        for n in ["a.pdf.exe", "link.appref-ms", "invoice.exe."] {
+            assert!(stage(&root, n, b"x").is_err(), "{n}");
+        }
         assert!(!root.exists());
     }
 
