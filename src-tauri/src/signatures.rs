@@ -361,7 +361,7 @@ fn drop_oversized_images(raw: &str) -> AppResult<(String, Vec<ImageFailure>)> {
 fn image_sources(html: &str) -> std::collections::HashSet<String> {
     let document = dom_query::Document::fragment(html);
     let selection = document.select("img");
-    selection.nodes().iter().filter_map(|n| n.attr("src")).map(|s| s.trim().to_string()).collect()
+    selection.nodes().iter().filter_map(|n| n.attr("src")).map(|s| s.to_string()).collect()
 }
 
 /// Sanitizes `raw` and makes it fit [`MAX_HTML_BYTES`]. Text that is too large

@@ -190,6 +190,12 @@ describe("signature image budget", () => {
 
 describe("canonical signature HTML", () => {
   beforeEach(() => vi.stubGlobal("DOMParser", new HappyWindow().DOMParser));
+
+  it("keeps an edited image whose URL ends in a nonbreaking space", () => {
+    const src = "https://cdn.example/logo.png";
+    expect(adoptCanonical(`<img src="${src}&#160;">`, [{ src, replacement: "data:image/png;base64,AAAA" }])).toBeNull();
+  });
+
   afterEach(() => vi.unstubAllGlobals());
   const canonical = '<p>Ana</p><img src="data:image/png;base64,AAAA" width="6" height="4">';
 

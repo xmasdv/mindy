@@ -119,7 +119,7 @@ export function adoptCanonical(current: string, replacements: readonly ImageRepl
   const doc = new DOMParser().parseFromString(current, "text/html");
   let changed = false;
   for (const img of doc.body.querySelectorAll("img")) {
-    const replacement = map.get((img.getAttribute("src") ?? "").trim());
+    const replacement = map.get(img.getAttribute("src") ?? "");
     if (replacement === undefined) continue;
     img.setAttribute("src", replacement);
     changed = true;
@@ -135,7 +135,7 @@ export function remoteImageUrls(html: string): string[] {
   const urls = new Set<string>();
   for (const tag of html.match(/<img\b[^>]*>/gi) ?? []) {
     const match = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-    const src = (match?.[1] ?? match?.[2] ?? "").trim().replace(/&(?:amp|quot|#39|lt|gt);/g, (e) => ENTITIES[e]);
+    const src = (match?.[1] ?? match?.[2] ?? "").replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "").replace(/&(?:amp|quot|#39|lt|gt);/g, (e) => ENTITIES[e]);
     if (/^https?:\/\//i.test(src)) urls.add(src);
   }
   return [...urls];

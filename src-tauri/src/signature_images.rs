@@ -214,7 +214,7 @@ pub struct ImageFailure {
 
 /// The address without user info, query string or fragment, safe to show or log.
 pub fn redact_url(url: &str) -> String {
-    match url::Url::parse(url.trim()) {
+    match url::Url::parse(url.trim_matches(|c: char| c.is_ascii_whitespace())) {
         Ok(mut parsed) => {
             let _ = parsed.set_username("");
             let _ = parsed.set_password(None);
@@ -231,7 +231,7 @@ impl ImageFailure {
         let mut reason = reason.into();
         // The signature sanitizer keeps only https images, so an http link that
         // could not be embedded is removed when the signature is saved.
-        if url.trim().get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://")) {
+        if url.trim_matches(|c: char| c.is_ascii_whitespace()).get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://")) {
             reason.push_str(" (http images are not kept in signatures and the link is removed on save; use https)");
         }
         Self { url: redact_url(url), reason }
@@ -280,7 +280,8 @@ fn collect_sources(html: &str) -> Vec<String> {
     let mut seen = Vec::new();
     for node in images.nodes() {
         let Some(src) = node.attr("src") else { continue };
-        let src = src.trim().to_string();
+        // The exact attribute value is the identity: no trimming.
+        let src = src.to_string();
         if (is_remote(&src) || is_data_image(&src)) && !seen.contains(&src) {
             seen.push(src);
         }
@@ -400,7 +401,7 @@ async fn download(url: &str) -> Result<Vec<u8>, String> {
 /// Follows redirects by hand so that every hop is vetted and pinned.
 async fn fetch(url: &str) -> Result<Vec<u8>, String> {
     crate::install_tls_provider();
-    let mut current = url::Url::parse(url.trim()).map_err(|_| "invalid address".to_string())?;
+    let mut current = url::Url::parse(url.trim_matches(|c: char| c.is_ascii_whitespace())).map_err(|_| "invalid address".to_string())?;
     let mut redirects = 0;
     let mut response = loop {
         let pinned = vet(&current).await?;
@@ -562,7 +563,8 @@ pub async fn embed_images(html: &str, skip: &[String]) -> ImageReport {
     let mut replaced_count: HashMap<String, usize> = HashMap::new();
     for node in images.nodes() {
         let Some(src) = node.attr("src") else { continue };
-        let src = src.trim().to_string();
+        // The exact attribute value is the identity: no trimming.
+        let src = src.to_string();
         *occurrences.entry(src.clone()).or_default() += 1;
         let Some(image) = done.get(&src) else { continue };
         if is_remote(&src) || image.optimized {
