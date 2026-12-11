@@ -1,4 +1,6 @@
 mod attachment_open;
+#[allow(dead_code)] // wired into attachment saving in the next commit
+mod attachment_safety;
 mod css;
 pub mod brand_logos;
 pub mod autodiscover;
