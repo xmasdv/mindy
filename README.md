@@ -60,7 +60,7 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Shortcuts | Several keyboard presets. Press <kbd>?</kbd> in the app. |
 | Updates | Signed updater: official releases check for new versions and install only after you confirm. Builds without a trusted public key and HTTPS endpoint have no update source. |
 
-Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), Microsoft OAuth, Windows-store (corporate and antivirus) TLS certificates in 1.1, code-signed (Authenticode) installers. See the [roadmap](docs/ROADMAP.md).
+Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), Microsoft OAuth, code-signed (Authenticode) installers. See the [roadmap](docs/ROADMAP.md).
 
 ## Server drafts
 

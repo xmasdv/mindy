@@ -39,6 +39,7 @@ First stable release. It also includes everything from the unreleased 0.2.0 prev
 - **Sender brand logos** (BIMI and site icon) looked up once per domain, cached, with initials as fallback; can be turned off in Privacy. No Gravatar.
 
 ### Security & privacy
+- Server certificates are verified with the Windows certificate store, so mail servers behind corporate or antivirus certificates installed in Windows work; there is no "trust anyway" option and hostnames are always checked.
 
 - **Confirmation before any permanent delete:** deleting inside Trash, emptying Trash and Shift+Delete.
 - **Deceptive link warning:** Mindy warns before opening a link whose visible address differs from its real destination or points to an IP address, and names the real host.
@@ -68,7 +69,6 @@ First stable release. It also includes everything from the unreleased 0.2.0 prev
 
 - Rules run only while Mindy is open.
 - Calendar and contacts for Gmail OAuth accounts are not available yet.
-- Corporate or antivirus TLS certificates (HTTPS inspection) are not accepted yet; support for Windows-store certificates is planned for 1.1.
 
 ## [0.1.5] - 2026-12-10
 
