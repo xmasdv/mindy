@@ -27,9 +27,9 @@ describe("browser draft workflow", () => {
     expect(detail.bcc[0].email).toBe("hidden@example.test");
     expect(detail.identityId).toBe("demo-alias-1");
     expect(detail.message.html).toBe("<p>hello</p>");
-    expect(await mockInvoke("delete_draft", { accountId: "demo-1", draft: second.draft })).toBe(true);
+    expect(await mockInvoke("delete_draft", { draft: second.draft })).toBe(true);
     expect((await drafts()).length).toBe(before);
-    expect(await mockInvoke("delete_draft", { accountId: "demo-1", draft: second.draft })).toBe(false);
+    expect(await mockInvoke("delete_draft", { draft: second.draft })).toBe(false);
   });
 
   it("sending removes the draft; a rejected identity saves nothing", async () => {
@@ -41,11 +41,12 @@ describe("browser draft workflow", () => {
     expect((await drafts()).length).toBe(count - 1);
   });
 
-  it("refuses to delete a draft through another account, or when the folder generation changed", async () => {
+  it("refuses to delete a draft of another folder generation and never removes another account's draft", async () => {
     const saved = await mockInvoke("save_draft", { message: base, previous: null }) as DraftSaved;
     const count = (await drafts()).length;
-    await expect(mockInvoke("delete_draft", { accountId: "demo-2", draft: saved.draft })).rejects.toBe("That draft belongs to another account; it was kept.");
-    expect(await mockInvoke("delete_draft", { accountId: "demo-1", draft: { ...saved.draft, uidValidity: 99 } })).toBe(false);
+    await expect(mockInvoke("delete_draft", { draft: { ...saved.draft, uidValidity: 99 } })).rejects.toMatchObject({ kind: "stale_folder" });
+    // A draft ref without its generation is not even accepted.
+    await expect(mockInvoke("delete_draft", { draft: { accountId: "demo-1", folder: "Drafts", uid: saved.draft!.uid } })).rejects.toMatchObject({ kind: "invalid" });
     expect((await drafts()).length).toBe(count);
     // Saving for another account never removes the previous account's draft.
     const other = await mockInvoke("save_draft", { message: { ...base, accountId: "demo-2", identityId: null }, previous: saved.draft }) as DraftSaved;

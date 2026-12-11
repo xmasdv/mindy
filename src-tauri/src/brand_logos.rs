@@ -1125,7 +1125,7 @@ impl BrandLogos {
     }
 
     fn lock_index(&self) -> std::sync::MutexGuard<'_, Index> {
-        self.index.lock().unwrap_or_else(|e| e.into_inner())
+        crate::state::lock(&self.index)
     }
 
     /// The organizational domain a logo may be shown or looked up for: the
@@ -1223,7 +1223,7 @@ impl BrandLogos {
             return known;
         }
         let gate = {
-            let mut gates = self.gates.lock().unwrap_or_else(|e| e.into_inner());
+            let mut gates = crate::state::lock(&self.gates);
             gates.entry(org.clone()).or_default().clone()
         };
         let result = {
@@ -1248,7 +1248,7 @@ impl BrandLogos {
                 }
             }
         };
-        let mut gates = self.gates.lock().unwrap_or_else(|e| e.into_inner());
+        let mut gates = crate::state::lock(&self.gates);
         if gates.get(&org).is_some_and(|g| Arc::strong_count(g) <= 2) {
             gates.remove(&org);
         }
@@ -1286,24 +1286,8 @@ impl BrandLogos {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
     use std::sync::atomic::AtomicUsize;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            let dir =
-                std::env::temp_dir().join(format!("mindy-logos-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn png(w: u32, h: u32) -> Vec<u8> {
         encode_png(&DynamicImage::ImageRgba8(RgbaImage::from_pixel(

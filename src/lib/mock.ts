@@ -81,12 +81,12 @@ function normalizeRule(input: Rule): Rule {
     conditions: input.conditions.map((c) => ({ ...c, value: c.value.trim() })),
     actions: input.actions.map((a) => (a.type === "move" ? { ...a, folder: a.folder.trim() } : { ...a })),
   };
-  if (!rule.accountId.trim()) throw "A rule needs an account";
-  if (!rule.name || rule.name.length > 100 || control.test(rule.name)) throw "Give the rule a name (up to 100 characters)";
-  if (!rule.conditions.length || rule.conditions.length > 10) throw "A rule needs between 1 and 10 conditions";
-  if (rule.conditions.some((c) => !c.value || c.value.length > 256 || control.test(c.value))) throw "Every condition needs a value (up to 256 characters)";
-  if (!rule.actions.length || rule.actions.length > 10) throw "A rule needs between 1 and 10 actions";
-  if (rule.actions.some((a) => a.type === "move" && (!a.folder || a.folder.length > 256 || control.test(a.folder)))) throw "Choose the folder to move to";
+  if (!rule.accountId.trim()) throw appError("invalid", "A rule needs an account", "rule_account");
+  if (!rule.name || rule.name.length > 100 || control.test(rule.name)) throw appError("invalid", "Give the rule a name (up to 100 characters)", "rule_name");
+  if (!rule.conditions.length || rule.conditions.length > 10) throw appError("invalid", "A rule needs between 1 and 10 conditions", "rule_conditions");
+  if (rule.conditions.some((c) => !c.value || c.value.length > 256 || control.test(c.value))) throw appError("invalid", "Every condition needs a value (up to 256 characters)", "rule_condition_value");
+  if (!rule.actions.length || rule.actions.length > 10) throw appError("invalid", "A rule needs between 1 and 10 actions", "rule_actions");
+  if (rule.actions.some((a) => a.type === "move" && (!a.folder || a.folder.length > 256 || control.test(a.folder)))) throw appError("invalid", "Choose the folder to move to", "rule_move_folder");
   return rule;
 }
 
@@ -292,7 +292,7 @@ function checkRef(ref: { uidValidity?: unknown } | null | undefined) {
 
 /** The refs of a command, all validated; they must share one folder. */
 function refsOf(args: Args): MessageRef[] {
-  const refs = args.refs as MessageRef[] | undefined;
+  const refs = args.messages as MessageRef[] | undefined;
   if (!refs?.length) throw appError("invalid", "No messages given");
   for (const ref of refs) checkRef(ref);
   if (refs.some((r) => r.accountId !== refs[0].accountId || r.folder !== refs[0].folder)) throw appError("invalid", "Refs from several folders");
@@ -410,7 +410,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       for (const role of SPECIAL_ROLES) {
         const path = requested[role];
         if (!path) continue;
-        if (!accountFolders(accountId).some((f) => f.path === path && f.selectable && f.role !== "inbox")) throw `“${path}” is not a folder of this account`;
+        if (!accountFolders(accountId).some((f) => f.path === path && f.selectable && f.role !== "inbox")) throw appError("invalid", `“${path}” is not a folder of this account`, "special_folder_unknown");
         next[role] = path;
       }
       mockMappings.set(accountId, next);
@@ -439,20 +439,27 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       relocate(str(args, "accountId"), folder, parent ? `${parent}/${leafOf(folder)}` : leafOf(folder));
       return null;
     }
-    case "folder_snapshot":
-      return { count: folderMessages(str(args, "accountId"), str(args, "folder")).length, uidValidity: MOCK_UID_VALIDITY };
+    case "folder_snapshot": {
+      const list = folderMessages(str(args, "accountId"), str(args, "folder"));
+      return { count: list.length, uidValidity: MOCK_UID_VALIDITY, maxUid: list.reduce((max, m) => Math.max(max, m.uid), 0) };
+    }
     case "empty_folder": {
       const target = args.folder as FolderRef;
       checkRef(target);
       const { accountId, folder } = target;
       const role = resolvedFolders(accountId).find((f) => f.path === folder)?.role;
       if (role !== "trash" && role !== "junk") throw appError("invalid", "Only Trash and Junk folders can be emptied");
-      const count = folderMessages(accountId, folder).length;
-      store.set(`${accountId}|${folder}`, []);
-      return count;
+      // Like the backend: only up to the confirmed highest UID; mail that arrived later stays.
+      const maxUid = Number(args.maxUid);
+      const list = folderMessages(accountId, folder);
+      const doomed = list.filter((m) => m.uid <= maxUid);
+      store.set(`${accountId}|${folder}`, list.filter((m) => m.uid > maxUid));
+      return doomed.length;
     }
     case "mark_folder_read": {
-      const list = folderMessages(str(args, "accountId"), str(args, "folder"));
+      const target = args.folder as FolderRef;
+      checkRef(target);
+      const list = folderMessages(target.accountId, target.folder);
       const unread = list.filter((m) => !m.seen);
       for (const m of unread) m.seen = true;
       return unread.length;
@@ -524,8 +531,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const q = str(args, "query").trim().toLowerCase();
       const from = (filters.from ?? "").trim().toLowerCase();
       const since = filters.since ? new Date(`${filters.since}T00:00:00`).getTime() : null;
-      if (!q && !from && since === null && !filters.hasAttachments && !filters.unread) throw "Type something to search for or choose a filter.";
-      if (since !== null && Number.isNaN(since)) throw "The date filter must look like 2025-07-01.";
+      if (!q && !from && since === null && !filters.hasAttachments && !filters.unread) throw appError("invalid", "Type something to search for or choose a filter.", "search_empty");
+      if (since !== null && Number.isNaN(since)) throw appError("invalid", "The date filter must look like 2025-07-01.", "search_date");
       const folders = scope === "all"
         ? foldersFor().filter((f) => f.selectable && f.role !== "trash" && f.role !== "junk").map((f) => f.path)
         : ["INBOX"];
@@ -554,6 +561,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       notificationsEnabled = Boolean(args.enabled);
       return null;
     case "get_sender_logo":
+      checkRef(args.message as MessageRef);
       return null;
     case "get_brand_logos_enabled":
       return brandLogosEnabled;
@@ -602,7 +610,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return [...trusted];
     case "trust_sender": {
       const email = str(args, "email").trim().toLowerCase();
-      if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw "Enter a valid email address";
+      if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw appError("invalid", "Enter a valid email address", "email_invalid");
       if (!trusted.includes(email)) trusted.push(email);
       trusted.sort();
       return null;
@@ -615,7 +623,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "get_message":
     case "get_print_message": {
-      const ref = args.ref as MessageRef;
+      const ref = args.message as MessageRef;
       checkRef(ref);
       const m = folderMessages(ref.accountId, ref.folder).find((x) => x.uid === ref.uid);
       if (!m) throw appError("not_found", "Message not found");
@@ -626,7 +634,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const allow = command === "get_message" && !inJunk && (args.allowRemoteImages === true || trusted.includes(m.from[0]?.email.toLowerCase() ?? ""));
       const html = hasRemote && !allow ? m.html.replace(/<img\b[^>]*\bsrc="https?:[^>]*>/gi, "") : m.html;
       return {
-        ref,
+        accountId: ref.accountId,
+        uidValidity: ref.uidValidity,
         uid: m.uid,
         folder: ref.folder,
         subject: m.subject,
@@ -766,8 +775,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return {
         draft: { accountId, folder: "Drafts", uid: m.uid, uidValidity: MOCK_UID_VALIDITY },
         message: {
-          ref: refOf(accountId, "Drafts", m.uid),
-          uid: m.uid, folder: "Drafts", subject: m.subject, from: m.from, to: m.to, cc: m.cc, replyTo: [], date: m.date,
+          ...refOf(accountId, "Drafts", m.uid),
+          subject: m.subject, from: m.from, to: m.to, cc: m.cc, replyTo: [], date: m.date,
           messageId: m.messageId, references: [], html, text: m.text, attachments: [],
           remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
         },
@@ -777,10 +786,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       } satisfies DraftDetail;
     }
     case "delete_draft": {
-      const accountId = str(args, "accountId");
       const ref = args.draft as DraftRef;
-      if (ref.accountId !== accountId) throw "That draft belongs to another account; it was kept.";
-      return removeDraft(accountId, ref);
+      checkRef(ref);
+      return removeDraft(ref.accountId, ref);
     }
     case "pick_attachments":
       return [{ path: "C:\\Users\\demo\\Documents\\notes.txt", name: "notes.txt", size: 1_234 }];
@@ -800,9 +808,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const email = input.email.trim();
       const replyTo = input.replyTo?.trim() || null;
       const valid = (value: string) => /^[^@\s<>]+@[^@\s<>]+$/.test(value) && !/[\x00-\x1f\x7f]/.test(value);
-      if (/[\x00-\x1f\x7f]/.test(displayName) || displayName.length > 320) throw "Invalid identity display name";
-      if (!valid(email)) throw "Invalid identity sender address";
-      if (replyTo && !valid(replyTo)) throw "Invalid identity reply-to address";
+      if (/[\x00-\x1f\x7f]/.test(displayName) || displayName.length > 320) throw appError("invalid", "Invalid identity display name", "identity_name");
+      if (!valid(email)) throw appError("invalid", "Invalid identity sender address", "identity_address");
+      if (replyTo && !valid(replyTo)) throw appError("invalid", "Invalid identity reply-to address", "identity_reply_to");
       const saved = { id: input.id || `mock-identity-${++nextIdentity}`, displayName, email, replyTo };
       if (input.id) {
         const index = list.findIndex((i) => i.id === input.id);
@@ -847,7 +855,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const list = ruleAccount(accountId);
       const ids = args.ids as string[];
       if (new Set(ids).size !== ids.length || ids.length !== list.length || ids.some((id) => !list.some((r) => r.id === id))) {
-        throw "The new order must list every rule once";
+        throw appError("invalid", "The new order must list every rule once", "rule_order");
       }
       const ordered = ids.map((id) => list.find((r) => r.id === id)!);
       rules.set(accountId, ordered);

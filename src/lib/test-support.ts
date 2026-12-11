@@ -26,10 +26,10 @@ export const cachedRow = (accountId: string, folder: string, uid: number, uidVal
 
 export const keysOf = (rows: MessageSummary[]) => rows.map(rowKey);
 
-/** A message detail carrying the ref it was read from. */
+/** A message detail carrying the ref it was read from (flattened, as the backend sends it). */
 export function detailOf(r: MessageRef, extra: Partial<MessageDetail> = {}): MessageDetail {
   return {
-    ref: r, uid: r.uid, folder: r.folder, subject: "s", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null,
+    ...r, subject: "s", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null,
     references: [], html: "", text: "", attachments: [], remoteImages: "none", ...extra,
   } as unknown as MessageDetail;
 }

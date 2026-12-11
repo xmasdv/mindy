@@ -186,11 +186,11 @@ describe("browser preview rules (settings list)", () => {
   it("rejects invalid input and leaves the stored list unchanged", async () => {
     const saved = (await mockInvoke("save_rule", { rule: quick("demo-1", "keep@x.com", "Receipts") })) as Rule;
     const before = await mockInvoke("list_rules", { accountId: "demo-1" });
-    await expect(mockInvoke("save_rule", { rule: { ...saved, name: " " } })).rejects.toBe("Give the rule a name (up to 100 characters)");
-    await expect(mockInvoke("save_rule", { rule: { ...saved, conditions: [] } })).rejects.toBe("A rule needs between 1 and 10 conditions");
-    await expect(mockInvoke("save_rule", { rule: { ...saved, actions: [{ type: "move", folder: " " }] } })).rejects.toBe("Choose the folder to move to");
+    await expect(mockInvoke("save_rule", { rule: { ...saved, name: " " } })).rejects.toMatchObject({ kind: "invalid", detail: "rule_name" });
+    await expect(mockInvoke("save_rule", { rule: { ...saved, conditions: [] } })).rejects.toMatchObject({ kind: "invalid", detail: "rule_conditions" });
+    await expect(mockInvoke("save_rule", { rule: { ...saved, actions: [{ type: "move", folder: " " }] } })).rejects.toMatchObject({ kind: "invalid", detail: "rule_move_folder" });
     await expect(mockInvoke("save_rule", { rule: { ...saved, id: "nope" } })).rejects.toBe("Rule not found");
-    await expect(mockInvoke("reorder_rules", { accountId: "demo-1", ids: ["nope"] })).rejects.toBe("The new order must list every rule once");
+    await expect(mockInvoke("reorder_rules", { accountId: "demo-1", ids: ["nope"] })).rejects.toMatchObject({ kind: "invalid", detail: "rule_order" });
     await expect(mockInvoke("delete_rule", { accountId: "demo-1", id: "nope" })).rejects.toBe("Rule not found");
     expect(await mockInvoke("list_rules", { accountId: "demo-1" })).toEqual(before);
     await mockInvoke("delete_rule", { accountId: "demo-1", id: saved.id });

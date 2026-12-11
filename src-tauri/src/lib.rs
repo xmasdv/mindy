@@ -23,6 +23,7 @@ pub mod oauth;
 pub mod paging;
 pub mod preview;
 pub mod rules;
+mod safe_http;
 pub mod sanitize;
 pub mod search;
 pub mod shell;
@@ -222,20 +223,21 @@ pub fn run() {
                 Vec::new()
             });
             app.manage(trusted::TrustedSenders::new(&dir));
-            app.manage(brand_logos::BrandLogos::new(
-                &dir,
-                &brand_logos::logos_dir(&app.config().identifier),
-            ));
             app.manage(signatures::SignatureStore::new(&dir));
             app.manage(identities::IdentityStore::new(&dir));
             app.manage(rules::RuleStore::new(&dir));
             let account_ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
             let secrets: Arc<dyn keychain::SecretStore> = Arc::new(keychain::KeyringStore);
             // Encrypted header index; its key lives in the OS credential store.
-            let header_cache = cache::CacheStore::new(
-                &app.path().app_data_dir()?,
-                Arc::new(cache::KeychainKey::new(secrets.clone())),
-            );
+            let keys: Arc<dyn cache::KeyProvider> =
+                Arc::new(cache::KeychainKey::new(secrets.clone()));
+            // Brand logos share that key: their index is encrypted too.
+            app.manage(brand_logos::BrandLogos::new(
+                &dir,
+                &brand_logos::logos_dir(&app.config().identifier),
+                keys.clone(),
+            ));
+            let header_cache = cache::CacheStore::new(&app.path().app_data_dir()?, keys);
             if let Err(e) = header_cache.retain_accounts(&account_ids) {
                 logging::log(
                     "-",

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DiscoveredSettings } from "./autodiscover";
+import type { ApiCommand } from "./commands";
 import type { DeleteOutcome } from "./delete-confirm";
 import type {
   Account,
@@ -77,7 +78,7 @@ function toError(error: unknown): Error {
   return new Error(errorMessage(error));
 }
 
-async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+async function call<T>(command: ApiCommand, args?: Record<string, unknown>): Promise<T> {
   // Strip Svelte state proxies so the IPC layer receives plain data.
   const plain = args ? (JSON.parse(JSON.stringify(args)) as Record<string, unknown>) : undefined;
   try {
@@ -113,11 +114,15 @@ export const api = {
   renameFolder: (accountId: string, folder: string, name: string) => call<null>("rename_folder", { accountId, folder, name }),
   deleteFolder: (accountId: string, folder: string) => call<null>("delete_folder", { accountId, folder }),
   moveFolder: (accountId: string, folder: string, parent: string | null) => call<null>("move_folder", { accountId, folder, parent }),
-  /** The count and UIDVALIDITY the "empty folder" confirmation is bound to. */
+  /** The count, UIDVALIDITY and highest UID (`maxUid`) the "empty folder" confirmation is bound to. */
   folderSnapshot: (accountId: string, folder: string) => call<FolderSnapshot>("folder_snapshot", { accountId, folder }),
-  /** Permanently deletes every message of a Trash or Junk folder; returns how many. The folder ref is the confirmed generation. */
-  emptyFolder: (folder: FolderRef) => call<number>("empty_folder", { folder }),
-  markFolderRead: (accountId: string, folder: string) => call<number>("mark_folder_read", { accountId, folder }),
+  /**
+   * Permanently deletes the messages of a Trash or Junk folder; returns how many. Only the generation in
+   * `folder.uidValidity` and the UIDs up to `maxUid` (both from the snapshot the user confirmed) are touched.
+   */
+  emptyFolder: (folder: FolderRef, maxUid: number) => call<number>("empty_folder", { folder, maxUid }),
+  /** Marks every unread message of the folder, at the generation given, as read. */
+  markFolderRead: (folder: FolderRef) => call<number>("mark_folder_read", { folder }),
   listMessages: (accountId: string, folder: string, page: number, pageSize = PAGE_SIZE) =>
     call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
   /** Headers kept in the encrypted local index; empty when it is off or the folder was never opened. */
@@ -140,8 +145,11 @@ export const api = {
   setTaskbarBadge: (count: number) => call<null>("set_taskbar_badge", { count }),
   getNotificationsEnabled: () => call<boolean>("get_notifications_enabled"),
   setNotificationsEnabled: (enabled: boolean) => call<null>("set_notifications_enabled", { enabled }),
-  /** The sender's brand logo as a data URI (null: none, lookups off, or unusable address). */
-  getSenderLogo: (email: string) => call<string | null>("get_sender_logo", { email }),
+  /**
+   * The brand logo of a message's sender as a data URI (null: none, lookups off, or the message is not
+   * verified). The backend reads the message's own headers (dmarc=pass, never Junk), so the ref is required.
+   */
+  getSenderLogo: (message: MessageRef) => call<string | null>("get_sender_logo", { message }),
   getBrandLogosEnabled: () => call<boolean>("get_brand_logos_enabled"),
   setBrandLogosEnabled: (enabled: boolean) => call<null>("set_brand_logos_enabled", { enabled }),
   clearBrandLogos: () => call<null>("clear_brand_logos"),
@@ -157,33 +165,34 @@ export const api = {
   searchMessages: (accountId: string, folder: string, query: string) =>
     call<MessagePage>("search_messages", { accountId, folder, query }),
   /** Every message command takes a `MessageRef`: the server refuses a stale `uidValidity` with `stale_folder`. */
-  getMessage: (ref: MessageRef, allowRemoteImages = false) => call<MessageDetail>("get_message", { ref, allowRemoteImages }),
-  getPrintMessage: (ref: MessageRef) => call<MessageDetail>("get_print_message", { ref }),
-  exportMessage: (ref: MessageRef) => call<string | null>("export_message", { ref }),
+  getMessage: (message: MessageRef, allowRemoteImages = false) => call<MessageDetail>("get_message", { message, allowRemoteImages }),
+  getPrintMessage: (message: MessageRef) => call<MessageDetail>("get_print_message", { message }),
+  exportMessage: (message: MessageRef) => call<string | null>("export_message", { message }),
   listTrustedSenders: () => call<string[]>("list_trusted_senders"),
   trustSender: (email: string) => call<null>("trust_sender", { email }),
   untrustSender: (email: string) => call<null>("untrust_sender", { email }),
-  /** `refs` all belong to one folder generation. */
-  setFlag: (refs: MessageRef[], flag: FlagName, enabled: boolean) => call<null>("set_flag", { refs, flag, enabled }),
-  moveMessages: (refs: MessageRef[], target: string) => call<null>("move_messages", { refs, target }),
-  /** Copies each message to a folder of another account, then removes the original. One result per ref. */
-  moveAcrossAccounts: (refs: MessageRef[], targetAccountId: string, targetFolder: string) =>
-    call<MoveResult[]>("move_across_accounts", { refs, targetAccountId, targetFolder }),
+  /** All messages must be of one folder generation (one `select_bound`); the flag applies to each. */
+  setFlag: (messages: MessageRef[], flag: FlagName, enabled: boolean) => call<null>("set_flag", { messages, flag, enabled }),
+  moveMessages: (messages: MessageRef[], target: string) => call<null>("move_messages", { messages, target }),
+  /** Copies each message to a folder of another account, then removes the original. One result per message. */
+  moveAcrossAccounts: (messages: MessageRef[], targetAccountId: string, targetFolder: string) =>
+    call<MoveResult[]>("move_across_accounts", { messages, targetAccountId, targetFolder }),
   /**
    * Resolves to what the server really did: moved to Trash, or removed for good.
    * `allowPermanent` is only true after the user confirmed: without it the server refuses to delete for good.
    */
-  deleteMessages: (refs: MessageRef[], allowPermanent = false) =>
-    call<DeleteOutcome | null>("delete_messages", { refs, allowPermanent }),
+  deleteMessages: (messages: MessageRef[], allowPermanent = false) =>
+    call<DeleteOutcome | null>("delete_messages", { messages, allowPermanent }),
   /** Es spam (move to Junk, mark read, $Junk when allowed) or No es spam (back to INBOX, $NotJunk). */
-  reportSpam: (refs: MessageRef[], spam: boolean) => call<null>("report_spam", { refs, spam }),
+  reportSpam: (messages: MessageRef[], spam: boolean) => call<null>("report_spam", { messages, spam }),
   sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
-  saveAttachment: (ref: MessageRef, index: number) => call<string | null>("save_attachment", { ref, index }),
-  openAttachment: (ref: MessageRef, index: number) => call<null>("open_attachment", { ref, index }),
+  saveAttachment: (message: MessageRef, index: number) => call<string | null>("save_attachment", { message, index }),
+  openAttachment: (message: MessageRef, index: number) => call<null>("open_attachment", { message, index }),
   saveDraft: (message: OutgoingMessage, previous: DraftRef | null) =>
     call<DraftSaved>("save_draft", { message, previous }),
   getDraft: (draft: DraftRef, allowRemoteImages = false) => call<DraftDetail>("get_draft", { draft, allowRemoteImages }),
-  deleteDraft: (accountId: string, draft: DraftRef) => call<boolean>("delete_draft", { accountId, draft }),
+  /** `draft` is the ref of the message in the account's Drafts folder; one of another generation is refused (`stale_folder`). */
+  deleteDraft: (draft: DraftRef) => call<boolean>("delete_draft", { draft }),
   pickAttachments: () => call<AttachmentFile[]>("pick_attachments"),
   describeAttachments: (paths: string[]) => call<AttachmentFile[]>("describe_attachments", { paths }),
   listIdentities: (accountId: string) => call<Identity[]>("list_identities", { accountId }),

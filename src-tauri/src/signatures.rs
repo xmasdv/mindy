@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::sanitize::sanitize_signature_html;
 use crate::signature_images::{ImageFailure, ImageReplacement, embed_images};
 use crate::store::write_atomic;
@@ -113,7 +113,7 @@ impl SignatureStore {
     }
 
     fn guard(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.lock.lock().unwrap_or_else(|e| e.into_inner())
+        crate::state::lock(&self.lock)
     }
 
     /// Reads the file; a missing file means nothing saved yet.
@@ -381,8 +381,9 @@ fn valid_name(name: &str) -> AppResult<String> {
 /// never mistaken for tags. Only input over [`MAX_INPUT_BYTES`] is rejected.
 fn drop_oversized_images(raw: &str) -> AppResult<(String, Vec<ImageFailure>)> {
     if raw.len() > MAX_INPUT_BYTES {
-        return Err(AppError::Invalid(
-            "Signature is too large (more than 64 MB)".into(),
+        return Err(AppError::rejected(
+            invalid::SIGNATURE_TOO_BIG,
+            "Signature is too large (more than 64 MB)",
         ));
     }
     // An image whose `src` exceeds the limit cannot fit in a smaller document.
@@ -499,22 +500,7 @@ fn not_found() -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_support::TempDir;
 
     fn sig(id: &str, name: &str, html: &str) -> Signature {
         Signature {

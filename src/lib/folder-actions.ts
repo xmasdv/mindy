@@ -1,6 +1,6 @@
 import { isInbox } from "./format";
 import { tr } from "#lib/locale.svelte";
-import type { Folder, FolderSnapshot } from "./types";
+import type { Folder } from "./types";
 
 export function canManageFolder(folder: Folder, folders: Folder[]): boolean {
   const delimiter = folder.delimiter;
@@ -90,11 +90,6 @@ export function moveTargets(folder: Folder, folders: Folder[]): Folder[] {
 export function canMoveToRoot(folder: Folder): boolean {
   const d = folder.delimiter;
   return !!d && folder.path.includes(d);
-}
-
-/** What the "empty folder" confirmation is bound to, or null when the server gave no UIDVALIDITY (emptying is then refused). */
-export function emptyBinding(snapshot: FolderSnapshot): { count: number; uidValidity: number } | null {
-  return snapshot.uidValidity === null ? null : { count: snapshot.count, uidValidity: snapshot.uidValidity };
 }
 
 export function emptyMessage(account: string, folder: string, count: number | null): string {

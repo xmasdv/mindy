@@ -1,5 +1,5 @@
 import { tr, currentLocale } from "#lib/locale.svelte";
-import type { Account, Address, DraftRef, Folder, MessageDetail, MessageRef, RemoteImages } from "./types";
+import { refOf, type Account, type Address, type DraftRef, type Folder, type MessageDetail, type MessageRef, type RemoteImages } from "./types";
 
 // ---------- Dates ----------
 
@@ -285,7 +285,7 @@ export function replyDraft(account: Account, msg: MessageDetail, all: boolean): 
     inReplyTo: msg.messageId,
     references: msg.messageId ? [...msg.references, msg.messageId] : [...msg.references],
     forward: null,
-    source: msg.ref,
+    source: refOf(msg),
   };
 }
 
@@ -311,7 +311,7 @@ export function forwardDraft(account: Account, msg: MessageDetail): ComposeDraft
     inReplyTo: null,
     references: [],
     forward: {
-      ref: msg.ref,
+      ref: refOf(msg),
       attachments: msg.attachments.map((a) => ({ index: a.index, filename: a.filename, size: a.size })),
     },
   };

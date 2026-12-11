@@ -10,7 +10,7 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use tokio::sync::Mutex;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::host_guard::{self, HostGuard};
 use crate::imap::{self, Credential, ImapSession};
 use crate::keychain::SecretStore;
@@ -255,8 +255,9 @@ impl AppState {
             updated.imap = update.imap.trimmed();
             updated.smtp = update.smtp.trimmed();
         } else if password.is_some() {
-            return Err(AppError::Invalid(
-                "Google accounts sign in with Google".into(),
+            return Err(AppError::rejected(
+                invalid::GOOGLE_SIGN_IN,
+                "Google accounts sign in with Google",
             ));
         }
         crate::store::validate_update(&self.accounts().await, &updated)?;
@@ -264,8 +265,9 @@ impl AppState {
         // password there: it has to be typed again. Checked before the stored
         // secret is read or any connection is opened.
         if password.is_none() && crate::store::server_host_changed(&old, &updated) {
-            return Err(AppError::Invalid(
-                "Enter the password again to use a different server".into(),
+            return Err(AppError::rejected(
+                invalid::PASSWORD_AGAIN,
+                "Enter the password again to use a different server",
             ));
         }
 
@@ -289,8 +291,9 @@ impl AppState {
                 .ok_or(AppError::AccountNotFound)?;
             let current = accounts[slot].clone();
             if crate::store::login_settings_changed(&old, &current) {
-                return Err(AppError::Invalid(
-                    "This account was changed meanwhile; review and save again".into(),
+                return Err(AppError::rejected(
+                    invalid::ACCOUNT_CHANGED,
+                    "This account was changed meanwhile; review and save again",
                 ));
             }
             updated.credential_version = current.credential_version;
@@ -745,7 +748,7 @@ mod tests {
         assert!(twice.set("drafts", Some("Basura".into())));
         let err = state.set_special_folders("a1", twice).await.unwrap_err();
         assert!(
-            matches!(err, AppError::Invalid(ref m) if m.contains("Basura") && m.contains("more than one role")),
+            matches!(err, AppError::Rejected { code: invalid::SPECIAL_FOLDER_DUPLICATE, ref message } if message.contains("Basura") && message.contains("more than one role")),
             "{err}"
         );
         assert_eq!(state.account("a1").await.unwrap().special_folders, mapping);

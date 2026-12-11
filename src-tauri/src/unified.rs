@@ -54,7 +54,23 @@ pub struct UnifiedMessage {
 #[serde(rename_all = "camelCase")]
 pub struct UnifiedFailure {
     pub account_id: String,
+    /// English diagnostic for logs; the interface words `kind` and `detail`.
     pub error: String,
+    pub kind: crate::error::ErrorKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl UnifiedFailure {
+    /// The failure of one account, typed like any other IPC error.
+    pub fn of(account_id: String, error: &crate::error::AppError) -> Self {
+        Self {
+            account_id,
+            error: error.to_string(),
+            kind: error.kind(),
+            detail: error.detail(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

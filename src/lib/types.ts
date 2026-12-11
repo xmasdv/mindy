@@ -1,4 +1,5 @@
 // Mirrors src-tauri/src/model.rs (serde camelCase). Keep in sync with the Rust types.
+import type { AppErrorKind } from "./errors";
 
 /** How a mail server connection is secured (Rust `Security`, lowercase). */
 export type Security = "tls" | "starttls";
@@ -121,7 +122,10 @@ export type UnifiedCursor = Record<string, number>;
 
 export interface UnifiedFailure {
   accountId: string;
+  /** English diagnostic for logs; the interface words `kind` and `detail` with `userMessage`. */
   error: string;
+  kind: AppErrorKind;
+  detail?: string;
 }
 
 /** Result of `list_unified_inbox`. Messages carry `accountId` and `folder`. */
@@ -145,10 +149,12 @@ export interface SearchFilters {
   unread: boolean;
 }
 
-/** Message count and UIDVALIDITY of a folder at one moment; "empty folder" is bound to it. */
+/** Message count, UIDVALIDITY and highest UID of a folder at one moment; "empty folder" is bound to it. */
 export interface FolderSnapshot {
   count: number;
-  uidValidity: number | null;
+  uidValidity: number;
+  /** Only messages up to this UID are emptied: mail that arrived after the confirmation is kept. */
+  maxUid: number;
 }
 
 export interface FolderStatus {
@@ -160,15 +166,14 @@ export interface FolderStatus {
 /** Event `mail:new`. */
 export interface NewMailEvent {
   accountId: string;
-  messages: { uid: number; from: string; subject: string; preview: string }[];
+  messages: { uid: number; from: string; email: string; subject: string; preview: string }[];
 }
 
-/** Event `shell:open-message`: what a clicked notification opens (`ref` null: the folder only). */
-export interface OpenMessageTarget {
-  accountId: string;
-  folder: string;
-  ref: MessageRef | null;
-}
+/**
+ * Event `shell:open-message`: what a clicked notification opens. A message carries its ref fields
+ * (`kind: "message"`); a grouped notice names only the folder (`kind: "folder"`), so no generation is involved.
+ */
+export type OpenMessageTarget = ({ kind: "message" } & MessageRef) | { kind: "folder"; accountId: string; folder: string };
 
 /** The only preferences of the General settings section. */
 export interface GeneralSettings {
@@ -202,11 +207,11 @@ export interface AttachmentInfo {
 /** Rust `RemoteImages`: whether the message had remote images and what happened to them. */
 export type RemoteImages = "none" | "blocked" | "shown";
 
-export interface MessageDetail {
-  /** The message this detail was read from; every reader action uses it. */
-  ref: MessageRef;
-  uid: number;
-  folder: string;
+/**
+ * A message read from the server. It carries the identity it was read under (`accountId`, `folder`,
+ * `uidValidity`, `uid`, flattened as the backend sends them); every reader action uses `refOf(detail)`.
+ */
+export interface MessageDetail extends MessageRef {
   subject: string;
   from: Address[];
   to: Address[];
@@ -277,7 +282,7 @@ export interface DraftDetail {
 
 export interface ForwardAttachments {
   /** The forwarded message; the backend re-fetches its attachments bound to this ref. */
-  ref: MessageRef;
+  message: MessageRef;
   indexes: number[];
 }
 
@@ -438,4 +443,9 @@ export function sameFolder(a: FolderRef | null | undefined, b: FolderRef | null 
 /** The folder generation a message ref belongs to. */
 export function folderRef(ref: MessageRef): FolderRef {
   return { accountId: ref.accountId, folder: ref.folder, uidValidity: ref.uidValidity };
+}
+
+/** The pure identity of anything that carries it flattened (a message detail, a toast event). */
+export function refOf(source: MessageRef): MessageRef {
+  return { accountId: source.accountId, folder: source.folder, uidValidity: source.uidValidity, uid: source.uid };
 }

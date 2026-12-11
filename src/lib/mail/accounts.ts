@@ -5,7 +5,7 @@ import { tr } from "#lib/locale.svelte";
 import { toasts } from "../toast.svelte";
 import { inOrder } from "../accounts-settings";
 import { isInbox } from "../format";
-import { applyWatcherStatus, type Account, type Address, type Folder, type MessageDetail, type MessageSummary, type SpecialFolders, type SpecialRole, type WatcherStatusEvent } from "../types";
+import { applyWatcherStatus, type Account, type Address, type Folder, type FolderSnapshot, type MessageDetail, type MessageSummary, type SpecialFolders, type SpecialRole, type WatcherStatusEvent } from "../types";
 import { folderForRole, withRolePrompt } from "../special-folders";
 import type { MailStore } from "../store.svelte";
 import { dropDetailsWhere, dropJunkImageDetails } from "./reader";
@@ -236,9 +236,9 @@ export async function moveFolder(s: MailStore, accountId: string, folder: string
   await loadFolders(s, accountId);
 }
 
-/** Empties a Trash/Junk folder; `uidValidity` is the generation the user confirmed. */
-export async function emptyFolder(s: MailStore, accountId: string, folder: string, uidValidity: number): Promise<number> {
-  const count = await api.emptyFolder({ accountId, folder, uidValidity });
+/** Empties a Trash/Junk folder; `snapshot` is what the user confirmed: its generation and highest UID bound the deletion. */
+export async function emptyFolder(s: MailStore, accountId: string, folder: string, snapshot: FolderSnapshot): Promise<number> {
+  const count = await api.emptyFolder({ accountId, folder, uidValidity: snapshot.uidValidity }, snapshot.maxUid);
   dropDetailsWhere(s, (ref) => ref.accountId === accountId && ref.folder === folder);
   await s.refreshStatus(accountId, [folder]);
   if (!s.unified && s.current?.accountId === accountId && s.current.folder === folder) await selectFolder(s, accountId, folder);
@@ -246,7 +246,9 @@ export async function emptyFolder(s: MailStore, accountId: string, folder: strin
 }
 
 export async function markFolderRead(s: MailStore, accountId: string, folder: string): Promise<number> {
-  const count = await api.markFolderRead(accountId, folder);
+  // Not destructive: the folder is read at the generation the server reports now.
+  const { uidValidity } = await api.folderSnapshot(accountId, folder);
+  const count = await api.markFolderRead({ accountId, folder, uidValidity });
   await s.refreshStatus(accountId, [folder]);
   if (!s.unified && s.current?.accountId === accountId && s.current.folder === folder) await selectFolder(s, accountId, folder);
   return count;

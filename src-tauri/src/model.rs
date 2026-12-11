@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 pub use crate::message_ref::MessageRef;
 
 /// How a mail server connection is secured.
@@ -153,10 +153,13 @@ impl SpecialFolders {
                     .filter(|(_, p)| same_mailbox(p, path))
                     .map(|(r, _)| *r)
                     .collect();
-                Err(AppError::Invalid(format!(
-                    "“{path}” cannot be used for more than one role ({}); choose a different folder for each",
-                    roles.join(", ")
-                )))
+                Err(AppError::rejected(
+                    invalid::SPECIAL_FOLDER_DUPLICATE,
+                    format!(
+                        "“{path}” cannot be used for more than one role ({}); choose a different folder for each",
+                        roles.join(", ")
+                    ),
+                ))
             }
         }
     }

@@ -50,7 +50,9 @@ pub enum Scope {
 
 impl Scope {
     pub fn allows(&self, url: &url::Url) -> bool {
-        let Some(host) = url.host_str() else { return false };
+        let Some(host) = url.host_str() else {
+            return false;
+        };
         let host = host.trim_end_matches('.');
         match self {
             Scope::Any => true,
@@ -59,7 +61,8 @@ impl Scope {
             // suffix nested under the sender (tenant.s3.amazonaws.com under
             // amazonaws.com) belongs to someone else.
             Scope::Within(domain) => {
-                within_domain(host, domain) && registrable_domain(host).is_some_and(|d| d.eq_ignore_ascii_case(domain))
+                within_domain(host, domain)
+                    && registrable_domain(host).is_some_and(|d| d.eq_ignore_ascii_case(domain))
             }
         }
     }
@@ -86,7 +89,15 @@ pub struct Policy {
 impl Policy {
     /// https only, any public host, 3 redirects.
     pub fn new(max_bytes: usize, timeout: Duration) -> Self {
-        Self { https_only: true, scope: Scope::Any, max_bytes, timeout, max_redirects: 3, accept: "*/*", private_destinations: false }
+        Self {
+            https_only: true,
+            scope: Scope::Any,
+            max_bytes,
+            timeout,
+            max_redirects: 3,
+            accept: "*/*",
+            private_destinations: false,
+        }
     }
 }
 
@@ -103,7 +114,10 @@ pub struct Response {
 /// The short human text of a fetch error (no variant prefix).
 pub fn reason(error: &AppError) -> String {
     match error {
-        AppError::Invalid(m) | AppError::Network(m) | AppError::TooLarge(m) | AppError::Refused(m) => m.clone(),
+        AppError::Invalid(m)
+        | AppError::Network(m)
+        | AppError::TooLarge(m)
+        | AppError::Refused(m) => m.clone(),
         AppError::Timeout => "timed out".to_string(),
         other => other.to_string(),
     }
@@ -126,11 +140,18 @@ pub fn registrable_domain(host: &str) -> Option<String> {
     if host.is_empty() || host.len() > 253 {
         return None;
     }
-    if !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') {
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
         return None;
     }
     let labels: Vec<&str> = host.split('.').collect();
-    if labels.len() < 2 || labels.iter().any(|l| l.is_empty() || l.len() > 63 || l.starts_with('-') || l.ends_with('-')) {
+    if labels.len() < 2
+        || labels
+            .iter()
+            .any(|l| l.is_empty() || l.len() > 63 || l.starts_with('-') || l.ends_with('-'))
+    {
         return None;
     }
     let tld = labels[labels.len() - 1];
@@ -142,7 +163,10 @@ pub fn registrable_domain(host: &str) -> Option<String> {
 
 /// Whether `host` is `domain` itself or one of its subdomains.
 fn within_domain(host: &str, domain: &str) -> bool {
-    host == domain || host.strip_suffix(domain).is_some_and(|rest| rest.ends_with('.'))
+    host == domain
+        || host
+            .strip_suffix(domain)
+            .is_some_and(|rest| rest.ends_with('.'))
 }
 
 // ---------------------------------------------------------------------------
@@ -238,15 +262,22 @@ fn check_scheme(url: &url::Url, policy: &Policy) -> AppResult<()> {
 /// Checks one hop: scheme, user info, scope and destination. For a host name,
 /// resolves it, requires every answer to be public and returns the address the
 /// request must be pinned to.
-pub(crate) async fn vet(url: &url::Url, policy: &Policy) -> AppResult<Option<(String, SocketAddr)>> {
+pub(crate) async fn vet(
+    url: &url::Url,
+    policy: &Policy,
+) -> AppResult<Option<(String, SocketAddr)>> {
     if !url.username().is_empty() || url.password().is_some() {
-        return Err(refused("addresses with a user name or password are not allowed"));
+        return Err(refused(
+            "addresses with a user name or password are not allowed",
+        ));
     }
     check_scheme(url, policy)?;
     if !policy.scope.allows(url) {
         return Err(refused("the address is outside the allowed domain"));
     }
-    let port = url.port_or_known_default().ok_or_else(|| refused("invalid address"))?;
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| refused("invalid address"))?;
     match url.host().ok_or_else(|| refused("invalid address"))? {
         url::Host::Ipv4(ip) => check_destination(IpAddr::V4(ip), port, policy).map(|_| None),
         url::Host::Ipv6(ip) => check_destination(IpAddr::V6(ip), port, policy).map(|_| None),
@@ -255,7 +286,9 @@ pub(crate) async fn vet(url: &url::Url, policy: &Policy) -> AppResult<Option<(St
                 .await
                 .map_err(|_| AppError::Network("could not resolve the host".into()))?
                 .collect();
-            let first = *addrs.first().ok_or_else(|| AppError::Network("could not resolve the host".into()))?;
+            let first = *addrs
+                .first()
+                .ok_or_else(|| AppError::Network("could not resolve the host".into()))?;
             for addr in &addrs {
                 check_destination(addr.ip(), port, policy)?;
             }
@@ -266,10 +299,21 @@ pub(crate) async fn vet(url: &url::Url, policy: &Policy) -> AppResult<Option<(St
 
 /// The destination of a redirect, if it may be followed: inside the redirect
 /// budget, never https to http, and (when https only) https.
-pub(crate) fn next_hop(current: &url::Url, location: &str, redirects: usize, policy: &Policy) -> AppResult<url::Url> {
-    let next = current.join(location).map_err(|_| refused("a redirect to an invalid address"))?;
+pub(crate) fn next_hop(
+    current: &url::Url,
+    location: &str,
+    redirects: usize,
+    policy: &Policy,
+) -> AppResult<url::Url> {
+    let next = current
+        .join(location)
+        .map_err(|_| refused("a redirect to an invalid address"))?;
     if redirects >= policy.max_redirects {
-        return Err(refused(if policy.max_redirects == 0 { "a redirect was not expected" } else { "too many redirects" }));
+        return Err(refused(if policy.max_redirects == 0 {
+            "a redirect was not expected"
+        } else {
+            "too many redirects"
+        }));
     }
     if current.scheme() == "https" && next.scheme() != "https" {
         return Err(refused("a redirect from https to http is not allowed"));
@@ -324,12 +368,15 @@ pub async fn read_capped(response: &mut reqwest::Response, max: usize) -> AppRes
 
 /// Downloads `url` under `policy`. See the module documentation for the rules.
 pub async fn get(url: &str, policy: &Policy) -> AppResult<Response> {
-    tokio::time::timeout(policy.timeout, fetch(url, policy)).await.unwrap_or(Err(AppError::Timeout))
+    tokio::time::timeout(policy.timeout, fetch(url, policy))
+        .await
+        .unwrap_or(Err(AppError::Timeout))
 }
 
 async fn fetch(url: &str, policy: &Policy) -> AppResult<Response> {
     crate::install_tls_provider();
-    let mut current = url::Url::parse(url.trim_matches(|c: char| c.is_ascii_whitespace())).map_err(|_| refused("invalid address"))?;
+    let mut current = url::Url::parse(url.trim_matches(|c: char| c.is_ascii_whitespace()))
+        .map_err(|_| refused("invalid address"))?;
     let mut redirects = 0;
     let mut response = loop {
         let pinned = vet(&current, policy).await?;
@@ -342,8 +389,15 @@ async fn fetch(url: &str, policy: &Policy) -> AppResult<Response> {
         if let Some((host, addr)) = pinned {
             builder = builder.resolve(&host, addr);
         }
-        let client = builder.build().map_err(|e| AppError::Network(e.without_url().to_string()))?;
-        let response = client.get(current.clone()).header("Accept", policy.accept).send().await.map_err(request_error)?;
+        let client = builder
+            .build()
+            .map_err(|e| AppError::Network(e.without_url().to_string()))?;
+        let response = client
+            .get(current.clone())
+            .header("Accept", policy.accept)
+            .send()
+            .await
+            .map_err(request_error)?;
         if !response.status().is_redirection() {
             break response;
         }
@@ -358,16 +412,29 @@ async fn fetch(url: &str, policy: &Policy) -> AppResult<Response> {
         current = next;
     };
     if !response.status().is_success() {
-        return Err(refused(format!("the server answered HTTP {}", response.status().as_u16())));
+        return Err(refused(format!(
+            "the server answered HTTP {}",
+            response.status().as_u16()
+        )));
     }
     let content_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .map(|v| v.split(';').next().unwrap_or_default().trim().to_ascii_lowercase())
+        .map(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        })
         .unwrap_or_default();
     let bytes = read_capped(&mut response, policy.max_bytes).await?;
-    Ok(Response { bytes, content_type, url: current })
+    Ok(Response {
+        bytes,
+        content_type,
+        url: current,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -452,11 +519,21 @@ mod tests {
     }
 
     fn ok(body: &[u8]) -> Reply {
-        Reply { status: "200 OK", headers: vec![("Content-Type", "text/plain; charset=utf-8".into())], body: body.to_vec(), stream: false }
+        Reply {
+            status: "200 OK",
+            headers: vec![("Content-Type", "text/plain; charset=utf-8".into())],
+            body: body.to_vec(),
+            stream: false,
+        }
     }
 
     fn redirect(location: impl Into<String>) -> Reply {
-        Reply { status: "302 Found", headers: vec![("Location", location.into())], body: vec![], stream: false }
+        Reply {
+            status: "302 Found",
+            headers: vec![("Location", location.into())],
+            body: vec![],
+            stream: false,
+        }
     }
 
     /// A local HTTP server (allowed for this test only); returns its base address and the hit counter.
@@ -468,7 +545,9 @@ mod tests {
         let counter = hits.clone();
         tokio::spawn(async move {
             loop {
-                let Ok((mut socket, _)) = listener.accept().await else { return };
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
                 let routes = routes.clone();
                 let counter = counter.clone();
                 tokio::spawn(async move {
@@ -477,8 +556,16 @@ mod tests {
                     let request = String::from_utf8_lossy(&buf[..n]).to_string();
                     let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
                     counter.fetch_add(1, Ordering::SeqCst);
-                    let found = routes.iter().find(|(p, _)| *p == path).map(|(_, r)| r.clone());
-                    let r = found.unwrap_or(Reply { status: "404 Not Found", headers: vec![], body: vec![], stream: false });
+                    let found = routes
+                        .iter()
+                        .find(|(p, _)| *p == path)
+                        .map(|(_, r)| r.clone());
+                    let r = found.unwrap_or(Reply {
+                        status: "404 Not Found",
+                        headers: vec![],
+                        body: vec![],
+                        stream: false,
+                    });
                     let mut head = format!("HTTP/1.1 {}\r\nConnection: close\r\n", r.status);
                     for (k, v) in &r.headers {
                         head.push_str(&format!("{k}: {v}\r\n"));
@@ -532,19 +619,33 @@ mod tests {
     async fn https_only_refuses_http_before_resolving_or_connecting() {
         // Not an allowed test port: nothing may connect, and the host is never resolved.
         let (port, hits) = counting_listener().await;
-        for address in [format!("http://127.0.0.1:{port}/x"), "http://example.invalid/x".to_string()] {
+        for address in [
+            format!("http://127.0.0.1:{port}/x"),
+            "http://example.invalid/x".to_string(),
+        ] {
             let err = get(&address, &policy(1024)).await.unwrap_err();
             assert_eq!(err.kind(), crate::error::ErrorKind::Refused, "{address}");
-            assert_eq!(reason(&err), "only https addresses are supported", "{address}");
+            assert_eq!(
+                reason(&err),
+                "only https addresses are supported",
+                "{address}"
+            );
         }
-        for address in ["ftp://example.com/x", "file:///c:/a", "javascript:1", "not a url"] {
+        for address in [
+            "ftp://example.com/x",
+            "file:///c:/a",
+            "javascript:1",
+            "not a url",
+        ] {
             assert!(get(address, &policy(1024)).await.is_err(), "{address}");
         }
         assert_eq!(hits.load(Ordering::SeqCst), 0);
         // Without https_only the scheme is allowed, the destination rule still applies.
         let mut relaxed = policy(1024);
         relaxed.https_only = false;
-        let err = get(&format!("http://127.0.0.1:{port}/x"), &relaxed).await.unwrap_err();
+        let err = get(&format!("http://127.0.0.1:{port}/x"), &relaxed)
+            .await
+            .unwrap_err();
         assert_eq!(reason(&err), "the address is not a public internet address");
         let err = get("ftp://example.com/x", &relaxed).await.unwrap_err();
         assert_eq!(reason(&err), "only http and https addresses are supported");
@@ -554,10 +655,23 @@ mod tests {
     #[tokio::test]
     async fn loopback_and_private_destinations_are_refused_without_connecting() {
         let (port, hits) = counting_listener().await;
-        for host in ["127.0.0.1", "localhost", "[::1]", "10.0.0.1", "169.254.169.254", "[fd00::1]"] {
-            let err = get(&format!("https://{host}:{port}/logo.png"), &policy(1024)).await.unwrap_err();
+        for host in [
+            "127.0.0.1",
+            "localhost",
+            "[::1]",
+            "10.0.0.1",
+            "169.254.169.254",
+            "[fd00::1]",
+        ] {
+            let err = get(&format!("https://{host}:{port}/logo.png"), &policy(1024))
+                .await
+                .unwrap_err();
             assert_eq!(err.kind(), crate::error::ErrorKind::Refused, "{host}");
-            assert!(reason(&err).contains("not a public internet address"), "{host}: {}", reason(&err));
+            assert!(
+                reason(&err).contains("not a public internet address"),
+                "{host}: {}",
+                reason(&err)
+            );
         }
         assert_eq!(hits.load(Ordering::SeqCst), 0, "no connection was made");
     }
@@ -572,10 +686,19 @@ mod tests {
         // A listener that is NOT test-allowed: the connection is attempted (it never answers),
         // proving the address check was skipped by the policy flag alone.
         private.timeout = Duration::from_millis(300);
-        let err = get(&format!("http://127.0.0.1:{port}/x"), &private).await.unwrap_err();
-        assert!(!reason(&err).contains("public internet"), "{}", reason(&err));
+        let err = get(&format!("http://127.0.0.1:{port}/x"), &private)
+            .await
+            .unwrap_err();
+        assert!(
+            !reason(&err).contains("public internet"),
+            "{}",
+            reason(&err)
+        );
         assert!(other.load(Ordering::SeqCst) >= 1);
-        assert_eq!(get(&format!("{base}/a"), &private).await.unwrap().bytes, b"intranet");
+        assert_eq!(
+            get(&format!("{base}/a"), &private).await.unwrap().bytes,
+            b"intranet"
+        );
         assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 
@@ -583,8 +706,13 @@ mod tests {
     async fn urls_with_user_info_are_refused() {
         let (base, hits) = serve(vec![("/a", ok(b"x"))]).await;
         let authority = base.trim_start_matches("http://");
-        let err = get(&format!("http://ana:s3cret@{authority}/a"), &policy(1024)).await.unwrap_err();
-        assert_eq!(reason(&err), "addresses with a user name or password are not allowed");
+        let err = get(&format!("http://ana:s3cret@{authority}/a"), &policy(1024))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            reason(&err),
+            "addresses with a user name or password are not allowed"
+        );
         assert!(!err.to_string().contains("s3cret"));
         assert_eq!(hits.load(Ordering::SeqCst), 0);
     }
@@ -599,8 +727,12 @@ mod tests {
         assert!(!site.allows(&url("https://com.ar/a.png")));
         assert!(!site.allows(&url("https://cdn.other.com/a.png")));
         assert!(!site.allows(&url("https://203.0.113.9/a.png")));
-        assert!(!Scope::Within("tenant.github.io".into()).allows(&url("https://other.github.io/a.png")));
-        assert!(Scope::Within("tenant.github.io".into()).allows(&url("https://tenant.github.io/a.png")));
+        assert!(
+            !Scope::Within("tenant.github.io".into()).allows(&url("https://other.github.io/a.png"))
+        );
+        assert!(
+            Scope::Within("tenant.github.io".into()).allows(&url("https://tenant.github.io/a.png"))
+        );
         let exact = Scope::ExactHost("assets.cdn-host.test".into());
         assert!(exact.allows(&url("https://assets.cdn-host.test/logo.svg")));
         assert!(!exact.allows(&url("https://sub.assets.cdn-host.test/logo.svg")));
@@ -613,9 +745,13 @@ mod tests {
         let (port, hits) = counting_listener().await;
         let mut scoped = policy(1024);
         scoped.scope = Scope::Within("example.com".into());
-        let err = get(&format!("https://127.0.0.1:{port}/"), &scoped).await.unwrap_err();
+        let err = get(&format!("https://127.0.0.1:{port}/"), &scoped)
+            .await
+            .unwrap_err();
         assert_eq!(reason(&err), "the address is outside the allowed domain");
-        let err = get("https://cdn.other.test/a.png", &scoped).await.unwrap_err();
+        let err = get("https://cdn.other.test/a.png", &scoped)
+            .await
+            .unwrap_err();
         assert_eq!(reason(&err), "the address is outside the allowed domain");
         assert_eq!(hits.load(Ordering::SeqCst), 0);
     }
@@ -625,44 +761,97 @@ mod tests {
         let mut p = policy(1024);
         p.scope = Scope::Within("example.com.ar".into());
         let here = url("https://example.com.ar/");
-        assert_eq!(next_hop(&here, "https://www.example.com.ar/home", 0, &p).unwrap().as_str(), "https://www.example.com.ar/home");
-        assert_eq!(next_hop(&here, "/x", 0, &p).unwrap().as_str(), "https://example.com.ar/x");
+        assert_eq!(
+            next_hop(&here, "https://www.example.com.ar/home", 0, &p)
+                .unwrap()
+                .as_str(),
+            "https://www.example.com.ar/home"
+        );
+        assert_eq!(
+            next_hop(&here, "/x", 0, &p).unwrap().as_str(),
+            "https://example.com.ar/x"
+        );
         assert!(next_hop(&here, "https://evil.test/", 0, &p).is_err());
         assert!(next_hop(&here, "https://example.com.ar.evil.test/", 0, &p).is_err());
         assert!(next_hop(&here, "http://example.com.ar/", 0, &p).is_err());
         assert!(next_hop(&here, "/x", p.max_redirects, &p).is_err());
         // A nested private suffix is another registrant.
-        let amazon = Policy { scope: Scope::Within("amazonaws.com".into()), ..policy(1024) };
+        let amazon = Policy {
+            scope: Scope::Within("amazonaws.com".into()),
+            ..policy(1024)
+        };
         let home = url("https://amazonaws.com/");
-        assert!(next_hop(&home, "https://tenant.s3.amazonaws.com/icon.png", 0, &amazon).is_err());
+        assert!(
+            next_hop(
+                &home,
+                "https://tenant.s3.amazonaws.com/icon.png",
+                0,
+                &amazon
+            )
+            .is_err()
+        );
         assert!(next_hop(&home, "https://www.amazonaws.com/favicon.ico", 0, &amazon).is_ok());
         // An exact-host scope follows its own host only.
         let logo = url("https://assets.cdn-host.test/bimi/logo.svg");
-        let exact = Policy { scope: Scope::ExactHost("assets.cdn-host.test".into()), ..policy(1024) };
+        let exact = Policy {
+            scope: Scope::ExactHost("assets.cdn-host.test".into()),
+            ..policy(1024)
+        };
         assert!(next_hop(&logo, "/other.svg", 0, &exact).is_ok());
         assert!(next_hop(&logo, "https://elsewhere.test/logo.svg", 0, &exact).is_err());
-        assert!(next_hop(&logo, "https://sub.assets.cdn-host.test/logo.svg", 0, &exact).is_err());
+        assert!(
+            next_hop(
+                &logo,
+                "https://sub.assets.cdn-host.test/logo.svg",
+                0,
+                &exact
+            )
+            .is_err()
+        );
         // No redirects at all.
-        let none = Policy { max_redirects: 0, ..policy(1024) };
+        let none = Policy {
+            max_redirects: 0,
+            ..policy(1024)
+        };
         assert!(next_hop(&here, "/x", 0, &none).is_err());
         // https is never downgraded, even when plain http is allowed.
-        let relaxed = Policy { https_only: false, ..policy(1024) };
+        let relaxed = Policy {
+            https_only: false,
+            ..policy(1024)
+        };
         assert!(next_hop(&here, "http://example.com.ar/", 0, &relaxed).is_err());
-        assert!(next_hop(&url("http://example.com.ar/"), "http://example.com.ar/x", 0, &relaxed).is_ok());
+        assert!(
+            next_hop(
+                &url("http://example.com.ar/"),
+                "http://example.com.ar/x",
+                0,
+                &relaxed
+            )
+            .is_ok()
+        );
     }
 
     #[tokio::test]
     async fn every_redirect_hop_is_vetted_before_connecting() {
         let (target_port, target_hits) = counting_listener().await; // not allowed
         let (base, hits) = serve(vec![
-            ("/a", redirect(format!("https://127.0.0.1:{target_port}/secret"))),
+            (
+                "/a",
+                redirect(format!("https://127.0.0.1:{target_port}/secret")),
+            ),
             ("/b", redirect("https://169.254.169.254/latest")),
             ("/c", redirect("https://[::1]/")),
         ])
         .await;
         for path in ["/a", "/b", "/c"] {
-            let err = get(&format!("{base}{path}"), &policy(1024)).await.unwrap_err();
-            assert!(reason(&err).contains("not a public internet address"), "{path}: {}", reason(&err));
+            let err = get(&format!("{base}{path}"), &policy(1024))
+                .await
+                .unwrap_err();
+            assert!(
+                reason(&err).contains("not a public internet address"),
+                "{path}: {}",
+                reason(&err)
+            );
         }
         assert_eq!(hits.load(Ordering::SeqCst), 3);
         assert_eq!(target_hits.load(Ordering::SeqCst), 0);
@@ -678,10 +867,19 @@ mod tests {
         ])
         .await;
         let response = get(&format!("{base}/start"), &policy(1024)).await.unwrap();
-        assert_eq!((response.bytes.as_slice(), response.url.path()), (b"done".as_slice(), "/end"));
-        let err = get(&format!("{base}/loop"), &policy(1024)).await.unwrap_err();
+        assert_eq!(
+            (response.bytes.as_slice(), response.url.path()),
+            (b"done".as_slice(), "/end")
+        );
+        let err = get(&format!("{base}/loop"), &policy(1024))
+            .await
+            .unwrap_err();
         assert_eq!(reason(&err), "too many redirects");
-        assert_eq!(hits.load(Ordering::SeqCst), 3 + 4, "the loop stops after 3 redirects");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            3 + 4,
+            "the loop stops after 3 redirects"
+        );
         let mut strict = policy(1024);
         strict.max_redirects = 0;
         let err = get(&format!("{base}/start"), &strict).await.unwrap_err();
@@ -693,20 +891,43 @@ mod tests {
         let big = vec![7u8; 5000];
         let mut streamed = ok(&big);
         streamed.stream = true;
-        let (base, _) = serve(vec![("/declared", ok(&big)), ("/streamed", streamed), ("/exact", ok(&[1u8; 100]))]).await;
+        let (base, _) = serve(vec![
+            ("/declared", ok(&big)),
+            ("/streamed", streamed),
+            ("/exact", ok(&[1u8; 100])),
+        ])
+        .await;
         for path in ["/declared", "/streamed"] {
-            let err = get(&format!("{base}{path}"), &policy(4096)).await.unwrap_err();
+            let err = get(&format!("{base}{path}"), &policy(4096))
+                .await
+                .unwrap_err();
             assert_eq!(err.kind(), crate::error::ErrorKind::TooLarge, "{path}");
             assert_eq!(reason(&err), "larger than 4 KB", "{path}");
         }
-        assert_eq!(get(&format!("{base}/exact"), &policy(100)).await.unwrap().bytes.len(), 100);
-        assert_eq!(reason(&get(&format!("{base}/declared"), &policy(1000)).await.unwrap_err()), "larger than 1000 bytes");
+        assert_eq!(
+            get(&format!("{base}/exact"), &policy(100))
+                .await
+                .unwrap()
+                .bytes
+                .len(),
+            100
+        );
+        assert_eq!(
+            reason(
+                &get(&format!("{base}/declared"), &policy(1000))
+                    .await
+                    .unwrap_err()
+            ),
+            "larger than 1000 bytes"
+        );
     }
 
     #[tokio::test]
     async fn non_success_answers_are_refused_with_the_status() {
         let (base, _) = serve(vec![]).await;
-        let err = get(&format!("{base}/missing"), &policy(1024)).await.unwrap_err();
+        let err = get(&format!("{base}/missing"), &policy(1024))
+            .await
+            .unwrap_err();
         assert_eq!(reason(&err), "the server answered HTTP 404");
     }
 
@@ -723,27 +944,73 @@ mod tests {
         });
         let mut short = policy(1024);
         short.timeout = Duration::from_millis(200);
-        let err = get(&format!("http://127.0.0.1:{port}/"), &short).await.unwrap_err();
+        let err = get(&format!("http://127.0.0.1:{port}/"), &short)
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), crate::error::ErrorKind::Timeout);
     }
 
     #[test]
     fn only_public_addresses_are_accepted() {
-        let public = ["8.8.8.8", "1.1.1.1", "93.184.216.34", "100.63.255.255", "100.128.0.1", "2606:4700:4700::1111", "2a00:1450:4001::200e"];
+        let public = [
+            "8.8.8.8",
+            "1.1.1.1",
+            "93.184.216.34",
+            "100.63.255.255",
+            "100.128.0.1",
+            "2606:4700:4700::1111",
+            "2a00:1450:4001::200e",
+        ];
         for ip in public {
             assert!(is_public_ip(ip.parse().unwrap()), "{ip} should be public");
         }
         let private = [
-            "127.0.0.1", "127.255.255.254", "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1",
-            "169.254.169.254", "100.64.0.1", "100.127.255.255", "0.0.0.0", "0.1.2.3", "224.0.0.1",
-            "239.255.255.250", "255.255.255.255", "192.0.2.1", "198.51.100.7", "203.0.113.9",
-            "198.18.0.1", "240.0.0.1", "192.0.0.1",
-            "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "febf::1", "ff02::1", "2001:db8::1",
-            "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", "::ffff:100.64.0.1",
-            "::127.0.0.1", "::8.8.8.8", "::808:808", "3ffe::1", "3ffe:831f::1", "64:ff9b::7f00:1", "2002:7f00:1::1", "fec0::1",
+            "127.0.0.1",
+            "127.255.255.254",
+            "10.0.0.1",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "100.127.255.255",
+            "0.0.0.0",
+            "0.1.2.3",
+            "224.0.0.1",
+            "239.255.255.250",
+            "255.255.255.255",
+            "192.0.2.1",
+            "198.51.100.7",
+            "203.0.113.9",
+            "198.18.0.1",
+            "240.0.0.1",
+            "192.0.0.1",
+            "::",
+            "::1",
+            "fc00::1",
+            "fd12:3456::1",
+            "fe80::1",
+            "febf::1",
+            "ff02::1",
+            "2001:db8::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:169.254.169.254",
+            "::ffff:100.64.0.1",
+            "::127.0.0.1",
+            "::8.8.8.8",
+            "::808:808",
+            "3ffe::1",
+            "3ffe:831f::1",
+            "64:ff9b::7f00:1",
+            "2002:7f00:1::1",
+            "fec0::1",
         ];
         for ip in private {
-            assert!(!is_public_ip(ip.parse().unwrap()), "{ip} must not be public");
+            assert!(
+                !is_public_ip(ip.parse().unwrap()),
+                "{ip} must not be public"
+            );
         }
         assert!(is_public_ip("::ffff:8.8.8.8".parse().unwrap()));
     }
@@ -751,48 +1018,119 @@ mod tests {
     #[test]
     fn discard_only_ipv6_is_not_public() {
         let denied = [
-            "100::", "100::1", "100:0:0:1::1", // 100::/64 discard-only
-            "2001::1", "2001:1::1", "2001:db8::1", "2001:1ff::1", // 2001::/23 incl. documentation
-            "2002::1", "2002:808:808::1", // 6to4
-            "3fff::1", "3fff:fff::1", // documentation
-            "64:ff9b::808:808", "64:ff9b:1::1", "4000::1", "1000::1", "8000::1", "e000::1",
+            "100::",
+            "100::1",
+            "100:0:0:1::1", // 100::/64 discard-only
+            "2001::1",
+            "2001:1::1",
+            "2001:db8::1",
+            "2001:1ff::1", // 2001::/23 incl. documentation
+            "2002::1",
+            "2002:808:808::1", // 6to4
+            "3fff::1",
+            "3fff:fff::1", // documentation
+            "64:ff9b::808:808",
+            "64:ff9b:1::1",
+            "4000::1",
+            "1000::1",
+            "8000::1",
+            "e000::1",
         ];
         for ip in denied {
             let ip: IpAddr = ip.parse().unwrap();
             assert!(!is_public_ip(ip), "{ip} must not be public");
         }
-        for ip in ["2000::1", "2001:200::1", "2400:cb00::1", "3fff:1000::1", "2a03:2880::1", "3fff:ffff::1"] {
+        for ip in [
+            "2000::1",
+            "2001:200::1",
+            "2400:cb00::1",
+            "3fff:1000::1",
+            "2a03:2880::1",
+            "3fff:ffff::1",
+        ] {
             assert!(is_public_ip(ip.parse().unwrap()), "{ip} should be public");
         }
     }
 
     #[test]
     fn domains_reduce_to_the_registrable_domain() {
-        assert_eq!(registrable_domain("mail.github.com").as_deref(), Some("github.com"));
-        assert_eq!(registrable_domain("GitHub.com.").as_deref(), Some("github.com"));
-        assert_eq!(registrable_domain("a.b.c.example.org").as_deref(), Some("example.org"));
-        assert_eq!(registrable_domain("bancos.galicia.com.ar").as_deref(), Some("galicia.com.ar"));
-        assert_eq!(registrable_domain("news.bbc.co.uk").as_deref(), Some("bbc.co.uk"));
-        assert_eq!(registrable_domain("example.co.uk").as_deref(), Some("example.co.uk"));
+        assert_eq!(
+            registrable_domain("mail.github.com").as_deref(),
+            Some("github.com")
+        );
+        assert_eq!(
+            registrable_domain("GitHub.com.").as_deref(),
+            Some("github.com")
+        );
+        assert_eq!(
+            registrable_domain("a.b.c.example.org").as_deref(),
+            Some("example.org")
+        );
+        assert_eq!(
+            registrable_domain("bancos.galicia.com.ar").as_deref(),
+            Some("galicia.com.ar")
+        );
+        assert_eq!(
+            registrable_domain("news.bbc.co.uk").as_deref(),
+            Some("bbc.co.uk")
+        );
+        assert_eq!(
+            registrable_domain("example.co.uk").as_deref(),
+            Some("example.co.uk")
+        );
         // Private suffixes: tenants are separate registrants.
-        assert_eq!(registrable_domain("tenant.github.io").as_deref(), Some("tenant.github.io"));
-        assert_eq!(registrable_domain("www.tenant.github.io").as_deref(), Some("tenant.github.io"));
-        assert_eq!(registrable_domain("tenant.s3.amazonaws.com").as_deref(), Some("tenant.s3.amazonaws.com"));
-        for bad in ["github.io", "com.ar", "co.uk", "localhost", "192.168.0.1", "exa mple.com", "bücher.de", "", "a..com"] {
+        assert_eq!(
+            registrable_domain("tenant.github.io").as_deref(),
+            Some("tenant.github.io")
+        );
+        assert_eq!(
+            registrable_domain("www.tenant.github.io").as_deref(),
+            Some("tenant.github.io")
+        );
+        assert_eq!(
+            registrable_domain("tenant.s3.amazonaws.com").as_deref(),
+            Some("tenant.s3.amazonaws.com")
+        );
+        for bad in [
+            "github.io",
+            "com.ar",
+            "co.uk",
+            "localhost",
+            "192.168.0.1",
+            "exa mple.com",
+            "bücher.de",
+            "",
+            "a..com",
+        ] {
             assert_eq!(registrable_domain(bad), None, "{bad}");
         }
     }
 
     #[test]
     fn one_sniffer_knows_every_image_format_by_magic_bytes() {
-        assert_eq!(ImageKind::sniff(b"\x89PNG\r\n\x1a\n\0\0"), Some(ImageKind::Png));
-        assert_eq!(ImageKind::sniff(&[0xFF, 0xD8, 0xFF, 0xE0]), Some(ImageKind::Jpeg));
+        assert_eq!(
+            ImageKind::sniff(b"\x89PNG\r\n\x1a\n\0\0"),
+            Some(ImageKind::Png)
+        );
+        assert_eq!(
+            ImageKind::sniff(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some(ImageKind::Jpeg)
+        );
         assert_eq!(ImageKind::sniff(b"GIF89a\x01\0"), Some(ImageKind::Gif));
         assert_eq!(ImageKind::sniff(b"GIF87a\x01\0"), Some(ImageKind::Gif));
-        assert_eq!(ImageKind::sniff(b"RIFF\0\0\0\0WEBPVP8 "), Some(ImageKind::Webp));
+        assert_eq!(
+            ImageKind::sniff(b"RIFF\0\0\0\0WEBPVP8 "),
+            Some(ImageKind::Webp)
+        );
         assert_eq!(ImageKind::sniff(&[0, 0, 1, 0, 1, 0]), Some(ImageKind::Ico));
         // The signature is the file's, not its claim; near misses are not images.
-        for bad in [&b"hello, not an image"[..], b"\x89PNG", b"RIFF\0\0\0\0WAVEfmt ", b"<svg xmlns='x'/>", b""] {
+        for bad in [
+            &b"hello, not an image"[..],
+            b"\x89PNG",
+            b"RIFF\0\0\0\0WAVEfmt ",
+            b"<svg xmlns='x'/>",
+            b"",
+        ] {
             assert_eq!(ImageKind::sniff(bad), None, "{bad:?}");
         }
         assert_eq!(ImageKind::from_mime("image/png"), Some(ImageKind::Png));

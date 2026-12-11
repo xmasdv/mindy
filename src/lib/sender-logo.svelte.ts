@@ -1,9 +1,10 @@
 // Sender brand logos: the backend answers with a data URI or null (see
 // src-tauri/src/brand_logos.rs). The backend shows a logo only for a message whose receiving
 // server reported dmarc=pass for the From domain (never in Junk), so the answer belongs to a
-// MESSAGE, not to a domain: results are remembered per host AND message key (the message ref
-// key; without one, per address) so a verified message never lends its logo to a forged one.
+// MESSAGE, not to a domain: the backend takes the message ref and reads its headers, and results are
+// remembered per host AND message (`refKey`), so a verified message never lends its logo to a forged one.
 import { api } from "./api";
+import { refKey, type MessageRef } from "./types";
 
 /**
  * Memory key of an address: its lowercase host name, or null when it cannot be a public host.
@@ -28,16 +29,16 @@ const known = new Map<string, Promise<string | null>>();
 /** Bumped when the setting changes or the cache is erased, so avatars ask again. */
 export const logoState = $state({ version: 0 });
 
-/** The sender's logo as a data URI, or null. One backend question per host and message per session (bounded). */
-export function senderLogo(email: string, messageKey = ""): Promise<string | null> {
+/** The logo of the sender of `message` as a data URI, or null. One backend question per host and message per session (bounded). */
+export function senderLogo(email: string, message: MessageRef): Promise<string | null> {
   const domain = logoDomain(email);
   if (!domain) return Promise.resolve(null);
-  const key = messageKey ? `${domain}\u0000${messageKey}` : `${domain}\u0000${email.trim().toLowerCase()}`;
+  const key = `${domain}\u0000${refKey(message)}`;
   let pending = known.get(key);
   if (pending) {
     known.delete(key); // re-insert: most recently used last
   } else {
-    pending = api.getSenderLogo(email).catch(() => null);
+    pending = api.getSenderLogo(message).catch(() => null);
   }
   known.set(key, pending);
   while (known.size > MAX_REMEMBERED) known.delete(known.keys().next().value as string);

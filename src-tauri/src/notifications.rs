@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{AppError, AppResult};
 use crate::language::Locale;
 pub use crate::message_ref::MessageRef;
+use crate::trusted::SenderCheck;
 
 const FILE_NAME: &str = "notifications.json";
 
@@ -35,6 +36,11 @@ pub struct NewMessage {
     /// (`None` when the server gave none). Never sent to the interface.
     #[serde(skip)]
     pub uid_validity: Option<u32>,
+    /// What the receiving server vouched for about the sender (`dmarc=pass`
+    /// for the From domain); gates the brand logo on the toast. Never sent to
+    /// the interface.
+    #[serde(skip)]
+    pub check: SenderCheck,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,8 +59,8 @@ pub struct Notice {
     pub attribution: Option<String>,
     /// Labels of the Reply / Flag / Delete buttons; `None` (a grouped notice) has no buttons.
     pub labels: Option<ActionLabels>,
-    /// Sender address, to look for a cached brand logo (empty for none).
-    pub email: String,
+    /// The sender check of the message (verified senders only get a cached brand logo).
+    pub check: SenderCheck,
 }
 
 /// Button labels of a single-message toast.
@@ -151,7 +157,7 @@ pub fn plan(
                 avatar,
                 attribution,
                 labels: Some(action_labels(locale)),
-                email: m.email.trim().to_string(),
+                check: m.check.clone(),
             }
         })
         .collect()
@@ -215,7 +221,7 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
         },
         attribution: None,
         labels: None,
-        email: String::new(),
+        check: SenderCheck::unverified(false),
     }
 }
 
@@ -245,7 +251,7 @@ pub fn show(
     let logo = matches!(notice.avatar, Avatar::Single(_))
         .then(|| {
             app.try_state::<crate::brand_logos::BrandLogos>()
-                .and_then(|l| l.cached_toast_png(&notice.email))
+                .and_then(|l| l.cached_toast_png(&notice.check))
         })
         .flatten();
     let assets = ToastAssets {
@@ -504,6 +510,7 @@ mod tests {
             uid,
             from: from.into(),
             email: String::new(),
+            check: SenderCheck::unverified(false),
             subject: subject.into(),
             preview: String::new(),
             uid_validity: None,
@@ -600,6 +607,7 @@ mod tests {
     fn from_email(uid: u32, name: &str, email: &str) -> NewMessage {
         NewMessage {
             email: email.into(),
+            check: SenderCheck::unverified(false),
             ..new_message(uid, name, "Hi")
         }
     }
@@ -1939,6 +1947,7 @@ mod toast_tests {
             uid: 42,
             from: "Ana <&> \"Ruiz\"".into(),
             email: "ana@x.org".into(),
+            check: SenderCheck::unverified(false),
             subject: "Q&A <today> 'ok'".into(),
             preview: "See you at 5 > 4".into(),
             uid_validity: Some(7),
@@ -2005,6 +2014,7 @@ mod toast_tests {
                 uid: 1,
                 from: "Ana".into(),
                 email: String::new(),
+                check: SenderCheck::unverified(false),
                 subject: "Hi".into(),
                 preview: String::new(),
                 uid_validity: Some(7),
@@ -2034,6 +2044,7 @@ mod toast_tests {
                 uid: i,
                 from: format!("S{i}"),
                 email: format!("s{i}@x.org"),
+                check: SenderCheck::unverified(false),
                 subject: "x".into(),
                 preview: String::new(),
                 uid_validity: Some(7),
@@ -2226,6 +2237,7 @@ mod activation_tests {
             uid: 42,
             from: "Ana".into(),
             email: "ana@x.org".into(),
+            check: SenderCheck::unverified(false),
             subject: "Hi".into(),
             preview: String::new(),
             uid_validity,

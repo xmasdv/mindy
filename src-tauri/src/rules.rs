@@ -14,6 +14,7 @@ use async_imap::Session;
 use serde::{Deserialize, Serialize};
 
 use crate::drafts::Stream;
+use crate::error::invalid as invalid_code;
 use crate::error::{AppError, AppResult};
 use crate::imap;
 use crate::message_ref::FolderRef;
@@ -203,38 +204,53 @@ pub fn plan(rules: &[Rule], facts: &Facts) -> Plan {
 
 /// Checks and normalizes a rule entered by the user.
 pub fn validate(rule: &Rule) -> AppResult<Rule> {
-    let invalid = |m: &str| Err(AppError::Invalid(m.to_string()));
+    let invalid = |code: &'static str, m: &str| Err(AppError::rejected(code, m));
     let text_ok = |s: &str| {
         !s.is_empty() && s.chars().count() <= MAX_TEXT && !s.chars().any(char::is_control)
     };
     let mut rule = rule.clone();
     rule.name = rule.name.trim().to_string();
     if rule.account_id.trim().is_empty() {
-        return invalid("A rule needs an account");
+        return invalid(invalid_code::RULE_ACCOUNT, "A rule needs an account");
     }
     if rule.name.is_empty()
         || rule.name.chars().count() > 100
         || rule.name.chars().any(char::is_control)
     {
-        return invalid("Give the rule a name (up to 100 characters)");
+        return invalid(
+            invalid_code::RULE_NAME,
+            "Give the rule a name (up to 100 characters)",
+        );
     }
     if rule.conditions.is_empty() || rule.conditions.len() > MAX_ITEMS {
-        return invalid("A rule needs between 1 and 10 conditions");
+        return invalid(
+            invalid_code::RULE_CONDITIONS,
+            "A rule needs between 1 and 10 conditions",
+        );
     }
     for c in &mut rule.conditions {
         c.value = c.value.trim().to_string();
         if !text_ok(&c.value) {
-            return invalid("Every condition needs a value (up to 256 characters)");
+            return invalid(
+                invalid_code::RULE_CONDITION_VALUE,
+                "Every condition needs a value (up to 256 characters)",
+            );
         }
     }
     if rule.actions.is_empty() || rule.actions.len() > MAX_ITEMS {
-        return invalid("A rule needs between 1 and 10 actions");
+        return invalid(
+            invalid_code::RULE_ACTIONS,
+            "A rule needs between 1 and 10 actions",
+        );
     }
     for a in &mut rule.actions {
         if let Action::Move { folder } = a {
             *folder = folder.trim().to_string();
             if !text_ok(folder) {
-                return invalid("Choose the folder to move to");
+                return invalid(
+                    invalid_code::RULE_MOVE_FOLDER,
+                    "Choose the folder to move to",
+                );
             }
         }
     }
@@ -489,7 +505,10 @@ impl RuleStore {
                 .count()
                 >= MAX_RULES
             {
-                return Err(AppError::Invalid("Too many rules for this account".into()));
+                return Err(AppError::rejected(
+                    invalid_code::RULE_LIMIT,
+                    "Too many rules for this account",
+                ));
             }
             rule.id = uuid::Uuid::new_v4().to_string();
             entries.push(Entry::Valid(rule.clone()));
@@ -532,8 +551,9 @@ impl RuleStore {
             || ids.len() != mine.len()
             || ids.iter().any(|id| !mine.contains_key(id))
         {
-            return Err(AppError::Invalid(
-                "The new order must list every rule once".into(),
+            return Err(AppError::rejected(
+                invalid_code::RULE_ORDER,
+                "The new order must list every rule once",
             ));
         }
         let mut ordered = ids.iter().map(|id| mine.remove(id).expect("checked above"));
@@ -881,6 +901,7 @@ pub async fn apply_now<S: Stream>(
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+    use crate::trusted::SenderCheck;
 
     fn addr(name: Option<&str>, email: &str) -> Address {
         Address {
@@ -1426,6 +1447,7 @@ mod tests {
             uid,
             from: "x".into(),
             email: String::new(),
+            check: SenderCheck::unverified(false),
             subject: "Hi".into(),
             preview: String::new(),
             uid_validity: None,

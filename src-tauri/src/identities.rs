@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::store::write_atomic;
 
 const FILE_NAME: &str = "identities.json";
@@ -25,22 +25,33 @@ pub struct Identity {
 /// Validates settings both when saved and when used to construct a message.
 pub fn validate(identity: &Identity) -> AppResult<()> {
     if identity.display_name.chars().any(char::is_control) || identity.display_name.len() > 320 {
-        return Err(AppError::Invalid("Invalid identity display name".into()));
+        return Err(AppError::rejected(
+            invalid::IDENTITY_NAME,
+            "Invalid identity display name",
+        ));
     }
-    address(&identity.email, "Invalid identity sender address")?;
+    address(
+        &identity.email,
+        invalid::IDENTITY_ADDRESS,
+        "Invalid identity sender address",
+    )?;
     if let Some(reply) = &identity.reply_to {
-        address(reply, "Invalid identity reply-to address")?;
+        address(
+            reply,
+            invalid::IDENTITY_REPLY_TO,
+            "Invalid identity reply-to address",
+        )?;
     }
     Ok(())
 }
 
-fn address(value: &str, error: &str) -> AppResult<()> {
+fn address(value: &str, code: &'static str, error: &str) -> AppResult<()> {
     if value.is_empty()
         || value != value.trim()
         || value.chars().any(char::is_control)
         || value.parse::<lettre::Address>().is_err()
     {
-        return Err(AppError::Invalid(error.into()));
+        return Err(AppError::rejected(code, error));
     }
     Ok(())
 }
@@ -80,7 +91,7 @@ impl IdentityStore {
     }
 
     pub fn list(&self, account_id: &str) -> AppResult<Vec<Identity>> {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::state::lock(&self.lock);
         Ok(self.read()?.accounts.remove(account_id).unwrap_or_default())
     }
 
@@ -104,7 +115,7 @@ impl IdentityStore {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         validate(&identity)?;
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::state::lock(&self.lock);
         let mut data = self.read()?;
         let identities = data.accounts.entry(account_id.to_string()).or_default();
         if identity.id.is_empty() {
@@ -122,7 +133,7 @@ impl IdentityStore {
     }
 
     pub fn delete(&self, account_id: &str, id: &str) -> AppResult<()> {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::state::lock(&self.lock);
         let mut data = self.read()?;
         let identities = data
             .accounts
@@ -140,7 +151,7 @@ impl IdentityStore {
     }
 
     pub fn forget_account(&self, account_id: &str) -> AppResult<()> {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::state::lock(&self.lock);
         let mut data = self.read()?;
         if data.accounts.remove(account_id).is_some() {
             self.write(&data)?;
@@ -152,21 +163,8 @@ impl IdentityStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
 
-    struct TempDir(PathBuf);
-    impl TempDir {
-        fn new() -> Self {
-            let path =
-                std::env::temp_dir().join(format!("mindy-identities-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
     fn identity() -> Identity {
         Identity {
             id: String::new(),

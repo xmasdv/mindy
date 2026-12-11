@@ -258,7 +258,7 @@ fn write(account_id: &str, stage: &str, kind: &str, reason: &str) {
     );
     eprint!("mindy: {line}");
     let Some(dir) = LOG_DIR.get() else { return };
-    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = crate::state::lock(&WRITE_LOCK);
     let _ = append(dir, &line, MAX_BYTES);
 }
 

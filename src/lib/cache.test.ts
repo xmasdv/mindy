@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { mail } from "./store.svelte";
 import { mockInvoke } from "./mock";
-import { refKey, type Account, type CachedPage, type MessagePage, type MessageSummary, type UnifiedPage } from "./types";
+import { refKey, refOf, type Account, type CachedPage, type MessagePage, type MessageSummary, type UnifiedPage } from "./types";
 import { detailOf, keysOf, ref, resetStore, typedError } from "./test-support";
 import { replaceRows } from "./mail/list";
 import { ingest } from "./mail/rows";
@@ -272,7 +272,7 @@ describe("cached rows are display-only until the server list replaces them", () 
     vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({
       messages: [{ ...row(4, { subject: "a-live" }), accountId: "a", folder: "INBOX" }],
       cursor: null,
-      failures: [{ accountId: "b", error: "timeout" }],
+      failures: [{ accountId: "b", error: "timeout", kind: "timeout" }],
       total: 1,
     });
     await mail.selectUnified("all");
@@ -346,7 +346,7 @@ describe("cached rows never lend their selection, reader or recovery state to li
     expect(mail.openKey).toBe(mail.rowId(bRow));
 
     // Account b fails on refresh: its row is cached now, so the reader closes.
-    list.mockResolvedValue({ messages: [live(4, "a")], cursor: null, failures: [{ accountId: "b", error: "timeout" }], total: 1 });
+    list.mockResolvedValue({ messages: [live(4, "a")], cursor: null, failures: [{ accountId: "b", error: "timeout", kind: "timeout" }], total: 1 });
     await mail.refresh();
     expect(mail.messages.find((m) => m.accountId === "b")?.cached).toBe(true);
     expect(mail.openKey).toBeNull();
@@ -359,7 +359,7 @@ describe("cached rows never lend their selection, reader or recovery state to li
     mail.current = { accountId: "a", folder: "INBOX" };
     replaceRows(mail, [{ ...detailRow(3) }]);
     await mail.open(mail.rowId(mail.messages[0]));
-    expect(mail.detail?.ref).toEqual(ref("a", "INBOX", 3));
+    expect(mail.detail && refOf(mail.detail)).toEqual(ref("a", "INBOX", 3));
     getMessage.mockClear();
 
     // The same message comes back as a header-index row only: display-only again.
@@ -381,7 +381,7 @@ describe("cached rows never lend their selection, reader or recovery state to li
     const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({
       messages: [live(4, "a")],
       cursor: { a: 1, b: 0 },
-      failures: [{ accountId: "b", error: "timeout" }],
+      failures: [{ accountId: "b", error: "timeout", kind: "timeout" }],
       total: 3,
     });
     await mail.selectUnified("all");

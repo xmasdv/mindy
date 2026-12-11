@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::error::invalid as invalid_code;
 use crate::error::{AppError, AppResult};
 use crate::model::{Account, ServerConfig};
 
@@ -65,17 +66,20 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> AppResult<()> {
 
 /// Checks a new account against the rules and the existing accounts.
 pub fn validate_new(existing: &[Account], account: &Account) -> AppResult<()> {
-    let invalid = |m: &str| Err(AppError::Invalid(m.to_string()));
+    let invalid = |code: &'static str, m: &str| Err(AppError::rejected(code, m));
     if account.display_name.trim().is_empty() {
-        return invalid("Display name is required");
+        return invalid(
+            invalid_code::DISPLAY_NAME_REQUIRED,
+            "Display name is required",
+        );
     }
     let email = account.email.trim();
     match email.split_once('@') {
         Some((local, domain)) if !local.is_empty() && !domain.is_empty() => {}
-        _ => return invalid("Enter a valid email address"),
+        _ => return invalid(invalid_code::EMAIL_INVALID, "Enter a valid email address"),
     }
     if account.username.trim().is_empty() {
-        return invalid("Username is required");
+        return invalid(invalid_code::USERNAME_REQUIRED, "Username is required");
     }
     check_server("IMAP", &account.imap)?;
     check_server("SMTP", &account.smtp)?;
@@ -83,7 +87,10 @@ pub fn validate_new(existing: &[Account], account: &Account) -> AppResult<()> {
         .iter()
         .any(|a| a.email.trim().eq_ignore_ascii_case(email))
     {
-        return Err(AppError::Invalid(format!("{email} is already added")));
+        return Err(AppError::rejected(
+            invalid_code::ACCOUNT_EXISTS,
+            format!("{email} is already added"),
+        ));
     }
     Ok(())
 }
@@ -136,7 +143,7 @@ pub fn needs_smtp_test(old: &Account, new: &Account, password_given: bool) -> bo
 /// Checks that `ids` lists every account exactly once and returns the
 /// accounts in that order.
 pub fn reordered(accounts: &[Account], ids: &[String]) -> AppResult<Vec<Account>> {
-    let invalid = |m: &str| Err(AppError::Invalid(m.to_string()));
+    let invalid = |m: &str| Err(AppError::rejected(invalid_code::ACCOUNT_ORDER, m));
     let mut seen = std::collections::HashSet::new();
     let mut next = Vec::with_capacity(ids.len());
     for id in ids {
@@ -156,14 +163,16 @@ pub fn reordered(accounts: &[Account], ids: &[String]) -> AppResult<Vec<Account>
 
 fn check_server(label: &str, server: &ServerConfig) -> AppResult<()> {
     if server.host.trim().is_empty() {
-        return Err(AppError::Invalid(format!(
-            "{label} server host is required"
-        )));
+        return Err(AppError::rejected(
+            invalid_code::SERVER_HOST_REQUIRED,
+            format!("{label} server host is required"),
+        ));
     }
     if server.port == 0 {
-        return Err(AppError::Invalid(format!(
-            "{label} server port is required"
-        )));
+        return Err(AppError::rejected(
+            invalid_code::SERVER_PORT_REQUIRED,
+            format!("{label} server port is required"),
+        ));
     }
     Ok(())
 }
@@ -172,23 +181,7 @@ fn check_server(label: &str, server: &ServerConfig) -> AppResult<()> {
 mod tests {
     use super::*;
     use crate::model::{AuthMethod, Security};
-
-    /// A fresh directory under the system temp dir, removed on drop.
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_support::TempDir;
 
     fn account(id: &str, email: &str) -> Account {
         Account {

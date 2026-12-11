@@ -24,26 +24,26 @@ function fakeMail(accounts = ["a", "b"], opts: { hasMessage?: boolean } = {}) {
 describe("notification click target", () => {
   it("selects the account's INBOX and then opens the message by its ref", async () => {
     const { mail, calls } = fakeMail();
-    await openNotificationTarget(mail, { accountId: "b", folder: "INBOX", ref: ref("b", "INBOX", 42, 7) });
+    await openNotificationTarget(mail, { kind: "message", ...ref("b", "INBOX", 42, 7) });
     expect(calls).toEqual(["select b INBOX", "open 42@7"]);
     expect(mail.openByRef).toHaveBeenCalledExactlyOnceWith(ref("b", "INBOX", 42, 7));
   });
 
   it("opens only the Inbox for a grouped notice", async () => {
     const { mail, calls } = fakeMail();
-    await openNotificationTarget(mail, { accountId: "a", folder: "INBOX", ref: null });
+    await openNotificationTarget(mail, { kind: "folder", accountId: "a", folder: "INBOX" });
     expect(calls).toEqual(["select a INBOX"]);
   });
 
   it("ignores an account that no longer exists", async () => {
     const { mail, calls } = fakeMail();
-    await openNotificationTarget(mail, { accountId: "gone", folder: "INBOX", ref: ref("gone", "INBOX", 1) });
+    await openNotificationTarget(mail, { kind: "message", ...ref("gone", "INBOX", 1) });
     expect(calls).toEqual([]);
   });
 });
 
 const replyEvent = (over: Partial<ToastActionEvent> = {}): ToastActionEvent => ({
-  action: "reply", ref: ref("b", "INBOX", 42, 7), ...over,
+  action: "reply", ...ref("b", "INBOX", 42, 7), ...over,
 });
 
 describe("notification Reply button", () => {
@@ -61,7 +61,7 @@ describe("notification Reply button", () => {
 
   it("ignores unknown accounts and actions that are not handled in the interface", async () => {
     const { mail, calls } = fakeMail();
-    await runToastAction(mail, replyEvent({ ref: ref("gone", "INBOX", 42, 7) }));
+    await runToastAction(mail, replyEvent(ref("gone", "INBOX", 42, 7)));
     await runToastAction(mail, replyEvent({ action: "delete" }));
     expect(calls).toEqual([]);
   });
@@ -78,7 +78,7 @@ describe("shell events", () => {
     });
     handlers!.compose();
     expect(calls).toEqual(["compose new"]);
-    handlers!.openMessage({ accountId: "a", folder: "INBOX", ref: null } as never);
+    handlers!.openMessage({ kind: "folder", accountId: "a", folder: "INBOX" } as never);
     await Promise.resolve();
     expect(calls).toContain("select a INBOX");
     stop();

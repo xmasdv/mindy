@@ -14,7 +14,7 @@ use crate::cache::{
     CacheSync, Delta, FlagUpdate, FolderIndex, MAX_NEW_FETCH, Presence, newest_new_uids,
 };
 use crate::compose::FileAttachment;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::message_ref::{FolderRef, MessageRef};
 use crate::model::{
     Account, Address, AttachmentInfo, Folder, FolderSnapshot, FolderStatus, MessageDetail,
@@ -391,9 +391,12 @@ pub fn ensure_source_not_contested(
         .iter()
         .any(|(_, path)| crate::model::same_mailbox(path, folder))
     {
-        return Err(AppError::Invalid(format!(
-            "“{folder}” is assigned to more than one special role; fix Carpetas especiales first"
-        )));
+        return Err(AppError::rejected(
+            invalid::SPECIAL_FOLDER_CONTESTED,
+            format!(
+                "“{folder}” is assigned to more than one special role; fix Carpetas especiales first"
+            ),
+        ));
     }
     Ok(())
 }
@@ -427,26 +430,34 @@ pub fn move_target(
     parent: Option<&str>,
     delimiter: Option<&str>,
 ) -> AppResult<String> {
-    let invalid = |m: &str| AppError::Invalid(m.into());
     let leaf = match delimiter.filter(|d| !d.is_empty()) {
         Some(d) => folder.rsplit(d).next().unwrap_or(folder),
         None => folder,
     };
     if leaf.trim().is_empty() {
-        return Err(invalid("Invalid folder path"));
+        return Err(AppError::rejected(
+            invalid::FOLDER_INVALID,
+            "Invalid folder path",
+        ));
     }
     let Some(parent) = parent.filter(|p| !p.is_empty()) else {
         return Ok(leaf.to_owned());
     };
-    let d = delimiter
-        .filter(|d| !d.is_empty())
-        .ok_or_else(|| invalid("This server has no folder hierarchy"))?;
+    let d = delimiter.filter(|d| !d.is_empty()).ok_or_else(|| {
+        AppError::rejected(
+            invalid::FOLDER_SERVER,
+            "This server has no folder hierarchy",
+        )
+    })?;
     if parent == folder
         || parent
             .strip_prefix(folder)
             .is_some_and(|r| r.starts_with(d))
     {
-        return Err(invalid("A folder cannot be moved into itself"));
+        return Err(AppError::rejected(
+            invalid::FOLDER_INTO_ITSELF,
+            "A folder cannot be moved into itself",
+        ));
     }
     Ok(format!("{parent}{d}{leaf}"))
 }
@@ -1332,9 +1343,10 @@ pub async fn highest_uid<S: crate::drafts::Stream>(session: &mut Session<S>) -> 
     Ok(fetches.iter().filter_map(|f| f.uid).max().unwrap_or(0))
 }
 
-/// What the watcher fetches for new mail: the envelope plus the first bytes
-/// for the notification preview (`BODY.PEEK` never sets \Seen).
-pub const NEW_MAIL_ITEMS: &str = "(UID FLAGS ENVELOPE BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION)] BODY.PEEK[TEXT]<0.4096>)";
+/// What the watcher fetches for new mail: the envelope, the first bytes for
+/// the notification preview and the headers the sender check reads (`From`,
+/// `Authentication-Results`); `BODY.PEEK` never sets \Seen.
+pub const NEW_MAIL_ITEMS: &str = "(UID FLAGS ENVELOPE BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION FROM AUTHENTICATION-RESULTS)] BODY.PEEK[TEXT]<0.4096>)";
 
 /// Envelopes and previews of the messages above `last_seen` in the selected folder.
 /// `uid_validity` is what the SELECT/EXAMINE of this very selection reported;
@@ -1373,6 +1385,12 @@ pub async fn fetch_new<S: crate::drafts::Stream>(
                     preview: crate::preview::preview_from_parts(
                         f.header().unwrap_or_default(),
                         f.text().unwrap_or_default(),
+                    ),
+                    // New mail arrives in the INBOX, which is never Junk.
+                    check: crate::trusted::SenderCheck::from_headers(
+                        f.header().unwrap_or_default(),
+                        false,
+                        None,
                     ),
                     uid_validity,
                 },
@@ -1640,6 +1658,23 @@ pub async fn fetch_raw<S: crate::drafts::Stream>(
     fetches
         .iter()
         .find_map(|f| f.body().map(<[u8]>::to_vec))
+        .ok_or_else(|| AppError::NotFound("Message no longer exists".into()))
+}
+
+/// The header block of one message, read without marking it seen. Bound to the
+/// ref's folder generation like every read of a message; used where only the
+/// headers matter (the sender check of a brand logo).
+pub async fn fetch_headers<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    message: &MessageRef,
+) -> AppResult<Vec<u8>> {
+    select_bound(session, &message.folder_ref(), false).await?;
+    let fetches =
+        uid_fetch_all(session, &message.uid.to_string(), "(UID BODY.PEEK[HEADER])").await?;
+    fetches
+        .iter()
+        .find(|f| f.uid == Some(message.uid))
+        .and_then(|f| f.header().map(<[u8]>::to_vec))
         .ok_or_else(|| AppError::NotFound("Message no longer exists".into()))
 }
 

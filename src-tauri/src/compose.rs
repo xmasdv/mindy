@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::model::{AttachmentFile, AttachmentRef};
 
 /// Largest total size of attachments on one message (most servers refuse more).
@@ -405,11 +405,14 @@ pub fn extract_inline_images(html: &str) -> (String, Vec<InlineImage>) {
 /// Fails when attachments together exceed [`MAX_ATTACHMENT_BYTES`].
 pub fn enforce_size_limit(total: usize) -> AppResult<()> {
     if total > MAX_ATTACHMENT_BYTES {
-        return Err(AppError::Invalid(format!(
-            "Attachments total {:.1} MB; the limit is {} MB",
-            total as f64 / (1024.0 * 1024.0),
-            MAX_ATTACHMENT_BYTES / (1024 * 1024)
-        )));
+        return Err(AppError::rejected(
+            invalid::ATTACHMENTS_TOO_BIG,
+            format!(
+                "Attachments total {:.1} MB; the limit is {} MB",
+                total as f64 / (1024.0 * 1024.0),
+                MAX_ATTACHMENT_BYTES / (1024 * 1024)
+            ),
+        ));
     }
     Ok(())
 }
@@ -474,23 +477,7 @@ pub async fn load_attachments(refs: &[AttachmentRef]) -> AppResult<Vec<FileAttac
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_support::TempDir;
 
     #[test]
     fn text_alternative_keeps_paragraphs_and_line_breaks() {

@@ -1,5 +1,5 @@
 //! Validation and command planning for server folder mutations.
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::imap::quote;
 
 #[derive(Clone, Debug)]
@@ -15,22 +15,28 @@ pub enum Mutation<'a> {
     Delete(&'a str),
 }
 
-fn invalid(message: &str) -> AppError {
-    AppError::Invalid(message.into())
+fn refused(code: &'static str, message: &str) -> AppError {
+    AppError::rejected(code, message)
 }
 
 /// Validates a fresh server LIST before producing a single IMAP mutation.
 pub fn prepare(mailboxes: &[Mailbox], mutation: Mutation<'_>) -> AppResult<String> {
-    let first = mailboxes
-        .first()
-        .ok_or_else(|| invalid("Server did not provide mailbox delimiter information"))?;
+    let first = mailboxes.first().ok_or_else(|| {
+        refused(
+            invalid::FOLDER_SERVER,
+            "Server did not provide mailbox delimiter information",
+        )
+    })?;
     let delimiter = first.delimiter.as_deref();
     if delimiter.is_some_and(|d| d.chars().count() != 1)
         || mailboxes
             .iter()
             .any(|m| m.delimiter.as_deref() != delimiter)
     {
-        return Err(invalid("Ambiguous server mailbox delimiters"));
+        return Err(refused(
+            invalid::FOLDER_SERVER,
+            "Ambiguous server mailbox delimiters",
+        ));
     }
     let valid_path = |path: &str| {
         !path.trim().is_empty()
@@ -47,25 +53,35 @@ pub fn prepare(mailboxes: &[Mailbox], mutation: Mutation<'_>) -> AppResult<Strin
     let protected = |m: &Mailbox| m.protected || m.path.eq_ignore_ascii_case("INBOX");
     let check_source = |path: &str| -> AppResult<()> {
         if !valid_path(path) {
-            return Err(invalid("Invalid folder path"));
+            return Err(refused(invalid::FOLDER_INVALID, "Invalid folder path"));
         }
         if path.eq_ignore_ascii_case("INBOX") || !mailboxes.iter().any(|m| m.path == path) {
-            return Err(invalid("Folder is protected or does not exist"));
+            return Err(refused(
+                invalid::FOLDER_PROTECTED,
+                "Folder is protected or does not exist",
+            ));
         }
         if mailboxes
             .iter()
             .any(|m| protected(m) && inside(&m.path, path))
         {
-            return Err(invalid("Folder contains a protected mailbox"));
+            return Err(refused(
+                invalid::FOLDER_PROTECTED,
+                "Folder contains a protected mailbox",
+            ));
         }
         Ok(())
     };
     let check_target = |path: &str| -> AppResult<()> {
         if !valid_path(path) || path.eq_ignore_ascii_case("INBOX") {
-            return Err(invalid("Invalid or protected folder path"));
+            return Err(refused(
+                invalid::FOLDER_INVALID,
+                "Invalid or protected folder path",
+            ));
         }
         if mailboxes.iter().any(|m| inside(&m.path, path)) {
-            return Err(invalid(
+            return Err(refused(
+                invalid::FOLDER_EXISTS,
                 "Folder already exists or contains existing mailboxes",
             ));
         }

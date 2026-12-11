@@ -7,10 +7,12 @@ use tauri::{AppHandle, State};
 use crate::cache::CacheStore;
 use crate::error::{AppError, AppResult};
 use crate::identities::{Identity, IdentityStore};
+use crate::imap;
 use crate::language::{Language, Locale};
+use crate::message_ref::MessageRef;
 use crate::notifications::NotificationSettings;
 use crate::state::AppState;
-use crate::trusted::TrustedSenders;
+use crate::trusted::{SenderCheck, TrustedSenders};
 
 #[tauri::command]
 pub fn read_language(language: State<'_, Language>) -> &'static str {
@@ -77,7 +79,7 @@ pub fn send_test_notification(
         sound: settings.sound(),
         avatar: crate::notifications::Avatar::None,
         attribution: None,
-        email: String::new(),
+        check: crate::trusted::SenderCheck::unverified(false),
         labels: None,
         uid_validity: None,
     };
@@ -107,16 +109,39 @@ pub fn clear_header_cache(cache: State<'_, CacheStore>) -> AppResult<()> {
     cache.clear_all()
 }
 
-/// The sender's brand logo as a data URI, or `None` (no logo, lookups off, or
-/// not a usable address). Consults the sender's domain at most once per cache
-/// lifetime; see `brand_logos`.
+/// The brand logo of a message's sender as a data URI, or `None` (no logo,
+/// lookups off, or the message is not verified). The sender check is built from
+/// the message itself: its `Authentication-Results` header and whether its
+/// folder resolves to Junk; only a `dmarc=pass` message outside Junk reaches the
+/// lookup, which consults the sender's organisational domain at most once per
+/// cache lifetime (see `brand_logos`). The ref is bound to its folder generation.
 #[tauri::command]
 pub async fn get_sender_logo(
+    state: State<'_, AppState>,
     logos: State<'_, crate::brand_logos::BrandLogos>,
-    email: String,
+    message: MessageRef,
 ) -> AppResult<Option<String>> {
+    // Nothing is read from the server while lookups are off.
+    if !logos.enabled() {
+        return Ok(None);
+    }
+    let mapping = state.account(&message.account_id).await?.special_folders;
+    let (headers, in_junk) = state
+        .with_session(&message.account_id, |s| {
+            let (message, mapping) = (message.clone(), mapping.clone());
+            Box::pin(async move {
+                let headers = imap::fetch_headers(s, &message).await?;
+                // The folder role only matters (and is only looked up) for a message that passed.
+                let verified = SenderCheck::from_headers(&headers, false, None).verified();
+                let in_junk =
+                    verified && imap::is_junk_folder(s, &message.folder, &mapping).await?;
+                Ok::<_, AppError>((headers, in_junk))
+            })
+        })
+        .await?;
+    let check = SenderCheck::from_headers(&headers, in_junk, None);
     Ok(logos
-        .logo(&email, &crate::brand_logos::NetSource)
+        .logo(&check, &crate::brand_logos::NetSource)
         .await
         .map(|l| l.data_uri()))
 }

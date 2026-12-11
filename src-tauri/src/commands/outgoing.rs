@@ -15,7 +15,6 @@ use crate::imap;
 use crate::model::{AttachmentFile, DraftRef, OutgoingMessage};
 use crate::smtp;
 use crate::state::AppState;
-use crate::trusted::TrustedSenders;
 
 /// Every file a message carries: the ones picked on disk plus the forwarded
 /// attachments of the original, fetched fresh from the server (nothing is
@@ -41,30 +40,6 @@ async fn collect_files(
     Ok(files)
 }
 
-/// The account's Drafts folder, resolved with its manual mapping, and `op` run on it.
-async fn in_drafts<T, F>(state: &AppState, account_id: &str, op: F) -> AppResult<T>
-where
-    T: Send,
-    F: for<'a> Fn(
-            &'a mut imap::ImapSession,
-            String,
-        ) -> futures::future::BoxFuture<'a, AppResult<T>>
-        + Send
-        + Sync,
-{
-    let mapping = state.account(account_id).await?.special_folders;
-    state
-        .with_session_once(account_id, |s| {
-            let mapping = mapping.clone();
-            let op = &op;
-            Box::pin(async move {
-                let folder = drafts::drafts_folder_for(s, &mapping).await?;
-                op(s, folder).await
-            })
-        })
-        .await
-}
-
 #[tauri::command]
 pub async fn send_message(
     state: State<'_, AppState>,
@@ -80,12 +55,19 @@ pub async fn send_message(
     // The draft is only removed once the server accepted the message. A failure
     // here is reported, never turned into a send error that invites a duplicate.
     if let Some(draft) = message.draft.clone() {
-        let account_id = account.id.clone();
-        let removed = in_drafts(&state, &account.id, |s, folder| {
-            let (account_id, draft) = (account_id.clone(), draft.clone());
-            Box::pin(async move { drafts::delete_draft_in(s, &folder, &account_id, &draft).await })
-        })
-        .await;
+        let removed = state
+            .with_session_once(&account.id, |s| {
+                let (account_id, draft, mapping) = (
+                    account.id.clone(),
+                    draft.clone(),
+                    account.special_folders.clone(),
+                );
+                Box::pin(async move {
+                    let folder = drafts::drafts_folder_for(s, &mapping).await?;
+                    drafts::delete_draft_in(s, &folder, &account_id, &draft).await
+                })
+            })
+            .await;
         if let Err(e) = removed {
             crate::logging::log(
                 &account.id,
@@ -133,27 +115,29 @@ pub async fn save_draft(
         .and_then(|m| m.message_id().map(str::to_owned))
         .ok_or_else(|| AppError::Invalid("Could not build the draft".into()))?;
     // APPEND is not idempotent: never replayed.
-    let account_id = account.id.clone();
-    in_drafts(&state, &account.id, |s, folder| {
-        let (raw, message_id, previous, account_id) = (
-            raw.clone(),
-            message_id.clone(),
-            previous.clone(),
-            account_id.clone(),
-        );
-        Box::pin(async move {
-            drafts::save_draft_in(
-                s,
-                &folder,
-                &account_id,
-                &raw,
-                &message_id,
-                previous.as_ref(),
-            )
-            .await
+    state
+        .with_session_once(&account.id, |s| {
+            let (raw, message_id, previous, account_id, mapping) = (
+                raw.clone(),
+                message_id.clone(),
+                previous.clone(),
+                account.id.clone(),
+                account.special_folders.clone(),
+            );
+            Box::pin(async move {
+                let folder = drafts::drafts_folder_for(s, &mapping).await?;
+                drafts::save_draft_in(
+                    s,
+                    &folder,
+                    &account_id,
+                    &raw,
+                    &message_id,
+                    previous.as_ref(),
+                )
+                .await
+            })
         })
-    })
-    .await
+        .await
 }
 
 /// Opens a draft for editing. `draft` is the ref of the message in the
@@ -161,27 +145,19 @@ pub async fn save_draft(
 #[tauri::command]
 pub async fn get_draft(
     state: State<'_, AppState>,
-    trusted: State<'_, TrustedSenders>,
     draft: DraftRef,
     allow_remote_images: Option<bool>,
 ) -> AppResult<DraftDetail> {
-    // Same consent rules as the reader; unreadable settings fail closed.
-    let trusted = trusted.list().unwrap_or_else(|e| {
-        crate::logging::log(
-            &draft.account_id,
-            "trusted-senders",
-            &format!("unavailable: {e}"),
-        );
-        Vec::new()
-    });
+    // A draft is the user's own message: no receiving server vouched for it, so
+    // no trusted sender applies and images load only when approved.
     let allow = allow_remote_images.unwrap_or(false);
     let mapping = state.account(&draft.account_id).await?.special_folders;
     state
         .with_session(&draft.account_id, |s| {
-            let (draft, trusted, mapping) = (draft.clone(), trusted.clone(), mapping.clone());
+            let (draft, mapping) = (draft.clone(), mapping.clone());
             Box::pin(async move {
                 let folder = drafts::drafts_folder_for(s, &mapping).await?;
-                drafts::read_draft_in(s, &folder, &draft, allow, &trusted).await
+                drafts::read_draft_in(s, &folder, &draft, allow).await
             })
         })
         .await
@@ -191,12 +167,16 @@ pub async fn get_draft(
 /// draft of another folder generation is refused (`stale_folder`).
 #[tauri::command]
 pub async fn delete_draft(state: State<'_, AppState>, draft: DraftRef) -> AppResult<bool> {
-    let account_id = draft.account_id.clone();
-    in_drafts(&state, &account_id, |s, folder| {
-        let (account_id, draft) = (account_id.clone(), draft.clone());
-        Box::pin(async move { drafts::delete_draft_in(s, &folder, &account_id, &draft).await })
-    })
-    .await
+    let mapping = state.account(&draft.account_id).await?.special_folders;
+    state
+        .with_session_once(&draft.account_id, |s| {
+            let (draft, mapping) = (draft.clone(), mapping.clone());
+            Box::pin(async move {
+                let folder = drafts::drafts_folder_for(s, &mapping).await?;
+                drafts::delete_draft_in(s, &folder, &draft.account_id, &draft).await
+            })
+        })
+        .await
 }
 
 #[tauri::command]

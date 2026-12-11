@@ -1,13 +1,13 @@
 <script lang="ts">
   import { buildFolderTree, folderLabel } from "#lib/format";
   import { tr } from "#lib/locale.svelte";
-  import { canMoveToRoot, childPath, deletionMessage, deleteIfConfirmed, emptyBinding, emptyMessage, folderLeaf, folderMenuEntries, folderNameError, hasSubfolders, moveTargets, renamedPath } from "#lib/folder-actions";
+  import { canMoveToRoot, childPath, deletionMessage, deleteIfConfirmed, emptyMessage, folderLeaf, folderMenuEntries, folderNameError, hasSubfolders, moveTargets, renamedPath } from "#lib/folder-actions";
   import { api } from "#lib/api";
   import { userMessage } from "#lib/errors";
   import { toasts } from "#lib/toast.svelte";
   import { mail } from "#lib/store.svelte";
   import { ui } from "#lib/ui.svelte";
-  import type { Account, Folder } from "#lib/types";
+  import type { Account, Folder, FolderSnapshot } from "#lib/types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import FolderTree from "./FolderTree.svelte";
   import Icon from "./Icon.svelte";
@@ -28,7 +28,7 @@
   let folderName = $state("");
   let folderFormError = $state("");
   let confirmFolder = $state<{ account: Account; folder: Folder } | null>(null);
-  let confirmEmpty = $state<{ account: Account; folder: Folder; count: number; uidValidity: number } | null>(null);
+  let confirmEmpty = $state<{ account: Account; folder: Folder; snapshot: FolderSnapshot } | null>(null);
   let moveForm = $state<{ account: Account; folder: Folder; parent: string } | null>(null);
   let folderBusy = $state(false);
 
@@ -42,14 +42,9 @@
   }
 
   async function askEmpty(account: Account, folder: Folder) {
-    // The confirmation is bound to this exact mailbox generation and count.
+    // The confirmation is bound to this exact mailbox generation, count and highest UID.
     try {
-      const bound = emptyBinding(await api.folderSnapshot(account.id, folder.path));
-      if (!bound) {
-        toasts.error(tr("The server did not report a folder version, so it cannot be emptied safely.", "El servidor no informó la versión de la carpeta, así que no se puede vaciar de forma segura."));
-        return;
-      }
-      confirmEmpty = { account, folder, ...bound };
+      confirmEmpty = { account, folder, snapshot: await api.folderSnapshot(account.id, folder.path) };
     } catch (error) {
       toasts.error(tr(`Could not read the folder: ${userMessage(error)}`, `No se pudo leer la carpeta: ${userMessage(error)}`));
     }
@@ -108,10 +103,10 @@
 
   async function emptyIt() {
     if (!confirmEmpty || folderBusy) return;
-    const { account, folder, uidValidity } = confirmEmpty;
+    const { account, folder, snapshot } = confirmEmpty;
     folderBusy = true;
     try {
-      const count = await mail.emptyFolder(account.id, folder.path, uidValidity);
+      const count = await mail.emptyFolder(account.id, folder.path, snapshot);
       toasts.success(tr(`Deleted ${count} message(s)`, `Se eliminaron ${count} mensaje(s)`));
       confirmEmpty = null;
     } catch (error) {
@@ -378,7 +373,7 @@
 {/if}
 
 {#if confirmEmpty}
-  <ConfirmDialog title={tr("Empty folder?", "¿Vaciar carpeta?")} message={emptyMessage(confirmEmpty.account.email, folderLabel(confirmEmpty.folder), confirmEmpty.count)} confirmLabel={tr("Empty folder", "Vaciar carpeta")} danger busy={folderBusy} onconfirm={emptyIt} oncancel={() => !folderBusy && (confirmEmpty = null)} />
+  <ConfirmDialog title={tr("Empty folder?", "¿Vaciar carpeta?")} message={emptyMessage(confirmEmpty.account.email, folderLabel(confirmEmpty.folder), confirmEmpty.snapshot.count)} confirmLabel={tr("Empty folder", "Vaciar carpeta")} danger busy={folderBusy} onconfirm={emptyIt} oncancel={() => !folderBusy && (confirmEmpty = null)} />
 {/if}
 
 {#if confirmFolder}

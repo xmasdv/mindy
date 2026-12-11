@@ -1,8 +1,8 @@
-//! Server-side drafts. A draft lives only in the account's SPECIAL-USE
-//! `\Drafts` folder on the IMAP server; nothing is written to disk.
+//! Server-side drafts. A draft lives only in the account's Drafts folder on the
+//! IMAP server (resolved like every role: manual mapping, SPECIAL-USE, name);
+//! nothing is written to disk.
 
 use async_imap::Session;
-use async_imap::types::NameAttribute;
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -10,8 +10,6 @@ use crate::error::{AppError, AppResult};
 use crate::imap::{self, quote};
 use crate::model::{Address, DraftRef, MessageDetail};
 use crate::smtp::IDENTITY_HEADER;
-
-pub const NO_DRAFTS_FOLDER: &str = "This account's server does not advertise a Drafts folder (SPECIAL-USE \\Drafts). Mark a folder as Drafts in your mail provider's settings, then try again.";
 
 /// Result of replacing a draft on the server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -36,53 +34,6 @@ pub struct DraftDetail {
 
 pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug> Stream for T {}
-
-/// Finds the folder the server marks `\Drafts`. Names are never guessed.
-pub async fn drafts_folder<S: Stream>(session: &mut Session<S>) -> AppResult<String> {
-    use async_imap::imap_proto::{MailboxDatum, Response, Status};
-
-    if !session.capabilities().await?.has_str("SPECIAL-USE") {
-        return Err(AppError::Imap(NO_DRAFTS_FOLDER.into()));
-    }
-    // async-imap's LIST stream drops the tagged status, so read it directly.
-    let request = session
-        .run_command("LIST \"\" * RETURN (SPECIAL-USE)")
-        .await?;
-    let mut found = None;
-    loop {
-        let response = session
-            .read_response()
-            .await?
-            .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
-        match response.parsed() {
-            Response::MailboxData(MailboxDatum::List(row)) => {
-                let usable = !row
-                    .name_attributes
-                    .iter()
-                    .any(|a| matches!(a, NameAttribute::NoSelect));
-                let drafts = row
-                    .name_attributes
-                    .iter()
-                    .any(|a| matches!(a, NameAttribute::Drafts));
-                if usable && drafts && found.is_none() {
-                    found = Some(row.name.to_string());
-                }
-            }
-            Response::Done { tag, status, .. } if tag == &request => {
-                if *status != Status::Ok {
-                    return Err(AppError::Imap("Server refused the folder list".into()));
-                }
-                break;
-            }
-            Response::Data {
-                status: Status::Bye,
-                ..
-            } => return Err(AppError::Network("server closed the connection".into())),
-            _ => {}
-        }
-    }
-    found.ok_or_else(|| AppError::Imap(NO_DRAFTS_FOLDER.into()))
-}
 
 /// The Drafts folder, from the one shared resolver (manual mapping >
 /// SPECIAL-USE > name such as "Borradores"). A folder the user mapped to
@@ -221,21 +172,10 @@ pub(crate) async fn append_message<S: Stream>(
     }
 }
 
-/// Appends the new draft, then removes the previous one by UID. The previous
-/// draft is untouched whenever the APPEND fails, belongs to another account,
-/// or cannot be matched to the new draft's mailbox generation.
-pub async fn save_draft<S: Stream>(
-    session: &mut Session<S>,
-    account_id: &str,
-    raw: &[u8],
-    message_id: &str,
-    previous: Option<&DraftRef>,
-) -> AppResult<DraftSaved> {
-    let folder = drafts_folder(session).await?;
-    save_draft_in(session, &folder, account_id, raw, message_id, previous).await
-}
-
-/// [`save_draft`] into an already resolved Drafts folder.
+/// Appends the new draft to the already resolved Drafts folder, then removes
+/// the previous one by UID. The previous draft is untouched whenever the APPEND
+/// fails, belongs to another account, or cannot be matched to the new draft's
+/// mailbox generation.
 pub async fn save_draft_in<S: Stream>(
     session: &mut Session<S>,
     folder: &str,
@@ -338,24 +278,10 @@ async fn delete_in<S: Stream>(
     Ok(true)
 }
 
-/// Deletes one draft. Refuses (error) one that belongs to another account or
-/// whose folder generation changed ([`AppError::StaleFolder`]), and returns
-/// false when it was kept for safety (no UIDPLUS, or another folder).
-pub async fn delete_draft<S: Stream>(
-    session: &mut Session<S>,
-    account_id: &str,
-    draft: &DraftRef,
-) -> AppResult<bool> {
-    if draft.account_id != account_id {
-        return Err(AppError::Invalid(
-            "That draft belongs to another account; it was kept.".into(),
-        ));
-    }
-    let folder = drafts_folder(session).await?;
-    delete_draft_in(session, &folder, account_id, draft).await
-}
-
-/// [`delete_draft`] from an already resolved Drafts folder.
+/// Deletes one draft of the already resolved Drafts folder. Refuses (error)
+/// one that belongs to another account or whose folder generation changed
+/// ([`AppError::StaleFolder`]), and returns false when it was kept for safety
+/// (no UIDPLUS, or another folder).
 pub async fn delete_draft_in<S: Stream>(
     session: &mut Session<S>,
     folder: &str,
@@ -379,7 +305,6 @@ pub async fn read_draft_in<S: Stream>(
     folder: &str,
     draft: &DraftRef,
     allow_remote_images: bool,
-    trusted: &[String],
 ) -> AppResult<DraftDetail> {
     if !crate::model::same_mailbox(&draft.folder, folder) {
         return Err(AppError::Refused(
@@ -397,18 +322,18 @@ pub async fn read_draft_in<S: Stream>(
         .iter()
         .find_map(|f| f.body().map(<[u8]>::to_vec))
         .ok_or_else(|| AppError::NotFound("Message no longer exists".into()))?;
-    parse_draft(&raw, draft.clone(), allow_remote_images, trusted)
+    parse_draft(&raw, draft.clone(), allow_remote_images)
 }
 
 /// Reads a raw draft back into composer fields. Remote images stay blocked,
-/// as in the reader, unless approved or the sender is trusted.
+/// as in the reader, unless approved. A draft is the user's own message, never
+/// authenticated by a receiving server, so no trusted sender applies to it.
 pub fn parse_draft(
     raw: &[u8],
     draft: DraftRef,
     allow_remote_images: bool,
-    trusted: &[String],
 ) -> AppResult<DraftDetail> {
-    let message = imap::parse_message(raw, &draft, allow_remote_images, trusted)?;
+    let message = imap::parse_message(raw, &draft, allow_remote_images, &[])?;
     let parsed = mail_parser::MessageParser::default()
         .parse(raw)
         .ok_or_else(|| AppError::Imap("Could not read the draft".into()))?;
@@ -568,6 +493,7 @@ mod tests {
     const LIST: &str = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Drafts \\HasNoChildren) \"/\" \"Entw\u{fc}rfe\"\r\n";
     const LIST_NAME_ONLY: &str =
         "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Drafts\"\r\n";
+    const LIST_NO_DRAFTS: &str = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n";
     const FIND: &str = "UID SEARCH DRAFT HEADER Message-ID \"<abc@mindy>\"";
     const BODY: &[u8] = b"Subject: x\r\n\r\nbody";
 
@@ -581,6 +507,26 @@ mod tests {
     }
     fn saved(account: &str, uid: u32) -> Option<DraftRef> {
         Some(old(account, uid))
+    }
+    /// What the commands do: resolve the Drafts folder with the account's
+    /// mapping (none here), then act on it.
+    async fn save_draft<S: Stream>(
+        session: &mut Session<S>,
+        account_id: &str,
+        raw: &[u8],
+        message_id: &str,
+        previous: Option<&DraftRef>,
+    ) -> AppResult<DraftSaved> {
+        let folder = drafts_folder_for(session, &Default::default()).await?;
+        save_draft_in(session, &folder, account_id, raw, message_id, previous).await
+    }
+    async fn delete_draft<S: Stream>(
+        session: &mut Session<S>,
+        account_id: &str,
+        draft: &DraftRef,
+    ) -> AppResult<bool> {
+        let folder = drafts_folder_for(session, &Default::default()).await?;
+        delete_draft_in(session, &folder, account_id, draft).await
     }
     fn has_mutation(commands: &[String]) -> bool {
         commands
@@ -612,28 +558,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn folder_comes_only_from_special_use() {
+    async fn folder_resolves_from_special_use_then_from_its_name() {
         let (result, commands) = transcript(Script::new("SPECIAL-USE"), |mut s| async move {
-            (drafts_folder(&mut s).await, s)
+            (drafts_folder_for(&mut s, &Default::default()).await, s)
         })
         .await;
         assert_eq!(result.unwrap(), "Entw\u{fc}rfe");
         assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
+        // No \Drafts attribute: the name table still finds "Drafts".
         let (result, _) = transcript(
             Script {
                 list: LIST_NAME_ONLY,
                 ..Script::new("SPECIAL-USE")
             },
-            |mut s| async move { (drafts_folder(&mut s).await, s) },
+            |mut s| async move { (drafts_folder_for(&mut s, &Default::default()).await, s) },
         )
         .await;
-        assert!(matches!(result, Err(AppError::Imap(ref m)) if m == NO_DRAFTS_FOLDER));
-        let (result, commands) = transcript(Script::new(""), |mut s| async move {
-            (drafts_folder(&mut s).await, s)
-        })
-        .await;
-        assert!(matches!(result, Err(AppError::Imap(ref m)) if m == NO_DRAFTS_FOLDER));
-        assert_eq!(commands, ["CAPABILITY"]);
+        assert_eq!(result.unwrap(), "Drafts");
     }
 
     #[tokio::test]
@@ -839,13 +780,15 @@ mod tests {
     async fn missing_drafts_folder_fails_before_append() {
         let (result, commands) = transcript(
             Script {
-                list: LIST_NAME_ONLY,
+                list: LIST_NO_DRAFTS,
                 ..Script::new("SPECIAL-USE UIDPLUS")
             },
             |mut s| async move { (save_draft(&mut s, "a", b"x", "abc@mindy", None).await, s) },
         )
         .await;
-        assert!(matches!(result, Err(AppError::Imap(ref m)) if m == NO_DRAFTS_FOLDER));
+        assert!(
+            matches!(result, Err(AppError::SpecialFolderMissing(ref role)) if role == "drafts")
+        );
         assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
     }
 
@@ -940,7 +883,10 @@ mod tests {
         );
         // Same UID number, other account: refused without any command.
         let (result, commands) = transcript(script.clone(), |mut s| async move {
-            (delete_draft(&mut s, "b", &old("a", 7)).await, s)
+            (
+                delete_draft_in(&mut s, "Entw\u{fc}rfe", "b", &old("a", 7)).await,
+                s,
+            )
         })
         .await;
         assert!(result.is_err());
@@ -986,7 +932,7 @@ mod tests {
 
     #[test]
     fn parses_draft_fields_bcc_and_identity() {
-        let d = parse_draft(RAW, old("a", 5), true, &[]).unwrap();
+        let d = parse_draft(RAW, old("a", 5), true).unwrap();
         assert_eq!(d.draft, old("a", 5));
         assert_eq!(d.message.message.uid, 5);
         assert_eq!(d.message.subject, "Plan");
@@ -1004,20 +950,17 @@ mod tests {
     }
 
     #[test]
-    fn resumed_drafts_block_remote_images_until_approved_or_trusted() {
+    fn resumed_drafts_block_remote_images_until_approved() {
         use crate::model::RemoteImages;
-        let blocked = parse_draft(RAW, old("a", 5), false, &[]).unwrap();
+        let blocked = parse_draft(RAW, old("a", 5), false).unwrap();
         assert_eq!(blocked.message.remote_images, RemoteImages::Blocked);
         assert!(
             !blocked.message.html.contains("img.example"),
             "{}",
             blocked.message.html
         );
-        let trusted = parse_draft(RAW, old("a", 5), false, &["a@example.com".to_string()]).unwrap();
-        assert_eq!(trusted.message.remote_images, RemoteImages::Shown);
-        assert!(trusted.message.html.contains("https://img.example/x.png"));
         let tracker = b"From: a@example.com\r\nSubject: t\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>x</p><img src=\"https://track.example/p.gif\" width=1 height=1>\r\n";
-        let d = parse_draft(tracker, old("a", 5), false, &[]).unwrap();
+        let d = parse_draft(tracker, old("a", 5), false).unwrap();
         assert!(!d.message.html.contains("track.example"));
     }
 
@@ -1061,7 +1004,7 @@ mod tests {
             draft: None,
         };
         let raw = crate::smtp::build_draft(&account, &out, &[], None).unwrap();
-        let d = parse_draft(&raw, old("a1", 1), true, &[]).unwrap();
+        let d = parse_draft(&raw, old("a1", 1), true).unwrap();
         assert_eq!(d.message.subject, "Idea");
         assert!(d.message.to.is_empty() && d.bcc.is_empty());
         assert_eq!(d.identity_id, None);
@@ -1075,7 +1018,7 @@ mod tests {
         };
         let raw = crate::smtp::build_draft(&account, &out, &[], Some(&identity)).unwrap();
         assert!(raw.starts_with(b"X-Mindy-Identity: alias-1\r\n"));
-        let d = parse_draft(&raw, old("a1", 1), true, &[]).unwrap();
+        let d = parse_draft(&raw, old("a1", 1), true).unwrap();
         assert_eq!(d.bcc[0].email, "hidden@example.com");
         assert_eq!(d.identity_id.as_deref(), Some("alias-1"));
         assert!(d.message.html.contains("Draft text"));

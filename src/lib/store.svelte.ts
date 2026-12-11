@@ -15,6 +15,7 @@ import type {
   Account,
   Address,
   Folder,
+  FolderSnapshot,
   FolderStatus,
   ForwardAttachments,
   MessageDetail,
@@ -284,7 +285,7 @@ class MailStore {
   renameFolder(accountId: string, folder: string, name: string) { return accounts.renameFolder(this, accountId, folder, name); }
   deleteFolder(accountId: string, folder: string) { return accounts.deleteFolder(this, accountId, folder); }
   moveFolder(accountId: string, folder: string, parent: string | null) { return accounts.moveFolder(this, accountId, folder, parent); }
-  emptyFolder(accountId: string, folder: string, uidValidity: number) { return accounts.emptyFolder(this, accountId, folder, uidValidity); }
+  emptyFolder(accountId: string, folder: string, snapshot: FolderSnapshot) { return accounts.emptyFolder(this, accountId, folder, snapshot); }
   markFolderRead(accountId: string, folder: string) { return accounts.markFolderRead(this, accountId, folder); }
   openSpecialFolders(accountId: string, focus: SpecialRole | null = null) { accounts.openSpecialFolders(this, accountId, focus); }
   askForRole(accountId: string, role: SpecialRole) { return accounts.askForRole(this, accountId, role); }

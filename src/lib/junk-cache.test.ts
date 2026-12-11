@@ -9,7 +9,7 @@ vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: ()
 
 const SPAM = ref("a", "Spam", 1, 7);
 const detail = (remoteImages: "shown" | "blocked", html: string, r = SPAM) =>
-  ({ ref: r, uid: r.uid, folder: r.folder, subject: "s", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null, references: [], html, text: "", attachments: [], remoteImages }) as unknown as MessageDetail;
+  ({ ...r, subject: "s", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null, references: [], html, text: "", attachments: [], remoteImages }) as unknown as MessageDetail;
 
 const OTHER = ref("a", "Other", 2, 7);
 const IMG = '<img src="https://img.example/p.png">';

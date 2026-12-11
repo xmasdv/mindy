@@ -21,7 +21,7 @@ use serde::Serialize;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::model::{Security, ServerConfig};
 use crate::safe_http;
 
@@ -399,8 +399,9 @@ async fn from_guess(email: &str, domain: &str) -> Option<Discovered> {
 
 pub async fn discover(email: &str) -> AppResult<Option<Discovered>> {
     let email = email.trim();
-    let (_, domain) = split_email(email)
-        .ok_or_else(|| AppError::Invalid("Enter a valid email address.".into()))?;
+    let (_, domain) = split_email(email).ok_or_else(|| {
+        AppError::rejected(invalid::EMAIL_INVALID, "Enter a valid email address.")
+    })?;
     let email = format!(
         "{}@{domain}",
         split_email(email).map(|(l, _)| l).unwrap_or_default()

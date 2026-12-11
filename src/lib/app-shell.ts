@@ -4,7 +4,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { isTauri, onShellEvents } from "./api";
 import { userMessage } from "./errors";
-import type { GeneralSettings, MessageRef, OpenMessageTarget } from "./types";
+import { refOf, type GeneralSettings, type MessageRef, type OpenMessageTarget } from "./types";
 
 /** The parts of the mail store the shell drives (kept narrow so it is testable). */
 export interface ShellMail {
@@ -19,20 +19,18 @@ export interface ShellMail {
 
 /**
  * A clicked notification: show the folder (the account's Inbox) and, for a
- * single message, open it by its ref. A grouped notice carries no ref and stops at the Inbox.
+ * single message, open it by its ref. A grouped notice is a folder target and stops at the Inbox.
  */
 export async function openNotificationTarget(mail: ShellMail, target: OpenMessageTarget): Promise<void> {
   if (!mail.accounts.some((a) => a.id === target.accountId)) return;
   await mail.selectFolder(target.accountId, target.folder || "INBOX");
-  if (target.ref !== null) await mail.openByRef(target.ref);
+  if (target.kind === "message") await mail.openByRef(refOf(target));
 }
 
 /** Event `shell:toast-action`: the notification's Reply button (Flag and Delete run in the backend). */
-export interface ToastActionEvent {
+export type ToastActionEvent = {
   action: string;
-  /** The message the notification was shown for (its generation included). */
-  ref: MessageRef;
-}
+} & MessageRef; // the message the notification was shown for, its generation included (flattened ref fields)
 
 /** Event `shell:toast-error`: a Flag or Delete button that failed in the backend. */
 export interface ToastErrorEvent {
@@ -48,7 +46,7 @@ export interface ToastErrorEvent {
  */
 export async function runToastAction(mail: ShellMail, event: ToastActionEvent): Promise<void> {
   if (event.action !== "reply") return;
-  const { ref } = event;
+  const ref = refOf(event);
   if (!mail.accounts.some((a) => a.id === ref.accountId)) return;
   await mail.selectFolder(ref.accountId, ref.folder || "INBOX");
   if (!(await mail.openByRef(ref))) {

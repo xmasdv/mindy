@@ -108,7 +108,7 @@ describe("draft contents", () => {
 
   const ref: DraftRef = { accountId: "acc", folder: "Drafts", uid: 9, uidValidity: 3 };
   const message: MessageDetail = {
-    ref, uid: 9, folder: "Drafts", subject: "Plan", from: [], to: [{ name: "Bob", email: "bob@example.com" }],
+    ...ref, subject: "Plan", from: [], to: [{ name: "Bob", email: "bob@example.com" }],
     cc: [{ name: null, email: "c@example.com" }], replyTo: [], date: null, messageId: "m@x", references: ["r@x"],
     html: "<p>Hi</p>", text: "Hi", remoteImages: "none",
     attachments: [{ index: 0, filename: "a.pdf", contentType: "application/pdf", size: 10 }],
@@ -143,7 +143,7 @@ describe("opening from Drafts", () => {
   it("resumes a message from the Drafts folder in the composer instead of the reader", async () => {
     const getDraft = vi.spyOn(api, "getDraft").mockResolvedValue({
       draft: { accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 },
-      message: { ref: { accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 }, uid: 9, folder: "Entwürfe", subject: "Plan", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null, references: [], html: "<p>x</p>", text: "x", attachments: [], remoteImages: "none" },
+      message: { accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3, subject: "Plan", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null, references: [], html: "<p>x</p>", text: "x", attachments: [], remoteImages: "none" },
       bcc: [], inReplyTo: null, identityId: null,
     });
     const getMessage = vi.spyOn(api, "getMessage");

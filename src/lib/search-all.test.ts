@@ -63,7 +63,7 @@ describe("store: search across accounts", () => {
   });
 
   it("opens the Search results view with account-tagged rows and per-account failures", async () => {
-    const search = vi.spyOn(api, "searchAll").mockResolvedValue(page([row("a", 1), row("b", 1, "Work")], [{ accountId: "c", error: "offline" }]));
+    const search = vi.spyOn(api, "searchAll").mockResolvedValue(page([row("a", 1), row("b", 1, "Work")], [{ accountId: "c", error: "offline", kind: "network" }]));
     const list = vi.spyOn(api, "listUnifiedInbox");
     await mail.searchAll(" hola ", { ...none, unread: true }, "all");
     expect(search).toHaveBeenCalledWith("hola", { ...none, unread: true }, "all");
@@ -76,7 +76,7 @@ describe("store: search across accounts", () => {
     // Same uid in two accounts/folders stays two distinct rows.
     expect(new Set(mail.messages.map((m) => mail.rowId(m))).size).toBe(2);
     expect(mail.messages.every((m) => m.accountId && m.folder && m.uidValidity === 7)).toBe(true);
-    expect(mail.unifiedFailures).toEqual([{ accountId: "c", error: "offline" }]);
+    expect(mail.unifiedFailures).toEqual([{ accountId: "c", error: "offline", kind: "network" }]);
     expect(mail.hasMore).toBe(false);
   });
 
@@ -150,6 +150,6 @@ describe("browser preview search_all", () => {
   });
 
   it("rejects an empty search", async () => {
-    await expect(search("  ")).rejects.toBe("Type something to search for or choose a filter.");
+    await expect(search("  ")).rejects.toMatchObject({ kind: "invalid", detail: "search_empty" });
   });
 });

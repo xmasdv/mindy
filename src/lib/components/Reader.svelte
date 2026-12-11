@@ -15,7 +15,7 @@
   import ContextMenu, { type ContextItem } from "./ContextMenu.svelte";
   import { chipKeyOpens } from "#lib/attachment-open";
   import { displayAttachmentName } from "#lib/attachment-risk";
-  import type { AttachmentInfo } from "#lib/types";
+  import { refOf, type AttachmentInfo } from "#lib/types";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
   import InlineComposer from "./InlineComposer.svelte";
@@ -113,7 +113,7 @@
 
   async function openAtt(a: AttachmentInfo) {
     if (!detail) return;
-    await mail.openAttachment(detail.ref, a.index, a.size);
+    await mail.openAttachment(refOf(detail), a.index, a.size);
   }
 
   function showChipMenu(event: MouseEvent, a: AttachmentInfo) {
@@ -133,7 +133,7 @@
     if (!detail) return;
     saving = a.index;
     try {
-      await mail.saveAttachment(detail.ref, a.index);
+      await mail.saveAttachment(refOf(detail), a.index);
     } finally {
       saving = null;
     }
@@ -142,7 +142,7 @@
   let actionBusy = $state(false);
 
   async function messageAction(action: "print" | "export") {
-    const ref = detail?.ref;
+    const ref = detail ? refOf(detail) : undefined;
     if (!ref || actionBusy) return;
     actionBusy = true;
     try {
@@ -212,7 +212,7 @@
           <h2 class="subject">{detail.subject || tr("(no subject)", "(sin asunto)")}</h2>
           <div class="meta">
             <div class="from-row">
-              <SenderAvatar email={detail.from[0]?.email ?? ""} label={initials(detail.from[0])} background="hsl({avatarHue(detail.from[0])} 45% 42%)" size={40} />
+              <SenderAvatar email={detail.from[0]?.email ?? ""} message={refOf(detail)} label={initials(detail.from[0])} background="hsl({avatarHue(detail.from[0])} 45% 42%)" size={40} />
               <div class="who">
                 <div class="from-line">
                   <span class="from-name">{addressLabel(detail.from[0]) || tr("(unknown sender)", "(remitente desconocido)")}</span>

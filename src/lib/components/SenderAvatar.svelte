@@ -1,18 +1,21 @@
 <script lang="ts">
   import { logoState, senderLogo } from "#lib/sender-logo.svelte";
+  import type { MessageRef } from "#lib/types";
 
   // The sender's circle: their brand logo when one is known, else the initials.
-  // The logo is looked up lazily (once per domain and message, cached) and only if enabled in Settings.
-  let { email, label, background, size = 36, messageKey = "" }: { email: string; label: string; background: string; size?: number; messageKey?: string } = $props();
+  // The logo is looked up lazily (once per message, cached) and only if enabled in Settings. The backend reads
+  // the message's own headers (dmarc=pass, never Junk), so a row without a ref (display-only) shows initials.
+  let { email, message = null, label, background, size = 36 }: { email: string; message?: MessageRef | null; label: string; background: string; size?: number } = $props();
 
   let logo = $state<string | null>(null);
 
   $effect(() => {
     void logoState.version;
     const address = email;
+    const ref = message;
     let live = true;
     logo = null;
-    if (address) void senderLogo(address, messageKey).then((found) => { if (live) logo = found; });
+    if (address && ref) void senderLogo(address, ref).then((found) => { if (live) logo = found; });
     return () => { live = false; };
   });
 </script>

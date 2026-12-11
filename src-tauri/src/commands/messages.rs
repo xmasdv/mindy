@@ -9,19 +9,23 @@ use tauri::{AppHandle, Manager, State};
 use super::{MAX_PAGE_SIZE, SEARCH_LIMIT, UNIFIED_ACCOUNT_TIMEOUT, fan_out, note_index};
 use crate::cache::{CacheStore, CachedPage};
 use crate::cross_move::{self, MoveResult};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::imap;
 use crate::message_ref::{FolderRef, MessageRef, group_by_folder, single_folder};
 use crate::model::{MessageDetail, MessagePage};
 use crate::search::{MAX_RESULTS, SearchFilters, SearchScope, build_criteria, merge_hits};
 use crate::state::AppState;
-use crate::trusted::TrustedSenders;
+use crate::trusted::{SenderCheck, TrustedSenders};
 use crate::unified::{self, AccountPage, Criterion, Cursor, UnifiedFailure, UnifiedPage};
 
 /// The folder generation shared by `messages`, or a refusal when they span several folders.
 fn one_folder(messages: &[MessageRef]) -> AppResult<(FolderRef, Vec<u32>)> {
-    single_folder(messages)
-        .ok_or_else(|| AppError::Invalid("Choose messages from one folder".into()))
+    single_folder(messages).ok_or_else(|| {
+        AppError::rejected(
+            invalid::MESSAGES_ONE_FOLDER,
+            "Choose messages from one folder",
+        )
+    })
 }
 
 /// The locally cached headers of a folder (sender, subject, date, flags,
@@ -107,10 +111,7 @@ pub async fn list_unified_inbox(
                     messages,
                 });
             }
-            Err(e) => failures.push(UnifiedFailure {
-                account_id,
-                error: e.to_string(),
-            }),
+            Err(e) => failures.push(UnifiedFailure::of(account_id, &e)),
         }
     }
     let merged = unified::merge(pages, page_size as usize);
@@ -164,10 +165,7 @@ pub async fn search_unified(
                     messages,
                 });
             }
-            Err(e) => failures.push(UnifiedFailure {
-                account_id,
-                error: e.to_string(),
-            }),
+            Err(e) => failures.push(UnifiedFailure::of(account_id, &e)),
         }
     }
     let merged = unified::merge(pages, limit);
@@ -218,16 +216,13 @@ pub async fn search_all(
                 total = hits.iter().fold(total, |t, h| t.saturating_add(h.found));
                 all_hits.extend(hits);
                 if !errors.is_empty() {
-                    failures.push(UnifiedFailure {
+                    failures.push(UnifiedFailure::of(
                         account_id,
-                        error: errors.join("; "),
-                    });
+                        &AppError::Refused(errors.join("; ")),
+                    ));
                 }
             }
-            Err(e) => failures.push(UnifiedFailure {
-                account_id,
-                error: e.to_string(),
-            }),
+            Err(e) => failures.push(UnifiedFailure::of(account_id, &e)),
         }
     }
     let messages = merge_hits(all_hits, MAX_RESULTS);
@@ -272,8 +267,19 @@ pub async fn get_message(
     message: MessageRef,
     allow_remote_images: Option<bool>,
 ) -> AppResult<MessageDetail> {
-    // A settings file that cannot be read fails closed: images stay blocked.
-    let trusted = trusted.list().unwrap_or_else(|e| {
+    let allow = allow_remote_images.unwrap_or(false);
+    let raw = state
+        .with_session(&message.account_id, |s| {
+            let message = message.clone();
+            Box::pin(async move { imap::fetch_raw(s, &message, false).await })
+        })
+        .await?;
+    // A trusted address only counts for a message its receiving server
+    // authenticated (dmarc=pass for the From domain); the list is never handed
+    // to the renderer as is. A settings file that cannot be read fails closed:
+    // images stay blocked.
+    let check = SenderCheck::from_headers(&raw, false, None);
+    let honored = trusted.honored(&check).unwrap_or_else(|e| {
         crate::logging::log(
             &message.account_id,
             "trusted-senders",
@@ -281,27 +287,21 @@ pub async fn get_message(
         );
         Vec::new()
     });
-    let allow = allow_remote_images.unwrap_or(false);
-    let mapping = state.account(&message.account_id).await?.special_folders;
-    let detail = state
-        .with_session(&message.account_id, |s| {
-            let message = message.clone();
-            let trusted = trusted.clone();
-            let mapping = mapping.clone();
-            Box::pin(async move {
-                let raw = imap::fetch_raw(s, &message, false).await?;
-                let detail = imap::parse_message(&raw, &message, allow, &trusted)?;
-                // Remote images never load in Junk, trusted sender or not. The folder
-                // role is only looked up when images would otherwise be shown.
-                if detail.remote_images == crate::model::RemoteImages::Shown
-                    && imap::is_junk_folder(s, &message.folder, &mapping).await?
-                {
-                    return imap::parse_message_in(&raw, &message, allow, &trusted, true);
-                }
-                Ok(detail)
+    let mut detail = imap::parse_message(&raw, &message, allow, &honored)?;
+    // Remote images never load in Junk, trusted sender or not. The folder role
+    // is only looked up when images would otherwise be shown.
+    if detail.remote_images == crate::model::RemoteImages::Shown {
+        let mapping = state.account(&message.account_id).await?.special_folders;
+        let in_junk = state
+            .with_session(&message.account_id, |s| {
+                let (folder, mapping) = (message.folder.clone(), mapping.clone());
+                Box::pin(async move { imap::is_junk_folder(s, &folder, &mapping).await })
             })
-        })
-        .await?;
+            .await?;
+        if in_junk {
+            detail = imap::parse_message_in(&raw, &message, allow, &honored, true)?;
+        }
+    }
     // Reading marks the message seen on the server; the index mirrors that.
     note_index(&message.account_id, cache.opened(&message));
     Ok(detail)
@@ -471,7 +471,10 @@ pub async fn move_across_accounts(
         &source.folder,
     )?;
     if source.account_id == target_account_id && source.folder == target_folder {
-        return Err(AppError::Invalid("Choose a different folder".into()));
+        return Err(AppError::rejected(
+            invalid::FOLDER_SAME,
+            "Choose a different folder",
+        ));
     }
     let mut results: Vec<MoveResult> = Vec::with_capacity(uids.len());
     // Why the rest of the batch was not attempted, once something stops it.
@@ -585,8 +588,9 @@ pub async fn report_spam(
                 let folders = imap::list_folders_mapped(s, &mapping).await?;
                 let target = imap::spam_target(&folders, spam)?;
                 if target == folder.folder {
-                    return Err(AppError::Invalid(
-                        "The messages are already in that folder".into(),
+                    return Err(AppError::rejected(
+                        invalid::FOLDER_SAME,
+                        "The messages are already in that folder",
                     ));
                 }
                 imap::report_spam(s, &folder, &uids, &target, spam).await
@@ -631,6 +635,33 @@ mod tests {
         assert!(serde_json::from_value::<MessageRef>(bare).is_err());
         let args = serde_json::json!([{ "accountId": "a", "folder": "INBOX", "uid": 1 }]);
         assert!(serde_json::from_value::<Vec<MessageRef>>(args).is_err());
+    }
+
+    /// A trusted address only lends its trust to a message the receiving server
+    /// authenticated (`dmarc=pass` for the From domain); the same message without
+    /// that verdict, or in Junk, keeps its images blocked.
+    #[test]
+    fn a_trusted_sender_is_honored_only_for_a_verified_message() {
+        use crate::model::RemoteImages;
+        use crate::test_support::TempDir;
+        let dir = TempDir::new();
+        let store = TrustedSenders::new(&dir.0);
+        store.add("ana@example.com").unwrap();
+        let body = "From: Ana <ana@example.com>\r\nSubject: hi\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<img src=\"https://img.example/x.png\"><p>hello</p>";
+        let verified = format!(
+            "Authentication-Results: mx.example.com; dmarc=pass header.from=example.com\r\n{body}"
+        );
+        let at = r("INBOX", 1, 7);
+        let shown_for = |raw: &str, in_junk: bool| {
+            let check = SenderCheck::from_headers(raw.as_bytes(), in_junk, None);
+            let honored = store.honored(&check).unwrap();
+            imap::parse_message_in(raw.as_bytes(), &at, false, &honored, in_junk)
+                .unwrap()
+                .remote_images
+        };
+        assert_eq!(shown_for(&verified, false), RemoteImages::Shown);
+        assert_eq!(shown_for(body, false), RemoteImages::Blocked);
+        assert_eq!(shown_for(&verified, true), RemoteImages::Blocked);
     }
 
     #[test]

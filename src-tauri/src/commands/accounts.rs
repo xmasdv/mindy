@@ -5,7 +5,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use super::GMAIL_IMAP_HOST;
 use crate::cache::CacheStore;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::identities::IdentityStore;
 use crate::imap::Credential;
 use crate::model::{
@@ -63,7 +63,10 @@ pub async fn add_password_account(
     };
     crate::store::validate_new(&state.accounts().await, &account)?;
     if input.password.is_empty() {
-        return Err(AppError::Invalid("Password is required".into()));
+        return Err(AppError::rejected(
+            invalid::PASSWORD_REQUIRED,
+            "Password is required",
+        ));
     }
     // Sign in before saving anything, so only working accounts are kept.
     let session = state

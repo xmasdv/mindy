@@ -4,6 +4,7 @@
   import { moveGroups } from "#lib/move-targets";
   import { mail } from "#lib/store.svelte";
   import { tr, currentLocale } from "#lib/locale.svelte";
+  import { userMessage } from "#lib/errors";
   import type { MessageSummary } from "#lib/types";
   import { listKeyAction, QUICK_FILTERS, type QuickFilter } from "#lib/list-actions";
   import { dragBadgeText, dropTargetAt } from "#lib/drag-move";
@@ -327,7 +328,7 @@
     <div class="banner warn" role="alert">
       {tr("Couldn’t reach", "No se pudo conectar con")} {mail.unifiedFailures
         .map((f) => accountLabel(f.accountId) || f.accountId)
-        .join(", ")}: {mail.unifiedFailures[0].error}
+        .join(", ")}: {userMessage(mail.unifiedFailures[0])}
       <button class="link" type="button" onclick={() => mail.refresh()}>{tr("Retry", "Reintentar")}</button>
     </div>
   {/if}
@@ -440,7 +441,7 @@
         >
           <span class="dot" aria-hidden="true"></span>
           {#if !compact}
-            <SenderAvatar email={showRecipients ? "" : (person?.email ?? "")} label={initials(person)} background={avatarColor(person?.email ?? "")} />
+            <SenderAvatar email={showRecipients ? "" : (person?.email ?? "")} message={m.cached ? null : (m.ref ?? null)} label={initials(person)} background={avatarColor(person?.email ?? "")} />
           {/if}
           <div class="content">
           <div class="line1">

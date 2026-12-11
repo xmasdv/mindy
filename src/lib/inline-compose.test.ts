@@ -19,7 +19,7 @@ vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: ()
 
 const account = { id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account;
 const detail = {
-  ref: { accountId: "a", folder: "INBOX", uidValidity: 1, uid: 3 }, uid: 3, folder: "INBOX", subject: "Plan", from: [{ name: "Alan", email: "alan@example.org" }], to: [], cc: [], replyTo: [],
+  accountId: "a", folder: "INBOX", uidValidity: 1, uid: 3, subject: "Plan", from: [{ name: "Alan", email: "alan@example.org" }], to: [], cc: [], replyTo: [],
   date: null, messageId: "<m@x>", references: [], html: "<p>Hi</p>", text: "Hi", attachments: [], remoteImages: "none",
 } as unknown as MessageDetail;
 

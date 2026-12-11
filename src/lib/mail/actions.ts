@@ -1,7 +1,7 @@
 // Message actions: flags, delete, move, spam, archive. Every action works on REFS resolved once, up
 // front, from the rows asked for; row ids are refs, so a list that changes meanwhile can never
 // redirect an action to another message. Single-row and batch calls are the same code path.
-import { errorDetail, errorKind, userMessage } from "../errors";
+import { errorDetail, errorKind, inSentence, userMessage } from "../errors";
 import { tr } from "#lib/locale.svelte";
 import { toasts } from "../toast.svelte";
 import { api } from "../api";
@@ -331,7 +331,7 @@ export async function moveToSpecial(s: MailStore, role: "archive" | "junk", keys
       // The user went elsewhere while folders loaded: the move is not theirs any more.
       if (s.batchBusy || epoch !== s.viewEpoch) return;
       if (!s.folders[accountId] && s.foldersError[accountId]) {
-        toasts.error(tr(`Could not load folders for account ${accountId}: ${s.foldersError[accountId]}. Retry loading folders.`, `No se pudieron cargar las carpetas de la cuenta ${accountId}: ${s.foldersError[accountId]}. Intenta cargar las carpetas nuevamente.`));
+        toasts.error(tr(`Could not load folders for account ${accountId}: ${inSentence(s.foldersError[accountId])}. Retry loading folders.`, `No se pudieron cargar las carpetas de la cuenta ${accountId}: ${inSentence(s.foldersError[accountId])}. Intenta cargar las carpetas nuevamente.`));
         continue;
       }
       let target = s.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);

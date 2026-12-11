@@ -1,13 +1,13 @@
 // The reader: opening a message, the body cache and the reader-side actions. The cache is keyed by
 // `refKey(ref)` and every detail carries its ref, so a body can only ever be shown for the very
-// message (account, folder, generation, UID) it was fetched for; reader actions use `detail.ref`.
+// message (account, folder, generation, UID) it was fetched for; reader actions use `refOf(detail)`.
 import { api } from "../api";
 import { errorKind, userMessage } from "../errors";
 import { tr } from "#lib/locale.svelte";
 import { toasts } from "../toast.svelte";
 import { OPEN_PROGRESS_BYTES } from "../attachment-open";
 import type { FilterableMessage } from "../list-actions";
-import { refKey, sameRef, type MessageDetail, type MessageRef } from "../types";
+import { refKey, refOf, sameRef, type MessageDetail, type MessageRef } from "../types";
 import type { MailStore } from "../store.svelte";
 import { setFlag } from "./actions";
 import { isActionable, keyOfRef } from "./rows";
@@ -15,7 +15,7 @@ import { isActionable, keyOfRef } from "./rows";
 // ---------- Body cache (in memory only; cleared when the app closes) ----------
 
 export function cacheDetail(s: MailStore, detail: MessageDetail) {
-  s.detailCache.set(refKey(detail.ref), detail);
+  s.detailCache.set(refKey(detail), detail);
 }
 
 /** Forgets the cached bodies of these messages. */
@@ -25,7 +25,7 @@ export function dropDetails(s: MailStore, refs: MessageRef[]) {
 
 /** Forgets every cached body the predicate selects (a folder gone, an account removed, a role changed). */
 export function dropDetailsWhere(s: MailStore, test: (ref: MessageRef, detail: MessageDetail) => boolean) {
-  for (const [key, detail] of [...s.detailCache]) if (test(detail.ref, detail)) s.detailCache.delete(key);
+  for (const [key, detail] of [...s.detailCache]) if (test(refOf(detail), detail)) s.detailCache.delete(key);
 }
 
 /**
@@ -33,7 +33,7 @@ export function dropDetailsWhere(s: MailStore, test: (ref: MessageRef, detail: M
  * (a changed mapping or a refreshed list): drop it, and refetch it if it is the open one.
  */
 export function dropJunkImageDetails(s: MailStore, accountId: string) {
-  const openedRef = s.detail?.ref;
+  const openedRef = s.detail ? refOf(s.detail) : undefined;
   let reopen = false;
   dropDetailsWhere(s, (ref, detail) => {
     const drop = ref.accountId === accountId && detail.remoteImages === "shown" && s.folderRole(ref.accountId, ref.folder) === "junk";
@@ -117,7 +117,7 @@ export async function open(s: MailStore, key: number) {
   try {
     const detail = await api.getMessage(ref, false);
     // The reader only ever shows the message that was asked for.
-    if (!sameRef(detail.ref, ref)) {
+    if (!sameRef(refOf(detail), ref)) {
       if (token === s.detailToken) staleDetail(s);
       return;
     }
@@ -188,13 +188,13 @@ function scheduleRead(s: MailStore, key: number) {
 
 /** Re-fetches the open message with remote images shown (this message only). */
 export async function showRemoteImages(s: MailStore) {
-  const ref = s.detail?.ref;
+  const ref = s.detail ? refOf(s.detail) : undefined;
   if (!ref) return;
   const token = ++s.detailToken;
   try {
     const detail = await api.getMessage(ref, true);
     // Only the same message may be cached or shown.
-    if (!sameRef(detail.ref, ref)) return;
+    if (!sameRef(refOf(detail), ref)) return;
     cacheDetail(s, detail);
     if (token === s.detailToken && sameRef(s.openRef, ref)) s.detail = detail;
   } catch (e) {

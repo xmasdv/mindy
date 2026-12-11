@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tauri::State;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::imap;
 use crate::message_ref::FolderRef;
 use crate::model::{
@@ -72,9 +72,10 @@ pub async fn set_special_folders(
                     .iter()
                     .any(|f| f.path == path && f.selectable && f.role.as_deref() != Some("inbox"))
                 {
-                    return Err(AppError::Invalid(format!(
-                        "“{path}” is not a folder of this account"
-                    )));
+                    return Err(AppError::rejected(
+                        invalid::SPECIAL_FOLDER_UNKNOWN,
+                        format!("“{path}” is not a folder of this account"),
+                    ));
                 }
             }
         }

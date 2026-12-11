@@ -3,7 +3,7 @@ import { selectRow } from "./selection";
 import { api } from "./api";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
-import { refKey, type MessageSummary } from "./types";
+import { refKey, refOf, type MessageSummary } from "./types";
 import { cachedRow, detailOf, keysOf, live, raw, ref, resetStore, typedError, unifiedRaw } from "./test-support";
 import { rowKey } from "./mail/rows";
 
@@ -201,7 +201,7 @@ describe("shared selection actions", () => {
     expect(keysOf(mail.messages)).toEqual([k1, k2, k3, k4]);
     expect(mail.selectedRows).toEqual([k2]);
     expect(mail.total).toBe(4);
-    expect(toasts.error).toHaveBeenCalledWith(`Could not load folders for account b: ${OFFLINE_EN}. Retry loading folders.`);
+    expect(toasts.error).toHaveBeenCalledWith(`Could not load folders for account b: ${OFFLINE_EN} Retry loading folders.`);
   });
 
   it("reports folder discovery failure in Spanish without changing selection", async () => {
@@ -212,7 +212,7 @@ describe("shared selection actions", () => {
     await mail.moveToSpecial("archive");
     expect(move).not.toHaveBeenCalled();
     expect(mail.selectedRows).toEqual([k2]);
-    expect(toasts.error).toHaveBeenCalledWith("No se pudieron cargar las carpetas de la cuenta b: No se pudo conectar con el servidor. Revisa tu conexión.. Intenta cargar las carpetas nuevamente.");
+    expect(toasts.error).toHaveBeenCalledWith("No se pudieron cargar las carpetas de la cuenta b: No se pudo conectar con el servidor. Revisa tu conexión. Intenta cargar las carpetas nuevamente.");
   });
 
   it.each([false, true])("cancels deferred discovery after navigation (return to original: %s)", async (returnToOriginal) => {
@@ -480,7 +480,7 @@ describe("mark as read setting in open()", () => {
   it("opening sets the ref and the detail carries the same ref", async () => {
     await mail.open(k1);
     expect(mail.openRef).toEqual(ref("a", "INBOX", 1));
-    expect(mail.detail?.ref).toEqual(ref("a", "INBOX", 1));
+    expect(mail.detail && refOf(mail.detail)).toEqual(ref("a", "INBOX", 1));
     expect([...mail.detailCache.keys()]).toEqual([refKey(ref("a", "INBOX", 1))]);
   });
 

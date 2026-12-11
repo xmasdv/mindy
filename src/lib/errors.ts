@@ -80,6 +80,57 @@ function roleName(role: string | undefined): string {
   }
 }
 
+/** `userMessage` text that ends a sentence already: drops its final period so a sentence can continue after it. */
+export function inSentence(message: string): string {
+  return message.replace(/[.。]+\s*$/, "");
+}
+
+/**
+ * The wording of every `invalid` detail code the backend sends (`pub mod invalid` in `src-tauri/src/error.rs`;
+ * a test keeps both lists identical). An `invalid` error without a known detail gets the generic message.
+ */
+const INVALID_MESSAGES: Record<string, () => string> = {
+  account_exists: () => tr("That account is already added.", "Esa cuenta ya está agregada."),
+  account_changed: () => tr("This account changed meanwhile. Review it and save again.", "Esta cuenta cambió mientras tanto. Revísala y guarda de nuevo."),
+  account_order: () => tr("The new account order is not valid. Refresh and try again.", "El nuevo orden de cuentas no es válido. Actualiza e inténtalo de nuevo."),
+  display_name_required: () => tr("Enter a display name.", "Escribe un nombre para mostrar."),
+  email_invalid: () => tr("Enter a valid email address.", "Escribe una dirección de correo válida."),
+  password_required: () => tr("Enter the password.", "Escribe la contraseña."),
+  password_again: () => tr("Enter the password again to use a different server.", "Escribe la contraseña de nuevo para usar otro servidor."),
+  google_sign_in: () => tr("Google accounts sign in with Google.", "Las cuentas de Google inician sesión con Google."),
+  username_required: () => tr("Enter the username.", "Escribe el nombre de usuario."),
+  server_host_required: () => tr("Enter the server host.", "Escribe el servidor."),
+  server_port_required: () => tr("Enter the server port.", "Escribe el puerto del servidor."),
+  special_folder_duplicate: () => tr("Each special folder needs a different folder.", "Cada carpeta especial necesita una carpeta distinta."),
+  special_folder_unknown: () => tr("That folder doesn't exist in this account.", "Esa carpeta no existe en esta cuenta."),
+  special_folder_contested: () => tr("This folder is assigned to more than one special role. Fix the special folders first.", "Esta carpeta está asignada a más de un rol especial. Corrige primero las carpetas especiales."),
+  folder_invalid: () => tr("That folder name isn't valid.", "Ese nombre de carpeta no es válido."),
+  folder_protected: () => tr("That folder is protected or doesn't exist.", "Esa carpeta está protegida o no existe."),
+  folder_exists: () => tr("A folder with that name already exists.", "Ya existe una carpeta con ese nombre."),
+  folder_server: () => tr("This server doesn't support that folder change.", "Este servidor no admite ese cambio de carpeta."),
+  folder_into_itself: () => tr("A folder can't be moved into itself.", "Una carpeta no se puede mover dentro de sí misma."),
+  folder_same: () => tr("Choose a different folder.", "Elige una carpeta distinta."),
+  messages_one_folder: () => tr("Choose messages from a single folder.", "Elige mensajes de una sola carpeta."),
+  rule_account: () => tr("A rule needs an account.", "Una regla necesita una cuenta."),
+  rule_name: () => tr("Give the rule a name (up to 100 characters).", "Ponle un nombre a la regla (hasta 100 caracteres)."),
+  rule_conditions: () => tr("A rule needs between 1 and 10 conditions.", "Una regla necesita entre 1 y 10 condiciones."),
+  rule_condition_value: () => tr("Every condition needs a value (up to 256 characters).", "Cada condición necesita un valor (hasta 256 caracteres)."),
+  rule_actions: () => tr("A rule needs between 1 and 10 actions.", "Una regla necesita entre 1 y 10 acciones."),
+  rule_move_folder: () => tr("Choose the folder to move to.", "Elige la carpeta de destino."),
+  rule_limit: () => tr("This account has too many rules.", "Esta cuenta tiene demasiadas reglas."),
+  rule_order: () => tr("The new rule order is not valid. Refresh and try again.", "El nuevo orden de reglas no es válido. Actualiza e inténtalo de nuevo."),
+  identity_name: () => tr("That sender name isn't valid.", "Ese nombre de remitente no es válido."),
+  identity_address: () => tr("That sender address isn't valid.", "Esa dirección de remitente no es válida."),
+  identity_reply_to: () => tr("That reply-to address isn't valid.", "Esa dirección de respuesta no es válida."),
+  search_empty: () => tr("Type something to search for or choose a filter.", "Escribe algo para buscar o elige un filtro."),
+  search_date: () => tr("The date filter must look like 2025-07-01.", "El filtro de fecha debe verse así: 2025-07-01."),
+  attachments_too_big: () => tr("The attachments are too large to send.", "Los adjuntos son demasiado grandes para enviarlos."),
+  signature_too_big: () => tr("The signature is too large.", "La firma es demasiado grande."),
+};
+
+/** The `invalid` detail codes that have a wording (for the test that compares them with the backend's list). */
+export const INVALID_CODES: readonly string[] = Object.keys(INVALID_MESSAGES);
+
 /** The text shown to the user for any error. */
 export function userMessage(e: unknown): string {
   const detail = errorDetail(e);
@@ -97,7 +148,7 @@ export function userMessage(e: unknown): string {
     case "auth":
       return tr("Sign-in failed. Check your credentials.", "No se pudo iniciar sesión. Revisa tus credenciales.");
     case "invalid":
-      return tr("That request isn't valid.", "La solicitud no es válida.");
+      return (detail !== undefined && Object.hasOwn(INVALID_MESSAGES, detail) ? INVALID_MESSAGES[detail]() : null) ?? tr("That request isn't valid.", "La solicitud no es válida.");
     case "not_found":
       return tr("It no longer exists.", "Ya no existe.");
     case "blocked_attachment":

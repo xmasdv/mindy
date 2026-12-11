@@ -15,7 +15,7 @@
   import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, saveBeforeClose, validRecipients } from "#lib/drafts";
   import { toasts } from "#lib/toast.svelte";
   import { IdentitySelection, type IdentitySelectionState } from "#lib/identity-selection";
-  import type { AttachmentFile, DraftRef, OutgoingMessage } from "#lib/types";
+  import { refOf, type AttachmentFile, type DraftRef, type OutgoingMessage } from "#lib/types";
   import { onMount, untrack } from "svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
@@ -292,7 +292,7 @@
       references: [...draft.references],
       attachments: files.map((f) => ({ path: f.path })),
       forwardAttachments: forward && forwarded.length
-        ? { ref: forward.ref, indexes: forwarded.map((f) => f.index) }
+        ? { message: forward.ref, indexes: forwarded.map((f) => f.index) }
         : undefined,
     };
   }
@@ -306,7 +306,7 @@
     const detail = await api.getDraft(saved);
     const attachments = detail.message.attachments;
     draft.forward = attachments.length
-      ? { ref: detail.message.ref, attachments: [] }
+      ? { ref: refOf(detail.message), attachments: [] }
       : null;
     forwarded = attachments.map((a) => ({ index: a.index, filename: a.filename, size: a.size }));
     files = files.filter((f) => !savedPaths.has(f.path));
@@ -403,7 +403,7 @@
     const accountId = draft.accountId;
     try {
       // Only this account's own draft is ever deleted.
-      const outcome = await discardDraft(binding, accountId, (saved) => api.deleteDraft(accountId, saved));
+      const outcome = await discardDraft(binding, accountId, (saved) => api.deleteDraft(saved));
       if (outcome === "kept") {
         toasts.info(tr(
           "The saved draft was kept in Drafts: the server lacks UIDPLUS or the folder changed.",
@@ -541,7 +541,7 @@
       text: editor.getText(),
       attachments: files.map((f) => ({ path: f.path })),
       forward: forward && forwarded.length
-        ? { ref: forward.ref, indexes: forwarded.map((f) => f.index) }
+        ? { message: forward.ref, indexes: forwarded.map((f) => f.index) }
         : null,
     };
     pending = true;

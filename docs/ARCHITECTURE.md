@@ -28,7 +28,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 |---|---|
 | Rust core (`src-tauri/`) | IMAP, SMTP, OAuth, keychain, sanitizing; owns all secrets and network access |
 | Webview UI (`src/`) | Svelte 5 interface; no direct network access (CSP `connect-src` allows only IPC) |
-| IPC | The UI calls Rust through Tauri commands; arguments are camelCase, errors arrive as readable strings |
+| IPC | The UI calls Rust through Tauri commands; arguments are camelCase, errors arrive as typed `{ kind, detail?, retryAfter?, message }` objects |
 
 ## Module map
 
@@ -37,7 +37,19 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | File | Responsibility |
 |---|---|
 | `lib.rs` | App setup, plugin and command registration |
-| `commands.rs` | Tauri command handlers (the IPC surface) |
+| `commands.rs` | Shared constants and helpers of the command modules (`fan_out`, `note_index`) and the module list |
+| `commands/accounts.rs` | Sign-in, autodiscovery, edit, reorder, remove, check interval |
+| `commands/folders.rs` | Folder list, special-folder mapping, create/rename/move/delete, snapshot, empty, mark read, status |
+| `commands/messages.rs` | Lists, unified lists and search, open, flags, move, cross-account move, delete, spam, the toast Flag/Delete action |
+| `commands/outgoing.rs` | Send, server drafts, composer file pickers |
+| `commands/attachments.rs` | Save, open and export (every file goes through `attachment_safety`) |
+| `commands/rules.rs`, `commands/signatures.rs` | Rules and signatures |
+| `commands/settings.rs` | Language, notifications, taskbar badge, header index and brand-logo switches, sender logo, trusted senders, identities |
+| `message_ref.rs` | `MessageRef` / `FolderRef`: the one message identity (required UIDVALIDITY) |
+| `safe_http.rs` | The one HTTP fetcher (https only, size and time caps, destination vetting, no redirects off the scope); used by autodiscovery, signature images, brand logos and OAuth |
+| `brand_logos.rs` | Sender brand logos (BIMI and site icon) cached per organisational domain in an encrypted index; only for `dmarc=pass` mail outside Junk |
+| `attachment_safety.rs`, `attachment_open.rs` | Attachment name sanitizer, risk classes, Windows Attachment Manager scan and Mark-of-the-Web; staging for "Open" |
+| `cross_move.rs` | Copy-then-remove move between accounts |
 | `state.rs` | In-memory state: accounts, cached IMAP sessions, access tokens |
 | `cache.rs` | Encrypted local header index: AES-256-GCM files, key provider, per-folder merge/cap, on/off setting |
 | `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append, STATUS, new-message envelopes, incremental sync into the header index |
@@ -52,7 +64,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `oauth.rs` | Google OAuth 2.0 PKCE loopback flow, XOAUTH2 strings |
 | `keychain.rs` | OS credential store access |
 | `store.rs` | `accounts.json` settings persistence; `write_atomic` shared by settings files |
-| `trusted.rs` | `trusted_senders.json`: senders whose remote images load without asking |
+| `trusted.rs` | `trusted_senders.json`: senders whose remote images load without asking, honored only for a message whose server vouched for it (`SenderCheck`: `Authentication-Results` `dmarc=pass`, not Junk) |
 | `sanitize.rs` | HTML sanitizing (ammonia allowlist, remote content removal; optional approved remote images; a variant for user-written HTML that keeps `https` images) |
 | `paging.rs` | Newest-first paging over IMAP sequence numbers (by page or by offset) |
 | `css.rs` | Conservative CSS parsing and serialization (cssparser): inline declarations and `<style>` blocks reduced to a resource-free allowlist |
@@ -89,7 +101,7 @@ One identity everywhere: `MessageRef { accountId, folder, uidValidity, uid }` (R
 
 ## Command contract
 
-Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.rs`, implemented in `commands.rs` (except `updater_configured`, defined in `lib.rs`) and wrapped in `src/lib/api.ts`. Arguments are camelCase; errors are `AppError` values serialized as typed `{ kind, detail?, retryAfter?, message }` objects (see above).
+Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.rs`, implemented in the `src-tauri/src/commands/` modules (except `updater_configured`, defined in `lib.rs`, and `get_general_settings`, `set_keep_in_tray`, `set_autostart`, `set_tray_unread`, defined in `shell.rs`) and wrapped in `src/lib/api.ts`. The names live once in `src/lib/commands.ts`; `commands.test.ts` checks them, and every argument name, against the Rust signatures and the browser-preview mock. Arguments are camelCase; a `message` or `messages` argument is a `MessageRef` / `MessageRef[]`, a `draft` a `DraftRef` (= `MessageRef`), a `folder` argument that names a generation a `FolderRef`; errors are `AppError` values serialized as typed `{ kind, detail?, retryAfter?, message }` objects (see above).
 
 | Command | Returns |
 |---|---|
@@ -98,8 +110,8 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `rename_folder(accountId, folder, name)` | renames an ordinary mailbox |
 | `delete_folder(accountId, folder)` | deletes an ordinary mailbox (may permanently remove its contents) |
 | `read_language` / `set_language(locale)` | current locale string / persists `en` or `es-419` |
-| `get_print_message(accountId, folder, uid)` | `MessageDetail` with remote content blocked even for trusted senders; does not mark as read |
-| `export_message(accountId, folder, uid)` | saves the original RFC 822 bytes to a path chosen in a save dialog; `null` if cancelled |
+| `get_print_message(message)` | `MessageDetail` with remote content blocked even for trusted senders; does not mark as read |
+| `export_message(message)` | saves the original RFC 822 bytes to a path chosen in a save dialog; `null` if cancelled |
 | `list_identities(accountId)` | `Identity[]` for that account |
 | `save_identity(accountId, identity)` | `Identity` (created when `id` is empty; validated) |
 | `delete_identity(accountId, id)` | removes the alias |
@@ -111,15 +123,25 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `list_folders(accountId)` | `Folder[]` |
 | `list_messages(accountId, folder, page, pageSize)` | `MessagePage` (page 0 = newest) |
 | `search_messages(accountId, folder, query)` | `MessagePage` (server-side, newest 100) |
-| `get_message(accountId, folder, uid, allowRemoteImages?)` | `MessageDetail` (marks read; HTML already sanitized). `remoteImages` is `none`, `blocked`, or `shown`; images load only when `allowRemoteImages` is true or the sender is trusted |
+| `get_message(message, allowRemoteImages?)` | `MessageDetail` (its `accountId`, `folder`, `uidValidity` and `uid` flattened into it; marks read; HTML already sanitized; refused above the size cap). `remoteImages` is `none`, `blocked`, or `shown`; images load only when `allowRemoteImages` is true or the sender is trusted **and** verified (`dmarc=pass`), and never in Junk |
 | `list_trusted_senders` | `string[]` (lowercase emails, sorted) |
 | `trust_sender(email)` | adds the address (case-insensitive, deduplicated); invalid email is rejected and nothing changes |
 | `untrust_sender(email)` | removes the address |
-| `set_flag(accountId, folder, uids, flag, enabled)` | flag: `seen`, `flagged`, `answered` |
-| `move_messages(accountId, folder, uids, target)` | moves messages |
-| `delete_messages(accountId, folder, uids)` | to Trash; permanent when already in Trash |
+| `set_flag(messages, flag, enabled)` | flag: `seen`, `flagged`, `answered`; each folder generation is bound by its own `select_bound` |
+| `move_messages(messages, target)` | moves messages of one folder generation |
+| `move_across_accounts(messages, targetAccountId, targetFolder)` | `MoveResult[]`: copy to the other account, then remove the original, one message at a time |
+| `report_spam(messages, spam)` | "Es spam" (to Junk, read, `$Junk` when allowed) / "No es spam" (back to INBOX) |
+| `delete_messages(messages, allowPermanent)` | `"trashed"` or `"deleted"`: to Trash; permanent only when already in Trash **and** `allowPermanent` (the user confirmed), else `confirm_permanent_delete` |
 | `send_message(message)` | SMTP send; copy appended to Sent except on Gmail |
-| `save_attachment(accountId, folder, uid, index)` | saved path, or null if cancelled |
+| `save_attachment(message, index)` | saved path, or null if cancelled; the effective name is classified, a risky one is confirmed and every file is scanned and marked by Windows |
+| `open_attachment(message, index)` | stages the attachment in Mindy's temp folder, scans it and opens it with the default app |
+| `save_draft(message, previous)` | `DraftSaved { draft: DraftRef \| null, previousRemoved }`: appends to the Drafts folder, then removes `previous` |
+| `get_draft(draft, allowRemoteImages?)` | `DraftDetail { draft, message, bcc, inReplyTo, identityId }` |
+| `delete_draft(draft)` | `bool`: false when kept (no UIDPLUS, or another folder) |
+| `folder_snapshot(accountId, folder)` | `{ count, uidValidity, maxUid }`: what "empty folder" is bound to |
+| `empty_folder(folder, maxUid)` | permanently deletes the Trash/Junk messages of that generation up to `maxUid`; returns how many |
+| `mark_folder_read(folder)` | marks the unread messages of that generation as read; returns how many |
+| `get_sender_logo(message)` | brand logo data URI or `null`; read from the message's own headers (`dmarc=pass`, not Junk) |
 | `pick_attachments()` | `{path, name, size}[]` from the native file picker (empty if cancelled) |
 | `describe_attachments(paths)` | `{path, name, size}[]` for files dropped on the composer |
 | `list_signatures()` | `{signatures: Signature[], defaults: Record<accountId, signatureId>}` |
@@ -128,14 +150,14 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `pick_signature_image()` | `{src, width, height, name} \| null`: native file dialog, optimized `data:` image |
 | `optimize_signatures()` | `{updated, embedded, optimized, failed[{signature,url,reason}]}`: runs the same pipeline over all saved signatures |
 | `delete_signature(id)` | removes it and clears the defaults pointing at it |
-| `set_default_signature(accountId, signatureId \| null)` | sets or clears an account's default |
+| `set_default_signature(accountId, signatureId \| null, kind)` | sets or clears an account's default (`new`, `reply` or `both`) |
 | `folder_status(accountId, folders)` | `{path, unseen, total}[]` through IMAP STATUS; folders the server refuses are omitted |
 | `list_unified_inbox(pageSize, cursor?)` | `{messages, cursor, failures, total}`; messages carry `accountId` and `folder` |
 | `get_notifications_enabled()` | `bool` |
 | `set_notifications_enabled(enabled)` | saves the switch, then applies it |
 | `set_check_interval(accountId, minutes \| null)` | saves how often the account looks for new mail (1, 3, 5, 10 or automatic) and restarts its watcher |
 
-`OutgoingMessage` also carries `identityId?` (an alias owned by the same account; unknown or foreign ids are rejected before credentials are touched). Fields beyond the basics: `html?` (rich body), `attachments?: {path}[]` (files read at send time), `forwardAttachments?: {accountId, folder, uid, indexes}` (re-fetched from the server at send time). `Signature` is `{id, name, html}`.
+`OutgoingMessage` also carries `identityId?` (an alias owned by the same account; unknown or foreign ids are rejected before credentials are touched). Fields beyond the basics: `html?` (rich body), `attachments?: {path}[]` (files read at send time), `forwardAttachments?: {message: MessageRef, indexes}` (re-fetched from the server at send time, bound to the message's generation), `draft?: DraftRef`. `Signature` is `{id, name, html}`.
 
 ## Message building
 
@@ -151,8 +173,11 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 
 | Event | Payload | Sent when |
 |---|---|---|
-| `mail:new` | `{accountId, messages: [{uid, from, subject}]}` | New INBOX messages arrived (UID above the last one seen) |
+| `mail:new` | `{accountId, messages: [{uid, from, email, subject, preview}]}` | New INBOX messages arrived (UID above the last one seen) |
 | `mail:changed` | `{accountId, folder}` | The INBOX changed (new mail, flags, expunge); the UI refreshes badges and the list when it shows that INBOX or the unified view |
+| `shell:open-message` | `{kind: "message", accountId, folder, uidValidity, uid}` or `{kind: "folder", accountId, folder}` | A notification was clicked: a message (its ref flattened) or a grouped notice (the folder only) |
+| `shell:toast-action` | `{action, accountId, folder, uidValidity, uid}` | The toast's Reply button (Flag and Delete run in the backend) |
+| `shell:toast-error` | `{action, message, error}` | A toast Flag or Delete failed; `error` is the typed error |
 
 ### Unified inbox
 

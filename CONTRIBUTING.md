@@ -100,7 +100,7 @@ CI ([`ci.yml`](.github/workflows/ci.yml)) runs `npm ci`, `npm run check`, `npm r
 
 ### Where things live
 
-Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. In short: `src-tauri/src/` is the Rust core (IMAP, SMTP, OAuth, keychain, sanitizer), `src/` is the Svelte 5 UI, and the two talk through Tauri commands declared in `src-tauri/src/lib.rs`, implemented in `commands.rs` and wrapped in `src/lib/api.ts`.
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. In short: `src-tauri/src/` is the Rust core (IMAP, SMTP, OAuth, keychain, sanitizer), `src/` is the Svelte 5 UI, and the two talk through Tauri commands declared in `src-tauri/src/lib.rs`, implemented in the `src-tauri/src/commands/` modules (one per area) and wrapped in `src/lib/api.ts`; the command names live once in `src/lib/commands.ts` and `npm test` checks them against both sides.
 
 ## Branches and commits
 

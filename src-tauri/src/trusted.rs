@@ -22,7 +22,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::safe_http::registrable_domain;
 use crate::store::write_atomic;
 
@@ -292,7 +292,10 @@ pub fn normalize_email(email: &str) -> AppResult<String> {
         {
             Ok(email)
         }
-        _ => Err(AppError::Invalid("Enter a valid email address".into())),
+        _ => Err(AppError::rejected(
+            invalid::EMAIL_INVALID,
+            "Enter a valid email address",
+        )),
     }
 }
 
@@ -327,14 +330,14 @@ impl TrustedSenders {
 
     /// The trusted addresses, sorted; a missing file means none yet.
     pub fn list(&self) -> AppResult<Vec<String>> {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::state::lock(&self.lock);
         self.read()
     }
 
     /// Adds an address; adding one already trusted changes nothing.
     pub fn add(&self, email: &str) -> AppResult<()> {
         let email = normalize_email(email)?;
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::state::lock(&self.lock);
         let mut list = self.read()?;
         if list.contains(&email) {
             return Ok(());
@@ -363,7 +366,7 @@ impl TrustedSenders {
     /// Removes an address; removing one that is not trusted changes nothing.
     pub fn remove(&self, email: &str) -> AppResult<()> {
         let email = normalize_email(email)?;
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::state::lock(&self.lock);
         let mut list = self.read()?;
         let before = list.len();
         list.retain(|e| *e != email);
@@ -377,22 +380,7 @@ impl TrustedSenders {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_support::TempDir;
 
     #[test]
     fn missing_file_lists_nothing() {

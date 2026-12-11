@@ -7,7 +7,7 @@
 use chrono::{Datelike, NaiveDate};
 use serde::Deserialize;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::imap::quote;
 use crate::model::{Folder, MessageSummary};
 use crate::unified::{INBOX, UnifiedMessage, newest_first};
@@ -44,8 +44,12 @@ const MONTHS: [&str; 12] = [
 
 /// `2025-07-01` -> `1-Jul-2025` (IMAP date, English month regardless of locale).
 pub fn imap_date(day: &str) -> AppResult<String> {
-    let date = NaiveDate::parse_from_str(day.trim(), "%Y-%m-%d")
-        .map_err(|_| AppError::Invalid("The date filter must look like 2025-07-01.".into()))?;
+    let date = NaiveDate::parse_from_str(day.trim(), "%Y-%m-%d").map_err(|_| {
+        AppError::rejected(
+            invalid::SEARCH_DATE,
+            "The date filter must look like 2025-07-01.",
+        )
+    })?;
     Ok(format!(
         "{}-{}-{}",
         date.day(),
@@ -85,8 +89,9 @@ pub fn build_criteria(query: &str, filters: &SearchFilters) -> AppResult<String>
         parts.push(format!("TEXT {}", quote(query)));
     }
     if parts.is_empty() {
-        return Err(AppError::Invalid(
-            "Type something to search for or choose a filter.".into(),
+        return Err(AppError::rejected(
+            invalid::SEARCH_EMPTY,
+            "Type something to search for or choose a filter.",
         ));
     }
     Ok(format!("CHARSET UTF-8 {}", parts.join(" ")))
@@ -236,7 +241,10 @@ mod tests {
     fn nothing_to_search_is_rejected() {
         assert!(matches!(
             build_criteria("  ", &filters()),
-            Err(AppError::Invalid(_))
+            Err(AppError::Rejected {
+                code: invalid::SEARCH_EMPTY,
+                ..
+            })
         ));
     }
 
