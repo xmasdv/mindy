@@ -169,6 +169,8 @@ class MailStore {
   private listToken = 0;
   /** UIDVALIDITY of the folder list on screen, sent back when opening a message. */
   private listValidity: number | null = null;
+  /** Bumped on every list replacement: an optimistic rollback only runs on the very list it was made on. */
+  private listRevision = 0;
   /** UIDVALIDITY of the folder list on screen (for the notification buttons). */
   get loadedValidity(): number | null {
     return this.listValidity;
@@ -660,6 +662,7 @@ class MailStore {
     this.selectionAnchor = null;
     this.quickFilter = "all";
     this.cancelPointerMove();
+    this.listRevision++;
     this.messages = [];
     this.total = 0;
     this.page = 0;
@@ -728,6 +731,7 @@ class MailStore {
   }
 
   private adoptCached(rows: MessageSummary[]) {
+    this.listRevision++;
     this.messages = rows;
     this.total = rows.length;
     this.page = 0;
@@ -794,6 +798,7 @@ class MailStore {
       const stale = failed.length && !searching ? await this.cachedInboxes(failed, this.unifiedView) : [];
       if (token !== this.listToken) return;
       const wasCached = new Set(this.messages.filter((m) => m.cached).map((m) => this.rowId(m)));
+      this.listRevision++;
       this.messages = this.tagRows([...page.messages, ...stale].sort(byNewest));
       if (wasCached.size) this.dropStaleSelection(wasCached);
       // A message that was open live but is only cached now (its account failed) must not stay readable.
@@ -867,6 +872,7 @@ class MailStore {
       const wasCached = new Set(this.messages.filter((m) => m.cached).map((m) => this.rowId(m)));
       this.listValidity = newValidity;
       this.rememberRecipients(loc.accountId, page.messages);
+      this.listRevision++;
       this.messages = [...page.messages].sort(byNewest);
       // UIDs of another folder generation (or of cached rows) mean other messages: nothing carries over.
       if (generationChanged) {
@@ -937,12 +943,14 @@ class MailStore {
       if (token !== this.listToken) return;
       this.listValidity = page.uidValidity ?? this.listValidity;
       this.rememberRecipients(loc.accountId, page.messages);
+      this.listRevision++;
       this.messages = [...page.messages].sort(byNewest);
       this.total = page.total;
       this.keepCursorValid();
     } catch (e) {
       if (token !== this.listToken) return;
       this.listError = errorMessage(e);
+      this.listRevision++;
       this.messages = [];
     } finally {
       if (token === this.listToken) this.listLoading = false;
@@ -1165,8 +1173,9 @@ class MailStore {
   async deleteRows(rows: number[], allowPermanent = false, targets?: DeleteGroup[], originView?: string) {
     const view = originView ?? this.viewKey();
     if (this.viewKey() !== view) return;
-    // The generation of the list the UIDs come from, captured before any await.
+    // The generation and revision of the list the UIDs come from, captured before any await.
     const listGen = this.listValidity;
+    const revision = this.listRevision;
     const needConfirm: DeleteGroup[] = [];
     const wasOpen = this.openUid;
     const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
@@ -1182,23 +1191,24 @@ class MailStore {
         continue;
       }
       if (this.viewKey() !== view) return;
-      // Deleting for good is bound to the folder generation the UIDs were listed under.
-      if (allowPermanent && g.validity === null && this.folderRole(g.accountId, g.folder) === "trash") {
+      // Every delete (to Trash or for good) is bound to the folder generation the UIDs were listed under.
+      if (g.validity === null) {
         failed += g.uids.length;
         toasts.error(tr("Could not confirm that the messages are still the same ones; refresh the list and try again. Nothing was deleted.", "No se pudo confirmar que sean los mismos mensajes; actualiza la lista e inténtalo de nuevo. No se eliminó nada."));
+        if (this.viewKey() === view) void this.loadList();
         continue;
       }
       const removed = g.rows.filter((row) => this.rowIsTarget(row, g)).map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
       this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
       try {
-        const result = await this.withRole(g.accountId, () => (allowPermanent ? api.deleteMessages(g.accountId, g.folder, g.uids, true, g.validity) : api.deleteMessages(g.accountId, g.folder, g.uids)));
+        const result = await this.withRole(g.accountId, () => api.deleteMessages(g.accountId, g.folder, g.uids, allowPermanent, g.validity));
         g.uids.forEach((uid) => this.detailCache.delete(this.cacheKey(g.accountId, g.folder, uid)));
         void this.refreshStatus(g.accountId, [g.folder]);
         deleted += g.uids.length;
         // What the server really did decides the message, not where we thought the folder was.
         if (resolveOutcome(result, inTrash) === "deleted") permanentCount += g.uids.length;
       } catch (e) {
-        for (const r of [...removed].reverse()) this.restoreLocal(view, r, listGen);
+        for (const r of [...removed].reverse()) this.restoreLocal(view, r, revision, listGen);
         if (e instanceof RolePromptCancelled) {
           cancelled = true;
           continue;
@@ -1249,6 +1259,7 @@ class MailStore {
     const groups = this.selectedGroups([...rows]).filter((g) => (this.folderRole(g.accountId, g.folder) === "junk") !== spam);
     if (!groups.length) return;
     const listGen = this.listValidity;
+    const revision = this.listRevision;
     this.specialBusy = true;
     let done = 0;
     try {
@@ -1271,7 +1282,7 @@ class MailStore {
           void this.refreshStatus(g.accountId, [g.folder, ...(spam ? [] : ["INBOX"])]);
           done += g.uids.length;
         } catch (e) {
-          for (const r of [...removed].reverse()) this.restoreLocal(view, r, listGen);
+          for (const r of [...removed].reverse()) this.restoreLocal(view, r, revision, listGen);
           if (e instanceof RolePromptCancelled) continue;
           toasts.error(tr(`Could not update messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron actualizar los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
         }
@@ -1657,7 +1668,10 @@ class MailStore {
    * was read under) a folder list that moved to another generation is left as the server shows it:
    * the old row's UID would mean another message there.
    */
-  private restoreLocal(view: string, removed: { message: MessageSummary; index: number }, listGen?: number | null) {
+  private restoreLocal(view: string, removed: { message: MessageSummary; index: number }, revision: number, listGen?: number | null) {
+    // The list was replaced meanwhile (refresh, search, folder change): it already shows what the
+    // server has. Putting a row from the old list back could pair its UID with another message.
+    if (revision !== this.listRevision) return;
     if (listGen !== undefined && !this.unified && this.listValidity !== listGen) return;
     // Unified rows carry their own generation: when the list now shows that folder under another
     // one, the old row's UID would mean another message there.
@@ -1682,6 +1696,7 @@ class MailStore {
     const view = this.viewKey();
     const uid = m.uid;
     const listGen = this.listValidity;
+    const revision = this.listRevision;
     const uidValidity = m.uidValidity ?? (m.accountId ? null : listGen);
     const target: DeleteGroup = { accountId: loc.accountId, folder: loc.folder, uids: [uid], rows: [row], validity: uidValidity };
     const inTrashNow = this.folders[loc.accountId]?.find((f) => f.path === loc.folder)?.role === "trash";
@@ -1691,16 +1706,21 @@ class MailStore {
     }
     // The row must still be that very message after the wait.
     if (this.viewKey() !== view || !this.rowIsTarget(row, target)) return;
+    if (uidValidity === null) {
+      toasts.error(tr("Could not confirm that the message is still the same one; refresh the list and try again. Nothing was deleted.", "No se pudo confirmar que sea el mismo mensaje; actualiza la lista e inténtalo de nuevo. No se eliminó nada."));
+      void this.loadList();
+      return;
+    }
     const removed = this.removeLocal(row, true);
     if (!removed) return;
     try {
-      const result = await this.withRole(loc.accountId, () => (allowPermanent ? api.deleteMessages(loc.accountId, loc.folder, [uid], true, uidValidity) : api.deleteMessages(loc.accountId, loc.folder, [uid])));
+      const result = await this.withRole(loc.accountId, () => api.deleteMessages(loc.accountId, loc.folder, [uid], allowPermanent, uidValidity));
       this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
       void this.refreshStatus(loc.accountId, [loc.folder]);
       const text = deleteToastText(resolveOutcome(result, inTrashNow), 1);
       toasts.success(tr(text.en, text.es));
     } catch (e) {
-      this.restoreLocal(view, removed, listGen);
+      this.restoreLocal(view, removed, revision, listGen);
       if (isConfirmPermanent(e)) {
         // Only while the list still is the one the message came from; the target is this exact message.
         if (this.viewKey() === view && (this.unified || this.listValidity === listGen)) this.askPermanent(view, [target]);
@@ -1726,6 +1746,7 @@ class MailStore {
     const uid = m.uid;
     // Captured before awaiting: a refreshed list of another generation must not get this row back.
     const listGen = this.listValidity;
+    const revision = this.listRevision;
     const removed = this.removeLocal(row);
     if (!removed) return;
     try {
@@ -1735,7 +1756,7 @@ class MailStore {
       const name = this.folders[loc.accountId]?.find((f) => f.path === target);
       toasts.success(tr(`Moved to ${name ? folderLabel(name) : target}`, `Movido a ${name ? folderLabel(name) : target}`));
     } catch (e) {
-      this.restoreLocal(view, removed, listGen);
+      this.restoreLocal(view, removed, revision, listGen);
       toasts.error(tr(`Could not move message: ${errorMessage(e)}`, `No se pudo mover el mensaje: ${errorMessage(e)}`));
     }
   }

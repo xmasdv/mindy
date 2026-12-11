@@ -1729,7 +1729,18 @@ pub async fn delete_messages_on<S: crate::drafts::Stream>(
     }
     let folders = list_folders_mapped(session, mapping).await?;
     match delete_plan(&folders, folder)? {
-        DeletePlan::MoveTo(trash) => move_messages_on(session, folder, uids, &trash).await.map(|()| DeleteOutcome::Trashed),
+        DeletePlan::MoveTo(trash) => {
+            // Moving to Trash is bound to the folder generation too: a recreated folder's UIDs are other messages.
+            let Some(expected) = expected_validity else {
+                return Err(AppError::Invalid(NO_VALIDITY_DELETE.into()));
+            };
+            move_messages_checked(session, folder, uids, &trash, Some(expected))
+                .await
+                .map(|()| DeleteOutcome::Trashed)
+                .map_err(|e| match e {
+                    MoveError::Failed(e) | MoveError::MarkedDeleted(e) => e,
+                })
+        }
         DeletePlan::ExpungeInPlace => {
             // Deleting for good needs the user's explicit say-so, decided here and not in the interface.
             if !allow_permanent {
@@ -2434,9 +2445,18 @@ mod special_folder_tests {
         assert!(result.is_ok(), "{result:?}");
         let tail: Vec<&str> = commands.iter().skip_while(|c| !c.starts_with("SELECT")).map(String::as_str).collect();
         assert_eq!(tail, ["SELECT \"Trash\"", "UID STORE 4,5 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 4,5"]);
-        // Moving to Trash does not need it.
-        let (result, _) = delete_transcript_bound("INBOX", "MOVE UIDPLUS", list, &SpecialFolders::default(), false, None).await;
+        // Moving to Trash is bound too: missing or mismatched validity sends no MOVE or COPY.
+        let trash_list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let moves = |commands: &[String]| commands.iter().any(|c| c.contains("MOVE") && c.starts_with("UID") || c.contains("COPY") || c.contains("EXPUNGE"));
+        let (result, commands) = delete_transcript_bound("INBOX", "MOVE UIDPLUS", trash_list, &SpecialFolders::default(), false, None).await;
+        assert!(matches!(result, Err(AppError::Invalid(ref m)) if m == NO_VALIDITY_DELETE), "{result:?}");
+        assert!(!moves(&commands), "{commands:?}");
+        let (result, commands) = delete_transcript_bound("INBOX", "MOVE UIDPLUS", trash_list, &SpecialFolders::default(), false, Some(8)).await;
+        assert!(matches!(result, Err(AppError::Imap(ref m)) if m.contains("The folder changed on the server")), "{result:?}");
+        assert!(!moves(&commands), "{commands:?}");
+        let (result, commands) = delete_transcript_bound("INBOX", "MOVE UIDPLUS", trash_list, &SpecialFolders::default(), false, Some(7)).await;
         assert!(result.is_ok(), "{result:?}");
+        assert!(commands.iter().any(|c| c == "UID MOVE 4,5 \"Trash\""), "{commands:?}");
     }
 
     #[tokio::test]

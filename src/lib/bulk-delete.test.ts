@@ -39,8 +39,8 @@ describe("bulk delete", () => {
     mail.requestDelete(102);
     await vi.waitFor(() => expect(mail.messages.map((m) => m.rowId)).toEqual([104]));
     expect(del).toHaveBeenCalledTimes(2);
-    expect(del).toHaveBeenCalledWith("a", "INBOX", [1, 2]);
-    expect(del).toHaveBeenCalledWith("b", "INBOX", [1]);
+    expect(del).toHaveBeenCalledWith("a", "INBOX", [1, 2], false, 5);
+    expect(del).toHaveBeenCalledWith("b", "INBOX", [1], false, 5);
     expect(mail.selectedRows).toEqual([]);
     expect(mail.pendingDelete).toBeNull();
   });
@@ -49,7 +49,7 @@ describe("bulk delete", () => {
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
     mail.selectedRows = [101, 102];
     mail.requestDelete(104);
-    await vi.waitFor(() => expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [3]));
+    await vi.waitFor(() => expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [3], false, 5));
     expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102, 103]);
   });
 
@@ -57,7 +57,7 @@ describe("bulk delete", () => {
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
     mail.selectedRows = [101, 104];
     mail.requestDelete();
-    await vi.waitFor(() => expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 3]));
+    await vi.waitFor(() => expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 3], false, 5));
   });
 
   it("reports partial failures and keeps the failed messages", async () => {

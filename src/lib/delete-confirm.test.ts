@@ -115,7 +115,7 @@ describe("the backend decides when a delete is permanent", () => {
     const del = seed();
     mail.requestDelete(101, true);
     await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101]));
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Work", [1]);
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Work", [1], false, 9);
     expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102]);
     mail.pendingDelete = null; // Cancel
     await Promise.resolve();
@@ -137,7 +137,7 @@ describe("the backend decides when a delete is permanent", () => {
     mail.selectedRows = [101, 102];
     mail.requestDelete();
     await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101, 102]));
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Work", [1, 2]);
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Work", [1, 2], false, 9);
     expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102]);
     mail.pendingDelete = null;
     await Promise.resolve();
@@ -155,14 +155,15 @@ describe("the backend decides when a delete is permanent", () => {
     expect(mail.messages).toHaveLength(0);
   });
 
-  it("without a known folder generation the confirmed retry is refused locally", async () => {
+  it("without a known folder generation nothing is sent at all, and the list is refreshed", async () => {
     const del = seed();
+    const load = vi.spyOn(mail, "loadList").mockResolvedValue();
     mail.messages = [{ ...(msg(101, 1) as object), uidValidity: null } as never];
     mail.requestDelete(101, true);
-    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101]));
-    await mail.confirmDelete();
-    expect(del).toHaveBeenCalledTimes(1); // only the unconfirmed attempt
-    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("Nothing was deleted"));
+    await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("Nothing was deleted")));
+    expect(del).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalled();
+    expect(mail.pendingDelete).toBeNull();
     expect(mail.messages).toHaveLength(1);
   });
 
@@ -369,6 +370,39 @@ describe("unified views with rows of different generations", () => {
     await mail.confirmDelete();
     expect(del).toHaveBeenCalledExactlyOnceWith("a", "Trash", [9], true, 8);
     expect(del.mock.calls.some((c) => (c[2] as number[]).includes(4) && c[4] === 8)).toBe(false);
+  });
+
+  it("a refresh that returns no rows of the folder leaves UID 4 absent when the pending move fails", async () => {
+    seed();
+    mail.messages = [row(4, 104, 7)];
+    let fail!: (e: Error) => void;
+    const move = vi.spyOn(api, "moveMessages").mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const moving = mail.moveMessage(104, "INBOX");
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    // The unified search is run again and comes back empty: a real list replacement.
+    vi.spyOn(api, "searchAll").mockResolvedValue({ messages: [], total: 0, failures: [] } as never);
+    await mail.searchAll("x", {} as never, "all" as never);
+    expect(mail.messages).toEqual([]);
+    fail(new Error("refused"));
+    await moving;
+    expect(mail.messages).toEqual([]); // the stale gen-7 row is not put back
+  });
+
+  it("a failed delete after a real list replacement does not restore its row either", async () => {
+    seed();
+    mail.messages = [row(4, 104, 7)];
+    let fail!: (e: Error) => void;
+    const del = vi.spyOn(api, "deleteMessages").mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    mail.unified = true;
+    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    const deleting = mail.deleteRows([104]);
+    await vi.waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+    expect(del).toHaveBeenCalledWith("a", "Trash", [4], false, 7);
+    vi.spyOn(api, "searchAll").mockResolvedValue({ messages: [], total: 0, failures: [] } as never);
+    await mail.searchAll("x", {} as never, "all" as never);
+    fail(new Error("Mail server error: boom"));
+    await deleting;
+    expect(mail.messages).toEqual([]);
   });
 
   it("rows of both generations in one selection are sent in their own calls, never (4, 8)", async () => {
