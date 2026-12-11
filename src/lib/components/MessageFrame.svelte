@@ -23,12 +23,15 @@
       padding: 4px 2px 16px;
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
       font-size: 14px; line-height: 1.55; color: #172033;
-      overflow-wrap: anywhere; word-break: break-word;
+      overflow-wrap: break-word; word-break: normal;
     }
     img, video { max-width: 100%; height: auto; }
     /* Blocked remote images lose their src in the sanitizer; hide the empty box and alt text. */
     img:not([src]), img[src=""] { display: none; }
+    /* break-word (unlike anywhere/break-all) does not shrink min-content, so table columns never collapse to one letter per line; wide tables scroll horizontally. */
     table { max-width: 100%; }
+    th, td { overflow-wrap: normal; word-break: normal; }
+    td a, th a { overflow-wrap: anywhere; }
     pre, code { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; font-size: 13px; white-space: pre-wrap; }
     blockquote { margin: 8px 0; padding: 0 0 0 12px; border-left: 3px solid #dfe3e8; color: #526071; }
     a { color: #0a7f7d; }
