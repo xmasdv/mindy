@@ -649,6 +649,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const trashPath = resolvedFolders(accountId).find((f) => f.role === "trash")?.path ?? null;
       // Like the backend: with no known Trash nothing is deleted or hidden.
       if (command === "delete_messages" && !trashPath) throw "special-folder-missing:trash";
+      if (command === "delete_messages" && folder === trashPath && args.allowPermanent !== true) throw "confirm-permanent-delete";
       const outcome = command === "delete_messages" ? (folder === trashPath ? "deleted" : "trashed") : null;
       const target = command === "delete_messages" ? (trashPath as string) : str(args, "target");
       const list = folderMessages(accountId, folder);

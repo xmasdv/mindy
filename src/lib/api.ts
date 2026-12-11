@@ -161,8 +161,9 @@ export const api = {
   moveAcrossAccounts: (sourceAccountId: string, sourceFolder: string, uids: number[], expectedUidValidity: number, targetAccountId: string, targetFolder: string) =>
     call<MoveResult[]>("move_across_accounts", { sourceAccountId, sourceFolder, uids, expectedUidValidity, targetAccountId, targetFolder }),
   /** Resolves to what the server really did: moved to Trash, or removed for good. */
-  deleteMessages: (accountId: string, folder: string, uids: number[]) =>
-    call<DeleteOutcome | null>("delete_messages", { accountId, folder, uids }),
+  /** `allowPermanent` is only true after the user confirmed: without it the server refuses to delete for good. */
+  deleteMessages: (accountId: string, folder: string, uids: number[], allowPermanent = false) =>
+    call<DeleteOutcome | null>("delete_messages", { accountId, folder, uids, allowPermanent }),
   /** Es spam (move to Junk, mark read, $Junk when allowed) or No es spam (back to INBOX, $NotJunk). */
   reportSpam: (accountId: string, folder: string, uids: number[], expectedUidValidity: number, spam: boolean) =>
     call<null>("report_spam", { accountId, folder, uids, expectedUidValidity, spam }),

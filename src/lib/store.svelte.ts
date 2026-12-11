@@ -9,7 +9,7 @@ import { hasCriteria } from "./search-all";
 import { emptyDraft, folderLabel, forwardDraft, isInbox, replyDraft, type ComposeDraft } from "./format";
 import { crossMoveProgress, crossMoveSummary, tallyResults, targetLabel, emptyTally } from "./move-targets";
 import { inOrder } from "./accounts-settings";
-import { deleteToastText, needsPermanentConfirm, resolveOutcome } from "./delete-confirm";
+import { deleteToastText, isConfirmPermanent, needsPermanentConfirm, resolveOutcome } from "./delete-confirm";
 import { spamToastText } from "./spam";
 import { toasts } from "./toast.svelte";
 import { SIGNATURE_UNDO_SECONDS } from "./signatures";
@@ -439,6 +439,7 @@ class MailStore {
     try {
       const list = await api.listFolders(accountId);
       this.folders[accountId] = list;
+      this.dropJunkImageDetails(accountId);
       void this.refreshStatus(
         accountId,
         list.filter((f) => f.selectable).map((f) => f.path).slice(0, 60),
@@ -449,6 +450,25 @@ class MailStore {
       return [];
     } finally {
       this.foldersLoading[accountId] = false;
+    }
+  }
+
+  /**
+   * A body fetched with remote images allowed must not outlive its folder becoming Junk
+   * (a changed mapping or a refreshed list): drop it, and refetch it if it is the open one.
+   */
+  private dropJunkImageDetails(accountId: string) {
+    let reopen = false;
+    for (const [key, detail] of [...this.detailCache]) {
+      const [id, folder] = key.split("\u0000");
+      if (id !== accountId || detail.remoteImages !== "shown" || this.folderRole(id, folder) !== "junk") continue;
+      this.detailCache.delete(key);
+      const loc = this.activeLocation;
+      if (this.detail && loc && key === this.cacheKey(loc.accountId, loc.folder, this.detail.uid)) reopen = true;
+    }
+    if (reopen && this.openUid !== null) {
+      this.detail = null;
+      void this.open(this.openUid);
     }
   }
 
@@ -1097,13 +1117,14 @@ class MailStore {
     const rows = this.pendingDelete;
     this.pendingDelete = null;
     if (!rows?.length) return;
-    if (rows.length === 1) await this.deleteMessage(rows[0]);
-    else await this.deleteRows(rows);
+    if (rows.length === 1) await this.deleteMessage(rows[0], true);
+    else await this.deleteRows(rows, true);
   }
 
   /** Deletes the given rows (moves to Trash, or deletes for good inside Trash). */
-  async deleteRows(rows: number[]) {
+  async deleteRows(rows: number[], allowPermanent = false) {
     const view = this.viewKey();
+    const needConfirm: number[] = [];
     const wasOpen = this.openUid;
     const openIndex = wasOpen === null ? -1 : this.messages.findIndex((m) => this.rowId(m) === wasOpen);
     let deleted = 0;
@@ -1121,7 +1142,7 @@ class MailStore {
       const removed = g.rows.map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
       this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
       try {
-        const result = await this.withRole(g.accountId, () => api.deleteMessages(g.accountId, g.folder, g.uids));
+        const result = await this.withRole(g.accountId, () => (allowPermanent ? api.deleteMessages(g.accountId, g.folder, g.uids, true) : api.deleteMessages(g.accountId, g.folder, g.uids)));
         g.uids.forEach((uid) => this.detailCache.delete(this.cacheKey(g.accountId, g.folder, uid)));
         void this.refreshStatus(g.accountId, [g.folder]);
         deleted += g.uids.length;
@@ -1133,11 +1154,17 @@ class MailStore {
           cancelled = true;
           continue;
         }
+        // The server decided this would delete for good: nothing changed, ask the user.
+        if (isConfirmPermanent(e)) {
+          needConfirm.push(...g.rows);
+          continue;
+        }
         failed += g.uids.length;
         toasts.error(tr(`Could not delete messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron eliminar los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
       }
     }
     if (this.viewKey() === view && wasOpen !== null && this.openUid === null && !this.find(wasOpen)) this.openNeighbour(openIndex);
+    if (needConfirm.length && this.viewKey() === view) this.pendingDelete = needConfirm;
     if (cancelled) toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
     if (deleted) {
       const trashedCount = deleted - permanentCount;
@@ -1378,7 +1405,12 @@ class MailStore {
     if (summary && !defer) summary.seen = true; // optimistic: get_message marks read
 
     const key = this.cacheKey(loc.accountId, loc.folder, uid);
-    const cached = this.detailCache.get(key);
+    let cached = this.detailCache.get(key);
+    // Never serve a body fetched with images allowed for a folder that is Junk now.
+    if (cached && cached.remoteImages === "shown" && this.folderRole(loc.accountId, loc.folder) === "junk") {
+      this.detailCache.delete(key);
+      cached = undefined;
+    }
     if (cached) {
       this.detail = cached;
       this.detailLoading = false;
@@ -1571,7 +1603,7 @@ class MailStore {
     this.total += 1;
   }
 
-  async deleteMessage(row: number) {
+  async deleteMessage(row: number, allowPermanent = false) {
     const m = this.find(row);
     const loc = this.locationOf(m);
     if (!loc || !m || m.cached) return;
@@ -1585,13 +1617,21 @@ class MailStore {
     const removed = this.removeLocal(row, true);
     if (!removed) return;
     try {
-      const result = await this.withRole(loc.accountId, () => api.deleteMessages(loc.accountId, loc.folder, [uid]));
+      const result = await this.withRole(loc.accountId, () => (allowPermanent ? api.deleteMessages(loc.accountId, loc.folder, [uid], true) : api.deleteMessages(loc.accountId, loc.folder, [uid])));
       this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
       void this.refreshStatus(loc.accountId, [loc.folder]);
       const text = deleteToastText(resolveOutcome(result, inTrashNow), 1);
       toasts.success(tr(text.en, text.es));
     } catch (e) {
       this.restoreLocal(view, removed);
+      if (isConfirmPermanent(e)) {
+        this.pendingDelete = [row];
+        return;
+      }
+      if (e instanceof RolePromptCancelled) {
+        toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
+        return;
+      }
       toasts.error(tr(`Could not delete message: ${errorMessage(e)}`, `No se pudo eliminar el mensaje: ${errorMessage(e)}`));
     }
   }

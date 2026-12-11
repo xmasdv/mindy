@@ -922,12 +922,13 @@ pub async fn delete_messages(
     account_id: String,
     folder: String,
     uids: Vec<u32>,
+    allow_permanent: bool,
 ) -> AppResult<imap::DeleteOutcome> {
     let mapping = state.account(&account_id).await?.special_folders;
     let outcome = state
         .with_session_once(&account_id, |s| {
             let (folder, uids, mapping) = (folder.clone(), uids.clone(), mapping.clone());
-            Box::pin(async move { imap::delete_messages(s, &folder, &uids, &mapping).await })
+            Box::pin(async move { imap::delete_messages(s, &folder, &uids, &mapping, allow_permanent).await })
         })
         .await?;
     if let Err(e) = cache.forget_messages(&account_id, &folder, &uids) {

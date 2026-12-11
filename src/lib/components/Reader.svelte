@@ -31,6 +31,8 @@
   });
   const imagesOffered = $derived(canOfferImages(openRole));
   const spam = $derived(spamActions([openRole]));
+  // Defensive: a body fetched with images allowed is never drawn for a Junk folder.
+  const junkImages = $derived(openRole === "junk" && detail?.remoteImages === "shown");
   const senderEmail = $derived(detail?.from[0]?.email ?? "");
   let loadingImages = $state(false);
 
@@ -284,7 +286,7 @@
           {/if}
 
           <div class="body">
-            {#if detail.html.trim() && !showOriginal}
+            {#if detail.html.trim() && !showOriginal && !junkImages}
               <MessageFrame html={detail.html} title={tr(`Message body: ${detail.subject}`, `Contenido del mensaje: ${detail.subject}`)} />
             {:else}
               <pre class="plain">{detail.text}</pre>

@@ -69,7 +69,89 @@ describe("a single permanent delete asks first", () => {
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue("trashed");
     mail.requestDelete(101, true);
     await mail.confirmDelete();
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Trash", [1]);
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Trash", [1], true);
     expect(toasts.success).toHaveBeenCalledWith("Moved to Trash");
+  });
+});
+
+import { isConfirmPermanent } from "./delete-confirm";
+
+describe("the backend decides when a delete is permanent", () => {
+  const msg = (rowId: number, uid: number) =>
+    ({ accountId: "a", folder: "Work", uid, rowId, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
+
+  function seed() {
+    vi.restoreAllMocks();
+    mail.unified = true;
+    mail.current = null;
+    mail.messages = [msg(101, 1), msg(102, 2)];
+    mail.total = 2;
+    mail.selectedRows = [];
+    mail.openUid = null;
+    mail.pendingDelete = null;
+    // No Trash known yet: the user is asked and picks the very folder the messages are in.
+    mail.folders = { a: [{ path: "Work", name: "Work", delimiter: "/", role: null, selectable: true }] };
+    vi.spyOn(mail, "ensureRole").mockImplementation(async () => {
+      mail.folders = { a: [{ path: "Work", name: "Work", delimiter: "/", role: "trash", selectable: true }] };
+      return true;
+    });
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+    vi.spyOn(toasts, "success").mockImplementation(() => 0);
+    vi.spyOn(toasts, "error").mockImplementation(() => 0);
+    vi.spyOn(toasts, "info").mockImplementation(() => 0);
+    return vi.spyOn(api, "deleteMessages").mockImplementation(async (_a, _f, _u, allow) => {
+      if (!allow) throw "confirm-permanent-delete";
+      return "deleted";
+    });
+  }
+
+  it("recognises the typed refusal", () => {
+    expect(isConfirmPermanent("confirm-permanent-delete")).toBe(true);
+    expect(isConfirmPermanent(new Error("confirm-permanent-delete"))).toBe(true);
+    expect(isConfirmPermanent("Mail server error: no")).toBe(false);
+  });
+
+  it("single: source chosen as Trash mid-delete asks, cancel makes no second call", async () => {
+    const del = seed();
+    mail.requestDelete(101, true);
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101]));
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Work", [1]);
+    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102]);
+    mail.pendingDelete = null; // Cancel
+    await Promise.resolve();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(toasts.error).not.toHaveBeenCalled();
+  });
+
+  it("single: confirming calls again with permission", async () => {
+    const del = seed();
+    mail.requestDelete(101, true);
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101]));
+    await mail.confirmDelete();
+    expect(del).toHaveBeenLastCalledWith("a", "Work", [1], true);
+    expect(mail.messages.map((m) => m.rowId)).toEqual([102]);
+  });
+
+  it("bulk: same flow, cancel makes no second call and keeps every message", async () => {
+    const del = seed();
+    mail.selectedRows = [101, 102];
+    mail.requestDelete();
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101, 102]));
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Work", [1, 2]);
+    expect(mail.messages.map((m) => m.rowId)).toEqual([101, 102]);
+    mail.pendingDelete = null;
+    await Promise.resolve();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(toasts.success).not.toHaveBeenCalled();
+  });
+
+  it("bulk: confirming calls again with permission", async () => {
+    const del = seed();
+    mail.selectedRows = [101, 102];
+    mail.requestDelete();
+    await vi.waitFor(() => expect(mail.pendingDelete).toEqual([101, 102]));
+    await mail.confirmDelete();
+    expect(del).toHaveBeenLastCalledWith("a", "Work", [1, 2], true);
+    expect(mail.messages).toHaveLength(0);
   });
 });

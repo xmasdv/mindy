@@ -1704,8 +1704,9 @@ pub async fn delete_messages(
     folder: &str,
     uids: &[u32],
     mapping: &crate::model::SpecialFolders,
+    allow_permanent: bool,
 ) -> AppResult<DeleteOutcome> {
-    delete_messages_on(session, folder, uids, mapping).await
+    delete_messages_on(session, folder, uids, mapping, allow_permanent).await
 }
 
 pub async fn delete_messages_on<S: crate::drafts::Stream>(
@@ -1713,6 +1714,7 @@ pub async fn delete_messages_on<S: crate::drafts::Stream>(
     folder: &str,
     uids: &[u32],
     mapping: &crate::model::SpecialFolders,
+    allow_permanent: bool,
 ) -> AppResult<DeleteOutcome> {
     let set = uid_set(uids)?;
     // A contested source is refused before anything is listed or selected; the
@@ -1724,6 +1726,10 @@ pub async fn delete_messages_on<S: crate::drafts::Stream>(
     match delete_plan(&folders, folder)? {
         DeletePlan::MoveTo(trash) => move_messages_on(session, folder, uids, &trash).await.map(|()| DeleteOutcome::Trashed),
         DeletePlan::ExpungeInPlace => {
+            // Deleting for good needs the user's explicit say-so, decided here and not in the interface.
+            if !allow_permanent {
+                return Err(AppError::ConfirmPermanent);
+            }
             if !session.capabilities().await?.has_str("UIDPLUS") {
                 return Err(AppError::Imap(NO_UIDPLUS_DELETE.into()));
             }
@@ -1742,28 +1748,41 @@ pub enum SpamStep {
 
 /// Whether the selected mailbox lets clients set the `$Junk` / `$NotJunk`
 /// keywords: PERMANENTFLAGS lists them or `\*` (any new keyword).
-pub fn allows_junk_keywords(permanent: &[Flag<'_>]) -> bool {
-    permanent.iter().any(|f| match f {
-        Flag::MayCreate => true,
-        Flag::Custom(name) => name.eq_ignore_ascii_case("$Junk") || name.eq_ignore_ascii_case("$NotJunk"),
-        _ => false,
-    })
+pub fn allows_junk_keywords(permanent: &[Flag<'_>]) -> JunkKeywords {
+    let wildcard = permanent.iter().any(|f| matches!(f, Flag::MayCreate));
+    let listed = |keyword: &str| permanent.iter().any(|f| matches!(f, Flag::Custom(name) if name.eq_ignore_ascii_case(keyword)));
+    JunkKeywords { junk: wildcard || listed("$Junk"), not_junk: wildcard || listed("$NotJunk") }
+}
+
+/// Which of the two keywords the mailbox lets us store, each decided on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JunkKeywords {
+    pub junk: bool,
+    pub not_junk: bool,
+}
+
+impl JunkKeywords {
+    pub const NONE: JunkKeywords = JunkKeywords { junk: false, not_junk: false };
+    pub const ALL: JunkKeywords = JunkKeywords { junk: true, not_junk: true };
 }
 
 /// The steps that report `set` as spam (`spam`) or as not spam, in order:
 /// spam marks the messages read, then (only when the mailbox allows the
 /// keywords) adds `$Junk` and removes `$NotJunk`; not-spam does the inverse and
 /// leaves `\Seen` alone. The move always comes last, after every flag change.
-pub fn spam_plan(set: &str, spam: bool, keywords_allowed: bool) -> Vec<SpamStep> {
+pub fn spam_plan(set: &str, spam: bool, keywords: JunkKeywords) -> Vec<SpamStep> {
     let store = |op: &str, flag: &str| SpamStep::Store(format!("UID STORE {set} {op} ({flag})"));
     let mut steps = Vec::new();
     if spam {
         steps.push(store("+FLAGS.SILENT", "\\Seen"));
     }
-    if keywords_allowed {
-        let (add, remove) = if spam { ("$Junk", "$NotJunk") } else { ("$NotJunk", "$Junk") };
-        steps.push(store("+FLAGS.SILENT", add));
-        steps.push(store("-FLAGS.SILENT", remove));
+    // Each keyword is stored only when PERMANENTFLAGS allows that very keyword (or \*).
+    let (add, remove) = if spam { (("$Junk", keywords.junk), ("$NotJunk", keywords.not_junk)) } else { (("$NotJunk", keywords.not_junk), ("$Junk", keywords.junk)) };
+    if add.1 {
+        steps.push(store("+FLAGS.SILENT", add.0));
+    }
+    if remove.1 {
+        steps.push(store("-FLAGS.SILENT", remove.0));
     }
     steps.push(SpamStep::Move);
     steps
@@ -2304,6 +2323,10 @@ mod special_folder_tests {
     }
 
     async fn delete_transcript_in(folder: &str, caps: &str, list: &str, mapping: &SpecialFolders) -> (AppResult<()>, Vec<String>) {
+        delete_transcript_perm(folder, caps, list, mapping, true).await
+    }
+
+    async fn delete_transcript_perm(folder: &str, caps: &str, list: &str, mapping: &SpecialFolders, allow_permanent: bool) -> (AppResult<()>, Vec<String>) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let (client, server) = tokio::io::duplex(4096);
         let (caps, list) = (caps.to_owned(), list.to_owned());
@@ -2326,7 +2349,7 @@ mod special_folder_tests {
             commands
         });
         let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = delete_messages_on(&mut session, folder, &[4, 5], mapping).await.map(|_| ());
+        let result = delete_messages_on(&mut session, folder, &[4, 5], mapping, allow_permanent).await.map(|_| ());
         drop(session);
         let mut commands = server.await.unwrap();
         assert!(commands.remove(0).starts_with("LOGIN "));
@@ -2357,6 +2380,24 @@ mod special_folder_tests {
         assert!(result.is_ok(), "{result:?}");
         let tail: Vec<&str> = commands.iter().skip_while(|c| !c.starts_with("SELECT")).map(String::as_str).collect();
         assert_eq!(tail, ["SELECT \"INBOX\"", "UID COPY 4,5 \"Basura vieja\"", "UID STORE 4,5 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 4,5"]);
+    }
+
+    #[tokio::test]
+    async fn permanent_delete_without_permission_is_refused_and_changes_nothing() {
+        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let (result, commands) = delete_transcript_perm("Trash", "MOVE UIDPLUS", list, &SpecialFolders::default(), false).await;
+        assert!(matches!(result, Err(AppError::ConfirmPermanent)), "{result:?}");
+        assert_eq!(AppError::ConfirmPermanent.to_string(), "confirm-permanent-delete");
+        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE") || c.contains("MOVE") || c.contains("COPY") || c.starts_with("SELECT")), "{commands:?}");
+        // A mapping that makes the source the Trash is refused the same way.
+        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Basura\"\r\n";
+        let (result, commands) = delete_transcript_perm("Basura", "MOVE UIDPLUS", list, &mapping("trash", "Basura"), false).await;
+        assert!(matches!(result, Err(AppError::ConfirmPermanent)), "{result:?}");
+        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE")), "{commands:?}");
+        // Moving to Trash needs no permission.
+        let (result, commands) = delete_transcript_perm("INBOX", "MOVE UIDPLUS", list, &mapping("trash", "Basura"), false).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert!(commands.iter().any(|c| c.starts_with("UID MOVE 4,5")), "{commands:?}");
     }
 
     #[tokio::test]
@@ -2572,11 +2613,13 @@ mod special_folder_tests {
     #[test]
     fn junk_keywords_need_permanentflags_with_them_or_a_wildcard() {
         use async_imap::types::Flag;
-        assert!(!allows_junk_keywords(&[]));
-        assert!(!allows_junk_keywords(&[Flag::Seen, Flag::Flagged, Flag::Custom("$Forwarded".into())]));
-        assert!(allows_junk_keywords(&[Flag::Seen, Flag::Custom("$Junk".into())]));
-        assert!(allows_junk_keywords(&[Flag::Custom("$NotJunk".into())]));
-        assert!(allows_junk_keywords(&[Flag::Seen, Flag::MayCreate]));
+        let kw = |junk, not_junk| JunkKeywords { junk, not_junk };
+        assert_eq!(allows_junk_keywords(&[]), JunkKeywords::NONE);
+        assert_eq!(allows_junk_keywords(&[Flag::Seen, Flag::Flagged, Flag::Custom("$Forwarded".into())]), JunkKeywords::NONE);
+        assert_eq!(allows_junk_keywords(&[Flag::Seen, Flag::Custom("$Junk".into())]), kw(true, false));
+        assert_eq!(allows_junk_keywords(&[Flag::Custom("$NotJunk".into())]), kw(false, true));
+        assert_eq!(allows_junk_keywords(&[Flag::Custom("$junk".into()), Flag::Custom("$notjunk".into())]), JunkKeywords::ALL);
+        assert_eq!(allows_junk_keywords(&[Flag::Seen, Flag::MayCreate]), JunkKeywords::ALL);
     }
 
     #[test]
@@ -2584,7 +2627,7 @@ mod special_folder_tests {
         use SpamStep::{Move, Store};
         let st = |c: &str| Store(c.to_owned());
         assert_eq!(
-            spam_plan("4,5", true, true),
+            spam_plan("4,5", true, JunkKeywords::ALL),
             [
                 st("UID STORE 4,5 +FLAGS.SILENT (\\Seen)"),
                 st("UID STORE 4,5 +FLAGS.SILENT ($Junk)"),
@@ -2592,12 +2635,20 @@ mod special_folder_tests {
                 Move
             ]
         );
-        assert_eq!(spam_plan("4,5", true, false), [st("UID STORE 4,5 +FLAGS.SILENT (\\Seen)"), Move]);
+        assert_eq!(spam_plan("4,5", true, JunkKeywords::NONE), [st("UID STORE 4,5 +FLAGS.SILENT (\\Seen)"), Move]);
         assert_eq!(
-            spam_plan("4", false, true),
+            spam_plan("4", false, JunkKeywords::ALL),
             [st("UID STORE 4 +FLAGS.SILENT ($NotJunk)"), st("UID STORE 4 -FLAGS.SILENT ($Junk)"), Move]
         );
-        assert_eq!(spam_plan("4", false, false), [Move]);
+        assert_eq!(spam_plan("4", false, JunkKeywords::NONE), [Move]);
+        // Each keyword is gated on its own, in both directions.
+        let only_junk = JunkKeywords { junk: true, not_junk: false };
+        let only_not_junk = JunkKeywords { junk: false, not_junk: true };
+        let seen = st("UID STORE 4 +FLAGS.SILENT (\\Seen)");
+        assert_eq!(spam_plan("4", true, only_junk), [seen.clone(), st("UID STORE 4 +FLAGS.SILENT ($Junk)"), Move]);
+        assert_eq!(spam_plan("4", true, only_not_junk), [seen, st("UID STORE 4 -FLAGS.SILENT ($NotJunk)"), Move]);
+        assert_eq!(spam_plan("4", false, only_junk), [st("UID STORE 4 -FLAGS.SILENT ($Junk)"), Move]);
+        assert_eq!(spam_plan("4", false, only_not_junk), [st("UID STORE 4 +FLAGS.SILENT ($NotJunk)"), Move]);
     }
 
     #[test]
@@ -2658,7 +2709,12 @@ mod special_folder_tests {
         let (result, commands) = spam_transcript("* OK [PERMANENTFLAGS (\\Seen $NotJunk)] flags\r\n", false, 7).await;
         assert!(result.is_ok(), "{result:?}");
         let stores: Vec<&str> = commands.iter().filter(|c| c.starts_with("UID ")).map(String::as_str).collect();
-        assert_eq!(stores, ["UID STORE 4,5 +FLAGS.SILENT ($NotJunk)", "UID STORE 4,5 -FLAGS.SILENT ($Junk)", "UID MOVE 4,5 \"INBOX\""]);
+        // Only $NotJunk is advertised: $Junk is not touched.
+        assert_eq!(stores, ["UID STORE 4,5 +FLAGS.SILENT ($NotJunk)", "UID MOVE 4,5 \"INBOX\""]);
+        let (result, commands) = spam_transcript("* OK [PERMANENTFLAGS (\\Seen $Junk)] flags\r\n", true, 7).await;
+        assert!(result.is_ok(), "{result:?}");
+        let stores: Vec<&str> = commands.iter().filter(|c| c.starts_with("UID ")).map(String::as_str).collect();
+        assert_eq!(stores, ["UID STORE 4,5 +FLAGS.SILENT (\\Seen)", "UID STORE 4,5 +FLAGS.SILENT ($Junk)", "UID MOVE 4,5 \"Junk\""]);
     }
 
     #[tokio::test]

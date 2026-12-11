@@ -97,7 +97,7 @@ describe("bulk delete inside Trash", () => {
     mail.selectedRows = [101, 102];
     mail.requestDelete();
     await mail.confirmDelete();
-    expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 2]);
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 2], true);
     expect(mail.pendingDelete).toBeNull();
     expect(toasts.success).toHaveBeenCalledWith("2 messages deleted permanently");
   });
