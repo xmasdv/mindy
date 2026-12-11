@@ -48,7 +48,9 @@
     align-items: center;
     flex-wrap: nowrap;
     gap: 2px;
-    padding: var(--space-1) var(--space-2);
+    height: 48px;
+    flex: none;
+    padding: 0 var(--space-2);
     font-size: var(--text-sm);
   }
   .count {
@@ -83,7 +85,7 @@
     outline-offset: -2px;
   }
   .tb:disabled {
-    opacity: 0.45;
+    color: var(--text-disabled);
   }
   .tb.danger:hover:not(:disabled) {
     color: var(--status-danger);

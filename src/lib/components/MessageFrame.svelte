@@ -30,10 +30,10 @@
     img:not([src]), img[src=""] { display: none; }
     table { max-width: 100%; }
     pre, code { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; font-size: 13px; white-space: pre-wrap; }
-    blockquote { margin: 8px 0; padding: 0 0 0 12px; border-left: 3px solid #d8d2c7; color: #526071; }
+    blockquote { margin: 8px 0; padding: 0 0 0 12px; border-left: 3px solid #dfe3e8; color: #526071; }
     a { color: #0a7f7d; }
     a:hover { text-decoration-thickness: 2px; }
-    hr { border: 0; border-top: 1px solid #e9e4da; }
+    hr { border: 0; border-top: 1px solid #eceff3; }
   `;
 
   const srcdoc = $derived(

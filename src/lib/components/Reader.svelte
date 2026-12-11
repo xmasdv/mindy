@@ -15,6 +15,7 @@
   import type { AttachmentInfo } from "#lib/types";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
+  import InlineComposer from "./InlineComposer.svelte";
   import { avatarHue, initials } from "#lib/reader-avatar";
 
   const detail = $derived(mail.detail);
@@ -212,6 +213,8 @@
             </div>
           </div>
 
+          <InlineComposer />
+
           {#if detail.attachments.length}
             <ul class="attachments" aria-label={tr("Attachments", "Archivos adjuntos")}>
               {#each detail.attachments as a (a.index)}
@@ -220,7 +223,7 @@
                   role="group"
                   aria-label={a.filename}
                   tabindex="0"
-                  title={tr("Double-click to open", "Doble clic para abrir")}
+                  title={tr("Double-click or use Open", "Doble clic o usa Abrir")}
                   ondblclick={() => void openAtt(a)}
                   onkeydown={(e) => { if (chipKeyOpens(e)) { e.preventDefault(); void openAtt(a); } }}
                   oncontextmenu={(e) => showChipMenu(e, a)}
@@ -228,6 +231,9 @@
                   <Icon name="paperclip" size={14} />
                   <span class="att-name" title={a.filename}>{a.filename || tr("attachment", "archivo adjunto")}</span>
                   <span class="att-size num">{formatSize(a.size)}</span>
+                  <button class="icon-btn small" type="button" aria-label={tr(`Open ${a.filename}`, `Abrir ${a.filename}`)} title={tr("Open", "Abrir")} onclick={() => void openAtt(a)}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
+                  </button>
                   <button class="icon-btn small" type="button" aria-label={tr(`Save ${a.filename}`, `Guardar ${a.filename}`)} title={tr("Save…", "Guardar…")} disabled={saving === a.index} onclick={() => save(a.index)}>
                     {#if saving === a.index}<span class="spinner"></span>{:else}<Icon name="download" size={14} />{/if}
                   </button>

@@ -139,10 +139,12 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: 5px 8px 5px 2px;
+    min-height: 32px;
+    padding: 0 8px 0 2px;
     border: 0;
     background: transparent;
     color: var(--nav-text);
+    font-size: var(--text-body);
     text-align: start;
   }
   .label :global(svg) {
@@ -164,8 +166,8 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: 26px;
-    height: 26px;
+    width: 28px;
+    height: 28px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;

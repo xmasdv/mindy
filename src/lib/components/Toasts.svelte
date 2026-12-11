@@ -14,6 +14,9 @@
     >
       <Icon name={toast.kind === "error" ? "alert" : toast.kind === "success" ? "check" : "mail"} size={16} />
       <span class="msg">{toast.message}</span>
+      {#if toast.action}
+        <button class="action" type="button" onclick={toast.action.run}>{toast.action.label}</button>
+      {/if}
       <button class="close" type="button" aria-label={tr("Dismiss", "Descartar")} onclick={() => toasts.dismiss(toast.id)}>
         <Icon name="x" size={14} />
       </button>
@@ -62,6 +65,23 @@
     flex: 1;
     overflow-wrap: anywhere;
     color: var(--text-primary);
+  }
+  .action {
+    flex: none;
+    align-self: center;
+    padding: 2px 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-link);
+    font-weight: 600;
+    font-size: var(--text-md);
+  }
+  .action:hover {
+    background: var(--action-quiet-hover);
+  }
+  .action:focus-visible {
+    outline: 2px solid var(--border-focus);
   }
   .close {
     display: grid;

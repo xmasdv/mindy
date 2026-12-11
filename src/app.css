@@ -7,9 +7,9 @@
   --brand-teal-600: #0a7f7d;
   --brand-teal-500: #0ea5a4;
   --energy-blue-600: #2563eb;
-  --warm-canvas: #fffdf9;
-  --warm-surface: #f7f4ed;
-  --warm-line: #d8d2c7;
+  --warm-canvas: #ffffff;
+  --warm-surface: #f7f8fa;
+  --warm-line: #dfe3e8;
   --ink-900: #172033;
   --ink-600: #526071;
 
@@ -40,6 +40,10 @@
   --text-lg: 15px;
   --text-xl: 18px;
   --text-2xl: 24px;
+  /* Reading scale: list rows and reader body share 14px; preview is one step down. */
+  --text-body: 14px;
+  --text-preview: 13px;
+  --text-subject: 21px;
 
   /* Motion */
   --ease: cubic-bezier(0.2, 0, 0, 1);
@@ -55,18 +59,19 @@
   --surface-base: var(--warm-canvas);
   --surface-subtle: var(--warm-surface);
   --surface-raised: #ffffff;
-  --surface-sunken: #efebe2;
+  --surface-sunken: #f1f3f6;
   --surface-overlay: #ffffff;
 
   --text-primary: var(--ink-900);
   --text-secondary: var(--ink-600);
-  --text-disabled: #5b6678; /* hints and placeholders: AA (>= 4.5:1) on every light surface */
+  --text-disabled: #5b6678; /* AA (>= 4.5:1) on every light surface */
+  --text-placeholder: #5b6678;
   --text-inverse: var(--warm-canvas);
   --text-link: #086b69; /* teal-600 darkened: AA on warm-surface as well as warm-canvas */
 
-  --border-subtle: #e9e4da;
+  --border-subtle: #eceff3;
   --border-default: var(--warm-line);
-  --border-strong: #a9a194;
+  --border-strong: #a3aab5;
   --border-focus: var(--energy-blue-600);
 
   --action-primary: var(--brand-teal-600);
@@ -80,8 +85,8 @@
   --selection-hover: rgba(23, 32, 51, 0.04);
   --selection-active: rgba(10, 127, 125, 0.16);
   --selection-edge: var(--brand-teal-600);
-  --selection-open: rgba(37, 99, 235, 0.2);
-  --selection-open-hover: rgba(37, 99, 235, 0.26);
+  --selection-open: rgba(10, 127, 125, 0.14); /* same hue as the edge */
+  --selection-open-hover: rgba(10, 127, 125, 0.2);
 
   --status-danger: #b42318;
   --status-danger-bg: #fef3f2;
@@ -96,8 +101,6 @@
   --status-warning-bg: #fffaeb;
 
   --data-unread: var(--brand-teal-600);
-  --unread-surface: rgba(10, 127, 125, 0.09);
-  --unread-surface-hover: rgba(10, 127, 125, 0.14);
   --data-flagged: #b54708;
 
   --overlay-scrim: rgba(5, 27, 64, 0.32);
@@ -106,7 +109,8 @@
 
   /* Sidebar (light: warm surface with ink text; dark theme overrides) */
   --nav-bg: var(--warm-surface);
-  --nav-bg-rail: #efebe2;
+  --nav-bg-rail: #f1f3f6;
+  --nav-rail-width: 48px;
   --nav-text: var(--ink-900);
   --nav-text-secondary: var(--ink-600);
   --nav-hover: rgba(23, 32, 51, 0.05);
@@ -140,7 +144,8 @@
 
     --text-primary: #e6ebf2;
     --text-secondary: #a0aec2;
-    --text-disabled: #5f6c80;
+    --text-disabled: #8592a6; /* AA (>= 4.5:1) on every dark surface */
+    --text-placeholder: #8e9bb0;
     --text-inverse: #051b40;
     --text-link: #3cc9c7;
 
@@ -160,8 +165,8 @@
     --selection-hover: rgba(230, 235, 242, 0.04);
     --selection-active: rgba(14, 165, 164, 0.22);
     --selection-edge: var(--brand-teal-500);
-    --selection-open: rgba(96, 140, 255, 0.3);
-    --selection-open-hover: rgba(96, 140, 255, 0.36);
+    --selection-open: rgba(14, 165, 164, 0.22);
+    --selection-open-hover: rgba(14, 165, 164, 0.28);
 
     --status-danger: #ff8a80;
     --status-danger-bg: rgba(240, 68, 56, 0.14);
@@ -176,8 +181,6 @@
     --status-warning-bg: rgba(247, 144, 9, 0.12);
 
     --data-unread: #3cc9c7;
-    --unread-surface: rgba(60, 201, 199, 0.11);
-    --unread-surface-hover: rgba(60, 201, 199, 0.17);
     --data-flagged: #f5b544;
 
     --overlay-scrim: rgba(2, 8, 20, 0.6);
@@ -311,7 +314,8 @@ button {
 }
 .btn:disabled {
   color: var(--text-disabled);
-  opacity: 0.8;
+  background: var(--surface-sunken);
+  border-color: var(--border-subtle);
 }
 .btn.primary {
   background: var(--action-primary);
@@ -323,13 +327,19 @@ button {
   border-color: var(--action-primary-hover);
 }
 .btn.primary:disabled {
-  opacity: 0.6;
-  color: var(--action-primary-text);
+  background: var(--surface-sunken);
+  border-color: var(--border-subtle);
+  color: var(--text-disabled);
 }
 .btn.danger {
   background: var(--status-danger);
   border-color: var(--status-danger);
   color: #fff;
+}
+.btn.danger:disabled {
+  background: var(--surface-sunken);
+  border-color: var(--border-subtle);
+  color: var(--text-disabled);
 }
 .btn.danger:hover:not(:disabled) {
   filter: brightness(0.92);
@@ -416,9 +426,8 @@ kbd {
     border-color var(--dur-fast) var(--ease),
     box-shadow var(--dur-fast) var(--ease);
 }
-.input::placeholder,
-.textarea::placeholder {
-  color: var(--text-disabled);
+::placeholder {
+  color: var(--text-placeholder);
 }
 .input:hover,
 .select:hover,
