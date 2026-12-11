@@ -1036,9 +1036,12 @@ class MailStore {
       const message = this.find(row);
       const loc = this.locationOf(message);
       if (!message || message.cached || !loc) continue;
-      let group = groups.find((g) => g.accountId === loc.accountId && g.folder === loc.folder);
       // The generation of the list the row came from (unified rows carry their own).
-      if (!group) groups.push((group = { ...loc, uids: [], rows: [], validity: message.uidValidity ?? (message.accountId ? null : this.listValidity) }));
+      // Rows read under different generations never share a group: each UID is only
+      // ever sent with the generation it was listed under.
+      const validity = message.uidValidity ?? (message.accountId ? null : this.listValidity);
+      let group = groups.find((g) => g.accountId === loc.accountId && g.folder === loc.folder && g.validity === validity);
+      if (!group) groups.push((group = { ...loc, uids: [], rows: [], validity }));
       group.uids.push(message.uid);
       group.rows.push(row);
     }
@@ -1656,6 +1659,16 @@ class MailStore {
    */
   private restoreLocal(view: string, removed: { message: MessageSummary; index: number }, listGen?: number | null) {
     if (listGen !== undefined && !this.unified && this.listValidity !== listGen) return;
+    // Unified rows carry their own generation: when the list now shows that folder under another
+    // one, the old row's UID would mean another message there.
+    if (this.unified && removed.message.accountId) {
+      const old = this.locationOf(removed.message);
+      const moved = this.messages.some((m) => {
+        const loc = this.locationOf(m);
+        return !!old && !!loc && loc.accountId === old.accountId && loc.folder === old.folder && (m.uidValidity ?? null) !== (removed.message.uidValidity ?? null);
+      });
+      if (moved) return;
+    }
     if (this.viewKey() !== view || this.messages.some((m) => this.rowId(m) === this.rowId(removed.message))) return;
     this.messages.splice(Math.min(removed.index, this.messages.length), 0, removed.message);
     this.total += 1;

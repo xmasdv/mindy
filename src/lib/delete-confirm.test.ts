@@ -329,3 +329,57 @@ describe("the (uid, generation) pair is fixed before the first await", () => {
     expect(mail.pendingDelete).toBeNull();
   });
 });
+
+describe("unified views with rows of different generations", () => {
+  const row = (uid: number, rowId: number, uidValidity: number) =>
+    ({ accountId: "a", folder: "Trash", uid, rowId, uidValidity, subject: "s", from: [], to: [], date: null, seen: true, flagged: false, answered: false, size: 0 }) as never;
+
+  function seed() {
+    vi.restoreAllMocks();
+    mail.unified = true;
+    mail.current = null;
+    mail.messages = [];
+    mail.total = 0;
+    mail.selectedRows = [];
+    mail.openUid = null;
+    mail.pendingDelete = null;
+    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+    vi.spyOn(toasts, "success").mockImplementation(() => 0);
+    vi.spyOn(toasts, "error").mockImplementation(() => 0);
+    vi.spyOn(toasts, "info").mockImplementation(() => 0);
+  }
+
+  it("a failed move does not bring back UID 4 (gen 7) into a list that now shows the folder at gen 8", async () => {
+    seed();
+    mail.messages = [row(4, 104, 7)];
+    let fail!: (e: Error) => void;
+    vi.spyOn(api, "moveMessages").mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const move = mail.moveMessage(104, "INBOX");
+    await vi.waitFor(() => expect(api.moveMessages).toHaveBeenCalledTimes(1));
+    mail.messages = [row(9, 109, 8)]; // the search refreshed: gen 8, only UID 9
+    fail(new Error("refused"));
+    await move;
+    expect(mail.messages.map((m) => m.uid)).toEqual([9]);
+
+    const del = vi.spyOn(api, "deleteMessages").mockResolvedValue("deleted");
+    mail.selectedRows = [109];
+    mail.requestDelete();
+    expect(mail.pendingDelete).toEqual([109]);
+    await mail.confirmDelete();
+    expect(del).toHaveBeenCalledExactlyOnceWith("a", "Trash", [9], true, 8);
+    expect(del.mock.calls.some((c) => (c[2] as number[]).includes(4) && c[4] === 8)).toBe(false);
+  });
+
+  it("rows of both generations in one selection are sent in their own calls, never (4, 8)", async () => {
+    seed();
+    mail.messages = [row(4, 104, 7), row(9, 109, 8)];
+    const del = vi.spyOn(api, "deleteMessages").mockResolvedValue("deleted");
+    mail.selectedRows = [104, 109];
+    mail.requestDelete();
+    await mail.confirmDelete();
+    expect(del).toHaveBeenCalledWith("a", "Trash", [4], true, 7);
+    expect(del).toHaveBeenCalledWith("a", "Trash", [9], true, 8);
+    expect(del.mock.calls.some((c) => (c[2] as number[]).includes(4) && c[4] === 8)).toBe(false);
+  });
+});
