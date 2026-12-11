@@ -1693,9 +1693,8 @@ class MailStore {
     this.detail = null;
     this.detailLoading = true;
     try {
-      // Rows of the unified list carry no UIDVALIDITY; folder lists have the server check theirs.
-      const validity = summary?.accountId ? null : this.listValidity;
-      const detail = await api.getMessage(loc.accountId, loc.folder, uid, false, validity);
+      // Every row type sends the generation it was listed under: the server refuses a changed one.
+      const detail = await api.getMessage(loc.accountId, loc.folder, uid, false, generation);
       this.rememberRecipients(loc.accountId, [detail]);
       const listed = this.viewKey() === view ? this.find(row) : undefined;
       // Only a row that still has the generation the fetch started under may fill the cache or be shown.
@@ -1713,10 +1712,21 @@ class MailStore {
       const m = this.viewKey() === view ? this.find(row) : undefined;
       if (m && wasUnread) m.seen = false;
       if (token !== this.detailToken) return;
+      if (isStaleFolder(e) && this.viewKey() === view) {
+        this.staleDetail();
+        return;
+      }
       this.detailError = errorMessage(e);
     } finally {
       if (token === this.detailToken) this.detailLoading = false;
     }
+  }
+
+  /** The server says the open message's folder changed generation: show nothing of it and refresh the list. */
+  private staleDetail() {
+    this.closeReader();
+    toasts.error(tr("The message changed on the server; the list was refreshed.", "El mensaje cambió en el servidor; la lista se actualizó."));
+    void this.refresh();
   }
 
   /** Puts the unread flag back after get_message read the message; false when the server refused. */
@@ -1753,12 +1763,17 @@ class MailStore {
     const generation = this.rowGeneration(openRow);
     const token = ++this.detailToken;
     try {
-      const detail = await api.getMessage(loc.accountId, loc.folder, uid, true);
-      if (generation !== null && this.rowGeneration(this.find(this.openUid)) === generation) {
-        this.detailCache.set(this.cacheKey(loc.accountId, loc.folder, uid, generation), detail);
-      }
-      if (token === this.detailToken) this.detail = detail;
+      const openUid = this.openUid;
+      const detail = await api.getMessage(loc.accountId, loc.folder, uid, true, generation);
+      // Only the same open row, still of the same generation, may be cached or shown.
+      const same = generation !== null && this.openUid === openUid && this.rowGeneration(this.find(openUid)) === generation;
+      if (same) this.detailCache.set(this.cacheKey(loc.accountId, loc.folder, uid, generation), detail);
+      if (same && token === this.detailToken) this.detail = detail;
     } catch (e) {
+      if (isStaleFolder(e) && token === this.detailToken) {
+        this.staleDetail();
+        return;
+      }
       toasts.error(tr(`Could not load images: ${errorMessage(e)}`, `No se pudieron cargar las imágenes: ${errorMessage(e)}`));
     }
   }

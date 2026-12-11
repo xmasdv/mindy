@@ -861,4 +861,68 @@ describe("drag from cached rows and across accounts", () => {
     expect(mail.loadedValidity).toBe(6);
   });
 
+
+  describe("unified reader against a folder that advanced its generation", () => {
+    const stale = "Mail server error: The folder changed on the server; refresh the list and try again";
+    const unifiedPage = (validity: number) => ({
+      messages: [{ ...row("a", "INBOX", 7, 0), rowId: undefined, seen: true, uidValidity: validity }],
+      total: 1, cursor: null, failures: [],
+    }) as never;
+    const setup = async () => {
+      (mail as unknown as { detailCache: Map<string, unknown> }).detailCache.clear();
+      mail.closeReader();
+      mail.accounts = [{ id: "a", email: "a@x" }] as never;
+      vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+      vi.spyOn(api, "folderStatus").mockResolvedValue([]);
+      const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(unifiedPage(5));
+      await mail.selectUnified("all");
+      vi.spyOn(toasts, "error").mockImplementation(() => 0);
+      return list;
+    };
+
+    it("open sends the row's generation, shows no body when refused, refreshes and closes the reader", async () => {
+      const list = await setup();
+      const get = vi.spyOn(api, "getMessage").mockImplementation(async (_a, _f, _u, _img, expected) => {
+        if (expected === 5) throw stale; // the backend has advanced to 6
+        return { uid: 7, subject: "new", from: [], to: [], cc: [], replyTo: [], attachments: [] } as never;
+      });
+      list.mockResolvedValue(unifiedPage(6));
+      await mail.open(mail.rowId(mail.messages[0]));
+      expect(get).toHaveBeenCalledExactlyOnceWith("a", "INBOX", 7, false, 5);
+      expect(mail.detail).toBeNull();
+      expect(mail.openUid).toBeNull();
+      expect(toasts.error).toHaveBeenCalledWith("The message changed on the server; the list was refreshed.");
+      await vi.waitFor(() => expect(mail.messages[0].uidValidity).toBe(6));
+    });
+
+    it("showRemoteImages sends the generation and a refusal refreshes without showing a body", async () => {
+      const list = await setup();
+      const get = vi.spyOn(api, "getMessage").mockResolvedValueOnce({ uid: 7, subject: "old", from: [], to: [], cc: [], replyTo: [], attachments: [], remoteImages: "blocked" } as never);
+      await mail.open(mail.rowId(mail.messages[0]));
+      expect(mail.detail?.subject).toBe("old");
+      get.mockRejectedValueOnce(stale);
+      list.mockResolvedValue(unifiedPage(6));
+      await mail.showRemoteImages();
+      expect(get).toHaveBeenLastCalledWith("a", "INBOX", 7, true, 5);
+      expect(mail.detail).toBeNull();
+      expect(mail.openUid).toBeNull();
+      await vi.waitFor(() => expect(mail.messages[0].uidValidity).toBe(6));
+    });
+
+    it("a showRemoteImages response for a row that changed generation meanwhile is neither shown nor cached", async () => {
+      const list = await setup();
+      const get = vi.spyOn(api, "getMessage").mockResolvedValueOnce({ uid: 7, subject: "old", from: [], to: [], cc: [], replyTo: [], attachments: [] } as never);
+      await mail.open(mail.rowId(mail.messages[0]));
+      let release!: (v: never) => void;
+      get.mockImplementationOnce(() => new Promise((r) => { release = r as never; }));
+      expect(mail.detail?.subject).toBe("old");
+      const pending = mail.showRemoteImages();
+      list.mockResolvedValue(unifiedPage(6));
+      await mail.loadList();
+      release({ uid: 7, subject: "late old", from: [], to: [], cc: [], replyTo: [], attachments: [] } as never);
+      await pending;
+      expect(mail.detail?.subject).not.toBe("late old");
+    });
+  });
+
 });

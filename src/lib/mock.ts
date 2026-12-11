@@ -590,6 +590,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "get_message":
     case "get_print_message": {
+      if (command === "get_message" && typeof args.expectedUidValidity === "number" && args.expectedUidValidity !== MOCK_UID_VALIDITY) throw "The folder changed on the server; refresh the list and try again";
       const m = folderMessages(str(args, "accountId"), str(args, "folder")).find((x) => x.uid === args.uid);
       if (!m) throw "Message not found";
       if (command === "get_message") m.seen = true;
