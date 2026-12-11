@@ -8,6 +8,7 @@ import type {
   Identity,
   FlagName,
   Folder,
+  FolderSnapshot,
   FolderStatus,
   GeneralSettings,
   MailChangedEvent,
@@ -38,6 +39,8 @@ import type {
   UnifiedPage,
   SearchFilters,
   SearchScope,
+  SpecialFolders,
+  SpecialFoldersInfo,
 } from "./types";
 
 export const PAGE_SIZE = 50;
@@ -88,9 +91,20 @@ export const api = {
   reorderAccounts: (ids: string[]) => call<Account[]>("reorder_accounts", { ids }),
   removeAccount: (accountId: string) => call<null>("remove_account", { accountId }),
   listFolders: (accountId: string) => call<Folder[]>("list_folders", { accountId }),
+  getSpecialFolders: (accountId: string) => call<SpecialFoldersInfo>("get_special_folders", { accountId }),
+  /** Saves the manual special-folder mapping; a role left out is automatic. */
+  setSpecialFolders: (accountId: string, mapping: SpecialFolders) => call<null>("set_special_folders", { accountId, mapping }),
   createFolder: (accountId: string, name: string) => call<null>("create_folder", { accountId, name }),
   renameFolder: (accountId: string, folder: string, name: string) => call<null>("rename_folder", { accountId, folder, name }),
   deleteFolder: (accountId: string, folder: string) => call<null>("delete_folder", { accountId, folder }),
+  moveFolder: (accountId: string, folder: string, parent: string | null) => call<null>("move_folder", { accountId, folder, parent }),
+  /** Permanently deletes every message of a Trash or Junk folder; returns how many. */
+  /** The count and UIDVALIDITY the "empty folder" confirmation is bound to. */
+  folderSnapshot: (accountId: string, folder: string) => call<FolderSnapshot>("folder_snapshot", { accountId, folder }),
+  /** `expectedUidValidity` is required: the server refuses when the folder is not the one confirmed. */
+  emptyFolder: (accountId: string, folder: string, expectedUidValidity: number) =>
+    call<number>("empty_folder", { accountId, folder, expectedUidValidity }),
+  markFolderRead: (accountId: string, folder: string) => call<number>("mark_folder_read", { accountId, folder }),
   listMessages: (accountId: string, folder: string, page: number, pageSize = PAGE_SIZE) =>
     call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
   /** Headers kept in the encrypted local index; empty when it is off or the folder was never opened. */

@@ -7,6 +7,7 @@
   import SettingsDialog from "#lib/components/SettingsDialog.svelte";
   import CreateRuleDialog from "#lib/components/CreateRuleDialog.svelte";
   import Sidebar from "#lib/components/Sidebar.svelte";
+  import SpecialFoldersDialog from "#lib/components/SpecialFoldersDialog.svelte";
   import Toasts from "#lib/components/Toasts.svelte";
   import Welcome from "#lib/components/Welcome.svelte";
   import ShortcutsDialog from "#lib/components/ShortcutsDialog.svelte";
@@ -271,6 +272,12 @@
 {#if mail.compose}
   {#key mail.compose}
     <Composer draft={mail.compose} />
+  {/key}
+{/if}
+
+{#if mail.specialDialog}
+  {#key mail.specialDialog}
+    <SpecialFoldersDialog accountId={mail.specialDialog.accountId} focus={mail.specialDialog.focus} asking={mail.specialDialog.asking} onclose={(saved) => mail.closeSpecialFolders(saved)} />
   {/key}
 {/if}
 

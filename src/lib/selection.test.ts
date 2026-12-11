@@ -168,14 +168,15 @@ describe("shared selection actions", () => {
       a: [{ path: "A special", name: "A", delimiter: null, role, selectable: true }],
       b: [{ path: "named like a target", name: "Archive", delimiter: null, role: null, selectable: true }],
     };
+    const ask = vi.spyOn(mail, "askForRole").mockResolvedValue(false);
     mail.selectedRows = [101, 102];
     await mail.moveToSpecial(role);
+    // The user is asked which folder it is; cancelling leaves that account's mail untouched.
+    expect(ask).toHaveBeenCalledExactlyOnceWith("b", role);
     expect(move).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1], "A special");
     expect(mail.messages.map((m) => m.rowId)).toEqual([102, 103, 104]);
     expect(mail.selectedRows).toEqual([102]);
     expect(mail.total).toBe(3);
-    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("b"));
-    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("folder"));
   });
 
   it("reports folder discovery failure distinctly without moving or changing the selection", async () => {
@@ -281,6 +282,7 @@ describe("open the next message after removing the open one", () => {
     mail.total = 3;
     mail.openUid = 2;
     const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openUid = row; });
+    mail.folders = { ...mail.folders, a: [...(mail.folders.a ?? []), { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
     await mail.deleteMessage(2);
     expect(open).toHaveBeenCalledExactlyOnceWith(3);
@@ -296,6 +298,7 @@ describe("open the next message after removing the open one", () => {
     mail.total = 2;
     mail.openUid = 2;
     const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openUid = row; });
+    mail.folders = { ...mail.folders, a: [...(mail.folders.a ?? []), { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
     await mail.deleteMessage(2);
     expect(open).toHaveBeenCalledExactlyOnceWith(1);
@@ -372,6 +375,7 @@ describe("quick filters and list keys", () => {
     await mail.setRowsFlagged([1, 4], true);
     expect(flag).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 4], "flagged", true);
     expect(mail.messages.map((m) => m.flagged)).toEqual([true, true, true, true]);
+    mail.folders = { ...mail.folders, a: [...(mail.folders.a ?? []), { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
     await mail.deleteRows([1, 2]);
     expect(del).toHaveBeenCalledExactlyOnceWith("a", "INBOX", [1, 2]);

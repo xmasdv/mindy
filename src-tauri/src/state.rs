@@ -153,6 +153,18 @@ impl AppState {
         Ok(())
     }
 
+    /// Saves the account's manual special-folder mapping (`None` per role =
+    /// automatic). Unknown accounts are refused and nothing is written.
+    pub async fn set_special_folders(&self, account_id: &str, mapping: crate::model::SpecialFolders) -> AppResult<()> {
+        mapping.ensure_distinct()?;
+        let mut accounts = self.accounts.lock().await;
+        let mut next = accounts.clone();
+        next.iter_mut().find(|a| a.id == account_id).ok_or(AppError::AccountNotFound)?.special_folders = mapping;
+        self.store.save(&next)?;
+        *accounts = next;
+        Ok(())
+    }
+
     /// Applies an edit to an account. When anything a login depends on
     /// changes, `verify` (a real connection test with the new settings and
     /// the new or stored password) must succeed first; if it fails, neither
@@ -207,6 +219,7 @@ impl AppState {
             }
             updated.credential_version = current.credential_version;
             updated.check_minutes = current.check_minutes;
+            updated.special_folders = current.special_folders.clone();
             let mut new_key = None;
             if let Some(new_secret) = &password {
                 updated.credential_version = current.credential_version + 1;
@@ -445,7 +458,7 @@ mod tests {
             imap: ServerConfig { host: "imap.example.com".into(), port: 993, security: Security::Tls },
             smtp: ServerConfig { host: "smtp.example.com".into(), port: 465, security: Security::Tls },
             auth: AuthMethod::Password,
-            check_minutes: None, credential_version: 0,
+            check_minutes: None, special_folders: Default::default(), credential_version: 0,
         }
     }
 
@@ -509,6 +522,27 @@ mod tests {
 
         state.set_check_minutes("a1", None).await.unwrap();
         assert_eq!(state.account("a1").await.unwrap().check_minutes, None);
+    }
+
+    #[tokio::test]
+    async fn special_folder_mapping_persists_and_unknown_account_changes_nothing() {
+        let dir = TempDir::new();
+        let (state, _memory) = state(&dir);
+        state.add_account(account("a1", "ana@example.com"), "pw").await.unwrap();
+        let mut mapping = crate::model::SpecialFolders::default();
+        assert!(mapping.set("trash", Some("Basura".into())));
+        state.set_special_folders("a1", mapping.clone()).await.unwrap();
+        assert_eq!(state.account("a1").await.unwrap().special_folders, mapping);
+        assert_eq!(AccountStore::new(&dir.0).load().unwrap()[0].special_folders, mapping);
+        let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
+        assert!(matches!(state.set_special_folders("zz", Default::default()).await, Err(AppError::AccountNotFound)));
+        // One folder for two roles is refused and the stored mapping stays as it was.
+        let mut twice = mapping.clone();
+        assert!(twice.set("drafts", Some("Basura".into())));
+        let err = state.set_special_folders("a1", twice).await.unwrap_err();
+        assert!(matches!(err, AppError::Invalid(ref m) if m.contains("Basura") && m.contains("more than one role")), "{err}");
+        assert_eq!(state.account("a1").await.unwrap().special_folders, mapping);
+        assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
     }
 
     fn edit(id: &str) -> AccountUpdate {

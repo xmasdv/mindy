@@ -25,6 +25,11 @@ pub enum AppError {
     /// Several connection attempts in a row got no answer at all.
     #[error("El servidor no responde. Puede que tu IP esté bloqueada por el firewall del hosting.")]
     HostUnresponsive { wait: std::time::Duration },
+    /// An action needs a special folder (`trash`, `junk`, `drafts`, `sent`,
+    /// `archive`) that is neither detected nor mapped. Nothing was changed; the
+    /// interface asks the user to pick one. The text is parsed by the interface.
+    #[error("special-folder-missing:{0}")]
+    SpecialFolderMissing(String),
     #[error("Credential store error: {0}")]
     Secret(String),
     #[error("Could not save settings: {0}")]

@@ -13,6 +13,8 @@ import { toasts } from "./toast.svelte";
 import { SIGNATURE_UNDO_SECONDS } from "./signatures";
 import { OPEN_PROGRESS_BYTES } from "./attachment-open";
 import { tr } from "#lib/locale.svelte";
+import { folderForRole, RolePromptCancelled, withRolePrompt } from "./special-folders";
+import type { SpecialFolders, SpecialRole } from "./types";
 import type {
   Account,
   Address,
@@ -128,6 +130,8 @@ class MailStore {
   selectedRows = $state<number[]>([]);
   selectionAnchor = $state<number | null>(null);
   batchBusy = $state(false);
+  /** The "Carpetas especiales" dialog: opened by the user, or to ask for a role an action needs. */
+  specialDialog = $state<{ accountId: string; focus: SpecialRole | null; asking: boolean; resolve: ((saved: boolean) => void) | null } | null>(null);
   specialBusy = $state(false);
   dragRows = $state<number[]>([]);
   private pointerMove: { row: number; pointerId: number; x: number; y: number; dragging: boolean } | null = null;
@@ -446,6 +450,51 @@ class MailStore {
     }
   }
 
+  openSpecialFolders(accountId: string, focus: SpecialRole | null = null) {
+    this.closeSpecialFolders(false);
+    this.specialDialog = { accountId, focus, asking: false, resolve: null };
+  }
+
+  /** Asks which folder is `role`; true once the user saved a choice, false when cancelled. */
+  askForRole(accountId: string, role: SpecialRole): Promise<boolean> {
+    this.closeSpecialFolders(false);
+    return new Promise((resolve) => {
+      this.specialDialog = { accountId, focus: role, asking: true, resolve };
+    });
+  }
+
+  closeSpecialFolders(saved: boolean) {
+    const dialog = this.specialDialog;
+    this.specialDialog = null;
+    dialog?.resolve?.(saved);
+  }
+
+  /** Saves an account's manual special-folder mapping and refreshes its folders (their roles change). */
+  async saveSpecialFolders(accountId: string, mapping: SpecialFolders) {
+    await api.setSpecialFolders(accountId, mapping);
+    const account = this.accounts.find((a) => a.id === accountId);
+    if (account) account.specialFolders = { ...mapping };
+    await this.loadFolders(accountId);
+  }
+
+  /** Runs an account action; if a special folder is unresolved, asks the user and retries once. */
+  withRole<T>(accountId: string, run: () => Promise<T>): Promise<T> {
+    return withRolePrompt(run, (role) => this.askForRole(accountId, role));
+  }
+
+  /**
+   * Before an action that needs `role`: true when the account has that folder,
+   * or the user just chose it; false when they cancelled. Folders that cannot be
+   * loaded (or, with `load` false, are not loaded yet) do not block: the action
+   * itself then reports the unresolved role and the user is asked then.
+   */
+  async ensureRole(accountId: string, role: SpecialRole, load = true): Promise<boolean> {
+    if (load && !this.folders[accountId]) await this.loadFolders(accountId);
+    const folders = this.folders[accountId];
+    if (!folders || folderForRole(folders, role)) return true;
+    return this.askForRole(accountId, role);
+  }
+
   async createFolder(accountId: string, name: string) {
     await api.createFolder(accountId, name);
     await this.loadFolders(accountId);
@@ -477,6 +526,35 @@ class MailStore {
     await api.deleteFolder(accountId, folder);
     this.clearChangedFolder(accountId, folder, delimiter);
     await this.loadFolders(accountId);
+  }
+
+  async moveFolder(accountId: string, folder: string, parent: string | null) {
+    const delimiter = this.folders[accountId]?.find((f) => f.path === folder)?.delimiter ?? null;
+    await api.moveFolder(accountId, folder, parent);
+    this.clearChangedFolder(accountId, folder, delimiter);
+    await this.loadFolders(accountId);
+  }
+
+  async emptyFolder(accountId: string, folder: string, uidValidity: number): Promise<number> {
+    const count = await api.emptyFolder(accountId, folder, uidValidity);
+    this.dropFolderCache(accountId, folder);
+    await this.refreshStatus(accountId, [folder]);
+    if (!this.unified && this.current?.accountId === accountId && this.current.folder === folder) await this.selectFolder(accountId, folder);
+    return count;
+  }
+
+  async markFolderRead(accountId: string, folder: string): Promise<number> {
+    const count = await api.markFolderRead(accountId, folder);
+    await this.refreshStatus(accountId, [folder]);
+    if (!this.unified && this.current?.accountId === accountId && this.current.folder === folder) await this.selectFolder(accountId, folder);
+    return count;
+  }
+
+  private dropFolderCache(accountId: string, folder: string) {
+    for (const key of this.detailCache.keys()) {
+      const [id, path] = key.split("\u0000");
+      if (id === accountId && path === folder) this.detailCache.delete(key);
+    }
   }
 
   toggleAccount(accountId: string) {
@@ -1018,22 +1096,35 @@ class MailStore {
     let deleted = 0;
     let failed = 0;
     let permanent = false;
+    let cancelled = false;
     for (const g of this.selectedGroups(rows)) {
+      // Deleting needs a Trash: ask before anything leaves the list. Inside Trash it deletes for good.
+      const inTrash = this.folders[g.accountId]?.find((f) => f.path === g.folder)?.role === "trash";
+      if (!inTrash && !(await this.ensureRole(g.accountId, "trash", false))) {
+        cancelled = true;
+        continue;
+      }
+      if (this.viewKey() !== view) return;
       const removed = g.rows.map((row) => this.removeLocal(row)).filter((r): r is NonNullable<typeof r> => !!r);
       this.selectedRows = this.selectedRows.filter((row) => !g.rows.includes(row));
       try {
-        await api.deleteMessages(g.accountId, g.folder, g.uids);
+        await this.withRole(g.accountId, () => api.deleteMessages(g.accountId, g.folder, g.uids));
         g.uids.forEach((uid) => this.detailCache.delete(this.cacheKey(g.accountId, g.folder, uid)));
         void this.refreshStatus(g.accountId, [g.folder]);
         deleted += g.uids.length;
         permanent ||= this.folders[g.accountId]?.find((f) => f.path === g.folder)?.role === "trash";
       } catch (e) {
         for (const r of [...removed].reverse()) this.restoreLocal(view, r);
+        if (e instanceof RolePromptCancelled) {
+          cancelled = true;
+          continue;
+        }
         failed += g.uids.length;
         toasts.error(tr(`Could not delete messages in ${g.folder} (${g.accountId}): ${errorMessage(e)}`, `No se pudieron eliminar los mensajes en ${g.folder} (${g.accountId}): ${errorMessage(e)}`));
       }
     }
     if (this.viewKey() === view && wasOpen !== null && this.openUid === null && !this.find(wasOpen)) this.openNeighbour(openIndex);
+    if (cancelled) toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
     if (deleted) {
       const text = deleteSummary(deleted, failed, permanent);
       if (failed) toasts.info(tr(text.en, text.es));
@@ -1062,7 +1153,13 @@ class MailStore {
           toasts.error(tr(`Could not load folders for account ${accountId}: ${this.foldersError[accountId]}. Retry loading folders.`, `No se pudieron cargar las carpetas de la cuenta ${accountId}: ${this.foldersError[accountId]}. Intenta cargar las carpetas nuevamente.`));
           continue;
         }
-        const target = this.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);
+        let target = this.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);
+        if (!target) {
+          // Not detected and not mapped: ask which folder it is, then use it.
+          if (!(await this.askForRole(accountId, role))) continue;
+          if (this.viewKey() !== view || this.listToken !== listToken || this.batchBusy) return;
+          target = this.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);
+        }
         if (!target) {
           toasts.error(tr(`No ${role} folder advertised for account ${accountId}. Configure a ${role} folder on the server and refresh folders.`, `La cuenta ${accountId} no tiene una carpeta de ${role === "archive" ? "archivo" : "correo no deseado"} anunciada. Configúrala en el servidor y actualiza las carpetas.`));
           continue;
@@ -1412,12 +1509,17 @@ class MailStore {
     const m = this.find(row);
     const loc = this.locationOf(m);
     if (!loc || !m || m.cached) return;
+    const inTrashNow = this.folders[loc.accountId]?.find((f) => f.path === loc.folder)?.role === "trash";
+    if (!inTrashNow && !(await this.ensureRole(loc.accountId, "trash", false))) {
+      toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
+      return;
+    }
     const view = this.viewKey();
     const uid = m.uid;
     const removed = this.removeLocal(row, true);
     if (!removed) return;
     try {
-      await api.deleteMessages(loc.accountId, loc.folder, [uid]);
+      await this.withRole(loc.accountId, () => api.deleteMessages(loc.accountId, loc.folder, [uid]));
       this.detailCache.delete(this.cacheKey(loc.accountId, loc.folder, uid));
       void this.refreshStatus(loc.accountId, [loc.folder]);
       const inTrash = this.folders[loc.accountId]?.find((f) => f.path === loc.folder)?.role === "trash";
@@ -1638,6 +1740,8 @@ class MailStore {
     identityId: string | null = null,
     saved: DraftRef | null = null,
   ) {
+    // The copy of a sent message goes to Sent; ask for it before sending, never after.
+    if (!(await this.ensureRole(draft.accountId, "sent"))) throw new RolePromptCancelled("sent");
     await api.sendMessage({
       accountId: draft.accountId,
       identityId,

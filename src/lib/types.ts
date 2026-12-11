@@ -22,6 +22,17 @@ export interface Account {
   auth: AuthMethod;
   /** Minutes between new-mail checks; absent or null keeps a live (IDLE) connection. */
   checkMinutes?: number | null;
+  /** Folders the user picked by hand per special role; absent roles are detected automatically. */
+  specialFolders?: SpecialFolders;
+}
+
+export type SpecialRole = "trash" | "junk" | "drafts" | "sent" | "archive";
+/** Full folder paths per role; a missing role means automatic. */
+export type SpecialFolders = Partial<Record<SpecialRole, string>>;
+/** The saved mapping plus what automatic detection finds without it. */
+export interface SpecialFoldersInfo {
+  mapping: SpecialFolders;
+  detected: SpecialFolders;
 }
 
 export interface Identity {
@@ -127,6 +138,12 @@ export interface SearchFilters {
   /** Approximation: the message's top-level Content-Type is multipart/mixed. */
   hasAttachments: boolean;
   unread: boolean;
+}
+
+/** Message count and UIDVALIDITY of a folder at one moment; "empty folder" is bound to it. */
+export interface FolderSnapshot {
+  count: number;
+  uidValidity: number | null;
 }
 
 export interface FolderStatus {

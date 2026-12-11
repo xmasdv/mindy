@@ -22,7 +22,8 @@ function seed(folderRole: string | null = null) {
   mail.openUid = null;
   mail.pendingDelete = null;
   const f = [{ path: "INBOX", name: "INBOX", delimiter: "/", role: folderRole, selectable: true }];
-  mail.folders = { a: f, b: f };
+  const trash = { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true };
+  mail.folders = { a: [...f, trash], b: [...f, trash] };
   vi.spyOn(mail, "refreshStatus").mockResolvedValue();
   vi.spyOn(toasts, "error").mockImplementation(() => 0);
   vi.spyOn(toasts, "success").mockImplementation(() => 0);

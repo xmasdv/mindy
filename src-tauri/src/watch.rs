@@ -149,7 +149,12 @@ impl Triage for StoreTriage {
                 }
             }
         };
-        let (remaining, errors) = crate::rules::apply_new_tracked(session, &rules, fresh, validity, &lock, progress).await;
+        // Junk resolves with the account's manual special-folder mapping, like the interface.
+        let mapping = {
+            let state = self.app.state::<crate::state::AppState>();
+            state.account(&self.account_id).await.map(|a| a.special_folders).unwrap_or_default()
+        };
+        let (remaining, errors) = crate::rules::apply_new_mapped(session, &rules, fresh, validity, &lock, progress, &mapping).await;
         for error in errors {
             crate::logging::log(&self.account_id, "rules", &error);
         }

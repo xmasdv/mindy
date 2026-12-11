@@ -585,7 +585,13 @@ impl Progress {
 /// INBOX and aborts unless its UIDVALIDITY is still `validity`, the one the
 /// UIDs were read under. A failure leaves those messages where they are and
 /// is reported in `errors`.
-pub async fn execute<S: Stream>(session: &mut Session<S>, planned: &[(u32, Plan)], validity: u32, progress: &Progress) -> Executed {
+pub async fn execute<S: Stream>(
+    session: &mut Session<S>,
+    planned: &[(u32, Plan)],
+    validity: u32,
+    progress: &Progress,
+    mapping: &crate::model::SpecialFolders,
+) -> Executed {
     let mut done = Executed::default();
     let with = |pick: fn(&Plan) -> bool| -> Vec<u32> {
         planned.iter().filter(|(_, p)| pick(p)).map(|(uid, _)| *uid).collect()
@@ -610,7 +616,7 @@ pub async fn execute<S: Stream>(session: &mut Session<S>, planned: &[(u32, Plan)
         }
     }
     if !junk.is_empty() {
-        match imap::list_folders(session).await {
+        match imap::list_folders_mapped(session, mapping).await {
             Ok(folders) => match folders.into_iter().find(|f| f.role.as_deref() == Some("junk") && f.selectable) {
                 Some(folder) => targets.entry(folder.path).or_default().extend(junk),
                 None => done.errors.push("the account has no Junk folder".into()),
@@ -664,6 +670,20 @@ pub async fn apply_new_tracked<S: Stream>(
     lock: &tokio::sync::Mutex<()>,
     progress: &Progress,
 ) -> (Vec<NewMessage>, Vec<String>) {
+    apply_new_mapped(session, rules, fresh, validity, lock, progress, &crate::model::SpecialFolders::default()).await
+}
+
+/// [`apply_new_tracked`] resolving the Junk folder with the account's manual
+/// special-folder mapping (the same resolver as the interface).
+pub async fn apply_new_mapped<S: Stream>(
+    session: &mut Session<S>,
+    rules: &[Rule],
+    fresh: Vec<NewMessage>,
+    validity: Option<u32>,
+    lock: &tokio::sync::Mutex<()>,
+    progress: &Progress,
+    mapping: &crate::model::SpecialFolders,
+) -> (Vec<NewMessage>, Vec<String>) {
     if rules.is_empty() || fresh.is_empty() {
         return (fresh, Vec::new());
     }
@@ -685,7 +705,7 @@ pub async fn apply_new_tracked<S: Stream>(
     if planned.is_empty() {
         return (fresh, Vec::new());
     }
-    let done = execute(session, &planned, validity, progress).await;
+    let done = execute(session, &planned, validity, progress, mapping).await;
     let remaining = fresh
         .into_iter()
         .filter(|m| !done.moved.contains(&m.uid) && !done.marked_deleted.contains(&m.uid))
@@ -711,6 +731,16 @@ pub struct ApplyResult {
 /// Holds `lock` (the account's, shared with the watcher) from the SEARCH on.
 /// Fails only when the rule matched messages and nothing it planned worked.
 pub async fn apply_now<S: Stream>(session: &mut Session<S>, rule: &Rule, lock: &tokio::sync::Mutex<()>) -> AppResult<ApplyResult> {
+    apply_now_mapped(session, rule, lock, &crate::model::SpecialFolders::default()).await
+}
+
+/// [`apply_now`] resolving the Junk folder with the account's manual mapping.
+pub async fn apply_now_mapped<S: Stream>(
+    session: &mut Session<S>,
+    rule: &Rule,
+    lock: &tokio::sync::Mutex<()>,
+    mapping: &crate::model::SpecialFolders,
+) -> AppResult<ApplyResult> {
     let _guard = lock.lock().await;
     let (candidates, validity) = imap::search_uids(session, INBOX, &search_criteria(rule), APPLY_NOW_LIMIT).await?;
     let validity = validity
@@ -726,7 +756,7 @@ pub async fn apply_now<S: Stream>(session: &mut Session<S>, rule: &Rule, lock: &
     if to_apply.is_empty() {
         return Ok(ApplyResult { matched, moved: 0, marked_deleted: 0, errors: Vec::new() });
     }
-    let done = execute(session, &to_apply, validity, &Progress::default()).await;
+    let done = execute(session, &to_apply, validity, &Progress::default(), mapping).await;
     if done.moved.is_empty() && done.marked_deleted.is_empty() && done.flagged == 0 && !done.errors.is_empty() {
         return Err(AppError::Imap(done.errors.join("; ")));
     }
@@ -1077,6 +1107,8 @@ mod tests {
                     }
                     format!("{tag} OK expunged\r\n")
                 }
+            } else if command.starts_with("LIST ") {
+                format!("* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Basura\"\r\n{tag} OK list\r\n")
             } else if command == "LOGOUT" {
                 format!("* BYE bye\r\n{tag} OK logout\r\n")
             } else {
@@ -1130,6 +1162,29 @@ mod tests {
         let json = serde_json::to_value(cond(Field::ToAddress, Op::Equals, "a@b.c")).unwrap();
         assert_eq!(json, serde_json::json!({"field": "toAddress", "op": "equals", "value": "a@b.c"}));
         assert_eq!(search_criteria(&rule("r", vec![cond(Field::FromAddress, Op::Equals, "a@b.c")], vec![Action::Flag])), "CHARSET UTF-8 UNDELETED FROM \"a@b.c\"");
+    }
+
+    #[tokio::test]
+    async fn the_junk_action_uses_the_manual_mapping_and_never_guesses_without_one() {
+        let rule = bob_rule(vec![Action::Junk]);
+        let mut mapping = crate::model::SpecialFolders::default();
+        assert!(mapping.set("junk", Some("Basura".into())));
+        let server = Arc::new(Server::new(&[5], &[1], "MOVE UIDPLUS"));
+        let (mut session, handle) = connect(&server).await;
+        let result = apply_now_mapped(&mut session, &rule, &lock(), &mapping).await.unwrap();
+        assert_eq!((result.matched, result.moved), (1, 1), "{result:?}");
+        assert_eq!(server.mutations(), ["UID MOVE 5 \"Basura\""]);
+        drop(session);
+        handle.await.unwrap();
+        // No Junk folder known and none mapped: the message stays where it is.
+        let server = Arc::new(Server::new(&[5], &[1], "MOVE UIDPLUS"));
+        let (mut session, handle) = connect(&server).await;
+        let result = apply_now(&mut session, &rule, &lock()).await;
+        assert!(result.is_err(), "{result:?}");
+        assert!(server.mutations().is_empty());
+        assert_eq!(server.inbox(), [5]);
+        drop(session);
+        handle.await.unwrap();
     }
 
     #[tokio::test]

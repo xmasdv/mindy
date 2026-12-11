@@ -71,6 +71,20 @@ pub async fn drafts_folder<S: Stream>(session: &mut Session<S>) -> AppResult<Str
     found.ok_or_else(|| AppError::Imap(NO_DRAFTS_FOLDER.into()))
 }
 
+/// The Drafts folder, from the one shared resolver (manual mapping >
+/// SPECIAL-USE > name such as "Borradores"). A folder the user mapped to
+/// another role (Trash, say) never receives drafts. When no selectable folder
+/// resolves to Drafts the error is [`AppError::SpecialFolderMissing`] so the
+/// interface can ask.
+pub async fn drafts_folder_for<S: Stream>(session: &mut Session<S>, mapping: &crate::model::SpecialFolders) -> AppResult<String> {
+    crate::imap::list_folders_mapped(session, mapping)
+        .await?
+        .into_iter()
+        .find(|f| f.role.as_deref() == Some("drafts") && f.selectable)
+        .map(|f| f.path)
+        .ok_or_else(|| AppError::SpecialFolderMissing("drafts".into()))
+}
+
 /// APPENDs and returns `(UIDVALIDITY, UID)` from the tagged `[APPENDUID]` code
 /// when the server (UIDPLUS) provides it. async-imap's `append` drops that
 /// response, so the exchange is done here.
@@ -158,6 +172,19 @@ pub async fn save_draft<S: Stream>(
     previous: Option<&DraftRef>,
 ) -> AppResult<DraftSaved> {
     let folder = drafts_folder(session).await?;
+    save_draft_in(session, &folder, account_id, raw, message_id, previous).await
+}
+
+/// [`save_draft`] into an already resolved Drafts folder.
+pub async fn save_draft_in<S: Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    account_id: &str,
+    raw: &[u8],
+    message_id: &str,
+    previous: Option<&DraftRef>,
+) -> AppResult<DraftSaved> {
+    let folder = folder.to_owned();
     let appended = append(session, &folder, raw).await?;
     // The message is stored. Without APPENDUID, find it again; if that is not
     // certain, adopt nothing and keep the previous draft rather than lose it.
@@ -236,7 +263,15 @@ pub async fn delete_draft<S: Stream>(session: &mut Session<S>, account_id: &str,
         return Err(AppError::Invalid("That draft belongs to another account; it was kept.".into()));
     }
     let folder = drafts_folder(session).await?;
-    delete_in(session, &folder, draft).await
+    delete_draft_in(session, &folder, account_id, draft).await
+}
+
+/// [`delete_draft`] from an already resolved Drafts folder.
+pub async fn delete_draft_in<S: Stream>(session: &mut Session<S>, folder: &str, account_id: &str, draft: &DraftRef) -> AppResult<bool> {
+    if draft.account_id != account_id {
+        return Err(AppError::Invalid("That draft belongs to another account; it was kept.".into()));
+    }
+    delete_in(session, folder, draft).await
 }
 
 /// Fetches a draft from this account's Drafts folder, recording where it lives.
@@ -248,6 +283,19 @@ pub async fn read_draft<S: Stream>(
     trusted: &[String],
 ) -> AppResult<DraftDetail> {
     let folder = drafts_folder(session).await?;
+    read_draft_in(session, &folder, account_id, uid, allow_remote_images, trusted).await
+}
+
+/// [`read_draft`] from an already resolved Drafts folder.
+pub async fn read_draft_in<S: Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    account_id: &str,
+    uid: u32,
+    allow_remote_images: bool,
+    trusted: &[String],
+) -> AppResult<DraftDetail> {
+    let folder = folder.to_owned();
     let mailbox = session.examine(&folder).await?;
     let uid_validity = mailbox
         .uid_validity
@@ -384,6 +432,27 @@ mod tests {
     fn saved(account: &str, uid: u32) -> Option<DraftRef> { Some(old(account, uid)) }
     fn has_mutation(commands: &[String]) -> bool {
         commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE"))
+    }
+
+    #[tokio::test]
+    async fn explicit_drafts_mapping_cannot_override_manual_trash_on_the_same_path() {
+        let (result, _) = transcript(Script::new("SPECIAL-USE"), |mut s| async move {
+            let mut mapping = crate::model::SpecialFolders::default();
+            assert!(mapping.set("trash", Some("Entwürfe".into())));
+            assert!(mapping.set("drafts", Some("Entwürfe".into())));
+            (drafts_folder_for(&mut s, &mapping).await, s)
+        }).await;
+        assert!(matches!(result, Err(AppError::SpecialFolderMissing(role)) if role == "drafts"));
+    }
+
+    #[tokio::test]
+    async fn drafts_cannot_be_saved_in_the_manually_mapped_trash() {
+        let (result, _) = transcript(Script::new("SPECIAL-USE"), |mut s| async move {
+            let mut mapping = crate::model::SpecialFolders::default();
+            assert!(mapping.set("trash", Some("Entwürfe".into())));
+            (drafts_folder_for(&mut s, &mapping).await, s)
+        }).await;
+        assert!(matches!(result, Err(AppError::SpecialFolderMissing(role)) if role == "drafts"));
     }
 
     #[tokio::test]
@@ -606,7 +675,7 @@ mod tests {
         let account = Account {
             id: "a1".into(), display_name: "Ana".into(), email: "ana@example.com".into(), username: "ana@example.com".into(),
             imap: ServerConfig { host: "i".into(), port: 993, security: Security::Tls },
-            smtp: ServerConfig { host: "s".into(), port: 465, security: Security::Tls }, auth: AuthMethod::Password, check_minutes: None, credential_version: 0,
+            smtp: ServerConfig { host: "s".into(), port: 465, security: Security::Tls }, auth: AuthMethod::Password, check_minutes: None, special_folders: Default::default(), credential_version: 0,
         };
         let mut out = OutgoingMessage {
             account_id: "a1".into(), identity_id: None, to: vec![], cc: vec![], bcc: vec![], subject: "Idea".into(),
