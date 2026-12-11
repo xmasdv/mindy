@@ -1332,8 +1332,12 @@ fn native_confirm(app: &AppHandle, locale: Locale, risk: &Risk) -> bool {
 /// scan or a written Mark-of-the-Web.
 fn enforce_scan(path: &std::path::Path, source: &str, scan: Scanner, mark: Marker) -> AppResult<()> {
     let blocked = |reason: String| -> AppError {
-        let _ = std::fs::remove_file(path);
-        if path.exists() {
+        // Only "not found" means the file is gone; any other error means it may remain.
+        let remains = match std::fs::remove_file(path) {
+            Ok(()) => false,
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        };
+        if remains {
             AppError::Invalid(format!(
                 "Windows bloqueó este archivo: {reason}. Además Mindy no pudo eliminarlo; bórralo manualmente: {}",
                 path.display()
