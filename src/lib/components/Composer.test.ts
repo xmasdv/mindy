@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -242,5 +242,58 @@ describe("a sent reply during its undo window", () => {
     view.unmount();
     await vi.advanceTimersByTimeAsync(5500);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Send with edits not yet saved", () => {
+  afterEach(() => vi.useRealTimers());
+  const ref = (uid: number) => ({ accountId: "a", folder: "Drafts", uidValidity: 1, uid });
+
+  async function openModal() {
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+    const view = render(Composer, { draft: { ...emptyDraft("a"), to: "x@y.z", subject: "Hi" } });
+    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
+    const sendButton = await vi.waitFor(() => {
+      const b = within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement;
+      if (b.disabled) throw new Error("not ready");
+      return b;
+    }, { timeout: 3000 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    return { view, dialog, sendButton };
+  }
+
+  it("flushes them to Drafts without delaying the send, and the send removes that draft afterwards", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const save = vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: false });
+    const del = vi.spyOn(api, "deleteDraft").mockResolvedValue(true);
+    const { dialog, sendButton } = await openModal();
+    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    sendButton.click();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect((save.mock.calls[0][0] as { subject: string }).subject).toBe("Hi again");
+    expect(send).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][4]).toEqual(ref(7));
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it("is registered before any await: a save in flight and the composer unmounted at once still send the message", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    let finish!: () => void;
+    vi.spyOn(api, "saveDraft").mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ draft: ref(8), previousRemoved: false }); }));
+    const { view, dialog, sendButton } = await openModal();
+    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    await vi.advanceTimersByTimeAsync(4100); // the autosave starts and hangs
+    sendButton.click();
+    view.unmount();
+    expect(toasts.items.some((t) => /Sending in \d s/.test(t.message))).toBe(true);
+    await vi.advanceTimersByTimeAsync(5500);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][4]).toEqual(ref(8));
   });
 });

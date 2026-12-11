@@ -4,6 +4,8 @@ import { api } from "../api";
 import { userMessage } from "../errors";
 import { tr } from "#lib/locale.svelte";
 import { toasts } from "../toast.svelte";
+import { putHandoff, type ComposeHandoff } from "../compose-handoff";
+import { isSendPending, SEND_PENDING_EN, SEND_PENDING_ES } from "../pending-registry";
 import { resumedDraft } from "../drafts";
 import { emptyDraft, forwardDraft, replyDraft, type ComposeDraft } from "../format";
 import { RolePromptCancelled } from "../special-folders";
@@ -41,14 +43,45 @@ export function popOutCompose(s: MailStore, draft: ComposeDraft) {
   s.compose = draft;
 }
 
-/** Closes whichever composer is open. */
+/** A message whose send was undone or failed after its composer was gone: it comes back as it was written. */
+export interface UnsentMessage {
+  draft: ComposeDraft;
+  handoff: ComposeHandoff;
+}
+
+function openUnsent(s: MailStore, message: UnsentMessage) {
+  putHandoff(message.handoff);
+  s.composeInline = false;
+  s.compose = message.draft;
+}
+
+/** Reopens an unsent message in the modal composer; if another composer is open it opens when that one closes. */
+export function restoreUnsent(s: MailStore, message: UnsentMessage) {
+  if (s.compose) {
+    s.unsent.push(message);
+    toasts.info(tr(
+      "A message that was not sent will open when you close this one.",
+      "Un mensaje que no se envió se abrirá cuando cierres este.",
+    ));
+    return;
+  }
+  openUnsent(s, message);
+}
+
+/** Closes whichever composer is open; an unsent message waiting for it opens next. */
 export function closeCompose(s: MailStore) {
   s.compose = null;
   s.composeInline = false;
+  const next = s.unsent.shift();
+  if (next) openUnsent(s, next);
 }
 
 /** Opens a server draft in the composer (its recipients, subject, body, identity, attachments). */
 export async function resumeDraft(s: MailStore, draft: DraftRef) {
+  if (isSendPending(draft)) {
+    toasts.info(tr(SEND_PENDING_EN, SEND_PENDING_ES));
+    return;
+  }
   if (s.compose) {
     toasts.info(tr("Close the message you are writing before opening a draft.", "Cierra el mensaje que estás redactando antes de abrir un borrador."));
     return;

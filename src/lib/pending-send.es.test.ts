@@ -1,23 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
+import { takeHandoff } from "./compose-handoff";
 import { emptyDraft } from "./format";
 import { startPendingSend, type PendingSendInput } from "./pending-send";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { UNDO_SEND_MS } from "./undo-send";
-import type { OutgoingMessage } from "./types";
+import type { DraftRef } from "./types";
 import { resetStore } from "./test-support";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (_en: string, es: string) => es, currentLocale: () => "es-419" }));
 
-const message = { accountId: "a", to: ["x@y.z"], subject: "Re: Plan" } as unknown as OutgoingMessage;
-const input = (): PendingSendInput => ({
-  draft: { ...emptyDraft("a"), mode: "reply" },
+const draftRef = (uid: number): DraftRef => ({ accountId: "a", folder: "Drafts", uidValidity: 1, uid });
+const input = (extra: Partial<PendingSendInput> = {}): PendingSendInput => ({
+  draft: { ...emptyDraft("a"), mode: "reply", to: "x@y.z", subject: "Re: Plan" },
   recipients: { to: ["x@y.z"], cc: [], bcc: [] },
   content: { html: "<p>ok</p>", text: "ok", attachments: [], forward: null },
   identityId: null,
   saved: null,
-  message,
+  restore: { files: [], forwarded: [], signatureId: "", signatureTouched: false, showCcBcc: false },
+  ...extra,
 });
 
 let send: ReturnType<typeof vi.spyOn>;
@@ -25,16 +27,15 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.restoreAllMocks();
   resetStore(mail);
+  mail.unsent = [];
+  takeHandoff();
   toasts.items.splice(0);
   send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
-  vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
-  vi.spyOn(mail, "draftsChanged").mockResolvedValue(undefined);
-  vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: null, previousRemoved: false });
 });
 afterEach(() => vi.useRealTimers());
 
-describe("a send waiting out its undo window", () => {
-  it("still goes out when the composer is gone, and the undo toast stays for its whole window", async () => {
+describe("un envío en su ventana para deshacer", () => {
+  it("sale aunque el redactor ya no esté, y el aviso con Deshacer dura toda la ventana", async () => {
     const pending = startPendingSend(input());
     pending.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS - 1500);
@@ -43,54 +44,37 @@ describe("a send waiting out its undo window", () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(send).toHaveBeenCalledTimes(1);
     expect(await pending.result).toBe("sent");
-    expect(toasts.items.some((t) => t.action?.label === "Deshacer")).toBe(false);
-    expect(api.saveDraft).not.toHaveBeenCalled();
   });
 
-  it("only the Undo in the toast cancels it, and with no composer the message comes back as a draft", async () => {
-    vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: { accountId: "a", folder: "Drafts", uidValidity: 1, uid: 4 }, previousRemoved: false } as never);
-    const resume = vi.spyOn(mail, "resumeDraft").mockResolvedValue(undefined);
-    const pending = startPendingSend(input());
-    pending.detach();
-    toasts.items.find((t) => t.action?.label === "Deshacer")!.action!.run();
-    expect(await pending.result).toBe("cancelled");
-    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
-    expect(send).not.toHaveBeenCalled();
-    expect(api.saveDraft).toHaveBeenCalledExactlyOnceWith(message, null);
-    expect(resume).toHaveBeenCalledTimes(1);
-  });
-
-  it("a failure after the composer is gone shows the error and keeps the message in Drafts", async () => {
+  it("si falla sin redactor, avisa y vuelve a abrir el mensaje", async () => {
     send.mockRejectedValue(new Error("boom"));
     const pending = startPendingSend(input());
     pending.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await expect(pending.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
-    expect(api.saveDraft).toHaveBeenCalledExactlyOnceWith(message, null);
-    expect(toasts.items.some((t) => t.kind === "error" && t.message.includes("Se conservó en Borradores."))).toBe(true);
+    expect(toasts.items.some((t) => t.kind === "error" && t.message.includes("No se pudo enviar el mensaje") && t.message.includes("Se abrió de nuevo"))).toBe(true);
+    expect(mail.compose).toMatchObject({ subject: "Re: Plan" });
   });
 
-  it("while the composer is still there, Undo and failures are left to it (nothing is saved here)", async () => {
+  it("con otro redactor abierto avisa que el mensaje se abrirá al cerrarlo", async () => {
+    mail.compose = { ...emptyDraft("a"), subject: "Otro" };
     const pending = startPendingSend(input());
+    pending.detach();
     pending.cancel();
-    expect(await pending.result).toBe("cancelled");
-    send.mockRejectedValue(new Error("boom"));
-    const second = startPendingSend(input());
-    const failed = expect(second.result).rejects.toThrow("boom");
-    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
-    await failed;
-    expect(api.saveDraft).not.toHaveBeenCalled();
+    await pending.result;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(toasts.items.some((t) => t.message === "Un mensaje que no se envió se abrirá cuando cierres este.")).toBe(true);
+    mail.closeCompose();
+    expect(mail.compose?.subject).toBe("Re: Plan");
   });
 
-  it("two sends in flight do not interfere", async () => {
-    const one = startPendingSend(input());
-    const two = startPendingSend(input());
-    one.detach();
-    two.cancel();
-    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(await one.result).toBe("sent");
-    expect(await two.result).toBe("cancelled");
+  it("un borrador con envío pendiente no se abre: 'Este mensaje se está enviando.'", async () => {
+    const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(new Error("no debe llamarse"));
+    const pending = startPendingSend(input({ saved: draftRef(4) }));
+    await mail.resumeDraft(draftRef(4));
+    expect(getDraft).not.toHaveBeenCalled();
+    expect(toasts.items.some((t) => t.message === "Este mensaje se está enviando.")).toBe(true);
+    pending.cancel();
   });
 });

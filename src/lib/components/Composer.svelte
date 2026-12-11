@@ -97,6 +97,8 @@
   let finished = false;
   /** Set once the message was sent: nothing may recreate its draft. */
   let done = false;
+  /** While Send flushes the last edits to Drafts: the one save allowed once `sending` is set. */
+  let finalFlush = false;
 
   const senders = $derived(senderOptions(mail.accounts, draft.accountId, identityState.identities, draft.mode === "new"));
   const senderShown = $derived(showSender(mail.accounts, identityState.identities));
@@ -315,7 +317,7 @@
   }
 
   async function saveDraft() {
-    if (done || sending || !editor || !editorReady) return;
+    if (done || (sending && !finalFlush) || !editor || !editorReady) return;
     if (imagesBlocked) {
       const reason = tr(
         "Remote images in this draft are hidden. Show them or remove them to save.",
@@ -502,6 +504,18 @@
     }
   }
 
+  /** Saves the edits made since the last save to Drafts; the draft it leaves is the one the send removes afterwards. */
+  async function flushBeforeSend(accountId: string): Promise<DraftRef | null> {
+    try {
+      if (savedKey !== null) await saveBeforeClose(autosave, stateKey, () => savedKey);
+    } catch {
+      // The draft keeps its last saved state; the message itself is held by the pending send.
+    } finally {
+      finalFlush = false;
+    }
+    return binding.forAccount(accountId);
+  }
+
   async function send(retryConfirmed = false) {
     if (sending) return;
     if (uncertain && !retryConfirmed) {
@@ -532,10 +546,11 @@
       error = tr(`Attachments total ${formatSize(attachmentBytes)}; the limit is 25 MB.`, `Los archivos adjuntos suman ${formatSize(attachmentBytes)}; el límite es 25 MB.`);
       return;
     }
-    // No autosave may rewrite the draft while the message is on its way.
+    // Snapshot and registration happen before any await: from here on the message is on its way and
+    // nothing (unmounting, another message, a slow save) can lose it. No autosave may rewrite the draft
+    // afterwards, except the flush of the edits made before Send, which does not delay the send.
     sending = true;
-    autosave.stop();
-    await autosave.settle();
+    finalFlush = true;
     const forward = draft.forward;
     const snapshot = $state.snapshot(draft) as ComposeDraft;
     const content = {
@@ -546,6 +561,7 @@
         ? { message: forward.ref, indexes: forwarded.map((f) => f.index) }
         : null,
     };
+    const settled = flushBeforeSend(snapshot.accountId);
     pending = true;
     const handle = startPendingSend({
       draft: snapshot,
@@ -553,7 +569,14 @@
       content,
       identityId: identityState.selectedId || null,
       saved: binding.forAccount(snapshot.accountId),
-      message: outgoing(),
+      settled,
+      restore: {
+        files: $state.snapshot(files) as AttachmentFile[],
+        forwarded: $state.snapshot(forwarded) as ForwardChip[],
+        signatureId,
+        signatureTouched,
+        showCcBcc: showCcBcc || showCc || showBcc,
+      },
     }, () => { if (!gone) pending = false; });
     pendingSend = handle;
     try {

@@ -153,6 +153,11 @@ async function showCachedUnified(s: MailStore, token: number) {
   adoptCached(s, rows.sort(byNewest).slice(0, PAGE_SIZE));
 }
 
+/** Fresh rows of another generation of a folder already shown: its UIDs changed meaning. */
+function mixesGenerations(shown: ListRow[], fresh: ListRow[]): boolean {
+  return fresh.some((f) => f.state === "live" && shown.some((m) => m.state === "live" && m.ref.accountId === f.ref.accountId && m.ref.folder === f.ref.folder && !sameFolder(m.ref, f.ref)));
+}
+
 async function loadUnified(s: MailStore, showCached = false, merge = false) {
   const token = ++s.listToken;
   s.listLoading = true;
@@ -176,7 +181,8 @@ async function loadUnified(s: MailStore, showCached = false, merge = false) {
     const stale = failed.length && !searching ? await cachedInboxes(failed, s.unifiedView) : [];
     if (token !== s.listToken) return;
     const rows = [...unifiedRows(page.messages), ...stale].sort(byNewest);
-    const merged = merge && !stale.length && !page.failures.length ? mergeFirstPage(s.messages, rows, page.cursor === null) : null;
+    // A folder whose UIDs changed meaning is never merged into its earlier generation's rows: replace and adopt the fresh cursor.
+    const merged = merge && !stale.length && !page.failures.length && !mixesGenerations(s.messages, rows) ? mergeFirstPage(s.messages, rows, page.cursor === null) : null;
     replaceRows(s, merged ? merged.rows : rows);
     s.syncError = null;
     s.total = page.total;
@@ -208,8 +214,7 @@ async function loadMoreUnified(s: MailStore) {
     for (const message of page.messages) s.rememberRecipients(message.accountId, [message]);
     const fresh = unifiedRows(page.messages);
     // Rows of another generation of a folder already shown mean its UIDs changed meaning: reload instead of mixing them.
-    const mixed = fresh.some((f) => f.state === "live" && s.messages.some((m) => m.state === "live" && m.ref.accountId === f.ref.accountId && m.ref.folder === f.ref.folder && !sameFolder(m.ref, f.ref)));
-    if (mixed) {
+    if (mixesGenerations(s.messages, fresh)) {
       s.loadingMore = false;
       await loadList(s);
       return;

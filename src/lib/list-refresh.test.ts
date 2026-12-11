@@ -5,8 +5,8 @@ import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { loadList } from "./mail/list";
 import { mailChanged } from "./mail/accounts";
-import { cachedRow, keysOf, live, raw, refOfRow, resetStore, select } from "./test-support";
-import type { ServerRow } from "./types";
+import { cachedRow, keysOf, live, raw, refOfRow, resetStore, select, unifiedRaw } from "./test-support";
+import { refKey, type ServerRow } from "./types";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
@@ -137,5 +137,37 @@ describe("syncFirst", () => {
     expect(del).not.toHaveBeenCalled();
     expect(toasts.error).toHaveBeenCalledWith("The list changed before this ran, so nothing was changed.");
     expect(mail.messages).toHaveLength(2);
+  });
+});
+
+describe("background refresh of the unified list", () => {
+  it("a folder whose generation changed replaces the list and adopts the fresh cursor instead of merging", async () => {
+    seedFolder([]);
+    mail.unified = true;
+    mail.unifiedView = "all";
+    mail.current = null;
+    const old = Array.from({ length: 10 }, (_, i) => live("a", "INBOX", 100 - i, 1, { date: new Date(2024, 0, 1, 0, 100 - i).toISOString(), seen: true }));
+    mail.messages = old;
+    mail.unifiedCursor = "old-cursor" as never;
+    const fresh = [7, 6].map((u) => unifiedRaw("a", "INBOX", u, 2, { date: new Date(2024, 0, 1, 0, u).toISOString(), seen: true }));
+    vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({ messages: fresh, total: 2, cursor: "fresh-cursor", failures: [] } as never);
+    await loadList(mail, false, true);
+    expect(mail.messages.map((m) => m.id)).toEqual(fresh.map((f) => refKey({ accountId: "a", folder: "INBOX", uidValidity: 2, uid: f.uid })));
+    expect(mail.unifiedCursor).toBe("fresh-cursor");
+  });
+
+  it("the same generation still merges and keeps the loaded pages", async () => {
+    seedFolder([]);
+    mail.unified = true;
+    mail.unifiedView = "all";
+    mail.current = null;
+    const date = (u: number) => new Date(2024, 0, 1, 0, u).toISOString();
+    mail.messages = [100, 99, 98, 50].map((u) => live("a", "INBOX", u, 1, { date: date(u), seen: true }));
+    mail.unifiedCursor = "old-cursor" as never;
+    const fresh = [101, 100, 99].map((u) => unifiedRaw("a", "INBOX", u, 1, { date: date(u), seen: true }));
+    vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({ messages: fresh, total: 5, cursor: "fresh-cursor", failures: [] } as never);
+    await loadList(mail, false, true);
+    expect(mail.messages).toHaveLength(5);
+    expect(mail.unifiedCursor).toBe("old-cursor");
   });
 });

@@ -134,6 +134,8 @@ class MailStore {
   readTimer: ReturnType<typeof setTimeout> | undefined;
 
   compose = $state<ComposeDraft | null>(null);
+  /** Unsent messages (undone or failed sends) waiting for the open composer to close (see mail/compose.ts). */
+  unsent: compose.UnsentMessage[] = [];
   /** The open composer is the inline one in the reader (replies and forwards) rather than the modal. */
   composeInline = $state(false);
   /** Registered by the inline composer: saves its draft and closes it; false when it must stay open. */
@@ -376,6 +378,7 @@ class MailStore {
   composeFor(key: string, mode: "reply" | "replyAll" | "forward") { return compose.composeFor(this, key, mode); }
   popOutCompose(draft: ComposeDraft) { compose.popOutCompose(this, draft); }
   closeCompose() { compose.closeCompose(this); }
+  restoreUnsent(message: compose.UnsentMessage) { compose.restoreUnsent(this, message); }
   resumeDraft(draft: DraftRef) { return compose.resumeDraft(this, draft); }
   draftsChanged(accountId: string) { return compose.draftsChanged(this, accountId); }
   send(
