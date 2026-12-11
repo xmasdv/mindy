@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::error::{AppError, AppResult, invalid};
 use crate::imap::quote;
-use crate::model::{Folder, MessageSummary};
+use crate::model::{Folder, MessageSummary, SpecialRole};
 use crate::unified::{INBOX, UnifiedMessage, newest_first};
 
 /// Most results kept after merging every account and folder.
@@ -105,7 +105,11 @@ pub fn folders_to_search(folders: &[Folder], scope: SearchScope) -> Vec<String> 
             let mut paths: Vec<String> = folders
                 .iter()
                 .filter(|f| {
-                    f.selectable && !matches!(f.role.as_deref(), Some("trash" | "junk" | "all"))
+                    f.selectable
+                        && !matches!(
+                            f.role,
+                            Some(SpecialRole::Trash | SpecialRole::Junk | SpecialRole::All)
+                        )
                 })
                 .map(|f| f.path.clone())
                 .collect();
@@ -164,12 +168,12 @@ mod tests {
         SearchFilters::default()
     }
 
-    fn folder(path: &str, role: Option<&str>, selectable: bool) -> Folder {
+    fn folder(path: &str, role: Option<SpecialRole>, selectable: bool) -> Folder {
         Folder {
             path: path.into(),
             name: path.into(),
             delimiter: Some("/".into()),
-            role: role.map(Into::into),
+            role,
             selectable,
         }
     }
@@ -186,6 +190,7 @@ mod tests {
             answered: false,
             size: 0,
             preview: None,
+            sender_verified: false,
         }
     }
 
@@ -273,7 +278,7 @@ mod tests {
     #[test]
     fn inbox_scope_searches_only_the_inbox() {
         let folders = [
-            folder("INBOX", Some("inbox"), true),
+            folder("INBOX", Some(SpecialRole::Inbox), true),
             folder("Work", None, true),
         ];
         assert_eq!(folders_to_search(&folders, SearchScope::Inboxes), ["INBOX"]);
@@ -282,13 +287,13 @@ mod tests {
     #[test]
     fn all_scope_skips_unselectable_trash_junk_and_all_mail() {
         let folders = [
-            folder("INBOX", Some("inbox"), true),
+            folder("INBOX", Some(SpecialRole::Inbox), true),
             folder("Work", None, true),
             folder("[Gmail]", None, false),
-            folder("Trash", Some("trash"), true),
-            folder("Spam", Some("junk"), true),
-            folder("[Gmail]/All Mail", Some("all"), true),
-            folder("Sent", Some("sent"), true),
+            folder("Trash", Some(SpecialRole::Trash), true),
+            folder("Spam", Some(SpecialRole::Junk), true),
+            folder("[Gmail]/All Mail", Some(SpecialRole::All), true),
+            folder("Sent", Some(SpecialRole::Sent), true),
         ];
         assert_eq!(
             folders_to_search(&folders, SearchScope::All),

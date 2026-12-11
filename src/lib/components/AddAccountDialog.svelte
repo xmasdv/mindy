@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteSet } from "svelte/reactivity";
   import { tr } from "#lib/locale.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { api } from "#lib/api";
@@ -149,9 +150,8 @@
   }
 
   // ---- Autodiscovery ----
-  const ALL_FIELDS: DiscoverField[] = ["username", "imapHost", "imapPort", "imapSecurity", "smtpHost", "smtpPort", "smtpSecurity"];
-  const edited = new Set<DiscoverField>(); // typed or chosen by the user
-  const auto = new Set<DiscoverField>(); // filled by detection or an address-based preset
+  const edited = new SvelteSet<DiscoverField>(); // typed or chosen by the user
+  const auto = new SvelteSet<DiscoverField>(); // filled by detection or an address-based preset
   let discoverState = $state<LookupState>("idle");
   let discoverDomain = $state("");
   let discoverRun = 0;

@@ -116,3 +116,16 @@ describe("Menu (the one menu primitive)", () => {
     expect(choose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Menu registers itself as open state", () => {
+  it("modals.menuOpen is true while a menu is mounted and false after it closes (the page stands its shortcuts aside by state, not by DOM)", async () => {
+    const { modals } = await import("#lib/modal-state.svelte");
+    expect(modals.menuOpen).toBe(false);
+    const view = setup(base());
+    await tick();
+    expect(modals.menuOpen).toBe(true);
+    view.unmount();
+    await tick();
+    expect(modals.menuOpen).toBe(false);
+  });
+});

@@ -1,5 +1,5 @@
 // Mirrors src-tauri/src/model.rs (serde camelCase). Keep in sync with the Rust types.
-import type { AppErrorKind, ErrorReason } from "./errors";
+import type { AppErrorKind, ErrorReason, ImageFailure, RuleProblem } from "./errors";
 
 /** How a mail server connection is secured (Rust `Security`, lowercase). */
 export type Security = "tls" | "starttls";
@@ -23,6 +23,8 @@ export interface Account {
   auth: AuthMethod;
   /** Minutes between new-mail checks; absent or null keeps a live (IDLE) connection. */
   checkMinutes?: number | null;
+  /** The authserv-id of this account's server, learned from its listings (read-only; absent until learned). */
+  authservId?: string | null;
   /** Folders the user picked by hand per special role; absent roles are detected automatically. */
   specialFolders?: SpecialFolders;
 }
@@ -300,8 +302,8 @@ export interface MoveResult {
    * but not removed); removalUnconfirmed (copied, connection lost while removing the original); failed.
    */
   status: "moved" | "copiedOnly" | "markedDeleted" | "removalUnconfirmed" | "failed";
-  /** Why it was not moved; worded by `errors.ts`. */
-  reason: ErrorReason | null;
+  /** Why it was not moved (absent when it was); worded by `errors.ts`. */
+  reason?: ErrorReason;
 }
 
 /** Outcome of replacing the server draft. */
@@ -349,7 +351,7 @@ export interface ImageReplacement {
 
 /** What `save_signature` returns: the canonical saved signature plus the images that could not be embedded. */
 export interface SavedSignature extends Signature {
-  imageFailures?: { url: string; reason: ErrorReason }[];
+  imageFailures?: ImageFailure[];
   /** Every image `src` the save changed (remote embedded, local re-encoded), by exact original string. */
   replacements?: ImageReplacement[];
 }
@@ -367,7 +369,7 @@ export interface OptimizeSummary {
   updated: number;
   embedded: number;
   optimized: number;
-  failed: { signature: string; url: string; reason: ErrorReason }[];
+  failed: (ImageFailure & { signature: string })[];
 }
 
 /** Rust `Signatures`: all signatures plus the default signature id per account id. */
@@ -435,7 +437,7 @@ export interface ApplyRuleResult {
   /** Copied elsewhere but only marked deleted in the INBOX (the expunge failed). */
   markedDeleted: number;
   /** What failed for the rest; the run is partial when not empty. Worded by `errors.ts`. */
-  errors: ErrorReason[];
+  errors: RuleProblem[];
 }
 
 /** A rule in rules.json that is skipped (never run) because it is malformed. */
@@ -444,7 +446,7 @@ export interface InvalidRule {
   accountId: string;
   name: string;
   /** Why it is skipped; worded by `errors.ts`. */
-  reason: ErrorReason;
+  reason: RuleProblem;
 }
 
 export interface RuleList {

@@ -21,7 +21,7 @@
     <p id="{uid}-message">{message}</p>
     <div class="actions">
       <!-- Safe default focus: Cancel comes first and receives initial focus. -->
-      <!-- svelte-ignore a11y_autofocus -->
+      <!-- svelte-ignore a11y_autofocus -- a confirmation opens on its safe choice (Cancel) so a stray Enter cannot confirm -->
       <button class="btn" type="button" onclick={oncancel} autofocus>{tr("Cancel", "Cancelar")}</button>
       <button class={["btn", danger ? "danger" : "primary"]} type="button" disabled={busy} onclick={onconfirm}>
         {#if busy}<span class="spinner"></span>{/if}

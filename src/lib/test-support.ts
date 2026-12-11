@@ -1,30 +1,37 @@
 // Test builders for message identity: rows that carry a `ref` the way the store ingests them,
 // server-shaped pages (no identity yet), details that carry their ref, and typed IPC errors.
 import type { AppErrorKind } from "./errors";
-import { ingest, rowKey } from "./mail/rows";
-import type { MessageDetail, MessageRef, MessageSummary } from "./types";
+import { SvelteSet } from "svelte/reactivity";
+import { folderRows, indexRows } from "./mail/rows";
+import type { ListRow, MessageDetail, MessageRef, ServerRow, UnifiedRow } from "./types";
 
 export const ref = (accountId: string, folder: string, uid: number, uidValidity = 1): MessageRef => ({ accountId, folder, uidValidity, uid });
 
 /** A row as the server sends it: no identity yet (a folder list) or with its own location (unified lists). */
-export function raw(uid: number, extra: Partial<MessageSummary> = {}): MessageSummary {
-  return { uid, subject: `Message ${uid}`, from: [], to: [], date: null, seen: false, flagged: false, answered: false, size: 0, ...extra };
+export function raw(uid: number, extra: Partial<ServerRow> = {}): ServerRow {
+  return { uid, subject: `Message ${uid}`, from: [], to: [], date: null, seen: false, flagged: false, answered: false, size: 0, senderVerified: false, ...extra };
 }
 
 /** A unified-list row as the server sends it (carries its own account, folder and generation). */
-export const unifiedRaw = (accountId: string, folder: string, uid: number, uidValidity: number | null = 1, extra: Partial<MessageSummary> = {}): MessageSummary =>
-  raw(uid, { accountId, folder, uidValidity, ...extra });
+export const unifiedRaw = (accountId: string, folder: string, uid: number, uidValidity: number | null = 1, extra: Partial<ServerRow> = {}): UnifiedRow => ({
+  ...raw(uid, extra),
+  accountId,
+  folder,
+  uidValidity,
+});
 
-/** A live row on screen: ingested with its ref (display-only when `uidValidity` is null). */
-export function live(accountId: string, folder: string, uid: number, uidValidity: number | null = 1, extra: Partial<MessageSummary> = {}): MessageSummary {
-  return ingest([raw(uid, extra)], { accountId, folder, uidValidity })[0];
+/** A row on screen as the list builds it: live with its ref (display-only when `uidValidity` is null). */
+export function live(accountId: string, folder: string, uid: number, uidValidity: number | null = 1, extra: Partial<ServerRow> = {}): ListRow {
+  return folderRows([raw(uid, extra)], { accountId, folder, uidValidity })[0];
 }
 
 /** A header-index row: display-only until the server list replaces it. */
-export const cachedRow = (accountId: string, folder: string, uid: number, uidValidity: number | null = 1, extra: Partial<MessageSummary> = {}): MessageSummary =>
-  live(accountId, folder, uid, uidValidity, { cached: true, ...extra });
+export function cachedRow(accountId: string, folder: string, uid: number, uidValidity = 1, extra: Partial<ServerRow> = {}): ListRow {
+  const { uid: _uid, to: _to, size: _size, hasAttachments: _has, ...fields } = raw(uid, extra);
+  return indexRows({ uidValidity, messages: [{ uid, ...fields }] }, accountId, folder)[0];
+}
 
-export const keysOf = (rows: MessageSummary[]) => rows.map(rowKey);
+export const keysOf = (rows: ListRow[]) => rows.map((m) => m.id);
 
 /** A message detail carrying the ref it was read from (flattened, as the backend sends it). */
 export function detailOf(r: MessageRef, extra: Partial<MessageDetail> = {}): MessageDetail {
@@ -46,7 +53,7 @@ export function resetStore(mail: import("./store.svelte").MailStore) {
   mail.closeCompose();
   mail.messages = [];
   mail.total = 0;
-  mail.selectedRows = [];
+  mail.selected = new SvelteSet<string>();
   mail.selectionAnchor = null;
   mail.cursorKey = null;
   mail.menu = null;
@@ -63,3 +70,20 @@ export function resetStore(mail: import("./store.svelte").MailStore) {
   mail.batchBusy = false;
   mail.specialBusy = false;
 }
+
+/** Selects rows by id (the selection is always replaced as a whole). */
+export function select(mail: import("./store.svelte").MailStore, ids: string[]) {
+  mail.selected = new SvelteSet(ids);
+}
+
+/** The id of a list row (a row id is its ref's key). */
+export const rowKey = (m: ListRow): string => m.id;
+
+/** The ref of a row that must be live. */
+export function refOfRow(m: ListRow): MessageRef {
+  if (m.state !== "live") throw new Error("expected a live row");
+  return m.ref;
+}
+
+/** The server UID of a row, live or display. */
+export const uidOfRow = (m: ListRow): number => (m.state === "live" ? m.ref.uid : m.uid);

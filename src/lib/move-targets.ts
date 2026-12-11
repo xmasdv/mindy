@@ -1,5 +1,6 @@
 // Pure helpers for moving messages between folders, including folders of other accounts.
 import { folderLabel } from "./format";
+import { userMessage } from "./errors";
 import type { Account, Folder, MoveResult } from "./types";
 
 export interface MoveTarget {
@@ -58,7 +59,7 @@ export const emptyTally = (): CrossMoveTally => ({ moved: 0, copiedOnly: 0, mark
 export function tallyResults(results: MoveResult[], into: CrossMoveTally = emptyTally()): CrossMoveTally {
   for (const r of results) {
     into[r.status]++;
-    if ((r.status === "copiedOnly" || r.status === "failed") && r.reason) into.reasons[r.status] ??= r.reason;
+    if ((r.status === "copiedOnly" || r.status === "failed") && r.reason) into.reasons[r.status] ??= userMessage(r.reason);
   }
   return into;
 }

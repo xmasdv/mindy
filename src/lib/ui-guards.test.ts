@@ -8,6 +8,8 @@ const sources = import.meta.glob("/src/**/*.svelte", { query: "?raw", import: "d
 // Vitest does not return CSS through ?raw, so the stylesheet is read from disk.
 const appCss = readFileSync(fileURLToPath(new URL("../app.css", import.meta.url)), "utf8");
 const files = Object.entries(sources);
+// Every non-test TypeScript module too (colour literals and lint directives hide there as well).
+const tsSources = import.meta.glob(["/src/**/*.ts", "!/src/**/*.test.ts"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
 /** Custom properties declared by the global stylesheet (all themes). */
 const globalTokens = new Set([...appCss.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
@@ -18,6 +20,13 @@ const COLOUR_ALLOWLIST: Record<string, string> = {
   "/src/lib/components/Logo.svelte": "brand artwork",
   "/src/lib/components/ProviderIcon.svelte": "third-party brand artwork",
   "/src/lib/components/AddAccountDialog.svelte": "Google brand mark (SVG paths)",
+};
+/** Colour literals in TypeScript modules, each with the reason it cannot be a token. */
+const TS_COLOUR_ALLOWLIST: Record<string, string> = {
+  "/src/lib/avatar.ts": "a fixed palette of identity colours: a sender's colour must not change with the theme",
+  "/src/lib/providers.ts": "generated brand hue per provider, not a theme colour",
+  "/src/lib/mock.ts": "sample message HTML of the browser preview (mail content, not interface)",
+  "/src/lib/message-actions.ts": "the print document is its own page: it has no access to the app tokens",
 };
 const COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?(?!\(\{)|hwb|lab|lch|oklab|oklch)\(/;
 
@@ -61,8 +70,21 @@ describe("theme tokens", () => {
     expect(bad).toEqual([]);
   });
 
-  it("the allowlist only lists files that exist", () => {
+  it("no TypeScript module hard-codes a colour either (themes read tokens; swatches are scoped to a theme element)", () => {
+    const bad: string[] = [];
+    for (const [path, text] of Object.entries(tsSources)) {
+      if (path in TS_COLOUR_ALLOWLIST) continue;
+      lines(text).forEach((line, i) => {
+        if (/^\s*(\/\/|\*|\/\*)/.test(line)) return; // comments
+        if (COLOUR.test(line)) bad.push(`${path}:${i + 1} ${line.trim().slice(0, 100)}`);
+      });
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("the allowlists only list files that exist", () => {
     for (const path of Object.keys(COLOUR_ALLOWLIST)) expect(sources[path]).toBeTypeOf("string");
+    for (const path of Object.keys(TS_COLOUR_ALLOWLIST)) expect(tsSources[path]).toBeTypeOf("string");
   });
 });
 
@@ -122,6 +144,33 @@ describe("i18n", () => {
         if (/\btoasts\.(?:info|error|success|warn\w*)\(\s*["'`]|\btoasts\.show\(\s*["'][a-z]+["'],\s*["'`]/.test(line)) bad.push(`${path}:${i + 1} ${line.trim().slice(0, 100)}`);
       });
     }
+    expect(bad).toEqual([]);
+  });
+});
+
+describe("suppressions", () => {
+  it("every svelte-ignore and eslint-disable carries a one-line reason after `--`", () => {
+    const bad: string[] = [];
+    for (const [path, text] of [...Object.entries(sources), ...Object.entries(tsSources)]) {
+      lines(text).forEach((line, i) => {
+        if (/svelte-ignore\s|eslint-disable/.test(line) && !/(?:svelte-ignore|eslint-disable[\w-]*)\s[^\n]*\s--\s+\S/.test(line)) bad.push(`${path}:${i + 1} ${line.trim().slice(0, 100)}`);
+      });
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("no TypeScript or Svelte source disables type checking with @ts-ignore or @ts-nocheck", () => {
+    const bad = [...Object.entries(sources), ...Object.entries(tsSources)].filter(([, text]) => /@ts-(ignore|nocheck)/.test(text)).map(([path]) => path);
+    expect(bad).toEqual([]);
+  });
+
+  it("no component uses HTML5 drag-and-drop (it does not reach the desktop webview): drags are pointer-based", () => {
+    const bad = files.filter(([, text]) => /\bdraggable=\{|\bdraggable="true"|\bondragover=|\bondrop=/.test(text)).map(([path]) => path);
+    expect(bad).toEqual([]);
+  });
+
+  it("a list row never holds a button inside an option (stars are their own grid cell)", () => {
+    const bad = files.filter(([, text]) => /role="option"[\s\S]{0,1500}?<button/.test(text) && !/ThemedSelect|Menu/.test(text)).map(([path]) => path);
     expect(bad).toEqual([]);
   });
 });

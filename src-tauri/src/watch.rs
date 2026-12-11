@@ -13,8 +13,9 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::drafts::Stream;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, NetCause};
 use crate::imap;
+use crate::logging::Stage;
 use crate::model::Account;
 use crate::notifications::{self, NewMessage, NotificationSettings};
 use crate::rules::Progress;
@@ -106,12 +107,15 @@ async fn bounded<T, E: Into<AppError>>(
         Ok(result) => Err(match result.map_err(Into::into) {
             Ok(value) => return Ok(value),
             // Say where the connection failed: the log is the only evidence.
-            Err(AppError::Network(text)) => AppError::Network(format!("{text} ({stage})")),
+            Err(AppError::Network(net)) => {
+                AppError::network(net.cause, format!("{} ({stage})", net.message))
+            }
             Err(other) => other,
         }),
-        Err(_) => Err(AppError::Network(format!(
-            "the server stopped answering ({stage})"
-        ))),
+        Err(_) => Err(AppError::network(
+            NetCause::NoAnswer,
+            format!("the server stopped answering ({stage})"),
+        )),
     }
 }
 
@@ -131,12 +135,18 @@ pub trait Triage: Sync {
     /// Called when the triage did not finish (it timed out); `announce` says
     /// whether the untouched mail is announced now or the batch stays pending.
     fn failed(&self, _error: &AppError, _announce: bool) {}
+
+    /// The authserv-id of the account being watched (`None` until learned),
+    /// which the sender check of its new mail needs. Required, so a triage
+    /// cannot be built without saying whose mail it watches.
+    fn authserv(&self) -> Option<&str>;
 }
 
 /// Applies the account's enabled rules from the rule store.
 struct StoreTriage {
     app: AppHandle,
     account_id: String,
+    authserv: Option<String>,
 }
 
 impl Triage for StoreTriage {
@@ -152,7 +162,7 @@ impl Triage for StoreTriage {
             match store.enabled(&self.account_id) {
                 Ok(rules) => (rules, store.account_lock(&self.account_id)),
                 Err(e) => {
-                    crate::logging::log(&self.account_id, "rules", &e.to_string());
+                    crate::logging::log_error(&self.account_id, Stage::Rules, &e);
                     return fresh;
                 }
             }
@@ -171,24 +181,28 @@ impl Triage for StoreTriage {
             lock: &lock,
             mapping: &mapping,
         };
-        let (remaining, errors) =
+        let (remaining, problems) =
             crate::rules::apply_new(session, &env, &rules, fresh, validity, progress).await;
-        for error in errors {
-            crate::logging::log(&self.account_id, "rules", &error);
+        for problem in &problems {
+            crate::logging::log_problem(&self.account_id, Stage::Rules, problem);
         }
         remaining
     }
 
+    fn authserv(&self) -> Option<&str> {
+        self.authserv.as_deref()
+    }
+
     fn failed(&self, error: &AppError, announce: bool) {
-        let what = if announce {
-            "announcing the untouched mail"
-        } else {
-            "the batch stays pending and is retried"
-        };
-        crate::logging::log(
+        crate::logging::log_error(&self.account_id, Stage::Rules, error);
+        crate::logging::log_note(
             &self.account_id,
-            "rules",
-            &format!("rules did not finish; {what}: {error}"),
+            Stage::Rules,
+            if announce {
+                "rules did not finish; announcing the untouched mail"
+            } else {
+                "rules did not finish; the batch stays pending and is retried"
+            },
         );
     }
 }
@@ -271,19 +285,13 @@ fn emit_status(app: &AppHandle, account_id: &str, state: WatchState) {
         WatchState::Idle => ("idle", None),
         WatchState::Error(e) => ("error", Some(e)),
     };
-    if let Err(e) = app.emit(
-        "watcher:status",
-        StatusEvent {
-            account_id: account_id.to_string(),
-            state,
-            error,
-        },
-    ) {
-        crate::logging::log(
-            account_id,
-            "watcher",
-            &format!("could not tell the interface: {e}"),
-        );
+    let status = StatusEvent {
+        account_id: account_id.to_string(),
+        state,
+        error,
+    };
+    if app.emit("watcher:status", status).is_err() {
+        crate::logging::log_note(account_id, Stage::Watch, "could not tell the interface");
     }
 }
 
@@ -291,7 +299,6 @@ fn emit_status(app: &AppHandle, account_id: &str, state: WatchState) {
 #[serde(rename_all = "camelCase")]
 struct NewMailEvent {
     account_id: String,
-    messages: Vec<NewMessage>,
 }
 
 #[derive(Serialize, Clone)]
@@ -507,17 +514,15 @@ async fn run(
         let result = {
             let mut on_new = |fresh: Vec<NewMessage>| {
                 announce_new(&app, &account, fresh);
-                if let Err(e) = app.emit(
-                    "mail:changed",
-                    ChangedEvent {
-                        account_id: account.id.clone(),
-                        folder: INBOX.to_string(),
-                    },
-                ) {
-                    crate::logging::log(
+                let changed = ChangedEvent {
+                    account_id: account.id.clone(),
+                    folder: INBOX.to_string(),
+                };
+                if app.emit("mail:changed", changed).is_err() {
+                    crate::logging::log_note(
                         &account.id,
-                        "watcher",
-                        &format!("could not tell the interface: {e}"),
+                        Stage::Watch,
+                        "could not tell the interface",
                     );
                 }
             };
@@ -525,6 +530,7 @@ async fn run(
             let triage = StoreTriage {
                 app: app.clone(),
                 account_id: account.id.clone(),
+                authserv: account.authserv_id.clone(),
             };
             async {
                 let session = bounded(TIMING.op, "connect", app.state::<AppState>().connect(&account)).await?;
@@ -536,17 +542,19 @@ async fn run(
                 } else {
                     watch_session(
                         session,
-                        &mut last_seen,
-                        &mut validity,
-                        &mut attempt,
-                        &mut cancel,
-                        &mut wake,
-                        &mut learner,
-                        TIMING,
-                        &triage,
-                        &mut retries,
-                        &mut on_new,
-                        &mut on_state,
+                        SessionLoop {
+                            last_seen: &mut last_seen,
+                            validity: &mut validity,
+                            attempt: &mut attempt,
+                            cancel: &mut cancel,
+                            wake: &mut wake,
+                            learner: &mut learner,
+                            timing: TIMING,
+                            triage: &triage,
+                            retries: &mut retries,
+                            on_new: &mut on_new,
+                            on_state: &mut on_state,
+                        },
                     )
                     .await
                     .map(|()| Flow::Stop)
@@ -554,16 +562,11 @@ async fn run(
             }
             .await
         };
-        if learner.renew() != renew_before
-            && let Some(renew) = learner.renew()
-        {
-            crate::logging::log(
+        if learner.renew() != renew_before && learner.renew().is_some() {
+            crate::logging::log_note(
                 &account.id,
-                "watch",
-                &format!(
-                    "the server closes idle connections; renewing IDLE every {} s",
-                    renew.as_secs()
-                ),
+                Stage::Watch,
+                "the server closes idle connections; IDLE is renewed early",
             );
         }
         match result {
@@ -586,7 +589,7 @@ async fn run(
                 let text = e.to_string();
                 // A host-level pause is logged once by the host guard, not per attempt.
                 if e_wait.is_none() && (!quiet || learner.should_log_drop()) {
-                    crate::logging::log(&account.id, "watch", &text);
+                    crate::logging::log_error(&account.id, Stage::Watch, &e);
                 }
                 if !quiet {
                     emit_status(&app, &account.id, WatchState::Error(text));
@@ -662,7 +665,7 @@ where
     let fresh = bounded(
         timing.op,
         "fetch",
-        imap::fetch_new(&mut session, last, observed),
+        imap::fetch_new(&mut session, last, observed, triage.authserv()),
     )
     .await?;
     if let Some(newest) = fresh.last().map(|m| m.uid) {
@@ -688,6 +691,23 @@ enum Woken {
     CheckNow,
 }
 
+/// Everything one watched connection works with besides its session: the
+/// state that outlives the connection (cursor, learner, retry count), the
+/// cancellation and wake-up channels, the limits and the callbacks.
+struct SessionLoop<'a, R, N, T> {
+    last_seen: &'a mut Option<u32>,
+    validity: &'a mut Option<u32>,
+    attempt: &'a mut u32,
+    cancel: &'a mut watch::Receiver<bool>,
+    wake: &'a mut watch::Receiver<u64>,
+    learner: &'a mut IdleLearner,
+    timing: Timing,
+    triage: &'a R,
+    retries: &'a mut u32,
+    on_new: &'a mut N,
+    on_state: &'a mut T,
+}
+
 /// One connection's lifetime: examine INBOX, then wait for changes (IDLE, or
 /// polling when the server lacks it) and fetch what is new after every wait.
 /// `Ok` means cancelled; `Err` means the connection must be rebuilt.
@@ -695,20 +715,9 @@ enum Woken {
 /// IDLE is renewed (DONE + IDLE) at the interval `learner` has learned, so it
 /// ends before the server would close it. A closed IDLE is recorded in
 /// `learner`, which outlives the connection.
-#[allow(clippy::too_many_arguments)]
 async fn watch_session<S, R, N, T>(
     mut session: Session<S>,
-    last_seen: &mut Option<u32>,
-    validity: &mut Option<u32>,
-    attempt: &mut u32,
-    cancel: &mut watch::Receiver<bool>,
-    wake: &mut watch::Receiver<u64>,
-    learner: &mut IdleLearner,
-    timing: Timing,
-    triage: &R,
-    retries: &mut u32,
-    on_new: &mut N,
-    on_state: &mut T,
+    state: SessionLoop<'_, R, N, T>,
 ) -> AppResult<()>
 where
     S: Stream,
@@ -716,6 +725,19 @@ where
     N: FnMut(Vec<NewMessage>),
     T: FnMut(WatchState),
 {
+    let SessionLoop {
+        last_seen,
+        validity,
+        attempt,
+        cancel,
+        wake,
+        learner,
+        timing,
+        triage,
+        retries,
+        on_new,
+        on_state,
+    } = state;
     let can_idle = bounded(timing.op, "capability", session.capabilities())
         .await?
         .has_str("IDLE");
@@ -732,7 +754,7 @@ where
         let fresh = bounded(
             timing.op,
             "fetch",
-            imap::fetch_new(&mut session, last, observed),
+            imap::fetch_new(&mut session, last, observed, triage.authserv()),
         )
         .await?;
         if let Some(newest) = fresh.last().map(|m| m.uid) {
@@ -780,8 +802,9 @@ where
                         Ok(Ok(s)) => session = s,
                         _ => {
                             learner.dropped = true;
-                            return Err(AppError::Network(
-                                "the connection was lost while the computer slept".into(),
+                            return Err(AppError::network(
+                                NetCause::Reset,
+                                "the connection was lost while the computer slept",
                             ));
                         }
                     }
@@ -792,8 +815,9 @@ where
                     // ended: we never interrupt it before this point. That is a
                     // closed connection, not a quiet mailbox.
                     let closed = match response {
-                        Ok(IdleResponse::ManualInterrupt) => Some(AppError::Network(
-                            "the server closed the connection (idle)".into(),
+                        Ok(IdleResponse::ManualInterrupt) => Some(AppError::network(
+                            NetCause::Reset,
+                            "the server closed the connection (idle)",
                         )),
                         Err(e) => Some(AppError::from(e)),
                         Ok(_) => None,
@@ -841,36 +865,16 @@ fn announce_new(app: &AppHandle, account: &Account, messages: Vec<NewMessage>) {
         }
     }
     if !messages.is_empty()
-        && let Err(e) = app.emit(
-            "mail:new",
-            NewMailEvent {
-                account_id: account.id.clone(),
-                messages,
-            },
-        )
+        && app
+            .emit(
+                "mail:new",
+                NewMailEvent {
+                    account_id: account.id.clone(),
+                },
+            )
+            .is_err()
     {
-        crate::logging::log(
-            &account.id,
-            "watcher",
-            &format!("could not tell the interface: {e}"),
-        );
-    }
-}
-
-/// No rules: everything stays in the INBOX.
-#[cfg(test)]
-struct NoTriage;
-
-#[cfg(test)]
-impl Triage for NoTriage {
-    async fn triage<S: Stream>(
-        &self,
-        _session: &mut Session<S>,
-        _validity: Option<u32>,
-        fresh: Vec<NewMessage>,
-        _progress: &Progress,
-    ) -> Vec<NewMessage> {
-        fresh
+        crate::logging::log_note(&account.id, Stage::Watch, "could not tell the interface");
     }
 }
 
@@ -879,6 +883,25 @@ mod tests {
     use super::*;
     use async_imap::Client;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
+
+    /// No rules: everything stays in the INBOX.
+    struct NoTriage;
+
+    impl Triage for NoTriage {
+        async fn triage<S: Stream>(
+            &self,
+            _session: &mut Session<S>,
+            _validity: Option<u32>,
+            fresh: Vec<NewMessage>,
+            _progress: &Progress,
+        ) -> Vec<NewMessage> {
+            fresh
+        }
+
+        fn authserv(&self) -> Option<&str> {
+            None
+        }
+    }
 
     const FAST: Timing = Timing {
         op: Duration::from_millis(300),
@@ -1024,17 +1047,19 @@ mod tests {
                 Duration::from_secs(5),
                 watch_session(
                     session,
-                    &mut last_seen,
-                    &mut validity,
-                    &mut attempt,
-                    &mut cancel,
-                    &mut wake,
-                    &mut learner,
-                    FAST,
-                    &NoTriage,
-                    &mut 0,
-                    &mut on_new,
-                    &mut on_state,
+                    SessionLoop {
+                        last_seen: &mut last_seen,
+                        validity: &mut validity,
+                        attempt: &mut attempt,
+                        cancel: &mut cancel,
+                        wake: &mut wake,
+                        learner: &mut learner,
+                        timing: FAST,
+                        triage: &NoTriage,
+                        retries: &mut 0,
+                        on_new: &mut on_new,
+                        on_state: &mut on_state,
+                    },
                 ),
             )
             .await
@@ -1122,9 +1147,11 @@ mod tests {
         )
         .await;
         match out.result {
-            Err(AppError::Network(text)) => assert!(
-                text.contains("closed the connection") || text.contains("connection lost"),
-                "{text}"
+            Err(AppError::Network(net)) => assert!(
+                net.cause == NetCause::Reset
+                    && (net.message.contains("closed the connection")
+                        || net.message.contains("connection lost")),
+                "{net:?}"
             ),
             other => panic!("expected a connection error, got {other:?}"),
         }
@@ -1160,17 +1187,19 @@ mod tests {
         let mut on_state = |_: WatchState| {};
         let result = watch_session(
             session,
-            &mut last_seen,
-            &mut validity,
-            &mut attempt,
-            &mut cancel,
-            &mut wake,
-            learner,
-            TIMING,
-            &NoTriage,
-            &mut 0,
-            &mut on_new,
-            &mut on_state,
+            SessionLoop {
+                last_seen: &mut last_seen,
+                validity: &mut validity,
+                attempt: &mut attempt,
+                cancel: &mut cancel,
+                wake: &mut wake,
+                learner,
+                timing: TIMING,
+                triage: &NoTriage,
+                retries: &mut 0,
+                on_new: &mut on_new,
+                on_state: &mut on_state,
+            },
         )
         .await;
         canceller.abort();
@@ -1236,7 +1265,7 @@ mod tests {
         )
         .await;
         assert!(
-            matches!(&result, Err(AppError::Network(t)) if t.contains("stopped answering")),
+            matches!(&result, Err(AppError::Network(t)) if t.cause == NetCause::NoAnswer && t.message.contains("stopped answering")),
             "{result:?}"
         );
         assert_eq!(started.elapsed(), OP_TIMEOUT);
@@ -1717,6 +1746,10 @@ mod tests {
                 .await
                 .0
         }
+
+        fn authserv(&self) -> Option<&str> {
+            None
+        }
     }
 
     /// A triage that never finishes (a hung server).
@@ -1731,6 +1764,10 @@ mod tests {
             _progress: &Progress,
         ) -> Vec<NewMessage> {
             std::future::pending().await
+        }
+
+        fn authserv(&self) -> Option<&str> {
+            None
         }
     }
 
@@ -1748,6 +1785,10 @@ mod tests {
             progress.begin();
             progress.record_gone(&[5]);
             std::future::pending().await
+        }
+
+        fn authserv(&self) -> Option<&str> {
+            None
         }
     }
 

@@ -298,7 +298,11 @@ pub(crate) fn learn_authserv(samples: &[(String, String)]) -> Option<String> {
         return None;
     }
     let id = samples[0].1.trim().to_ascii_lowercase();
-    if id.is_empty() || samples.iter().any(|(_, s)| s.trim().to_ascii_lowercase() != id) {
+    if id.is_empty()
+        || samples
+            .iter()
+            .any(|(_, s)| s.trim().to_ascii_lowercase() != id)
+    {
         return None;
     }
     let domains: std::collections::HashSet<String> = samples

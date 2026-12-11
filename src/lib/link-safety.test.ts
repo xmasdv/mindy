@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { assessLink, createLinkGate, hostFromText, hostsCompatible, labelOf, shownHostFromText } from "./link-safety";
+import { assessLink, createLinkGate, hostsCompatible, labelOf, shownHostFromText } from "./link-safety";
 
 const warns = (href: string, text: string, reason?: string) => {
   const r = assessLink(href, text);
@@ -25,22 +25,22 @@ describe("hostsCompatible", () => {
   });
 });
 
-describe("hostFromText", () => {
+describe("shownHostFromText", () => {
   it("detects urls and domains, rejects prose and files", () => {
-    expect(hostFromText("https://PayPal.com/login")).toBe("paypal.com");
-    expect(hostFromText("www.bancogalicia.com.ar")).toBe("www.bancogalicia.com.ar");
-    expect(hostFromText("Haz clic aquí")).toBeNull();
-    expect(hostFromText("visit example.com now")).toBeNull();
-    expect(hostFromText("e.g.")).toBeNull();
-    expect(hostFromText("informe.pdf")).toBeNull();
-    expect(hostFromText("")).toBeNull();
+    expect(shownHostFromText("https://PayPal.com/login")?.host).toBe("paypal.com");
+    expect(shownHostFromText("www.bancogalicia.com.ar")?.host).toBe("www.bancogalicia.com.ar");
+    expect(shownHostFromText("Haz clic aquí")).toBeNull();
+    expect(shownHostFromText("visit example.com now")).toBeNull();
+    expect(shownHostFromText("e.g.")).toBeNull();
+    expect(shownHostFromText("informe.pdf")).toBeNull();
+    expect(shownHostFromText("")).toBeNull();
   });
   it("strips trailing dns dot", () => {
-    expect(hostFromText("paypal.com.")).toBe("paypal.com");
+    expect(shownHostFromText("paypal.com.")?.host).toBe("paypal.com");
   });
   it("converts unicode hosts to punycode", () => {
-    expect(hostFromText("pаypal.com")).toBe("xn--pypal-4ve.com");
-    expect(hostFromText("bücher.example")).toBe("xn--bcher-kva.example");
+    expect(shownHostFromText("pаypal.com")?.host).toBe("xn--pypal-4ve.com");
+    expect(shownHostFromText("bücher.example")?.host).toBe("xn--bcher-kva.example");
   });
   it("flags hidden characters", () => {
     expect(shownHostFromText("pay\u200Bpal.com")).toEqual({ host: "paypal.com", hidden: true });

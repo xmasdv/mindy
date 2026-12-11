@@ -121,13 +121,10 @@ impl HostGuard {
             let wait = (oldest + WINDOW).saturating_duration_since(now);
             if !host.budget_logged {
                 host.budget_logged = true;
-                crate::logging::log(
+                crate::logging::log_note(
                     label,
-                    "host",
-                    &format!(
-                        "connection budget used up ({MAX_CONNECTS_PER_WINDOW} per hour); pausing new connections for {} min",
-                        minutes(wait)
-                    ),
+                    crate::logging::Stage::Host,
+                    "connection budget used up; pausing new connections",
                 );
             }
             return Err(AppError::HostPaused {
@@ -164,18 +161,14 @@ impl HostGuard {
                 let wait = BACKOFF[(host.failures as usize - 1).min(BACKOFF.len() - 1)];
                 host.blocked_until = Some(now + wait);
                 // Once per pause, not once per attempt.
-                crate::logging::log(
+                crate::logging::log_note(
                     label,
-                    "host",
-                    &format!(
-                        "{}; pausing all connections to this server for {} min",
-                        if outcome == Outcome::NoAnswer {
-                            "no answer"
-                        } else {
-                            "connection refused"
-                        },
-                        minutes(wait)
-                    ),
+                    crate::logging::Stage::Host,
+                    if outcome == Outcome::NoAnswer {
+                        "no answer; pausing all connections to this server"
+                    } else {
+                        "connection refused; pausing all connections to this server"
+                    },
                 );
             }
         }
@@ -191,7 +184,8 @@ impl HostGuard {
         }
         if host.started.len() >= MAX_CONNECTS_PER_WINDOW {
             let oldest = host.started.front()?;
-            return Some((*oldest + WINDOW).saturating_duration_since(now)).filter(|d| !d.is_zero());
+            return Some((*oldest + WINDOW).saturating_duration_since(now))
+                .filter(|d| !d.is_zero());
         }
         None
     }
@@ -345,7 +339,7 @@ mod tests {
             let err = server.connect(&guard, "h").await.unwrap_err();
             if n < 3 {
                 assert_eq!(err.kind(), crate::error::ErrorKind::Network);
-                assert!(err.to_string().contains(NO_ANSWER), "{err}");
+                assert!(err.to_string().contains("did not answer"), "{err}");
             } else {
                 assert_eq!(err.kind(), crate::error::ErrorKind::HostUnresponsive);
             }

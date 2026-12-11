@@ -138,7 +138,7 @@
   >
     {#each options as option, index (index)}
       <!-- Keyboard operation lives on the listbox (aria-activedescendant); options only need the pointer. -->
-      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_click_events_have_key_events -- keyboard selection is done by the listbox (aria-activedescendant); the option only adds the click -->
       <li
         id={optionId(index)}
         role="option"

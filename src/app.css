@@ -1,6 +1,7 @@
 /* Mindy global stylesheet: DESIGN.md primitives mapped to semantic roles. */
 
-:root {
+:root,
+[data-theme="light"] {
   /* Primitives (DESIGN.md frontmatter) */
   --brand-navy-950: #051b40;
   --brand-navy-900: #061830;
@@ -167,8 +168,9 @@
 }
 
 /* Dark theme: applied when data-theme="dark" (set from the saved choice or the
-   system preference by src/lib/theme.svelte.ts). */
-:root[data-theme="dark"] {
+   system preference by src/lib/theme.svelte.ts). The selector is not tied to :root so the theme
+   picker's swatches can scope a theme to one element and read its tokens. */
+[data-theme="dark"] {
     color-scheme: dark;
     --canvas-app: #0b1322;
     --canvas-content: #0f1828;
@@ -245,7 +247,7 @@
 
 /* Brisa (light): neutral surfaces with a blue accent, from design/mindy-theme-brisa/01-brisa.html.
    data-palette comes from the registry in src/lib/themes.ts. */
-:root[data-palette="brisa"]:not([data-theme="dark"]) {
+[data-palette="brisa"]:not([data-theme="dark"]) {
   --canvas-app: #f5f6f8;
   --surface-subtle: #f5f6f8;
   --surface-sunken: #f0f2f5;

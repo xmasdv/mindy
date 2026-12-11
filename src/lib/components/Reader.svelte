@@ -183,7 +183,7 @@
       <button type="button" title={tr("Mark", "Marcar")} class={["tb", summary?.flagged && "active"]} aria-haspopup="menu" disabled={!summary} onclick={(e) => openMenu(e, tr("Mark", "Marcar"), markItems)}><Icon name="star" size={17} filled={!!summary?.flagged} /><span class="lbl">{tr("Mark", "Marcar")}</span></button>
       <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openKey !== null && mail.moveToSpecial("archive", [mail.openKey])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
       <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
-      <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openKey !== null && mail.requestDelete(mail.openKey, true)}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
+      <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openKey !== null && mail.requestDelete([mail.openKey])}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
       <button class="tb" type="button" title={tr("More actions", "Más acciones")} aria-label={tr("More actions", "Más acciones")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, tr("More actions", "Más acciones"), moreItems)}><Icon name="more" size={17} /></button>
       <span class="grow" data-tauri-drag-region></span>
     </div>
@@ -211,7 +211,7 @@
           <h2 class="subject">{detail.subject || tr("(no subject)", "(sin asunto)")}</h2>
           <div class="meta">
             <div class="from-row">
-              <SenderAvatar email={detail.from[0]?.email ?? ""} message={refOf(detail)} label={initials(detail.from[0])} background="hsl({avatarHue(detail.from[0])} 45% 42%)" size={40} />
+              <SenderAvatar email={detail.from[0]?.email ?? ""} verified={summary?.senderVerified ?? false} label={initials(detail.from[0])} background="hsl({avatarHue(detail.from[0])} 45% 42%)" size={40} />
               <div class="who">
                 <div class="from-line">
                   <span class="from-name">{addressLabel(detail.from[0]) || tr("(unknown sender)", "(remitente desconocido)")}</span>
@@ -243,7 +243,7 @@
           {#if detail.attachments.length}
             <ul class="attachments" aria-label={tr("Attachments", "Archivos adjuntos")}>
               {#each detail.attachments as a (a.index)}
-                <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+                <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- the attachment chip is a focusable group so Enter/Space open it and Shift+F10 shows its menu -->
                 <li
                   role="group"
                   aria-label={a.filename}

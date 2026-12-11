@@ -6,13 +6,17 @@
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
-use super::GMAIL_IMAP_HOST;
+use super::{GMAIL_IMAP_HOST, note_index};
+use crate::cache::CacheStore;
 use crate::compose::{self, FileAttachment};
 use crate::drafts::{self, DraftDetail, DraftSaved};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::identities::IdentityStore;
 use crate::imap;
-use crate::model::{AttachmentFile, DraftRef, OutgoingMessage};
+use crate::logging::Stage;
+use crate::model::{
+    AnsweredOutcome, AttachmentFile, DraftRef, MessageFlag, OutgoingMessage, SendOutcome,
+};
 use crate::smtp;
 use crate::state::AppState;
 
@@ -44,14 +48,21 @@ async fn collect_files(
 pub async fn send_message(
     state: State<'_, AppState>,
     identities: State<'_, IdentityStore>,
+    cache: State<'_, CacheStore>,
     message: OutgoingMessage,
-) -> AppResult<()> {
+) -> AppResult<SendOutcome> {
     let account = state.account(&message.account_id).await?;
     // Reject unknown or foreign identity ids before accessing credentials or mail.
     let identity = identities.resolve(&account.id, message.identity_id.as_deref())?;
     let credential = state.credential(&account).await?;
     let files = collect_files(&state, &message).await?;
-    let raw = smtp::send(&account, &credential, &message, &files, identity.as_ref()).await?;
+    // One counted attempt on the SMTP server's own limits (see `AppState::smtp_attempt`).
+    let raw = state
+        .smtp_attempt(
+            &account,
+            smtp::send(&account, &credential, &message, &files, identity.as_ref()),
+        )
+        .await?;
     // The draft is only removed once the server accepted the message. A failure
     // here is reported, never turned into a send error that invites a duplicate.
     if let Some(draft) = message.draft.clone() {
@@ -69,11 +80,7 @@ pub async fn send_message(
             })
             .await;
         if let Err(e) = removed {
-            crate::logging::log(
-                &account.id,
-                "send",
-                &format!("sent draft not removed from Drafts: {e}"),
-            );
+            crate::logging::log_error(&account.id, Stage::Send, &e);
         }
     }
     // Gmail files sent mail itself; other servers need the copy appended.
@@ -87,14 +94,47 @@ pub async fn send_message(
         if let Err(e) = appended {
             // The message is already sent; failing here would invite a
             // duplicate send, so the missing Sent copy is only reported.
-            crate::logging::log(
-                &account.id,
-                "send",
-                &format!("sent message not copied to Sent: {e}"),
-            );
+            crate::logging::log_error(&account.id, Stage::Send, &e);
         }
     }
-    Ok(())
+    let answered = mark_answered(&state, &cache, message.source.as_ref()).await;
+    Ok(SendOutcome { answered })
+}
+
+/// Stores \Answered on the message that was answered, through `select_bound`
+/// (the ref's folder generation), after the send succeeded. The send stays a
+/// success whatever happens here; the outcome says whether the flag is stored.
+async fn mark_answered(
+    state: &AppState,
+    cache: &CacheStore,
+    source: Option<&crate::message_ref::MessageRef>,
+) -> AnsweredOutcome {
+    let Some(source) = source else {
+        return AnsweredOutcome::None;
+    };
+    let folder = source.folder_ref();
+    let uid = source.uid;
+    let stored = state
+        .with_session(&source.account_id, |s| {
+            let folder = folder.clone();
+            Box::pin(async move {
+                imap::set_flag(s, &folder, &[uid], MessageFlag::Answered, true).await
+            })
+        })
+        .await;
+    match stored {
+        Ok(()) => {
+            note_index(
+                &source.account_id,
+                cache.set_flag(&folder, &[uid], MessageFlag::Answered, true),
+            );
+            AnsweredOutcome::Stored
+        }
+        Err(e) => {
+            crate::logging::log_error(&source.account_id, Stage::Send, &e);
+            AnsweredOutcome::Failed
+        }
+    }
 }
 
 /// Replaces the account's server draft. The previous draft (if any) is removed
@@ -191,9 +231,9 @@ pub async fn pick_attachments(app: AppHandle) -> AppResult<Vec<AttachmentFile>> 
     picked
         .into_iter()
         .map(|p| {
-            let path = p
-                .into_path()
-                .map_err(|e| AppError::Invalid(format!("Cannot attach that file: {e}")))?;
+            let path = p.into_path().map_err(|_| {
+                AppError::rejected(invalid::ATTACHMENT_UNREADABLE, "Cannot attach that file")
+            })?;
             compose::attachment_file(&path)
         })
         .collect()

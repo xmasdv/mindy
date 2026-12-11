@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use crate::error::{AppError, ErrorKind};
+use crate::rules::{Problem, ProblemKind};
 
 const FILE_NAME: &str = "mindy.log";
 const OLD_NAME: &str = "mindy.log.1";
@@ -84,10 +85,13 @@ impl Stage {
     }
 }
 
-/// What happened: a typed error (by kind alone) or a constant note.
+/// What happened: a typed error (by kind alone), a rule problem (by kind
+/// alone) or a constant note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Error(ErrorKind),
+    /// A rule problem; the reason is that of the failure that caused it, if any.
+    Problem(ProblemKind, Option<ErrorKind>),
     Note,
 }
 
@@ -110,9 +114,9 @@ pub fn account_tag(account_id: &str) -> String {
     if tag.is_empty() { "-".to_string() } else { tag }
 }
 
-/// The interface code of an error kind: the same snake_case string the
-/// interface receives (`ErrorKind` is the one source of the names).
-fn kind_code(kind: ErrorKind) -> String {
+/// The snake_case code a closed enum serializes to (`ErrorKind` and
+/// `ProblemKind` are the one source of the names, shared with the interface).
+fn code_of(kind: impl serde::Serialize) -> String {
     match serde_json::to_value(kind) {
         Ok(serde_json::Value::String(code)) => code,
         _ => "unclassified".to_string(),
@@ -143,7 +147,8 @@ fn reason_of(kind: ErrorKind) -> &'static str {
 /// Everything but the timestamp comes from closed sets.
 pub fn format_line(timestamp: &str, account_id: &str, stage: Stage, outcome: Outcome) -> String {
     let (kind, reason) = match outcome {
-        Outcome::Error(kind) => (kind_code(kind), reason_of(kind)),
+        Outcome::Error(kind) => (code_of(kind), reason_of(kind)),
+        Outcome::Problem(kind, cause) => (code_of(kind), cause.map_or("unclassified", reason_of)),
         Outcome::Note => ("note".to_string(), "unclassified"),
     };
     let timestamp: String = timestamp
@@ -186,6 +191,13 @@ pub fn log_error(account_id: &str, stage: Stage, error: &AppError) {
     write(account_id, stage, Outcome::Error(error.kind()));
 }
 
+/// Records a rule problem by its kind (and its cause's kind) alone; its detail
+/// (a folder name, say) is dropped.
+pub fn log_problem(account_id: &str, stage: Stage, problem: &Problem) {
+    let cause = problem.cause.as_ref().map(|c| c.kind);
+    write(account_id, stage, Outcome::Problem(problem.kind, cause));
+}
+
 /// Records a developer-written constant note (`&'static str`: dynamic text
 /// cannot be passed). The note is not stored; only that one happened.
 pub fn log_note(account_id: &str, stage: Stage, _note: &'static str) {
@@ -195,6 +207,7 @@ pub fn log_note(account_id: &str, stage: Stage, _note: &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::NetCause;
 
     fn scratch() -> PathBuf {
         std::env::temp_dir().join(format!("mindy-log-test-{}", uuid::Uuid::new_v4()))
@@ -239,10 +252,7 @@ mod tests {
         for stage in Stage::ALL {
             let name = stage.name();
             assert!(
-                !name.is_empty()
-                    && name
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c == '-'),
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '-'),
                 "{name}"
             );
             assert!(seen.insert(name), "{name} is used twice");
@@ -277,7 +287,11 @@ mod tests {
             (ErrorKind::Auth, "auth", "authentication"),
             (ErrorKind::Invalid, "invalid", "invalid"),
             (ErrorKind::NotFound, "not_found", "not found"),
-            (ErrorKind::BlockedAttachment, "blocked_attachment", "blocked"),
+            (
+                ErrorKind::BlockedAttachment,
+                "blocked_attachment",
+                "blocked",
+            ),
             (ErrorKind::TooLarge, "too_large", "too large"),
             (ErrorKind::Refused, "refused", "server refused"),
             (ErrorKind::HostPaused, "host_paused", "host paused"),
@@ -288,7 +302,7 @@ mod tests {
             ),
             (ErrorKind::Storage, "storage", "storage"),
         ] {
-            assert_eq!(kind_code(kind), code);
+            assert_eq!(code_of(kind), code);
             assert_eq!(reason_of(kind), reason);
         }
     }
@@ -297,7 +311,7 @@ mod tests {
     fn typed_errors_are_logged_by_kind_only() {
         use std::time::Duration;
         let errors = [
-            AppError::Network("could not reach imap.secret.example".into()),
+            AppError::network(NetCause::Reset, "could not reach imap.secret.example"),
             AppError::Imap("NO folder Clients/ACME".into()),
             AppError::HostPaused {
                 host: "mail.private.example".into(),
@@ -329,6 +343,24 @@ mod tests {
             ),
             "T [acc] host: host_paused: host paused\n"
         );
+    }
+
+    #[test]
+    fn a_rule_problem_is_logged_by_its_kind_and_its_causes_kind_only() {
+        let line = format_line(
+            "T",
+            "acc",
+            Stage::Rules,
+            Outcome::Problem(ProblemKind::Move, Some(ErrorKind::Network)),
+        );
+        assert_eq!(line, "T [acc] rules: move: connection\n");
+        let line = format_line(
+            "T",
+            "acc",
+            Stage::Rules,
+            Outcome::Problem(ProblemKind::NoJunkFolder, None),
+        );
+        assert_eq!(line, "T [acc] rules: no_junk_folder: unclassified\n");
     }
 
     #[test]

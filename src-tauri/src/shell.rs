@@ -77,11 +77,11 @@ impl GeneralSettings {
     pub fn new(dir: &Path) -> Self {
         let path = dir.join(FILE_NAME);
         let settings = match std::fs::read(&path) {
-            Ok(raw) => serde_json::from_slice(&raw).unwrap_or_else(|e| {
-                crate::logging::log(
+            Ok(raw) => serde_json::from_slice(&raw).unwrap_or_else(|_| {
+                crate::logging::log_note(
                     "-",
-                    "general-settings",
-                    &format!("using default general settings: {e}"),
+                    crate::logging::Stage::GeneralSettings,
+                    "using default general settings",
                 );
                 Settings::default()
             }),
@@ -181,12 +181,12 @@ pub fn notification_clicked(app: &AppHandle, id: Option<i32>) {
     show_main(app);
     let target = id.and_then(|id| app.state::<NotificationTargets>().take(id));
     if let Some(target) = target
-        && let Err(e) = app.emit("shell:open-message", target)
+        && app.emit("shell:open-message", target).is_err()
     {
-        crate::logging::log(
+        crate::logging::log_note(
             "-",
-            "notification",
-            &format!("could not open the clicked message: {e}"),
+            crate::logging::Stage::Notification,
+            "could not open the clicked message",
         );
     }
 }

@@ -429,7 +429,10 @@ pub fn content_type_for(name: &str) -> String {
 pub fn attachment_file(path: &Path) -> AppResult<AttachmentFile> {
     let name = file_name(path);
     let unreadable = |e: &dyn std::fmt::Display| {
-        AppError::Invalid(format!("Cannot read attachment {name}: {e}"))
+        AppError::rejected(
+            invalid::ATTACHMENT_UNREADABLE,
+            format!("Cannot read attachment {name}: {e}"),
+        )
     };
     let metadata = std::fs::metadata(path).map_err(|e| unreadable(&e))?;
     if !metadata.is_file() {
@@ -462,9 +465,12 @@ pub async fn load_attachments(refs: &[AttachmentRef]) -> AppResult<Vec<FileAttac
     for r in refs {
         let path = Path::new(&r.path);
         let name = file_name(path);
-        let bytes = tokio::fs::read(path)
-            .await
-            .map_err(|e| AppError::Invalid(format!("Cannot read attachment {name}: {e}")))?;
+        let bytes = tokio::fs::read(path).await.map_err(|e| {
+            AppError::rejected(
+                invalid::ATTACHMENT_UNREADABLE,
+                format!("Cannot read attachment {name}: {e}"),
+            )
+        })?;
         files.push(FileAttachment {
             content_type: content_type_for(&name),
             name,

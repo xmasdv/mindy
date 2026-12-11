@@ -43,11 +43,6 @@ export function shownHostFromText(text: string): ShownHost | null {
   return { host, hidden };
 }
 
-/** Back-compat helper: ASCII host of URL-like text, or null. */
-export function hostFromText(text: string): string | null {
-  return shownHostFromText(text)?.host ?? null;
-}
-
 const stripWww = (h: string) => h.replace(/^www\./, "");
 
 /** Same host, or `real` is a subdomain of `shown` (leading "www." ignored on both). */

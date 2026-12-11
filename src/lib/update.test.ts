@@ -74,6 +74,6 @@ describe("updates", () => {
     await updater.install();
     expect(install).not.toHaveBeenCalled();
     await updater.check();
-    expect(updater.state).toEqual({ status: "error", message: "offline" });
+    expect(updater.state).toEqual({ status: "error", error: { kind: "update_failed", detail: "check" } });
   });
 });

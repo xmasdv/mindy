@@ -22,9 +22,9 @@ describe("filterMessages", () => {
 });
 
 describe("actionRows", () => {
-  it("uses the selection when the clicked row is part of it", () => expect(actionRows(2, [1, 2, 3])).toEqual([1, 2, 3]));
-  it("uses only the clicked row otherwise", () => expect(actionRows(9, [1, 2])).toEqual([9]));
-  it("uses the clicked row with no selection", () => expect(actionRows(9, [])).toEqual([9]));
+  it("uses the selection when the clicked row is part of it", () => expect(actionRows("2", new Set(["1", "2", "3"]))).toEqual(["1", "2", "3"]));
+  it("uses only the clicked row otherwise", () => expect(actionRows("9", new Set(["1", "2"]))).toEqual(["9"]));
+  it("uses the clicked row with no selection", () => expect(actionRows("9", new Set())).toEqual(["9"]));
 });
 
 describe("parseReading", () => {

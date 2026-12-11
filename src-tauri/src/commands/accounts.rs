@@ -8,6 +8,7 @@ use crate::cache::CacheStore;
 use crate::error::{AppError, AppResult, invalid};
 use crate::identities::IdentityStore;
 use crate::imap::Credential;
+use crate::logging::Stage;
 use crate::model::{
     Account, AccountUpdate, AuthMethod, NewPasswordAccount, Security, ServerConfig,
 };
@@ -94,7 +95,7 @@ pub async fn add_google_account(
     let signed_in = oauth::sign_in(&client, hint, |url| {
         app.opener()
             .open_url(url, None::<&str>)
-            .map_err(|e| AppError::Auth(format!("Could not open the browser: {e}")))
+            .map_err(|_| AppError::rejected(invalid::BROWSER_OPEN, "Could not open the browser"))
     })
     .await?;
 
@@ -171,7 +172,11 @@ pub async fn update_account(
             let mut session = st.connect_with(&account, &credential).await?;
             let _ = session.logout().await;
             if crate::store::needs_smtp_test(&before, &account, password_given) {
-                crate::smtp::test_connection(&account, &credential).await?;
+                st.smtp_attempt(
+                    &account,
+                    crate::smtp::test_connection(&account, &credential),
+                )
+                .await?;
             }
             Ok(())
         })
@@ -202,30 +207,18 @@ pub async fn remove_account(
     state.remove_account(&account_id).await?;
     watchers.stop(&account_id);
     if let Err(e) = rules.forget_account(&account_id) {
-        crate::logging::log(
-            &account_id,
-            "remove-account",
-            &format!("could not clear account rules: {e}"),
-        );
+        crate::logging::log_error(&account_id, Stage::RemoveAccount, &e);
     }
     if let Err(e) = signatures.forget_account(&account_id) {
         // The account is already gone; a stale default is harmless.
-        crate::logging::log(
-            &account_id,
-            "remove-account",
-            &format!("could not clear the signature default: {e}"),
-        );
+        crate::logging::log_error(&account_id, Stage::RemoveAccount, &e);
     }
     if let Err(e) = identities.forget_account(&account_id) {
-        crate::logging::log(
-            &account_id,
-            "remove-account",
-            &format!("could not clear account identities: {e}"),
-        );
+        crate::logging::log_error(&account_id, Stage::RemoveAccount, &e);
     }
     // The account is already gone; only the leftover index file is reported.
     cache.remove_account(&account_id).map_err(|e| {
-        crate::logging::log(&account_id, "remove-account", &e.to_string());
+        crate::logging::log_error(&account_id, Stage::RemoveAccount, &e);
         AppError::Storage(format!("The account was removed, but {e}"))
     })
 }

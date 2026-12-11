@@ -623,7 +623,7 @@
 {/snippet}
 
 {#snippet form()}
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the form only catches Ctrl+Enter and Escape that bubble up from its fields (no pointer action) -->
   <form
     class="composer"
     onsubmit={(e) => {
@@ -718,7 +718,7 @@
 {#snippet inlineForm()}
   <div class="inline-composer" role="region" aria-label={titles[draft.mode]}>
     {#if cmdTarget}
-      <!-- svelte-ignore a11y_interactive_supports_focus, a11y_no_noninteractive_element_interactions -->
+      <!-- svelte-ignore a11y_interactive_supports_focus, a11y_no_noninteractive_element_interactions -- the toolbar only forwards the composer's shortcut keys (onkeydown) and is itself a labelled toolbar -->
       <div class="cmdbar" role="toolbar" aria-label={tr("Compose commands", "Comandos de redacción")} use:portal={cmdTarget} {onkeydown}>
         <button class="cmd primary" type="button" onclick={() => void send()} disabled={sending || !editorReady || overLimit}>
           {#if pending}{tr("Waiting…", "Esperando…")}{:else if sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={16} /> {tr("Send", "Enviar")}{/if}
@@ -738,7 +738,7 @@
       </div>
     {/if}
 
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the panel form only catches the composer's shortcut keys that bubble up from its fields -->
     <form class="panel" onsubmit={(e) => { e.preventDefault(); void send(); }} {onkeydown}>
       <input class="subject-line" bind:value={draft.subject} disabled={sending} aria-label={tr("Subject", "Asunto")} />
       {#if senderShown}

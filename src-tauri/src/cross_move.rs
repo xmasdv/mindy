@@ -15,18 +15,19 @@ use futures::TryStreamExt;
 use serde::Serialize;
 
 use crate::drafts::{Stream, append_message};
-use crate::error::{AppError, AppResult};
-use crate::imap::select_bound;
+use crate::error::{AppError, AppResult, Cause, ErrorKind, detail, not_found};
+use crate::imap::{MoveError, expunge_exact, select_bound};
 use crate::message_ref::FolderRef;
 
 /// Largest message copied between accounts (it is held in memory).
 pub const MAX_MESSAGE_BYTES: u32 = 50 * 1024 * 1024;
 
-pub const NO_UIDPLUS: &str = "copied but original kept because the server lacks UIDPLUS";
-/// The reason shown for the messages not attempted once the source folder turned out to be another generation.
-pub const STALE_FOLDER: &str =
-    "The folder changed on the server since the list was loaded. Refresh the list and try again.";
-const FOLDER_CHANGED: &str = "copied but original kept because the source folder changed";
+/// Why a message was not attempted once an earlier one stopped the batch: the
+/// error that stopped it (`network`, `stale_folder`) with the `not_attempted`
+/// code. The interface words kind and detail; no sentence is sent.
+pub fn not_attempted(cause: &AppError) -> Cause {
+    Cause::new(cause.kind(), detail::NOT_ATTEMPTED)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,7 +48,9 @@ pub enum MoveStatus {
 pub struct MoveResult {
     pub uid: u32,
     pub status: MoveStatus,
-    pub reason: Option<String>,
+    /// Why it did not complete, as typed data (`None` when it moved).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Cause>,
 }
 
 /// A message read from the source, ready to be appended.
@@ -65,9 +68,9 @@ pub struct SourceMessage {
 pub enum Removal {
     Removed,
     /// The source copy was left untouched, with the reason.
-    Kept(&'static str),
-    /// STORE \Deleted succeeded but UID EXPUNGE was refused (the server's reason).
-    MarkedDeleted(String),
+    Kept(Cause),
+    /// STORE \Deleted succeeded but UID EXPUNGE was refused by the server.
+    MarkedDeleted(Cause),
 }
 
 pub fn too_large(size: u32) -> AppError {
@@ -98,7 +101,7 @@ pub async fn read_source<S: Stream>(
     let meta = metas
         .iter()
         .find(|f| f.uid == Some(uid))
-        .ok_or_else(|| AppError::Imap("Message no longer exists".into()))?;
+        .ok_or(AppError::NotFound(not_found::MESSAGE))?;
     let size = meta.size.ok_or_else(|| {
         AppError::Imap("The server did not report the message size, so it was not copied".into())
     })?;
@@ -126,7 +129,7 @@ pub async fn read_source<S: Stream>(
         .iter()
         .filter(|f| f.uid == Some(uid))
         .find_map(|f| f.body().map(<[u8]>::to_vec))
-        .ok_or_else(|| AppError::Imap("Message no longer exists".into()))?;
+        .ok_or(AppError::NotFound(not_found::MESSAGE))?;
     if raw.len() as u64 > u64::from(MAX_MESSAGE_BYTES) {
         return Err(too_large(u32::try_from(raw.len()).unwrap_or(u32::MAX)));
     }
@@ -156,80 +159,34 @@ pub async fn store_copy<S: Stream>(
     .map(|_| ())
 }
 
-/// Runs a command and reads its tagged completion ourselves: async-imap's
-/// STORE/EXPUNGE streams end at the tag whatever its status, so a refused
-/// command would look successful. Untagged data is skipped.
-async fn run_checked<S: Stream>(session: &mut Session<S>, command: String) -> AppResult<()> {
-    use async_imap::imap_proto::{Response, Status};
-    let request = session.run_command(command).await?;
-    loop {
-        let response = session
-            .read_response()
-            .await?
-            .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
-        match response.parsed() {
-            Response::Done {
-                tag,
-                status,
-                outcome,
-            } if tag == &request => {
-                if *status != Status::Ok {
-                    let why = outcome.information.as_deref().unwrap_or("refused");
-                    return Err(AppError::Imap(why.to_string()));
-                }
-                return Ok(());
-            }
-            Response::Done { .. } => {
-                return Err(AppError::Network(
-                    "unexpected response from the server".into(),
-                ));
-            }
-            Response::Data {
-                status: Status::Bye,
-                ..
-            } => return Err(AppError::Network("server closed the connection".into())),
-            _ => {}
-        }
-    }
-}
-
-/// Removes the source copy by UID, only with UIDPLUS and an unchanged UIDVALIDITY
-/// (checked by [`select_bound`]; the copy already exists, so another generation
-/// keeps the original instead of failing). A refused STORE leaves the original
-/// untouched (an `Imap` error); a refused EXPUNGE leaves it marked deleted
-/// (`MarkedDeleted`); a broken connection is a `Network` error whose outcome is unknown.
+/// Removes the source copy by UID through `imap::expunge_exact` (UIDPLUS and an
+/// unchanged UIDVALIDITY required; the copy already exists, so a server without
+/// UIDPLUS or another generation keeps the original instead of failing). A
+/// refused STORE leaves the original untouched (an `Imap` error); a refused
+/// EXPUNGE leaves it marked deleted (`MarkedDeleted`); a broken connection is a
+/// `Network` error whose outcome is unknown.
 pub async fn remove_source<S: Stream>(
     session: &mut Session<S>,
     folder: &FolderRef,
     uid: u32,
 ) -> AppResult<Removal> {
-    if !session.capabilities().await?.has_str("UIDPLUS") {
-        return Ok(Removal::Kept(NO_UIDPLUS));
-    }
-    match select_bound(session, folder, true).await {
-        Ok(_) => {}
-        Err(AppError::StaleFolder) => return Ok(Removal::Kept(FOLDER_CHANGED)),
-        Err(e) => return Err(e),
-    }
-    run_checked(
-        session,
-        format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)"),
-    )
-    .await?;
-    match run_checked(session, format!("UID EXPUNGE {uid}")).await {
+    match expunge_exact(session, folder, &[uid]).await {
         Ok(()) => Ok(Removal::Removed),
-        Err(AppError::Imap(why)) => Ok(Removal::MarkedDeleted(why)),
-        Err(e) => Err(e),
+        Err(MoveError::Failed(error @ (AppError::Unsupported(_) | AppError::StaleFolder))) => {
+            Ok(Removal::Kept(Cause::of(&error)))
+        }
+        Err(MoveError::Failed(error)) => Err(error),
+        Err(MoveError::MarkedDeleted(error)) => Ok(Removal::MarkedDeleted(Cause::of(&error))),
     }
 }
 
 /// A failure before or during the APPEND: the source is untouched. A broken
 /// connection leaves it uncertain whether the copy was stored.
 pub fn failed(uid: u32, error: &AppError) -> MoveResult {
-    let mut reason = error.to_string();
-    if matches!(error, AppError::Network(_)) {
-        reason.push_str(" (the message may already have been copied)");
-    }
+    let reason = match error {
+        AppError::Network(_) => Cause::new(ErrorKind::Network, detail::COPY_UNCONFIRMED),
+        other => Cause::of(other),
+    };
     MoveResult {
         uid,
         status: MoveStatus::Failed,
@@ -242,7 +199,7 @@ pub fn failed_read(uid: u32, error: &AppError) -> MoveResult {
     MoveResult {
         uid,
         status: MoveStatus::Failed,
-        reason: Some(error.to_string()),
+        reason: Some(Cause::of(error)),
     }
 }
 
@@ -250,23 +207,10 @@ pub fn failed_read(uid: u32, error: &AppError) -> MoveResult {
 pub fn after_removal(uid: u32, removal: AppResult<Removal>) -> MoveResult {
     let (status, reason) = match removal {
         Ok(Removal::Removed) => (MoveStatus::Moved, None),
-        Ok(Removal::Kept(why)) => (MoveStatus::CopiedOnly, Some(why.to_string())),
-        Ok(Removal::MarkedDeleted(why)) => (
-            MoveStatus::MarkedDeleted,
-            Some(format!(
-                "copied; the original is marked deleted but the server did not remove it: {why}"
-            )),
-        ),
-        Err(e @ AppError::Network(_)) => (
-            MoveStatus::RemovalUnconfirmed,
-            Some(format!(
-                "copied; removal of the original could not be confirmed, check the source folder: {e}"
-            )),
-        ),
-        Err(e) => (
-            MoveStatus::CopiedOnly,
-            Some(format!("copied but original kept: {e}")),
-        ),
+        Ok(Removal::Kept(why)) => (MoveStatus::CopiedOnly, Some(why)),
+        Ok(Removal::MarkedDeleted(why)) => (MoveStatus::MarkedDeleted, Some(why)),
+        Err(e @ AppError::Network(_)) => (MoveStatus::RemovalUnconfirmed, Some(Cause::of(&e))),
+        Err(e) => (MoveStatus::CopiedOnly, Some(Cause::of(&e))),
     };
     MoveResult {
         uid,
@@ -278,6 +222,7 @@ pub fn after_removal(uid: u32, removal: AppResult<Removal>) -> MoveResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::NetCause;
     use async_imap::Client;
     use tokio::task::JoinHandle;
 
@@ -475,8 +420,8 @@ mod tests {
         .await;
         assert_eq!(result.status, MoveStatus::Failed);
         assert_eq!(
-            result.reason.as_deref(),
-            Some("Mail server error: The destination server refused the message: [OVERQUOTA] full")
+            result.reason,
+            Some(Cause::of(&AppError::Imap(String::new())))
         );
         assert!(
             src.iter()
@@ -494,7 +439,7 @@ mod tests {
             MoveResult {
                 uid: 7,
                 status: MoveStatus::CopiedOnly,
-                reason: Some("copied but original kept because the server lacks UIDPLUS".into()),
+                reason: Some(Cause::new(ErrorKind::Refused, "needs_uidplus")),
             }
         );
         assert!(
@@ -509,7 +454,7 @@ mod tests {
     async fn changed_uidvalidity_keeps_the_original() {
         let (mut s, sh) = spawn(Script::new("UIDPLUS")).await;
         let removal = remove_source(&mut s, &fref("INBOX", 99), 7).await.unwrap();
-        assert_eq!(removal, Removal::Kept(FOLDER_CHANGED));
+        assert_eq!(removal, Removal::Kept(Cause::of(&AppError::StaleFolder)));
         let src = finish(s, sh).await;
         assert!(
             src.iter()
@@ -525,12 +470,7 @@ mod tests {
         };
         let (result, src, dst) = run(big, Script::new("")).await;
         assert_eq!(result.status, MoveStatus::Failed);
-        assert_eq!(
-            result.reason.as_deref(),
-            Some(
-                "Too large: This message is 50.0 MB; moving between accounts is limited to 50 MB."
-            )
-        );
+        assert_eq!(result.reason.map(|c| c.kind), Some(ErrorKind::TooLarge));
         assert_eq!(
             src,
             [
@@ -543,30 +483,26 @@ mod tests {
 
     #[test]
     fn outcomes_distinguish_certain_and_uncertain_failures() {
-        let r = failed(1, &AppError::Network("reset".into()));
-        assert!(
-            r.reason
-                .unwrap()
-                .ends_with("(the message may already have been copied)")
+        let r = failed(1, &AppError::network(NetCause::Reset, "reset"));
+        assert_eq!(
+            r.reason,
+            Some(Cause::new(ErrorKind::Network, detail::COPY_UNCONFIRMED))
         );
         let r = after_removal(2, Err(AppError::Imap("no".into())));
         assert_eq!(
-            (r.status, r.reason.as_deref()),
+            (r.status, r.reason),
             (
                 MoveStatus::CopiedOnly,
-                Some("copied but original kept: Mail server error: no")
+                Some(Cause::of(&AppError::Imap(String::new())))
             )
         );
     }
 
     #[test]
     fn a_failed_source_read_never_claims_a_copy_may_exist() {
-        let r = failed_read(1, &AppError::Network("reset".into()));
+        let r = failed_read(1, &AppError::network(NetCause::Reset, "reset"));
         assert_eq!(r.status, MoveStatus::Failed);
-        assert_eq!(
-            r.reason.as_deref(),
-            Some("Could not reach the server: reset")
-        );
+        assert_eq!(r.reason, Some(Cause::new(ErrorKind::Network, "reset")));
     }
 
     #[test]
@@ -578,6 +514,34 @@ mod tests {
             "\"removalUnconfirmed\""
         );
         assert_eq!(json(MoveStatus::CopiedOnly), "\"copiedOnly\"");
+    }
+
+    #[test]
+    fn reasons_serialize_as_kind_and_code_never_as_a_sentence() {
+        let r = MoveResult {
+            uid: 3,
+            status: MoveStatus::Failed,
+            reason: Some(not_attempted(&AppError::closed())),
+        };
+        assert_eq!(
+            serde_json::to_value(&r).unwrap(),
+            serde_json::json!({
+                "uid": 3,
+                "status": "failed",
+                "reason": { "kind": "network", "detail": "not_attempted" }
+            })
+        );
+        let moved = MoveResult {
+            uid: 3,
+            status: MoveStatus::Moved,
+            reason: None,
+        };
+        assert!(
+            serde_json::to_value(&moved)
+                .unwrap()
+                .get("reason")
+                .is_none()
+        );
     }
 
     const STORE: &str = "UID STORE 7 +FLAGS.SILENT (\\Deleted)";
@@ -594,10 +558,8 @@ mod tests {
         .await;
         assert_eq!(result.status, MoveStatus::MarkedDeleted);
         assert_eq!(
-            result.reason.as_deref(),
-            Some(
-                "copied; the original is marked deleted but the server did not remove it: [CANNOT] refused"
-            )
+            result.reason,
+            Some(Cause::of(&AppError::Imap(String::new())))
         );
         assert_eq!(&src[src.len() - 2..], [STORE, "UID EXPUNGE 7"]);
         assert_eq!(dst.len(), 2);
@@ -628,12 +590,7 @@ mod tests {
         )
         .await;
         assert_eq!(result.status, MoveStatus::RemovalUnconfirmed);
-        assert!(
-            result
-                .reason
-                .unwrap()
-                .starts_with("copied; removal of the original could not be confirmed")
-        );
+        assert_eq!(result.reason.map(|c| c.kind), Some(ErrorKind::Network));
         // Never retried: exactly one STORE and one EXPUNGE were sent.
         assert_eq!(
             src.iter()
@@ -682,8 +639,8 @@ mod tests {
         .await;
         assert_eq!(result.status, MoveStatus::Failed);
         assert_eq!(
-            result.reason.as_deref(),
-            Some("Mail server error: Message no longer exists")
+            result.reason,
+            Some(Cause::new(ErrorKind::NotFound, not_found::MESSAGE))
         );
         assert_eq!(src.len(), 2);
         assert!(dst.is_empty());
@@ -700,12 +657,7 @@ mod tests {
         )
         .await;
         assert_eq!(result.status, MoveStatus::Failed);
-        assert!(
-            result
-                .reason
-                .unwrap()
-                .contains("did not report the message size")
-        );
+        assert_eq!(result.reason.map(|c| c.kind), Some(ErrorKind::Refused));
         assert_eq!(
             src,
             [

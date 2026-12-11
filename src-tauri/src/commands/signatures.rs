@@ -5,7 +5,7 @@ use tauri::AppHandle;
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use crate::signature_images::{self, ImageFailure, LocalImage};
 use crate::signatures::{DefaultScope, OptimizeSummary, Signature, SignatureStore, Signatures};
 use crate::state::AppState;
@@ -58,10 +58,10 @@ pub async fn pick_signature_image(app: AppHandle) -> AppResult<Option<LocalImage
     };
     let path = picked
         .into_path()
-        .map_err(|e| AppError::Invalid(format!("Cannot use that image: {e}")))?;
+        .map_err(|e| AppError::rejected(invalid::IMAGE_UNREADABLE, e.to_string()))?;
     tokio::task::spawn_blocking(move || signature_images::local_image(&path))
         .await
-        .map_err(|e| AppError::Invalid(e.to_string()))?
+        .map_err(|e| AppError::Storage(e.to_string()))?
         .map(Some)
 }
 

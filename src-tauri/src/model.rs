@@ -145,6 +145,15 @@ pub enum MessageFlag {
 }
 
 impl MessageFlag {
+    /// The wire name (also what a problem report names).
+    pub fn code(self) -> &'static str {
+        match self {
+            MessageFlag::Seen => "seen",
+            MessageFlag::Flagged => "flagged",
+            MessageFlag::Answered => "answered",
+        }
+    }
+
     /// The IMAP system flag.
     pub fn imap(self) -> &'static str {
         match self {
@@ -173,9 +182,7 @@ pub struct SpecialFolders {
 
 impl SpecialFolders {
     pub fn is_empty(&self) -> bool {
-        SpecialRole::MAPPABLE
-            .iter()
-            .all(|r| self.get(*r).is_none())
+        SpecialRole::MAPPABLE.iter().all(|r| self.get(*r).is_none())
     }
 
     /// The mapped path of `role`, if the user chose one.
@@ -459,6 +466,28 @@ pub struct OutgoingMessage {
     /// Server draft to remove after a successful send; ignored unless it belongs to `account_id`.
     #[serde(default)]
     pub draft: Option<DraftRef>,
+    /// The message this one answers (a reply or reply-all): after a successful
+    /// send it gets \Answered on the server, bound to its folder generation.
+    #[serde(default)]
+    pub source: Option<MessageRef>,
+}
+
+/// Whether the answered message got its `\Answered` flag after a send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnsweredOutcome {
+    /// The flag was stored on the server.
+    Stored,
+    /// The message was sent but the flag could not be stored.
+    Failed,
+    /// The message answers nothing.
+    None,
+}
+
+/// What `send_message` returns once the message is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SendOutcome {
+    pub answered: AnsweredOutcome,
 }
 
 /// A draft on the server: a message ref into the account's Drafts folder (the
@@ -499,6 +528,71 @@ pub fn same_mailbox(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roles_and_flags_use_one_wire_vocabulary() {
+        for role in [
+            SpecialRole::Inbox,
+            SpecialRole::Sent,
+            SpecialRole::Drafts,
+            SpecialRole::Trash,
+            SpecialRole::Junk,
+            SpecialRole::Archive,
+            SpecialRole::All,
+            SpecialRole::Flagged,
+        ] {
+            assert_eq!(serde_json::to_value(role).unwrap(), role.code());
+        }
+        assert_eq!(MessageFlag::Answered.imap(), "\\Answered");
+        for (text, flag) in [
+            ("seen", MessageFlag::Seen),
+            ("flagged", MessageFlag::Flagged),
+            ("answered", MessageFlag::Answered),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<MessageFlag>(&format!("\"{text}\"")).unwrap(),
+                flag
+            );
+            assert_eq!(flag.code(), text);
+        }
+        // An unknown flag does not even deserialize: no string is ever matched at runtime.
+        assert!(serde_json::from_str::<MessageFlag>("\"deleted\"").is_err());
+    }
+
+    #[test]
+    fn only_the_mappable_roles_can_be_set_by_hand() {
+        let mut mapping = SpecialFolders::default();
+        assert!(!mapping.set(SpecialRole::Inbox, Some("X".into())));
+        assert!(!mapping.set(SpecialRole::All, Some("X".into())));
+        for role in SpecialRole::MAPPABLE {
+            assert!(mapping.set(role, Some(format!("F-{}", role.code()))));
+            assert_eq!(
+                mapping.get(role),
+                Some(format!("F-{}", role.code()).as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn a_summary_carries_the_sender_verdict_to_the_interface() {
+        let summary = MessageSummary {
+            uid: 1,
+            subject: String::new(),
+            from: Vec::new(),
+            to: Vec::new(),
+            date: None,
+            seen: false,
+            flagged: false,
+            answered: false,
+            size: 0,
+            preview: None,
+            sender_verified: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&summary).unwrap()["senderVerified"],
+            true
+        );
+    }
 
     #[test]
     fn debug_output_hides_the_password() {

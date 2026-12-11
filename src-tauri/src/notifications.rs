@@ -1,4 +1,5 @@
-//! Notification text and the notification setting.
+//! Notification text and the notification setting. Mindy is Windows-only: the
+//! toast is built and shown through WinRT with no stand-in for other platforms.
 //!
 //! The only thing stored on disk is the on/off switch, in
 //! `notifications.json` in the app config directory.
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::language::Locale;
+use crate::logging::{Stage, log_error, log_note};
 pub use crate::message_ref::MessageRef;
 use crate::trusted::SenderCheck;
 
@@ -232,8 +234,7 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
 /// On Windows the toast is built as XML and shown synchronously through WinRT
 /// (so a failure is returned; the notification plugin drops every error). A
 /// single-message toast carries Reply / Flag / Delete buttons when `target`
-/// names the message. Elsewhere the notification plugin is used.
-#[cfg(windows)]
+/// names the message.
 pub fn show(
     app: &tauri::AppHandle,
     id: i32,
@@ -294,7 +295,6 @@ pub fn show(
 }
 
 /// The `arguments` of the clicked toast or button; `None` when empty.
-#[cfg(windows)]
 fn activated_arguments(insp: &Option<windows::core::IInspectable>) -> Option<String> {
     use windows::core::Interface;
     let args = insp
@@ -303,26 +303,6 @@ fn activated_arguments(insp: &Option<windows::core::IInspectable>) -> Option<Str
         .ok()?;
     let text = args.Arguments().ok()?.to_string();
     (!text.is_empty()).then_some(text)
-}
-
-#[cfg(not(windows))]
-pub fn show(
-    app: &tauri::AppHandle,
-    id: i32,
-    notice: &Notice,
-    _target: Option<&ToastTarget>,
-) -> Result<(), String> {
-    use tauri_plugin_notification::NotificationExt;
-    let mut toast = app
-        .notification()
-        .builder()
-        .id(id)
-        .title(notice.title.clone())
-        .body(notice.body.clone());
-    if notice.sound {
-        toast = toast.sound("default");
-    }
-    toast.show().map_err(|e| e.to_string())
 }
 
 /// Splits a notice body into the toast's first line and an optional second line.
@@ -334,8 +314,8 @@ fn split_body(body: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// Shows a notice and records the outcome in the diagnostics log (account id
-/// and ok/error only, never the notification text).
+/// Shows a notice and records a failure in the diagnostics log (account id
+/// only, never the notification text).
 pub fn show_logged(
     app: &tauri::AppHandle,
     account_id: &str,
@@ -344,7 +324,13 @@ pub fn show_logged(
 ) -> Result<(), String> {
     let target = target_for(account_id, notice);
     let result = show(app, id, notice, target.as_ref());
-    crate::logging::log(account_id, "notification", &outcome_text(&result));
+    if result.is_err() {
+        log_note(
+            account_id,
+            Stage::Notification,
+            "the toast could not be shown",
+        );
+    }
     result
 }
 
@@ -363,18 +349,9 @@ pub fn target_for(account_id: &str, notice: &Notice) -> Option<ToastTarget> {
     })
 }
 
-/// The log text of a notification attempt: `ok` or `error: ...`.
-pub fn outcome_text(result: &Result<(), String>) -> String {
-    match result {
-        Ok(()) => "ok".to_string(),
-        Err(e) => format!("error: {e}"),
-    }
-}
-
 /// Registers Mindy's AppUserModelID (the bundle identifier) for the current
 /// user so Windows attributes toasts to "Mindy" and keeps them in the Action
 /// Center even without a Start-menu shortcut carrying the ID.
-#[cfg(windows)]
 pub fn register_app_id(identifier: &str) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -388,11 +365,11 @@ pub fn register_app_id(identifier: &str) {
             .args(["add", &key, "/v", name, "/t", "REG_SZ", "/d", &value, "/f"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
-        if let Err(e) = result {
-            crate::logging::log(
+        if result.is_err() {
+            log_note(
                 "-",
-                "notifications",
-                &format!("could not register the notification app id: {e}"),
+                Stage::Notification,
+                "could not register the notification app id",
             );
             return;
         }
@@ -457,11 +434,7 @@ impl NotificationSettings {
     /// Starts from the saved value; an unreadable file means the default.
     pub fn new(store: SettingsStore) -> Self {
         let settings = store.load().unwrap_or_else(|e| {
-            crate::logging::log(
-                "-",
-                "notifications",
-                &format!("using default notification settings: {e}"),
-            );
+            log_error("-", Stage::Notification, &e);
             Settings::default()
         });
         Self {
@@ -821,62 +794,18 @@ pub(crate) fn render(shapes: &[Disc], size: u32) -> Vec<u8> {
     out
 }
 
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xffff_ffffu32;
-    for b in bytes {
-        crc ^= u32::from(*b);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 {
-                (crc >> 1) ^ 0xedb8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
-
-fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    let mut body = kind.to_vec();
-    body.extend_from_slice(data);
-    out.extend_from_slice(&body);
-    out.extend_from_slice(&crc32(&body).to_be_bytes());
-}
-
-/// Encodes RGBA8 pixels as a PNG, using uncompressed ("stored") deflate blocks:
-/// a few tens of KB per avatar, and no compression dependency.
+/// Encodes RGBA8 pixels (`size` x `size`) as a PNG with the image crate, the
+/// one PNG encoder in the app. The buffers are drawn by Mindy at exactly that
+/// size, so encoding to memory cannot fail; a mismatch would yield an empty
+/// vector (caught by the debug assertion and by every test that decodes the result).
 pub(crate) fn encode_png(rgba: &[u8], size: u32) -> Vec<u8> {
-    let stride = size as usize * 4;
-    let mut raw = Vec::with_capacity(rgba.len() + size as usize);
-    for row in rgba.chunks(stride) {
-        raw.push(0); // filter: none
-        raw.extend_from_slice(row);
-    }
-    let mut z = vec![0x78, 0x01];
-    let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
-    for (i, block) in blocks.iter().enumerate() {
-        z.push(u8::from(i + 1 == blocks.len()));
-        z.extend_from_slice(&(block.len() as u16).to_le_bytes());
-        z.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
-        z.extend_from_slice(block);
-    }
-    let (mut a, mut b) = (1u32, 0u32);
-    for byte in &raw {
-        a = (a + u32::from(*byte)) % 65_521;
-        b = (b + a) % 65_521;
-    }
-    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
-
-    let mut header = Vec::new();
-    header.extend_from_slice(&size.to_be_bytes());
-    header.extend_from_slice(&size.to_be_bytes());
-    header.extend_from_slice(&[8, 6, 0, 0, 0]); // 8 bit, RGBA
-    let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-    png_chunk(&mut png, b"IHDR", &header);
-    png_chunk(&mut png, b"IDAT", &z);
-    png_chunk(&mut png, b"IEND", &[]);
-    png
+    use image::ImageEncoder;
+    debug_assert_eq!(rgba.len(), size as usize * size as usize * 4);
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(rgba, size, size, image::ExtendedColorType::Rgba8)
+        .map(|()| png)
+        .unwrap_or_default()
 }
 
 /// The avatar as PNG bytes of `size` x `size` pixels; `None` for no avatar.
@@ -941,7 +870,6 @@ pub fn prune_avatars(dir: &Path, keep: usize) {
 
 /// Writes the avatar PNG into `dir` unless cached, prunes the cache and returns
 /// the file path (`None` for no avatar or when it cannot be written).
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn cached_avatar(dir: &Path, avatar: &Avatar) -> Option<PathBuf> {
     let path = dir.join(cache_name(avatar)?);
     if !path.exists() {
@@ -954,7 +882,6 @@ pub fn cached_avatar(dir: &Path, avatar: &Avatar) -> Option<PathBuf> {
 }
 
 /// `%LOCALAPPDATA%\<identifier>\avatars` (the system temp folder without it).
-#[cfg_attr(not(windows), allow(dead_code))]
 fn avatar_dir(identifier: &str) -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -1370,7 +1297,6 @@ pub fn parse_uses_light_theme(output: &str) -> Option<bool> {
 }
 
 /// Whether Windows (the taskbar and toasts) uses the light theme; light when unreadable.
-#[cfg(windows)]
 fn windows_uses_light_theme() -> bool {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -1393,7 +1319,6 @@ fn windows_uses_light_theme() -> bool {
 /// A click on a toast. The body opens the message as before. A button runs
 /// its action only if it is one the toast offered for the target it was issued
 /// for; anything else is rejected before any server or cache write.
-#[cfg(windows)]
 fn activated(
     app: &tauri::AppHandle,
     id: i32,
@@ -1404,11 +1329,14 @@ fn activated(
     let decision = activate(arguments, issued, |kind, target| {
         if kind == ToastActionKind::Reply {
             crate::shell::show_main(app);
-            if let Err(e) = app.emit("shell:toast-action", action_payload(kind, target)) {
-                crate::logging::log(
+            if app
+                .emit("shell:toast-action", action_payload(kind, target))
+                .is_err()
+            {
+                log_note(
                     &target.account_id,
-                    "notification",
-                    &format!("could not tell the interface: {e}"),
+                    Stage::Notification,
+                    "could not tell the interface",
                 );
             }
         } else {
@@ -1420,9 +1348,9 @@ fn activated(
         Activation::Run(_) => {}
         Activation::Rejected => {
             let account = issued.map(|t| t.account_id.as_str()).unwrap_or("-");
-            crate::logging::log(
+            log_note(
                 account,
-                "notification",
+                Stage::Notification,
                 "rejected a toast action that does not match its message",
             );
         }
@@ -1444,18 +1372,14 @@ pub fn action_payload(kind: ToastActionKind, target: &ToastTarget) -> serde_json
 /// logged (account id and ok/error only). Success refreshes the folder through
 /// `mail:changed`; failure brings Mindy forward and sends `shell:toast-error`
 /// so the interface shows its usual error toast.
-#[cfg(windows)]
 fn run_in_background(app: &tauri::AppHandle, kind: ToastActionKind, target: ToastTarget) {
     use tauri::Emitter;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let result = crate::commands::messages::run_toast_action(&app, kind, &target).await;
-        let outcome = result.as_ref().map(|_| ()).map_err(|e| e.to_string());
-        crate::logging::log(
-            &target.account_id,
-            "notification",
-            &format!("{}: {}", kind.as_str(), outcome_text(&outcome)),
-        );
+        if let Err(e) = &result {
+            log_error(&target.account_id, Stage::Notification, e);
+        }
         // The interface words a failure from its typed `error` (kind, detail); `message` is the English diagnostic.
         let emitted = match result {
             Ok(_) => app.emit(
@@ -1467,11 +1391,11 @@ fn run_in_background(app: &tauri::AppHandle, kind: ToastActionKind, target: Toas
                 app.emit("shell:toast-error", serde_json::json!({ "action": kind.as_str(), "message": error.to_string(), "error": error }))
             }
         };
-        if let Err(e) = emitted {
-            crate::logging::log(
+        if emitted.is_err() {
+            log_note(
                 &target.account_id,
-                "notification",
-                &format!("could not tell the interface: {e}"),
+                Stage::Notification,
+                "could not tell the interface",
             );
         }
     });
@@ -1673,12 +1597,6 @@ mod tests {
         assert_eq!(split_body("Subject"), ("Subject", None));
         assert_eq!(split_body("Subject\nPreview"), ("Subject", Some("Preview")));
         assert_eq!(split_body("Subject\n  "), ("Subject", None));
-    }
-
-    #[test]
-    fn the_log_text_of_an_attempt_is_ok_or_the_error() {
-        assert_eq!(outcome_text(&Ok(())), "ok");
-        assert_eq!(outcome_text(&Err("boom".into())), "error: boom");
     }
 
     #[test]

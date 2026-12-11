@@ -1,26 +1,35 @@
 <script lang="ts">
   import { logoState, senderLogo } from "#lib/sender-logo.svelte";
-  import type { MessageRef } from "#lib/types";
 
-  // The sender's circle: their brand logo when one is known, else the initials.
-  // The logo is looked up lazily (once per message, cached) and only if enabled in Settings. The backend reads
-  // the message's own headers (dmarc=pass, never Junk), so a row without a ref (display-only) shows initials.
-  let { email, message = null, label, background, size = 36 }: { email: string; message?: MessageRef | null; label: string; background: string; size?: number } = $props();
+  // The sender's circle: their brand logo when one is known, else the initials. A logo is asked for only
+  // when the row is verified (`verified`, decided when the list was fetched) AND this avatar is on screen;
+  // the answer is cached per domain and nothing is asked at all when lookups are off in Settings.
+  let { email, verified = false, label, background, size = 36 }: { email: string; verified?: boolean; label: string; background: string; size?: number } = $props();
 
   let logo = $state<string | null>(null);
+  let el = $state<HTMLElement>();
+  let visible = $state(false);
+
+  $effect(() => {
+    if (!el || visible) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) visible = true;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
 
   $effect(() => {
     void logoState.version;
     const address = email;
-    const ref = message;
     let live = true;
     logo = null;
-    if (address && ref) void senderLogo(address, ref).then((found) => { if (live) logo = found; });
+    if (address && verified && visible) void senderLogo(address).then((found) => { if (live) logo = found; });
     return () => { live = false; };
   });
 </script>
 
-<span class="avatar" class:logo={!!logo} aria-hidden="true" style:background={logo ? undefined : background} style:width="{size}px" style:height="{size}px" style:font-size={size >= 40 ? "var(--text-sm)" : undefined}>
+<span bind:this={el} class="avatar" class:logo={!!logo} aria-hidden="true" style:background={logo ? undefined : background} style:width="{size}px" style:height="{size}px" style:font-size={size >= 40 ? "var(--text-sm)" : undefined}>
   {#if logo}<img src={logo} alt="" decoding="async" draggable="false" />{:else}{label}{/if}
 </span>
 

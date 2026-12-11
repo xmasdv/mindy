@@ -6,9 +6,9 @@ use async_imap::Session;
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::error::{AppError, AppResult};
-use crate::imap::{self, quote};
-use crate::model::{Address, DraftRef, MessageDetail};
+use crate::error::{AppError, AppResult, Capability, NetCause, invalid};
+use crate::imap::{self, MoveError, quote};
+use crate::model::{Address, DraftRef, MessageDetail, SpecialRole, same_mailbox};
 use crate::smtp::IDENTITY_HEADER;
 
 /// Result of replacing a draft on the server.
@@ -44,12 +44,8 @@ pub async fn drafts_folder_for<S: Stream>(
     session: &mut Session<S>,
     mapping: &crate::model::SpecialFolders,
 ) -> AppResult<String> {
-    crate::imap::list_folders_mapped(session, mapping)
-        .await?
-        .into_iter()
-        .find(|f| f.role.as_deref() == Some("drafts") && f.selectable)
-        .map(|f| f.path)
-        .ok_or_else(|| AppError::SpecialFolderMissing("drafts".into()))
+    let folders = imap::list_folders_mapped(session, mapping).await?;
+    imap::require_role(&folders, SpecialRole::Drafts).map(|f| f.path.clone())
 }
 
 /// APPENDs and returns `(UIDVALIDITY, UID)` from the tagged `[APPENDUID]` code
@@ -102,7 +98,7 @@ pub(crate) async fn append_message<S: Stream>(
         let response = session
             .read_response()
             .await?
-            .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
+            .ok_or_else(AppError::closed)?;
         match response.parsed() {
             Response::Continue(_) => break,
             Response::Done {
@@ -111,8 +107,9 @@ pub(crate) async fn append_message<S: Stream>(
                 outcome,
             } if tag == &request => {
                 if *status == Status::Ok {
-                    return Err(AppError::Network(
-                        "server completed APPEND without asking for the message".into(),
+                    return Err(AppError::network(
+                        NetCause::Other,
+                        "server completed APPEND without asking for the message",
                     ));
                 }
                 // NO/BAD: nothing was sent, the connection is still in sync.
@@ -120,14 +117,15 @@ pub(crate) async fn append_message<S: Stream>(
                 return Err(AppError::Imap(format!("{refusal}: {why}")));
             }
             Response::Done { .. } => {
-                return Err(AppError::Network(
-                    "unexpected response from the server".into(),
+                return Err(AppError::network(
+                    NetCause::Other,
+                    "unexpected response from the server",
                 ));
             }
             Response::Data {
                 status: Status::Bye,
                 ..
-            } => return Err(AppError::Network("server closed the connection".into())),
+            } => return Err(AppError::closed()),
             _ => {}
         }
     }
@@ -139,7 +137,7 @@ pub(crate) async fn append_message<S: Stream>(
         let response = session
             .read_response()
             .await?
-            .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
+            .ok_or_else(AppError::closed)?;
         match response.parsed() {
             Response::Done {
                 tag,
@@ -159,14 +157,15 @@ pub(crate) async fn append_message<S: Stream>(
                 });
             }
             Response::Done { .. } => {
-                return Err(AppError::Network(
-                    "unexpected response from the server".into(),
+                return Err(AppError::network(
+                    NetCause::Other,
+                    "unexpected response from the server",
                 ));
             }
             Response::Data {
                 status: Status::Bye,
                 ..
-            } => return Err(AppError::Network("server closed the connection".into())),
+            } => return Err(AppError::closed()),
             _ => {}
         }
     }
@@ -254,29 +253,24 @@ async fn find_by_message_id<S: Stream>(
     }
 }
 
-/// Flags and expunges exactly one UID, and only when the server supports UID
-/// EXPUNGE and the folder is the given one. Its UIDVALIDITY is checked by
-/// `select_bound` (a changed one is [`AppError::StaleFolder`], nothing is
-/// changed). A mailbox-wide EXPUNGE could delete other clients' messages.
+/// Removes exactly one draft through `imap::expunge_exact`, and only when the
+/// ref names the given folder. `false` means it was kept for safety (another
+/// folder, or the server lacks UIDPLUS). A changed UIDVALIDITY is
+/// [`AppError::StaleFolder`] (nothing is changed) and a refused EXPUNGE is an
+/// error: the draft would stay marked \Deleted, which must not look like success.
 async fn delete_in<S: Stream>(
     session: &mut Session<S>,
     folder: &str,
     draft: &DraftRef,
 ) -> AppResult<bool> {
-    if draft.uid == 0 || draft.folder != folder {
+    if draft.uid == 0 || !same_mailbox(&draft.folder, folder) {
         return Ok(false);
     }
-    if !session.capabilities().await?.has_str("UIDPLUS") {
-        return Ok(false);
+    match imap::expunge_exact(session, &draft.folder_ref(), &[draft.uid]).await {
+        Ok(()) => Ok(true),
+        Err(MoveError::Failed(AppError::Unsupported(Capability::Uidplus))) => Ok(false),
+        Err(e) => Err(e.into()),
     }
-    imap::select_bound(session, &draft.folder_ref(), true).await?;
-    let uid = draft.uid;
-    session
-        .run_command_and_check_ok(format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)"))
-        .await?;
-    let _: Vec<_> =
-        futures::TryStreamExt::try_collect(session.uid_expunge(uid.to_string()).await?).await?;
-    Ok(true)
 }
 
 /// Deletes one draft of the already resolved Drafts folder. Refuses (error)
@@ -290,8 +284,9 @@ pub async fn delete_draft_in<S: Stream>(
     draft: &DraftRef,
 ) -> AppResult<bool> {
     if draft.account_id != account_id {
-        return Err(AppError::Invalid(
-            "That draft belongs to another account; it was kept.".into(),
+        return Err(AppError::rejected(
+            invalid::DRAFT_FOREIGN_ACCOUNT,
+            "That draft belongs to another account; it was kept.",
         ));
     }
     delete_in(session, folder, draft).await
@@ -307,22 +302,14 @@ pub async fn read_draft_in<S: Stream>(
     draft: &DraftRef,
     allow_remote_images: bool,
 ) -> AppResult<DraftDetail> {
-    if !crate::model::same_mailbox(&draft.folder, folder) {
-        return Err(AppError::Refused(
-            "That message is not in this account's Drafts folder".into(),
+    if !same_mailbox(&draft.folder, folder) {
+        return Err(AppError::rejected(
+            invalid::DRAFT_NOT_IN_FOLDER,
+            "That message is not in this account's Drafts folder",
         ));
     }
-    imap::select_bound(session, &draft.folder_ref(), false).await?;
-    let fetches: Vec<_> = futures::TryStreamExt::try_collect(
-        session
-            .uid_fetch(draft.uid.to_string(), "BODY.PEEK[]")
-            .await?,
-    )
-    .await?;
-    let raw = fetches
-        .iter()
-        .find_map(|f| f.body().map(<[u8]>::to_vec))
-        .ok_or_else(|| AppError::NotFound("Message no longer exists".into()))?;
+    // Bound to the folder generation and size-capped like every read of a message.
+    let raw = imap::fetch_raw(session, draft, true).await?;
     parse_draft(&raw, draft.clone(), allow_remote_images)
 }
 
@@ -334,7 +321,7 @@ pub fn parse_draft(
     draft: DraftRef,
     allow_remote_images: bool,
 ) -> AppResult<DraftDetail> {
-    let message = imap::parse_message(raw, &draft, allow_remote_images, &[])?;
+    let message = imap::parse_message(raw, &draft, allow_remote_images, &[], false)?;
     let parsed = mail_parser::MessageParser::default()
         .parse(raw)
         .ok_or_else(|| AppError::Imap("Could not read the draft".into()))?;
@@ -544,7 +531,10 @@ mod tests {
             (drafts_folder_for(&mut s, &mapping).await, s)
         })
         .await;
-        assert!(matches!(result, Err(AppError::SpecialFolderMissing(role)) if role == "drafts"));
+        assert!(matches!(
+            result,
+            Err(AppError::SpecialFolderMissing(SpecialRole::Drafts))
+        ));
     }
 
     #[tokio::test]
@@ -555,7 +545,10 @@ mod tests {
             (drafts_folder_for(&mut s, &mapping).await, s)
         })
         .await;
-        assert!(matches!(result, Err(AppError::SpecialFolderMissing(role)) if role == "drafts"));
+        assert!(matches!(
+            result,
+            Err(AppError::SpecialFolderMissing(SpecialRole::Drafts))
+        ));
     }
 
     #[tokio::test]
@@ -787,9 +780,10 @@ mod tests {
             |mut s| async move { (save_draft(&mut s, "a", b"x", "abc@mindy", None).await, s) },
         )
         .await;
-        assert!(
-            matches!(result, Err(AppError::SpecialFolderMissing(ref role)) if role == "drafts")
-        );
+        assert!(matches!(
+            result,
+            Err(AppError::SpecialFolderMissing(SpecialRole::Drafts))
+        ));
         assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
     }
 
@@ -863,6 +857,25 @@ mod tests {
         .await;
         assert!(!result.unwrap().previous_removed);
         assert!(!has_mutation(&commands), "{commands:?}");
+    }
+
+    /// The EXPUNGE is refused after the STORE worked: that is an error the caller
+    /// sees, never a success that leaves the draft hidden but present.
+    #[tokio::test]
+    async fn a_refused_expunge_is_an_error_not_a_silent_success() {
+        let (result, commands) = transcript(
+            Script {
+                fail: "UID EXPUNGE",
+                ..Script::new("SPECIAL-USE UIDPLUS")
+            },
+            |mut s| async move { (delete_draft(&mut s, "a", &old("a", 7)).await, s) },
+        )
+        .await;
+        assert!(matches!(result, Err(AppError::Imap(_))), "{result:?}");
+        assert!(
+            commands.iter().any(|c| c == "UID EXPUNGE 7"),
+            "{commands:?}"
+        );
     }
 
     #[tokio::test]
@@ -1004,6 +1017,7 @@ mod tests {
             attachments: vec![],
             forward_attachments: None,
             draft: None,
+            source: None,
         };
         let raw = crate::smtp::build_draft(&account, &out, &[], None).unwrap();
         let d = parse_draft(&raw, old("a1", 1), true).unwrap();

@@ -37,7 +37,7 @@ describe("browser draft workflow", () => {
     const count = (await drafts()).length;
     await mockInvoke("send_message", { message: { ...base, draft: saved.draft } });
     expect((await drafts()).length).toBe(count - 1);
-    await expect(mockInvoke("save_draft", { message: { ...base, identityId: "nope" }, previous: null })).rejects.toBe("Identity not found");
+    await expect(mockInvoke("save_draft", { message: { ...base, identityId: "nope" }, previous: null })).rejects.toMatchObject({ kind: "not_found", detail: "identity" });
     expect((await drafts()).length).toBe(count - 1);
   });
 

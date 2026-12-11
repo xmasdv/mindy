@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INVALID_CODES, errorDetail, errorKind, errorRetryAfter, inSentence, userMessage, type AppErrorKind } from "./errors";
+import { INVALID_CODES, errorDetail, errorKind, errorReason, errorRetryAfter, imageFailureMessage, inSentence, userMessage, type AppErrorKind } from "./errors";
 import { setLocale } from "./locale.svelte";
 import { folderRef, refKey, sameFolder, sameRef, type MessageRef } from "./types";
 
@@ -42,15 +42,38 @@ describe("typed errors", () => {
     expect(errorKind(null)).toBe("unknown");
     expect(errorKind(42)).toBe("unknown");
   });
-  it("falls back for plain strings and Errors", () => {
-    expect(errorKind("confirm-permanent-delete")).toBe("confirm_permanent_delete");
-    expect(errorKind(new Error("special-folder-missing:junk"))).toBe("special_folder_missing");
-    expect(errorDetail("special-folder-missing:junk")).toBe("junk");
-    expect(errorKind("The folder changed on the server; refresh")).toBe("stale_folder");
-    expect(errorKind("boom")).toBe("unknown");
+  it("never parses text: a plain string or an Error without a kind is unknown", () => {
+    for (const text of ["confirm-permanent-delete", "special-folder-missing:junk", "The folder changed on the server; refresh", "boom"]) {
+      expect(errorKind(text)).toBe("unknown");
+      expect(errorKind(new Error(text))).toBe("unknown");
+      expect(errorDetail(text)).toBeUndefined();
+    }
+  });
+  it("carries a typed reason as data", () => {
+    expect(errorReason({ kind: "network", detail: "reset", message: "RAW" })).toEqual({ kind: "network", detail: "reset" });
+    expect(errorReason({ kind: "timeout" })).toEqual({ kind: "timeout" });
+    expect(errorReason("boom")).toEqual({ kind: "unknown" });
+    setLocale("es-419");
+    expect(userMessage({ kind: "network", detail: "reset" })).toBe("Se interrumpió la conexión con el servidor. Inténtalo de nuevo.");
+    expect(userMessage({ kind: "refused", detail: "needs_uidplus" })).toContain("UIDPLUS");
+    expect(userMessage({ kind: "blocked_attachment", detail: "antivirus" })).toBe("Tu antivirus bloqueó este archivo.");
+    expect(userMessage({ kind: "unknown", detail: "not_attempted" })).toBe("No se intentó porque un paso anterior se detuvo.");
+    setLocale("en");
+    expect(userMessage({ kind: "update_failed", detail: "install" })).toBe("The update could not be installed.");
+  });
+  it("words every signature image failure, with the http:// note", () => {
+    for (const kind of ["not_supported", "content_mismatch", "unreadable", "dimensions", "optimize_failed", "malformed", "timeout", "network", "refused", "too_large", "size_limit", "tag_too_large", "too_many_images"] as const) {
+      setLocale("en");
+      const en = imageFailureMessage({ url: "https://x.test/a.png", kind });
+      setLocale("es-419");
+      expect(imageFailureMessage({ url: "https://x.test/a.png", kind })).not.toBe(en);
+    }
+    setLocale("en");
+    expect(imageFailureMessage({ url: "https://x.test/a.png", kind: "not_supported", detail: "image/tiff" })).toContain("image/tiff");
+    expect(imageFailureMessage({ url: "http://x.test/a.png", kind: "timeout" })).toContain("removed when the signature is saved");
   });
   it("userMessage has English and Spanish text for every kind, never the raw message", () => {
-    const kinds: AppErrorKind[] = ["stale_folder", "confirm_permanent_delete", "special_folder_missing", "timeout", "network", "auth", "invalid", "not_found", "blocked_attachment", "too_large", "refused", "host_paused", "host_unresponsive", "storage", "unknown"];
+    const kinds: AppErrorKind[] = ["stale_folder", "confirm_permanent_delete", "special_folder_missing", "timeout", "network", "auth", "invalid", "not_found", "blocked_attachment", "too_large", "refused", "host_paused", "host_unresponsive", "storage", "update_failed", "unknown"];
     for (const kind of kinds) {
       setLocale("en");
       const en = userMessage({ kind, detail: "trash", message: "RAW" });

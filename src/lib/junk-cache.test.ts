@@ -2,8 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { mail } from "./store.svelte";
 import { refKey, type MessageDetail } from "./types";
-import { live, ref, resetStore } from "./test-support";
-import { rowKey } from "./mail/rows";
+import { live, ref, resetStore, rowKey } from "./test-support";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
@@ -15,7 +14,7 @@ const OTHER = ref("a", "Other", 2, 7);
 const IMG = '<img src="https://img.example/p.png">';
 const folders = (role: string | null) => [{ path: "Spam", name: "Spam", delimiter: "/", role, selectable: true }];
 
-let key = 0;
+let key = "";
 
 describe("cached bodies and Junk", () => {
   beforeEach(() => {

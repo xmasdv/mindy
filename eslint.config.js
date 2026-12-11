@@ -20,8 +20,10 @@ export default tseslint.config(
   {
     rules: {
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
-      // Plain `{#each}` over indices and a href-less anchor are intentional nowhere: keep the plugin's defaults.
       "svelte/no-navigation-without-resolve": "off",
+      // The plugin reads the words of a `-- reason` suffix as ignore codes and calls them unused; every
+      // svelte-ignore here carries such a reason (src/lib/ui-guards.test.ts enforces it) and svelte-check validates the codes.
+      "svelte/no-unused-svelte-ignore": "off",
     },
   },
 );

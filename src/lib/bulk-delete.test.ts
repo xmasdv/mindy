@@ -2,14 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
-import { deleteNeedsConfirm, deleteSummary, showBackToList } from "./list-actions";
-import { keysOf, live, ref, resetStore, typedError } from "./test-support";
+import { actionRows, deleteNeedsConfirm, deleteSummary, showBackToList } from "./list-actions";
+import { select, keysOf, live, ref, refOfRow, resetStore, typedError } from "./test-support";
 import { replaceRows } from "./mail/list";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
 
-let k: number[] = [];
+let k: string[] = [];
 const seed = (folderRole: string | null = null) => {
   vi.restoreAllMocks();
   resetStore(mail);
@@ -32,28 +32,28 @@ describe("bulk delete", () => {
 
   it("Delete on a selected row deletes the whole selection, grouped per account", async () => {
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
-    mail.selectedRows = [k[0], k[1], k[2]];
-    mail.requestDelete(k[1]);
+    select(mail, [k[0], k[1], k[2]]);
+    await mail.requestDelete(actionRows(k[1], mail.selected));
     await vi.waitFor(() => expect(keysOf(mail.messages)).toEqual([k[3]]));
     expect(del).toHaveBeenCalledTimes(2);
     expect(del).toHaveBeenCalledWith([ref("a", "INBOX", 1, 5), ref("a", "INBOX", 2, 5)], false);
     expect(del).toHaveBeenCalledWith([ref("b", "INBOX", 1, 5)], false);
-    expect(mail.selectedRows).toEqual([]);
+    expect([...mail.selected]).toEqual([]);
     expect(mail.pendingDelete).toBeNull();
   });
 
   it("Delete on a row outside the selection deletes only that row", async () => {
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
-    mail.selectedRows = [k[0], k[1]];
-    mail.requestDelete(k[3]);
+    select(mail, [k[0], k[1]]);
+    await mail.requestDelete(actionRows(k[3], mail.selected));
     await vi.waitFor(() => expect(del).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 3, 5)], false));
     expect(keysOf(mail.messages)).toEqual([k[0], k[1], k[2]]);
   });
 
   it("the toolbar action (no row) uses the selection", async () => {
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
-    mail.selectedRows = [k[0], k[3]];
-    mail.requestDelete();
+    select(mail, [k[0], k[3]]);
+    await mail.requestDelete();
     await vi.waitFor(() => expect(del).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 1, 5), ref("a", "INBOX", 3, 5)], false));
   });
 
@@ -72,7 +72,7 @@ describe("bulk delete", () => {
     vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
     const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openKey = row; });
     mail.openKey = k[0];
-    mail.openRef = mail.messages[0].ref!;
+    mail.openRef = refOfRow(mail.messages[0]);
     await mail.deleteRows([k[0], k[1]]);
     expect(open).toHaveBeenCalledExactlyOnceWith(k[2]);
   });
@@ -129,10 +129,10 @@ describe("bulk delete", () => {
 describe("bulk delete inside Trash", () => {
   beforeEach(() => seed("trash"));
 
-  it("asks for confirmation before deleting permanently and deletes nothing yet", () => {
+  it("asks for confirmation before deleting permanently and deletes nothing yet", async () => {
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
-    mail.selectedRows = [k[0], k[1]];
-    mail.requestDelete();
+    select(mail, [k[0], k[1]]);
+    await mail.requestDelete();
     expect(mail.pendingDelete).toEqual([k[0], k[1]]);
     expect(del).not.toHaveBeenCalled();
     expect(mail.messages).toHaveLength(4);
@@ -140,17 +140,17 @@ describe("bulk delete inside Trash", () => {
 
   it("confirming deletes the pending rows", async () => {
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
-    mail.selectedRows = [k[0], k[1]];
-    mail.requestDelete();
+    select(mail, [k[0], k[1]]);
+    await mail.requestDelete();
     await mail.confirmDelete();
     expect(del).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 1, 5), ref("a", "INBOX", 2, 5)], true);
     expect(mail.pendingDelete).toBeNull();
     expect(toasts.success).toHaveBeenCalledWith("2 messages deleted permanently");
   });
 
-  it("cancelling keeps everything (the one dialog lives in the page: see routes/page.test.ts)", () => {
-    mail.selectedRows = [k[0], k[1]];
-    mail.requestDelete();
+  it("cancelling keeps everything (the one dialog lives in the page: see routes/page.test.ts)", async () => {
+    select(mail, [k[0], k[1]]);
+    await mail.requestDelete();
     mail.cancelDelete();
     expect(mail.pendingDelete).toBeNull();
     expect(mail.messages).toHaveLength(4);

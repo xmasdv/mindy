@@ -5,8 +5,7 @@ import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mail } from "#lib/store.svelte";
 import { view } from "#lib/view.svelte";
-import { live, resetStore } from "#lib/test-support";
-import { rowKey } from "#lib/mail/rows";
+import { live, refOfRow, resetStore, rowKey, select } from "#lib/test-support";
 import type { Account, MessageDetail } from "#lib/types";
 import Sidebar from "./Sidebar.svelte";
 import MessageList from "./MessageList.svelte";
@@ -27,7 +26,7 @@ function openMessage() {
   mail.current = { accountId: "a", folder: "INBOX" };
   mail.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" })];
   mail.openKey = rowKey(mail.messages[0]);
-  mail.openRef = mail.messages[0].ref!;
+  mail.openRef = refOfRow(mail.messages[0]);
   mail.detail = detail;
 }
 
@@ -75,7 +74,7 @@ describe("reader toolbar", () => {
       expect(screen.getByRole("button", { name: "Reply" })).toBeTruthy();
       reader.unmount();
       view.pane = "hidden";
-      const close = vi.spyOn(mail, "closeReader").mockImplementation(() => {});
+      const close = vi.spyOn(mail, "closeReader").mockImplementation(async () => {});
       render(Reader);
       await tick();
       const toolbar = screen.getByRole("toolbar", { name: "Message actions" });
@@ -94,9 +93,9 @@ describe("selection toolbar", () => {
   it("is one row with the actions, no old select + Move button, and acts on the selection", async () => {
     const user = userEvent.setup();
     mail.messages = [live("a", "INBOX", 1, 1), live("a", "INBOX", 2, 1)];
-    mail.selectedRows = mail.messages.map(rowKey);
-    const request = vi.spyOn(mail, "requestDelete").mockImplementation(() => {});
-    const clear = vi.spyOn(mail, "clearSelection").mockImplementation(() => {});
+    select(mail, mail.messages.map(rowKey));
+    const request = vi.spyOn(mail, "requestDelete").mockImplementation(async () => {});
+    const clear = vi.spyOn(mail, "clearSelection").mockImplementation(async () => {});
     render(SelectionToolbar);
     const bar = screen.getByRole("toolbar", { name: "Selected message actions" });
     expect(bar.textContent).toContain("2 selected");
@@ -111,7 +110,7 @@ describe("selection toolbar", () => {
   });
 
   it("disables the batch actions while a batch is running", () => {
-    mail.selectedRows = [rowKey(mail.messages[0])];
+    select(mail, [rowKey(mail.messages[0])]);
     mail.batchBusy = true;
     try {
       render(SelectionToolbar);

@@ -2,7 +2,7 @@
   import { openExternal } from "#lib/api";
   import { tr } from "#lib/locale.svelte";
   import { toasts } from "#lib/toast.svelte";
-  import { allowsFrameContextMenu } from "#lib/folder-actions";
+  import { blocksFrameContextMenu } from "#lib/frame-menu";
   import { applyZoomAction, loadZoom, saveZoom, zoomKeyAction, zoomWheelAction, ZOOM_DEFAULT, type ZoomAction } from "#lib/reader-zoom";
   import { createLinkGate, labelOf } from "#lib/link-safety";
   import LinkWarningDialog from "./LinkWarningDialog.svelte";
@@ -126,7 +126,13 @@
     doc.addEventListener("click", onclick, true);
     doc.addEventListener("auxclick", onclick, true);
     doc.addEventListener("mouseover", onover);
+    // The page-level suppression does not reach this document: the native menu stays only to copy selected text, never on links.
+    const oncontext = (event: MouseEvent) => {
+      if (blocksFrameContextMenu(event.target as Element | null, doc.getSelection()?.toString() ?? "")) event.preventDefault();
+    };
+    doc.addEventListener("contextmenu", oncontext);
     guardCleanup = () => {
+      doc.removeEventListener("contextmenu", oncontext);
       doc.removeEventListener("click", onclick, true);
       doc.removeEventListener("auxclick", onclick, true);
       doc.removeEventListener("mouseover", onover);
@@ -202,15 +208,6 @@
     const doc = frame?.contentDocument;
     if (!doc) return;
     installLinkGuards(doc);
-    // The page-level suppression does not reach this document: keep the native menu only to copy selected text.
-    const oncontext = (event: MouseEvent) => {
-      // A link's native menu offers "Open in new window" / "Copy link address": that would
-      // bypass the deceptive-link check and the external opener, so links never get it.
-      const target = event.target as Element | null;
-      const onLink = !!target?.closest?.("a, area");
-      if (onLink || !allowsFrameContextMenu(doc.getSelection()?.toString() ?? "")) event.preventDefault();
-    };
-    doc.addEventListener("contextmenu", oncontext);
     doc.addEventListener("wheel", onWheel, { passive: false });
     doc.addEventListener("keydown", onKey);
     applyZoom();
@@ -232,7 +229,6 @@
     measure();
     cleanup = () => {
       observer.disconnect();
-      doc.removeEventListener("contextmenu", oncontext);
       doc.removeEventListener("wheel", onWheel);
       doc.removeEventListener("keydown", onKey);
       doc.removeEventListener("load", late, true);

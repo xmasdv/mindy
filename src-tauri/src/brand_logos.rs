@@ -109,7 +109,9 @@ pub fn parse_bimi(record: &str) -> Option<String> {
             continue;
         };
         if key.trim().eq_ignore_ascii_case("l") {
-            return url::Url::parse(value.trim()).ok().map(|url| url.to_string());
+            return url::Url::parse(value.trim())
+                .ok()
+                .map(|url| url.to_string());
         }
     }
     None
@@ -1402,9 +1404,7 @@ mod tests {
         let dir = TempDir::new();
         let logos = logos(&dir);
         let spy = Spy(Mutex::new(Vec::new()));
-        logos
-            .logo("alerts@mail.eu.shop.example.com", &spy)
-            .await;
+        logos.logo("alerts@mail.eu.shop.example.com", &spy).await;
         logos.logo("x@tenant.github.io", &spy).await;
         assert_eq!(
             *spy.0.lock().unwrap(),
@@ -1418,12 +1418,7 @@ mod tests {
         let dir = TempDir::new();
         let logos = logos(&dir);
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
-        assert!(
-            logos
-                .logo("a@secret-bank.example", &source)
-                .await
-                .is_some()
-        );
+        assert!(logos.logo("a@secret-bank.example", &source).await.is_some());
         let folder = dir.0.join("logos");
         let index = std::fs::read(folder.join(INDEX_FILE)).unwrap();
         assert!(index.starts_with(INDEX_MAGIC));
@@ -1788,10 +1783,7 @@ mod tests {
         let dir = TempDir::new();
         let logos = logos(&dir);
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
-        let first = logos
-            .logo("a@mail.example.com", &source)
-            .await
-            .unwrap();
+        let first = logos.logo("a@mail.example.com", &source).await.unwrap();
         assert_eq!(first.mime, "image/png");
         assert!(first.data_uri().starts_with("data:image/png;base64,"));
         assert!(logos.logo("b@example.com", &source).await.is_some());
@@ -1849,12 +1841,7 @@ mod tests {
         let restarted = BrandLogos::new(&dir.0, &dir.0.join("logos"), fixed(7));
         assert!(!restarted.enabled());
         restarted.set_enabled(true).unwrap();
-        assert!(
-            restarted
-                .logo("a@one.example", &source)
-                .await
-                .is_some()
-        );
+        assert!(restarted.logo("a@one.example", &source).await.is_some());
         assert_eq!(source.calls(), 1);
     }
 

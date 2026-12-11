@@ -6,8 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "#lib/api";
 import { emptyDraft } from "#lib/format";
 import { mail } from "#lib/store.svelte";
-import { live, resetStore } from "#lib/test-support";
-import { rowKey } from "#lib/mail/rows";
+import { live, refOfRow, resetStore, rowKey } from "#lib/test-support";
 import type { Account, MessageDetail } from "#lib/types";
 import Composer from "./Composer.svelte";
 import Reader from "./Reader.svelte";
@@ -29,7 +28,7 @@ beforeEach(() => {
   mail.current = { accountId: "a", folder: "INBOX" };
   mail.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" })];
   mail.openKey = rowKey(mail.messages[0]);
-  mail.openRef = mail.messages[0].ref!;
+  mail.openRef = refOfRow(mail.messages[0]);
   mail.detail = detail;
   mail.signatures = [];
   mail.signatureDefaults = {};

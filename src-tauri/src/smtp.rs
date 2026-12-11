@@ -8,7 +8,7 @@ use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
 use crate::compose::{FileAttachment, enforce_size_limit, extract_inline_images, html_to_text};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, NetCause, invalid, not_found};
 use crate::identities::{self, Identity};
 use crate::imap::Credential;
 use crate::model::{Account, OutgoingMessage, Security};
@@ -19,8 +19,12 @@ fn parse_recipients(raw: &[String]) -> AppResult<Vec<Mailbox>> {
         .map(|r| r.trim())
         .filter(|r| !r.is_empty())
         .map(|r| {
-            r.parse::<Mailbox>()
-                .map_err(|_| AppError::Invalid(format!("Invalid recipient: {r}")))
+            r.parse::<Mailbox>().map_err(|_| {
+                AppError::rejected(
+                    invalid::RECIPIENT_INVALID,
+                    format!("Invalid recipient: {r}"),
+                )
+            })
         })
         .collect()
 }
@@ -30,16 +34,8 @@ fn bracketed(id: &str) -> String {
     format!("<{}>", id.trim().trim_matches(|c| c == '<' || c == '>'))
 }
 
-/// Builds the RFC 5322 message for an outgoing mail.
-pub fn build_message(
-    account: &Account,
-    outgoing: &OutgoingMessage,
-    files: &[FileAttachment],
-) -> AppResult<Message> {
-    build_message_with_identity(account, outgoing, files, None)
-}
-
-/// The identity must already have been resolved from the sending account's settings.
+/// Builds the RFC 5322 message for an outgoing mail. The identity must already
+/// have been resolved from the sending account's settings.
 pub fn build_message_with_identity(
     account: &Account,
     outgoing: &OutgoingMessage,
@@ -78,24 +74,24 @@ fn build_inner(
     if outgoing.account_id != account.id
         || outgoing.identity_id.as_deref() != identity.map(|i| i.id.as_str())
     {
-        return Err(AppError::Invalid("Identity not found".into()));
+        return Err(AppError::NotFound(not_found::IDENTITY));
     }
     if let Some(identity) = identity {
         identities::validate(identity)?;
     }
     enforce_size_limit(files.iter().map(|f| f.bytes.len()).sum())?;
-    let from_address: lettre::Address = account
-        .email
-        .trim()
-        .parse()
-        .map_err(|_| AppError::Invalid(format!("Invalid sender address: {}", account.email)))?;
+    let from_address: lettre::Address = account.email.trim().parse().map_err(|_| {
+        AppError::rejected(
+            invalid::SENDER_INVALID,
+            format!("Invalid sender address: {}", account.email),
+        )
+    })?;
     let (name, sender) = match identity {
         Some(identity) => (
             identity.display_name.trim(),
-            identity
-                .email
-                .parse::<lettre::Address>()
-                .map_err(|_| AppError::Invalid("Invalid identity sender address".into()))?,
+            identity.email.parse::<lettre::Address>().map_err(|_| {
+                AppError::rejected(invalid::IDENTITY_ADDRESS, "Invalid identity sender address")
+            })?,
         ),
         None => (account.display_name.trim(), from_address.clone()),
     };
@@ -105,7 +101,10 @@ fn build_inner(
     let cc = parse_recipients(&outgoing.cc)?;
     let bcc = parse_recipients(&outgoing.bcc)?;
     if !draft && to.is_empty() && cc.is_empty() && bcc.is_empty() {
-        return Err(AppError::Invalid("Add at least one recipient".into()));
+        return Err(AppError::rejected(
+            invalid::RECIPIENT_REQUIRED,
+            "Add at least one recipient",
+        ));
     }
 
     let mut builder = Message::builder()
@@ -136,9 +135,12 @@ fn build_inner(
         builder = builder.envelope(envelope);
     }
     if let Some(reply) = identity.and_then(|i| i.reply_to.as_deref()) {
-        let address = reply
-            .parse::<lettre::Address>()
-            .map_err(|_| AppError::Invalid("Invalid identity reply-to address".into()))?;
+        let address = reply.parse::<lettre::Address>().map_err(|_| {
+            AppError::rejected(
+                invalid::IDENTITY_REPLY_TO,
+                "Invalid identity reply-to address",
+            )
+        })?;
         builder = builder.reply_to(Mailbox::new(None, address));
     }
     for mailbox in to {
@@ -261,7 +263,7 @@ fn transport(
         Security::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(host),
         Security::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host),
     }
-    .map_err(|e| AppError::Smtp(e.to_string()))?;
+    .map_err(smtp_error)?;
     let (secret, mechanisms) = match credential {
         Credential::Password(password) => {
             (password.clone(), vec![Mechanism::Plain, Mechanism::Login])
@@ -285,7 +287,41 @@ pub async fn test_connection(account: &Account, credential: &Credential) -> AppR
         Ok(false) => Err(AppError::Smtp(
             "The SMTP server did not accept the connection".into(),
         )),
-        Err(e) => Err(AppError::Smtp(e.to_string())),
+        Err(e) => Err(smtp_error(e)),
+    }
+}
+
+/// Maps a lettre error to the typed errors the rest of Mindy speaks, from its
+/// structure (reply code, the `io::ErrorKind` underneath) and never from its
+/// text: a timeout is `Timeout`, a rejected login `Auth`, a connection that
+/// failed or broke `Network` with its cause (so the host guard backs off), and
+/// any other server answer `Smtp` (a refusal).
+fn smtp_error(error: lettre::transport::smtp::Error) -> AppError {
+    use std::error::Error as _;
+    if error.is_timeout() {
+        return AppError::Timeout;
+    }
+    if let Some(code) = error.status() {
+        // 454 temporary auth failure, 530 auth required, 534 mechanism too weak, 535 bad credentials, 538 encryption required.
+        return if matches!(u16::from(code), 454 | 530 | 534 | 535 | 538) {
+            AppError::Auth(error.to_string())
+        } else {
+            AppError::Smtp(error.to_string())
+        };
+    }
+    if error.is_tls() {
+        return AppError::network(NetCause::Tls, error.to_string());
+    }
+    if error.is_transport_shutdown() {
+        return AppError::network(NetCause::Reset, error.to_string());
+    }
+    let io_kind = std::iter::successors(error.source(), |source| source.source())
+        .find_map(|source| source.downcast_ref::<std::io::Error>())
+        .map(std::io::Error::kind);
+    match io_kind {
+        Some(kind) => AppError::network(NetCause::of_io(kind), error.to_string()),
+        None if error.is_response() || error.is_client() => AppError::Smtp(error.to_string()),
+        None => AppError::network(NetCause::Other, error.to_string()),
     }
 }
 
@@ -302,10 +338,7 @@ pub async fn send(
     let formatted = message.formatted();
 
     let transport = transport(account, credential)?;
-    transport
-        .send(message)
-        .await
-        .map_err(|e| AppError::Smtp(e.to_string()))?;
+    transport.send(message).await.map_err(smtp_error)?;
     Ok(formatted)
 }
 
@@ -314,6 +347,14 @@ mod tests {
     use super::*;
     use crate::model::{AuthMethod, Security, ServerConfig};
     use mail_parser::MimeHeaders;
+
+    fn build_message(
+        account: &Account,
+        outgoing: &OutgoingMessage,
+        files: &[FileAttachment],
+    ) -> AppResult<Message> {
+        build_message_with_identity(account, outgoing, files, None)
+    }
 
     fn account() -> Account {
         Account {
@@ -357,6 +398,7 @@ mod tests {
             attachments: vec![],
             forward_attachments: None,
             draft: None,
+            source: None,
         }
     }
 
@@ -480,7 +522,16 @@ mod tests {
         let mut bad = outgoing();
         bad.to = vec!["not an address".into()];
         let err = build_message(&account(), &bad, &[]).unwrap_err();
-        assert_eq!(err.to_string(), "Invalid recipient: not an address");
+        assert!(
+            matches!(
+                err,
+                AppError::Rejected {
+                    code: invalid::RECIPIENT_INVALID,
+                    ..
+                }
+            ),
+            "{err}"
+        );
     }
 
     #[test]
@@ -490,7 +541,16 @@ mod tests {
         none.cc.clear();
         none.bcc.clear();
         let err = build_message(&account(), &none, &[]).unwrap_err();
-        assert_eq!(err.to_string(), "Add at least one recipient");
+        assert!(
+            matches!(
+                err,
+                AppError::Rejected {
+                    code: invalid::RECIPIENT_REQUIRED,
+                    ..
+                }
+            ),
+            "{err}"
+        );
     }
 
     fn html_outgoing(html: &str) -> OutgoingMessage {

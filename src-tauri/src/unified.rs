@@ -220,6 +220,7 @@ mod tests {
             answered: false,
             size: 0,
             preview: None,
+            sender_verified: false,
         }
     }
 

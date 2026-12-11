@@ -25,7 +25,7 @@ describe("browser preview message actions", () => {
       const readList = await mockInvoke("list_messages", { ...args, page: 0, pageSize: 50 }) as MessagePage;
       expect(readList.messages.find((message) => message.uid === args.uid)?.seen).toBe(true);
     } finally {
-      await mockInvoke("untrust_sender", { email: original.from[0].email });
+      await mockInvoke("untrust_senders", { emails: [original.from[0].email] });
     }
   });
 

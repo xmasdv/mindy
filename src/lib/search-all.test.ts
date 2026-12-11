@@ -49,7 +49,7 @@ describe("filter model", () => {
 });
 
 const row = (accountId: string, uid: number, folder = "INBOX") => ({
-  uid, subject: "x", from: [], to: [], date: null, seen: false, flagged: false, answered: false, size: 1, accountId, folder, uidValidity: 7,
+  uid, subject: "x", from: [], to: [], date: null, seen: false, flagged: false, answered: false, size: 1, senderVerified: false, accountId, folder, uidValidity: 7,
 });
 const page = (messages: UnifiedPage["messages"] = [], failures: UnifiedPage["failures"] = []): UnifiedPage => ({ messages, cursor: null, failures, total: messages.length });
 
@@ -74,8 +74,8 @@ describe("store: search across accounts", () => {
     expect(mail.searchActive).toBe(true);
     expect(mail.messages).toHaveLength(2);
     // Same uid in two accounts/folders stays two distinct rows.
-    expect(new Set(mail.messages.map((m) => mail.rowId(m))).size).toBe(2);
-    expect(mail.messages.every((m) => m.accountId && m.folder && m.uidValidity === 7)).toBe(true);
+    expect(new Set(mail.messages.map((m) => m.id)).size).toBe(2);
+    expect(mail.messages.every((m) => m.state === "live" && m.ref.accountId && m.ref.folder && m.ref.uidValidity === 7)).toBe(true);
     expect(mail.unifiedFailures).toEqual([{ accountId: "c", error: "offline", kind: "network" }]);
     expect(mail.hasMore).toBe(false);
   });

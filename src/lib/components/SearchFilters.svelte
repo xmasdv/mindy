@@ -32,7 +32,7 @@
   }
 </script>
 
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the dialog container only closes on Escape; every control inside is a real input or button -->
       <div id="search-filters" class="filters" role="dialog" aria-label={tr("Search filters", "Filtros de búsqueda")} tabindex="-1" {onkeydown}>
         <label class="field">
           <span>{tr("Search in", "Buscar en")}</span>

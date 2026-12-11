@@ -30,7 +30,7 @@ export function startCompose(s: MailStore, mode: "new" | "reply" | "replyAll" | 
 }
 
 /** Opens a row if needed, then starts a reply/forward on it (context menu on a row that is not open). */
-export async function composeFor(s: MailStore, key: number, mode: "reply" | "replyAll" | "forward") {
+export async function composeFor(s: MailStore, key: string, mode: "reply" | "replyAll" | "forward") {
   if (s.openKey !== key || !s.detail) await s.open(key);
   if (s.openKey === key && s.detail) startCompose(s, mode);
 }

@@ -65,3 +65,18 @@ export function startReorder(event: PointerEvent, from: number, container: HTMLE
   window.addEventListener("keydown", onkey, true);
   return true;
 }
+
+/**
+ * A Svelte attachment (`{@attach reorderItem(...)}`) that makes one row of `container` draggable by pointer.
+ * `enabled` is read at press time, so a busy list or a single row can switch dragging off.
+ */
+export function reorderItem(index: number, container: () => HTMLElement | undefined, hooks: ReorderHooks & { enabled?: () => boolean }) {
+  return (node: HTMLElement) => {
+    const down = (event: PointerEvent) => {
+      const list = container();
+      if (list && (hooks.enabled?.() ?? true)) startReorder(event, index, list, hooks);
+    };
+    node.addEventListener("pointerdown", down);
+    return () => node.removeEventListener("pointerdown", down);
+  };
+}

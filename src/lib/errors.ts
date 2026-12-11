@@ -32,6 +32,11 @@ export interface ErrorReason {
   detail?: string;
 }
 
+/** A rule problem (`Problem` in rules.rs): a reason that may name the failure it came from. */
+export interface RuleProblem extends ErrorReason {
+  cause?: ErrorReason;
+}
+
 export interface AppErrorPayload extends ErrorReason {
   retryAfter?: number;
   message?: string;
@@ -130,20 +135,26 @@ const INVALID_MESSAGES: Record<string, () => string> = {
   rule_not_found: () => tr("That rule no longer exists.", "Esa regla ya no existe."),
   identity_not_found: () => tr("That sender identity no longer exists.", "Esa identidad de remitente ya no existe."),
   sender_invalid: () => tr("The sender address isn't valid.", "La dirección del remitente no es válida."),
-  recipient_invalid: () => tr("One of the recipient addresses isn't valid.", "Una de las direcciones de los destinatarios no es válida."),
+  recipient_invalid: () => tr("One of the recipients isn't a valid address.", "Uno de los destinatarios no es una dirección válida."),
   recipient_required: () => tr("Add at least one recipient.", "Agrega al menos un destinatario."),
   server_name_invalid: () => tr("That server name isn't valid.", "Ese nombre de servidor no es válido."),
-  folder_not_emptyable: () => tr("Only Trash and Junk can be emptied.", "Solo se pueden vaciar la Papelera y el Correo no deseado."),
-  message_in_trash: () => tr("That message is already in Trash.", "Ese mensaje ya está en la Papelera."),
+  folder_not_emptyable: () => tr("Only Trash and Junk can be emptied.", "Solo se pueden vaciar Papelera y Correo no deseado."),
+  message_in_trash: () => tr("The message is already in the Trash.", "El correo ya está en la Papelera."),
   attachment_not_found: () => tr("That attachment no longer exists.", "Ese adjunto ya no existe."),
-  attachment_unreadable: () => tr("Mindy couldn't read that attachment file.", "Mindy no pudo leer ese archivo adjunto."),
-  browser_open: () => tr("The link could not be opened.", "No se pudo abrir el enlace."),
-  draft_foreign_account: () => tr("That draft belongs to another account.", "Ese borrador pertenece a otra cuenta."),
-  draft_not_in_folder: () => tr("That message is not in the Drafts folder.", "Ese mensaje no está en la carpeta Borradores."),
+  attachment_unreadable: () => tr("Can't attach that file.", "No se puede adjuntar ese archivo."),
+  browser_open: () => tr("Couldn't open the browser.", "No se pudo abrir el navegador."),
+  draft_foreign_account: () => tr("That draft belongs to another account; it was kept.", "Ese borrador pertenece a otra cuenta; se conservó."),
+  draft_not_in_folder: () => tr("That message isn't in this account's Drafts folder.", "Ese mensaje no está en la carpeta Borradores de esta cuenta."),
   signature_name_required: () => tr("Give the signature a name.", "Ponle un nombre a la firma."),
   signature_name_too_long: () => tr("The signature name is too long.", "El nombre de la firma es demasiado largo."),
+  image_unreadable: () => tr("That image can't be read.", "No se puede leer esa imagen."),
+  image_too_big: () => tr("That image is too large.", "Esa imagen es demasiado grande."),
+  image_unsupported: () => tr("Use a PNG, JPEG, GIF or WebP image.", "Usa una imagen PNG, JPEG, GIF o WebP."),
+  save_location: () => tr("Can't save to that location.", "No se puede guardar en esa ubicación."),
+  open_failed: () => tr("Couldn't open the file.", "No se pudo abrir el archivo."),
+  notification_failed: () => tr("Couldn't show the notification.", "No se pudo mostrar la notificación."),
   signature_not_found: () => tr("That signature no longer exists.", "Esa firma ya no existe."),
-  signature_default_kind: () => tr("Choose whether the signature is for new messages or for replies.", "Elige si la firma es para mensajes nuevos o para respuestas."),
+  signature_default_kind: () => tr("That default type isn't valid.", "Ese tipo predeterminado no es válido."),
   language_unsupported: () => tr("That language isn't supported.", "Ese idioma no está disponible."),
 };
 
@@ -163,6 +174,56 @@ export const REFUSED_MESSAGES: Record<string, () => string> = {
   needs_special_use: () => tr("This server doesn't say which folder is which, so choose the special folders yourself.", "Este servidor no indica qué carpeta es cada una; elige tú las carpetas especiales."),
 };
 
+/** What no longer exists (`not_found` details). */
+export const NOT_FOUND_MESSAGES: Record<string, () => string> = {
+  message: () => tr("That message no longer exists.", "Ese mensaje ya no existe."),
+  identity: () => tr("That sender identity no longer exists.", "Esa identidad de remitente ya no existe."),
+};
+
+/** Why an attachment was blocked (`blocked_attachment` details). */
+export const BLOCKED_MESSAGES: Record<string, () => string> = {
+  antivirus: () => tr("Your antivirus blocked this file.", "Tu antivirus bloqueó este archivo."),
+  policy: () => tr("Windows security policy blocked this file.", "La política de seguridad de Windows bloqueó este archivo."),
+  windows: () => tr("Windows blocked this file.", "Windows bloqueó este archivo."),
+  unverified: () => tr("The file couldn't be verified, so it was removed.", "No se pudo verificar el archivo, así que se eliminó."),
+  undeletable: () => tr("Blocked, and Mindy couldn't remove it. Delete it manually.", "Bloqueado, y Mindy no pudo eliminarlo. Bórralo manualmente."),
+  dangerous_type: () => tr("This file type can run code, so Mindy won't open it.", "Este tipo de archivo puede ejecutar código; Mindy no lo abre."),
+};
+
+/** Why a signature image could not be embedded or optimized (`kind`; `detail` is a media type or an image count). */
+export type ImageFailureKind =
+  | "not_supported" | "content_mismatch" | "unreadable" | "dimensions" | "optimize_failed" | "malformed" | "timeout"
+  | "network" | "refused" | "too_large" | "size_limit" | "tag_too_large" | "too_many_images";
+
+/** A signature image that failed: where it was and why. */
+export interface ImageFailure {
+  url: string;
+  kind: ImageFailureKind;
+  detail?: string;
+}
+
+const IMAGE_FAILURES: Record<ImageFailureKind, (detail?: string) => string> = {
+  not_supported: (d) => (d ? tr(`Images of type ${d} aren't supported.`, `No se admiten imágenes de tipo ${d}.`) : tr("That image type isn't supported.", "Ese tipo de imagen no se admite.")),
+  content_mismatch: () => tr("The file isn't the kind of image it claims to be.", "El archivo no es del tipo de imagen que dice ser."),
+  unreadable: () => tr("The image can't be read.", "No se puede leer la imagen."),
+  dimensions: () => tr("The image dimensions are not valid.", "Las dimensiones de la imagen no son válidas."),
+  optimize_failed: () => tr("The image couldn't be optimized.", "No se pudo optimizar la imagen."),
+  malformed: () => tr("The image address isn't valid.", "La dirección de la imagen no es válida."),
+  timeout: () => tr("The image took too long to download.", "La imagen tardó demasiado en descargarse."),
+  network: () => tr("The image couldn't be downloaded.", "No se pudo descargar la imagen."),
+  refused: () => tr("The image server refused the download.", "El servidor de la imagen rechazó la descarga."),
+  too_large: () => tr("The image is too large.", "La imagen es demasiado grande."),
+  size_limit: () => tr("The signature has too much image data.", "La firma tiene demasiados datos de imágenes."),
+  tag_too_large: () => tr("An image tag is too large.", "Una etiqueta de imagen es demasiado grande."),
+  too_many_images: (d) => (d ? tr(`The signature has too many images (${d}).`, `La firma tiene demasiadas imágenes (${d}).`) : tr("The signature has too many images.", "La firma tiene demasiadas imágenes.")),
+};
+
+/** The text of a failed signature image; an http:// image is also reported as removed on save. */
+export function imageFailureMessage(f: ImageFailure): string {
+  const why = (Object.hasOwn(IMAGE_FAILURES, f.kind) ? IMAGE_FAILURES[f.kind](f.detail) : tr("Something went wrong.", "Algo salió mal."));
+  return /^http:\/\//i.test(f.url.trim()) ? `${why} ${tr("Images over http:// are removed when the signature is saved.", "Las imágenes http:// se quitan al guardar la firma.")}` : why;
+}
+
 /** Qualifiers of a failure inside a batch result, whatever its kind. */
 export const QUALIFIER_MESSAGES: Record<string, () => string> = {
   not_attempted: () => tr("Not attempted because an earlier step stopped.", "No se intentó porque un paso anterior se detuvo."),
@@ -171,6 +232,11 @@ export const QUALIFIER_MESSAGES: Record<string, () => string> = {
 
 /** The `invalid` detail codes that have a wording (for the test that compares them with the backend's list). */
 export const INVALID_CODES: readonly string[] = Object.keys(INVALID_MESSAGES);
+
+/** A rule problem's text: its own wording, followed by the failure it came from when it names one. */
+export function problemMessage(p: RuleProblem): string {
+  return p.cause ? `${inSentence(userMessage(p))}: ${userMessage(p.cause)}` : userMessage(p);
+}
 
 function worded(map: Record<string, () => string>, detail: string | undefined): string | null {
   return detail !== undefined && Object.hasOwn(map, detail) ? map[detail]() : null;
@@ -197,9 +263,9 @@ export function userMessage(e: unknown): string {
     case "invalid":
       return worded(INVALID_MESSAGES, detail) ?? tr("That request isn't valid.", "La solicitud no es válida.");
     case "not_found":
-      return tr("It no longer exists.", "Ya no existe.");
+      return worded(NOT_FOUND_MESSAGES, detail) ?? tr("It no longer exists.", "Ya no existe.");
     case "blocked_attachment":
-      return tr("This attachment was blocked for your safety.", "Este adjunto se bloqueó por tu seguridad.");
+      return worded(BLOCKED_MESSAGES, detail) ?? tr("This attachment was blocked for your safety.", "Este adjunto se bloqueó por tu seguridad.");
     case "too_large":
       return tr("This is too large to open.", "Es demasiado grande para abrirlo.");
     case "refused":

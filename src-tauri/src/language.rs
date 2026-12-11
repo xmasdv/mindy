@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, invalid};
 use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "language.json";
@@ -64,7 +64,12 @@ impl Language {
         let locale = match value {
             "en" => Locale::En,
             "es-419" => Locale::Es419,
-            _ => return Err(AppError::Invalid("Unsupported language".into())),
+            _ => {
+                return Err(AppError::rejected(
+                    invalid::LANGUAGE_UNSUPPORTED,
+                    "Unsupported language",
+                ));
+            }
         };
         let mut current = crate::state::lock(&self.locale);
         let json = serde_json::to_vec_pretty(&Settings { locale })

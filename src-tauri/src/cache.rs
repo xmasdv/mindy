@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{AppError, AppResult};
 use crate::keychain::SecretStore;
 use crate::message_ref::{FolderRef, MessageRef};
-use crate::model::{Address, MessageSummary};
+use crate::model::{Address, MessageFlag, MessageSummary};
 use crate::store::write_atomic;
 
 /// Newest messages kept per folder.
@@ -45,7 +45,10 @@ pub const MAX_NEW_FETCH: usize = 200;
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
-const MAGIC: &[u8] = b"MDYC1";
+/// Format version of the index file: a file of another version is discarded and
+/// rebuilt from the server (the index only caches what the server says).
+/// MDYC2 added `sender_verified` to the rows.
+const MAGIC: &[u8] = b"MDYC2";
 /// Credential-store entry holding the base64 index key.
 pub const KEY_ENTRY: &str = "cache-key";
 const DIR_NAME: &str = "cache";
@@ -171,6 +174,9 @@ pub struct StoredRow {
     pub answered: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+    /// The sender verdict settled when the row was listed (see `MessageSummary`).
+    #[serde(default)]
+    pub sender_verified: bool,
 }
 
 impl StoredRow {
@@ -184,6 +190,7 @@ impl StoredRow {
             flagged: summary.flagged,
             answered: summary.answered,
             preview: summary.preview.clone(),
+            sender_verified: summary.sender_verified,
         }
     }
 }
@@ -321,23 +328,22 @@ impl FolderIndex {
     }
 
     /// Mirrors a flag change made on the server (`seen`, `flagged`, `answered`).
-    pub fn set_flag(&mut self, uids: &[u32], flag: &str, enabled: bool) {
+    pub fn set_flag(&mut self, uids: &[u32], flag: MessageFlag, enabled: bool) {
         for m in &mut self.messages {
             if !uids.contains(&m.uid) {
                 continue;
             }
             match flag {
-                "seen" => m.seen = enabled,
-                "flagged" => m.flagged = enabled,
-                "answered" => m.answered = enabled,
-                _ => {}
+                MessageFlag::Seen => m.seen = enabled,
+                MessageFlag::Flagged => m.flagged = enabled,
+                MessageFlag::Answered => m.answered = enabled,
             }
         }
     }
 
     /// A message was opened, so the server now has it as read.
     pub fn opened(&mut self, uid: u32) {
-        self.set_flag(&[uid], "seen", true);
+        self.set_flag(&[uid], MessageFlag::Seen, true);
     }
 }
 
@@ -519,12 +525,10 @@ impl CacheStore {
                     pending.accounts.push(account_id.to_string());
                 }
                 if let Err(pending_error) = self.write_pending(&pending) {
-                    crate::logging::log(
+                    crate::logging::log_error(
                         account_id,
-                        "header-index",
-                        &format!(
-                            "could not record the file for a retry at the next start: {pending_error}"
-                        ),
+                        crate::logging::Stage::HeaderIndex,
+                        &pending_error,
                     );
                 }
                 Err(AppError::Storage(format!(
@@ -595,8 +599,23 @@ impl CacheStore {
         match data {
             Some(data) => Ok(data),
             None => {
-                let _ = std::fs::remove_file(&path);
+                // Unreadable (tampered, another key or format): rebuilt from the server.
+                if let Err(e) = ignore_missing(std::fs::remove_file(&path)) {
+                    crate::logging::log_error(account_id, crate::logging::Stage::HeaderIndex, &e);
+                }
                 Ok(AccountData::default())
+            }
+        }
+    }
+
+    /// [`read`](Self::read) for callers that treat a failure as "nothing cached"
+    /// (the index only caches): the failure is logged, never silently dropped.
+    fn read_logged(&self, account_id: &str) -> Option<AccountData> {
+        match self.read(account_id) {
+            Ok(data) => Some(data),
+            Err(e) => {
+                crate::logging::log_error(account_id, crate::logging::Stage::HeaderIndex, &e);
+                None
             }
         }
     }
@@ -615,7 +634,7 @@ impl CacheStore {
         if !self.active() {
             return None;
         }
-        let mut data = self.read(account_id).ok()?;
+        let mut data = self.read_logged(account_id)?;
         let matches = data
             .folders
             .get(folder)
@@ -625,11 +644,7 @@ impl CacheStore {
             Some(false) => {
                 data.folders.remove(folder);
                 if let Err(e) = self.write(account_id, &data) {
-                    crate::logging::log(
-                        account_id,
-                        "header-index",
-                        &format!("could not discard the stale rows of {folder}: {e}"),
-                    );
+                    crate::logging::log_error(account_id, crate::logging::Stage::HeaderIndex, &e);
                 }
                 None
             }
@@ -644,7 +659,7 @@ impl CacheStore {
         if !self.active() {
             return None;
         }
-        let data = self.read(account_id).ok()?;
+        let data = self.read_logged(account_id)?;
         data.folders.get(folder).map(|i| CachedPage {
             uid_validity: i.uid_validity,
             messages: i.messages.clone(),
@@ -698,7 +713,7 @@ impl CacheStore {
         &self,
         folder: &FolderRef,
         uids: &[u32],
-        flag: &str,
+        flag: MessageFlag,
         enabled: bool,
     ) -> AppResult<()> {
         self.update_folder(folder, |i| i.set_flag(uids, flag, enabled))
@@ -746,6 +761,7 @@ mod tests {
             answered: false,
             size: 123_456,
             preview: Some("preview text".into()),
+            sender_verified: false,
         }
     }
 
@@ -806,7 +822,15 @@ mod tests {
             assert_eq!(
                 row_keys,
                 vec![
-                    "answered", "date", "flagged", "from", "preview", "seen", "subject", "uid"
+                    "answered",
+                    "date",
+                    "flagged",
+                    "from",
+                    "preview",
+                    "seen",
+                    "senderVerified",
+                    "subject",
+                    "uid"
                 ]
             );
         }
@@ -1040,16 +1064,13 @@ mod tests {
             .store_folder("acc-1", "INBOX", index(1, &[1, 2, 3]))
             .unwrap();
         store
-            .set_flag(&fr("acc-1", 1), &[1, 2], "seen", true)
+            .set_flag(&fr("acc-1", 1), &[1, 2], MessageFlag::Seen, true)
             .unwrap();
         store
-            .set_flag(&fr("acc-1", 1), &[2], "flagged", true)
+            .set_flag(&fr("acc-1", 1), &[2], MessageFlag::Flagged, true)
             .unwrap();
         store
-            .set_flag(&fr("acc-1", 1), &[3], "answered", true)
-            .unwrap();
-        store
-            .set_flag(&fr("acc-1", 1), &[3], "bogus", true)
+            .set_flag(&fr("acc-1", 1), &[3], MessageFlag::Answered, true)
             .unwrap();
         store.forget_messages(&fr("acc-1", 1), &[1]).unwrap();
         store.opened(&fr("acc-1", 1).message(3)).unwrap();
@@ -1072,7 +1093,7 @@ mod tests {
             .unwrap();
         // UIDVALIDITY 2: these UIDs are other messages than the cached ones.
         store
-            .set_flag(&fr("acc-1", 2), &[1, 2], "seen", true)
+            .set_flag(&fr("acc-1", 2), &[1, 2], MessageFlag::Seen, true)
             .unwrap();
         store.forget_messages(&fr("acc-1", 2), &[2]).unwrap();
         store.opened(&fr("acc-1", 2).message(1)).unwrap();
@@ -1080,7 +1101,9 @@ mod tests {
         assert_eq!(rows.iter().map(|m| m.uid).collect::<Vec<_>>(), vec![2, 1]);
         assert!(rows.iter().all(|m| !m.seen));
         // The same calls on the cached generation apply.
-        store.set_flag(&fr("acc-1", 1), &[1], "seen", true).unwrap();
+        store
+            .set_flag(&fr("acc-1", 1), &[1], MessageFlag::Seen, true)
+            .unwrap();
         store.forget_messages(&fr("acc-1", 1), &[2]).unwrap();
         let rows = store.snapshot("acc-1", "INBOX").unwrap().messages;
         assert_eq!(
@@ -1117,7 +1140,9 @@ mod tests {
         store
             .store_folder("acc-1", "INBOX", index(1, &[1, 2]))
             .unwrap();
-        store.set_flag(&fr("acc-1", 1), &[1], "seen", true).unwrap();
+        store
+            .set_flag(&fr("acc-1", 1), &[1], MessageFlag::Seen, true)
+            .unwrap();
         assert!(!file(&dir, "acc-1").exists());
     }
 
@@ -1191,7 +1216,9 @@ mod tests {
         store
             .store_folder("acc-1", "INBOX", index(1, &[1]))
             .unwrap();
-        store.set_flag(&fr("acc-1", 1), &[1], "seen", true).unwrap();
+        store
+            .set_flag(&fr("acc-1", 1), &[1], MessageFlag::Seen, true)
+            .unwrap();
         assert!(
             !dir.0.join(DIR_NAME).exists(),
             "nothing is written while off"
@@ -1226,7 +1253,9 @@ mod tests {
         first
             .store_folder("acc-1", "INBOX", index(1, &[1, 2]))
             .unwrap();
-        first.set_flag(&fr("acc-1", 1), &[1], "seen", true).unwrap();
+        first
+            .set_flag(&fr("acc-1", 1), &[1], MessageFlag::Seen, true)
+            .unwrap();
         assert!(!dir.0.join(DIR_NAME).exists(), "its write was refused");
         assert!(!first.enabled(), "and it now knows the index is off");
     }
@@ -1249,7 +1278,12 @@ mod tests {
                         round += 1;
                         let _ =
                             store.store_folder(&format!("acc-{n}"), "INBOX", index(1, &[round]));
-                        let _ = store.set_flag(&fr(&format!("acc-{n}"), 1), &[round], "seen", true);
+                        let _ = store.set_flag(
+                            &fr(&format!("acc-{n}"), 1),
+                            &[round],
+                            MessageFlag::Seen,
+                            true,
+                        );
                     }
                 })
             })
@@ -1311,5 +1345,67 @@ mod tests {
             decode_key(&secrets.get(KEY_ENTRY).unwrap().unwrap()),
             Some(fresh)
         );
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    struct Key;
+    impl KeyProvider for Key {
+        fn key(&self) -> AppResult<[u8; KEY_LEN]> {
+            Ok([9; KEY_LEN])
+        }
+    }
+
+    fn summary(uid: u32, verified: bool) -> MessageSummary {
+        MessageSummary {
+            uid,
+            subject: "s".into(),
+            from: Vec::new(),
+            to: Vec::new(),
+            date: None,
+            seen: false,
+            flagged: false,
+            answered: false,
+            size: 0,
+            preview: None,
+            sender_verified: verified,
+        }
+    }
+
+    #[test]
+    fn the_sender_verdict_is_stored_with_the_row() {
+        let dir = TempDir::new();
+        let store = CacheStore::new(&dir.0, Arc::new(Key));
+        let mut index = FolderIndex::new(1);
+        index.upsert(vec![summary(1, true), summary(2, false)], FOLDER_CAP);
+        store.store_folder("acc-1", "INBOX", index).unwrap();
+        let rows = store.snapshot("acc-1", "INBOX").unwrap().messages;
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.uid, r.sender_verified))
+                .collect::<Vec<_>>(),
+            vec![(2, false), (1, true)]
+        );
+    }
+
+    /// The index is rebuildable: a file of the previous format version reads as
+    /// empty and is deleted, so no row without a verdict is ever shown as one.
+    #[test]
+    fn a_file_of_the_previous_format_version_is_discarded() {
+        let dir = TempDir::new();
+        let store = CacheStore::new(&dir.0, Arc::new(Key));
+        let mut index = FolderIndex::new(1);
+        index.upsert(vec![summary(1, true)], FOLDER_CAP);
+        store.store_folder("acc-1", "INBOX", index).unwrap();
+        let path = dir.0.join(DIR_NAME).join("acc-1.bin");
+        let mut file = std::fs::read(&path).unwrap();
+        file[MAGIC.len() - 1] = b'1';
+        std::fs::write(&path, file).unwrap();
+        assert!(store.snapshot("acc-1", "INBOX").is_none());
+        assert!(!path.exists());
     }
 }

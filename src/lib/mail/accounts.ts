@@ -5,7 +5,7 @@ import { tr } from "#lib/locale.svelte";
 import { toasts } from "../toast.svelte";
 import { inOrder } from "../accounts-settings";
 import { isInbox } from "../format";
-import { applyWatcherStatus, type Account, type Address, type Folder, type FolderSnapshot, type MessageDetail, type MessageSummary, type SpecialFolders, type SpecialRole, type WatcherStatusEvent } from "../types";
+import { applyWatcherStatus, type Account, type Address, type Folder, type FolderSnapshot, type SpecialFolders, type SpecialRole, type WatcherStatusEvent } from "../types";
 import { folderForRole, withRolePrompt } from "../special-folders";
 import type { MailStore } from "../store.svelte";
 import { dropDetailsWhere, dropJunkImageDetails } from "./reader";
@@ -23,11 +23,19 @@ export async function init(s: MailStore) {
 }
 
 /** Addresses learned from loaded messages only, scoped to the account and session. */
-export function rememberRecipients(s: MailStore, accountId: string, messages: (MessageSummary | MessageDetail)[]) {
+/** Anything with addresses: a list row, a server row or an opened message. */
+interface Addressed {
+  from: Address[];
+  to: Address[];
+  cc?: Address[];
+  replyTo?: Address[];
+}
+
+export function rememberRecipients(s: MailStore, accountId: string, messages: Addressed[]) {
   const addresses = s.recipientMemory[accountId] ?? [];
   const known = new Set(addresses.map((a) => a.email.trim().toLowerCase()));
   for (const message of messages) {
-    const all: Address[] = [...message.from, ...message.to, ...("cc" in message ? [...message.cc, ...message.replyTo] : [])];
+    const all: Address[] = [...message.from, ...message.to, ...(message.cc ?? []), ...(message.replyTo ?? [])];
     for (const address of all) {
       const key = address.email.trim().toLowerCase();
       if (key && !known.has(key)) {
@@ -246,9 +254,8 @@ export async function emptyFolder(s: MailStore, accountId: string, folder: strin
 }
 
 export async function markFolderRead(s: MailStore, accountId: string, folder: string): Promise<number> {
-  // Not destructive: the folder is read at the generation the server reports now.
-  const { uidValidity } = await api.folderSnapshot(accountId, folder);
-  const count = await api.markFolderRead({ accountId, folder, uidValidity });
+  // Not destructive, so it names no generation: the server marks what is in the folder now.
+  const count = await api.markFolderRead(accountId, folder);
   await s.refreshStatus(accountId, [folder]);
   if (!s.unified && s.current?.accountId === accountId && s.current.folder === folder) await selectFolder(s, accountId, folder);
   return count;

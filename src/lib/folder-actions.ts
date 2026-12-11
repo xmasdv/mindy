@@ -52,7 +52,6 @@ export function hasSubfolders(folder: Folder, folders: Folder[]): boolean {
 export function folderNameError(name: string, delimiter: string | null): string | null {
   const trimmed = name.trim();
   if (!trimmed) return tr("Enter a name.", "Escribe un nombre.");
-  // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f*%]/.test(trimmed)) return tr("The name contains characters that are not allowed.", "El nombre contiene caracteres no permitidos.");
   if (delimiter && trimmed.includes(delimiter)) return tr(`The name cannot contain “${delimiter}”.`, `El nombre no puede contener «${delimiter}».`);
   return null;
@@ -114,7 +113,3 @@ export function allowsNativeContextMenu(target: unknown): boolean {
   return el.isContentEditable === true || !!el.closest("input, textarea, [contenteditable=\"\"], [contenteditable=\"true\"], [contenteditable=\"plaintext-only\"]");
 }
 
-/** Inside the message body frame the native menu is kept only to copy selected text. */
-export function allowsFrameContextMenu(selectedText: string): boolean {
-  return selectedText.trim().length > 0;
-}

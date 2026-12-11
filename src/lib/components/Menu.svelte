@@ -18,6 +18,7 @@
 
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
+  import { modals } from "#lib/modal-state.svelte";
   import { createTypeahead, dismissOnOutside, isTypeaheadKey, placeInViewport } from "#lib/popup";
   import Icon from "./Icon.svelte";
 
@@ -53,6 +54,9 @@
     top = placed.top;
     flip = placed.left + rect.width + 230 > window.innerWidth;
   });
+
+  // The page's shortcuts stand aside while a menu is open.
+  $effect(() => modals.registerMenu());
 
   // Take focus, dismiss on outside interaction, give focus back to the opener on close.
   $effect(() => {

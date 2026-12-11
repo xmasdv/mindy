@@ -20,8 +20,10 @@ use crate::model::Account;
 pub mod accounts;
 pub mod attachments;
 pub mod folders;
+pub mod identity;
 pub mod messages;
 pub mod outgoing;
+pub mod privacy;
 pub mod rules;
 pub mod settings;
 pub mod signatures;
@@ -29,23 +31,24 @@ pub mod signatures;
 pub(crate) const GMAIL_IMAP_HOST: &str = "imap.gmail.com";
 pub(crate) const SEARCH_LIMIT: usize = 100;
 pub(crate) const MAX_PAGE_SIZE: u32 = 200;
-/// One unreachable account must not stall the whole unified inbox. It is the
-/// central operation limit of `AppState::run`, which also evicts the session
-/// when it runs out.
-pub(crate) const UNIFIED_ACCOUNT_TIMEOUT: Duration = Duration::from_secs(30);
+/// One unreachable account must not stall a view that spans accounts. It is
+/// the one per-account limit of [`fan_out`] (the central operation limit of
+/// `AppState::run`, which also evicts the session when it runs out).
+pub(crate) const PER_ACCOUNT_LIMIT: Duration = Duration::from_secs(30);
 
 /// Runs `op` for every account at once and pairs each outcome with its account
-/// id, in account order. The one fan-out of the unified views: callers
-/// bound each account with `AppState::with_session_for`, so a slow account
-/// reports its own failure instead of delaying the others.
+/// id, in account order. The one fan-out of the views that span accounts: `op`
+/// receives [`PER_ACCOUNT_LIMIT`] and must bound its session work with it
+/// (`AppState::with_session_for`), so a slow account reports its own failure
+/// instead of delaying the others.
 pub(crate) async fn fan_out<T, F, Fut>(accounts: &[Account], op: F) -> Vec<(String, AppResult<T>)>
 where
-    F: Fn(&Account) -> Fut,
+    F: Fn(&Account, Duration) -> Fut,
     Fut: Future<Output = AppResult<T>>,
 {
     futures::future::join_all(accounts.iter().map(|account| {
         let id = account.id.clone();
-        let outcome = op(account);
+        let outcome = op(account, PER_ACCOUNT_LIMIT);
         async move { (id, outcome.await) }
     }))
     .await
@@ -55,11 +58,7 @@ where
 /// what was asked, so the failure is logged, never returned.
 pub(crate) fn note_index(account_id: &str, result: AppResult<()>) {
     if let Err(e) = result {
-        crate::logging::log(
-            account_id,
-            "header-index",
-            &format!("could not update the header index: {e}"),
-        );
+        crate::logging::log_error(account_id, crate::logging::Stage::HeaderIndex, &e);
     }
 }
 
@@ -94,9 +93,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fan_out_gives_every_account_the_one_per_account_limit() {
+        let accounts = [account("a"), account("b")];
+        let results = fan_out(&accounts, |_, limit| async move { Ok(limit) }).await;
+        assert!(
+            results
+                .iter()
+                .all(|(_, r)| *r.as_ref().unwrap() == PER_ACCOUNT_LIMIT)
+        );
+    }
+
+    #[tokio::test]
     async fn fan_out_pairs_every_account_with_its_own_outcome_in_order() {
         let accounts = [account("a"), account("b"), account("c")];
-        let results = fan_out(&accounts, |account| {
+        let results = fan_out(&accounts, |account, _limit| {
             let id = account.id.clone();
             async move {
                 match id.as_str() {

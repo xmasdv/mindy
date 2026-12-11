@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import apiSource from "./api.ts?raw";
 import { API_COMMANDS, SHELL_COMMANDS } from "./commands";
-import { INVALID_CODES } from "./errors";
+import { BLOCKED_MESSAGES, INVALID_CODES, NETWORK_MESSAGES, NOT_FOUND_MESSAGES, QUALIFIER_MESSAGES, REFUSED_MESSAGES } from "./errors";
 import { mockInvoke } from "./mock";
 
 const rust = import.meta.glob("../../src-tauri/src/**/*.rs", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
@@ -30,9 +30,9 @@ function splitTopLevel(text: string): string[] {
 
 const camel = (snake: string) => snake.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 
-/** command → the argument names Tauri takes from the interface (managed state and handles excluded). */
-function rustArguments(): Map<string, string[]> {
-  const found = new Map<string, string[]>();
+/** command → its interface arguments (managed state and handles excluded), with their Rust types. */
+function rustSignatures(): Map<string, { name: string; type: string }[]> {
+  const found = new Map<string, { name: string; type: string }[]>();
   const pattern = /#\[tauri::command\]\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)\s*(?:<[^>]*>)?\s*\(([\s\S]*?)\)\s*(?:->|\{)/g;
   for (const [, name, params] of allRust.matchAll(pattern)) {
     const args = splitTopLevel(params.replace(/\/\/[^\n]*/g, ""))
@@ -41,10 +41,15 @@ function rustArguments(): Map<string, string[]> {
         return { name: p.slice(0, colon).trim().replace(/^mut\s+/, ""), type: p.slice(colon + 1).trim() };
       })
       .filter((a) => !/^(State<|tauri::State<|AppHandle|tauri::AppHandle|Window|WebviewWindow)/.test(a.type))
-      .map((a) => camel(a.name));
+      .map((a) => ({ name: camel(a.name), type: a.type }));
     found.set(name, args);
   }
   return found;
+}
+
+/** command → the argument names Tauri takes from the interface. */
+function rustArguments(): Map<string, string[]> {
+  return new Map([...rustSignatures()].map(([name, args]) => [name, args.map((a) => a.name)]));
 }
 
 function registeredCommands(): string[] {
@@ -92,6 +97,60 @@ describe("argument names", () => {
   });
 });
 
+describe("message addressing", () => {
+  const signatures = rustSignatures();
+  /** What a parameter that addresses a message may be: always a ref (account, folder, UIDVALIDITY, UID), never a bare UID. */
+  const ADDRESSING = /^(MessageRef|Vec<MessageRef>|Option<MessageRef>|FolderRef|DraftRef|Option<DraftRef>)$/;
+  const addressing = ["message", "messages", "draft", "previous", "folder"];
+  /** Parameters named like an address but carrying something else (the composed message, a folder path). */
+  const OTHER: Record<string, string> = { send_message: "OutgoingMessage", save_draft: "OutgoingMessage" };
+
+  it("every message or folder argument of a command is a MessageRef, Vec<MessageRef>, DraftRef (a MessageRef) or FolderRef", () => {
+    const bad: string[] = [];
+    let checked = 0;
+    for (const name of API_COMMANDS) {
+      for (const arg of signatures.get(name) ?? []) {
+        if (!addressing.includes(arg.name)) continue;
+        if (arg.name === "folder" && arg.type === "String") continue; // a folder PATH of an account (rename, move, status…), not a message
+        if (arg.name === "message" && OTHER[name] === arg.type) continue;
+        checked++;
+        if (!ADDRESSING.test(arg.type)) bad.push(`${name}(${arg.name}: ${arg.type})`);
+      }
+    }
+    expect(checked).toBeGreaterThan(10);
+    expect(bad).toEqual([]);
+  });
+
+  it("no command takes a bare uid, uids or uidValidity", () => {
+    const bad = API_COMMANDS.flatMap((name) => (signatures.get(name) ?? []).filter((a) => /^(uid|uids|uidValidity)$/.test(a.name)).map((a) => `${name}(${a.name})`));
+    expect(bad).toEqual([]);
+  });
+
+  it("api.ts types the same arguments as MessageRef values (not numbers or strings)", () => {
+    for (const line of apiSource.split(/\r?\n/)) {
+      const m = /^\s+(\w+): \((.*?)\) =>/.exec(line);
+      if (!m) continue;
+      for (const param of splitTopLevel(m[2])) {
+        const [pname, ptype] = param.split(":").map((s) => s.trim());
+        if (["message", "messages", "draft", "previous"].includes(pname) && !/OutgoingMessage/.test(ptype)) {
+          expect(ptype, `${m[1]}(${pname})`).toMatch(/^(MessageRef|MessageRef\[\]|DraftRef( \| null)?)\b/);
+        }
+      }
+    }
+  });
+});
+
+describe("docs/ARCHITECTURE.md", () => {
+  const docs = import.meta.glob("../../docs/ARCHITECTURE.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+  it("lists exactly the commands of API_COMMANDS in its command table (one row per command)", () => {
+    const text = Object.values(docs)[0] ?? "";
+    const listed = [...text.matchAll(/^\|\s*`([a-z_]+)`\s*\|/gm)].map((m) => m[1]);
+    expect(new Set(listed).size, "duplicate rows").toBe(listed.length);
+    expect([...listed].sort()).toEqual([...API_COMMANDS].sort());
+  });
+});
+
 describe("the browser-preview mock", () => {
   it("answers every api command (an unknown command is the only thing it refuses by name)", async () => {
     vi.useFakeTimers();
@@ -104,6 +163,29 @@ describe("the browser-preview mock", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/** The string constants of one `pub mod` of error.rs. */
+function rustCodes(mod: string): string[] {
+  const block = new RegExp(`pub mod ${mod} \\{([\\s\\S]*?)\\n\\}`).exec(rust["../../src-tauri/src/error.rs"])?.[1] ?? "";
+  return [...block.matchAll(/pub const \w+: &str = "(\w+)";/g)].map((m) => m[1]);
+}
+
+describe("typed error details", () => {
+  it("every not_found and cause-qualifier code of the backend is worded", () => {
+    expect(Object.keys(NOT_FOUND_MESSAGES).sort()).toEqual(rustCodes("not_found").sort());
+    expect(Object.keys(QUALIFIER_MESSAGES).sort()).toEqual(rustCodes("detail").sort());
+  });
+  it("every network cause and server capability of the backend is worded", () => {
+    const errorRs = rust["../../src-tauri/src/error.rs"];
+    const causes = [...(/fn code\(self\) -> &'static str \{\s*match self \{\s*NetCause::[\s\S]*?\}\s*\}/.exec(errorRs)?.[0] ?? "").matchAll(/=> "(\w+)"/g)].map((m) => m[1]);
+    expect(Object.keys(NETWORK_MESSAGES).sort()).toEqual(causes.filter((c) => c !== "other").sort());
+    const capabilities = [...errorRs.matchAll(/Capability::\w+ => "(needs_\w+)"/g)].map((m) => m[1]);
+    expect(Object.keys(REFUSED_MESSAGES).sort()).toEqual(capabilities.sort());
+  });
+  it("words every blocked-attachment reason in both languages", () => {
+    expect(Object.keys(BLOCKED_MESSAGES).sort()).toEqual(["antivirus", "dangerous_type", "policy", "undeletable", "unverified", "windows"]);
   });
 });
 

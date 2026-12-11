@@ -38,27 +38,6 @@ pub mod trusted;
 pub mod unified;
 pub mod watch;
 
-/// Shared fixtures for the unit tests (one scratch directory type instead of one per module).
-#[cfg(test)]
-pub(crate) mod test_support {
-    /// A fresh directory under the system temp dir, removed when dropped.
-    pub struct TempDir(pub std::path::PathBuf);
-
-    impl TempDir {
-        pub fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
 use std::sync::Arc;
 
 use base64::Engine;
@@ -94,65 +73,6 @@ fn updater_trusted(config: Option<&serde_json::Value>) -> bool {
                         })
                 })
         })
-}
-
-#[cfg(test)]
-mod single_instance_tests {
-    use super::second_launch_shows_window;
-
-    #[test]
-    fn a_second_launch_shows_the_window_unless_it_is_the_minimized_login_start() {
-        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(second_launch_shows_window(&args(&["mindy.exe"])));
-        assert!(second_launch_shows_window(&args(&[
-            "mindy.exe",
-            "mailto:ana@example.com"
-        ])));
-        assert!(!second_launch_shows_window(&args(&[
-            "mindy.exe",
-            "--minimized"
-        ])));
-    }
-}
-
-#[cfg(test)]
-mod updater_tests {
-    use super::updater_trusted;
-    use base64::Engine;
-    use serde_json::json;
-
-    #[test]
-    fn trust_requires_a_key_and_https_endpoints() {
-        // Public-only test vector from minisign-verify's published documentation.
-        let public = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
-        let key = base64::engine::general_purpose::STANDARD.encode(public);
-        let endpoint = "https://example.test/latest.json";
-        assert!(!updater_trusted(None));
-        for invalid in [
-            "",
-            "fixture",
-            "%%%%",
-            "dW50cnVzdGVkIGNvbW1lbnQ6IG9ubHk=",
-            "/w==",
-        ] {
-            assert!(
-                !updater_trusted(Some(&json!({"pubkey": invalid, "endpoints": [endpoint]}))),
-                "{invalid}"
-            );
-        }
-        assert!(!updater_trusted(Some(
-            &json!({"pubkey": key, "endpoints": []})
-        )));
-        assert!(!updater_trusted(Some(
-            &json!({"pubkey": key, "endpoints": ["http://example.test/latest.json"]})
-        )));
-        assert!(!updater_trusted(Some(
-            &json!({"pubkey": key, "endpoints": ["https://user@example.test/latest.json"]})
-        )));
-        assert!(updater_trusted(Some(
-            &json!({"pubkey": key, "endpoints": [endpoint]})
-        )));
-    }
 }
 
 #[tauri::command]
@@ -219,7 +139,7 @@ pub fn run() {
             let dir = app.path().app_config_dir()?;
             let store = store::AccountStore::new(&dir);
             let accounts = store.load().unwrap_or_else(|e| {
-                logging::log("-", "startup", &format!("starting without accounts: {e}"));
+                logging::log_error("-", logging::Stage::Startup, &e);
                 Vec::new()
             });
             app.manage(trusted::TrustedSenders::new(&dir));
@@ -239,15 +159,10 @@ pub fn run() {
             ));
             let header_cache = cache::CacheStore::new(&app.path().app_data_dir()?, keys);
             if let Err(e) = header_cache.retain_accounts(&account_ids) {
-                logging::log(
-                    "-",
-                    "header-index",
-                    &format!("could not tidy the header index: {e}"),
-                );
+                logging::log_error("-", logging::Stage::HeaderIndex, &e);
             }
             app.manage(header_cache);
             app.manage(state::AppState::new(store, accounts, secrets));
-            #[cfg(windows)]
             notifications::register_app_id(&app.config().identifier);
             app.manage(notifications::NotificationSettings::new(
                 notifications::SettingsStore::new(&dir),
@@ -266,8 +181,8 @@ pub fn run() {
             // The window starts hidden; a login launch (--minimized) keeps it in the
             // tray. Without a tray icon it is always shown so Mindy stays reachable.
             let tray = shell::create_tray(app.handle());
-            if let Err(e) = &tray {
-                logging::log("-", "tray", &format!("could not create the tray icon: {e}"));
+            if tray.is_err() {
+                logging::log_note("-", logging::Stage::Tray, "could not create the tray icon");
             }
             if tray.is_err() || !shell::launched_minimized(std::env::args()) {
                 shell::show_main(app.handle());
@@ -321,19 +236,19 @@ pub fn run() {
             commands::settings::set_notifications_enabled,
             commands::settings::set_taskbar_badge,
             commands::settings::get_notification_sound,
-            commands::settings::get_sender_logo,
-            commands::settings::get_brand_logos_enabled,
-            commands::settings::set_brand_logos_enabled,
-            commands::settings::clear_brand_logos,
+            commands::privacy::get_sender_logo,
+            commands::privacy::get_brand_logos_enabled,
+            commands::privacy::set_brand_logos_enabled,
+            commands::privacy::clear_brand_logos,
             commands::settings::set_notification_sound,
             commands::settings::send_test_notification,
             commands::messages::search_messages,
             commands::messages::get_message,
             commands::messages::get_print_message,
             commands::attachments::export_message,
-            commands::settings::list_trusted_senders,
-            commands::settings::trust_sender,
-            commands::settings::untrust_sender,
+            commands::privacy::list_trusted_senders,
+            commands::privacy::trust_sender,
+            commands::privacy::untrust_senders,
             commands::messages::set_flag,
             commands::messages::move_messages,
             commands::messages::move_across_accounts,
@@ -347,9 +262,9 @@ pub fn run() {
             commands::outgoing::save_draft,
             commands::outgoing::get_draft,
             commands::outgoing::delete_draft,
-            commands::settings::list_identities,
-            commands::settings::save_identity,
-            commands::settings::delete_identity,
+            commands::identity::list_identities,
+            commands::identity::save_identity,
+            commands::identity::delete_identity,
             commands::rules::list_rules,
             commands::rules::save_rule,
             commands::rules::delete_rule,
@@ -369,4 +284,84 @@ pub fn run() {
                 attachment_open::clean(&attachment_open::open_root());
             }
         });
+}
+
+/// Shared fixtures for the unit tests (one scratch directory type instead of one per module).
+#[cfg(test)]
+pub(crate) mod test_support {
+    /// A fresh directory under the system temp dir, removed when dropped.
+    pub struct TempDir(pub std::path::PathBuf);
+
+    impl TempDir {
+        pub fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod single_instance_tests {
+    use super::second_launch_shows_window;
+
+    #[test]
+    fn a_second_launch_shows_the_window_unless_it_is_the_minimized_login_start() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(second_launch_shows_window(&args(&["mindy.exe"])));
+        assert!(second_launch_shows_window(&args(&[
+            "mindy.exe",
+            "mailto:ana@example.com"
+        ])));
+        assert!(!second_launch_shows_window(&args(&[
+            "mindy.exe",
+            "--minimized"
+        ])));
+    }
+}
+
+#[cfg(test)]
+mod updater_tests {
+    use super::updater_trusted;
+    use base64::Engine;
+    use serde_json::json;
+
+    #[test]
+    fn trust_requires_a_key_and_https_endpoints() {
+        // Public-only test vector from minisign-verify's published documentation.
+        let public = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+        let key = base64::engine::general_purpose::STANDARD.encode(public);
+        let endpoint = "https://example.test/latest.json";
+        assert!(!updater_trusted(None));
+        for invalid in [
+            "",
+            "fixture",
+            "%%%%",
+            "dW50cnVzdGVkIGNvbW1lbnQ6IG9ubHk=",
+            "/w==",
+        ] {
+            assert!(
+                !updater_trusted(Some(&json!({"pubkey": invalid, "endpoints": [endpoint]}))),
+                "{invalid}"
+            );
+        }
+        assert!(!updater_trusted(Some(
+            &json!({"pubkey": key, "endpoints": []})
+        )));
+        assert!(!updater_trusted(Some(
+            &json!({"pubkey": key, "endpoints": ["http://example.test/latest.json"]})
+        )));
+        assert!(!updater_trusted(Some(
+            &json!({"pubkey": key, "endpoints": ["https://user@example.test/latest.json"]})
+        )));
+        assert!(updater_trusted(Some(
+            &json!({"pubkey": key, "endpoints": [endpoint]})
+        )));
+    }
 }

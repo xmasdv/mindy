@@ -145,8 +145,7 @@ fn prepare(bytes: &[u8]) -> Result<Prepared, Cause> {
             optimized: false,
         });
     }
-    let decoded =
-        image::load_from_memory_with_format(bytes, kind.format()).map_err(unreadable)?;
+    let decoded = image::load_from_memory_with_format(bytes, kind.format()).map_err(unreadable)?;
     let decoded = if wide {
         let new_height = ((u64::from(height) * u64::from(MAX_WIDTH) + u64::from(width) / 2)
             / u64::from(width))
@@ -1080,11 +1079,7 @@ mod tests {
         for path in ["/go", "/meta"] {
             let report = embed(&format!(r#"<img src="{base}{path}">"#), &[]).await;
             assert_eq!(report.failures.len(), 1, "{path}");
-            assert_eq!(
-                report.failures[0].kind,
-                ImageFailureKind::Refused,
-                "{path}"
-            );
+            assert_eq!(report.failures[0].kind, ImageFailureKind::Refused, "{path}");
         }
         assert_eq!(target_hits.load(Ordering::SeqCst), 0);
     }

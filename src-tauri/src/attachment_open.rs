@@ -5,13 +5,16 @@
 //! The folder is wiped at startup and exit (best effort).
 //!
 //! The file name goes through [`safe_attachment_name`] (the one sanitizer shared
-//! with saving) and the file is refused when [`refuses_open`] says so (Mindy's
-//! dangerous list or Windows' own opinion).
+//! with saving) and the file is refused when [`assess`] (the one risk
+//! assessment, also used by saving) says it is not safe.
 
 use std::path::{Path, PathBuf};
 
-use crate::attachment_safety::{refuses_open, safe_attachment_name};
+use crate::attachment_safety::{Risk, assess, safe_attachment_name};
 use crate::error::{AppError, AppResult};
+
+/// The `blocked_attachment` detail of a file refused for its type.
+pub const DANGEROUS_TYPE: &str = "dangerous_type";
 
 /// The folder all opened attachments live under.
 pub fn open_root() -> PathBuf {
@@ -33,20 +36,20 @@ pub fn unique_path(root: &Path, name: &str) -> AppResult<PathBuf> {
     Ok(dir.join(safe_attachment_name(name)))
 }
 
-/// Refuses dangerous files ([`refuses_open`]), then writes `bytes` to a fresh
+/// Refuses files that are not safe ([`assess`]), then writes `bytes` to a fresh
 /// temp path and returns it. A refusal writes nothing, not even the folder.
 pub fn stage(root: &Path, name: &str, bytes: &[u8]) -> AppResult<PathBuf> {
-    stage_with(root, name, bytes, refuses_open)
+    stage_with(root, name, bytes, assess)
 }
 
 fn stage_with(
     root: &Path,
     name: &str,
     bytes: &[u8],
-    refuses: impl Fn(&str) -> bool,
+    assessed: impl Fn(&str) -> Risk,
 ) -> AppResult<PathBuf> {
-    if refuses(name) {
-        return Err(AppError::BlockedAttachment(safe_attachment_name(name)));
+    if assessed(name) != Risk::Safe {
+        return Err(AppError::BlockedAttachment(DANGEROUS_TYPE.into()));
     }
     let path = unique_path(root, name)?;
     std::fs::write(&path, bytes).map_err(|e| AppError::Storage(e.to_string()))?;
@@ -56,7 +59,7 @@ fn stage_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::attachment_safety::refuses_open_with;
+    use crate::attachment_safety::assess_with;
     use crate::error::ErrorKind;
 
     fn scratch() -> PathBuf {
@@ -131,7 +134,7 @@ mod tests {
             "x.mhtml",
             "x.library-ms",
         ] {
-            assert!(refuses_open_with(n, |_| false), "{n}");
+            assert_ne!(assess_with(n, |_| false), Risk::Safe, "{n}");
         }
         for n in [
             "a.pdf",
@@ -141,7 +144,7 @@ mod tests {
             "x.json",
             "exe",
         ] {
-            assert!(!refuses_open_with(n, |_| false), "{n}");
+            assert_eq!(assess_with(n, |_| false), Risk::Safe, "{n}");
         }
     }
 
@@ -150,7 +153,7 @@ mod tests {
         let root = scratch();
         let err = stage(&root, "setup.exe", b"MZ").unwrap_err();
         assert_eq!(err.kind(), ErrorKind::BlockedAttachment);
-        assert_eq!(err.detail().as_deref(), Some("setup.exe"));
+        assert_eq!(err.detail().as_deref(), Some(DANGEROUS_TYPE));
         assert!(!root.exists());
         for n in [
             "a.pdf.exe",
@@ -168,14 +171,12 @@ mod tests {
     fn stage_also_refuses_what_windows_calls_dangerous() {
         let root = scratch();
         let windows_says = |ext: &str| ext == ".weird";
-        let err = stage_with(&root, "notes.weird", b"x", |n| {
-            refuses_open_with(n, windows_says)
-        })
-        .unwrap_err();
+        let err =
+            stage_with(&root, "notes.weird", b"x", |n| assess_with(n, windows_says)).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::BlockedAttachment);
         assert!(!root.exists(), "nothing written");
         let path = stage_with(&root, "notes.txt", b"hello", |n| {
-            refuses_open_with(n, windows_says)
+            assess_with(n, windows_says)
         })
         .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"hello");

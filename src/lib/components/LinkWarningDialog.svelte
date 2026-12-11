@@ -21,7 +21,7 @@
       <p>{tr("It goes to:", "Lleva a:")} <strong>{realHost}</strong></p>
     </div>
     <div class="actions">
-      <!-- svelte-ignore a11y_autofocus -->
+      <!-- svelte-ignore a11y_autofocus -- the warning opens on its safe choice (Cancel) so a stray Enter cannot open the link -->
       <button class="btn" type="button" onclick={oncancel} autofocus>{tr("Cancel", "Cancelar")}</button>
       <button class="btn danger" type="button" onclick={onconfirm}>{tr("Open anyway", "Abrir igual")}</button>
     </div>

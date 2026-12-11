@@ -14,7 +14,7 @@ use crate::error::{AppError, AppResult, NetCause, invalid};
 use crate::host_guard::HostGuard;
 use crate::imap::{self, Credential, ImapSession};
 use crate::keychain::SecretStore;
-use crate::model::{Account, AccountUpdate, AuthMethod};
+use crate::model::{Account, AccountUpdate, AuthMethod, Folder};
 use crate::oauth::{self, AccessToken, GoogleClient};
 use crate::store::AccountStore;
 
@@ -46,6 +46,10 @@ pub struct AppState {
     /// One lock per account so concurrent callers share a single token refresh.
     refreshing: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     guard: HostGuard,
+    /// Each account's folders as last listed, roles resolved with its mapping:
+    /// what judging a message's folder (Junk or not) reads instead of asking the
+    /// server again. Dropped whenever the folders or the mapping may change.
+    folders: std::sync::Mutex<HashMap<String, Arc<Vec<Folder>>>>,
 }
 
 /// Errors after which a cached session is broken. Server refusals (NO/BAD)
@@ -155,7 +159,41 @@ impl AppState {
             tokens: Default::default(),
             refreshing: Default::default(),
             guard: HostGuard::default(),
+            folders: Default::default(),
         }
+    }
+
+    /// Keeps the folder list an account just got from its server.
+    pub fn remember_folders(&self, account_id: &str, folders: &[Folder]) {
+        lock(&self.folders).insert(account_id.to_owned(), Arc::new(folders.to_vec()));
+    }
+
+    /// Forgets the account's folder list (a folder was created, renamed or
+    /// deleted, or the mapping changed): the next reader lists again.
+    pub fn forget_folders(&self, account_id: &str) {
+        lock(&self.folders).remove(account_id);
+    }
+
+    /// How listings and reads of `account` judge their senders: its authserv-id,
+    /// its mapping and, when known, its folders (so no LIST is needed to tell Junk).
+    pub fn judge(&self, account: &Account) -> imap::Judge {
+        imap::Judge::of(account, lock(&self.folders).get(&account.id).cloned())
+    }
+
+    /// The account's folders: as last listed, or listed once now and kept.
+    pub async fn folders(&self, account: &Account) -> AppResult<Arc<Vec<Folder>>> {
+        if let Some(known) = lock(&self.folders).get(&account.id).cloned() {
+            return Ok(known);
+        }
+        let mapping = account.special_folders.clone();
+        let listed = self
+            .with_session(&account.id, |s| {
+                let mapping = mapping.clone();
+                Box::pin(async move { imap::list_folders_mapped(s, &mapping).await })
+            })
+            .await?;
+        self.remember_folders(&account.id, &listed);
+        Ok(Arc::new(listed))
     }
 
     pub async fn accounts(&self) -> Vec<Account> {
@@ -247,6 +285,7 @@ impl AppState {
             .special_folders = mapping;
         self.store.save(&next)?;
         *accounts = next;
+        self.forget_folders(account_id);
         Ok(())
     }
 
@@ -347,11 +386,7 @@ impl AppState {
         if let Some(key) = stale_key {
             // The settings already use the new entry; a leftover old one is harmless.
             if let Err(e) = self.secret_store.delete(&key) {
-                crate::logging::log(
-                    &saved.id,
-                    "credentials",
-                    &format!("could not remove a replaced credential entry: {e}"),
-                );
+                crate::logging::log_error(&saved.id, crate::logging::Stage::Credentials, &e);
             }
         }
         self.drop_connections(&saved.id).await;
@@ -372,6 +407,7 @@ impl AppState {
     async fn drop_connections(&self, account_id: &str) {
         self.tokens.lock().await.remove(account_id);
         lock(&self.refreshing).remove(account_id);
+        self.forget_folders(account_id);
         let slot = lock(&self.sessions).remove(account_id);
         if let Some(slot) = slot
             && let Some(mut session) = slot.lock().await.take()
@@ -726,6 +762,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_learned_authserv_id_is_saved_once_and_only_for_the_server_it_was_learned_from() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let listed = account("a1", "ana@example.com");
+        state.add_account(listed.clone(), "pw").await.unwrap();
+        assert_eq!(state.account("a1").await.unwrap().authserv_id, None);
+
+        state
+            .learn_authserv(&listed, "mx.mailhost.test")
+            .await
+            .unwrap();
+        assert_eq!(
+            state.account("a1").await.unwrap().authserv_id.as_deref(),
+            Some("mx.mailhost.test")
+        );
+        assert_eq!(
+            AccountStore::new(&dir.0).load().unwrap()[0]
+                .authserv_id
+                .as_deref(),
+            Some("mx.mailhost.test")
+        );
+        // A known id is never replaced.
+        state.learn_authserv(&listed, "other.test").await.unwrap();
+        assert_eq!(
+            state.account("a1").await.unwrap().authserv_id.as_deref(),
+            Some("mx.mailhost.test")
+        );
+        // An unknown account saves nothing.
+        let ghost = account("zz", "zz@example.com");
+        assert!(matches!(
+            state.learn_authserv(&ghost, "x").await,
+            Err(AppError::AccountNotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_id_learned_from_a_server_since_edited_is_dropped() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let mut moved = account("a1", "ana@example.com");
+        state.add_account(moved.clone(), "pw").await.unwrap();
+        // The listing saw another IMAP host than the one now saved.
+        moved.imap.host = "imap.elsewhere.test".into();
+        state.learn_authserv(&moved, "mx.old.test").await.unwrap();
+        assert_eq!(state.account("a1").await.unwrap().authserv_id, None);
+    }
+
+    #[tokio::test]
     async fn the_check_interval_is_saved_per_account_and_validated() {
         let dir = TempDir::new();
         let (state, _) = state(&dir);
@@ -747,7 +831,13 @@ mod tests {
         let before = std::fs::read(dir.0.join("accounts.json")).unwrap();
         let err = state.set_check_minutes("a1", Some(2)).await.unwrap_err();
         assert!(
-            matches!(err, AppError::Rejected { code: invalid::CHECK_MINUTES, .. }),
+            matches!(
+                err,
+                AppError::Rejected {
+                    code: invalid::CHECK_MINUTES,
+                    ..
+                }
+            ),
             "{err}"
         );
         assert!(matches!(
@@ -1156,7 +1246,10 @@ mod tests {
     #[test]
     fn server_refusals_are_not_connection_errors() {
         assert!(!is_connection_error(&AppError::Imap("over quota".into())));
-        assert!(is_connection_error(&AppError::Network("reset".into())));
+        assert!(is_connection_error(&AppError::network(
+            crate::error::NetCause::Reset,
+            "reset"
+        )));
     }
 
     /// A credential store whose deletions fail.
@@ -1241,7 +1334,7 @@ mod tests {
                     if alive {
                         Ok(())
                     } else {
-                        Err(AppError::Network("closed".into()))
+                        Err(AppError::network(crate::error::NetCause::Reset, "closed"))
                     }
                 })
             },
@@ -1265,7 +1358,10 @@ mod tests {
     #[tokio::test]
     async fn reads_are_retried_once_on_a_fresh_session_after_a_dropped_connection() {
         let c = counters();
-        let results = std::sync::Mutex::new(vec![Err(AppError::Network("reset".into())), Ok(7)]);
+        let results = std::sync::Mutex::new(vec![
+            Err(AppError::network(crate::error::NetCause::Reset, "reset")),
+            Ok(7),
+        ]);
         let mut slot = Some(FakeSession { alive: true });
         assert_eq!(
             run_fake(&mut slot, Replay::Allowed, &c, &results)
@@ -1280,7 +1376,10 @@ mod tests {
     #[tokio::test]
     async fn non_idempotent_operations_are_never_replayed() {
         let c = counters();
-        let results = std::sync::Mutex::new(vec![Err(AppError::Network("reset".into())), Ok(7)]);
+        let results = std::sync::Mutex::new(vec![
+            Err(AppError::network(crate::error::NetCause::Reset, "reset")),
+            Ok(7),
+        ]);
         let mut slot = Some(FakeSession { alive: true });
         let err = run_fake(&mut slot, Replay::Never, &c, &results)
             .await

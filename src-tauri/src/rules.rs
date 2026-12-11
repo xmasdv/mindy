@@ -15,10 +15,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::drafts::Stream;
 use crate::error::invalid as invalid_code;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, Cause};
 use crate::imap;
 use crate::message_ref::FolderRef;
-use crate::model::Address;
+use crate::model::{Address, MessageFlag, SpecialRole};
 use crate::notifications::NewMessage;
 use crate::store::write_atomic;
 use crate::unified::INBOX;
@@ -257,6 +257,88 @@ pub fn validate(rule: &Rule) -> AppResult<Rule> {
     Ok(rule)
 }
 
+/// What went wrong in a rule run or with a rule in the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemKind {
+    /// A flag could not be set (`detail` = the flag).
+    SetFlag,
+    /// The account has no Junk folder.
+    NoJunkFolder,
+    /// The folders could not be listed to find the Junk folder.
+    FindJunkFolder,
+    /// Messages could not be moved (`detail` = the target folder).
+    Move,
+    /// Messages were copied to `detail` but only marked deleted in the INBOX.
+    MarkedDeleted,
+    /// The new messages could not be read.
+    ReadNew,
+    /// The server reported no UIDVALIDITY, so nothing was applied.
+    NoUidValidity,
+    /// A rule in the file cannot be read.
+    Unreadable,
+    /// A rule in the file has no id.
+    NoId,
+    /// Another rule in the file has the same id.
+    DuplicateId,
+    /// A rule in the file fails validation (`detail` = the invalid code).
+    Invalid,
+}
+
+/// A problem as typed data: a kind, an optional code or identifier and, when a
+/// server or network failure caused it, that failure's kind and code. The
+/// interface words it (`src/lib/errors.ts`); no sentence travels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    pub kind: ProblemKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Cause>,
+}
+
+impl Problem {
+    pub fn new(kind: ProblemKind) -> Self {
+        Self {
+            kind,
+            detail: None,
+            cause: None,
+        }
+    }
+
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn caused_by(mut self, error: &AppError) -> Self {
+        self.cause = Some(Cause::of(error));
+        self
+    }
+}
+
+/// The log form of a problem: its codes, like the interface gets them.
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = serde_json::to_value(self.kind)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        write!(f, "{kind}")?;
+        if let Some(detail) = &self.detail {
+            write!(f, " {detail}")?;
+        }
+        if let Some(cause) = &self.cause {
+            write!(f, " ({:?}", cause.kind)?;
+            if let Some(code) = &cause.detail {
+                write!(f, " {code}")?;
+            }
+            write!(f, ")")?;
+        }
+        Ok(())
+    }
+}
+
 /// A rule in `rules.json` that Mindy does not run because it is malformed.
 /// It stays in the file untouched (until the user deletes or fixes it).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -265,7 +347,7 @@ pub struct InvalidRule {
     pub id: String,
     pub account_id: String,
     pub name: String,
-    pub reason: String,
+    pub reason: Problem,
 }
 
 /// An account's rules as listed to the user: the usable ones in running order
@@ -322,18 +404,24 @@ fn parse_entries(raw: &[u8]) -> AppResult<Vec<Entry>> {
     }
     let file: File = serde_json::from_slice(raw)
         .map_err(|e| AppError::Storage(format!("{FILE_NAME} is unreadable: {e}")))?;
-    let checked: Vec<(Result<Rule, String>, serde_json::Value)> = file
+    let checked: Vec<(Result<Rule, Problem>, serde_json::Value)> = file
         .rules
         .into_iter()
         .map(|value| {
             let result = serde_json::from_value::<Rule>(value.clone())
-                .map_err(|e| format!("it cannot be read: {e}"))
+                .map_err(|_| Problem::new(ProblemKind::Unreadable))
                 .and_then(|rule| {
                     if rule.id.is_empty() {
-                        return Err("it has no id".to_string());
+                        return Err(Problem::new(ProblemKind::NoId));
                     }
                     // The normalized rule is the one that runs.
-                    validate(&rule).map_err(|e| e.to_string())
+                    validate(&rule).map_err(|e| {
+                        let problem = Problem::new(ProblemKind::Invalid);
+                        match e.detail() {
+                            Some(code) => problem.detail(code),
+                            None => problem,
+                        }
+                    })
                 });
             (result, value)
         })
@@ -362,7 +450,7 @@ fn parse_entries(raw: &[u8]) -> AppResult<Vec<Entry>> {
                 .and_then(|v| v.as_str())
                 .is_some_and(|id| duplicated.contains(id));
             let result = match result {
-                Ok(_) if shares_id => Err("another rule has the same id".to_string()),
+                Ok(_) if shares_id => Err(Problem::new(ProblemKind::DuplicateId)),
                 other => other,
             };
             match result {
@@ -386,6 +474,10 @@ fn parse_entries(raw: &[u8]) -> AppResult<Vec<Entry>> {
             }
         })
         .collect())
+}
+
+fn rule_not_found() -> AppError {
+    AppError::rejected(invalid_code::RULE_NOT_FOUND, "Rule not found")
 }
 
 /// All accounts' rules in one file; the order within an account is the order
@@ -468,7 +560,7 @@ impl RuleStore {
         self.list(account_id)?
             .into_iter()
             .find(|r| r.id == id)
-            .ok_or_else(|| AppError::Invalid("Rule not found".into()))
+            .ok_or_else(rule_not_found)
     }
 
     /// Finds a usable rule by id in any account.
@@ -480,7 +572,7 @@ impl RuleStore {
                 Entry::Valid(r) if r.id == id => Some(r),
                 _ => None,
             })
-            .ok_or_else(|| AppError::Invalid("Rule not found".into()))
+            .ok_or_else(rule_not_found)
     }
 
     /// The enabled rules of an account, in running order.
@@ -516,7 +608,7 @@ impl RuleStore {
             let existing = entries
                 .iter_mut()
                 .find(|e| e.id() == rule.id && e.account() == rule.account_id)
-                .ok_or_else(|| AppError::Invalid("Rule not found".into()))?;
+                .ok_or_else(rule_not_found)?;
             *existing = Entry::Valid(rule.clone());
         }
         self.write(&entries)?;
@@ -529,7 +621,7 @@ impl RuleStore {
         let index = entries
             .iter()
             .position(|e| e.id() == id && e.account() == account_id)
-            .ok_or_else(|| AppError::Invalid("Rule not found".into()))?;
+            .ok_or_else(rule_not_found)?;
         entries.remove(index);
         self.write(&entries)
     }
@@ -628,7 +720,7 @@ pub struct Executed {
     pub marked_deleted: HashSet<u32>,
     /// How many UIDs got a flag set.
     pub flagged: usize,
-    pub errors: Vec<String>,
+    pub problems: Vec<Problem>,
 }
 
 /// What a triage has changed so far, readable by whoever stops it (a timeout):
@@ -686,7 +778,7 @@ impl RuleEnv<'_> {
 /// targeted UID MOVE per destination. Every mutation goes through
 /// `select_bound`, which re-selects the INBOX and aborts unless its UIDVALIDITY
 /// is still the one of `inbox`, the one the UIDs were read under. A failure
-/// leaves those messages where they are and is reported in `errors`.
+/// leaves those messages where they are and is reported in `problems`.
 pub async fn execute<S: Stream>(
     session: &mut Session<S>,
     planned: &[(u32, Plan)],
@@ -703,8 +795,8 @@ pub async fn execute<S: Stream>(
             .collect()
     };
     for (flag, uids) in [
-        ("seen", with(|p| p.mark_read)),
-        ("flagged", with(|p| p.flag)),
+        (MessageFlag::Seen, with(|p| p.mark_read)),
+        (MessageFlag::Flagged, with(|p| p.flag)),
     ] {
         if uids.is_empty() {
             continue;
@@ -712,7 +804,11 @@ pub async fn execute<S: Stream>(
         progress.begin();
         match imap::set_flag(session, inbox, &uids, flag, true).await {
             Ok(()) => done.flagged += uids.len(),
-            Err(e) => done.errors.push(format!("could not set {flag}: {e}")),
+            Err(e) => done.problems.push(
+                Problem::new(ProblemKind::SetFlag)
+                    .detail(flag.code())
+                    .caused_by(&e),
+            ),
         }
     }
     let mut targets: BTreeMap<String, Vec<u32>> = BTreeMap::new();
@@ -728,16 +824,13 @@ pub async fn execute<S: Stream>(
     }
     if !junk.is_empty() {
         match imap::list_folders_mapped(session, mapping).await {
-            Ok(folders) => match folders
-                .into_iter()
-                .find(|f| f.role.as_deref() == Some("junk") && f.selectable)
-            {
-                Some(folder) => targets.entry(folder.path).or_default().extend(junk),
-                None => done.errors.push("the account has no Junk folder".into()),
+            Ok(folders) => match imap::by_role(&folders, SpecialRole::Junk) {
+                Some(folder) => targets.entry(folder.path.clone()).or_default().extend(junk),
+                None => done.problems.push(Problem::new(ProblemKind::NoJunkFolder)),
             },
             Err(e) => done
-                .errors
-                .push(format!("could not find the Junk folder: {e}")),
+                .problems
+                .push(Problem::new(ProblemKind::FindJunkFolder).caused_by(&e)),
         }
     }
     for (folder, uids) in targets {
@@ -750,14 +843,16 @@ pub async fn execute<S: Stream>(
         match result {
             Ok(()) => done.moved.extend(uids),
             Err(imap::MoveError::MarkedDeleted(e)) => {
-                done.errors.push(format!(
-                    "copied to {folder} but could not remove from the INBOX (marked deleted): {e}"
-                ));
+                done.problems.push(
+                    Problem::new(ProblemKind::MarkedDeleted)
+                        .detail(folder)
+                        .caused_by(&e),
+                );
                 done.marked_deleted.extend(uids);
             }
-            Err(imap::MoveError::Failed(e)) => {
-                done.errors.push(format!("could not move to {folder}: {e}"))
-            }
+            Err(imap::MoveError::Failed(e)) => done
+                .problems
+                .push(Problem::new(ProblemKind::Move).detail(folder).caused_by(&e)),
         }
     }
     done
@@ -779,21 +874,23 @@ pub async fn apply_new<S: Stream>(
     fresh: Vec<NewMessage>,
     validity: Option<u32>,
     progress: &Progress,
-) -> (Vec<NewMessage>, Vec<String>) {
+) -> (Vec<NewMessage>, Vec<Problem>) {
     if rules.is_empty() || fresh.is_empty() {
         return (fresh, Vec::new());
     }
     let Some(validity) = validity else {
-        return (
-            fresh,
-            vec!["the server did not report UIDVALIDITY; rules were not applied".to_string()],
-        );
+        return (fresh, vec![Problem::new(ProblemKind::NoUidValidity)]);
     };
     let _guard = env.lock.lock().await;
     let uids: Vec<u32> = fresh.iter().map(|m| m.uid).collect();
     let facts = match imap::fetch_rule_facts(session, &uids).await {
         Ok(facts) => facts,
-        Err(e) => return (fresh, vec![format!("could not read the new messages: {e}")]),
+        Err(e) => {
+            return (
+                fresh,
+                vec![Problem::new(ProblemKind::ReadNew).caused_by(&e)],
+            );
+        }
     };
     let fresh: Vec<NewMessage> = fresh
         .into_iter()
@@ -819,7 +916,7 @@ pub async fn apply_new<S: Stream>(
         .into_iter()
         .filter(|m| !done.moved.contains(&m.uid) && !done.marked_deleted.contains(&m.uid))
         .collect();
-    (remaining, done.errors)
+    (remaining, done.problems)
 }
 
 /// The result of running one rule on the current INBOX.
@@ -833,7 +930,7 @@ pub struct ApplyResult {
     /// Matched messages copied elsewhere but only marked deleted in the INBOX.
     pub marked_deleted: u32,
     /// What went wrong for the rest (the run is partial when this is not empty).
-    pub errors: Vec<String>,
+    pub errors: Vec<Problem>,
 }
 
 /// Runs one rule (even a disabled one) on the messages already in the INBOX.
@@ -885,15 +982,23 @@ pub async fn apply_now<S: Stream>(
     if done.moved.is_empty()
         && done.marked_deleted.is_empty()
         && done.flagged == 0
-        && !done.errors.is_empty()
+        && !done.problems.is_empty()
     {
-        return Err(AppError::Imap(done.errors.join("; ")));
+        // The typed problems are the detail; this diagnostic is for the log.
+        return Err(AppError::Imap(format!(
+            "none of the rule's actions worked ({})",
+            done.problems
+                .iter()
+                .map(Problem::to_string)
+                .collect::<Vec<_>>()
+                .join("; ")
+        )));
     }
     Ok(ApplyResult {
         matched,
         moved: done.moved.len() as u32,
         marked_deleted: done.marked_deleted.len() as u32,
-        errors: done.errors,
+        errors: done.problems,
     })
 }
 
@@ -1492,7 +1597,7 @@ mod tests {
         validity: Option<u32>,
         progress: &Progress,
         mapping: &crate::model::SpecialFolders,
-    ) -> (Vec<NewMessage>, Vec<String>) {
+    ) -> (Vec<NewMessage>, Vec<Problem>) {
         apply_new(
             session,
             &RuleEnv {
@@ -1514,7 +1619,7 @@ mod tests {
         fresh: Vec<NewMessage>,
         validity: Option<u32>,
         progress: &Progress,
-    ) -> (Vec<NewMessage>, Vec<String>) {
+    ) -> (Vec<NewMessage>, Vec<Problem>) {
         new_mail_mapped(
             session,
             rules,
@@ -1662,7 +1767,7 @@ mod tests {
         .await;
         assert_eq!(remaining.len(), 1);
         assert!(
-            errors.iter().any(|e| e.contains("no Junk folder")),
+            errors.iter().any(|e| e.kind == ProblemKind::NoJunkFolder),
             "{errors:?}"
         );
         assert!(server.mutations().is_empty());
@@ -1695,9 +1800,8 @@ mod tests {
             "it stays and is announced"
         );
         assert!(
-            errors
-                .iter()
-                .any(|e| e.contains(&AppError::StaleFolder.to_string())),
+            errors.iter().any(|e| e.kind == ProblemKind::Move
+                && e.cause == Some(Cause::of(&AppError::StaleFolder))),
             "{errors:?}"
         );
         assert_eq!(server.mutations(), Vec::<String>::new());
@@ -1854,11 +1958,14 @@ mod tests {
             (1, 0, 1)
         );
         assert_eq!(result.errors.len(), 1);
-        assert!(
-            result.errors[0].contains("marked deleted"),
+        assert_eq!(
+            result.errors[0].kind,
+            ProblemKind::MarkedDeleted,
             "{:?}",
             result.errors
         );
+        // The target folder is an identifier, never a sentence.
+        assert!(result.errors[0].detail.is_some());
         assert_eq!(
             server.mutations(),
             [
@@ -1925,7 +2032,8 @@ mod tests {
         .await;
         assert_eq!(remaining.iter().map(|m| m.uid).collect::<Vec<_>>(), [5]);
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].contains("could not set seen"), "{errors:?}");
+        assert_eq!(errors[0].kind, ProblemKind::SetFlag, "{errors:?}");
+        assert_eq!(errors[0].detail.as_deref(), Some("seen"));
         assert!(progress.mutated() && progress.gone().is_empty());
         // "Apply now" fails when the only thing it planned was refused.
         assert!(now(&mut session, &rule).await.is_err());
@@ -2111,9 +2219,15 @@ mod tests {
                 ("", "no id")
             ]
         );
-        assert!(listed.invalid.iter().all(|i| !i.reason.is_empty()));
+        assert_eq!(listed.invalid[0].reason.kind, ProblemKind::Invalid);
+        assert_eq!(
+            listed.invalid[0].reason.detail.as_deref(),
+            Some(invalid_code::RULE_CONDITION_VALUE)
+        );
+        assert_eq!(listed.invalid[1].reason.kind, ProblemKind::Unreadable);
+        assert_eq!(listed.invalid[4].reason.kind, ProblemKind::NoId);
         assert!(
-            listed.invalid[2].reason.contains("same id"),
+            listed.invalid[2].reason.kind == ProblemKind::DuplicateId,
             "{:?}",
             listed.invalid[2]
         );
@@ -2149,5 +2263,36 @@ mod tests {
         assert_eq!(rules.len(), 7);
         assert_eq!(rules[1]["conditions"][0]["value"], "  ");
         assert_eq!(rules[2]["conditions"][0]["field"], "cc");
+    }
+}
+
+#[cfg(test)]
+mod problem_tests {
+    use super::*;
+
+    #[test]
+    fn a_problem_serializes_as_codes_and_the_cause_as_kind_and_detail() {
+        let problem =
+            Problem::new(ProblemKind::Move)
+                .detail("Archive")
+                .caused_by(&AppError::Unsupported(
+                    crate::error::Capability::MoveOrUidplus,
+                ));
+        assert_eq!(
+            serde_json::to_value(&problem).unwrap(),
+            serde_json::json!({
+                "kind": "move",
+                "detail": "Archive",
+                "cause": { "kind": "refused", "detail": "needs_move_or_uidplus" }
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(Problem::new(ProblemKind::NoJunkFolder)).unwrap(),
+            serde_json::json!({ "kind": "no_junk_folder" })
+        );
+        assert_eq!(
+            problem.to_string(),
+            "move Archive (Refused needs_move_or_uidplus)"
+        );
     }
 }

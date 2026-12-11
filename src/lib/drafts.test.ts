@@ -147,7 +147,7 @@ describe("opening from Drafts", () => {
       bcc: [], inReplyTo: null, identityId: null,
     });
     const getMessage = vi.spyOn(api, "getMessage");
-    await mail.open(mail.rowId(mail.messages[0]));
+    await mail.open(mail.messages[0].id);
     expect(getDraft).toHaveBeenCalledExactlyOnceWith({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 }, false);
     expect(getMessage).not.toHaveBeenCalled();
     expect(mail.compose?.resume?.draft).toEqual({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });
@@ -167,7 +167,7 @@ describe("opening from Drafts", () => {
   });
 
   it("passes the draft UID to send so the backend removes it after delivery", async () => {
-    const send = vi.spyOn(api, "sendMessage").mockResolvedValue(null);
+    const send = vi.spyOn(api, "sendMessage").mockResolvedValue({ answered: "none" });
     vi.spyOn(mail, "draftsChanged").mockResolvedValue();
     vi.spyOn(mail, "ensureRole").mockResolvedValue(true);
     const draft = { mode: "new" as const, accountId: "acc", to: "", cc: "", bcc: "", subject: "s", quote: "", inReplyTo: null, references: [], forward: null };
@@ -257,7 +257,7 @@ describe("closing while a save is in flight", () => {
   });
 
   it("reports failure and does not claim success when the final save fails", async () => {
-    let content = "B";
+    const content = "B";
     const save = vi.fn(async () => { throw new Error("no Drafts folder"); });
     const autosave = createAutosave(save, 1000, () => {});
     const ok = await saveBeforeClose(autosave, () => content, () => "A");

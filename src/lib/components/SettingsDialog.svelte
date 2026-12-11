@@ -59,7 +59,7 @@
     </header>
     <div class="layout">
       <ThemedSelect class="compact-nav" variant="field" label={tr("Settings category", "Categoría de configuración")} value={current} options={SETTINGS_CATEGORIES.map((c) => ({ value: c, label: META[c].title() }))} onchange={(v) => select(v as SettingsCategory)} />
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the nav only adds arrow-key movement between its real buttons -->
       <nav class="nav" aria-label={tr("Settings categories", "Categorías de configuración")} onkeydown={onnavkeydown}>
         {#each SETTINGS_CATEGORIES as c (c)}
           <button

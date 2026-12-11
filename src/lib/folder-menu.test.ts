@@ -7,9 +7,10 @@ vi.mock("#lib/locale.svelte", () => ({
 }));
 
 import {
-  allowsFrameContextMenu, allowsNativeContextMenu, canMoveToRoot, childPath, deletionMessage, emptyMessage,
+  allowsNativeContextMenu, canMoveToRoot, childPath, deletionMessage, emptyMessage,
   folderLeaf, folderMenuEntries, folderNameError, hasSubfolders, moveTargets, renamedPath,
 } from "./folder-actions";
+import { allowsFrameContextMenu, blocksFrameContextMenu } from "./frame-menu";
 
 const f = (path: string, role: string | null = null, delimiter: string | null = "/"): Folder => ({ path, name: path, role, delimiter, selectable: true });
 const actions = (folder: Folder, all: Folder[]) => folderMenuEntries(folder, all).map((e) => e.action);
@@ -92,6 +93,12 @@ describe("context menu suppression", () => {
   it("keeps the native menu inside the message frame only with selected text", () => {
     expect(allowsFrameContextMenu("hello")).toBe(true);
     expect(allowsFrameContextMenu("  ")).toBe(false);
+    // A link never gets the native menu, even with text selected (it would bypass the deceptive-link check).
+    const link = { closest: (s: string) => (s.includes("a") ? {} : null) } as unknown as Element;
+    const plain = { closest: () => null } as unknown as Element;
+    expect(blocksFrameContextMenu(link, "hello")).toBe(true);
+    expect(blocksFrameContextMenu(plain, "hello")).toBe(false);
+    expect(blocksFrameContextMenu(plain, "")).toBe(true);
   });
 });
 

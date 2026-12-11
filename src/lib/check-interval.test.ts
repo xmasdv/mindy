@@ -24,8 +24,8 @@ describe("check interval setting", () => {
     const list = (await mockInvoke("list_accounts", {})) as Account[];
     expect(list.find((a) => a.id === "demo-1")?.checkMinutes).toBe(5);
     expect(list.find((a) => a.id === "demo-2")?.checkMinutes ?? null).toBeNull();
-    await expect(mockInvoke("set_check_interval", { accountId: "demo-1", minutes: 2 })).rejects.toBe("Choose 1, 3, 5 or 10 minutes");
-    await expect(mockInvoke("set_check_interval", { accountId: "nope", minutes: 1 })).rejects.toBe("Account not found");
+    await expect(mockInvoke("set_check_interval", { accountId: "demo-1", minutes: 2 })).rejects.toMatchObject({ kind: "invalid", detail: "check_minutes" });
+    await expect(mockInvoke("set_check_interval", { accountId: "nope", minutes: 1 })).rejects.toMatchObject({ kind: "not_found" });
     await mockInvoke("set_check_interval", { accountId: "demo-1", minutes: null });
   });
 

@@ -8,10 +8,11 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::attachment_safety::{self, Risk, ScanOutcome};
-use crate::error::{AppError, AppResult};
+use crate::attachment_safety::{self, BlockReason, Risk, ScanOutcome};
+use crate::error::{AppError, AppResult, invalid};
 use crate::imap;
 use crate::language::{Language, Locale};
+use crate::logging::{Stage, log_note};
 use crate::message_ref::MessageRef;
 use crate::state::AppState;
 
@@ -70,8 +71,12 @@ fn native_confirm(app: &AppHandle, locale: Locale, risk: &Risk) -> bool {
         .blocking_show()
 }
 
+/// The `blocked_attachment` detail when a blocked file could not be removed.
+const UNDELETABLE: &str = "undeletable";
+
 /// Runs the scan on a file just written. A block removes the file and returns
-/// an error with the reason (saying so if the file could not be removed). If
+/// `blocked_attachment` whose detail is the [`BlockReason`] code, or
+/// `undeletable` when the file could not be removed either. If
 /// the scan itself fails, the Mark-of-the-Web is written here; if that fails
 /// too the file is treated as blocked. Success always means either a clean
 /// scan or a written Mark-of-the-Web.
@@ -81,34 +86,28 @@ fn enforce_scan(
     scan: Scanner,
     mark: Marker,
 ) -> AppResult<()> {
-    let blocked = |reason: String| -> AppError {
+    let blocked = |reason: BlockReason| -> AppError {
         // Only "not found" means the file is gone; any other error means it may remain.
         let remains = match std::fs::remove_file(path) {
             Ok(()) => false,
             Err(e) => e.kind() != std::io::ErrorKind::NotFound,
         };
-        // The interface words this (kind `blocked_attachment`, detail = this text);
-        // the English here is the diagnostic.
-        if remains {
-            AppError::BlockedAttachment(format!(
-                "Windows blocked this file: {reason}. Mindy could not delete it either; remove it manually: {}",
-                path.display()
-            ))
+        AppError::BlockedAttachment(if remains {
+            UNDELETABLE.into()
         } else {
-            AppError::BlockedAttachment(format!("Windows blocked this file: {reason}"))
-        }
+            reason.code().into()
+        })
     };
     match scan(path, Some(source)) {
         Ok(ScanOutcome::Clean) => Ok(()),
         Ok(ScanOutcome::Blocked(reason)) => Err(blocked(reason)),
-        Err(e) => {
-            crate::logging::log("-", "attachment-scan", &format!("unavailable: {e}"));
-            match mark(path) {
-                Ok(()) => Ok(()),
-                Err(m) => Err(blocked(format!(
-                    "the file could not be verified ({e}; {m})"
-                ))),
-            }
+        Err(_) => {
+            log_note(
+                "-",
+                Stage::AttachmentScan,
+                "the Windows scan was unavailable",
+            );
+            mark(path).map_err(|_| blocked(BlockReason::Unverified))
         }
     }
 }
@@ -147,7 +146,7 @@ where
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let risk = attachment_safety::risk(&name);
+    let risk = attachment_safety::assess(&name);
     if risk != Risk::Safe {
         let ok = tokio::task::spawn_blocking(move || confirm(risk))
             .await
@@ -197,7 +196,7 @@ pub async fn save_attachment(
     };
     let path = picked
         .into_path()
-        .map_err(|e| AppError::Invalid(format!("Cannot save to that location: {e}")))?;
+        .map_err(|e| AppError::rejected(invalid::SAVE_LOCATION, e.to_string()))?;
     let locale = app.state::<Language>().read();
     let handle = app.clone();
     let saved = save_checked(
@@ -236,7 +235,7 @@ pub async fn open_attachment(
     .map_err(|e| AppError::Storage(e.to_string()))??;
     app.opener()
         .open_path(path.to_string_lossy().into_owned(), None::<&str>)
-        .map_err(|e| AppError::Invalid(format!("Could not open the file: {e}")))
+        .map_err(|e| AppError::rejected(invalid::OPEN_FAILED, e.to_string()))
 }
 
 /// Save the server's original bytes only after the user chooses a destination.
@@ -262,23 +261,33 @@ pub async fn export_message(
         .map(|picked| {
             picked
                 .into_path()
-                .map_err(|e| AppError::Invalid(format!("Cannot save to that location: {e}")))
+                .map_err(|e| AppError::rejected(invalid::SAVE_LOCATION, e.to_string()))
         })
         .transpose()?;
-    export_selected(path, || async {
-        state
-            .with_session(&message.account_id, |s| {
-                let message = message.clone();
-                Box::pin(async move { imap::fetch_raw(s, &message, true).await })
-            })
-            .await
-    })
+    export_selected(
+        path,
+        || async {
+            state
+                .with_session(&message.account_id, |s| {
+                    let message = message.clone();
+                    Box::pin(async move { imap::fetch_raw(s, &message, true).await })
+                })
+                .await
+        },
+        attachment_safety::scan_and_mark,
+        attachment_safety::write_mark_of_the_web,
+    )
     .await
 }
 
+/// Fetches the message and writes it to the chosen path through
+/// [`write_scanned`] (Windows scan and Mark-of-the-Web, like every saved file).
+/// Nothing is fetched or written when the user cancelled.
 async fn export_selected<F, Fut>(
     path: Option<std::path::PathBuf>,
     fetch: F,
+    scan: Scanner,
+    mark: Marker,
 ) -> AppResult<Option<String>>
 where
     F: FnOnce() -> Fut,
@@ -286,21 +295,25 @@ where
 {
     let Some(path) = path else { return Ok(None) };
     let bytes = fetch().await?;
-    tokio::fs::write(&path, &bytes)
-        .await
-        .map_err(|e| AppError::Storage(e.to_string()))?;
+    write_scanned(&path, &bytes, "mail", scan, mark).await?;
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::NetCause;
 
     #[tokio::test]
     async fn export_cancel_does_not_fetch_or_write() {
-        let result = export_selected(None, || async { panic!("cancel must not fetch") })
-            .await
-            .unwrap();
+        let result = export_selected(
+            None,
+            || async { panic!("cancel must not fetch") },
+            scan_clean,
+            mark_ok,
+        )
+        .await
+        .unwrap();
         assert_eq!(result, None);
     }
 
@@ -311,9 +324,14 @@ mod tests {
         let path = dir.join("original.eml");
         let original = b"Subject: synthetic\r\nX-Test: \xff\r\n\r\nbody\x00\r\n".to_vec();
         let expected = original.clone();
-        let saved = export_selected(Some(path.clone()), || async move { Ok(original) })
-            .await
-            .unwrap();
+        let saved = export_selected(
+            Some(path.clone()),
+            || async move { Ok(original) },
+            scan_clean,
+            mark_ok,
+        )
+        .await
+        .unwrap();
         assert_eq!(saved, Some(path.to_string_lossy().into_owned()));
         assert_eq!(tokio::fs::read(&path).await.unwrap(), expected);
         tokio::fs::remove_file(path).await.unwrap();
@@ -330,15 +348,23 @@ mod tests {
         let path = dir.join("existing.eml");
         let original = b"synthetic existing bytes\x00\xff\r\n";
         tokio::fs::write(&path, original).await.unwrap();
-        let result = export_selected(Some(path.clone()), || async {
-            Err(AppError::Network("synthetic fetch failure".into()))
-        })
+        let result = export_selected(
+            Some(path.clone()),
+            || async {
+                Err(AppError::network(
+                    NetCause::Other,
+                    "synthetic fetch failure",
+                ))
+            },
+            scan_clean,
+            mark_ok,
+        )
         .await;
         let retained = tokio::fs::read(&path).await.unwrap();
         tokio::fs::remove_file(path).await.unwrap();
         tokio::fs::remove_dir(dir).await.unwrap();
         assert!(
-            matches!(result, Err(AppError::Network(ref message)) if message == "synthetic fetch failure")
+            matches!(result, Err(AppError::Network(ref net)) if net.message == "synthetic fetch failure")
         );
         assert_eq!(retained, original);
     }
@@ -367,7 +393,7 @@ mod tests {
         Ok(ScanOutcome::Clean)
     }
     fn scan_blocked(_: &std::path::Path, _: Option<&str>) -> Result<ScanOutcome, String> {
-        Ok(ScanOutcome::Blocked("antivirus detected a threat".into()))
+        Ok(ScanOutcome::Blocked(BlockReason::Antivirus))
     }
     fn scan_fails(_: &std::path::Path, _: Option<&str>) -> Result<ScanOutcome, String> {
         Err("service unavailable".into())
@@ -399,10 +425,24 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.kind(), crate::error::ErrorKind::BlockedAttachment);
-        assert_eq!(
-            err.to_string(),
-            "Attachment blocked: Windows blocked this file: antivirus detected a threat"
-        );
+        assert_eq!(err.detail().as_deref(), Some("antivirus"));
+        assert!(!path.exists());
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_exported_message_is_scanned_and_removed_when_blocked() {
+        let dir = scratch("export-blocked");
+        let path = dir.join("message.eml");
+        let err = export_selected(
+            Some(path.clone()),
+            || async { Ok(b"Subject: x\r\n\r\n".to_vec()) },
+            scan_blocked,
+            mark_ok,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::BlockedAttachment);
         assert!(!path.exists());
         std::fs::remove_dir(&dir).unwrap();
     }
@@ -415,12 +455,7 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         let err = enforce_scan(&path, "mail", scan_blocked, mark_ok).unwrap_err();
         assert_eq!(err.kind(), crate::error::ErrorKind::BlockedAttachment);
-        let err = err.to_string();
-        assert!(
-            err.contains("Windows blocked this file: antivirus detected a threat."),
-            "{err}"
-        );
-        assert!(err.contains("could not delete it"), "{err}");
+        assert_eq!(err.detail().as_deref(), Some(UNDELETABLE));
         std::fs::remove_dir(&path).unwrap();
         std::fs::remove_dir(&dir).unwrap();
     }
@@ -445,10 +480,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.kind(), crate::error::ErrorKind::BlockedAttachment);
-        assert!(
-            err.to_string().contains("Windows blocked this file"),
-            "{err}"
-        );
+        assert_eq!(err.detail().as_deref(), Some("unverified"));
         assert!(!path.exists());
         std::fs::remove_dir(&dir).unwrap();
     }

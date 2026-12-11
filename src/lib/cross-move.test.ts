@@ -4,7 +4,8 @@ import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { crossMoveProgress, crossMoveSummary, isCrossAccount, moveGroups, tallyResults } from "./move-targets";
 import type { Folder, MoveResult } from "./types";
-import { keysOf, live, ref, resetStore, typedError } from "./test-support";
+import type { ErrorReason } from "./errors";
+import { select, keysOf, live, ref, resetStore, typedError } from "./test-support";
 
 const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
 vi.mock("#lib/locale.svelte", () => ({
@@ -14,7 +15,7 @@ vi.mock("#lib/locale.svelte", () => ({
 
 const folder = (path: string, selectable = true, role: string | null = null): Folder => ({ path, name: path, delimiter: "/", role, selectable });
 const row = (accountId: string, uid: number, validity: number | null = 5) => live(accountId, "INBOX", uid, validity);
-const result = (uid: number, status: MoveResult["status"], reason: string | null = null): MoveResult => ({ uid, status, reason });
+const result = (uid: number, status: MoveResult["status"], reason?: ErrorReason): MoveResult => ({ uid, status, ...(reason ? { reason } : {}) });
 
 describe("cross-account move helpers", () => {
   it("routes by account", () => {
@@ -34,27 +35,27 @@ describe("cross-account move helpers", () => {
   it("summarises outcomes in both languages", () => {
     const all = tallyResults([result(1, "moved"), result(2, "moved")]);
     expect(crossMoveSummary(all, "Inbox (b@x)")).toEqual({ en: "2 messages moved to Inbox (b@x)", es: "2 mensajes movidos a Inbox (b@x)", kind: "success" });
-    expect(crossMoveSummary(tallyResults([result(1, "copiedOnly", "no UIDPLUS")]), "X")).toEqual({
-      en: "1 copied only, the originals were kept (no UIDPLUS)",
-      es: "1 solo copiados, se conservaron los originales (no UIDPLUS)",
+    expect(crossMoveSummary(tallyResults([result(1, "copiedOnly", { kind: "refused", detail: "needs_uidplus" })]), "X")).toEqual({
+      en: "1 copied only, the originals were kept (This server doesn't support UIDPLUS, which Mindy needs to do this safely.)",
+      es: "1 solo copiados, se conservaron los originales (This server doesn't support UIDPLUS, which Mindy needs to do this safely.)",
       kind: "info",
     });
   });
 
   it("attributes each reason to its own outcome group", () => {
-    const mixed = tallyResults([result(1, "moved"), result(2, "copiedOnly", "kept: no UIDPLUS"), result(3, "failed", "too big"), result(4, "failed", "other")]);
-    expect(mixed.reasons).toEqual({ copiedOnly: "kept: no UIDPLUS", failed: "too big" });
+    const mixed = tallyResults([result(1, "moved"), result(2, "copiedOnly", { kind: "refused" }), result(3, "failed", { kind: "too_large" }), result(4, "failed", { kind: "timeout" })]);
+    expect(mixed.reasons).toEqual({ copiedOnly: "The server refused the request.", failed: "This is too large to open." });
     const s = crossMoveSummary(mixed, "X");
     expect(s.kind).toBe("error");
-    expect(s.en).toBe("1 message moved to X; 1 copied only, the originals were kept (kept: no UIDPLUS); 2 failed (too big)");
-    expect(s.es).toContain("2 fallaron (too big)");
+    expect(s.en).toBe("1 message moved to X; 1 copied only, the originals were kept (The server refused the request.); 2 failed (This is too large to open.)");
+    expect(s.es).toContain("2 fallaron (This is too large to open.)");
     // A failure reason never leaks onto a copied-only group.
-    const copiedFirst = tallyResults([result(1, "failed", "refused"), result(2, "copiedOnly")]);
-    expect(crossMoveSummary(copiedFirst, "X").en).toBe("1 copied only, the originals were kept; 1 failed (refused)");
+    const copiedFirst = tallyResults([result(1, "failed", { kind: "refused" }), result(2, "copiedOnly")]);
+    expect(crossMoveSummary(copiedFirst, "X").en).toBe("1 copied only, the originals were kept; 1 failed (The server refused the request.)");
   });
 
   it("reports an expunge refused or unconfirmed removal as an error, never as moved or kept", () => {
-    const marked = crossMoveSummary(tallyResults([result(1, "markedDeleted", "internal reason")]), "X");
+    const marked = crossMoveSummary(tallyResults([result(1, "markedDeleted", { kind: "unknown", detail: "internal" })]), "X");
     expect(marked.kind).toBe("error");
     expect(marked.en).toBe("1 copied, but the server did not remove the original (it is marked deleted)");
     expect(marked.es).toBe("1 copiados, pero el servidor no eliminó el original (quedó marcado como eliminado)");
@@ -68,7 +69,7 @@ describe("cross-account move helpers", () => {
 });
 
 describe("store routing of moves", () => {
-  let k: number[] = [];
+  let k: string[] = [];
   const seed = (rows = [row("a", 1), row("b", 1), row("a", 2)]) => {
     mail.messages = rows;
     mail.total = rows.length;
@@ -92,7 +93,7 @@ describe("store routing of moves", () => {
   it("uses the server MOVE for the same account and the cross-account path otherwise", async () => {
     const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null);
     const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([result(1, "moved")]);
-    mail.selectedRows = [k[0], k[1]];
+    select(mail, [k[0], k[1]]);
     await mail.moveSelected("a", "Target");
     expect(same).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 1, 5)], "Target");
     expect(across).toHaveBeenCalledExactlyOnceWith([ref("b", "INBOX", 1, 5)], "a", "Target");
@@ -102,38 +103,38 @@ describe("store routing of moves", () => {
   it("moves each message across accounts one at a time and summarises", async () => {
     seed([row("a", 1), row("a", 2), row("a", 3)]);
     const across = vi.spyOn(api, "moveAcrossAccounts").mockImplementation(async (refs) =>
-      refs[0].uid === 1 ? [result(1, "moved")] : refs[0].uid === 2 ? [result(2, "copiedOnly", "kept")] : [result(3, "failed", "refused")]);
-    mail.selectedRows = [...k];
+      refs[0].uid === 1 ? [result(1, "moved")] : refs[0].uid === 2 ? [result(2, "copiedOnly", { kind: "refused" })] : [result(3, "failed", { kind: "timeout" })]);
+    select(mail, [...k]);
     await mail.moveSelected("b", "Dest");
     expect(across.mock.calls.map((c) => c[0].map((r) => r.uid))).toEqual([[1], [2], [3]]);
     // Only the moved message leaves the list; copied-only and failed stay.
     expect(keysOf(mail.messages)).toEqual([k[1], k[2]]);
-    expect(mail.selectedRows).toEqual([k[1], k[2]]);
-    expect(toasts.error).toHaveBeenCalledWith("1 message moved to Dest (b@x); 1 copied only, the originals were kept (kept); 1 failed (refused)");
+    expect([...mail.selected]).toEqual([k[1], k[2]]);
+    expect(toasts.error).toHaveBeenCalledWith("1 message moved to Dest (b@x); 1 copied only, the originals were kept (The server refused the request.); 1 failed (The server took too long to answer. Try again.)");
   });
 
   it("reports a transport failure as a failed message and keeps it", async () => {
     vi.spyOn(api, "moveAcrossAccounts").mockRejectedValue(typedError("network", "offline"));
-    mail.selectedRows = [k[1]];
+    select(mail, [k[1]]);
     await mail.moveSelected("a", "Target");
     expect(mail.messages).toHaveLength(3);
     expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("1 failed (Could not reach the server. Check your connection.)"));
   });
 
   it("keeps the row of a message whose removal was refused or unconfirmed", async () => {
-    vi.spyOn(api, "moveAcrossAccounts").mockImplementation(async (refs) => [result(refs[0].uid, refs[0].uid === 1 ? "markedDeleted" : "removalUnconfirmed", "x")]);
+    vi.spyOn(api, "moveAcrossAccounts").mockImplementation(async (refs) => [result(refs[0].uid, refs[0].uid === 1 ? "markedDeleted" : "removalUnconfirmed", { kind: "unknown" })]);
     seed([row("a", 1), row("a", 2)]);
-    mail.selectedRows = [...k];
+    select(mail, [...k]);
     await mail.moveSelected("b", "Dest");
     expect(keysOf(mail.messages)).toEqual(k);
-    expect(mail.selectedRows).toEqual(k);
+    expect([...mail.selected]).toEqual(k);
     expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("1 copied, but the server did not remove the original"));
   });
 
   it("passes the listed generation of each source folder", async () => {
     const across = vi.spyOn(api, "moveAcrossAccounts").mockImplementation(async (refs) => [result(refs[0].uid, "moved")]);
     seed([row("a", 1, 11), row("b", 1, 22)]);
-    mail.selectedRows = [...k];
+    select(mail, [...k]);
     mail.folders = { ...mail.folders, c: [folder("Dest")] };
     mail.accounts = [...mail.accounts, { id: "c", email: "c@x" }] as typeof mail.accounts;
     await mail.moveSelected("c", "Dest");
@@ -144,16 +145,16 @@ describe("store routing of moves", () => {
     const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
     vi.spyOn(mail, "loadList").mockResolvedValue();
     seed([row("a", 1, null)]);
-    mail.selectedRows = [k[0]];
+    select(mail, [k[0]]);
     await mail.moveSelected("b", "Dest");
     expect(across).not.toHaveBeenCalled();
     expect(mail.messages).toHaveLength(1);
-    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("Refresh it and try again"));
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("nothing was changed"));
   });
 
   it("shows a stale-generation refusal from the server and keeps the message", async () => {
-    vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([result(1, "failed", "The folder changed on the server since the list was loaded. Refresh the list and try again.")]);
-    mail.selectedRows = [k[0]];
+    vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([result(1, "failed", { kind: "stale_folder" })]);
+    select(mail, [k[0]]);
     await mail.moveSelected("b", "Dest");
     expect(keysOf(mail.messages)).toContain(k[0]);
     expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("Refresh the list"));
@@ -161,7 +162,7 @@ describe("store routing of moves", () => {
 
   it("refuses a destination that is not selectable", async () => {
     const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
-    mail.selectedRows = [k[0]];
+    select(mail, [k[0]]);
     await mail.moveSelected("b", "Locked");
     expect(across).not.toHaveBeenCalled();
     expect(toasts.error).toHaveBeenCalled();

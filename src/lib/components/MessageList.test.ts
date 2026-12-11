@@ -1,0 +1,69 @@
+// @vitest-environment happy-dom
+import { cleanup, render, screen, within } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "#lib/api";
+import { mail } from "#lib/store.svelte";
+import { live, resetStore, select } from "#lib/test-support";
+import type { Account } from "#lib/types";
+import MessageList from "./MessageList.svelte";
+
+const locale = vi.hoisted(() => ({ value: "es-419" as "en" | "es-419" }));
+vi.mock("#lib/locale.svelte", () => ({ tr: (en: string, es: string) => (locale.value === "en" ? en : es), currentLocale: () => locale.value }));
+
+const account = { id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account;
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  resetStore(mail);
+  mail.accounts = [account];
+  mail.unified = false;
+  mail.current = { accountId: "a", folder: "INBOX" };
+  mail.folders = { a: [{ path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true }] };
+  mail.messages = [live("a", "INBOX", 1, 1, { subject: "Uno", seen: false }), live("a", "INBOX", 2, 1, { subject: "Dos", seen: true })];
+  mail.total = 2;
+});
+afterEach(cleanup);
+
+describe("the message list is a grid: rows with cells, the star in its own cell", () => {
+  it("has a labelled multiselectable grid whose rows carry aria-selected and hold no button inside the row's main cell", () => {
+    select(mail, [mail.messages[1].id]);
+    render(MessageList);
+    const grid = screen.getByRole("grid", { name: "Lista de mensajes" });
+    expect(grid.getAttribute("aria-multiselectable")).toBe("true");
+    const rows = within(grid).getAllByRole("row");
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.getAttribute("aria-selected"))).toEqual(["false", "true"]);
+    for (const row of rows) {
+      const cells = within(row).getAllByRole("gridcell");
+      expect(cells).toHaveLength(2);
+      expect(within(cells[0]).queryAllByRole("button")).toHaveLength(0);
+      expect(within(cells[1]).getByRole("button", { name: "Destacar" }).getAttribute("aria-pressed")).toBe("false");
+    }
+    expect(within(grid).queryAllByRole("option")).toHaveLength(0);
+  });
+
+  it("the star flags only its message and does not select or open the row", async () => {
+    const user = userEvent.setup();
+    const flag = vi.spyOn(api, "setFlag").mockResolvedValue(null);
+    render(MessageList);
+    const [first] = screen.getAllByRole("row");
+    await user.click(within(first).getByRole("button", { name: "Destacar" }));
+    await vi.waitFor(() => expect(flag).toHaveBeenCalledOnce());
+    expect(flag.mock.calls[0][0]).toEqual([{ accountId: "a", folder: "INBOX", uidValidity: 1, uid: 1 }]);
+    expect(mail.selected.size).toBe(0);
+    expect(mail.openKey).toBeNull();
+  });
+
+  it("the aria-activedescendant names an id that exists even though the row id holds quotes and spaces", () => {
+    mail.folders = { a: [{ path: "Sent Items", name: "Sent Items", delimiter: "/", role: null, selectable: true }] };
+    mail.messages = [live("a", "Sent Items", 1, 1, { subject: "Uno" })];
+    mail.cursorKey = mail.messages[0].id;
+    render(MessageList);
+    const grid = screen.getByRole("grid");
+    const id = grid.getAttribute("aria-activedescendant");
+    expect(id).toBeTruthy();
+    expect(id).not.toMatch(/\s/);
+    expect(document.getElementById(id as string)?.getAttribute("role")).toBe("row");
+  });
+});

@@ -6,17 +6,86 @@
 
 use tauri::{AppHandle, Manager, State};
 
-use super::{MAX_PAGE_SIZE, SEARCH_LIMIT, UNIFIED_ACCOUNT_TIMEOUT, fan_out, note_index};
+use super::{MAX_PAGE_SIZE, SEARCH_LIMIT, fan_out, note_index};
 use crate::cache::{CacheStore, CachedPage};
 use crate::cross_move::{self, MoveResult};
-use crate::error::{AppError, AppResult, invalid};
+use crate::error::{AppError, AppResult, Cause, invalid};
 use crate::imap;
+use crate::logging::Stage;
 use crate::message_ref::{FolderRef, MessageRef, group_by_folder, single_folder};
-use crate::model::{MessageDetail, MessagePage};
+use crate::model::{
+    Account, MessageDetail, MessageFlag, MessagePage, MessageSummary, same_mailbox,
+};
 use crate::search::{MAX_RESULTS, SearchFilters, SearchScope, build_criteria, merge_hits};
 use crate::state::AppState;
 use crate::trusted::{SenderCheck, TrustedSenders};
 use crate::unified::{self, AccountPage, Criterion, Cursor, UnifiedFailure, UnifiedPage};
+
+/// Persists the authserv-id a listing learned for `account`. A failure to save
+/// only means the next listing learns it again, so it is logged, not returned.
+async fn adopt_authserv(state: &AppState, account: &Account, learned: Option<String>) {
+    if let Some(id) = learned
+        && let Err(e) = state.learn_authserv(account, &id).await
+    {
+        crate::logging::log_error(&account.id, Stage::TrustedSenders, &e);
+    }
+}
+
+/// One account's answer to a unified listing or search.
+struct Fetched {
+    offset: u32,
+    total: u32,
+    uid_validity: Option<u32>,
+    messages: Vec<MessageSummary>,
+    learned_authserv: Option<String>,
+}
+
+/// What a fan-out over accounts produced: the pages that answered, the
+/// accounts that did not, the combined size, and the ids to adopt.
+struct Collected {
+    pages: Vec<AccountPage>,
+    failures: Vec<UnifiedFailure>,
+    total: u32,
+    learned: Vec<(String, String)>,
+}
+
+/// The one way every unified view turns per-account outcomes into pages and failures.
+fn collect_pages(results: Vec<(String, AppResult<Fetched>)>) -> Collected {
+    let mut out = Collected {
+        pages: Vec::new(),
+        failures: Vec::new(),
+        total: 0,
+        learned: Vec::new(),
+    };
+    for (account_id, fetched) in results {
+        match fetched {
+            Ok(f) => {
+                out.total = out.total.saturating_add(f.total);
+                if let Some(id) = f.learned_authserv {
+                    out.learned.push((account_id.clone(), id));
+                }
+                out.pages.push(AccountPage {
+                    account_id,
+                    offset: f.offset,
+                    total: f.total,
+                    uid_validity: f.uid_validity,
+                    messages: f.messages,
+                });
+            }
+            Err(e) => out.failures.push(UnifiedFailure::of(account_id, &e)),
+        }
+    }
+    out
+}
+
+/// Adopts what the accounts of a fan-out learned.
+async fn adopt_learned(state: &AppState, accounts: &[Account], learned: Vec<(String, String)>) {
+    for (account_id, id) in learned {
+        if let Some(account) = accounts.iter().find(|a| a.id == account_id) {
+            adopt_authserv(state, account, Some(id)).await;
+        }
+    }
+}
 
 /// The folder generation shared by `messages`, or a refusal when they span several folders.
 fn one_folder(messages: &[MessageRef]) -> AppResult<(FolderRef, Vec<u32>)> {
@@ -54,15 +123,21 @@ pub async fn list_messages(
 ) -> AppResult<MessagePage> {
     let page_size = page_size.clamp(1, MAX_PAGE_SIZE);
     let cache = &*cache;
-    state
+    let account = state.account(&account_id).await?;
+    let judge = state.judge(&account);
+    let slice = state
         .with_session(&account_id, |s| {
-            let folder = folder.clone();
+            let (folder, judge) = (folder.clone(), judge.clone());
             let sync = cache.handle(&account_id);
-            Box::pin(
-                async move { imap::list_messages_synced(s, &folder, page, page_size, sync).await },
-            )
+            Box::pin(async move {
+                let skip = page.saturating_mul(page_size);
+                imap::list_slice(s, &folder, skip, page_size, sync, &judge).await
+            })
         })
-        .await
+        .await?;
+    let (listed, learned) = slice.into_page(&folder, page, page_size);
+    adopt_authserv(&state, &account, learned).await;
+    Ok(listed)
 }
 
 /// The INBOX of every account merged newest first. Accounts that cannot be
@@ -79,48 +154,39 @@ pub async fn list_unified_inbox(
     let state = &*state;
     let cache = &*cache;
     let accounts = state.accounts().await;
-    let results = fan_out(&accounts, |account| {
+    let results = fan_out(&accounts, |account, limit| {
         let id = account.id.clone();
+        let judge = state.judge(account);
         let offset = cursor.get(&id).copied().unwrap_or(0);
         async move {
-            let fetched = state
-                .with_session_for(&id, UNIFIED_ACCOUNT_TIMEOUT, |s| {
-                    let sync = cache.handle(&id);
+            let slice = state
+                .with_session_for(&id, limit, |s| {
+                    let (sync, judge) = (cache.handle(&id), judge.clone());
                     Box::pin(async move {
-                        imap::list_offset_synced(s, unified::INBOX, offset, page_size, sync).await
+                        imap::list_slice(s, unified::INBOX, offset, page_size, sync, &judge).await
                     })
                 })
-                .await;
-            fetched.map(|found| (offset, found))
+                .await?;
+            Ok(Fetched {
+                offset,
+                total: slice.exists,
+                uid_validity: slice.uid_validity,
+                messages: slice.messages,
+                learned_authserv: slice.learned_authserv,
+            })
         }
     })
     .await;
 
-    let mut pages = Vec::new();
-    let mut failures = Vec::new();
-    let mut total = 0u32;
-    for (account_id, fetched) in results {
-        match fetched {
-            Ok((offset, (exists, uid_validity, messages))) => {
-                total = total.saturating_add(exists);
-                pages.push(AccountPage {
-                    account_id,
-                    offset,
-                    total: exists,
-                    uid_validity,
-                    messages,
-                });
-            }
-            Err(e) => failures.push(UnifiedFailure::of(account_id, &e)),
-        }
-    }
-    let merged = unified::merge(pages, page_size as usize);
+    let collected = collect_pages(results);
+    adopt_learned(state, &accounts, collected.learned).await;
+    let merged = unified::merge(collected.pages, page_size as usize);
     let cursor = unified::next_cursor(&cursor, &merged);
     Ok(UnifiedPage {
         messages: merged.messages,
         cursor,
-        failures,
-        total,
+        failures: collected.failures,
+        total: collected.total,
     })
 }
 
@@ -136,44 +202,37 @@ pub async fn search_unified(
     let limit = limit.unwrap_or(SEARCH_LIMIT as u32).clamp(1, MAX_PAGE_SIZE) as usize;
     let state = &*state;
     let accounts = state.accounts().await;
-    let results = fan_out(&accounts, |account| {
+    let results = fan_out(&accounts, |account, per_account| {
         let id = account.id.clone();
+        let judge = state.judge(account);
         async move {
-            state
-                .with_session_for(&id, UNIFIED_ACCOUNT_TIMEOUT, |s| {
+            let (found, uid_validity, messages) = state
+                .with_session_for(&id, per_account, |s| {
+                    let judge = judge.clone();
                     Box::pin(async move {
-                        imap::search_flag(s, unified::INBOX, criterion.keyword(), limit).await
+                        imap::search_flag(s, unified::INBOX, criterion.keyword(), limit, &judge)
+                            .await
                     })
                 })
-                .await
+                .await?;
+            Ok(Fetched {
+                offset: 0,
+                total: found,
+                uid_validity,
+                messages,
+                learned_authserv: None,
+            })
         }
     })
     .await;
 
-    let mut pages = Vec::new();
-    let mut failures = Vec::new();
-    let mut total = 0u32;
-    for (account_id, fetched) in results {
-        match fetched {
-            Ok((found, uid_validity, messages)) => {
-                total = total.saturating_add(found);
-                pages.push(AccountPage {
-                    account_id,
-                    offset: 0,
-                    total: found,
-                    uid_validity,
-                    messages,
-                });
-            }
-            Err(e) => failures.push(UnifiedFailure::of(account_id, &e)),
-        }
-    }
-    let merged = unified::merge(pages, limit);
+    let collected = collect_pages(results);
+    let merged = unified::merge(collected.pages, limit);
     Ok(UnifiedPage {
         messages: merged.messages,
         cursor: None,
-        failures,
-        total,
+        failures: collected.failures,
+        total: collected.total,
     })
 }
 
@@ -190,16 +249,16 @@ pub async fn search_all(
     let criteria = build_criteria(&query, &filters)?;
     let state = &*state;
     let accounts = state.accounts().await;
-    let results = fan_out(&accounts, |account| {
+    let results = fan_out(&accounts, |account, limit| {
         let id = account.id.clone();
         let criteria = criteria.clone();
-        let mapping = account.special_folders.clone();
+        let judge = state.judge(account);
         async move {
             state
-                .with_session(&id, |s| {
-                    let (id, criteria, mapping) = (id.clone(), criteria.clone(), mapping.clone());
+                .with_session_for(&id, limit, |s| {
+                    let (id, criteria, judge) = (id.clone(), criteria.clone(), judge.clone());
                     Box::pin(async move {
-                        imap::search_account(s, &id, scope, &criteria, MAX_RESULTS, &mapping).await
+                        imap::search_account(s, &id, scope, &criteria, MAX_RESULTS, &judge).await
                     })
                 })
                 .await
@@ -215,11 +274,9 @@ pub async fn search_all(
             Ok((hits, errors)) => {
                 total = hits.iter().fold(total, |t, h| t.saturating_add(h.found));
                 all_hits.extend(hits);
-                if !errors.is_empty() {
-                    failures.push(UnifiedFailure::of(
-                        account_id,
-                        &AppError::Refused(errors.join("; ")),
-                    ));
+                // One failure per account: the first folder's typed error.
+                if let Some(first) = errors.first() {
+                    failures.push(UnifiedFailure::of(account_id, first));
                 }
             }
             Err(e) => failures.push(UnifiedFailure::of(account_id, &e)),
@@ -242,15 +299,17 @@ pub async fn search_messages(
     query: String,
 ) -> AppResult<MessagePage> {
     let query = query.trim().to_string();
+    let judge = state.judge(&state.account(&account_id).await?);
     state
         .with_session(&account_id, |s| {
-            let folder = folder.clone();
-            let query = query.clone();
+            let (folder, query, judge) = (folder.clone(), query.clone(), judge.clone());
             Box::pin(async move {
                 if query.is_empty() {
-                    imap::list_messages(s, &folder, 0, SEARCH_LIMIT as u32).await
+                    let limit = SEARCH_LIMIT as u32;
+                    let slice = imap::list_slice(s, &folder, 0, limit, None, &judge).await?;
+                    Ok(slice.into_page(&folder, 0, limit).0)
                 } else {
-                    imap::search(s, &folder, &query, SEARCH_LIMIT).await
+                    imap::search(s, &folder, &query, SEARCH_LIMIT, &judge).await
                 }
             })
         })
@@ -268,40 +327,32 @@ pub async fn get_message(
     allow_remote_images: Option<bool>,
 ) -> AppResult<MessageDetail> {
     let allow = allow_remote_images.unwrap_or(false);
+    let account = state.account(&message.account_id).await?;
     let raw = state
         .with_session(&message.account_id, |s| {
             let message = message.clone();
             Box::pin(async move { imap::fetch_raw(s, &message, false).await })
         })
         .await?;
+    // The folder's role comes from the folders the account already holds, not
+    // from a LIST per open (the INBOX never is Junk, so it needs none).
+    let in_junk = !same_mailbox(&message.folder, unified::INBOX)
+        && imap::is_junk(&state.folders(&account).await?, &message.folder);
     // A trusted address only counts for a message its receiving server
-    // authenticated (dmarc=pass for the From domain); the list is never handed
-    // to the renderer as is. A settings file that cannot be read fails closed:
-    // images stay blocked.
-    let check = SenderCheck::from_headers(&raw, false, None);
+    // authenticated (dmarc=pass for the From domain, stated by the account's
+    // authserv-id), by the very verdict the listing used; the list is never
+    // handed to the renderer as is. A settings file that cannot be read fails
+    // closed: images stay blocked. Remote images never load in Junk.
+    let check = SenderCheck::from_headers(&raw, in_junk, account.authserv_id.as_deref());
     let honored = trusted.honored(&check).unwrap_or_else(|e| {
-        crate::logging::log(
+        crate::logging::log_error(
             &message.account_id,
-            "trusted-senders",
-            &format!("unavailable: {e}"),
+            crate::logging::Stage::TrustedSenders,
+            &e,
         );
         Vec::new()
     });
-    let mut detail = imap::parse_message(&raw, &message, allow, &honored)?;
-    // Remote images never load in Junk, trusted sender or not. The folder role
-    // is only looked up when images would otherwise be shown.
-    if detail.remote_images == crate::model::RemoteImages::Shown {
-        let mapping = state.account(&message.account_id).await?.special_folders;
-        let in_junk = state
-            .with_session(&message.account_id, |s| {
-                let (folder, mapping) = (message.folder.clone(), mapping.clone());
-                Box::pin(async move { imap::is_junk_folder(s, &folder, &mapping).await })
-            })
-            .await?;
-        if in_junk {
-            detail = imap::parse_message_in(&raw, &message, allow, &honored, true)?;
-        }
-    }
+    let detail = imap::parse_message(&raw, &message, allow, &honored, in_junk)?;
     // Reading marks the message seen on the server; the index mirrors that.
     note_index(&message.account_id, cache.opened(&message));
     Ok(detail)
@@ -318,7 +369,7 @@ pub async fn get_print_message(
             let message = message.clone();
             Box::pin(async move {
                 let raw = imap::fetch_raw(s, &message, true).await?;
-                imap::parse_message(&raw, &message, false, &[])
+                imap::parse_message(&raw, &message, false, &[], false)
             })
         })
         .await
@@ -331,19 +382,19 @@ pub async fn set_flag(
     state: State<'_, AppState>,
     cache: State<'_, CacheStore>,
     messages: Vec<MessageRef>,
-    flag: String,
+    flag: MessageFlag,
     enabled: bool,
 ) -> AppResult<()> {
     for (folder, uids) in group_by_folder(&messages) {
         state
             .with_session(&folder.account_id, |s| {
-                let (folder, uids, flag) = (folder.clone(), uids.clone(), flag.clone());
-                Box::pin(async move { imap::set_flag(s, &folder, &uids, &flag, enabled).await })
+                let (folder, uids) = (folder.clone(), uids.clone());
+                Box::pin(async move { imap::set_flag(s, &folder, &uids, flag, enabled).await })
             })
             .await?;
         note_index(
             &folder.account_id,
-            cache.set_flag(&folder, &uids, &flag, enabled),
+            cache.set_flag(&folder, &uids, flag, enabled),
         );
     }
     Ok(())
@@ -372,14 +423,14 @@ pub async fn run_toast_action(
             state
                 .with_session(&target.account_id, |s| {
                     let folder = folder.clone();
-                    Box::pin(
-                        async move { imap::set_flag(s, &folder, &[uid], "flagged", true).await },
-                    )
+                    Box::pin(async move {
+                        imap::set_flag(s, &folder, &[uid], MessageFlag::Flagged, true).await
+                    })
                 })
                 .await?;
             note_index(
                 &target.account_id,
-                cache.set_flag(&folder, &[uid], "flagged", true),
+                cache.set_flag(&folder, &[uid], MessageFlag::Flagged, true),
             );
             Ok(())
         }
@@ -391,25 +442,22 @@ pub async fn run_toast_action(
                     let (folder, mapping) = (folder.clone(), mapping.clone());
                     Box::pin(async move {
                         let folders = imap::list_folders_mapped(s, &mapping).await?;
-                        let trash = folders
-                            .iter()
-                            .find(|f| f.role.as_deref() == Some("trash") && f.selectable)
-                            .map(|f| f.path.clone())
-                            .ok_or_else(|| AppError::SpecialFolderMissing("trash".into()))?;
-                        if trash == folder.folder {
-                            return Err(AppError::Refused(
-                                "The message is already in the Trash".into(),
-                            ));
+                        // The same plan as the delete command; here a message already in Trash is refused.
+                        match imap::delete_plan(&folders, &folder.folder)? {
+                            imap::DeletePlan::ExpungeInPlace => Err(AppError::rejected(
+                                invalid::MESSAGE_IN_TRASH,
+                                "The message is already in the Trash",
+                            )),
+                            imap::DeletePlan::MoveTo(trash) => imap::move_messages(
+                                s,
+                                &folder,
+                                &[uid],
+                                &trash,
+                                imap::MovePolicy::NativeOnly,
+                            )
+                            .await
+                            .map_err(AppError::from),
                         }
-                        imap::move_messages(
-                            s,
-                            &folder,
-                            &[uid],
-                            &trash,
-                            imap::MovePolicy::NativeOnly,
-                        )
-                        .await
-                        .map_err(AppError::from)
                     })
                 })
                 .await?;
@@ -464,7 +512,6 @@ pub async fn move_across_accounts(
     target_folder: String,
 ) -> AppResult<Vec<MoveResult>> {
     use cross_move::MoveStatus;
-    const LOST: &str = "not attempted because the connection was lost";
     let (source, uids) = one_folder(&messages)?;
     imap::ensure_source_not_contested(
         &state.account(&source.account_id).await?.special_folders,
@@ -478,7 +525,7 @@ pub async fn move_across_accounts(
     }
     let mut results: Vec<MoveResult> = Vec::with_capacity(uids.len());
     // Why the rest of the batch was not attempted, once something stops it.
-    let mut stopped: Option<&str> = None;
+    let mut stopped: Option<Cause> = None;
     for &uid in &uids {
         let read = state
             .with_session(&source.account_id, |s| {
@@ -490,12 +537,8 @@ pub async fn move_across_accounts(
             Ok(message) => message,
             Err(e) => {
                 results.push(cross_move::failed_read(uid, &e));
-                match e {
-                    AppError::Network(_) => stopped = Some(LOST),
-                    AppError::StaleFolder => stopped = Some(cross_move::STALE_FOLDER),
-                    _ => {}
-                }
-                if stopped.is_some() {
+                if matches!(e, AppError::Network(_) | AppError::StaleFolder) {
+                    stopped = Some(cross_move::not_attempted(&e));
                     break;
                 }
                 continue;
@@ -510,7 +553,7 @@ pub async fn move_across_accounts(
         if let Err(e) = stored {
             results.push(cross_move::failed(uid, &e));
             if matches!(e, AppError::Network(_)) {
-                stopped = Some(LOST);
+                stopped = Some(cross_move::not_attempted(&e));
                 break;
             }
             continue;
@@ -521,14 +564,17 @@ pub async fn move_across_accounts(
                 Box::pin(async move { cross_move::remove_source(s, &folder, uid).await })
             })
             .await;
-        let broken = matches!(removal, Err(AppError::Network(_)));
+        let broken = match &removal {
+            Err(e @ AppError::Network(_)) => Some(cross_move::not_attempted(e)),
+            _ => None,
+        };
         let result = cross_move::after_removal(uid, removal);
         if result.status == MoveStatus::Moved {
             note_index(&source.account_id, cache.forget_messages(&source, &[uid]));
         }
         results.push(result);
-        if broken {
-            stopped = Some(LOST);
+        if broken.is_some() {
+            stopped = broken;
             break;
         }
     }
@@ -537,7 +583,7 @@ pub async fn move_across_accounts(
             results.push(MoveResult {
                 uid,
                 status: MoveStatus::Failed,
-                reason: Some(why.into()),
+                reason: Some(why.clone()),
             });
         }
     }
@@ -615,6 +661,29 @@ mod tests {
     }
 
     #[test]
+    fn per_account_outcomes_become_pages_typed_failures_and_learned_ids() {
+        let answered = Fetched {
+            offset: 3,
+            total: 7,
+            uid_validity: Some(1),
+            messages: Vec::new(),
+            learned_authserv: Some("mx.mailhost.test".into()),
+        };
+        let collected = collect_pages(vec![
+            ("a".to_string(), Ok(answered)),
+            ("b".to_string(), Err(AppError::Timeout)),
+        ]);
+        assert_eq!(collected.pages.len(), 1);
+        assert_eq!((collected.pages[0].offset, collected.total), (3, 7));
+        assert_eq!(collected.failures.len(), 1);
+        assert_eq!(collected.failures[0].kind, crate::error::ErrorKind::Timeout);
+        assert_eq!(
+            collected.learned,
+            vec![("a".to_string(), "mx.mailhost.test".to_string())]
+        );
+    }
+
+    #[test]
     fn commands_that_need_one_folder_refuse_a_mix_or_nothing() {
         assert!(one_folder(&[]).is_err());
         assert!(one_folder(&[r("INBOX", 1, 1), r("Sent", 1, 2)]).is_err());
@@ -653,9 +722,9 @@ mod tests {
         );
         let at = r("INBOX", 1, 7);
         let shown_for = |raw: &str, in_junk: bool| {
-            let check = SenderCheck::from_headers(raw.as_bytes(), in_junk, None);
+            let check = SenderCheck::from_headers(raw.as_bytes(), in_junk, Some("mx.example.com"));
             let honored = store.honored(&check).unwrap();
-            imap::parse_message_in(raw.as_bytes(), &at, false, &honored, in_junk)
+            imap::parse_message(raw.as_bytes(), &at, false, &honored, in_junk)
                 .unwrap()
                 .remote_images
         };
@@ -667,7 +736,7 @@ mod tests {
     #[test]
     fn print_view_blocks_remote_images() {
         let raw = b"From: test@example.test\r\nSubject: fixture\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<img src=\"https://example.test/tracker\"><p>hello</p>";
-        let detail = imap::parse_message(raw, &r("INBOX", 1, 7), false, &[]).unwrap();
+        let detail = imap::parse_message(raw, &r("INBOX", 1, 7), false, &[], false).unwrap();
         assert!(!detail.html.contains("https://example.test/tracker"));
         assert!(detail.html.contains("hello"));
         // The detail carries the identity it was read under.

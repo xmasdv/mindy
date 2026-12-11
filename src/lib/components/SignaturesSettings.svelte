@@ -2,13 +2,14 @@
   import { tr } from "#lib/locale.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { api } from "#lib/api";
-  import { userMessage } from "#lib/errors";
+  import { imageFailureMessage, userMessage } from "#lib/errors";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { adoptCanonical, createAutosave, previewHtml, remoteImageUrls, SIGNATURE_MAX_HTML_BYTES, type AutosaveState } from "#lib/signatures";
   import type { Editor } from "@tiptap/core";
   import type { OptimizeSummary, Signature, SignatureDefaultKind } from "#lib/types";
   import { onDestroy, onMount } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import Modal from "./Modal.svelte";
@@ -45,7 +46,7 @@
   let error = $state<string | null>(null);
   let editorRef: Editor | null = null;
   /** Remote images that failed to embed while this sheet is open: not fetched again. */
-  let failedImages = new Set<string>();
+  let failedImages = new SvelteSet<string>();
   let imageProblems = $state<string[]>([]);
   let defaultError = $state<string | null>(null);
   let menu = $state<{ x: number; y: number; items: MenuItem[]; label: string } | null>(null);
@@ -77,7 +78,7 @@
     selectedId = saved.id;
     // What is still a link was not embedded: do not try it again in this session.
     for (const url of remoteImageUrls(saved.html)) failedImages.add(url);
-    imageProblems = (saved.imageFailures ?? []).map((f) => `${f.url ? `${f.url}: ` : ""}${f.reason}`);
+    imageProblems = (saved.imageFailures ?? []).map((f) => `${f.url ? `${f.url}: ` : ""}${imageFailureMessage(f)}`);
     // Continue from the canonical HTML (images embedded), so the next save never
     // downloads an image again or turns it back into its link. If the user typed
     // meanwhile, only the embedded images are merged into the current document.
@@ -100,7 +101,7 @@
     initialHtml = signature?.html ?? "<p></p>";
     saveState = "idle";
     error = null;
-    failedImages = new Set();
+    failedImages = new SvelteSet();
     imageProblems = [];
   }
 
@@ -175,8 +176,8 @@
       <span>{tr(`${optimizeSummary.embedded} images embedded, ${optimizeSummary.optimized} optimized, ${optimizeSummary.failed.length} failed.`, `${optimizeSummary.embedded} imágenes incrustadas, ${optimizeSummary.optimized} optimizadas, ${optimizeSummary.failed.length} con error.`)}</span>
       {#if optimizeSummary.failed.length}
         <ul>
-          {#each optimizeSummary.failed as f}
-            <li>{f.signature}{f.url ? ` — ${f.url}` : ""}: {f.reason}</li>
+          {#each optimizeSummary.failed as f (`${f.signature}\u0000${f.url}`)}
+            <li>{f.signature}{f.url ? ` — ${f.url}` : ""}: {imageFailureMessage(f)}</li>
           {/each}
         </ul>
       {/if}
@@ -195,6 +196,7 @@
             <button type="button" class="icon-btn" aria-haspopup="menu" aria-label={tr(`Actions for ${s.name}`, `Acciones para ${s.name}`)} onclick={(e) => openMenu(e, s)}><Icon name="more" size={16} /></button>
           </div>
           <button type="button" class="preview" tabindex="-1" aria-hidden="true" onclick={() => openSheet(s)}>
+            <!-- eslint-disable-next-line svelte/no-at-html-tags -- signatures are sanitized by the backend when saved, and previewHtml drops every remote image -->
             {@html previewHtml(s.html)}
           </button>
         </li>
@@ -262,7 +264,7 @@
         <div class="summary" role="status">
           <span>{tr("Some images could not be embedded; your text was saved.", "No se pudieron incrustar algunas imágenes; tu texto se guardó.")}</span>
           <ul>
-            {#each imageProblems as problem}
+            {#each imageProblems as problem, i (i)}
               <li>{problem}</li>
             {/each}
           </ul>

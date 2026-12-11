@@ -66,7 +66,10 @@ impl DefaultScope {
             None | Some("both") => Ok(Self::Both),
             Some("new") => Ok(Self::New),
             Some("reply") => Ok(Self::Reply),
-            Some(_) => Err(AppError::Invalid("Unknown signature default kind".into())),
+            Some(_) => Err(AppError::rejected(
+                invalid::SIGNATURE_DEFAULT_KIND,
+                "Unknown signature default kind",
+            )),
         }
     }
 }
@@ -455,9 +458,7 @@ fn image_sources(html: &str) -> std::collections::HashSet<String> {
 fn prepare_html(raw: &str) -> AppResult<(String, Vec<ImageFailure>)> {
     let (raw, mut dropped) = drop_oversized_images(raw)?;
     let (html, fit) = fit_images(sanitize_signature_html(&raw))
-        .ok_or_else(|| {
-            AppError::rejected(invalid::SIGNATURE_TOO_BIG, "Signature is too large")
-        })?;
+        .ok_or_else(|| AppError::rejected(invalid::SIGNATURE_TOO_BIG, "Signature is too large"))?;
     dropped.extend(fit);
     Ok((html, dropped))
 }
@@ -523,7 +524,7 @@ pub(crate) fn fit_images(clean: String) -> Option<(String, Vec<ImageFailure>)> {
 }
 
 fn not_found() -> AppError {
-    AppError::NotFound("signature".into())
+    AppError::rejected(invalid::SIGNATURE_NOT_FOUND, "Signature not found")
 }
 
 #[cfg(test)]
@@ -870,12 +871,12 @@ mod tests {
             ),
             (
                 store.save(sig("missing", "A", "<p>x</p>")).map(|_| ()),
-                "Not found: signature",
+                "Signature not found",
             ),
-            (store.delete("missing"), "Not found: signature"),
+            (store.delete("missing"), "Signature not found"),
             (
                 store.set_default("acc1", Some("missing")),
-                "Not found: signature",
+                "Signature not found",
             ),
         ];
         for (result, message) in cases {
@@ -949,7 +950,7 @@ mod tests {
                 .set_default_for("acc1", Some("missing"), DefaultScope::Reply)
                 .unwrap_err()
                 .to_string(),
-            "Not found: signature"
+            "Signature not found"
         );
         assert_eq!(file(&dir), before);
         assert!(DefaultScope::parse(Some("other")).is_err());

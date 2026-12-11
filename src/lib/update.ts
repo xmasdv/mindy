@@ -1,7 +1,10 @@
+import type { ErrorReason } from "./errors";
+
 export type UpdateState =
   | { status: "unconfigured" | "idle" | "checking" | "current" | "installing" | "installed" }
   | { status: "available"; version: string }
-  | { status: "error"; message: string };
+  /** The step that failed (`detail` "check" or "install"); the interface words it (errors.ts). */
+  | { status: "error"; error: ErrorReason };
 
 type UpdateAdapter = {
   configured: boolean;
@@ -16,8 +19,9 @@ export function createUpdater(adapter: UpdateAdapter, onChange: (state: UpdateSt
     state = next;
     onChange(next);
   }
-  function failure(error: unknown) {
-    setState({ status: "error", message: error instanceof Error ? error.message : String(error) });
+  // The updater plugin throws plain strings, so only the step that failed is known: never its text.
+  function failure(step: "check" | "install") {
+    setState({ status: "error", error: { kind: "update_failed", detail: step } });
   }
   return {
     get state() { return state; },
@@ -27,7 +31,7 @@ export function createUpdater(adapter: UpdateAdapter, onChange: (state: UpdateSt
       try {
         const update = await adapter.check();
         setState(update ? { status: "available", version: update.version } : { status: "current" });
-      } catch (error) { failure(error); }
+      } catch { failure("check"); }
     },
     async install() {
       if (state.status !== "available") return;
@@ -35,7 +39,7 @@ export function createUpdater(adapter: UpdateAdapter, onChange: (state: UpdateSt
       try {
         await adapter.install();
         setState({ status: "installed" });
-      } catch (error) { failure(error); }
+      } catch { failure("install"); }
     },
   };
 }

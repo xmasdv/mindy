@@ -98,11 +98,18 @@ pub mod invalid {
     pub const SIGNATURE_NOT_FOUND: &str = "signature_not_found";
     pub const SIGNATURE_DEFAULT_KIND: &str = "signature_default_kind";
     pub const LANGUAGE_UNSUPPORTED: &str = "language_unsupported";
+    pub const IMAGE_UNREADABLE: &str = "image_unreadable";
+    pub const IMAGE_TOO_BIG: &str = "image_too_big";
+    pub const IMAGE_UNSUPPORTED: &str = "image_unsupported";
+    pub const SAVE_LOCATION: &str = "save_location";
+    pub const OPEN_FAILED: &str = "open_failed";
+    pub const NOTIFICATION_FAILED: &str = "notification_failed";
 }
 
 /// Detail codes of `not_found` errors: what no longer exists.
 pub mod not_found {
     pub const MESSAGE: &str = "message";
+    pub const IDENTITY: &str = "identity";
 }
 
 /// Detail codes that qualify a [`Cause`](super::Cause) beyond its kind.
@@ -453,7 +460,8 @@ mod tests {
 
     #[test]
     fn app_error_serializes_kind_detail_and_english_message() {
-        let json = serde_json::to_value(AppError::SpecialFolderMissing(SpecialRole::Trash)).unwrap();
+        let json =
+            serde_json::to_value(AppError::SpecialFolderMissing(SpecialRole::Trash)).unwrap();
         assert_eq!(
             json,
             serde_json::json!({ "kind": "special_folder_missing", "detail": "trash", "message": "No trash folder is known for this account" })
@@ -539,7 +547,8 @@ mod tests {
         let json = serde_json::to_value(AppError::NotFound(not_found::MESSAGE)).unwrap();
         assert_eq!(json["detail"], "message");
         // A size sentence is a diagnostic for the log, not a detail.
-        let json = serde_json::to_value(AppError::TooLarge("This message is 60 MB".into())).unwrap();
+        let json =
+            serde_json::to_value(AppError::TooLarge("This message is 60 MB".into())).unwrap();
         assert!(json.get("detail").is_none());
     }
 
@@ -556,7 +565,9 @@ mod tests {
             serde_json::json!({ "kind": "stale_folder" })
         );
         assert_eq!(
-            Cause::new(ErrorKind::Network, detail::NOT_ATTEMPTED).detail.as_deref(),
+            Cause::new(ErrorKind::Network, detail::NOT_ATTEMPTED)
+                .detail
+                .as_deref(),
             Some("not_attempted")
         );
     }

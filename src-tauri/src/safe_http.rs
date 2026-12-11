@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use image::ImageFormat;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, NetCause};
 
 /// Which hosts a fetch may contact, checked before any DNS resolution.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,7 +160,7 @@ fn refused(message: impl Into<String>) -> AppError {
 
 /// The one place this module builds a connection failure.
 fn network(message: impl Into<String>) -> AppError {
-    AppError::Network(message.into())
+    AppError::network(NetCause::Other, message)
 }
 
 // ---------------------------------------------------------------------------
@@ -349,6 +349,11 @@ fn too_large(max: usize) -> AppError {
 fn request_error(e: reqwest::Error) -> AppError {
     if e.is_timeout() {
         AppError::Timeout
+    } else if e.is_connect() {
+        AppError::network(
+            NetCause::Refused,
+            format!("could not connect: {}", e.without_url()),
+        )
     } else {
         network(format!("could not download: {}", e.without_url()))
     }
@@ -655,7 +660,8 @@ mod tests {
     /// The diagnostic text of a refusal, without the variant prefix.
     fn reason(error: &AppError) -> String {
         match error {
-            AppError::Network(m) | AppError::TooLarge(m) | AppError::Refused(m) => m.clone(),
+            AppError::Network(net) => net.message.clone(),
+            AppError::TooLarge(m) | AppError::Refused(m) => m.clone(),
             AppError::Timeout => "timed out".to_string(),
             other => other.to_string(),
         }

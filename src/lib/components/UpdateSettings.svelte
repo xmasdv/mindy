@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
   import { onMount } from "svelte";
+  import { userMessage } from "#lib/errors";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { updates, subscribeUpdates } from "#lib/update-client";
   import type { UpdateState } from "#lib/update";
@@ -28,7 +29,7 @@
   {:else if updateState.status === "installed"}
     <p>{tr("Update installed. Restart Mindy if it did not restart automatically.", "Actualización instalada. Reinicia Mindy si no se reinició automáticamente.")}</p>
   {:else if updateState.status === "error"}
-    <p role="alert">{tr("Update failed:", "No se pudo actualizar:")} {updateState.message}</p>
+    <p role="alert">{userMessage(updateState.error)}</p>
   {/if}
   <button class="btn" type="button" onclick={() => void updates.check()} disabled={updateState.status === "unconfigured" || updateState.status === "checking" || updateState.status === "installing"}>{tr("Check for updates", "Buscar actualizaciones")}</button>
 </section>

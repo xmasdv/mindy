@@ -24,7 +24,7 @@ pub struct Identity {
 
 /// The identity (by id) is not one of the account's.
 fn not_found() -> AppError {
-    AppError::NotFound("identity".into())
+    AppError::rejected(invalid::IDENTITY_NOT_FOUND, "Identity not found")
 }
 
 /// Validates settings both when saved and when used to construct a message.
@@ -140,10 +140,7 @@ impl IdentityStore {
     pub fn delete(&self, account_id: &str, id: &str) -> AppResult<()> {
         let _guard = crate::state::lock(&self.lock);
         let mut data = self.read()?;
-        let identities = data
-            .accounts
-            .get_mut(account_id)
-            .ok_or_else(not_found)?;
+        let identities = data.accounts.get_mut(account_id).ok_or_else(not_found)?;
         let index = identities
             .iter()
             .position(|i| i.id == id)
@@ -196,11 +193,11 @@ mod tests {
         assert_eq!(store.resolve("a", None).unwrap(), None);
         assert_eq!(
             store.resolve("b", Some(&saved.id)).unwrap_err().to_string(),
-            "Not found: identity"
+            "Identity not found"
         );
         assert_eq!(
             store.resolve("a", Some("missing")).unwrap_err().to_string(),
-            "Not found: identity"
+            "Identity not found"
         );
         assert!(store.delete("b", &saved.id).is_err());
         store.delete("a", &saved.id).unwrap();

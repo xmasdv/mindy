@@ -1,21 +1,17 @@
 <script lang="ts">
   import { tr } from "#lib/locale.svelte";
   import { theme } from "#lib/theme.svelte";
-  import { getTheme, SYSTEM_LABEL, THEMES, type ThemePref } from "#lib/themes";
+  import { SYSTEM_LABEL, THEMES, type Scheme, type ThemePref } from "#lib/themes";
   import Card from "./settings/Card.svelte";
   import Row from "./settings/Row.svelte";
   import ViewSettings from "./ViewSettings.svelte";
 
-  // "System" previews the plain light/dark pair from the registry.
-  const lightSwatch = getTheme("light")!.swatch;
-  const darkSwatch = getTheme("dark")!.swatch;
-  const systemBackground = `linear-gradient(135deg, ${lightSwatch[0]} 50%, ${darkSwatch[0]} 50%)`;
-  const systemAccent = lightSwatch[1];
-
-  // One swatch card per registry entry, plus "System" (follows Windows).
-  const options = $derived<{ value: ThemePref; label: string; swatch: [string, string] | null }[]>([
-    { value: "system", label: tr(SYSTEM_LABEL.en, SYSTEM_LABEL.es), swatch: null },
-    ...THEMES.map((t) => ({ value: t.id as ThemePref, label: tr(t.label.en, t.label.es), swatch: [...t.swatch] as [string, string] })),
+  // One swatch card per registry entry, plus "System" (the plain light and dark themes side by side).
+  // A swatch scopes its theme to its own element (data-theme + data-palette) and reads that theme's tokens.
+  interface Swatch { scheme: Scheme; palette: string }
+  const options = $derived<{ value: ThemePref; label: string; swatches: Swatch[] }[]>([
+    { value: "system", label: tr(SYSTEM_LABEL.en, SYSTEM_LABEL.es), swatches: [{ scheme: "light", palette: "light" }, { scheme: "dark", palette: "dark" }] },
+    ...THEMES.map((t) => ({ value: t.id as ThemePref, label: tr(t.label.en, t.label.es), swatches: [{ scheme: t.scheme, palette: t.id }] })),
   ]);
 </script>
 
@@ -25,8 +21,10 @@
       {#each options as o (o.value)}
         <label class={["card", theme.pref === o.value && "selected"]}>
           <input type="radio" name="theme" value={o.value} checked={theme.pref === o.value} onchange={() => theme.set(o.value)} />
-          <span class="sw" aria-hidden="true" style:background={o.swatch ? o.swatch[0] : systemBackground}>
-            <i style:background={o.swatch ? o.swatch[1] : systemAccent}></i>
+          <span class="sw" aria-hidden="true">
+            {#each o.swatches as s (s.palette)}
+              <span class="half" data-theme={s.scheme} data-palette={s.palette}><i></i></span>
+            {/each}
           </span>
           <span class="name">{o.label}</span>
         </label>
@@ -76,19 +74,25 @@
     outline-offset: 2px;
   }
   .sw {
-    display: block;
-    position: relative;
+    display: flex;
     height: 36px;
+    overflow: hidden;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-sm);
   }
-  .sw i {
+  .half {
+    flex: 1;
+    position: relative;
+    background: var(--surface-base);
+  }
+  .half i {
     position: absolute;
     right: 6px;
     bottom: 6px;
     width: 16px;
     height: 8px;
     border-radius: 2px;
+    background: var(--action-primary);
   }
   .name {
     text-align: center;

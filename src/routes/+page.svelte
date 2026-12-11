@@ -133,7 +133,7 @@
     if (!modified) {
       const onControl = !!target?.closest?.("button, a, summary, [role=slider]");
       const activation = match.id === "open" || (onControl && event.key.startsWith("Arrow"));
-      if (target?.closest?.("[role=menu]") || (onControl && activation)) return;
+      if (modals.menuOpen || (onControl && activation)) return;
     }
     // Never let the WebView act on Ctrl+R (reload), Ctrl+F (find), Ctrl+N (new window), F5, …
     if (modified || match.run) event.preventDefault();
@@ -161,17 +161,17 @@
         if (mail.current || mail.unified) void mail.refresh();
         break;
       case "toggleRead":
-        if (cursor !== null) void mail.toggleRead(cursor);
+        if (cursor !== null) void mail.toggleRead(actionRows(cursor, mail.selected));
         break;
       case "markRead":
       case "markUnread":
-        if (cursor !== null) void mail.setSeen(actionRows(cursor, mail.selectedRows), match.id === "markRead");
+        if (cursor !== null) void mail.setSeen(actionRows(cursor, mail.selected), match.id === "markRead");
         break;
       case "toggleStar":
-        if (cursor !== null) void mail.toggleFlagged(actionRows(cursor, mail.selectedRows));
+        if (cursor !== null) void mail.toggleFlagged(actionRows(cursor, mail.selected));
         break;
       case "archive":
-        if (cursor !== null) void mail.moveToSpecial("archive", actionRows(cursor, mail.selectedRows));
+        if (cursor !== null) void mail.moveToSpecial("archive", actionRows(cursor, mail.selected));
         break;
       case "move":
         // The message list opens its "Move to…" menu on the cursor row.
@@ -181,7 +181,7 @@
         if (mail.cursorKey !== null) mail.selectRow(mail.cursorKey, true, false);
         break;
       case "delete":
-        if (cursor !== null) mail.requestDelete(cursor);
+        if (cursor !== null) void mail.requestDelete(actionRows(cursor, mail.selected));
         break;
       case "next":
         mail.moveCursor(1);
@@ -211,8 +211,7 @@
 {:else}
   <div class="shell" style:grid-template-columns={gridColumns} style:grid-template-rows={gridRows}>
     <div class="slot" style:grid-column="1" style:grid-row="1 / -1"><Sidebar {rail} collapsible={narrow} ontoggle={() => (navOpen = !navOpen)} /></div>
-    <!-- Focusable window splitter (ARIA separator pattern). -->
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- a focusable window splitter (ARIA separator pattern): arrow keys resize, the pointer drags -->
     <div
       class={["splitter", rail && "off"]}
       role="separator"
@@ -229,7 +228,7 @@
     ></div>
     <div class="slot" style:grid-column="3" style:grid-row="1" style:display={showList ? null : "none"}><MessageList bind:searchInput /></div>
     {#if view.pane === "right"}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- a focusable window splitter (ARIA separator pattern): arrow keys resize, the pointer drags -->
     <div
       class="splitter"
       style:grid-column="4"

@@ -318,12 +318,15 @@ mod tests {
         let dir = TempDir::new();
         let store = AccountStore::new(&dir.0);
         let mut chosen = account("a1", "ana@example.com");
-        assert!(chosen.special_folders.set(crate::model::SpecialRole::Trash, Some("Basura".into())));
         assert!(
             chosen
                 .special_folders
-                .set(crate::model::SpecialRole::Archive, Some("Archivo/2024".into()))
+                .set(crate::model::SpecialRole::Trash, Some("Basura".into()))
         );
+        assert!(chosen.special_folders.set(
+            crate::model::SpecialRole::Archive,
+            Some("Archivo/2024".into())
+        ));
         store.save(std::slice::from_ref(&chosen)).unwrap();
         let raw = std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap();
         assert!(

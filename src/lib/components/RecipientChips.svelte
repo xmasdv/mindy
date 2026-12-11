@@ -61,7 +61,7 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- svelte-ignore a11y_no_static_element_interactions -- the wrapper only delegates input and key events of the real fields inside it (chips editor) -->
 <div class="chips" {oninput} {onkeydown} onfocusout={() => commit()}>
   {#each chips as chip, i (chip + i)}
     {@const p = parts(chip)}

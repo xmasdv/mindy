@@ -10,7 +10,7 @@ use crate::error::{AppError, AppResult, invalid};
 use crate::imap;
 use crate::message_ref::FolderRef;
 use crate::model::{
-    Folder, FolderSnapshot, FolderStatus, SPECIAL_ROLES, SpecialFolders, SpecialFoldersInfo,
+    Folder, FolderSnapshot, FolderStatus, SpecialFolders, SpecialFoldersInfo, SpecialRole,
 };
 use crate::state::AppState;
 
@@ -23,12 +23,15 @@ pub async fn list_folders(
     account_id: String,
 ) -> AppResult<Vec<Folder>> {
     let mapping = state.account(&account_id).await?.special_folders;
-    state
+    let folders = state
         .with_session(&account_id, |s| {
             let mapping = mapping.clone();
             Box::pin(async move { imap::list_folders_mapped(s, &mapping).await })
         })
-        .await
+        .await?;
+    // What reading a message later judges its folder by (Junk or not).
+    state.remember_folders(&account_id, &folders);
+    Ok(folders)
 }
 
 /// The saved manual special-folder mapping and what automatic detection finds
@@ -43,10 +46,8 @@ pub async fn get_special_folders(
         .with_session(&account_id, |s| Box::pin(imap::list_folders(s)))
         .await?;
     let mut detected = SpecialFolders::default();
-    for role in SPECIAL_ROLES {
-        let found = folders
-            .iter()
-            .find(|f| f.role.as_deref() == Some(role) && f.selectable);
+    for role in SpecialRole::MAPPABLE {
+        let found = imap::by_role(&folders, role);
         detected.set(role, found.map(|f| f.path.clone()));
     }
     Ok(SpecialFoldersInfo { mapping, detected })
@@ -66,11 +67,11 @@ pub async fn set_special_folders(
         let folders = state
             .with_session(&account_id, |s| Box::pin(imap::list_folders(s)))
             .await?;
-        for role in SPECIAL_ROLES {
+        for role in SpecialRole::MAPPABLE {
             if let Some(path) = mapping.get(role)
                 && !folders
                     .iter()
-                    .any(|f| f.path == path && f.selectable && f.role.as_deref() != Some("inbox"))
+                    .any(|f| f.path == path && f.selectable && f.role != Some(SpecialRole::Inbox))
             {
                 return Err(AppError::rejected(
                     invalid::SPECIAL_FOLDER_UNKNOWN,
@@ -89,7 +90,7 @@ pub async fn create_folder(
     name: String,
 ) -> AppResult<()> {
     let mapping = state.account(&account_id).await?.special_folders;
-    state
+    let result = state
         .with_session_once(&account_id, |s| {
             let (name, mapping) = (name.clone(), mapping.clone());
             Box::pin(async move {
@@ -101,7 +102,10 @@ pub async fn create_folder(
                 .await
             })
         })
-        .await
+        .await;
+    // Folders were created, renamed or removed: the roles are read again.
+    state.forget_folders(&account_id);
+    result
 }
 
 #[tauri::command]
@@ -112,7 +116,7 @@ pub async fn rename_folder(
     name: String,
 ) -> AppResult<()> {
     let mapping = state.account(&account_id).await?.special_folders;
-    state
+    let result = state
         .with_session_once(&account_id, |s| {
             let (folder, name, mapping) = (folder.clone(), name.clone(), mapping.clone());
             Box::pin(async move {
@@ -124,7 +128,10 @@ pub async fn rename_folder(
                 .await
             })
         })
-        .await
+        .await;
+    // Folders were created, renamed or removed: the roles are read again.
+    state.forget_folders(&account_id);
+    result
 }
 
 #[tauri::command]
@@ -134,7 +141,7 @@ pub async fn delete_folder(
     folder: String,
 ) -> AppResult<()> {
     let mapping = state.account(&account_id).await?.special_folders;
-    state
+    let result = state
         .with_session_once(&account_id, |s| {
             let (folder, mapping) = (folder.clone(), mapping.clone());
             Box::pin(async move {
@@ -146,7 +153,10 @@ pub async fn delete_folder(
                 .await
             })
         })
-        .await
+        .await;
+    // Folders were created, renamed or removed: the roles are read again.
+    state.forget_folders(&account_id);
+    result
 }
 
 #[tauri::command]
@@ -157,14 +167,17 @@ pub async fn move_folder(
     parent: Option<String>,
 ) -> AppResult<()> {
     let mapping = state.account(&account_id).await?.special_folders;
-    state
+    let result = state
         .with_session_once(&account_id, |s| {
             let (folder, parent, mapping) = (folder.clone(), parent.clone(), mapping.clone());
             Box::pin(
                 async move { imap::move_folder(s, &folder, parent.as_deref(), &mapping).await },
             )
         })
-        .await
+        .await;
+    // Folders were created, renamed or removed: the roles are read again.
+    state.forget_folders(&account_id);
+    result
 }
 
 /// What the "empty folder" confirmation is bound to: the message count, the
@@ -202,11 +215,16 @@ pub async fn empty_folder(
         .await
 }
 
-/// Marks every unread message of the folder (at the generation the user saw) as read.
+/// Marks every unread message of the named folder as read. It names the folder
+/// and no generation: it only touches messages that are unread at that moment.
 #[tauri::command]
-pub async fn mark_folder_read(state: State<'_, AppState>, folder: FolderRef) -> AppResult<u32> {
+pub async fn mark_folder_read(
+    state: State<'_, AppState>,
+    account_id: String,
+    folder: String,
+) -> AppResult<u32> {
     state
-        .with_session_for(&folder.account_id, BULK_TIMEOUT, |s| {
+        .with_session_for(&account_id, BULK_TIMEOUT, |s| {
             let folder = folder.clone();
             Box::pin(async move { imap::mark_folder_read(s, &folder).await })
         })

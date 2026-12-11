@@ -7,7 +7,6 @@ import { sveltekit } from "@sveltejs/kit/vite";
 import { svelteTesting } from "@testing-library/svelte/vite";
 import adapter from "@sveltejs/adapter-static";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
-// @ts-ignore -- node types exist only when a dev dependency pulls in @types/node
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 

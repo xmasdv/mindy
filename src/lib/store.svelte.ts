@@ -7,6 +7,8 @@
 // identified by `ref: MessageRef` (see mail/rows.ts); selection, cursor, the open message, the
 // context menu, the drag gesture and the delete prompt all hold row ids derived from refs.
 import { api } from "./api";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
+import { indexMap } from "./selection";
 import { createBadgeSync } from "./taskbar-badge";
 import type { QuickFilter, ReadingSettings } from "./list-actions";
 import type { ComposeDraft } from "./format";
@@ -18,9 +20,9 @@ import type {
   FolderSnapshot,
   FolderStatus,
   ForwardAttachments,
+  ListRow,
   MessageDetail,
   MessageRef,
-  MessageSummary,
   OptimizeSummary,
   SavedSignature,
   SearchFilters,
@@ -41,10 +43,9 @@ import * as drag from "./mail/drag";
 import * as list from "./mail/list";
 import * as prefs from "./mail/prefs";
 import * as reader from "./mail/reader";
-import { rowKey } from "./mail/rows";
 import * as selection from "./mail/selection";
 import * as signatures from "./mail/signatures";
-import type { Group } from "./mail/rows";
+import { rowAccountId, rowFolderName, type Group } from "./mail/rows";
 
 export type UnifiedView = "all" | "unseen" | "flagged" | "search";
 
@@ -84,7 +85,7 @@ class MailStore {
   recipientMemory = $state<Record<string, Address[]>>({});
 
   // ---- The list on screen. Rows carry `ref`; ids are row keys (interned refKeys). ----
-  messages = $state<MessageSummary[]>([]);
+  messages = $state<ListRow[]>([]);
   total = $state(0);
   page = $state(0);
   listLoading = $state(false);
@@ -97,16 +98,17 @@ class MailStore {
   /** Quick filter over the loaded list only (client-side); reset whenever the folder changes. */
   quickFilter = $state<QuickFilter>("all");
 
-  /** Selected rows, the range anchor and the keyboard cursor (row keys). */
-  selectedRows = $state<number[]>([]);
-  selectionAnchor = $state<number | null>(null);
-  cursorKey = $state<number | null>(null);
+  /** Selected rows (a Set of row ids, replaced as a whole on every change), the range anchor and the keyboard cursor. */
+  selected = $state<ReadonlySet<string>>(new SvelteSet<string>());
+  selectionAnchor = $state<string | null>(null);
+  cursorKey = $state<string | null>(null);
   batchBusy = $state(false);
   specialBusy = $state(false);
-  /** The context menu: where it opened and the rows it acts on. Closed when any of them leaves the list. */
-  menu = $state<{ x: number; y: number; rows: number[] } | null>(null);
-  /** Ctrl+Shift+V: a request for the list to open "Move to…" on a row. */
-  moveMenuRequest = $state<{ row: number } | null>(null);
+  /**
+   * The context menu: where it opened (`at`; null anchors it to its first row, as the keyboard does) and the
+   * rows it acts on. Closed when any of them leaves the list.
+   */
+  menu = $state<{ at: { x: number; y: number } | null; rows: string[] } | null>(null);
   /** The "delete permanently" prompt: the exact refs (grouped by folder generation). Dropped when any leaves the list. */
   pending = $state<actions.PendingDelete | null>(null);
 
@@ -114,12 +116,12 @@ class MailStore {
   specialDialog = $state<{ accountId: string; focus: SpecialRole | null; asking: boolean; resolve: ((saved: boolean) => void) | null } | null>(null);
 
   /** Pointer drag: the rows being dragged (keys), the folder under the cursor, and the armed gesture (refs). */
-  dragRows = $state<number[]>([]);
+  dragRows = $state<string[]>([]);
   dragHover = $state<Location | null>(null);
   gesture: drag.Gesture | null = null;
 
   // ---- The reader. ----
-  openKey = $state<number | null>(null);
+  openKey = $state<string | null>(null);
   /** The ref of the open message (set when it opens; the detail carries the same ref). */
   openRef = $state<MessageRef | null>(null);
   detail = $state<MessageDetail | null>(null);
@@ -127,7 +129,7 @@ class MailStore {
   detailError = $state<string | null>(null);
   trustedSenders = $state<string[]>([]);
   /** In-memory only; keyed by `refKey(ref)`, each detail carries its ref. */
-  detailCache = new Map<string, MessageDetail>();
+  detailCache = new SvelteMap<string, MessageDetail>();
   detailToken = 0;
   readTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -173,7 +175,7 @@ class MailStore {
 
   /** Rows from the local index that the server list has not replaced yet: display-only. */
   get displayOnly() {
-    return this.messages.some((m) => m.cached);
+    return this.messages.some((m) => m.state === "display" && m.source === "index");
   }
 
   get hasMore() {
@@ -182,9 +184,11 @@ class MailStore {
     return this.unified ? this.unifiedCursor !== null : this.messages.length < this.total;
   }
 
-  get visibleMessages(): MessageSummary[] {
-    return selection.visibleMessages(this);
-  }
+  /** The list after the quick filter, and the position of every row in it (computed once per change, not per row). */
+  visibleMessages = $derived.by(() => selection.visibleMessages(this));
+  visibleIndex = $derived(indexMap(this.visibleMessages.map((m) => m.id)));
+  /** Position of every loaded row by id. */
+  private rowIndex = $derived(indexMap(this.messages.map((m) => m.id)));
 
   /** The location messages are read from: the open message's, else the open folder. */
   get activeLocation(): Location | null {
@@ -227,23 +231,19 @@ class MailStore {
     this.badgeSync.update(this.unifiedUnseen, this.taskbarBadge);
   }
 
-  /** Row key of a list item (its interned ref). */
-  rowId(m: MessageSummary) {
-    return rowKey(m);
-  }
-
-  /** Finds a list item by row key. */
-  find(key: number | null) {
-    return key === null ? undefined : this.messages.find((m) => rowKey(m) === key);
+  /** Finds a list row by id (its `refKey`). */
+  find(id: string | null): ListRow | undefined {
+    const i = id === null ? undefined : this.rowIndex.get(id);
+    return i === undefined ? undefined : this.messages[i];
   }
 
   /** The single account all given rows belong to, or null. */
-  rowsAccount(keys: number[]): string | null {
+  rowsAccount(keys: string[]): string | null {
     return selection.rowsAccount(this, keys);
   }
 
   get selectionAccount(): string | null {
-    return this.rowsAccount(this.selectedRows);
+    return this.rowsAccount([...this.selected]);
   }
 
   /** The resolved role of a loaded folder (null when it has none or is not loaded). */
@@ -252,13 +252,13 @@ class MailStore {
   }
 
   /** The folder role of a list row. */
-  roleOfRow(key: number | null): string | null {
-    const ref = this.find(key)?.ref;
-    return ref ? this.folderRole(ref.accountId, ref.folder) : null;
+  roleOfRow(key: string | null): string | null {
+    const row = this.find(key);
+    return row ? this.folderRole(rowAccountId(row), rowFolderName(row)) : null;
   }
 
   /** Rows waiting for the delete confirmation. */
-  get pendingDelete(): number[] | null {
+  get pendingDelete(): string[] | null {
     return this.pending ? this.pending.groups.flatMap((g: Group) => g.keys) : null;
   }
 
@@ -270,7 +270,7 @@ class MailStore {
 
   init() { return accounts.init(this); }
   refreshStatus(accountId: string, paths?: string[]) { return accounts.refreshStatus(this, accountId, paths); }
-  rememberRecipients(accountId: string, messages: (MessageSummary | MessageDetail)[]) { accounts.rememberRecipients(this, accountId, messages); }
+  rememberRecipients(accountId: string, messages: Parameters<typeof accounts.rememberRecipients>[2]) { accounts.rememberRecipients(this, accountId, messages); }
   watcherStatus(event: WatcherStatusEvent) { accounts.watcherStatus(this, event); }
   loadAccounts() { return accounts.loadAccounts(this); }
   expandAndOpenInbox(accountId: string) { return accounts.expandAndOpenInbox(this, accountId); }
@@ -320,16 +320,16 @@ class MailStore {
   setQuickFilter(filter: QuickFilter) { selection.setQuickFilter(this, filter); }
   selectAllVisible() { selection.selectAllVisible(this); }
   clearSelection() { selection.clearSelection(this); }
-  selectRow(key: number, toggle: boolean, range: boolean) { selection.selectRow(this, key, toggle, range); }
-  clickRow(key: number, toggle: boolean, range: boolean) { selection.clickRow(this, key, toggle, range); }
+  selectRow(key: string, toggle: boolean, range: boolean) { selection.selectRow(this, key, toggle, range); }
+  clickRow(key: string, toggle: boolean, range: boolean) { selection.clickRow(this, key, toggle, range); }
   moveCursor(delta: number) { selection.moveCursor(this, delta); }
-  openMenu(x: number, y: number, key: number) { selection.openMenu(this, x, y, key); }
+  openMenu(at: { x: number; y: number } | null, key: string) { selection.openMenu(this, at, key); }
   closeMenu() { selection.closeMenu(this); }
   requestMoveMenu() { selection.requestMoveMenu(this); }
 
   // ---------- Drag ----------
 
-  beginPointerMove(key: number, pointerId: number, x: number, y: number) { drag.beginPointerMove(this, key, pointerId, x, y); }
+  beginPointerMove(key: string, pointerId: number, x: number, y: number) { drag.beginPointerMove(this, key, pointerId, x, y); }
   updatePointerMove(pointerId: number, x: number, y: number) { return drag.updatePointerMove(this, pointerId, x, y); }
   cancelPointerMove(pointerId?: number) { drag.cancelGesture(this, pointerId); }
   updateDragHover(target: Location | null) { drag.updateDragHover(this, target); }
@@ -341,20 +341,20 @@ class MailStore {
 
   // ---------- Actions (one batch implementation each; a single row is a batch of one) ----------
 
-  setSeen(keys: number[], seen: boolean) { return actions.setFlag(this, keys, "seen", seen); }
-  setFlagged(keys: number[], flagged: boolean) { return actions.setFlag(this, keys, "flagged", flagged); }
-  toggleFlagged(keys: number[]) { return actions.toggleFlagged(this, keys); }
-  toggleRead(key: number) { return actions.toggleRead(this, key); }
-  requestDelete(key: number | null = null, only = false) { actions.requestDelete(this, key, only); }
+  setSeen(keys: string[], seen: boolean) { return actions.setFlag(this, keys, "seen", seen); }
+  setFlagged(keys: string[], flagged: boolean) { return actions.setFlag(this, keys, "flagged", flagged); }
+  toggleFlagged(keys: string[]) { return actions.toggleFlagged(this, keys); }
+  toggleRead(keys: string[]) { return actions.toggleRead(this, keys); }
+  requestDelete(rows: string[] | null = null) { return actions.requestDelete(this, rows); }
   confirmDelete() { return actions.confirmDelete(this); }
-  deleteRows(keys: number[], allowPermanent = false) { return actions.deleteRows(this, keys, allowPermanent); }
-  reportSpam(spam: boolean, keys = this.selectedRows) { return actions.reportSpam(this, spam, [...keys]); }
-  moveToSpecial(role: "archive" | "junk", keys = this.selectedRows) { return actions.moveToSpecial(this, role, [...keys]); }
-  moveSelected(accountId: string, target: string, keys = this.selectedRows) { return actions.moveRows(this, accountId, target, [...keys]); }
+  deleteRows(keys: string[], allowPermanent = false) { return actions.deleteRows(this, keys, allowPermanent); }
+  reportSpam(spam: boolean, keys: string[] = [...this.selected]) { return actions.reportSpam(this, spam, keys); }
+  moveToSpecial(role: "archive" | "junk", keys: string[] = [...this.selected]) { return actions.moveToSpecial(this, role, keys); }
+  moveSelected(accountId: string, target: string, keys: string[] = [...this.selected]) { return actions.moveRows(this, accountId, target, keys); }
 
   // ---------- Reader ----------
 
-  open(key: number) { return reader.open(this, key); }
+  open(key: string) { return reader.open(this, key); }
   openByRef(ref: MessageRef) { return reader.openRef(this, ref); }
   closeReader() { reader.closeReader(this); }
   showRemoteImages() { return reader.showRemoteImages(this); }
@@ -367,7 +367,7 @@ class MailStore {
   // ---------- Compose ----------
 
   startCompose(mode: "new" | "reply" | "replyAll" | "forward") { compose.startCompose(this, mode); }
-  composeFor(key: number, mode: "reply" | "replyAll" | "forward") { return compose.composeFor(this, key, mode); }
+  composeFor(key: string, mode: "reply" | "replyAll" | "forward") { return compose.composeFor(this, key, mode); }
   popOutCompose(draft: ComposeDraft) { compose.popOutCompose(this, draft); }
   closeCompose() { compose.closeCompose(this); }
   resumeDraft(draft: DraftRef) { return compose.resumeDraft(this, draft); }

@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, NetCause};
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -257,7 +257,7 @@ fn http() -> AppResult<reqwest::Client> {
     client_builder()
         .https_only(true)
         .build()
-        .map_err(|e| AppError::Network(e.without_url().to_string()))
+        .map_err(|e| AppError::network(NetCause::Other, e.without_url().to_string()))
 }
 
 /// Runs the browser sign-in. `open_browser` opens the consent URL in the
@@ -333,7 +333,7 @@ async fn send_capped(
         if e.is_timeout() {
             AppError::Timeout
         } else {
-            AppError::Network(e.without_url().to_string())
+            AppError::network(NetCause::Other, e.without_url().to_string())
         }
     })?;
     let status = response.status();

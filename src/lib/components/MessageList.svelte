@@ -5,7 +5,8 @@
   import { mail } from "#lib/store.svelte";
   import { tr, currentLocale } from "#lib/locale.svelte";
   import { userMessage } from "#lib/errors";
-  import type { MessageSummary } from "#lib/types";
+  import { isActionable, rowAccountId } from "#lib/mail/rows";
+  import type { ListRow } from "#lib/types";
   import { listKeyAction, QUICK_FILTERS, type QuickFilter } from "#lib/list-actions";
   import { dragBadgeText, dropTargetAt } from "#lib/drag-move";
   import { spamActions } from "#lib/spam";
@@ -63,17 +64,15 @@
     if (filtersOpen && !searchBox?.contains(event.target as Node)) filtersOpen = false;
   }
 
-  // Outlook's Ctrl+Shift+V (a store request): open the context menu on the cursor row.
-  $effect(() => {
-    const asked = mail.moveMenuRequest;
-    if (!asked) return;
-    mail.moveMenuRequest = null;
-    openMenuAtRow(asked.row);
-  });
+  /** A row id as a DOM id (a ref key holds quotes and spaces; an IDREF cannot). */
+  const domId = (id: string) => `msg-${encodeURIComponent(id)}`;
+  const rowElement = (id: string) => listEl?.querySelector(`[id="${domId(id)}"]`) ?? null;
 
-  function openMenuAtRow(row: number) {
-    const rect = listEl?.querySelector(`[data-row="${row}"]`)?.getBoundingClientRect();
-    mail.openMenu((rect?.left ?? 0) + 24, (rect?.bottom ?? 0) - 4, row);
+  /** Where the open menu goes: the pointer's place, or (opened from the keyboard) the bottom of its row. */
+  function menuPlace(menu: { at: { x: number; y: number } | null; rows: string[] }) {
+    if (menu.at) return menu.at;
+    const rect = rowElement(menu.rows[0])?.getBoundingClientRect();
+    return { x: (rect?.left ?? 0) + 24, y: (rect?.bottom ?? 0) - 4 };
   }
 
   // The row keeps pointer capture during a drag, so the folder under the cursor comes from coordinates.
@@ -134,8 +133,8 @@
   // ---- Context menu: acts on the selection when the clicked row is in it, else on that row ----
   // The menu target lives in the store (refs, closed when its rows leave the list).
 
-  function menuItems(rows: number[]): MenuItem[] {
-    const messages = rows.map((r) => mail.find(r)).filter((m): m is MessageSummary => !!m);
+  function menuItems(rows: string[]): MenuItem[] {
+    const messages = rows.map((r) => mail.find(r)).filter(isActionable);
     const one = rows.length === 1;
     const allSeen = messages.every((m) => m.seen);
     const allFlagged = messages.every((m) => m.flagged);
@@ -148,7 +147,8 @@
     ]);
     const [row] = rows;
     const spam = spamActions(rows.map((r) => mail.roleOfRow(r)));
-    const ruleSeed = one && messages[0] ? seedFromMessage(messages[0], mail.current?.accountId ?? null) : null;
+    // The seed's account is the row's own (the open folder is null in unified views).
+    const ruleSeed = one && messages[0] ? seedFromMessage(messages[0], messages[0].ref.accountId) : null;
     return [
       { label: tr("Reply", "Responder"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "reply") },
       { label: tr("Reply all", "Responder a todos"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "replyAll") },
@@ -168,7 +168,7 @@
         emptyLabel: tr("No folders", "Sin carpetas"),
       },
       { label: tr("Create rule…", "Crear regla…"), icon: "settings", disabled: !ruleSeed, run: () => { if (ruleSeed) ui.ruleSeed = ruleSeed; } },
-      { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, separator: true, run: () => mail.requestDelete(row) },
+      { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, separator: true, run: () => void mail.requestDelete(rows) },
     ];
   }
 
@@ -192,18 +192,18 @@
 
   // Keep the keyboard cursor row visible.
   $effect(() => {
-    const uid = mail.cursorKey;
-    if (uid === null || !listEl) return;
-    listEl.querySelector(`[data-row="${uid}"]`)?.scrollIntoView({ block: "nearest" });
+    const id = mail.cursorKey;
+    if (id === null || !listEl) return;
+    rowElement(id)?.scrollIntoView({ block: "nearest" });
   });
 
-  function sender(m: MessageSummary) {
+  function sender(m: ListRow) {
     if (showRecipients) return m.to.length ? tr(`To: ${addressListLabel(m.to)}`, `Para: ${addressListLabel(m.to)}`) : tr("(no recipients)", "(sin destinatarios)");
     return senderLabel(m.from) || tr("(No sender)", "(Sin remitente)");
   }
 
   /** The person the avatar stands for: recipient in Sent/Drafts, sender elsewhere. */
-  function avatarPerson(m: MessageSummary) {
+  function avatarPerson(m: ListRow) {
     return showRecipients ? m.to[0] : m.from[0];
   }
 
@@ -228,7 +228,7 @@
 
   function onListKey(event: KeyboardEvent) {
     const typing = !!(event.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]");
-    const action = listKeyAction(event, typing, mail.selectedRows.length);
+    const action = listKeyAction(event, typing, mail.selected.size);
     if (action) {
       event.preventDefault();
       if (action === "selectAll") mail.selectAllVisible();
@@ -237,7 +237,7 @@
     }
     if (!typing && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mail.cursorKey !== null) {
       event.preventDefault();
-      openMenuAtRow(mail.cursorKey);
+      mail.openMenu(null, mail.cursorKey);
       return;
     }
     // Arrow keys/Enter when the list itself has focus (global j/k are handled by the page).
@@ -261,7 +261,7 @@
 {/if}
 
 <section class="pane" aria-label={tr("Messages", "Mensajes")}>
-  {#if mail.selectedRows.length}
+  {#if mail.selected.size}
     <!-- The selection toolbar replaces the header in place. -->
     <SelectionToolbar />
   {:else}
@@ -358,15 +358,15 @@
     </div>
   {/if}
 
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -- the grid is the one tab stop of the list; rows are reached with the arrow keys (aria-activedescendant) -->
   <div
     class="list"
     bind:this={listEl}
-    role="listbox"
+    role="grid"
     aria-label={tr("Message list", "Lista de mensajes")}
     aria-multiselectable="true"
     tabindex="0"
-    aria-activedescendant={mail.cursorKey !== null ? `msg-${mail.cursorKey}` : undefined}
+    aria-activedescendant={mail.cursorKey !== null ? domId(mail.cursorKey) : undefined}
     aria-busy={mail.listLoading}
     onkeydown={onListKey}
   >
@@ -405,20 +405,19 @@
       </div>
     {:else}
       {#each groups as group (group.key)}
-      <div role="group" aria-label={group.label}>
+      <div role="rowgroup" aria-label={group.label}>
         <div class="group-head" aria-hidden="true">{group.label}</div>
-      {#each group.items as m (mail.rowId(m))}
-        {@const row = mail.rowId(m)}
+      {#each group.items as m (m.id)}
+        {@const row = m.id}
         {@const person = avatarPerson(m)}
-        <!-- Keyboard is handled by the listbox (aria-activedescendant). -->
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        {@const chosen = mail.selected.has(row)}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -- keyboard is handled by the grid (aria-activedescendant); the row only adds pointer gestures -->
         <div
-          id="msg-{row}"
-          data-row={row}
-          role="option"
+          id={domId(row)}
+          role="row"
           tabindex="-1"
-          aria-selected={mail.selectedRows.includes(row)}
-          class={["row", compact && "compact", !m.seen && "unread", mail.cursorKey === row && "cursor", (mail.openKey === row || mail.selectedRows.includes(row)) && "open"]}
+          aria-selected={chosen}
+          class={["row", compact && "compact", !m.seen && "unread", mail.cursorKey === row && "cursor", (mail.openKey === row || chosen) && "open"]}
           onpointerdown={(event) => {
             if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
             suppressClick = false;
@@ -432,43 +431,47 @@
           ondragstart={(event) => event.preventDefault()}
           oncontextmenu={(event) => {
             event.preventDefault();
-            mail.openMenu(event.clientX, event.clientY, row);
+            mail.openMenu({ x: event.clientX, y: event.clientY }, row);
           }}
           onclick={(event) => {
+            // The star is a button in its own cell of this row: its click is the star's, not the row's.
+            if ((event.target as Element).closest("button")) return;
             if (suppressClick) { suppressClick = false; return; }
             mail.clickRow(row, event.ctrlKey || event.metaKey, event.shiftKey);
           }}
         >
+          <div role="gridcell" class="cell main">
           <span class="dot" aria-hidden="true"></span>
           {#if !compact}
-            <SenderAvatar email={showRecipients ? "" : (person?.email ?? "")} message={m.cached ? null : (m.ref ?? null)} label={initials(person)} background={avatarColor(person?.email ?? "")} />
+            <SenderAvatar email={showRecipients ? "" : (person?.email ?? "")} verified={m.senderVerified} label={initials(person)} background={avatarColor(person?.email ?? "")} />
           {/if}
           <div class="content">
           <div class="line1">
             <span class="from">{sender(m)}</span>
             {#if m.answered}<span class="answered" title={tr("Replied", "Respondido")}><Icon name="reply" size={12} label={tr("Replied", "Respondido")} /></span>{/if}
-            {#if m.accountId && mail.unified}<span class="acct" title={accountLabel(m.accountId)} style:--chip={accountColor(m.accountId)}><span class="acct-text" aria-hidden="true">{chipLabel(m.accountId)}</span><span class="sr-only">{accountLabel(m.accountId)}</span></span>{/if}
+            {#if mail.unified}{@const account = rowAccountId(m)}<span class="acct" title={accountLabel(account)} style:--chip={accountColor(account)}><span class="acct-text" aria-hidden="true">{chipLabel(account)}</span><span class="sr-only">{accountLabel(account)}</span></span>{/if}
             <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
           </div>
           <div class="line2">
             <span class="subject">{m.subject || tr("(no subject)", "(sin asunto)")}</span>
+          </div>
+          {#if !compact && m.preview}<div class="preview">{m.preview}</div>{/if}
+          </div>
+          {#if !m.seen}<span class="sr-only">{tr("Unread", "No leído")}</span>{/if}
+          </div>
+          <!-- The star is its own cell: a button never sits inside the cell that selects the row. -->
+          <div role="gridcell" class="cell flag">
             <button
               type="button"
               tabindex="-1"
               class={["star", m.flagged && "on"]}
               aria-label={m.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar")}
               aria-pressed={m.flagged}
-              onclick={(e) => {
-                e.stopPropagation();
-                void mail.toggleFlagged([row]);
-              }}
+              onclick={() => void mail.toggleFlagged([row])}
             >
               <Icon name="star" size={14} filled={m.flagged} />
             </button>
           </div>
-          {#if !compact && m.preview}<div class="preview">{m.preview}</div>{/if}
-          </div>
-          {#if !m.seen}<span class="sr-only">{tr("Unread", "No leído")}</span>{/if}
         </div>
       {/each}
       </div>
@@ -486,7 +489,8 @@
 </section>
 
 {#if mail.menu}
-  <Menu x={mail.menu.x} y={mail.menu.y} items={menuItems(mail.menu.rows)} label={tr("Message actions", "Acciones del mensaje")} onclose={() => mail.closeMenu()} />
+  {@const place = menuPlace(mail.menu)}
+  <Menu x={place.x} y={place.y} items={menuItems(mail.menu.rows)} label={tr("Message actions", "Acciones del mensaje")} onclose={() => mail.closeMenu()} />
 {/if}
 
 <style>
@@ -725,8 +729,8 @@
   .row.compact .date {
     order: 5;
   }
-  .row.compact .star {
-    order: 4;
+  .row.compact .date {
+    margin-inline-end: 22px;
   }
   .list {
     flex: 1;
@@ -855,13 +859,33 @@
     font-weight: 600;
     color: var(--row-text, var(--text-primary));
   }
+  .cell.main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: row;
+    align-items: inherit;
+    gap: 10px;
+  }
+  /* The star cell sits over the right end of the second line (or the middle of a compact row). */
+  .cell.flag {
+    position: absolute;
+    inset-inline-end: 10px;
+    top: 31px;
+  }
+  .row.compact .cell.flag {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .line2 {
+    padding-inline-end: 22px;
+  }
   .star {
-    flex: none;
     display: grid;
     place-items: center;
     width: 20px;
     height: 20px;
-    margin: -2px -4px -2px 0;
+    margin: 0;
     padding: 0;
     border: 0;
     border-radius: var(--radius-sm);

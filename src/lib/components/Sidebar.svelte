@@ -335,7 +335,7 @@
         <p class="folder-hint">{folderForm.parent ? tr(`Inside: ${folderLabel(folderForm.parent)}`, `Dentro de: ${folderLabel(folderForm.parent)}`) : tr("At the account root", "En la raíz de la cuenta")}</p>
       {/if}
       <label class="field" for="folder-name">{tr("Folder name", "Nombre de la carpeta")}</label>
-      <!-- svelte-ignore a11y_autofocus -->
+      <!-- svelte-ignore a11y_autofocus -- the folder-name form just opened on user request and the name is the only field -->
       <input id="folder-name" class="input" bind:value={folderName} oninput={() => (folderFormError = "")} required disabled={folderBusy} autocomplete="off" autofocus />
       {#if folderFormError}<p class="folder-error-text" role="alert">{folderFormError}</p>{/if}
       <div class="folder-actions">

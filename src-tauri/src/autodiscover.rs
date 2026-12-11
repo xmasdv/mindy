@@ -10,11 +10,16 @@
 //! The user's address is not sent either: the autoconfig requests carry only
 //! the domain (as the host name), never the address in the query string.
 //!
-//! Unlike every other outbound fetch, autodiscovery may reach private
-//! addresses (a company's mail domain can live on its intranet). It still
-//! pins the resolved address, follows no redirects and caps the answer; see
-//! [`crate::safe_http::Policy::private_destinations`] and `docs/SECURITY.md`.
+//! Unlike every other outbound connection, autodiscovery may reach private
+//! addresses (a company's mail domain can live on its intranet): both the
+//! autoconfig fetch and the guessed-host probes use
+//! [`crate::safe_http::AnyNetwork`]. Both resolve through
+//! [`crate::safe_http`] and connect to the address it vetted and pinned (the
+//! probes through [`crate::safe_http::vet`] directly, because they speak
+//! IMAP/SMTP, not HTTP); the fetch also follows no redirects and caps the
+//! answer. See `docs/SECURITY.md`.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -271,10 +276,10 @@ pub fn autoconfig_urls(domain: &str) -> Vec<String> {
 /// to the address Mindy resolved, and nothing here sends credentials.
 async fn fetch_xml(url: &str) -> Option<Vec<u8>> {
     let host = url::Url::parse(url).ok()?.host_str()?.to_string();
-    let mut policy = safe_http::Policy::new(XML_MAX_BYTES, XML_TIMEOUT);
+    let mut policy = safe_http::Policy::new(XML_MAX_BYTES, XML_TIMEOUT)
+        .with_destinations(Arc::new(safe_http::AnyNetwork));
     policy.scope = safe_http::Scope::ExactHost(host);
     policy.max_redirects = 0;
-    policy.private_destinations = true;
     policy.accept = "application/xml,text/xml,*/*;q=0.1";
     safe_http::get(url, &policy)
         .await
@@ -341,9 +346,14 @@ async fn read_reply(stream: &mut TcpStream) -> std::io::Result<String> {
 async fn probe_inner(candidate: &ServerConfig) -> Option<()> {
     use tokio::io::AsyncWriteExt;
     let name = rustls::pki_types::ServerName::try_from(candidate.host.clone()).ok()?;
-    let mut tcp = TcpStream::connect((candidate.host.as_str(), candidate.port))
-        .await
-        .ok()?;
+    // The same resolution rule as the autoconfig fetch: every answer is
+    // judged by the destination policy and the connection goes to the vetted
+    // address (a candidate is always a host name, never an IP literal).
+    let policy =
+        safe_http::Policy::new(0, GUESS_TIMEOUT).with_destinations(Arc::new(safe_http::AnyNetwork));
+    let url = url::Url::parse(&format!("https://{}:{}/", candidate.host, candidate.port)).ok()?;
+    let (_, addr) = safe_http::vet(&url, &policy).await.ok()??;
+    let mut tcp = TcpStream::connect(addr).await.ok()?;
     if candidate.security == Security::StartTls {
         // Only the greeting, EHLO and STARTTLS; nothing sensitive is sent.
         if !read_reply(&mut tcp).await.ok()?.starts_with("220") {
