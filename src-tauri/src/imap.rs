@@ -1593,8 +1593,8 @@ pub async fn move_native_checked<S: crate::drafts::Stream>(
 }
 
 /// `expected_validity`: the UIDVALIDITY the UIDs were listed under; a mismatch is refused before any MOVE or COPY.
-pub async fn move_messages(
-    session: &mut ImapSession,
+pub async fn move_messages<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
     folder: &str,
     uids: &[u32],
     target: &str,
