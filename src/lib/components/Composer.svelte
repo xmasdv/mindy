@@ -3,6 +3,7 @@
   import type { Editor } from "@tiptap/core";
   import { api, errorMessage, isTauri } from "#lib/api";
   import { applySignature, composeHtml } from "#lib/editor/extensions";
+  import { signatureKindFor } from "#lib/signatures";
   import { addressLabel, formatFullDate, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
   import { mail } from "#lib/store.svelte";
   import { createUndoSend, UNDO_SEND_MS } from "#lib/undo-send";
@@ -149,7 +150,7 @@
       if (!alive) return;
       // A resumed draft already contains its signature and quote.
       const carried = handoff !== null || !!start.resume;
-      const signature = carried ? null : mail.defaultSignature(start.accountId);
+      const signature = carried ? null : mail.defaultSignature(start.accountId, signatureKindFor(start.mode));
       if (!handoff) signatureId = signature?.id ?? "";
       initialContent = handoff ? handoff.html : start.resume ? start.resume.html : composeHtml(signature, start.quote);
       editorReady = true;
@@ -453,7 +454,7 @@
     void identities.switchAccount(accountId);
     // A signature picked by hand stays; otherwise follow the new sender's default.
     if (!signatureTouched && editor) {
-      const signature = mail.defaultSignature(accountId);
+      const signature = mail.defaultSignature(accountId, signatureKindFor(draft.mode));
       signatureId = signature?.id ?? "";
       applySignature(editor, signature);
     }

@@ -25,6 +25,7 @@ import type {
   DraftSaved,
   Signature,
   SignaturesData,
+  SignatureDefaultKind,
   UnifiedCursor,
   UnifiedPage,
   SearchFilters,
@@ -146,8 +147,8 @@ export const api = {
   listSignatures: () => call<SignaturesData>("list_signatures"),
   saveSignature: (signature: Signature) => call<Signature>("save_signature", { signature }),
   deleteSignature: (id: string) => call<null>("delete_signature", { id }),
-  setDefaultSignature: (accountId: string, signatureId: string | null) =>
-    call<null>("set_default_signature", { accountId, signatureId }),
+  setDefaultSignature: (accountId: string, signatureId: string | null, kind: SignatureDefaultKind) =>
+    call<null>("set_default_signature", { accountId, signatureId, kind }),
 };
 
 /** Subscribes to backend mail events (IDLE watchers). A no-op outside Tauri. */

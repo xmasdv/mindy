@@ -3,265 +3,370 @@
   import { errorMessage } from "#lib/api";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
-  import type { Signature } from "#lib/types";
-  import { onMount } from "svelte";
-  import ConfirmDialog from "./ConfirmDialog.svelte";
+  import { createAutosave, previewHtml, type AutosaveState } from "#lib/signatures";
+  import type { Signature, SignatureDefaultKind } from "#lib/types";
+  import { onDestroy, onMount } from "svelte";
   import Icon from "./Icon.svelte";
+  import Menu, { type MenuItem } from "./Menu.svelte";
+  import Modal from "./Modal.svelte";
   import RichTextEditor from "./RichTextEditor.svelte";
+  import Card from "./settings/Card.svelte";
 
   // Signature HTML is limited by the backend (512 KB); keep inline logos small.
   const MAX_IMAGE_BYTES = 300_000;
 
-  /** Id of the signature being edited; "" while creating a new one; null when none is open. */
+  /** Id of the signature in the sheet; "" while it is new and not saved yet; null when closed. */
   let selectedId = $state<string | null>(null);
   let name = $state("");
   let html = $state("");
   let initialHtml = $state("");
-  // Re-creates the editor when another signature is opened.
-  let editorKey = $state(0);
-  let saving = $state(false);
+  let saveState = $state<AutosaveState>("idle");
   let error = $state<string | null>(null);
-  let confirmDelete = $state<Signature | null>(null);
-  let deleting = $state(false);
   let defaultError = $state<string | null>(null);
+  let menu = $state<{ x: number; y: number; items: MenuItem[]; label: string } | null>(null);
 
-  onMount(() => {
-    void mail.ensureSignatures().then(() => {
-      const first = mail.signatures[0];
-      if (first && selectedId === null) open(first);
-    });
+  const autosave = createAutosave({
+    save: persist,
+    onState: (state, e) => {
+      saveState = state;
+      error = state === "error" ? errorMessage(e) : null;
+    },
   });
 
-  function open(signature: Signature) {
-    selectedId = signature.id;
-    name = signature.name;
-    html = signature.html;
-    initialHtml = signature.html;
-    error = null;
-    editorKey++;
+  onMount(() => {
+    void mail.ensureSignatures();
+  });
+  // Closing Settings with the sheet open still keeps the last edit.
+  onDestroy(() => {
+    if (selectedId !== null) void autosave.flush().catch(() => {});
+  });
+
+  /** Saves the sheet. Nothing to save yet without a name, or when nothing changed. */
+  async function persist(): Promise<boolean> {
+    const trimmed = name.trim();
+    if (selectedId === null || !trimmed) return false;
+    const current = selectedId ? mail.signatures.find((s) => s.id === selectedId) : undefined;
+    if (current && current.name === trimmed && current.html === html) return false;
+    const saved = await mail.saveSignature({ id: selectedId, name: trimmed, html });
+    selectedId = saved.id;
+    return true;
   }
 
-  function startNew() {
-    selectedId = "";
-    name = "";
-    html = "";
-    initialHtml = "<p></p>";
+  function openSheet(signature: Signature | null) {
+    autosave.cancel();
+    selectedId = signature ? signature.id : "";
+    name = signature?.name ?? "";
+    html = signature?.html ?? "";
+    initialHtml = signature?.html ?? "<p></p>";
+    saveState = "idle";
     error = null;
-    editorKey++;
   }
 
-  async function save() {
-    if (selectedId === null || saving) return;
-    saving = true;
-    error = null;
+  async function done() {
     try {
-      const saved = await mail.saveSignature({ id: selectedId, name, html });
-      selectedId = saved.id;
-      name = saved.name;
-      html = saved.html;
-      toasts.success(tr(`Saved signature “${saved.name}”`, `Se guardó la firma “${saved.name}”`));
+      await autosave.flush();
+    } catch {
+      return; // the error stays visible in the sheet
+    }
+    selectedId = null;
+  }
+
+  function edited() {
+    autosave.schedule();
+  }
+
+  async function duplicate(signature: Signature) {
+    try {
+      await mail.saveSignature({ id: "", name: tr(`${signature.name} (copy)`, `${signature.name} (copia)`).slice(0, 80), html: signature.html });
     } catch (e) {
-      error = errorMessage(e);
-    } finally {
-      saving = false;
+      toasts.error(tr(`Could not duplicate signature: ${errorMessage(e)}`, `No se pudo duplicar la firma: ${errorMessage(e)}`));
     }
   }
 
-  async function remove() {
-    const target = confirmDelete;
-    if (!target) return;
-    deleting = true;
-    try {
-      await mail.deleteSignature(target.id);
-      confirmDelete = null;
-      if (selectedId === target.id) {
-        selectedId = null;
-        const next = mail.signatures[0];
-        if (next) open(next);
-      }
-    } catch (e) {
-      toasts.error(tr(`Could not delete signature: ${errorMessage(e)}`, `No se pudo eliminar la firma: ${errorMessage(e)}`));
-    } finally {
-      deleting = false;
-    }
+  function openMenu(event: MouseEvent, signature: Signature) {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = {
+      x: rect.right - 180,
+      y: rect.bottom + 4,
+      label: tr(`Actions for ${signature.name}`, `Acciones para ${signature.name}`),
+      items: [
+        { label: tr("Edit", "Editar"), icon: "compose", run: () => openSheet(signature) },
+        { label: tr("Duplicate", "Duplicar"), icon: "all", run: () => void duplicate(signature) },
+        { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, run: () => mail.softDeleteSignature(signature) },
+      ],
+    };
   }
 
-  async function setDefault(accountId: string, signatureId: string) {
+  async function setDefault(accountId: string, signatureId: string, kind: SignatureDefaultKind) {
     defaultError = null;
     try {
-      await mail.setDefaultSignature(accountId, signatureId || null);
+      await mail.setDefaultSignature(accountId, signatureId || null, kind);
     } catch (e) {
       defaultError = errorMessage(e);
     }
   }
+
+  const statusText = $derived(
+    !name.trim()
+      ? tr("Add a name to save", "Escribe un nombre para guardar")
+      : saveState === "saving"
+        ? tr("Saving…", "Guardando…")
+        : saveState === "pending"
+          ? tr("Unsaved changes…", "Cambios sin guardar…")
+          : saveState === "saved"
+            ? tr("Saved", "Guardado")
+            : "",
+  );
 </script>
 
 <section class="signatures" aria-label={tr("Signatures", "Firmas")}>
-  <p class="lead">{tr("Saved on this computer as settings, never as mail. A default signature is added to new messages and replies.", "Se guardan en esta computadora como configuración, no como correo. La firma predeterminada se agrega a los mensajes nuevos y respuestas.")}</p>
-
-  <div class="layout">
-    <div class="list">
-      <ul aria-label={tr("Saved signatures", "Firmas guardadas")}>
-        {#each mail.signatures as s (s.id)}
-          <li>
-            <button type="button" class="item" class:selected={selectedId === s.id} aria-current={selectedId === s.id} onclick={() => open(s)}>
-              {s.name}
-            </button>
-          </li>
-        {/each}
-      </ul>
-      <button type="button" class="btn" onclick={startNew}><Icon name="plus" size={14} /> {tr("New signature", "Nueva firma")}</button>
-    </div>
-
-    <div class="edit">
-      {#if selectedId === null}
-        <p class="empty">{mail.signatures.length ? tr("Choose a signature to edit it.", "Elige una firma para editarla.") : tr("No signatures yet. Create one to get started.", "Aún no hay firmas. Crea una para comenzar.")}</p>
-      {:else}
-        <label class="field">
-          <span class="field-label">{tr("Name", "Nombre")}</span>
-          <input class="input" bind:value={name} placeholder={tr("Work, Personal…", "Trabajo, personal…")} maxlength="80" disabled={saving} />
-        </label>
-        <div class="editor-box">
-          {#key editorKey}
-            <RichTextEditor content={initialHtml} label={tr("Signature", "Firma")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} disabled={saving} onchange={(value) => (html = value)} />
-          {/key}
-        </div>
-        {#if error}
-          <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
-        {/if}
-        <div class="actions">
-          <button type="button" class="btn primary" onclick={save} disabled={saving || !name.trim()}>
-            {#if saving}<span class="spinner"></span>{/if} {tr("Save", "Guardar")}
-          </button>
-          {#if selectedId}
-            {@const current = mail.signatures.find((s) => s.id === selectedId)}
-            {#if current}
-              <button type="button" class="btn danger" onclick={() => (confirmDelete = current)} disabled={saving}><Icon name="trash" size={14} /> {tr("Delete", "Eliminar")}</button>
-            {/if}
-          {/if}
-        </div>
-      {/if}
-    </div>
+  <div class="head">
+    <h4>{tr("Signatures", "Firmas")}</h4>
+    <button type="button" class="btn quiet" onclick={() => openSheet(null)}><Icon name="plus" size={14} /> {tr("New signature", "Nueva firma")}</button>
   </div>
 
-  <h4>{tr("Default signature per account", "Firma predeterminada por cuenta")}</h4>
-  {#each mail.accounts as account (account.id)}
-    <label class="default-row">
-      <span class="who">{account.email}</span>
-      <select class="select" value={mail.signatureDefaults[account.id] ?? ""} onchange={(e) => setDefault(account.id, e.currentTarget.value)} aria-label={tr(`Default signature for ${account.email}`, `Firma predeterminada para ${account.email}`)}>
-        <option value="">{tr("No signature", "Sin firma")}</option>
-        {#each mail.signatures as s (s.id)}
-          <option value={s.id}>{s.name}</option>
-        {/each}
-      </select>
-    </label>
-  {/each}
+  {#if mail.visibleSignatures.length}
+    <ul class="cards" aria-label={tr("Saved signatures", "Firmas guardadas")}>
+      {#each mail.visibleSignatures as s (s.id)}
+        <li class="sig">
+          <div class="sig-head">
+            <button type="button" class="sig-name" onclick={() => openSheet(s)} title={tr("Edit", "Editar")}>{s.name}</button>
+            <button type="button" class="icon-btn" aria-haspopup="menu" aria-label={tr(`Actions for ${s.name}`, `Acciones para ${s.name}`)} onclick={(e) => openMenu(e, s)}><Icon name="more" size={16} /></button>
+          </div>
+          <button type="button" class="preview" tabindex="-1" aria-hidden="true" onclick={() => openSheet(s)}>
+            {@html previewHtml(s.html)}
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="empty">{tr("No signatures yet. Create one to add it to your messages.", "Aún no hay firmas. Crea una para agregarla a tus mensajes.")}</p>
+  {/if}
+
+  <div class="head spaced">
+    <h4>{tr("Default signature", "Firma predeterminada")}</h4>
+  </div>
+  <Card>
+    <div class="table" role="table" aria-label={tr("Default signature per account", "Firma predeterminada por cuenta")}>
+      <div class="tr th" role="row">
+        <span role="columnheader">{tr("Account", "Cuenta")}</span>
+        <span role="columnheader">{tr("New messages", "Mensajes nuevos")}</span>
+        <span role="columnheader">{tr("Replies and forwards", "Respuestas y reenvíos")}</span>
+      </div>
+      {#each mail.accounts as account (account.id)}
+        <div class="tr" role="row">
+          <span class="who" role="cell" title={account.email}>{account.email}</span>
+          {#each [["new", mail.signatureDefaults, tr("New messages", "Mensajes nuevos")], ["reply", mail.signatureReplyDefaults, tr("Replies and forwards", "Respuestas y reenvíos")]] as const as [kind, map, label] (kind)}
+            <span role="cell">
+              <select class="select" value={map[account.id] ?? ""} onchange={(e) => setDefault(account.id, e.currentTarget.value, kind)} aria-label={`${label}: ${account.email}`}>
+                <option value="">{tr("None", "Ninguna")}</option>
+                {#each mail.visibleSignatures as s (s.id)}
+                  <option value={s.id}>{s.name}</option>
+                {/each}
+              </select>
+            </span>
+          {/each}
+        </div>
+      {/each}
+    </div>
+  </Card>
   {#if defaultError}
     <div class="alert" role="alert"><Icon name="alert" /> <span>{defaultError}</span></div>
   {/if}
 </section>
 
-{#if confirmDelete}
-  <ConfirmDialog
-    title={tr(`Delete “${confirmDelete.name}”?`, `¿Eliminar “${confirmDelete.name}”?`)}
-    message={tr("The signature is removed and no longer used as a default. Messages already sent keep it.", "La firma se elimina y deja de ser la predeterminada. Los mensajes enviados la conservan.")}
-    confirmLabel={tr("Delete signature", "Eliminar firma")}
-    danger
-    busy={deleting}
-    onconfirm={remove}
-    oncancel={() => !deleting && (confirmDelete = null)}
-  />
+{#if menu}
+  <Menu x={menu.x} y={menu.y} items={menu.items} label={menu.label} onclose={() => (menu = null)} />
+{/if}
+
+{#if selectedId !== null}
+  <Modal label={selectedId ? tr("Edit signature", "Editar firma") : tr("New signature", "Nueva firma")} width="620px" onrequestclose={done}>
+    <div class="sheet">
+      <header class="sheet-head">
+        <h3>{selectedId ? tr("Edit signature", "Editar firma") : tr("New signature", "Nueva firma")}</h3>
+        <span class="status" role="status" aria-live="polite">{statusText}</span>
+      </header>
+      <label class="field">
+        <span class="field-label">{tr("Name", "Nombre")}</span>
+        <input class="input" bind:value={name} oninput={edited} placeholder={tr("Work, Personal…", "Trabajo, personal…")} maxlength="80" />
+      </label>
+      <div class="editor-box">
+        <RichTextEditor content={initialHtml} label={tr("Signature", "Firma")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
+      </div>
+      {#if error}
+        <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
+      {/if}
+      <footer class="sheet-foot">
+        <button type="button" class="btn primary" onclick={done}>{tr("Done", "Listo")}</button>
+      </footer>
+    </div>
+  </Modal>
 {/if}
 
 <style>
   .signatures {
-    padding: var(--space-4);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: var(--surface-base);
-  }
-  h4 {
-    margin: var(--space-5) 0 var(--space-2);
-    font-size: var(--text-md);
-    font-weight: 600;
-  }
-  .lead {
-    margin: 0 0 var(--space-4);
-    color: var(--text-secondary);
-  }
-  .layout {
-    display: grid;
-    grid-template-columns: 200px minmax(0, 1fr);
-    gap: var(--space-4);
-  }
-  .list {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
-    align-items: stretch;
   }
-  .list ul {
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 0 var(--space-2);
+  }
+  .head.spaced {
+    margin-top: var(--space-5);
+  }
+  h4 {
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+  }
+  .empty {
+    margin: 0;
+    padding: var(--space-4);
+    border: 1px dashed var(--border-default);
+    border-radius: var(--radius-md);
+    color: var(--text-secondary);
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: var(--space-3);
     margin: 0;
     padding: 0;
     list-style: none;
-    max-height: 300px;
-    overflow-y: auto;
   }
-  .item {
-    width: 100%;
-    padding: 6px 10px;
+  .sig {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--surface-base);
+    transition: border-color var(--dur-fast) var(--ease);
+  }
+  .sig:hover,
+  .sig:focus-within {
+    border-color: var(--border-strong);
+  }
+  .sig-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-2) 0 var(--space-3);
+  }
+  .sig-name {
+    min-width: 0;
+    padding: 4px 0;
     border: 0;
-    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-primary);
+    font-weight: 600;
     text-align: start;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .item:hover {
-    background: var(--action-quiet-hover);
+  .preview {
+    display: block;
+    width: 100%;
+    max-height: 96px;
+    margin: 0;
+    padding: var(--space-2) var(--space-3) var(--space-3);
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+    text-align: start;
+    overflow: hidden;
+    pointer-events: none;
+    -webkit-mask-image: linear-gradient(#000 70%, transparent);
+    mask-image: linear-gradient(#000 70%, transparent);
   }
-  .item.selected {
-    background: var(--selection-rest);
-    font-weight: 600;
+  .preview :global(p) {
+    margin: 0 0 4px;
   }
-  .edit {
+  .preview :global(img) {
+    max-width: 100%;
+    height: auto;
+  }
+  .table {
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
-    min-width: 0;
   }
-  .empty {
-    margin: 0;
+  .tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-4);
+  }
+  .tr + .tr {
+    border-top: 1px solid var(--border-subtle);
+  }
+  .th {
+    font-size: var(--text-sm);
     color: var(--text-secondary);
   }
-  .editor-box {
-    display: flex;
-    flex-direction: column;
-    height: 260px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    overflow: hidden;
-  }
-  .actions {
-    display: flex;
-    gap: var(--space-2);
-  }
-  .default-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    padding: 4px 0;
-  }
   .who {
-    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .default-row .select {
-    width: 220px;
+  .tr .select {
+    width: 100%;
+  }
+  @media (max-width: 640px) {
+    .tr {
+      grid-template-columns: 1fr 1fr;
+    }
+    .who {
+      grid-column: 1 / -1;
+    }
+    .th span:first-child {
+      display: none;
+    }
+  }
+  .sheet {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+  }
+  .sheet-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .sheet-head h3 {
+    margin: 0;
+    font-size: var(--text-lg);
+  }
+  .status {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .editor-box {
+    display: flex;
+    flex-direction: column;
+    height: 280px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  .sheet-foot {
+    display: flex;
+    justify-content: flex-end;
   }
 </style>

@@ -22,7 +22,7 @@ use crate::model::{
 use crate::notifications::NotificationSettings;
 use crate::language::Language;
 use crate::oauth::{self, GoogleClient};
-use crate::signatures::{Signature, SignatureStore, Signatures};
+use crate::signatures::{DefaultScope, Signature, SignatureStore, Signatures};
 use crate::smtp;
 use crate::state::AppState;
 use crate::trusted::TrustedSenders;
@@ -905,9 +905,12 @@ pub async fn set_default_signature(
     store: State<'_, SignatureStore>,
     account_id: String,
     signature_id: Option<String>,
+    // "new", "reply" or "both" (also when absent).
+    kind: Option<String>,
 ) -> AppResult<()> {
     state.account(&account_id).await?;
-    store.set_default(&account_id, signature_id.as_deref())
+    let scope = DefaultScope::parse(kind.as_deref())?;
+    store.set_default_for(&account_id, signature_id.as_deref(), scope)
 }
 
 /// Keeps only the final path segment and removes characters Windows and
