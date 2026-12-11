@@ -60,13 +60,10 @@ const MAX_SOURCE_PX: u32 = 2048;
 // Domains
 // ---------------------------------------------------------------------------
 
-/// Second-level labels that sit under a two-letter country code (com.ar, co.uk).
-const CC_SECOND_LEVEL: &[&str] =
-    &["com", "co", "org", "net", "gov", "gob", "edu", "ac", "or", "ne", "go", "mil", "nom"];
-
-/// The registrable ("organizational") domain of a host: the last two labels, or
-/// three under a two-letter country code with a known second level.
-/// `None` for anything that is not a plain ASCII host name with a dot.
+/// The registrable ("organizational") domain of a host by the public suffix
+/// list, private suffixes included (`tenant.github.io` stays `tenant.github.io`,
+/// `mail.example.com.ar` is `example.com.ar`). `None` for anything that is not a
+/// plain ASCII host name, an IP address or a bare public suffix.
 pub fn registrable_domain(host: &str) -> Option<String> {
     let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
     if host.is_empty() || host.len() > 253 {
@@ -85,12 +82,48 @@ pub fn registrable_domain(host: &str) -> Option<String> {
     if tld.chars().all(|c| c.is_ascii_digit()) {
         return None; // an IPv4 literal
     }
-    let keep = if labels.len() >= 3 && tld.len() == 2 && CC_SECOND_LEVEL.contains(&labels[labels.len() - 2]) {
-        3
-    } else {
-        2
-    };
-    Some(labels[labels.len() - keep..].join("."))
+    psl::domain_str(&host).map(str::to_string)
+}
+
+/// Whether `host` is `domain` itself or one of its subdomains.
+fn within_domain(host: &str, domain: &str) -> bool {
+    host == domain || host.strip_suffix(domain).is_some_and(|rest| rest.ends_with('.'))
+}
+
+/// Which hosts a fetch may contact, checked before any DNS resolution.
+#[derive(Clone, Copy)]
+enum Scope<'a> {
+    /// The registrable domain or its subdomains (site icons).
+    Within(&'a str),
+    /// Exactly this host (a BIMI logo URL published by the domain owner).
+    Host(&'a str),
+}
+
+impl Scope<'_> {
+    fn allows(self, url: &url::Url) -> bool {
+        let Some(host) = url.host_str() else { return false };
+        let host = host.trim_end_matches('.');
+        match self {
+            Scope::Within(domain) => within_domain(host, domain),
+            Scope::Host(only) => host == only,
+        }
+    }
+}
+
+/// The destination of a redirect, if it may be followed: https, inside the scope
+/// and within the redirect budget.
+fn next_hop(current: &url::Url, location: &str, redirects: usize, scope: Scope<'_>) -> Result<url::Url, String> {
+    let next = current.join(location).map_err(|_| "a redirect to an invalid address".to_string())?;
+    if redirects >= crate::signature_images::MAX_REDIRECTS {
+        return Err("too many redirects".into());
+    }
+    if next.scheme() != "https" {
+        return Err("a redirect to http is not allowed".into());
+    }
+    if !scope.allows(&next) {
+        return Err("a redirect to another site is not allowed".into());
+    }
+    Ok(next)
 }
 
 /// The sender's full domain and its registrable domain.
@@ -552,13 +585,13 @@ struct Fetched {
 
 /// One bounded https GET. Redirects are followed by hand so that each hop is
 /// vetted and pinned (`signature_images::vet`); no cookies, no credentials.
-async fn fetch(url: &str, max_bytes: usize, accept: &str) -> Result<Fetched, String> {
-    tokio::time::timeout(FETCH_TIMEOUT, fetch_inner(url, max_bytes, accept))
+async fn fetch(url: &str, max_bytes: usize, accept: &str, scope: Scope<'_>) -> Result<Fetched, String> {
+    tokio::time::timeout(FETCH_TIMEOUT, fetch_inner(url, max_bytes, accept, scope))
         .await
         .unwrap_or_else(|_| Err("timed out after 3 seconds".into()))
 }
 
-async fn fetch_inner(url: &str, max_bytes: usize, accept: &str) -> Result<Fetched, String> {
+async fn fetch_inner(url: &str, max_bytes: usize, accept: &str, scope: Scope<'_>) -> Result<Fetched, String> {
     crate::install_tls_provider();
     let mut current = url::Url::parse(url).map_err(|_| "invalid address".to_string())?;
     if current.scheme() != "https" {
@@ -566,6 +599,10 @@ async fn fetch_inner(url: &str, max_bytes: usize, accept: &str) -> Result<Fetche
     }
     let mut redirects = 0;
     let mut response = loop {
+        // Before any DNS resolution: the first request and every hop stay in scope.
+        if !scope.allows(&current) {
+            return Err("the address is outside the sender's domain".into());
+        }
         let pinned = crate::signature_images::vet(&current).await?;
         let mut builder = reqwest::Client::builder()
             .timeout(FETCH_TIMEOUT)
@@ -586,13 +623,7 @@ async fn fetch_inner(url: &str, max_bytes: usize, accept: &str) -> Result<Fetche
             .and_then(|v| v.to_str().ok())
             .map(str::to_string)
             .ok_or("a redirect without a destination")?;
-        let next = current.join(&location).map_err(|_| "a redirect to an invalid address".to_string())?;
-        if redirects >= crate::signature_images::MAX_REDIRECTS {
-            return Err("too many redirects".into());
-        }
-        if next.scheme() != "https" {
-            return Err("a redirect to http is not allowed".into());
-        }
+        let next = next_hop(&current, &location, redirects, scope)?;
         redirects += 1;
         current = next;
     };
@@ -634,6 +665,7 @@ mod dns {
     const DNS_TYPE_TEXT: u16 = 16;
     const DNS_FREE_RECORD_LIST: i32 = 1;
     const MAX_STRINGS: u32 = 16;
+    const MAX_RECORDS: usize = 64;
     const MAX_CHARS: usize = 1024;
 
     #[repr(C)]
@@ -674,7 +706,9 @@ mod dns {
                 return records;
             }
             let mut record = list;
-            while !record.is_null() {
+            let mut walked = 0;
+            while !record.is_null() && walked < MAX_RECORDS {
+                walked += 1;
                 if (*record).kind == DNS_TYPE_TEXT {
                     let count = (*record).string_count.min(MAX_STRINGS) as usize;
                     let first = std::ptr::addr_of!((*record).strings) as *const *mut u16;
@@ -719,31 +753,44 @@ pub enum Found {
 /// Where logos come from. The real one is [`NetSource`]; tests use fakes.
 pub trait Source {
     /// Looks a domain up (`host` is the sender's full domain, `org` its registrable domain).
-    fn find<'a>(&'a self, org: &'a str, host: &'a str) -> impl Future<Output = Option<Found>> + Send + 'a;
+    /// `live` turns false when the user switches logos off: stop making requests.
+    fn find<'a>(&'a self, org: &'a str, host: &'a str, live: &'a AtomicBool) -> impl Future<Output = Option<Found>> + Send + 'a;
 }
 
 pub struct NetSource;
 
 impl Source for NetSource {
-    fn find<'a>(&'a self, org: &'a str, host: &'a str) -> impl Future<Output = Option<Found>> + Send + 'a {
+    fn find<'a>(&'a self, org: &'a str, host: &'a str, live: &'a AtomicBool) -> impl Future<Output = Option<Found>> + Send + 'a {
         async move {
-            if let Ok(Some(svg)) = tokio::time::timeout(Duration::from_secs(9), bimi_logo(org, host)).await {
+            if let Ok(Some(svg)) = tokio::time::timeout(Duration::from_secs(9), bimi_logo(org, host, live)).await {
                 return Some(Found::Svg(svg));
             }
-            tokio::time::timeout(Duration::from_secs(14), site_icon(org)).await.ok().flatten()
+            if !live.load(Ordering::Relaxed) {
+                return None;
+            }
+            tokio::time::timeout(Duration::from_secs(14), site_icon(org, live)).await.ok().flatten()
         }
     }
 }
 
-async fn bimi_logo(org: &str, host: &str) -> Option<String> {
+async fn bimi_logo(org: &str, host: &str, live: &AtomicBool) -> Option<String> {
     let mut names = vec![host.to_string()];
     if host != org {
         names.push(org.to_string());
     }
     for name in names {
+        if !live.load(Ordering::Relaxed) {
+            return None;
+        }
         for record in dns_txt(&format!("default._bimi.{name}")).await {
             let Some(url) = parse_bimi(&record) else { continue };
-            let Ok(file) = fetch(&url, MAX_BIMI_SVG, "image/svg+xml").await else { continue };
+            // The domain owner published this URL in its own DNS: any public https
+            // host is fine, but redirects may not leave that host.
+            let Some(logo_host) = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)) else { continue };
+            if !live.load(Ordering::Relaxed) {
+                return None;
+            }
+            let Ok(file) = fetch(&url, MAX_BIMI_SVG, "image/svg+xml", Scope::Host(&logo_host)).await else { continue };
             if let Some(svg) = std::str::from_utf8(&file.bytes).ok().and_then(sanitize_svg) {
                 return Some(svg);
             }
@@ -752,14 +799,17 @@ async fn bimi_logo(org: &str, host: &str) -> Option<String> {
     None
 }
 
-async fn site_icon(domain: &str) -> Option<Found> {
+async fn site_icon(domain: &str, live: &AtomicBool) -> Option<Found> {
+    let scope = Scope::Within(domain);
     let home = format!("https://{domain}/");
     let mut base = url::Url::parse(&home).ok()?;
     let mut candidates = Vec::new();
-    if let Ok(page) = fetch(&home, MAX_HTML, "text/html,application/xhtml+xml").await {
+    if let Ok(page) = fetch(&home, MAX_HTML, "text/html,application/xhtml+xml", scope).await {
         base = page.url.clone();
         candidates = icon_links(&String::from_utf8_lossy(&page.bytes), &base);
     }
+    // Icons hosted elsewhere (a CDN) are never contacted.
+    candidates.retain(|c| url::Url::parse(&c.url).is_ok_and(|u| scope.allows(&u)));
     if let Ok(favicon) = base.join("/favicon.ico") {
         let favicon = favicon.to_string();
         if !candidates.iter().any(|c| c.url == favicon) {
@@ -769,7 +819,10 @@ async fn site_icon(domain: &str) -> Option<Found> {
     candidates.truncate(MAX_CANDIDATES);
     let mut best: Option<(u32, Found)> = None;
     for candidate in candidates {
-        let Ok(file) = fetch(&candidate.url, MAX_ICON, "image/png,image/x-icon,image/vnd.microsoft.icon,image/webp,image/jpeg,image/svg+xml,*/*;q=0.1").await else { continue };
+        if !live.load(Ordering::Relaxed) {
+            return None;
+        }
+        let Ok(file) = fetch(&candidate.url, MAX_ICON, "image/png,image/x-icon,image/vnd.microsoft.icon,image/webp,image/jpeg,image/svg+xml,*/*;q=0.1", scope).await else { continue };
         let Some((side, found)) = process_icon(&file.bytes, &file.content_type) else { continue };
         if best.as_ref().is_none_or(|(b, _)| side > *b) {
             best = Some((side, found));
@@ -1027,8 +1080,13 @@ impl BrandLogos {
                 known
             } else {
                 let _permit = self.permits.acquire().await.ok()?;
-                let found = source.find(&org, &host).await;
-                if self.enabled() { self.store(&org, found, now_secs()) } else { None }
+                // The setting may have been switched off while waiting for a turn.
+                if self.enabled() {
+                    let found = source.find(&org, &host, &self.enabled).await;
+                    if self.enabled() { self.store(&org, found, now_secs()) } else { None }
+                } else {
+                    None
+                }
             }
         };
         let mut gates = self.gates.lock().unwrap_or_else(|e| e.into_inner());
@@ -1112,7 +1170,7 @@ mod tests {
     }
 
     impl Source for Fake {
-        fn find<'a>(&'a self, _org: &'a str, _host: &'a str) -> impl Future<Output = Option<Found>> + Send + 'a {
+        fn find<'a>(&'a self, _org: &'a str, _host: &'a str, _live: &'a AtomicBool) -> impl Future<Output = Option<Found>> + Send + 'a {
             async move {
                 self.calls.fetch_add(1, Ordering::SeqCst);
                 tokio::task::yield_now().await;
@@ -1132,7 +1190,14 @@ mod tests {
         assert_eq!(registrable_domain("a.b.c.example.org").as_deref(), Some("example.org"));
         assert_eq!(registrable_domain("bancos.galicia.com.ar").as_deref(), Some("galicia.com.ar"));
         assert_eq!(registrable_domain("news.bbc.co.uk").as_deref(), Some("bbc.co.uk"));
-        assert_eq!(registrable_domain("com.ar").as_deref(), Some("com.ar"));
+        assert_eq!(registrable_domain("mail.example.com.ar").as_deref(), Some("example.com.ar"));
+        assert_eq!(registrable_domain("example.co.uk").as_deref(), Some("example.co.uk"));
+        // Private suffixes: tenants are separate registrants.
+        assert_eq!(registrable_domain("tenant.github.io").as_deref(), Some("tenant.github.io"));
+        assert_eq!(registrable_domain("www.tenant.github.io").as_deref(), Some("tenant.github.io"));
+        assert_eq!(registrable_domain("github.io"), None);
+        assert_eq!(registrable_domain("com.ar"), None);
+        assert_eq!(registrable_domain("co.uk"), None);
         assert_eq!(registrable_domain("localhost"), None);
         assert_eq!(registrable_domain("192.168.0.1"), None);
         assert_eq!(registrable_domain("exa mple.com"), None);
@@ -1209,6 +1274,57 @@ mod tests {
         // A second root and content after it never reach the output.
         let clean = sanitize_svg("<svg><rect/></svg><svg><circle/></svg><rect/>").unwrap();
         assert_eq!(clean, "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>");
+    }
+
+    #[test]
+    fn fetches_stay_inside_the_senders_domain() {
+        let url = |s: &str| url::Url::parse(s).unwrap();
+        let site = Scope::Within("example.com.ar");
+        assert!(site.allows(&url("https://example.com.ar/favicon.ico")));
+        assert!(site.allows(&url("https://www.example.com.ar/a.png")));
+        assert!(!site.allows(&url("https://evilexample.com.ar/a.png")));
+        assert!(!site.allows(&url("https://example.com.ar.evil.test/a.png")));
+        assert!(!site.allows(&url("https://com.ar/a.png")));
+        assert!(!site.allows(&url("https://cdn.other.com/a.png")));
+        assert!(!site.allows(&url("https://203.0.113.9/a.png")));
+        assert!(!Scope::Within("tenant.github.io").allows(&url("https://other.github.io/a.png")));
+        assert!(Scope::Within("tenant.github.io").allows(&url("https://tenant.github.io/a.png")));
+        // A site's own redirect inside the domain is followed; one leaving it is not.
+        let here = url("https://example.com.ar/");
+        assert_eq!(next_hop(&here, "https://www.example.com.ar/home", 0, site).unwrap().as_str(), "https://www.example.com.ar/home");
+        assert_eq!(next_hop(&here, "/x", 0, site).unwrap().as_str(), "https://example.com.ar/x");
+        assert!(next_hop(&here, "https://evil.test/", 0, site).is_err());
+        assert!(next_hop(&here, "https://example.com.ar.evil.test/", 0, site).is_err());
+        assert!(next_hop(&here, "http://example.com.ar/", 0, site).is_err());
+        assert!(next_hop(&here, "/x", crate::signature_images::MAX_REDIRECTS, site).is_err());
+    }
+
+    #[test]
+    fn a_bimi_logo_url_may_be_anywhere_but_its_redirects_stay_on_its_host() {
+        let logo = url::Url::parse("https://assets.cdn-host.test/bimi/logo.svg").unwrap();
+        let scope = Scope::Host("assets.cdn-host.test");
+        assert!(scope.allows(&logo));
+        assert!(next_hop(&logo, "/other.svg", 0, scope).is_ok());
+        assert!(next_hop(&logo, "https://elsewhere.test/logo.svg", 0, scope).is_err());
+        assert!(next_hop(&logo, "https://sub.assets.cdn-host.test/logo.svg", 0, scope).is_err());
+        assert!(next_hop(&logo, "https://cdn-host.test/logo.svg", 0, scope).is_err());
+    }
+
+    #[tokio::test]
+    async fn switching_off_while_waiting_for_a_turn_stops_the_lookup() {
+        let dir = TempDir::new();
+        let logos = logos(&dir);
+        let source = Fake::new(Some(Found::Raster(png(64, 64))));
+        let held = logos.permits.acquire_many(MAX_CONCURRENT as u32).await.unwrap();
+        let waiting = logos.logo("a@slow.example", &source);
+        let switch = async {
+            logos.set_enabled(false).unwrap();
+            drop(held);
+        };
+        let (result, ()) = tokio::join!(waiting, switch);
+        assert!(result.is_none());
+        assert_eq!(source.calls(), 0);
+        assert!(logos.cached_toast_png("a@slow.example").is_none());
     }
 
     #[test]

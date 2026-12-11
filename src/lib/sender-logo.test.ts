@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const getSenderLogo = vi.fn();
 vi.mock("./api", () => ({ api: { getSenderLogo: (email: string) => getSenderLogo(email) } }));
 
-import { logoDomain, logoState, resetSenderLogos, senderLogo } from "./sender-logo.svelte";
+import { MAX_REMEMBERED, logoDomain, logoState, resetSenderLogos, senderLogo } from "./sender-logo.svelte";
 
 beforeEach(() => {
   getSenderLogo.mockReset();
@@ -11,10 +11,10 @@ beforeEach(() => {
 });
 
 describe("logoDomain", () => {
-  it("reduces hosts to the registrable domain", () => {
-    expect(logoDomain("noreply@mail.github.com")).toBe("github.com");
-    expect(logoDomain("<a@news.bbc.co.uk>")).toBe("bbc.co.uk");
-    expect(logoDomain("x@bancos.galicia.com.ar")).toBe("galicia.com.ar");
+  it("normalizes the host of an address without reducing it", () => {
+    expect(logoDomain("noreply@Mail.GitHub.com")).toBe("mail.github.com");
+    expect(logoDomain("<a@news.bbc.co.uk>")).toBe("news.bbc.co.uk");
+    expect(logoDomain("x@tenant.github.io")).toBe("tenant.github.io");
     expect(logoDomain("x@example.org.")).toBe("example.org");
   });
   it("rejects what is not a public host name", () => {
@@ -25,14 +25,14 @@ describe("logoDomain", () => {
 });
 
 describe("senderLogo", () => {
-  it("asks the backend once per domain and remembers the answer", async () => {
+  it("asks the backend once per host and remembers the answer", async () => {
     getSenderLogo.mockResolvedValue("data:image/png;base64,AAAA");
-    const [a, b, c] = await Promise.all([senderLogo("a@x.example.com"), senderLogo("b@y.example.com"), senderLogo("c@other.org")]);
+    const [a, b, c] = await Promise.all([senderLogo("a@x.example.com"), senderLogo("b@X.example.com"), senderLogo("c@other.org")]);
     expect(a).toBe("data:image/png;base64,AAAA");
     expect(b).toBe(a);
     expect(c).toBe(a);
     expect(getSenderLogo).toHaveBeenCalledTimes(2);
-    await senderLogo("d@example.com");
+    await senderLogo("d@x.example.com");
     expect(getSenderLogo).toHaveBeenCalledTimes(2);
   });
   it("never asks for unusable addresses and treats failures as no logo", async () => {
@@ -49,5 +49,17 @@ describe("senderLogo", () => {
     expect(logoState.version).toBe(before + 1);
     await senderLogo("a@x.example");
     expect(getSenderLogo).toHaveBeenCalledTimes(2);
+  });
+  it("remembers a bounded number of hosts, forgetting the least recently used", async () => {
+    getSenderLogo.mockResolvedValue(null);
+    await senderLogo("a@first.example");
+    for (let i = 0; i < MAX_REMEMBERED - 1; i++) await senderLogo(`u@h${i}.example`);
+    await senderLogo("a@first.example"); // still remembered, and now the most recent
+    expect(getSenderLogo).toHaveBeenCalledTimes(MAX_REMEMBERED);
+    await senderLogo("u@overflow.example"); // evicts h0, not first
+    await senderLogo("a@first.example");
+    expect(getSenderLogo).toHaveBeenCalledTimes(MAX_REMEMBERED + 1);
+    await senderLogo("u@h0.example");
+    expect(getSenderLogo).toHaveBeenCalledTimes(MAX_REMEMBERED + 2);
   });
 });

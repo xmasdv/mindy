@@ -405,7 +405,7 @@
         >
           <span class="dot" aria-hidden="true"></span>
           {#if !compact}
-            <SenderAvatar email={person?.email ?? ""} label={initials(person)} background={avatarColor(person?.email ?? "")} />
+            <SenderAvatar email={showRecipients ? "" : (person?.email ?? "")} label={initials(person)} background={avatarColor(person?.email ?? "")} />
           {/if}
           <div class="content">
           <div class="line1">
