@@ -8,16 +8,26 @@
 //! Limits: only `http`/`https`, 10 s per image, 3 redirects (never from
 //! https to http), 2 MB while streaming, `Content-Type` must be PNG, JPEG,
 //! GIF or WebP and the magic bytes must agree. No cookies or credentials.
+//! Destinations: every hop (the first request and each redirect) is resolved
+//! by Mindy and must be a public internet address (no loopback, private,
+//! link-local, CGNAT, multicast, documentation, ULA or IPv4-mapped forms);
+//! the request is pinned to the vetted address, so DNS cannot change its mind
+//! between the check and the connection. URLs with a user name or password are
+//! refused and system proxies are not used.
 //! A failing image is left as it was and reported; it never fails a save.
+//! Embedded images are budgeted against the signature size limit: one that
+//! does not fit keeps its link and is reported.
 //!
 //! Optimization: images wider than 600 px, larger than 150 KB, or WebP (not
 //! shown by Outlook) are decoded and re-encoded (JPEG stays JPEG, everything
 //! else becomes PNG), downscaled to 600 px wide when needed. An animated GIF
 //! is only touched when it needs that; then only its first frame is kept.
-//! Re-encoding that does not make a file smaller keeps the original bytes.
+//! Re-encoding that does not shrink a file by at least 10% keeps the original
+//! bytes, so optimizing an already optimized image changes nothing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::time::Duration;
 
@@ -26,6 +36,7 @@ use image::{DynamicImage, ExtendedColorType, ImageEncoder, ImageFormat};
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
+use crate::signatures::MAX_HTML_BYTES;
 
 /// Largest download of one remote image.
 const MAX_DOWNLOAD_BYTES: usize = 2 * 1024 * 1024;
@@ -136,7 +147,9 @@ fn prepare(bytes: &[u8]) -> Result<Prepared, String> {
         decoded
     };
     let (out_kind, out) = encode(&decoded, kind).map_err(|e| format!("could not optimize image: {e}"))?;
-    if !wide && kind != Kind::Webp && out.len() >= bytes.len() {
+    // Keep the original unless the gain is real (>= 10%): re-encoding a file
+    // that was already optimized would only lose quality.
+    if !wide && kind != Kind::Webp && out.len() * 10 > bytes.len() * 9 {
         return Ok(Prepared { content_type: kind.mime(), bytes: bytes.to_vec(), width, height, optimized: false });
     }
     Ok(Prepared { content_type: out_kind.mime(), bytes: out, width: decoded.width(), height: decoded.height(), optimized: true })
@@ -192,11 +205,42 @@ pub fn local_image(path: &Path) -> AppResult<LocalImage> {
     Ok(LocalImage { src: prepared.data_uri(), width: prepared.width, height: prepared.height, name })
 }
 
-/// An image that could not be embedded.
+/// An image that could not be embedded. `url` never has credentials, query or fragment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ImageFailure {
     pub url: String,
     pub reason: String,
+}
+
+/// The address without user info, query string or fragment, safe to show or log.
+pub fn redact_url(url: &str) -> String {
+    match url::Url::parse(url.trim()) {
+        Ok(mut parsed) => {
+            let _ = parsed.set_username("");
+            let _ = parsed.set_password(None);
+            parsed.set_query(None);
+            parsed.set_fragment(None);
+            parsed.to_string()
+        }
+        Err(_) => "(invalid address)".to_string(),
+    }
+}
+
+impl ImageFailure {
+    fn new(url: &str, reason: impl Into<String>) -> Self {
+        let mut reason = reason.into();
+        // The signature sanitizer keeps only https images, so an http link that
+        // could not be embedded is removed when the signature is saved.
+        if url.trim().get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://")) {
+            reason.push_str(" (http images are not kept in signatures and the link is removed on save; use https)");
+        }
+        Self { url: redact_url(url), reason }
+    }
+
+    /// One log line, without credentials or query strings.
+    pub fn log_line(&self) -> String {
+        format!("mindy: signature image {} was not embedded: {}", redact_url(&self.url), self.reason)
+    }
 }
 
 /// What [`embed_images`] did to a signature.
@@ -235,39 +279,171 @@ fn collect_sources(html: &str) -> Vec<String> {
     seen
 }
 
-fn http_client() -> Result<reqwest::Client, String> {
-    // reqwest needs a process-wide TLS provider (the app installs it at start-up).
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let policy = reqwest::redirect::Policy::custom(|attempt| {
-        let downgrade = attempt.previous().last().is_some_and(|p| p.scheme() == "https") && attempt.url().scheme() != "https";
-        if attempt.previous().len() >= 3 {
-            attempt.error("too many redirects")
-        } else if !matches!(attempt.url().scheme(), "http" | "https") || downgrade {
-            attempt.error("redirect to a disallowed address")
-        } else {
-            attempt.follow()
+const MAX_REDIRECTS: usize = 3;
+const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Room kept for attributes added when the signature is serialized and sanitized.
+const BUDGET_MARGIN: usize = 512;
+
+/// Ports of the loopback servers tests may fetch from. Production has no
+/// allowance: loopback is never a valid destination.
+#[cfg(test)]
+thread_local! {
+    static TEST_LOOPBACK_PORTS: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Test-only: lets the current test fetch from `127.0.0.1:port`.
+#[cfg(test)]
+pub(crate) fn allow_test_loopback_port(port: u16) {
+    TEST_LOOPBACK_PORTS.with(|p| p.borrow_mut().push(port));
+}
+
+fn test_loopback_allowed(ip: IpAddr, port: u16) -> bool {
+    #[cfg(test)]
+    {
+        ip.is_loopback() && TEST_LOOPBACK_PORTS.with(|p| p.borrow().contains(&port))
+    }
+    #[cfg(not(test))]
+    {
+        let _ = (ip, port);
+        false
+    }
+}
+
+fn is_public_v4(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    !(ip.is_unspecified()
+        || ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || ip.is_documentation()
+        || o[0] == 0 // "this network"
+        || (o[0] == 100 && (o[1] & 0xc0) == 64) // CGNAT 100.64.0.0/10
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0) // IETF protocol assignments
+        || (o[0] == 198 && (o[1] & 0xfe) == 18) // benchmarking
+        || o[0] >= 240) // reserved
+}
+
+/// Whether the address is on the public internet. IPv6 forms that embed an
+/// IPv4 address (mapped, compatible, NAT64, 6to4) are judged by that address.
+fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_public_v4(v4),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public_v4(v4);
+            }
+            let s = v6.segments();
+            let embedded = |a: u16, b: u16| Ipv4Addr::new((a >> 8) as u8, a as u8, (b >> 8) as u8, b as u8);
+            if v6.is_unspecified()
+                || v6.is_loopback()
+                || v6.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
+                || (s[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
+                || (s[0] & 0xffc0) == 0xfec0 // deprecated site-local
+                || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
+            {
+                return false;
+            }
+            if s[..6] == [0; 6] {
+                return is_public_v4(embedded(s[6], s[7])); // IPv4-compatible
+            }
+            if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0; 4] {
+                return is_public_v4(embedded(s[6], s[7])); // NAT64
+            }
+            if s[0] == 0x2002 {
+                return is_public_v4(embedded(s[1], s[2])); // 6to4
+            }
+            true
         }
-    });
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .redirect(policy)
-        .user_agent("Mindy")
-        .build()
-        .map_err(|e| e.to_string())
+    }
+}
+
+fn check_destination(ip: IpAddr, port: u16) -> Result<(), String> {
+    if is_public_ip(ip) || test_loopback_allowed(ip, port) {
+        Ok(())
+    } else {
+        Err("the address is not a public internet address".into())
+    }
+}
+
+/// Checks one hop's destination. For a host name, resolves it, requires every
+/// answer to be public and returns the address the request must be pinned to.
+async fn vet(url: &url::Url) -> Result<Option<(String, SocketAddr)>, String> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("only http and https addresses are supported".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("addresses with a user name or password are not allowed".into());
+    }
+    let port = url.port_or_known_default().ok_or("invalid address")?;
+    match url.host().ok_or("invalid address")? {
+        url::Host::Ipv4(ip) => check_destination(IpAddr::V4(ip), port).map(|_| None),
+        url::Host::Ipv6(ip) => check_destination(IpAddr::V6(ip), port).map(|_| None),
+        url::Host::Domain(domain) => {
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((domain, port))
+                .await
+                .map_err(|_| "could not resolve the host".to_string())?
+                .collect();
+            let first = *addrs.first().ok_or("could not resolve the host")?;
+            for addr in &addrs {
+                check_destination(addr.ip(), port)?;
+            }
+            Ok(Some((domain.to_string(), first)))
+        }
+    }
 }
 
 /// Downloads one image, enforcing the limits while streaming.
-async fn download(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
-    let parsed = url::Url::parse(url).map_err(|_| "invalid address".to_string())?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-        return Err("only http and https addresses are supported".into());
-    }
-    let mut response = client
-        .get(parsed)
-        .header("Accept", "image/png,image/jpeg,image/gif,image/webp")
-        .send()
+async fn download(url: &str) -> Result<Vec<u8>, String> {
+    tokio::time::timeout(FETCH_TIMEOUT, fetch(url))
         .await
-        .map_err(|e| request_error(e))?;
+        .unwrap_or_else(|_| Err("timed out after 10 seconds".into()))
+}
+
+/// Follows redirects by hand so that every hop is vetted and pinned.
+async fn fetch(url: &str) -> Result<Vec<u8>, String> {
+    crate::install_tls_provider();
+    let mut current = url::Url::parse(url.trim()).map_err(|_| "invalid address".to_string())?;
+    let mut redirects = 0;
+    let mut response = loop {
+        let pinned = vet(&current).await?;
+        let mut builder = reqwest::Client::builder()
+            .timeout(FETCH_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            // A proxy would make the connection somewhere Mindy has not vetted.
+            .no_proxy()
+            .user_agent("Mindy");
+        if let Some((host, addr)) = pinned {
+            builder = builder.resolve(&host, addr);
+        }
+        let client = builder.build().map_err(|e| e.to_string())?;
+        let response = client
+            .get(current.clone())
+            .header("Accept", "image/png,image/jpeg,image/gif,image/webp")
+            .send()
+            .await
+            .map_err(request_error)?;
+        if !response.status().is_redirection() {
+            break response;
+        }
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+            .ok_or("a redirect without a destination")?;
+        let next = current.join(&location).map_err(|_| "a redirect to an invalid address".to_string())?;
+        if redirects >= MAX_REDIRECTS {
+            return Err("too many redirects".into());
+        }
+        if current.scheme() == "https" && next.scheme() != "https" {
+            return Err("a redirect from https to http is not allowed".into());
+        }
+        redirects += 1;
+        current = next;
+    };
     if !response.status().is_success() {
         return Err(format!("the server answered HTTP {}", response.status().as_u16()));
     }
@@ -286,7 +462,7 @@ async fn download(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String
         return Err(too_large());
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|e| request_error(e))? {
+    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
         if bytes.len() + chunk.len() > MAX_DOWNLOAD_BYTES {
             return Err(too_large());
         }
@@ -301,8 +477,6 @@ async fn download(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String
 fn request_error(e: reqwest::Error) -> String {
     if e.is_timeout() {
         "timed out after 10 seconds".into()
-    } else if e.is_redirect() {
-        "too many redirects or a disallowed redirect".into()
     } else {
         format!("could not download: {}", e.without_url())
     }
@@ -315,12 +489,8 @@ fn data_uri_bytes(src: &str) -> Result<Vec<u8>, String> {
     base64::engine::general_purpose::STANDARD.decode(compact).map_err(|_| "malformed data address".to_string())
 }
 
-async fn resolve(client: Result<&reqwest::Client, &str>, src: &str) -> Result<Prepared, String> {
-    let bytes = if is_data_image(src) {
-        data_uri_bytes(src)?
-    } else {
-        download(client.map_err(str::to_string)?, src).await?
-    };
+async fn resolve(src: &str) -> Result<Prepared, String> {
+    let bytes = if is_data_image(src) { data_uri_bytes(src)? } else { download(src).await? };
     tokio::task::spawn_blocking(move || prepare(&bytes)).await.map_err(|e| e.to_string())?
 }
 
@@ -354,15 +524,17 @@ fn set_dimensions(node: &dom_query::NodeRef<'_>, image: &Prepared) -> bool {
 }
 
 /// Embeds, optimizes and sizes the images of a signature (see the module
-/// docs). Every distinct image is fetched at most once. Input that needs no
-/// change comes back byte for byte.
-pub async fn embed_images(html: &str) -> ImageReport {
+/// docs). Every distinct image is fetched at most once; remote sources in
+/// `skip` (known to fail) are not fetched at all. Input that needs no change
+/// comes back byte for byte. The counters count only what is in the result.
+pub async fn embed_images(html: &str, skip: &[String]) -> ImageReport {
     let mut sources = collect_sources(html);
+    sources.retain(|s| !skip.contains(s));
     let mut failures = Vec::new();
     if sources.len() > MAX_IMAGES {
         for extra in sources.split_off(MAX_IMAGES) {
             if is_remote(&extra) {
-                failures.push(ImageFailure { url: extra, reason: format!("only {MAX_IMAGES} images per signature are processed") });
+                failures.push(ImageFailure::new(&extra, format!("only {MAX_IMAGES} images per signature are processed")));
             }
         }
     }
@@ -370,24 +542,15 @@ pub async fn embed_images(html: &str) -> ImageReport {
     if sources.is_empty() {
         return unchanged(failures);
     }
-    let client = if sources.iter().any(|s| is_remote(s)) { Some(http_client()) } else { None };
-    let client_ref: Result<&reqwest::Client, &str> = match &client {
-        Some(Ok(c)) => Ok(c),
-        Some(Err(e)) => Err(e.as_str()),
-        None => Err("no network needed"),
-    };
-    let results = futures::future::join_all(sources.iter().map(|src| resolve(client_ref, src))).await;
+    let results = futures::future::join_all(sources.iter().map(|src| resolve(src))).await;
     let mut done: HashMap<String, Prepared> = HashMap::new();
-    let (mut embedded, mut optimized) = (0, 0);
     for (src, result) in sources.into_iter().zip(results) {
         match result {
             Ok(image) => {
-                embedded += usize::from(is_remote(&src));
-                optimized += usize::from(image.optimized);
                 done.insert(src, image);
             }
             // An unusable image already stored in the signature is left alone, silently.
-            Err(reason) if is_remote(&src) => failures.push(ImageFailure { url: src, reason }),
+            Err(reason) if is_remote(&src) => failures.push(ImageFailure::new(&src, reason)),
             Err(_) => {}
         }
     }
@@ -395,21 +558,43 @@ pub async fn embed_images(html: &str) -> ImageReport {
     let document = dom_query::Document::fragment(html);
     let images = document.select("img");
     let mut changed = false;
+    let mut size = html.len();
+    let mut embedded: HashSet<String> = HashSet::new();
+    let mut optimized: HashSet<String> = HashSet::new();
+    let mut unfit: HashSet<String> = HashSet::new();
     for node in images.nodes() {
         let Some(src) = node.attr("src") else { continue };
         let src = src.trim().to_string();
         let Some(image) = done.get(&src) else { continue };
         if is_remote(&src) || image.optimized {
-            node.set_attr("src", &image.data_uri());
+            let uri = image.data_uri();
+            if uri.len() > src.len() && size + uri.len() - src.len() + BUDGET_MARGIN > MAX_HTML_BYTES {
+                // Keeps its link; the text of the signature is saved regardless.
+                if is_remote(&src) && unfit.insert(src.clone()) {
+                    failures.push(ImageFailure::new(&src, "it does not fit in the signature size limit"));
+                }
+                continue;
+            }
+            size = (size + uri.len()).saturating_sub(src.len());
+            node.set_attr("src", &uri);
+            changed = true;
+            if is_remote(&src) {
+                embedded.insert(src.clone());
+            }
+            if image.optimized {
+                optimized.insert(src.clone());
+            }
+        }
+        if set_dimensions(node, image) {
+            size += 32;
             changed = true;
         }
-        changed |= set_dimensions(node, image);
     }
     if !changed {
         return unchanged(failures);
     }
     let html = document.html_root().inner_html().to_string();
-    ImageReport { html, embedded, optimized, failures }
+    ImageReport { html, embedded: embedded.len(), optimized: optimized.len(), failures }
 }
 
 #[cfg(test)]
@@ -435,6 +620,7 @@ mod tests {
     /// A local HTTP server; returns its base address and the number of requests served.
     async fn serve(routes: Vec<(&'static str, Reply)>) -> (String, Arc<AtomicUsize>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        allow_test_loopback_port(listener.local_addr().unwrap().port());
         let base = format!("http://{}", listener.local_addr().unwrap());
         let hits = Arc::new(AtomicUsize::new(0));
         let counter = hits.clone();
@@ -495,7 +681,7 @@ mod tests {
         let original = png(8, 8);
         let (base, hits) = serve(vec![("/logo.png", reply("image/png", original.clone()))]).await;
         let html = format!(r#"<p>Ana</p><img src="{base}/logo.png"><img src="{base}/logo.png">"#);
-        let report = embed_images(&html).await;
+        let report = embed_images(&html, &[]).await;
         assert_eq!(hits.load(Ordering::SeqCst), 1, "one download for a repeated image");
         assert_eq!((report.embedded, report.optimized), (1, 0));
         assert!(report.failures.is_empty());
@@ -505,7 +691,7 @@ mod tests {
         assert!(report.html.contains(r#"width="8""#) && report.html.contains(r#"height="8""#), "{}", report.html);
 
         // Embedded images are not fetched again.
-        let again = embed_images(&report.html).await;
+        let again = embed_images(&report.html, &[]).await;
         assert_eq!(hits.load(Ordering::SeqCst), 1);
         assert_eq!(again.html, report.html);
         assert_eq!(again.embedded, 0);
@@ -540,7 +726,7 @@ mod tests {
         ];
         for (path, reason) in cases {
             let html = format!(r#"<p>Hi</p><a href="https://x.example/"><img src="{base}{path}" alt="logo"></a>"#);
-            let report = embed_images(&html).await;
+            let report = embed_images(&html, &[]).await;
             assert_eq!(report.html, html, "{path}: left untouched");
             assert_eq!((report.embedded, report.optimized), (0, 0), "{path}");
             assert_eq!(report.failures.len(), 1, "{path}");
@@ -553,7 +739,7 @@ mod tests {
     async fn one_failing_image_does_not_stop_the_others() {
         let (base, _) = serve(vec![("/ok.png", reply("image/png", png(4, 4)))]).await;
         let html = format!(r#"<img src="{base}/bad.png"><img src="{base}/ok.png">"#);
-        let report = embed_images(&html).await;
+        let report = embed_images(&html, &[]).await;
         assert_eq!(report.embedded, 1);
         assert_eq!(report.failures.len(), 1);
         assert!(report.html.contains(&format!(r#"src="{base}/bad.png""#)), "{}", report.html);
@@ -563,7 +749,7 @@ mod tests {
     #[tokio::test]
     async fn non_http_addresses_are_never_fetched() {
         let html = r#"<img src="ftp://x.example/a.png"><img src="file:///c:/a.png"><img src="cid:abc"><img src="javascript:1">"#;
-        let report = embed_images(html).await;
+        let report = embed_images(html, &[]).await;
         assert_eq!(report.html, html);
         assert!(report.failures.is_empty());
     }
@@ -572,7 +758,7 @@ mod tests {
     async fn wide_images_are_downscaled_and_sized() {
         let (base, _) = serve(vec![("/wide.png", reply("image/png", png(1200, 400)))]).await;
         let html = format!(r#"<img src="{base}/wide.png">"#);
-        let report = embed_images(&html).await;
+        let report = embed_images(&html, &[]).await;
         assert_eq!((report.embedded, report.optimized), (1, 1));
         let stored = image::load_from_memory(&stored_image(&report.html)).unwrap();
         assert_eq!((stored.width(), stored.height()), (600, 200));
@@ -583,7 +769,7 @@ mod tests {
     async fn existing_dimensions_are_kept_and_the_missing_one_is_derived() {
         let (base, _) = serve(vec![("/a.png", reply("image/png", png(40, 20)))]).await;
         let html = format!(r#"<img src="{base}/a.png" width="100"><img src="{base}/a.png" width="90" height="10">"#);
-        let report = embed_images(&html).await;
+        let report = embed_images(&html, &[]).await;
         assert!(report.html.contains(r#"width="100""#) && report.html.contains(r#"height="50""#), "{}", report.html);
         assert!(report.html.contains(r#"width="90""#) && report.html.contains(r#"height="10""#), "{}", report.html);
     }
@@ -592,7 +778,7 @@ mod tests {
     async fn links_alt_and_style_are_preserved() {
         let (base, _) = serve(vec![("/l.png", reply("image/png", png(6, 6)))]).await;
         let html = format!(r#"<p>Ana</p><a href="https://acme.example/?a=1&amp;b=2"><img src="{base}/l.png" alt="Acme logo" style="border:0"></a>"#);
-        let report = embed_images(&html).await;
+        let report = embed_images(&html, &[]).await;
         assert!(report.html.contains(r#"href="https://acme.example/?a=1&amp;b=2""#), "{}", report.html);
         assert!(report.html.contains(r#"alt="Acme logo""#) && report.html.contains(r#"style="border:0""#), "{}", report.html);
         assert!(report.html.starts_with("<p>Ana</p><a "), "{}", report.html);
@@ -601,7 +787,7 @@ mod tests {
     #[tokio::test]
     async fn html_without_images_is_returned_byte_for_byte() {
         for html in ["", "<p>Ana<br>Acme</p>", "<p style=\"x\">odd  <b>spacing</b></p>\n<img>"] {
-            let report = embed_images(html).await;
+            let report = embed_images(html, &[]).await;
             assert_eq!(report.html, html);
             assert_eq!((report.embedded, report.optimized, report.failures.len()), (0, 0, 0));
         }
@@ -611,7 +797,7 @@ mod tests {
     async fn oversized_stored_images_are_reencoded_and_small_ones_left_alone() {
         let wide = encode_as(900, 300, ImageFormat::Jpeg);
         let uri = format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&wide));
-        let report = embed_images(&format!(r#"<img src="{uri}">"#)).await;
+        let report = embed_images(&format!(r#"<img src="{uri}">"#), &[]).await;
         assert_eq!((report.embedded, report.optimized), (0, 1));
         assert!(report.html.contains("data:image/jpeg;base64,"));
         let stored = image::load_from_memory(&stored_image(&report.html)).unwrap();
@@ -619,12 +805,12 @@ mod tests {
 
         let small = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png(5, 5)));
         let html = format!(r#"<img src="{small}" width="5" height="5">"#);
-        assert_eq!(embed_images(&html).await.html, html, "nothing to do: unchanged");
-        let sized = embed_images(&format!(r#"<img src="{small}">"#)).await;
+        assert_eq!(embed_images(&html, &[]).await.html, html, "nothing to do: unchanged");
+        let sized = embed_images(&format!(r#"<img src="{small}">"#), &[]).await;
         assert_eq!(sized.html, format!(r#"<img src="{small}" width="5" height="5">"#));
         // A stored image that cannot be read is neither changed nor reported.
         let junk = r#"<img src="data:image/png;base64,AAEC">"#;
-        let report = embed_images(junk).await;
+        let report = embed_images(junk, &[]).await;
         assert_eq!(report.html, junk);
         assert!(report.failures.is_empty());
     }
@@ -670,5 +856,181 @@ mod tests {
         assert!(local_image(&dir.join("missing.png")).unwrap_err().to_string().starts_with("Cannot read that image"));
         assert!(local_image(&dir).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A listener that only counts connections (never answers).
+    async fn counting_listener() -> (u16, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
+        tokio::spawn(async move {
+            while listener.accept().await.is_ok() {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        (port, hits)
+    }
+
+    fn noisy_jpeg(w: u32, h: u32) -> Vec<u8> {
+        let mut state = 0x2545F491u32;
+        let img = image::RgbImage::from_fn(w, h, |_, _| {
+            let mut next = || {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                (state >> 24) as u8
+            };
+            image::Rgb([next(), next(), next()])
+        });
+        let mut out = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(img).write_to(&mut out, ImageFormat::Jpeg).unwrap();
+        out.into_inner()
+    }
+
+    fn data_uri_of(mime: &str, bytes: &[u8]) -> String {
+        format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+    }
+
+    #[test]
+    fn only_public_addresses_are_accepted() {
+        let public = ["8.8.8.8", "1.1.1.1", "93.184.216.34", "100.63.255.255", "100.128.0.1", "2606:4700:4700::1111", "2a00:1450:4001::200e"];
+        for ip in public {
+            assert!(is_public_ip(ip.parse().unwrap()), "{ip} should be public");
+        }
+        let private = [
+            "127.0.0.1", "127.255.255.254", "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1",
+            "169.254.169.254", "100.64.0.1", "100.127.255.255", "0.0.0.0", "0.1.2.3", "224.0.0.1",
+            "239.255.255.250", "255.255.255.255", "192.0.2.1", "198.51.100.7", "203.0.113.9",
+            "198.18.0.1", "240.0.0.1", "192.0.0.1",
+            "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "febf::1", "ff02::1", "2001:db8::1",
+            "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", "::ffff:100.64.0.1",
+            "::127.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::1", "fec0::1",
+        ];
+        for ip in private {
+            assert!(!is_public_ip(ip.parse().unwrap()), "{ip} must not be public");
+        }
+        assert!(is_public_ip("::ffff:8.8.8.8".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn loopback_is_rejected_without_the_test_allowance() {
+        let (port, hits) = counting_listener().await; // port not allowed
+        for host in ["127.0.0.1", "localhost", "[::1]"] {
+            let url = format!("http://{host}:{port}/logo.png");
+            let report = embed_images(&format!(r#"<p>Ana</p><img src="{url}">"#), &[]).await;
+            assert_eq!(report.failures.len(), 1, "{host}");
+            assert!(report.failures[0].reason.contains("not a public internet address"), "{host}: {}", report.failures[0].reason);
+            assert_eq!(report.embedded, 0);
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "no connection was made");
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_a_private_address_is_rejected_before_connecting() {
+        let (target_port, target_hits) = counting_listener().await; // not allowed
+        let location = format!("http://127.0.0.1:{target_port}/secret.png");
+        let (base, _) = serve(vec![
+            ("/go", Reply { status: "302 Found", headers: vec![("Location", location)], body: vec![], stream: false }),
+            ("/meta", Reply { status: "302 Found", headers: vec![("Location", "http://169.254.169.254/latest".into())], body: vec![], stream: false }),
+        ])
+        .await;
+        for path in ["/go", "/meta"] {
+            let report = embed_images(&format!(r#"<img src="{base}{path}">"#), &[]).await;
+            assert_eq!(report.failures.len(), 1, "{path}");
+            assert!(report.failures[0].reason.contains("not a public internet address"), "{path}: {}", report.failures[0].reason);
+        }
+        assert_eq!(target_hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn urls_with_user_info_are_rejected_and_never_shown() {
+        let (base, hits) = serve(vec![("/logo.png", reply("image/png", png(4, 4)))]).await;
+        let authority = base.trim_start_matches("http://");
+        let url = format!("http://ana:s3cret@{authority}/logo.png?token=abc");
+        let report = embed_images(&format!(r#"<img src="{url}">"#), &[]).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        assert_eq!(report.failures.len(), 1);
+        let failure = &report.failures[0];
+        assert!(failure.reason.contains("user name or password"), "{}", failure.reason);
+        for secret in ["ana", "s3cret", "token", "abc", "?"] {
+            assert!(!failure.url.contains(secret), "{}", failure.url);
+            assert!(!failure.log_line().contains(secret), "{}", failure.log_line());
+        }
+    }
+
+    #[test]
+    fn urls_are_redacted_for_logs_and_reports() {
+        assert_eq!(redact_url("https://u:p@cdn.example/a/logo.png?sig=1#x"), "https://cdn.example/a/logo.png");
+        assert_eq!(redact_url("not a url"), "(invalid address)");
+        let failure = ImageFailure::new("https://u:p@cdn.example/logo.png?sig=1", "boom");
+        assert_eq!(failure.log_line(), "mindy: signature image https://cdn.example/logo.png was not embedded: boom");
+        let http = ImageFailure::new("http://cdn.example/logo.png?k=1", "could not download");
+        assert!(http.reason.contains("http images are not kept in signatures"), "{}", http.reason);
+        assert_eq!(http.url, "http://cdn.example/logo.png");
+    }
+
+    #[tokio::test]
+    async fn skipped_urls_are_not_fetched() {
+        let (base, hits) = serve(vec![("/a.png", reply("image/png", png(4, 4)))]).await;
+        let html = format!(r#"<p>x</p><img src="{base}/a.png">"#);
+        let report = embed_images(&html, &[format!("{base}/a.png")]).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        assert_eq!(report.html, html);
+        assert!(report.failures.is_empty());
+    }
+
+    #[tokio::test]
+    async fn images_that_do_not_fit_the_budget_keep_their_link_and_are_reported_once() {
+        let original = png(64, 64);
+        let (base, _) = serve(vec![("/logo.png", reply("image/png", original.clone()))]).await;
+        let url = format!("{base}/logo.png");
+        let uri_len = prepare(&original).unwrap().data_uri().len();
+        assert!(uri_len > url.len() + 200);
+        let tag = format!(r#"<img src="{url}">"#);
+        let rest = "<p></p>".len() + 2 * tag.len();
+        let base_len = MAX_HTML_BYTES - (uri_len - url.len()) - 600;
+        let text = "a".repeat(base_len - rest);
+        let html = format!("<p>{text}</p>{tag}{tag}");
+        let report = embed_images(&html, &[]).await;
+        assert!(report.html.contains(&text), "the user's text is untouched");
+        assert_eq!(report.html.matches("data:image/png;base64,").count(), 1);
+        assert_eq!(report.html.matches(&url).count(), 1, "the one that did not fit keeps its link");
+        assert_eq!((report.embedded, report.optimized), (1, 0));
+        assert_eq!(report.failures.len(), 1);
+        assert!(report.failures[0].reason.contains("size limit"), "{}", report.failures[0].reason);
+        assert_eq!(report.failures[0].url, url);
+    }
+
+    #[tokio::test]
+    async fn optimizing_twice_is_byte_stable_and_counts_only_changes() {
+        let wide = noisy_jpeg(900, 500);
+        let html = format!(r#"<p>x</p><img src="{0}"><img src="{0}">"#, data_uri_of("image/jpeg", &wide));
+        let first = embed_images(&html, &[]).await;
+        assert_eq!((first.embedded, first.optimized), (0, 1), "one distinct image changed");
+        assert_ne!(first.html, html);
+        let second = embed_images(&first.html, &[]).await;
+        assert_eq!(second.html, first.html, "already optimized: untouched");
+        assert_eq!((second.embedded, second.optimized), (0, 0));
+
+        // A large JPEG within the width limit is not re-encoded again and again.
+        let large = noisy_jpeg(590, 590);
+        assert!(large.len() > OPTIMIZE_ABOVE_BYTES);
+        let html = format!(r#"<img src="{}" width="590" height="590">"#, data_uri_of("image/jpeg", &large));
+        let once = embed_images(&html, &[]).await;
+        let twice = embed_images(&once.html, &[]).await;
+        assert_eq!(twice.html, once.html);
+        assert_eq!(twice.optimized, 0);
+    }
+
+    #[test]
+    fn re_encoding_keeps_the_original_unless_it_shrinks_by_ten_percent() {
+        let large = noisy_jpeg(590, 590);
+        let prepared = prepare(&large).unwrap();
+        if prepared.optimized {
+            assert!(prepared.bytes.len() * 10 <= large.len() * 9);
+        } else {
+            assert_eq!(prepared.bytes, large);
+        }
+        let again = prepare(&prepared.bytes).unwrap();
+        assert!(!again.optimized, "a processed image is left alone");
     }
 }

@@ -24,6 +24,7 @@ import type {
   DraftRef,
   DraftSaved,
   Signature,
+  SavedSignature,
   SignatureImage,
   OptimizeSummary,
   SignaturesData,
@@ -147,7 +148,8 @@ export const api = {
   saveIdentity: (accountId: string, identity: Identity) => call<Identity>("save_identity", { accountId, identity }),
   deleteIdentity: (accountId: string, id: string) => call<null>("delete_identity", { accountId, id }),
   listSignatures: () => call<SignaturesData>("list_signatures"),
-  saveSignature: (signature: Signature) => call<Signature>("save_signature", { signature }),
+  /** `skipImages`: remote image URLs known to fail; they are not fetched again. */
+  saveSignature: (signature: Signature, skipImages?: string[]) => call<SavedSignature>("save_signature", { signature, skipImages }),
   deleteSignature: (id: string) => call<null>("delete_signature", { id }),
   /** Opens the file dialog; null when cancelled. The image comes back optimized. */
   pickSignatureImage: () => call<SignatureImage | null>("pick_signature_image"),

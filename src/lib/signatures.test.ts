@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
-import { createAutosave, previewHtml, signatureKindFor, SIGNATURE_UNDO_SECONDS, type AutosaveState } from "./signatures";
+import { adoptCanonical, createAutosave, previewHtml, remoteImageUrls, signatureKindFor, SIGNATURE_UNDO_SECONDS, type AutosaveState } from "./signatures";
 import { mockInvoke } from "./mock";
 import composer from "./components/Composer.svelte?raw";
 
@@ -165,5 +165,38 @@ describe("new vs reply default signature", () => {
   it("the composer asks for the default of its mode", () => {
     expect(composer).toContain("mail.defaultSignature(start.accountId, signatureKindFor(start.mode))");
     expect(composer).toContain("mail.defaultSignature(accountId, signatureKindFor(draft.mode))");
+  });
+});
+
+describe("canonical signature HTML", () => {
+  const sent = '<p>Ana</p><img src="https://cdn.example/logo.png">';
+  const canonical = '<p>Ana</p><img src="data:image/png;base64,AAAA" width="6" height="4">';
+
+  it("is adopted when the editor still holds what was sent", () => {
+    expect(adoptCanonical(sent, sent, canonical)).toBe(canonical);
+  });
+
+  it("is not adopted when the user typed meanwhile, or when nothing changed", () => {
+    expect(adoptCanonical(sent, sent + "<p>more</p>", canonical)).toBeNull();
+    expect(adoptCanonical(canonical, canonical, canonical)).toBeNull();
+  });
+
+  it("lists the remote images that were not embedded, decoding entities", () => {
+    expect(remoteImageUrls(canonical)).toEqual([]);
+    const html = '<img src="https://a.example/x.png?a=1&amp;b=2"><img src="data:image/png;base64,AA"><img src="https://a.example/x.png?a=1&amp;b=2"><img src="http://b.example/y.png"><img>';
+    expect(remoteImageUrls(html)).toEqual(["https://a.example/x.png?a=1&b=2", "http://b.example/y.png"]);
+  });
+
+  it("the sheet adopts the saved HTML and skips images that already failed", async () => {
+    const source = (await import("./components/SignaturesSettings.svelte?raw")).default;
+    expect(source).toContain("adoptCanonical(sent, html, saved.html)");
+    expect(source).toContain("[...failedImages]");
+    expect(source).toContain("remoteImageUrls(saved.html)");
+  });
+
+  it("the store returns the canonical result and keeps only the signature in the list", async () => {
+    const saved = await mail.saveSignature({ id: "", name: "Canon", html: "<p>c</p>" }, ["https://x.example/a.png"]);
+    expect(saved.html).toBe("<p>c</p>");
+    expect(mail.signatures.find((s) => s.id === saved.id)).toEqual({ id: saved.id, name: "Canon", html: "<p>c</p>" });
   });
 });

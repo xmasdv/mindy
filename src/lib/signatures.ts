@@ -92,3 +92,29 @@ export function createAutosave(options: {
     },
   };
 }
+
+/**
+ * The saved (canonical) HTML to put back in the editor after a save, or null
+ * to leave the editor alone. Adopted only when the editor still holds exactly
+ * what was sent: later saves then carry the embedded images instead of their
+ * links (so nothing is downloaded again), and nothing typed meanwhile is lost.
+ */
+export function adoptCanonical(sent: string, current: string, canonical: string): string | null {
+  return current === sent && canonical !== sent ? canonical : null;
+}
+
+const ENTITIES: Record<string, string> = { "&amp;": "&", "&quot;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
+
+/**
+ * The distinct `http(s)` image sources still in a saved signature. The
+ * backend embeds every image it can, so what remains failed (or was skipped).
+ */
+export function remoteImageUrls(html: string): string[] {
+  const urls = new Set<string>();
+  for (const tag of html.match(/<img\b[^>]*>/gi) ?? []) {
+    const match = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+    const src = (match?.[1] ?? match?.[2] ?? "").trim().replace(/&(?:amp|quot|#39|lt|gt);/g, (e) => ENTITIES[e]);
+    if (/^https?:\/\//i.test(src)) urls.add(src);
+  }
+  return [...urls];
+}

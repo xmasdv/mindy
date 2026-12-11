@@ -23,6 +23,7 @@ import type {
   MoveResult,
   OptimizeSummary,
   Signature,
+  SavedSignature,
   SignatureDefaultKind,
   UnifiedCursor,
   UnifiedFailure,
@@ -1540,12 +1541,14 @@ class MailStore {
     return this.signatures.find((s) => s.id === id) ?? null;
   }
 
-  async saveSignature(signature: Signature): Promise<Signature> {
-    const saved = await api.saveSignature(signature);
+  /** Saves a signature. The result carries the canonical HTML (images embedded) and any image failures. */
+  async saveSignature(signature: Signature, skipImages?: string[]): Promise<SavedSignature> {
+    const result = await api.saveSignature(signature, skipImages);
+    const saved: Signature = { id: result.id, name: result.name, html: result.html };
     const i = this.signatures.findIndex((s) => s.id === saved.id);
     if (i >= 0) this.signatures[i] = saved;
     else this.signatures.push(saved);
-    return saved;
+    return result;
   }
 
   /** Embeds and optimizes the images of every saved signature, then refreshes the list. */

@@ -267,6 +267,11 @@ export interface Signature {
   html: string;
 }
 
+/** What `save_signature` returns: the canonical saved signature plus the images that could not be embedded. */
+export interface SavedSignature extends Signature {
+  imageFailures?: { url: string; reason: string }[];
+}
+
 /** A local image prepared for a signature (Rust `LocalImage`): optimized, as a data: URI. */
 export interface SignatureImage {
   src: string;

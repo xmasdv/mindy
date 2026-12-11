@@ -3,7 +3,8 @@
   import { api, errorMessage } from "#lib/api";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
-  import { createAutosave, previewHtml, type AutosaveState } from "#lib/signatures";
+  import { adoptCanonical, createAutosave, previewHtml, remoteImageUrls, type AutosaveState } from "#lib/signatures";
+  import type { Editor } from "@tiptap/core";
   import type { OptimizeSummary, Signature, SignatureDefaultKind } from "#lib/types";
   import { onDestroy, onMount } from "svelte";
   import Icon from "./Icon.svelte";
@@ -39,6 +40,10 @@
   let initialHtml = $state("");
   let saveState = $state<AutosaveState>("idle");
   let error = $state<string | null>(null);
+  let editorRef: Editor | null = null;
+  /** Remote images that failed to embed while this sheet is open: not fetched again. */
+  let failedImages = new Set<string>();
+  let imageProblems = $state<string[]>([]);
   let defaultError = $state<string | null>(null);
   let menu = $state<{ x: number; y: number; items: MenuItem[]; label: string } | null>(null);
 
@@ -64,8 +69,22 @@
     if (selectedId === null || !trimmed) return false;
     const current = selectedId ? mail.signatures.find((s) => s.id === selectedId) : undefined;
     if (current && current.name === trimmed && current.html === html) return false;
-    const saved = await mail.saveSignature({ id: selectedId, name: trimmed, html });
+    const sent = html;
+    const saved = await mail.saveSignature({ id: selectedId, name: trimmed, html: sent }, [...failedImages]);
     selectedId = saved.id;
+    // What is still a link was not embedded: do not try it again in this session.
+    for (const url of remoteImageUrls(saved.html)) failedImages.add(url);
+    imageProblems = (saved.imageFailures ?? []).map((f) => `${f.url ? `${f.url}: ` : ""}${f.reason}`);
+    // Continue from the canonical HTML (images embedded), so the next save never
+    // downloads an image again or turns it back into its link.
+    const adopted = adoptCanonical(sent, html, saved.html);
+    if (adopted !== null && editorRef) {
+      const { from, to } = editorRef.state.selection;
+      editorRef.commands.setContent(adopted, { emitUpdate: false });
+      const end = editorRef.state.doc.content.size;
+      editorRef.commands.setTextSelection({ from: Math.min(from, end), to: Math.min(to, end) });
+      html = editorRef.getHTML();
+    }
     return true;
   }
 
@@ -77,6 +96,8 @@
     initialHtml = signature?.html ?? "<p></p>";
     saveState = "idle";
     error = null;
+    failedImages = new Set();
+    imageProblems = [];
   }
 
   async function done() {
@@ -86,6 +107,7 @@
       return; // the error stays visible in the sheet
     }
     selectedId = null;
+    editorRef = null;
   }
 
   function edited() {
@@ -226,10 +248,20 @@
         <input class="input" bind:value={name} oninput={edited} placeholder={tr("Work, Personal…", "Trabajo, personal…")} maxlength="80" />
       </label>
       <div class="editor-box">
-        <RichTextEditor content={initialHtml} label={tr("Signature", "Firma")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} pickImage={api.pickSignatureImage} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
+        <RichTextEditor content={initialHtml} label={tr("Signature", "Firma")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} pickImage={api.pickSignatureImage} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
       </div>
       {#if error}
         <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
+      {/if}
+      {#if imageProblems.length}
+        <div class="summary" role="status">
+          <span>{tr("Some images could not be embedded; your text was saved.", "No se pudieron incrustar algunas imágenes; tu texto se guardó.")}</span>
+          <ul>
+            {#each imageProblems as problem}
+              <li>{problem}</li>
+            {/each}
+          </ul>
+        </div>
       {/if}
       <footer class="sheet-foot">
         <button type="button" class="btn primary" onclick={done}>{tr("Done", "Listo")}</button>

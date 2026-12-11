@@ -175,15 +175,35 @@ impl SignatureStore {
     /// Like [`save`](Self::save), but first embeds the signature's images
     /// (downloading remote ones once) so sending never needs the network.
     /// An image that cannot be embedded stays as it was and never fails the save.
-    pub async fn save_with_images(&self, mut signature: Signature) -> AppResult<Signature> {
+    pub async fn save_with_images(&self, signature: Signature) -> AppResult<Signature> {
+        Ok(self.save_with_images_report(signature, &[]).await?.0)
+    }
+
+    /// [`save_with_images`](Self::save_with_images) that also returns the images
+    /// that could not be embedded. Remote sources in `skip` are not fetched.
+    /// The user's text is always saved: if the embedded images would not fit
+    /// the size limit, the signature is saved as it was written.
+    pub async fn save_with_images_report(&self, mut signature: Signature, skip: &[String]) -> AppResult<(Signature, Vec<ImageFailure>)> {
+        let mut failures = Vec::new();
         if !signature.name.trim().is_empty() && signature.html.len() <= MAX_HTML_BYTES {
-            let report = embed_images(&signature.html).await;
-            for ImageFailure { url, reason } in &report.failures {
-                eprintln!("mindy: signature image {url} was not embedded: {reason}");
+            let report = embed_images(&signature.html, skip).await;
+            for failure in &report.failures {
+                eprintln!("{}", failure.log_line());
             }
-            signature.html = report.html;
+            failures = report.failures;
+            if report.html != signature.html {
+                if sanitize_signature_html(&report.html).len() <= MAX_HTML_BYTES {
+                    signature.html = report.html;
+                } else {
+                    failures.push(ImageFailure {
+                        url: String::new(),
+                        reason: "images were not embedded: the signature would be too large".into(),
+                    });
+                }
+            }
         }
-        self.save(signature)
+        let saved = self.save(signature)?;
+        Ok((saved, failures))
     }
 
     /// Runs the image pipeline over every saved signature. A signature edited
@@ -196,14 +216,13 @@ impl SignatureStore {
         let mut summary = OptimizeSummary::default();
         let mut updates = Vec::new();
         for s in &snapshot {
-            let report = embed_images(&s.html).await;
-            summary.embedded += report.embedded;
-            summary.optimized += report.optimized;
+            let report = embed_images(&s.html, &[]).await;
             for f in report.failures {
+                eprintln!("{}", f.log_line());
                 summary.failed.push(SignatureImageFailure { signature: s.name.clone(), url: f.url, reason: f.reason });
             }
             if report.html != s.html {
-                updates.push((s.id.clone(), s.html.clone(), report.html, s.name.clone()));
+                updates.push((s.id.clone(), s.html.clone(), report.html, s.name.clone(), report.embedded, report.optimized));
             }
         }
         if updates.is_empty() {
@@ -211,15 +230,21 @@ impl SignatureStore {
         }
         let _guard = self.guard();
         let mut data = self.read()?;
-        for (id, old, new, name) in updates {
+        // The counters count only what is committed.
+        for (id, old, new, name, embedded, optimized) in updates {
             let Some(existing) = data.signatures.iter_mut().find(|s| s.id == id && s.html == old) else { continue };
             let clean = sanitize_signature_html(&new);
             if clean.len() > MAX_HTML_BYTES {
                 summary.failed.push(SignatureImageFailure { signature: name, url: String::new(), reason: "the signature would be too large".into() });
                 continue;
             }
+            if clean == existing.html {
+                continue;
+            }
             existing.html = clean;
             summary.updated += 1;
+            summary.embedded += embedded;
+            summary.optimized += optimized;
         }
         if summary.updated > 0 {
             self.write(&data)?;
@@ -527,6 +552,7 @@ mod tests {
         use std::sync::atomic::Ordering;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        crate::signature_images::allow_test_loopback_port(listener.local_addr().unwrap().port());
         let base = format!("http://{}", listener.local_addr().unwrap());
         let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = hits.clone();
@@ -574,6 +600,31 @@ mod tests {
         let again = store.save_with_images(Signature { name: "Work 2".into(), ..saved.clone() }).await.unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 1);
         assert_eq!(again.html, saved.html);
+    }
+
+    #[tokio::test]
+    async fn images_that_do_not_fit_keep_their_link_and_the_text_is_always_saved() {
+        let (base, _) = serve_png(tiny_png()).await;
+        let url = format!("{base}/logo.png");
+        let dir = TempDir::new();
+        let store = SignatureStore::new(&dir.0);
+        // Text that leaves no room for the embedded logo (nor for its margin).
+        let tag = format!(r#"<img src="{url}">"#);
+        let text = "b".repeat(MAX_HTML_BYTES - 3 * tag.len() - 150);
+        let html = format!("<p>{text}</p>{tag}{tag}{tag}");
+        let (saved, failures) = store.save_with_images_report(sig("", "Big", &html), &[]).await.unwrap();
+        assert!(saved.html.contains(&text), "the user's text is saved");
+        // The test server is plain http, which the sanitizer never keeps; an https link would stay.
+        assert!(!saved.html.contains("data:image/"), "nothing was embedded");
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(failures[0].reason.contains("size limit") && failures[0].reason.contains("http images are not kept"), "{}", failures[0].reason);
+        // A URL known to fail is not fetched again.
+        let (_, skipped) = store.save_with_images_report(sig("", "Big 2", &html), &[url.clone()]).await.unwrap();
+        assert!(skipped.is_empty());
+        // http links that cannot be embedded are reported as removed.
+        let (gone, reported) = store.save_with_images_report(sig("", "Http", r#"<p>t</p><img src="http://127.0.0.1:1/x.png">"#), &[]).await.unwrap();
+        assert!(!gone.html.contains("127.0.0.1"), "{}", gone.html);
+        assert!(reported[0].reason.contains("http images are not kept"), "{}", reported[0].reason);
     }
 
     #[tokio::test]

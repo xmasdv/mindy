@@ -22,7 +22,7 @@ use crate::model::{
 use crate::notifications::NotificationSettings;
 use crate::language::Language;
 use crate::oauth::{self, GoogleClient};
-use crate::signature_images::{self, LocalImage};
+use crate::signature_images::{self, ImageFailure, LocalImage};
 use crate::signatures::{DefaultScope, OptimizeSummary, Signature, SignatureStore, Signatures};
 use crate::smtp;
 use crate::state::AppState;
@@ -891,8 +891,19 @@ pub fn list_signatures(store: State<'_, SignatureStore>) -> AppResult<Signatures
 }
 
 #[tauri::command]
-pub async fn save_signature(store: State<'_, SignatureStore>, signature: Signature) -> AppResult<Signature> {
-    store.save_with_images(signature).await
+pub async fn save_signature(store: State<'_, SignatureStore>, signature: Signature, skip_images: Option<Vec<String>>) -> AppResult<SavedSignature> {
+    let (signature, image_failures) = store.save_with_images_report(signature, &skip_images.unwrap_or_default()).await?;
+    Ok(SavedSignature { signature, image_failures })
+}
+
+/// The saved signature (its canonical HTML, images embedded) plus the images
+/// that could not be embedded.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSignature {
+    #[serde(flatten)]
+    signature: Signature,
+    image_failures: Vec<ImageFailure>,
 }
 
 /// Lets the user pick a local image for a signature; `None` when cancelled.
