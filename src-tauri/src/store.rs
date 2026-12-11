@@ -342,7 +342,7 @@ mod tests {
         assert!(!needs_smtp_test(&old, &imap, false));
         assert!(needs_smtp_test(&old, &imap, true));
         let mut port = old.clone();
-        port.smtp.port = 587;
+        port.smtp.port = 2525;
         assert!(needs_smtp_test(&old, &port, false));
         let mut user = old.clone();
         user.username = "ana".into();
