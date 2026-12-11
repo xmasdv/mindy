@@ -3,6 +3,8 @@
   import { toasts } from "#lib/toast.svelte";
   import { allowsFrameContextMenu } from "#lib/folder-actions";
   import { applyZoomAction, loadZoom, saveZoom, zoomKeyAction, zoomWheelAction, ZOOM_DEFAULT, type ZoomAction } from "#lib/reader-zoom";
+  import { createLinkGate, labelOf } from "#lib/link-safety";
+  import LinkWarningDialog from "./LinkWarningDialog.svelte";
   import { createHeightGuard, createMeasureScheduler, frameHeight } from "#lib/frame-size";
 
   // Renders backend-sanitized HTML in a sandboxed frame: no scripts (no allow-scripts),
@@ -42,7 +44,7 @@
 
   const srcdoc = $derived(
     `<!doctype html><html><head><meta charset="utf-8">` +
-      `<meta name="color-scheme" content="light"><style>${BASE_STYLE}</style></head>` +
+      `<meta name="color-scheme" content="light"><base target="_blank"><style>${BASE_STYLE}</style></head>` +
       `<body>${html}</body></html>`,
   );
 
@@ -66,6 +68,84 @@
     let node = target as (Node & { closest?: (s: string) => Element | null }) | null;
     if (node && node.nodeType !== 1) node = node.parentNode as typeof node;
     return (node?.closest?.("a[href]") as HTMLAnchorElement | null) ?? null;
+  }
+
+  let pending = $state<{ href: string; shownHost: string; realHost: string } | null>(null);
+
+  function open(href: string) {
+    openExternal(href)
+      .then((opened) => {
+        if (!opened) toasts.info("This link type can’t be opened.");
+      })
+      .catch(() => toasts.error("Could not open the link."));
+  }
+
+  const gate = createLinkGate(open);
+
+  function confirmOpen() {
+    gate.confirm();
+    pending = null;
+  }
+
+  // Delegated link interception. Installed as soon as the srcdoc document exists (not only on load),
+  // so no click can navigate before the check; idempotent per document.
+  let guardedDoc: Document | null = null;
+  let guardCleanup: (() => void) | null = null;
+  let earlyRaf = 0;
+
+  // Only images that are actually painted contribute alt text (the frame CSS hides src-less images).
+  function imgRendered(img: Element): boolean {
+    const style = img.ownerDocument.defaultView?.getComputedStyle(img);
+    if (style && (style.display === "none" || style.visibility === "hidden")) return false;
+    const r = img.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+
+  function installLinkGuards(doc: Document) {
+    if (guardedDoc === doc) return;
+    guardCleanup?.();
+    guardedDoc = doc;
+    const onclick = (event: MouseEvent) => {
+      const a = linkFrom(event.target);
+      if (!a) return;
+      event.preventDefault();
+      const href = a.getAttribute("href") ?? "";
+      if (href.startsWith("#")) {
+        doc.getElementById(href.slice(1))?.scrollIntoView();
+        return;
+      }
+      gate.handle(a.href, labelOf(a as unknown as Parameters<typeof labelOf>[0], imgRendered as Parameters<typeof labelOf>[1]));
+      pending = gate.pending;
+    };
+    // Show the real destination on hover (delegated from the parent; the frame runs no scripts).
+    const onover = (event: MouseEvent) => {
+      const a = linkFrom(event.target);
+      if (a && !a.hasAttribute("title") && !(a.getAttribute("href") ?? "").startsWith("#")) a.title = a.href;
+    };
+    doc.addEventListener("click", onclick, true);
+    doc.addEventListener("auxclick", onclick, true);
+    doc.addEventListener("mouseover", onover);
+    guardCleanup = () => {
+      doc.removeEventListener("click", onclick, true);
+      doc.removeEventListener("auxclick", onclick, true);
+      doc.removeEventListener("mouseover", onover);
+      guardedDoc = null;
+    };
+  }
+
+  // After srcdoc is set the frame's document is replaced; poll per frame until the new one exists.
+  function watchForDocument() {
+    cancelAnimationFrame(earlyRaf);
+    let tries = 0;
+    const tick = () => {
+      const doc = frame?.contentDocument;
+      if (doc && doc.location?.href === "about:srcdoc" && doc.documentElement) {
+        installLinkGuards(doc);
+        return;
+      }
+      if (++tries < 600) earlyRaf = requestAnimationFrame(tick);
+    };
+    earlyRaf = requestAnimationFrame(tick);
   }
 
   let zoom = $state(loadZoom());
@@ -120,28 +200,12 @@
     cleanup?.();
     const doc = frame.contentDocument;
     if (!doc) return;
-    const onclick = (event: MouseEvent) => {
-      const a = linkFrom(event.target);
-      if (!a) return;
-      event.preventDefault();
-      const href = a.getAttribute("href") ?? "";
-      if (href.startsWith("#")) {
-        doc.getElementById(href.slice(1))?.scrollIntoView();
-        return;
-      }
-      openExternal(a.href)
-        .then((opened) => {
-          if (!opened) toasts.info("This link type can’t be opened.");
-        })
-        .catch(() => toasts.error("Could not open the link."));
-    };
+    installLinkGuards(doc);
     // The page-level suppression does not reach this document: keep the native menu only to copy selected text.
     const oncontext = (event: MouseEvent) => {
       if (!allowsFrameContextMenu(doc.getSelection()?.toString() ?? "")) event.preventDefault();
     };
     doc.addEventListener("contextmenu", oncontext);
-    doc.addEventListener("click", onclick);
-    doc.addEventListener("auxclick", onclick);
     doc.addEventListener("wheel", onWheel, { passive: false });
     doc.addEventListener("keydown", onKey);
     applyZoom();
@@ -164,8 +228,6 @@
     cleanup = () => {
       observer.disconnect();
       doc.removeEventListener("contextmenu", oncontext);
-      doc.removeEventListener("click", onclick);
-      doc.removeEventListener("auxclick", onclick);
       doc.removeEventListener("wheel", onWheel);
       doc.removeEventListener("keydown", onKey);
       doc.removeEventListener("load", late, true);
@@ -175,10 +237,13 @@
 
   $effect(() => {
     void srcdoc;
+    watchForDocument();
     height = INITIAL_HEIGHT;
     guard.reset(INITIAL_HEIGHT);
     return () => {
       scheduler.cancel();
+      cancelAnimationFrame(earlyRaf);
+      guardCleanup?.();
       cleanup?.();
       cleanup = null;
     };
@@ -196,6 +261,17 @@
   {onload}
 ></iframe>
 {#if indicator}<div class="zoom-indicator" role="status">{zoom}%</div>{/if}
+{#if pending}
+  <LinkWarningDialog
+    shownHost={pending.shownHost}
+    realHost={pending.realHost}
+    onconfirm={confirmOpen}
+    oncancel={() => {
+      gate.cancel();
+      pending = null;
+    }}
+  />
+{/if}
 </div>
 
 <style>
