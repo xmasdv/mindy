@@ -130,6 +130,12 @@ export interface SearchFilters {
   unread: boolean;
 }
 
+/** Message count and UIDVALIDITY of a folder at one moment; "empty folder" is bound to it. */
+export interface FolderSnapshot {
+  count: number;
+  uidValidity: number | null;
+}
+
 export interface FolderStatus {
   path: string;
   unseen: number;

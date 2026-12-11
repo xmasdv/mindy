@@ -211,20 +211,20 @@ const NAME_ROLES: &[(&str, &[&str])] = &[
     ("archive", &["Archive", "Archives", "Archivo", "Arquivo", "Archivio", "Archiv", "Archief"]),
 ];
 
-/// Strips a leading `prefix` + separator (case-insensitive) from `path`.
+/// Strips a leading `prefix` + the server's advertised delimiter
+/// (case-insensitive prefix) from `path`. Without a delimiter nothing is
+/// stripped: "INBOX.Trash" is then just a flat name, never a Trash folder.
 fn strip_container<'a>(path: &'a str, prefix: &str, delimiter: Option<&str>) -> Option<&'a str> {
+    let delimiter = delimiter.filter(|d| !d.is_empty())?;
     let head = path.get(..prefix.len())?;
     if !head.eq_ignore_ascii_case(prefix) {
         return None;
     }
-    let after = &path[prefix.len()..];
-    let sep = after.chars().next()?;
-    let is_sep = delimiter.is_some_and(|d| d.starts_with(sep)) || sep == '/' || sep == '.';
-    is_sep.then(|| &after[sep.len_utf8()..])
+    path[prefix.len()..].strip_prefix(delimiter)
 }
 
 /// The role a folder's *name* suggests, for servers that give no SPECIAL-USE
-/// flag. Only a top-level folder, one directly under `INBOX` (any delimiter) or
+/// flag. Only a top-level folder, one directly under `INBOX` (joined with the server's advertised delimiter) or
 /// one inside `[Gmail]`/`[Google Mail]` qualifies: "Projects/Sent" never does.
 pub fn name_role(path: &str, delimiter: Option<&str>) -> Option<&'static str> {
     let rest = ["INBOX", "[Gmail]", "[Google Mail]"]
@@ -358,23 +358,35 @@ pub fn plain_expunge_allowed(marked_under: Option<u32>, now: Option<u32>) -> App
 }
 
 /// Moves a folder under another parent (or the root) with one RENAME.
-pub async fn move_folder(session: &mut ImapSession, folder: &str, parent: Option<&str>) -> AppResult<()> {
-    let folders = list_folders(session).await?;
+pub async fn move_folder(session: &mut ImapSession, folder: &str, parent: Option<&str>, mapping: &crate::model::SpecialFolders) -> AppResult<()> {
+    let folders = list_folders_mapped(session, mapping).await?;
     let delimiter = folders.iter().find(|f| f.path == folder).and_then(|f| f.delimiter.clone());
     let target = move_target(folder, parent, delimiter.as_deref())?;
     if target == folder {
         return Ok(());
     }
-    mutate_folder_on(session, crate::folder_management::Mutation::Rename(folder, &target)).await
+    mutate_folder_on(session, crate::folder_management::Mutation::Rename(folder, &target), mapping).await
 }
 
-/// Permanently deletes every message of a Trash or Junk folder; returns how many.
+/// The message count and UIDVALIDITY of a folder, read without changing it
+/// (EXAMINE). The "empty folder" confirmation captures these and
+/// [`empty_folder`] refuses to run on a different mailbox generation.
+pub async fn folder_snapshot<S: crate::drafts::Stream>(session: &mut Session<S>, folder: &str) -> AppResult<(u32, Option<u32>)> {
+    let mailbox = session.examine(folder).await?;
+    Ok((mailbox.exists, mailbox.uid_validity))
+}
+
+/// Permanently deletes every message of the *currently resolved* Trash or Junk
+/// folder (manual mapping > SPECIAL-USE > names); returns how many. The
+/// UIDVALIDITY the user confirmed is required: the folder is selected again
+/// and any other generation is refused before a single flag is set.
 pub async fn empty_folder<S: crate::drafts::Stream>(
     session: &mut Session<S>,
     folder: &str,
-    expected_validity: Option<u32>,
+    expected_validity: u32,
+    mapping: &crate::model::SpecialFolders,
 ) -> AppResult<u32> {
-    let folders = list_folders(session).await?;
+    let folders = list_folders_mapped(session, mapping).await?;
     let role = folders.iter().find(|f| f.path == folder).and_then(|f| f.role.as_deref());
     if !can_empty(role) {
         return Err(AppError::Invalid("Only Trash and Junk folders can be emptied".into()));
@@ -382,9 +394,7 @@ pub async fn empty_folder<S: crate::drafts::Stream>(
     let caps = session.capabilities().await?;
     let mailbox = session.select(folder).await?;
     let validity = mailbox.uid_validity;
-    if let Some(expected) = expected_validity {
-        validity_matches(expected, validity)?;
-    }
+    validity_matches(expected_validity, validity)?;
     let uids: Vec<u32> = session.uid_search("ALL").await?.into_iter().collect();
     if uids.is_empty() {
         return Ok(0);
@@ -394,6 +404,8 @@ pub async fn empty_folder<S: crate::drafts::Stream>(
     if caps.has_str("UIDPLUS") {
         session.run_command_and_check_ok(format!("UID EXPUNGE {set}")).await?;
     } else {
+        // Emptying means removing everything, so a mailbox-wide EXPUNGE is
+        // what is wanted here, but only on the generation the user confirmed.
         let again = session.select(folder).await?;
         plain_expunge_allowed(validity, again.uid_validity)?;
         session.run_command_and_check_ok("EXPUNGE").await?;
@@ -412,46 +424,75 @@ pub async fn mark_folder_read<S: crate::drafts::Stream>(session: &mut Session<S>
     Ok(uids.len() as u32)
 }
 
-/// Fetch fresh mailbox metadata and validate before sending exactly one mutation.
+/// Validates a fresh server LIST, with roles resolved exactly as the interface
+/// sees them (manual mapping > SPECIAL-USE > names), before sending exactly
+/// one mutation. Every special folder, and any folder containing one, is protected.
 pub async fn mutate_folder(
     session: &mut ImapSession,
     mutation: crate::folder_management::Mutation<'_>,
+    mapping: &crate::model::SpecialFolders,
 ) -> AppResult<()> {
-    mutate_folder_on(session, mutation).await
+    mutate_folder_on(session, mutation, mapping).await
 }
 
-async fn mutate_folder_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug>(
-    session: &mut Session<S>, mutation: crate::folder_management::Mutation<'_>,
+async fn mutate_folder_on<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    mutation: crate::folder_management::Mutation<'_>,
+    mapping: &crate::model::SpecialFolders,
 ) -> AppResult<()> {
-    use async_imap::imap_proto::{MailboxDatum, Response, Status};
     use crate::folder_management::{self, Mailbox, Mutation};
 
     let destructive = !matches!(mutation, Mutation::Create(_));
     if destructive && !session.capabilities().await?.has_str("SPECIAL-USE") {
         return Err(AppError::Imap("Folder changes require server SPECIAL-USE support".into()));
     }
-    // Read the tagged completion ourselves: async-imap's LIST stream discards
-    // its status, so it cannot distinguish an accepted request from NO/BAD.
-    let request = session.run_command(if destructive {
-        "LIST \"\" * RETURN (SPECIAL-USE)"
-    } else {
-        "LIST \"\" *"
-    }).await?;
-    let mut mailboxes = Vec::new();
+    let (folders, flagged) = list_roles(session, mapping, destructive).await?;
+    let mailboxes: Vec<Mailbox> = folders
+        .iter()
+        .zip(flagged)
+        .map(|(f, flagged)| Mailbox { path: f.path.clone(), delimiter: f.delimiter.clone(), protected: flagged || f.role.is_some() })
+        .collect();
+    let command = folder_management::prepare(&mailboxes, mutation)?;
+    session.run_command_and_check_ok(command).await?;
+    Ok(())
+}
+
+/// One LIST, reading the tagged completion ourselves (async-imap's LIST stream
+/// discards its status, so it cannot tell an accepted request from NO/BAD).
+/// With `special_use` the server is asked for the SPECIAL-USE attributes
+/// explicitly (RFC 6154). The flag is true for folders carrying any server attribute
+/// beyond the plain hierarchy ones.
+async fn list_raw<S: crate::drafts::Stream>(session: &mut Session<S>, special_use: bool) -> AppResult<Vec<(Folder, bool)>> {
+    let request = session
+        .run_command(if special_use { "LIST \"\" * RETURN (SPECIAL-USE)" } else { "LIST \"\" *" })
+        .await?;
+    let mut listed = Vec::new();
     loop {
         let response = session.read_response().await?
             .ok_or_else(|| AppError::Network("server closed the connection".into()))?;
         match response.parsed() {
             Response::MailboxData(MailboxDatum::List(row)) => {
-                let protected = row.name_attributes.iter().any(|attribute| match attribute {
+                let flagged = row.name_attributes.iter().any(|attribute| match attribute {
                     NameAttribute::NoSelect | NameAttribute::NoInferiors | NameAttribute::Marked | NameAttribute::Unmarked => false,
                     NameAttribute::Extension(value) if value.eq_ignore_ascii_case("\\HasChildren") || value.eq_ignore_ascii_case("\\HasNoChildren") => false,
                     _ => true,
                 });
+                let path = row.name.to_string();
                 let delimiter = row.delimiter.as_deref().map(str::to_owned);
-                // A folder recognised only by name is just as special as a flagged one.
-                let protected = protected || name_role(&row.name, delimiter.as_deref()).is_some();
-                mailboxes.push(Mailbox { path: row.name.to_string(), delimiter, protected });
+                let name = match &delimiter {
+                    Some(d) if !d.is_empty() => path.rsplit(d.as_str()).next().unwrap_or(&path).to_string(),
+                    _ => path.clone(),
+                };
+                listed.push((
+                    Folder {
+                        role: role_of(&path, &row.name_attributes),
+                        selectable: !row.name_attributes.iter().any(|a| matches!(a, NameAttribute::NoSelect)),
+                        name,
+                        path,
+                        delimiter,
+                    },
+                    flagged,
+                ));
             }
             Response::Done { tag, status, .. } if tag == &request => {
                 if *status != Status::Ok {
@@ -463,9 +504,20 @@ async fn mutate_folder_on<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpi
             _ => {}
         }
     }
-    let command = folder_management::prepare(&mailboxes, mutation)?;
-    session.run_command_and_check_ok(command).await?;
-    Ok(())
+    Ok(listed)
+}
+
+/// The single role resolver: server order kept; roles = manual mapping >
+/// SPECIAL-USE > names. The second list says which folders carry server attributes.
+async fn list_roles<S: crate::drafts::Stream>(
+    session: &mut Session<S>,
+    mapping: &crate::model::SpecialFolders,
+    special_use: bool,
+) -> AppResult<(Vec<Folder>, Vec<bool>)> {
+    let (mut folders, flagged): (Vec<Folder>, Vec<bool>) = list_raw(session, special_use).await?.into_iter().unzip();
+    assign_name_roles(&mut folders);
+    apply_special_folders(&mut folders, mapping);
+    Ok((folders, flagged))
 }
 
 /// Folders with automatic roles only (no manual mapping).
@@ -474,31 +526,18 @@ pub async fn list_folders<S: crate::drafts::Stream>(session: &mut Session<S>) ->
 }
 
 /// Folders with roles resolved as: manual mapping > SPECIAL-USE > name table.
+/// SPECIAL-USE attributes are requested explicitly when the server advertises
+/// SPECIAL-USE or LIST-EXTENDED, so a real \Trash beats a name guess.
 pub async fn list_folders_mapped<S: crate::drafts::Stream>(
     session: &mut Session<S>,
     mapping: &crate::model::SpecialFolders,
 ) -> AppResult<Vec<Folder>> {
-    let names: Vec<_> = session.list(Some(""), Some("*")).await?.try_collect().await?;
-    let mut folders: Vec<Folder> = names
-        .iter()
-        .map(|n| {
-            let path = n.name().to_string();
-            let delimiter = n.delimiter().map(str::to_owned);
-            let name = match &delimiter {
-                Some(d) if !d.is_empty() => path.rsplit(d.as_str()).next().unwrap_or(&path).to_string(),
-                _ => path.clone(),
-            };
-            Folder {
-                role: role_of(&path, n.attributes()),
-                selectable: !n.attributes().iter().any(|a| matches!(a, NameAttribute::NoSelect)),
-                name,
-                path,
-                delimiter,
-            }
-        })
-        .collect();
-    assign_name_roles(&mut folders);
-    apply_special_folders(&mut folders, mapping);
+    let caps = session.capabilities().await?;
+    let special_use = caps.has_str("SPECIAL-USE") || caps.has_str("LIST-EXTENDED");
+    let (mut folders, _) = match list_roles(session, mapping, special_use).await {
+        Err(AppError::Imap(_)) if special_use => list_roles(session, mapping, false).await?,
+        other => other?,
+    };
     folders.sort_by_key(|f| (f.role.as_deref() != Some("inbox"), f.role.is_none(), f.path.to_lowercase()));
     Ok(folders)
 }
@@ -1421,23 +1460,21 @@ pub async fn move_messages_checked<S: crate::drafts::Stream>(
     Ok(())
 }
 
-async fn expunge_uids<S: crate::drafts::Stream>(session: &mut Session<S>, set: &str, uidplus: bool) -> AppResult<()> {
-    let _: Vec<Fetch> = session
-        .uid_store(set, "+FLAGS.SILENT (\\Deleted)")
-        .await?
-        .try_collect()
-        .await?;
-    if uidplus {
-        let _: Vec<_> = session.uid_expunge(set).await?.try_collect().await?;
-    } else {
-        let _: Vec<_> = session.expunge().await?.try_collect().await?;
-    }
+/// Flags exactly these UIDs \Deleted and removes exactly them (UID EXPUNGE).
+/// Both completions are checked: a refusal is an error, never a silent skip.
+async fn expunge_uids<S: crate::drafts::Stream>(session: &mut Session<S>, set: &str) -> AppResult<()> {
+    session.run_command_and_check_ok(format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)")).await?;
+    session.run_command_and_check_ok(format!("UID EXPUNGE {set}")).await?;
     Ok(())
 }
 
+/// Why a permanent delete is refused on a server without UIDPLUS.
+pub const NO_UIDPLUS_DELETE: &str = "This server does not support UIDPLUS, so Mindy cannot permanently delete just the selected messages: a plain EXPUNGE would also remove other messages that something else marked as deleted. Nothing was deleted. Move them to another folder or delete them with your mail provider's own tools.";
+
 /// Moves messages to Trash, or deletes them for good when they already are in
-/// Trash. With no known Trash it fails with [`AppError::SpecialFolderMissing`]
-/// before touching anything: mail is never silently expunged or hidden.
+/// Trash (only with UID EXPUNGE; never a mailbox-wide EXPUNGE). With no known
+/// Trash it fails with [`AppError::SpecialFolderMissing`] before touching
+/// anything: mail is never silently expunged or hidden.
 pub async fn delete_messages(
     session: &mut ImapSession,
     folder: &str,
@@ -1458,9 +1495,11 @@ pub async fn delete_messages_on<S: crate::drafts::Stream>(
     match delete_plan(&folders, folder)? {
         DeletePlan::MoveTo(trash) => move_messages_on(session, folder, uids, &trash).await,
         DeletePlan::ExpungeInPlace => {
-            let caps = session.capabilities().await?;
+            if !session.capabilities().await?.has_str("UIDPLUS") {
+                return Err(AppError::Imap(NO_UIDPLUS_DELETE.into()));
+            }
             session.select(folder).await?;
-            expunge_uids(session, &set, caps.has_str("UIDPLUS")).await
+            expunge_uids(session, &set).await
         }
     }
 }
@@ -1496,6 +1535,10 @@ mod tests {
     }
 
     async fn folder_transcript(caps: &str, list_status: &str, mutation: crate::folder_management::Mutation<'_>) -> (AppResult<()>, Vec<String>) {
+        folder_transcript_with(caps, list_status, mutation, &crate::model::SpecialFolders::default()).await
+    }
+
+    pub(super) async fn folder_transcript_with(caps: &str, list_status: &str, mutation: crate::folder_management::Mutation<'_>, mapping: &crate::model::SpecialFolders) -> (AppResult<()>, Vec<String>) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let (client, server) = tokio::io::duplex(4096);
         let caps = caps.to_owned();
@@ -1519,7 +1562,7 @@ mod tests {
             commands
         });
         let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = mutate_folder_on(&mut session, mutation).await;
+        let result = mutate_folder_on(&mut session, mutation, mapping).await;
         drop(session);
         let mut commands = server.await.unwrap();
         assert!(commands.remove(0).starts_with("LOGIN "));
@@ -1717,6 +1760,15 @@ mod folder_role_tests {
     }
 
     #[test]
+    fn trash_container_must_use_the_advertised_delimiter() {
+        assert_eq!(name_role("INBOX.Trash", Some("/")), None);
+        assert_eq!(name_role("INBOX/Trash", Some(".")), None);
+        assert_eq!(name_role("INBOX.Trash", None), None);
+        assert_eq!(name_role("INBOX.Trash", Some(".")), Some("trash"));
+        assert_eq!(name_role("INBOX/Trash", Some("/")), Some("trash"));
+    }
+
+    #[test]
     fn nested_or_unknown_names_have_no_role() {
         assert_eq!(name_role("Projects/Sent", Some("/")), None);
         assert_eq!(name_role("INBOX/Work/Trash", Some("/")), None);
@@ -1838,6 +1890,10 @@ mod special_folder_tests {
     }
 
     async fn delete_transcript(caps: &str, list: &str, mapping: &SpecialFolders) -> (AppResult<()>, Vec<String>) {
+        delete_transcript_in("INBOX", caps, list, mapping).await
+    }
+
+    async fn delete_transcript_in(folder: &str, caps: &str, list: &str, mapping: &SpecialFolders) -> (AppResult<()>, Vec<String>) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let (client, server) = tokio::io::duplex(4096);
         let (caps, list) = (caps.to_owned(), list.to_owned());
@@ -1860,7 +1916,7 @@ mod special_folder_tests {
             commands
         });
         let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = delete_messages_on(&mut session, "INBOX", &[4, 5], mapping).await;
+        let result = delete_messages_on(&mut session, folder, &[4, 5], mapping).await;
         drop(session);
         let mut commands = server.await.unwrap();
         assert!(commands.remove(0).starts_with("LOGIN "));
@@ -1891,5 +1947,130 @@ mod special_folder_tests {
         assert!(result.is_ok(), "{result:?}");
         let tail: Vec<&str> = commands.iter().skip_while(|c| !c.starts_with("SELECT")).map(String::as_str).collect();
         assert_eq!(tail, ["SELECT \"INBOX\"", "UID COPY 4,5 \"Basura vieja\"", "UID STORE 4,5 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 4,5"]);
+    }
+
+    #[tokio::test]
+    async fn permanent_delete_in_trash_without_uidplus_is_refused_without_any_mutation() {
+        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n";
+        let (result, commands) = delete_transcript_in("Trash", "MOVE", list, &SpecialFolders::default()).await;
+        assert!(matches!(result, Err(AppError::Imap(ref m)) if m == NO_UIDPLUS_DELETE), "{result:?}");
+        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE") || c.starts_with("SELECT")), "{commands:?}");
+        let (result, commands) = delete_transcript_in("Trash", "UIDPLUS", list, &SpecialFolders::default()).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(commands.iter().filter(|c| c.contains("EXPUNGE")).collect::<Vec<_>>(), ["UID EXPUNGE 4,5"]);
+        assert!(!commands.iter().any(|c| c == "EXPUNGE"));
+    }
+
+    /// A scripted server: LIST returns `list`, SELECT/EXAMINE report `validity`, UID SEARCH finds UIDs 1 and 2.
+    /// With `refuse_return` the extended LIST form is answered NO. Returns the commands it saw.
+    fn script_server(io: tokio::io::DuplexStream, caps: &'static str, list: &'static str, validity: u32, refuse_return: bool) -> tokio::task::JoinHandle<Vec<String>> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(io);
+            let mut read = BufReader::new(read);
+            let mut commands = Vec::new();
+            loop {
+                let mut line = String::new();
+                if read.read_line(&mut line).await.unwrap() == 0 { break; }
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                commands.push(command.to_owned());
+                let response = if command == "CAPABILITY" {
+                    format!("* CAPABILITY IMAP4rev1 {caps}\r\n{tag} OK capability\r\n")
+                } else if command.starts_with("LIST ") {
+                    if refuse_return && command.contains("RETURN") { format!("{tag} NO unsupported\r\n") } else { format!("{list}{tag} OK list\r\n") }
+                } else if command.starts_with("SELECT ") || command.starts_with("EXAMINE ") {
+                    format!("* 2 EXISTS\r\n* OK [UIDVALIDITY {validity}] ok\r\n{tag} OK done\r\n")
+                } else if command.starts_with("UID SEARCH ") {
+                    format!("* SEARCH 1 2\r\n{tag} OK search\r\n")
+                } else { format!("{tag} OK done\r\n") };
+                write.write_all(response.as_bytes()).await.unwrap();
+            }
+            commands
+        })
+    }
+
+    const TRASH_AND_WORK: &str = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n* LIST (\\HasNoChildren) \"/\" \"Work\"\r\n";
+
+    async fn empty_with(caps: &'static str, folder: &str, expected: u32, mapping: &SpecialFolders) -> (AppResult<u32>, Vec<String>) {
+        let (client, io) = tokio::io::duplex(4096);
+        let server = script_server(io, caps, TRASH_AND_WORK, 5, false);
+        let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let result = empty_folder(&mut session, folder, expected, mapping).await;
+        drop(session);
+        let mut commands = server.await.unwrap();
+        assert!(commands.remove(0).starts_with("LOGIN "));
+        (result, commands)
+    }
+
+    #[tokio::test]
+    async fn empty_folder_requires_the_confirmed_uidvalidity_and_refuses_another_generation() {
+        let (result, commands) = empty_with("UIDPLUS", "Trash", 4, &SpecialFolders::default()).await;
+        assert!(matches!(result, Err(AppError::Imap(_))), "{result:?}");
+        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE") || c.starts_with("UID SEARCH")), "{commands:?}");
+        let (result, commands) = empty_with("UIDPLUS", "Trash", 5, &SpecialFolders::default()).await;
+        assert_eq!(result.unwrap(), 2);
+        assert!(commands.iter().any(|c| c == "UID STORE 1:2 +FLAGS.SILENT (\\Deleted)") && commands.iter().any(|c| c == "UID EXPUNGE 1:2"), "{commands:?}");
+        // Without UIDPLUS everything is being removed, so EXPUNGE is allowed after re-checking the generation.
+        let (result, commands) = empty_with("", "Trash", 5, &SpecialFolders::default()).await;
+        assert_eq!(result.unwrap(), 2);
+        assert_eq!(commands.iter().filter(|c| c.starts_with("SELECT")).count(), 2);
+        assert!(commands.iter().any(|c| c == "EXPUNGE"));
+    }
+
+    #[tokio::test]
+    async fn empty_only_applies_to_the_currently_resolved_trash_or_junk() {
+        let (result, commands) = empty_with("UIDPLUS", "Work", 5, &SpecialFolders::default()).await;
+        assert!(matches!(result, Err(AppError::Invalid(_))), "{result:?}");
+        assert!(!commands.iter().any(|c| c.starts_with("SELECT") || c.contains("STORE") || c.contains("EXPUNGE")), "{commands:?}");
+        // The user mapped Trash to Work: the flagged \Trash folder is no longer the Trash, Work is.
+        let remapped = mapping("trash", "Work");
+        let (result, commands) = empty_with("UIDPLUS", "Trash", 5, &remapped).await;
+        assert!(matches!(result, Err(AppError::Invalid(_))), "{result:?}");
+        assert!(!commands.iter().any(|c| c.contains("STORE") || c.contains("EXPUNGE")), "{commands:?}");
+        let (result, _) = empty_with("UIDPLUS", "Work", 5, &remapped).await;
+        assert_eq!(result.unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn folder_mutations_protect_mapped_special_folders_and_their_ancestors() {
+        use crate::folder_management::Mutation;
+        let mapped = mapping("trash", "Work/Notes");
+        for mutation in [Mutation::Rename("Work/Notes", "Other"), Mutation::Delete("Work/Notes"), Mutation::Delete("Work"), Mutation::Rename("Work", "Projects")] {
+            let (result, commands) = super::tests::folder_transcript_with("SPECIAL-USE", "OK", mutation, &mapped).await;
+            assert!(result.is_err());
+            assert!(!commands.iter().any(|c| c.starts_with("RENAME") || c.starts_with("DELETE")), "{commands:?}");
+        }
+        // The unflagged "Work/Notes" is an ordinary folder when nothing is mapped.
+        let (result, commands) = super::tests::folder_transcript_with("SPECIAL-USE", "OK", Mutation::Rename("Work/Notes", "Work/Ideas"), &SpecialFolders::default()).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert!(commands.iter().any(|c| c.starts_with("RENAME")));
+    }
+
+    async fn roles_with(caps: &'static str, list: &'static str, refuse_return: bool) -> (Vec<Folder>, Vec<String>) {
+        let (client, io) = tokio::io::duplex(4096);
+        let server = script_server(io, caps, list, 1, refuse_return);
+        let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let folders = list_folders_mapped(&mut session, &SpecialFolders::default()).await.unwrap();
+        drop(session);
+        let mut commands = server.await.unwrap();
+        commands.remove(0);
+        (folders, commands)
+    }
+
+    #[tokio::test]
+    async fn roles_request_special_use_so_a_real_trash_beats_a_name_guess() {
+        // "Trash" is only a name; "Bin2" is what the server flags as \Trash.
+        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Trash\"\r\n* LIST (\\Trash) \"/\" \"Bin2\"\r\n";
+        let (folders, commands) = roles_with("SPECIAL-USE", list, false).await;
+        assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
+        assert_eq!(folders.iter().find(|f| f.role.as_deref() == Some("trash")).unwrap().path, "Bin2");
+        let (_, commands) = roles_with("LIST-EXTENDED", list, false).await;
+        assert_eq!(commands[1], "LIST \"\" * RETURN (SPECIAL-USE)");
+        let (_, commands) = roles_with("IMAP4rev1", list, false).await;
+        assert_eq!(commands, ["CAPABILITY", "LIST \"\" *"]);
+        // A server that advertises it but refuses the extended form falls back to a plain LIST.
+        let (folders, commands) = roles_with("SPECIAL-USE", list, true).await;
+        assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)", "LIST \"\" *"]);
+        assert_eq!(folders.iter().find(|f| f.role.as_deref() == Some("trash")).unwrap().path, "Bin2");
     }
 }

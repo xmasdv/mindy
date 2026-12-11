@@ -379,9 +379,13 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       relocate(str(args, "accountId"), folder, parent ? `${parent}/${leafOf(folder)}` : leafOf(folder));
       return null;
     }
+    case "folder_snapshot":
+      return { count: folderMessages(str(args, "accountId"), str(args, "folder")).length, uidValidity: MOCK_UID_VALIDITY };
     case "empty_folder": {
       const accountId = str(args, "accountId");
       const folder = str(args, "folder");
+      if (typeof args.expectedUidValidity !== "number") throw "The folder version is required to empty a folder";
+      if (args.expectedUidValidity !== MOCK_UID_VALIDITY) throw "The folder changed on the server; refresh the list and try again";
       const role = resolvedFolders(accountId).find((f) => f.path === folder)?.role;
       if (role !== "trash" && role !== "junk") throw "Only Trash and Junk folders can be emptied";
       const count = folderMessages(accountId, folder).length;

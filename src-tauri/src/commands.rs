@@ -15,7 +15,7 @@ use crate::error::{AppError, AppResult};
 use crate::imap::{self, Credential};
 use crate::identities::{Identity, IdentityStore};
 use crate::model::{
-    Account, AttachmentFile, AuthMethod, DraftRef, Folder, FolderStatus, MessageDetail, MessagePage,
+    Account, AttachmentFile, AuthMethod, DraftRef, Folder, FolderSnapshot, FolderStatus, MessageDetail, MessagePage,
     NewPasswordAccount,
     OutgoingMessage, Security, ServerConfig, SpecialFolders, SpecialFoldersInfo, SPECIAL_ROLES,
 };
@@ -219,42 +219,60 @@ pub async fn set_special_folders(state: State<'_, AppState>, account_id: String,
 
 #[tauri::command]
 pub async fn create_folder(state: State<'_, AppState>, account_id: String, name: String) -> AppResult<()> {
+    let mapping = state.account(&account_id).await?.special_folders;
     state.with_session_once(&account_id, |s| {
-        let name = name.clone();
-        Box::pin(async move { imap::mutate_folder(s, crate::folder_management::Mutation::Create(&name)).await })
+        let (name, mapping) = (name.clone(), mapping.clone());
+        Box::pin(async move { imap::mutate_folder(s, crate::folder_management::Mutation::Create(&name), &mapping).await })
     }).await
 }
 
 #[tauri::command]
 pub async fn rename_folder(state: State<'_, AppState>, account_id: String, folder: String, name: String) -> AppResult<()> {
+    let mapping = state.account(&account_id).await?.special_folders;
     state.with_session_once(&account_id, |s| {
-        let (folder, name) = (folder.clone(), name.clone());
-        Box::pin(async move { imap::mutate_folder(s, crate::folder_management::Mutation::Rename(&folder, &name)).await })
+        let (folder, name, mapping) = (folder.clone(), name.clone(), mapping.clone());
+        Box::pin(async move { imap::mutate_folder(s, crate::folder_management::Mutation::Rename(&folder, &name), &mapping).await })
     }).await
 }
 
 #[tauri::command]
 pub async fn delete_folder(state: State<'_, AppState>, account_id: String, folder: String) -> AppResult<()> {
+    let mapping = state.account(&account_id).await?.special_folders;
     state.with_session_once(&account_id, |s| {
-        let folder = folder.clone();
-        Box::pin(async move { imap::mutate_folder(s, crate::folder_management::Mutation::Delete(&folder)).await })
+        let (folder, mapping) = (folder.clone(), mapping.clone());
+        Box::pin(async move { imap::mutate_folder(s, crate::folder_management::Mutation::Delete(&folder), &mapping).await })
     }).await
 }
 
 #[tauri::command]
 pub async fn move_folder(state: State<'_, AppState>, account_id: String, folder: String, parent: Option<String>) -> AppResult<()> {
+    let mapping = state.account(&account_id).await?.special_folders;
     state.with_session_once(&account_id, |s| {
-        let (folder, parent) = (folder.clone(), parent.clone());
-        Box::pin(async move { imap::move_folder(s, &folder, parent.as_deref()).await })
+        let (folder, parent, mapping) = (folder.clone(), parent.clone(), mapping.clone());
+        Box::pin(async move { imap::move_folder(s, &folder, parent.as_deref(), &mapping).await })
     }).await
 }
 
-/// Permanently deletes every message of a Trash or Junk folder; returns the count.
+/// The message count and UIDVALIDITY the "empty folder" confirmation is bound to.
 #[tauri::command]
-pub async fn empty_folder(state: State<'_, AppState>, account_id: String, folder: String, expected_uid_validity: Option<u32>) -> AppResult<u32> {
-    state.with_session_once(&account_id, |s| {
+pub async fn folder_snapshot(state: State<'_, AppState>, account_id: String, folder: String) -> AppResult<FolderSnapshot> {
+    state.with_session(&account_id, |s| {
         let folder = folder.clone();
-        Box::pin(async move { imap::empty_folder(s, &folder, expected_uid_validity).await })
+        Box::pin(async move {
+            let (count, uid_validity) = imap::folder_snapshot(s, &folder).await?;
+            Ok(FolderSnapshot { count, uid_validity })
+        })
+    }).await
+}
+
+/// Permanently deletes every message of the resolved Trash or Junk folder, only
+/// if it still is the mailbox generation (UIDVALIDITY) the user confirmed.
+#[tauri::command]
+pub async fn empty_folder(state: State<'_, AppState>, account_id: String, folder: String, expected_uid_validity: u32) -> AppResult<u32> {
+    let mapping = state.account(&account_id).await?.special_folders;
+    state.with_session_once(&account_id, |s| {
+        let (folder, mapping) = (folder.clone(), mapping.clone());
+        Box::pin(async move { imap::empty_folder(s, &folder, expected_uid_validity, &mapping).await })
     }).await
 }
 
@@ -1004,11 +1022,12 @@ pub async fn apply_rule_now(
 ) -> AppResult<ApplyResult> {
     let rule = store.find(&rule_id)?;
     let lock = store.account_lock(&rule.account_id);
+    let mapping = state.account(&rule.account_id).await?.special_folders;
     state
         .with_session_once(&rule.account_id, |s| {
             let rule = rule.clone();
-            let lock = lock.clone();
-            Box::pin(async move { crate::rules::apply_now(s, &rule, &lock).await })
+            let (lock, mapping) = (lock.clone(), mapping.clone());
+            Box::pin(async move { crate::rules::apply_now_mapped(s, &rule, &lock, &mapping).await })
         })
         .await
 }

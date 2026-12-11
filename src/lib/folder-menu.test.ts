@@ -94,3 +94,21 @@ describe("context menu suppression", () => {
     expect(allowsFrameContextMenu("  ")).toBe(false);
   });
 });
+
+describe("empty folder confirmation binding", () => {
+  it("captures the count and UIDVALIDITY, and refuses a folder without a UIDVALIDITY", async () => {
+    const { emptyBinding } = await import("./folder-actions");
+    expect(emptyBinding({ count: 4, uidValidity: 9 })).toEqual({ count: 4, uidValidity: 9 });
+    expect(emptyBinding({ count: 4, uidValidity: null })).toBeNull();
+  });
+
+  it("sends the confirmed UIDVALIDITY with the empty request", async () => {
+    const { api } = await import("./api");
+    const { mail } = await import("./store.svelte");
+    const { vi } = await import("vitest");
+    const empty = vi.spyOn(api, "emptyFolder").mockResolvedValue(4);
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+    await mail.emptyFolder("a", "Trash", 9);
+    expect(empty).toHaveBeenCalledExactlyOnceWith("a", "Trash", 9);
+  });
+});

@@ -223,6 +223,7 @@ pub fn run() {
             commands::rename_folder,
             commands::delete_folder,
             commands::move_folder,
+            commands::folder_snapshot,
             commands::empty_folder,
             commands::mark_folder_read,
             commands::list_messages,

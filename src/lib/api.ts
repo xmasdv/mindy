@@ -7,6 +7,7 @@ import type {
   Identity,
   FlagName,
   Folder,
+  FolderSnapshot,
   FolderStatus,
   GeneralSettings,
   MailChangedEvent,
@@ -91,7 +92,10 @@ export const api = {
   deleteFolder: (accountId: string, folder: string) => call<null>("delete_folder", { accountId, folder }),
   moveFolder: (accountId: string, folder: string, parent: string | null) => call<null>("move_folder", { accountId, folder, parent }),
   /** Permanently deletes every message of a Trash or Junk folder; returns how many. */
-  emptyFolder: (accountId: string, folder: string, expectedUidValidity: number | null = null) =>
+  /** The count and UIDVALIDITY the "empty folder" confirmation is bound to. */
+  folderSnapshot: (accountId: string, folder: string) => call<FolderSnapshot>("folder_snapshot", { accountId, folder }),
+  /** `expectedUidValidity` is required: the server refuses when the folder is not the one confirmed. */
+  emptyFolder: (accountId: string, folder: string, expectedUidValidity: number) =>
     call<number>("empty_folder", { accountId, folder, expectedUidValidity }),
   markFolderRead: (accountId: string, folder: string) => call<number>("mark_folder_read", { accountId, folder }),
   listMessages: (accountId: string, folder: string, page: number, pageSize = PAGE_SIZE) =>

@@ -185,6 +185,15 @@ pub struct FolderStatus {
     pub total: u32,
 }
 
+/// Message count and UIDVALIDITY of a folder at one moment.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderSnapshot {
+    pub count: u32,
+    /// `None` when the server did not report one (emptying is then refused).
+    pub uid_validity: Option<u32>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessagePage {

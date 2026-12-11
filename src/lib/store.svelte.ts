@@ -524,8 +524,8 @@ class MailStore {
     await this.loadFolders(accountId);
   }
 
-  async emptyFolder(accountId: string, folder: string): Promise<number> {
-    const count = await api.emptyFolder(accountId, folder);
+  async emptyFolder(accountId: string, folder: string, uidValidity: number): Promise<number> {
+    const count = await api.emptyFolder(accountId, folder, uidValidity);
     this.dropFolderCache(accountId, folder);
     await this.refreshStatus(accountId, [folder]);
     if (!this.unified && this.current?.accountId === accountId && this.current.folder === folder) await this.selectFolder(accountId, folder);

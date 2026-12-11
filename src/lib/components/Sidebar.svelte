@@ -1,8 +1,8 @@
 <script lang="ts">
   import { buildFolderTree, folderLabel } from "#lib/format";
   import { tr } from "#lib/locale.svelte";
-  import { canMoveToRoot, childPath, deletionMessage, deleteIfConfirmed, emptyMessage, folderLeaf, folderMenuEntries, folderNameError, hasSubfolders, moveTargets, renamedPath } from "#lib/folder-actions";
-  import { errorMessage } from "#lib/api";
+  import { canMoveToRoot, childPath, deletionMessage, deleteIfConfirmed, emptyBinding, emptyMessage, folderLeaf, folderMenuEntries, folderNameError, hasSubfolders, moveTargets, renamedPath } from "#lib/folder-actions";
+  import { api, errorMessage } from "#lib/api";
   import { toasts } from "#lib/toast.svelte";
   import { mail } from "#lib/store.svelte";
   import { ui } from "#lib/ui.svelte";
@@ -27,7 +27,7 @@
   let folderName = $state("");
   let folderFormError = $state("");
   let confirmFolder = $state<{ account: Account; folder: Folder } | null>(null);
-  let confirmEmpty = $state<{ account: Account; folder: Folder; count: number | null } | null>(null);
+  let confirmEmpty = $state<{ account: Account; folder: Folder; count: number; uidValidity: number } | null>(null);
   let moveForm = $state<{ account: Account; folder: Folder; parent: string } | null>(null);
   let folderBusy = $state(false);
 
@@ -41,8 +41,17 @@
   }
 
   async function askEmpty(account: Account, folder: Folder) {
-    await mail.refreshStatus(account.id, [folder.path]);
-    confirmEmpty = { account, folder, count: mail.status[account.id]?.[folder.path]?.total ?? null };
+    // The confirmation is bound to this exact mailbox generation and count.
+    try {
+      const bound = emptyBinding(await api.folderSnapshot(account.id, folder.path));
+      if (!bound) {
+        toasts.error(tr("The server did not report a folder version, so it cannot be emptied safely.", "El servidor no informó la versión de la carpeta, así que no se puede vaciar de forma segura."));
+        return;
+      }
+      confirmEmpty = { account, folder, ...bound };
+    } catch (error) {
+      toasts.error(tr(`Could not read the folder: ${errorMessage(error)}`, `No se pudo leer la carpeta: ${errorMessage(error)}`));
+    }
   }
 
   async function markRead(account: Account, folder: Folder) {
@@ -98,10 +107,10 @@
 
   async function emptyIt() {
     if (!confirmEmpty || folderBusy) return;
-    const { account, folder } = confirmEmpty;
+    const { account, folder, uidValidity } = confirmEmpty;
     folderBusy = true;
     try {
-      const count = await mail.emptyFolder(account.id, folder.path);
+      const count = await mail.emptyFolder(account.id, folder.path, uidValidity);
       toasts.success(tr(`Deleted ${count} message(s)`, `Se eliminaron ${count} mensaje(s)`));
       confirmEmpty = null;
     } catch (error) {

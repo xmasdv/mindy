@@ -36,8 +36,13 @@ describe("browser preview special folders", () => {
     await mockInvoke("move_folder", { accountId: "demo-1", folder: "Temp", parent: "Projects" });
     expect((await folders("demo-1")).some((f) => f.path === "Projects/Temp")).toBe(true);
     expect(await mockInvoke("mark_folder_read", { accountId: "demo-1", folder: "Projects/Temp" })).toBeTypeOf("number");
-    await expect(mockInvoke("empty_folder", { accountId: "demo-1", folder: "Projects/Temp" })).rejects.toMatch(/Only Trash and Junk/);
-    expect(await mockInvoke("empty_folder", { accountId: "demo-1", folder: "Junk" })).toBeTypeOf("number");
+    const snap = await mockInvoke("folder_snapshot", { accountId: "demo-1", folder: "Junk" }) as { count: number; uidValidity: number };
+    await expect(mockInvoke("empty_folder", { accountId: "demo-1", folder: "Projects/Temp", expectedUidValidity: snap.uidValidity })).rejects.toMatch(/Only Trash and Junk/);
+    // The confirmation is bound to the mailbox generation: a missing or different one is refused and nothing is removed.
+    await expect(mockInvoke("empty_folder", { accountId: "demo-1", folder: "Junk" })).rejects.toMatch(/required/);
+    await expect(mockInvoke("empty_folder", { accountId: "demo-1", folder: "Junk", expectedUidValidity: snap.uidValidity + 1 })).rejects.toMatch(/changed/);
+    expect(((await mockInvoke("folder_snapshot", { accountId: "demo-1", folder: "Junk" })) as { count: number }).count).toBe(snap.count);
+    expect(await mockInvoke("empty_folder", { accountId: "demo-1", folder: "Junk", expectedUidValidity: snap.uidValidity })).toBe(snap.count);
     await mockInvoke("delete_folder", { accountId: "demo-1", folder: "Projects/Temp" });
     expect((await folders("demo-1")).some((f) => f.path === "Projects/Temp")).toBe(false);
   });
