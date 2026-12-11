@@ -1,46 +1,30 @@
 // Theme preference (S12). A UI preference in localStorage, never mail data (S4).
-export type ThemePref = "system" | "light" | "dark";
-export type ResolvedTheme = "light" | "dark";
+import { loadThemePref, resolveTheme, saveThemePref, type Resolved, type ThemePref } from "./themes";
 
-const KEY = "mindy.ui.theme";
-
-export function parseTheme(value: unknown): ThemePref {
-  return value === "light" || value === "dark" || value === "system" ? value : "system";
-}
-
-export function resolveTheme(pref: ThemePref, systemDark: boolean): ResolvedTheme {
-  return pref === "system" ? (systemDark ? "dark" : "light") : pref;
-}
+export type { ThemePref } from "./themes";
 
 const media = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
-
-function load(): ThemePref {
-  try {
-    return parseTheme(localStorage.getItem(KEY));
-  } catch {
-    return "system";
-  }
-}
+const storage = () => (typeof localStorage !== "undefined" ? localStorage : null);
 
 class ThemeStore {
-  pref = $state<ThemePref>(load());
+  pref = $state<ThemePref>(loadThemePref(storage()));
 
-  get resolved(): ResolvedTheme {
+  get resolved(): Resolved {
     return resolveTheme(this.pref, media?.matches ?? false);
   }
 
   set(pref: ThemePref) {
     this.pref = pref;
-    try {
-      localStorage.setItem(KEY, pref);
-    } catch {
-      /* storage unavailable */
-    }
+    saveThemePref(storage(), pref);
     this.apply();
   }
 
   apply() {
-    if (typeof document !== "undefined") document.documentElement.dataset.theme = this.resolved;
+    if (typeof document === "undefined") return;
+    const { scheme, palette } = this.resolved;
+    // data-theme carries the scheme (light|dark); data-palette selects the registry entry.
+    document.documentElement.dataset.theme = scheme;
+    document.documentElement.dataset.palette = palette;
   }
 }
 

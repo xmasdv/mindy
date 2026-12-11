@@ -58,6 +58,7 @@
         <button
           type="button"
           class="label"
+          style:--folder-icon="var(--folder-icon-{(role && ROLE_ICONS[role]) || 'folder'})"
           disabled={!selectable}
           title={node.folder?.path ?? node.key}
           onclick={() => node.folder && onselect(node.folder.path)}
@@ -65,7 +66,7 @@
           data-move-folder={selectable ? node.folder?.path : undefined}
         >
           <Icon name={(role && ROLE_ICONS[role]) || "folder"} size={15} />
-          <span class="name">{label}</span>
+          <span class="name" title={node.folder?.path ?? node.key}>{label}</span>
           {#if node.folder && unseen?.(node.folder.path)}
             <span class="badge num" aria-label={tr(`${unseen(node.folder.path)} unread`, `${unseen(node.folder.path)} sin leer`)}>{unseen(node.folder.path)}</span>
           {/if}
@@ -103,7 +104,7 @@
     background: var(--nav-hover);
   }
   .row.selected {
-    background: var(--nav-selected);
+    background: var(--nav-selected-bg);
   }
   .row.selected::before {
     content: "";
@@ -113,7 +114,7 @@
     bottom: 6px;
     width: 2px;
     border-radius: 2px;
-    background: var(--nav-edge);
+    background: var(--nav-selected-edge);
   }
   .twisty,
   .twisty-space {
@@ -148,10 +149,17 @@
     text-align: start;
   }
   .label :global(svg) {
-    color: var(--nav-text-secondary);
+    color: var(--folder-icon, var(--nav-text-secondary));
+  }
+  .selected .label {
+    color: var(--nav-selected-text);
   }
   .selected .label :global(svg) {
-    color: var(--nav-edge);
+    color: var(--nav-selected-icon);
+  }
+  .selected .badge {
+    background: var(--nav-selected-badge);
+    color: var(--nav-selected-text);
   }
   .label:disabled {
     color: var(--nav-text-secondary);

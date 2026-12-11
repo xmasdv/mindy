@@ -123,6 +123,33 @@
   --nav-scrollbar: rgba(23, 32, 51, 0.22);
   --nav-danger: #b42318;
 
+  /* Strong selection (message row, sidebar folder). Defaults reproduce the stock look; Brisa overrides. */
+  --selection-strong-bg: var(--selection-open);
+  --selection-strong-bg-hover: var(--selection-open-hover);
+  --selection-strong-edge: var(--selection-edge);
+  --selection-strong-text: var(--text-primary);
+  --selection-strong-muted: var(--text-secondary);
+  --selection-strong-dot: var(--data-unread);
+  --selection-strong-flag: var(--data-flagged);
+  --selection-strong-chip-ring: none;
+  --nav-selected-bg: var(--nav-selected);
+  --nav-selected-edge: var(--nav-edge);
+  --nav-selected-text: var(--nav-text);
+  --nav-selected-icon: var(--nav-edge);
+  --nav-selected-badge: var(--nav-badge);
+
+  /* Folder icon colors (sidebar). Defaults equal the stock muted icon color. */
+  --folder-icon-inbox: var(--nav-text-secondary);
+  --folder-icon-sent: var(--nav-text-secondary);
+  --folder-icon-drafts: var(--nav-text-secondary);
+  --folder-icon-trash: var(--nav-text-secondary);
+  --folder-icon-junk: var(--nav-text-secondary);
+  --folder-icon-archive: var(--nav-text-secondary);
+  --folder-icon-all: var(--nav-text-secondary);
+  --folder-icon-unread: var(--nav-text-secondary);
+  --folder-icon-flagged: var(--nav-text-secondary);
+  --folder-icon-folder: var(--nav-text-secondary);
+
   /* Skeleton */
   --skeleton: rgba(23, 32, 51, 0.07);
   --skeleton-shine: rgba(23, 32, 51, 0.03);
@@ -203,6 +230,80 @@
 
     --skeleton: rgba(230, 235, 242, 0.07);
     --skeleton-shine: rgba(230, 235, 242, 0.03);
+}
+
+/* Brisa (light): neutral surfaces with a blue accent, from design/mindy-theme-brisa/01-brisa.html.
+   data-palette comes from the registry in src/lib/themes.ts. */
+:root[data-palette="brisa"]:not([data-theme="dark"]) {
+  --canvas-app: #f5f6f8;
+  --surface-subtle: #f5f6f8;
+  --surface-sunken: #f0f2f5;
+
+  --text-primary: #1f2328;
+  --text-secondary: #4b5563;
+  --text-disabled: #5f6672;
+  --text-placeholder: #5f6672;
+  --text-link: #1558b3;
+
+  --border-subtle: #e9ecf1;
+  --border-default: #dfe2e7;
+  --border-strong: #a3aab5;
+  --border-focus: #1a69d6;
+
+  --action-primary: #1a69d6;
+  --action-primary-hover: #1558b3;
+  --action-primary-text: #ffffff;
+  --action-secondary-hover: #f5f6f8;
+  --action-quiet-hover: #e9ecf1;
+
+  --selection-rest: rgba(26, 105, 214, 0.1);
+  --selection-hover: #e9ecf1;
+  --selection-active: rgba(26, 105, 214, 0.18);
+  --selection-edge: #1a69d6;
+  --selection-open: rgba(26, 105, 214, 0.16);
+  --selection-open-hover: rgba(26, 105, 214, 0.22);
+
+  --data-unread: #1a69d6;
+  --data-flagged: #b58100;
+
+  --nav-bg: #f5f6f8;
+  --nav-bg-rail: #f0f2f5;
+  --nav-text: #1f2328;
+  --nav-text-secondary: #5f6672;
+  --nav-hover: #e9ecf1;
+  --nav-selected: rgba(26, 105, 214, 0.14);
+  --nav-edge: #1a69d6;
+  --nav-border: #dfe2e7;
+  --nav-focus: #1a69d6;
+  --nav-badge: rgba(26, 105, 214, 0.18);
+  --nav-chip: #e9ecf1;
+
+  /* Solid blue selection with white text (mockup .item.active / .msg.sel). */
+  --selection-strong-bg: #1a69d6;
+  --selection-strong-bg-hover: #1a69d6;
+  --selection-strong-edge: transparent;
+  --selection-strong-text: #ffffff;
+  --selection-strong-muted: #e3edfd;
+  --selection-strong-dot: #ffffff;
+  --selection-strong-flag: #ffffff;
+  --selection-strong-chip-ring: 0 0 0 1.5px #ffffff;
+  --nav-selected-bg: #1a69d6;
+  --nav-selected-edge: transparent;
+  --nav-selected-text: #ffffff;
+  --nav-selected-icon: #ffffff;
+  --nav-selected-badge: rgba(255, 255, 255, 0.24);
+
+  /* Per-folder icon colors from the mockup. */
+  --folder-icon-inbox: #e8710a;
+  --folder-icon-sent: #1a69d6;
+  --folder-icon-drafts: #5f6368;
+  --folder-icon-trash: #c5221f;
+  --folder-icon-junk: #b58100;
+  --folder-icon-archive: #188038;
+  --folder-icon-all: #1a69d6;
+  --folder-icon-unread: #e8710a;
+  --folder-icon-flagged: #b58100;
+  --folder-icon-folder: #7c3aed;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import type { DiscoveredSettings } from "./autodiscover";
 import type {
   Account,
   Identity,
@@ -77,6 +78,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 export const api = {
   listAccounts: () => call<Account[]>("list_accounts"),
   googleSignInAvailable: () => call<boolean>("google_sign_in_available"),
+  discoverMailSettings: (email: string) => call<DiscoveredSettings | null>("discover_mail_settings", { email }),
   addPasswordAccount: (input: NewPasswordAccount) => call<Account>("add_password_account", { input }),
   addGoogleAccount: (loginHint?: string) =>
     call<Account>("add_google_account", { loginHint: loginHint || null }),

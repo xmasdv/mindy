@@ -1,12 +1,10 @@
 <script lang="ts">
-  import { tr, currentLocale, setLocale } from "#lib/locale.svelte";
+  import { tr } from "#lib/locale.svelte";
   import { SETTINGS_CATEGORIES, getLastCategory, moveCategory, setLastCategory, type SettingsCategory } from "#lib/settings-nav";
   import { tick } from "svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
-  import Card from "./settings/Card.svelte";
-  import Row from "./settings/Row.svelte";
   import SignaturesSettings from "./SignaturesSettings.svelte";
   import IdentitiesSettings from "./IdentitiesSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
@@ -21,11 +19,6 @@
 
   /** Optional category to open; otherwise the last one used this session. */
   let { onclose, category: initial }: { onclose: () => void; category?: SettingsCategory } = $props();
-
-  const LOCALE_OPTIONS = [
-    { value: "es-419", label: "Español (Latinoamérica)" },
-    { value: "en", label: "English" },
-  ];
 
   // svelte-ignore state_referenced_locally -- the prop only seeds the initial category
   let current = $state<SettingsCategory>(setLastCategory(initial ?? getLastCategory()));
@@ -88,11 +81,6 @@
           <AccountsSettings />
         {:else if current === "general"}
           <GeneralSettings />
-          <Card>
-            <Row label={tr("Language", "Idioma")} hint={tr("Applies immediately, including notification text.", "Se aplica de inmediato, incluido el texto de las notificaciones.")}>
-              <ThemedSelect variant="field" label={tr("Language", "Idioma")} value={currentLocale()} options={LOCALE_OPTIONS} onchange={(v) => setLocale(v as "en" | "es-419")} />
-            </Row>
-          </Card>
         {:else if current === "appearance"}
           <AppearanceSettings />
         {:else if current === "reading"}

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run failed: CI - main</title>
+<style type="text/css">
+  body { margin: 0; padding: 0; background-color: #ffffff; font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  h1 { font-size: 20px; font-weight: normal; text-align: center; margin: 0 0 16px 0 }
+  .container { max-width: 544px; margin: 0 auto; padding: 24px 16px; }
+  .card { border: 1px solid #d0d7de; border-radius: 6px; padding: 24px; background-color: #ffffff; }
+  .card td { font-size: 14px; line-height: 1.5; color: #24292f; }
+  a.btn-primary, .btn-primary { background-color: #2da44e; color: #ffffff !important; border-radius: 6px; padding: 8px 16px; display: inline-block; font-weight: 600; text-decoration: none; letter-spacing: 0.2px }
+  .btn-primary:hover { background-color: #2c974b }
+  .status > td { color: #cf222e }
+  .hidden-preview { display: none; max-height: 0; }
+  .tracker { background: url(https://tracker.example/bg.png); }
+  .evil { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; behavior: url(x.htc); }
+  @import url(https://evil.example/a.css);
+  @font-face { font-family: Hack; src: url(https://evil.example/f.woff); }
+  @media only screen and (max-width: 480px) { .container { padding: 8px } }
+</style>
+</head>
+<body>
+<div class="container">
+  <table class="card" role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse: separate">
+    <tr><td align="center"><h1>Run failed for main (a1b2c3d)</h1></td></tr>
+    <tr><td align="center" style="padding: 8px 0 24px">
+      <a class="btn-primary" href="https://github.com/acme/app/actions/runs/1" style="background-color: #2da44e; border-radius: 6px; color: #ffffff; display: inline-block; padding: 8px 16px; text-decoration: none; font-weight: 600">View workflow run</a>
+    </td></tr>
+    <tr class="status"><td>
+      <table width="100%" style="font-size: 14px; border: 1px solid rgb(208, 215, 222)">
+        <tr><td style="width: 120px; vertical-align: top"><img src="https://github.githubassets.com/images/status-fail.png" alt="x" width="16"> Status</td><td style="font-weight: 600">Failure</td></tr>
+        <tr><td>Job</td><td>build</td></tr>
+        <tr><td>Annotations</td><td>1 error</td></tr>
+      </table>
+    </td></tr>
+  </table>
+  <p class="hidden-preview evil tracker" onclick="x()">You are receiving this because you are watching this repository.</p>
+  <img src="https://github.com/notifications/beacon/xyz.gif" width="1" height="1" alt="">
+</div>
+</body>
+</html>
