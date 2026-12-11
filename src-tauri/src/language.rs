@@ -2,8 +2,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use serde::{Deserialize, Serialize};
 use crate::error::{AppError, AppResult};
+use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "language.json";
 
@@ -17,16 +17,24 @@ pub enum Locale {
 
 impl Locale {
     pub fn as_str(self) -> &'static str {
-        match self { Self::En => "en", Self::Es419 => "es-419" }
+        match self {
+            Self::En => "en",
+            Self::Es419 => "es-419",
+        }
     }
 
     pub fn export_filter(self) -> &'static str {
-        match self { Self::En => "Email message", Self::Es419 => "Mensaje de correo" }
+        match self {
+            Self::En => "Email message",
+            Self::Es419 => "Mensaje de correo",
+        }
     }
 }
 
 #[derive(Serialize, Deserialize)]
-struct Settings { locale: Locale }
+struct Settings {
+    locale: Locale,
+}
 
 pub struct Language {
     path: PathBuf,
@@ -37,13 +45,20 @@ impl Language {
     pub fn new(dir: &Path) -> Self {
         let path = dir.join(FILE_NAME);
         let locale = match std::fs::read(&path) {
-            Ok(raw) => serde_json::from_slice::<Settings>(&raw).map(|s| s.locale).unwrap_or(Locale::Es419),
+            Ok(raw) => serde_json::from_slice::<Settings>(&raw)
+                .map(|s| s.locale)
+                .unwrap_or(Locale::Es419),
             Err(_) => Locale::Es419,
         };
-        Self { path, locale: Mutex::new(locale) }
+        Self {
+            path,
+            locale: Mutex::new(locale),
+        }
     }
 
-    pub fn read(&self) -> Locale { *crate::state::lock(&self.locale) }
+    pub fn read(&self) -> Locale {
+        *crate::state::lock(&self.locale)
+    }
 
     pub fn set(&self, value: &str) -> AppResult<()> {
         let locale = match value {
@@ -63,18 +78,7 @@ impl Language {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct TempDir(PathBuf);
-    impl TempDir {
-        fn new() -> Self {
-            let path = std::env::temp_dir().join(format!("mindy-language-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir(&path).unwrap();
-            Self(path)
-        }
-    }
-    impl Drop for TempDir {
-        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
-    }
+    use crate::test_support::TempDir;
 
     #[test]
     fn preference_defaults_validates_and_persists_only_locale() {
@@ -86,7 +90,10 @@ mod tests {
             assert_eq!(language.read(), expected);
             assert_eq!(Language::new(&dir.0).read(), expected);
             let raw = std::fs::read(dir.0.join(FILE_NAME)).unwrap();
-            assert_eq!(serde_json::from_slice::<serde_json::Value>(&raw).unwrap(), serde_json::json!({"locale": value}));
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&raw).unwrap(),
+                serde_json::json!({"locale": value})
+            );
             assert!(language.set("es").is_err());
             assert_eq!(language.read(), expected);
             assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), raw);

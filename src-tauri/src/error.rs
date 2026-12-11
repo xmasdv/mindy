@@ -53,8 +53,14 @@ pub enum AppError {
     Network(String),
     /// Mindy itself holds back new connections to this host (budget used up
     /// or backing off), so the server does not block the user's IP.
-    #[error("Mindy paused connections to {host} to avoid being blocked by the server; retry in {minutes} min")]
-    HostPaused { host: String, minutes: u64, wait: std::time::Duration },
+    #[error(
+        "Mindy paused connections to {host} to avoid being blocked by the server; retry in {minutes} min"
+    )]
+    HostPaused {
+        host: String,
+        minutes: u64,
+        wait: std::time::Duration,
+    },
     /// Several connection attempts in a row got no answer at all.
     #[error("The server is not responding; the IP may be blocked by the host's firewall")]
     HostUnresponsive { wait: std::time::Duration },
@@ -115,7 +121,9 @@ impl AppError {
         match self {
             AppError::SpecialFolderMissing(role) => Some(role.clone()),
             AppError::HostPaused { host, .. } => Some(host.clone()),
-            AppError::BlockedAttachment(d) | AppError::TooLarge(d) | AppError::NotFound(d) => Some(d.clone()),
+            AppError::BlockedAttachment(d) | AppError::TooLarge(d) | AppError::NotFound(d) => {
+                Some(d.clone())
+            }
             _ => None,
         }
     }
@@ -175,20 +183,37 @@ mod tests {
 
     #[test]
     fn imap_refusals_and_broken_connections_map_apart() {
-        assert!(matches!(AppError::from(ImapError::No("over quota".into())), AppError::Imap(m) if m == "over quota"));
-        assert!(matches!(AppError::from(ImapError::Bad("bad command".into())), AppError::Imap(_)));
+        assert!(
+            matches!(AppError::from(ImapError::No("over quota".into())), AppError::Imap(m) if m == "over quota")
+        );
+        assert!(matches!(
+            AppError::from(ImapError::Bad("bad command".into())),
+            AppError::Imap(_)
+        ));
         let reset = std::io::Error::new(std::io::ErrorKind::ConnectionReset, "reset");
-        assert!(matches!(AppError::from(ImapError::Io(reset)), AppError::Network(_)));
-        assert!(matches!(AppError::from(ImapError::ConnectionLost), AppError::Network(_)));
+        assert!(matches!(
+            AppError::from(ImapError::Io(reset)),
+            AppError::Network(_)
+        ));
+        assert!(matches!(
+            AppError::from(ImapError::ConnectionLost),
+            AppError::Network(_)
+        ));
         let garbled = async_imap::error::ParseError::Unexpected("* garbage".into());
-        assert!(matches!(AppError::from(ImapError::Parse(garbled)), AppError::Network(_)));
+        assert!(matches!(
+            AppError::from(ImapError::Parse(garbled)),
+            AppError::Network(_)
+        ));
     }
 
     #[test]
     fn kinds_serialize_as_stable_snake_case_codes() {
         let codes = [
             (ErrorKind::StaleFolder, "stale_folder"),
-            (ErrorKind::ConfirmPermanentDelete, "confirm_permanent_delete"),
+            (
+                ErrorKind::ConfirmPermanentDelete,
+                "confirm_permanent_delete",
+            ),
             (ErrorKind::SpecialFolderMissing, "special_folder_missing"),
             (ErrorKind::Timeout, "timeout"),
             (ErrorKind::Network, "network"),
@@ -210,13 +235,20 @@ mod tests {
     #[test]
     fn app_error_serializes_kind_detail_and_english_message() {
         let json = serde_json::to_value(AppError::SpecialFolderMissing("trash".into())).unwrap();
-        assert_eq!(json, serde_json::json!({ "kind": "special_folder_missing", "detail": "trash", "message": "special-folder-missing:trash" }));
+        assert_eq!(
+            json,
+            serde_json::json!({ "kind": "special_folder_missing", "detail": "trash", "message": "special-folder-missing:trash" })
+        );
         let json = serde_json::to_value(AppError::ConfirmPermanent).unwrap();
         assert_eq!(json["kind"], "confirm_permanent_delete");
         assert!(json.get("detail").is_none());
         let json = serde_json::to_value(AppError::StaleFolder).unwrap();
         assert_eq!(json["kind"], "stale_folder");
-        let paused = AppError::HostPaused { host: "h".into(), minutes: 2, wait: std::time::Duration::from_secs(120) };
+        let paused = AppError::HostPaused {
+            host: "h".into(),
+            minutes: 2,
+            wait: std::time::Duration::from_secs(120),
+        };
         let json = serde_json::to_value(paused).unwrap();
         assert_eq!(json["kind"], "host_paused");
         assert_eq!(json["detail"], "h");

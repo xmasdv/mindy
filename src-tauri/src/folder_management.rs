@@ -15,14 +15,20 @@ pub enum Mutation<'a> {
     Delete(&'a str),
 }
 
-fn invalid(message: &str) -> AppError { AppError::Invalid(message.into()) }
+fn invalid(message: &str) -> AppError {
+    AppError::Invalid(message.into())
+}
 
 /// Validates a fresh server LIST before producing a single IMAP mutation.
 pub fn prepare(mailboxes: &[Mailbox], mutation: Mutation<'_>) -> AppResult<String> {
-    let first = mailboxes.first().ok_or_else(|| invalid("Server did not provide mailbox delimiter information"))?;
+    let first = mailboxes
+        .first()
+        .ok_or_else(|| invalid("Server did not provide mailbox delimiter information"))?;
     let delimiter = first.delimiter.as_deref();
     if delimiter.is_some_and(|d| d.chars().count() != 1)
-        || mailboxes.iter().any(|m| m.delimiter.as_deref() != delimiter)
+        || mailboxes
+            .iter()
+            .any(|m| m.delimiter.as_deref() != delimiter)
     {
         return Err(invalid("Ambiguous server mailbox delimiters"));
     }
@@ -32,15 +38,24 @@ pub fn prepare(mailboxes: &[Mailbox], mutation: Mutation<'_>) -> AppResult<Strin
             && delimiter.is_none_or(|d| path.split(d).all(|part| !part.trim().is_empty()))
     };
     let inside = |path: &str, parent: &str| {
-        path == parent || delimiter.is_some_and(|d| path.strip_prefix(parent).is_some_and(|rest| rest.starts_with(d)))
+        path == parent
+            || delimiter.is_some_and(|d| {
+                path.strip_prefix(parent)
+                    .is_some_and(|rest| rest.starts_with(d))
+            })
     };
     let protected = |m: &Mailbox| m.protected || m.path.eq_ignore_ascii_case("INBOX");
     let check_source = |path: &str| -> AppResult<()> {
-        if !valid_path(path) { return Err(invalid("Invalid folder path")); }
+        if !valid_path(path) {
+            return Err(invalid("Invalid folder path"));
+        }
         if path.eq_ignore_ascii_case("INBOX") || !mailboxes.iter().any(|m| m.path == path) {
             return Err(invalid("Folder is protected or does not exist"));
         }
-        if mailboxes.iter().any(|m| protected(m) && inside(&m.path, path)) {
+        if mailboxes
+            .iter()
+            .any(|m| protected(m) && inside(&m.path, path))
+        {
             return Err(invalid("Folder contains a protected mailbox"));
         }
         Ok(())
@@ -50,18 +65,26 @@ pub fn prepare(mailboxes: &[Mailbox], mutation: Mutation<'_>) -> AppResult<Strin
             return Err(invalid("Invalid or protected folder path"));
         }
         if mailboxes.iter().any(|m| inside(&m.path, path)) {
-            return Err(invalid("Folder already exists or contains existing mailboxes"));
+            return Err(invalid(
+                "Folder already exists or contains existing mailboxes",
+            ));
         }
         Ok(())
     };
     match mutation {
-        Mutation::Create(path) => { check_target(path)?; Ok(format!("CREATE {}", quote(path))) }
+        Mutation::Create(path) => {
+            check_target(path)?;
+            Ok(format!("CREATE {}", quote(path)))
+        }
         Mutation::Rename(path, target) => {
             check_source(path)?;
             check_target(target)?;
             Ok(format!("RENAME {} {}", quote(path), quote(target)))
         }
-        Mutation::Delete(path) => { check_source(path)?; Ok(format!("DELETE {}", quote(path))) }
+        Mutation::Delete(path) => {
+            check_source(path)?;
+            Ok(format!("DELETE {}", quote(path)))
+        }
     }
 }
 
@@ -70,7 +93,11 @@ mod tests {
     use super::*;
 
     fn mailbox(path: &str, protected: bool) -> Mailbox {
-        Mailbox { path: path.into(), delimiter: Some("/".into()), protected }
+        Mailbox {
+            path: path.into(),
+            delimiter: Some("/".into()),
+            protected,
+        }
     }
     fn send(list: &[Mailbox], mutation: Mutation<'_>, sent: &mut Vec<String>) -> AppResult<()> {
         let command = prepare(list, mutation)?;
@@ -84,13 +111,33 @@ mod tests {
         send(&list, Mutation::Create("New"), &mut sent).unwrap();
         send(&list, Mutation::Rename("Work", "Projects"), &mut sent).unwrap();
         send(&list, Mutation::Delete("Work"), &mut sent).unwrap();
-        assert_eq!(sent, ["CREATE \"New\"", "RENAME \"Work\" \"Projects\"", "DELETE \"Work\""]);
+        assert_eq!(
+            sent,
+            [
+                "CREATE \"New\"",
+                "RENAME \"Work\" \"Projects\"",
+                "DELETE \"Work\""
+            ]
+        );
     }
     #[test]
     fn unsafe_and_invalid_requests_never_dispatch() {
-        let list = vec![mailbox("INBOX", true), mailbox("Parent", false), mailbox("Parent/Sent", true)];
+        let list = vec![
+            mailbox("INBOX", true),
+            mailbox("Parent", false),
+            mailbox("Parent/Sent", true),
+        ];
         let mut sent = vec![];
-        for mutation in [Mutation::Delete("inbox"), Mutation::Rename("Parent", "Other"), Mutation::Delete("Parent"), Mutation::Delete("Parent/Sent"), Mutation::Create(""), Mutation::Create("INBOX"), Mutation::Create("Bad//Name"), Mutation::Create("Bad\rName")] {
+        for mutation in [
+            Mutation::Delete("inbox"),
+            Mutation::Rename("Parent", "Other"),
+            Mutation::Delete("Parent"),
+            Mutation::Delete("Parent/Sent"),
+            Mutation::Create(""),
+            Mutation::Create("INBOX"),
+            Mutation::Create("Bad//Name"),
+            Mutation::Create("Bad\rName"),
+        ] {
             assert!(send(&list, mutation, &mut sent).is_err());
         }
         assert!(sent.is_empty());
@@ -98,10 +145,21 @@ mod tests {
     #[test]
     fn delimiter_must_be_unambiguous_and_flat_servers_are_supported() {
         let mut sent = vec![];
-        let mixed = vec![mailbox("INBOX", true), Mailbox { path: "Other".into(), delimiter: Some(".".into()), protected: false }];
+        let mixed = vec![
+            mailbox("INBOX", true),
+            Mailbox {
+                path: "Other".into(),
+                delimiter: Some(".".into()),
+                protected: false,
+            },
+        ];
         assert!(send(&mixed, Mutation::Create("New"), &mut sent).is_err());
         assert!(send(&[], Mutation::Create("New"), &mut sent).is_err());
-        let flat = vec![Mailbox { path: "INBOX".into(), delimiter: None, protected: true }];
+        let flat = vec![Mailbox {
+            path: "INBOX".into(),
+            delimiter: None,
+            protected: true,
+        }];
         send(&flat, Mutation::Create("New"), &mut sent).unwrap();
         assert_eq!(sent, ["CREATE \"New\""]);
     }

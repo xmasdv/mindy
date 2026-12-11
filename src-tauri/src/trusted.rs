@@ -35,7 +35,10 @@ pub struct TrustedSenders {
 
 impl TrustedSenders {
     pub fn new(dir: &Path) -> Self {
-        Self { path: dir.join(FILE_NAME), lock: Mutex::new(()) }
+        Self {
+            path: dir.join(FILE_NAME),
+            lock: Mutex::new(()),
+        }
     }
 
     fn read(&self) -> AppResult<Vec<String>> {
@@ -49,8 +52,7 @@ impl TrustedSenders {
     }
 
     fn write(&self, list: &[String]) -> AppResult<()> {
-        let json =
-            serde_json::to_vec_pretty(list).map_err(|e| AppError::Storage(e.to_string()))?;
+        let json = serde_json::to_vec_pretty(list).map_err(|e| AppError::Storage(e.to_string()))?;
         write_atomic(&self.path, &json)
     }
 
@@ -110,7 +112,10 @@ mod tests {
     #[test]
     fn missing_file_lists_nothing() {
         let dir = TempDir::new();
-        assert_eq!(TrustedSenders::new(&dir.0).list().unwrap(), Vec::<String>::new());
+        assert_eq!(
+            TrustedSenders::new(&dir.0).list().unwrap(),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -120,7 +125,10 @@ mod tests {
         store.add("bob@example.com").unwrap();
         store.add("ana@example.com").unwrap();
         let reopened = TrustedSenders::new(&dir.0.join("nested"));
-        assert_eq!(reopened.list().unwrap(), vec!["ana@example.com", "bob@example.com"]);
+        assert_eq!(
+            reopened.list().unwrap(),
+            vec!["ana@example.com", "bob@example.com"]
+        );
         reopened.remove("ana@example.com").unwrap();
         assert_eq!(store.list().unwrap(), vec!["bob@example.com"]);
         // No temporary file is left behind.
@@ -148,7 +156,14 @@ mod tests {
         let store = TrustedSenders::new(&dir.0);
         store.add("ana@example.com").unwrap();
         let before = std::fs::read(dir.0.join(FILE_NAME)).unwrap();
-        for bad in ["", "no-at", "@example.com", "a@", "a b@example.com", "a@b@c"] {
+        for bad in [
+            "",
+            "no-at",
+            "@example.com",
+            "a@",
+            "a b@example.com",
+            "a@b@c",
+        ] {
             let err = store.add(bad).unwrap_err();
             assert_eq!(err.to_string(), "Enter a valid email address", "{bad}");
             assert!(store.remove(bad).is_err());
@@ -161,7 +176,13 @@ mod tests {
         let dir = TempDir::new();
         std::fs::write(dir.0.join(FILE_NAME), b"{not json").unwrap();
         let store = TrustedSenders::new(&dir.0);
-        assert!(store.list().unwrap_err().to_string().contains("trusted_senders.json is unreadable"));
+        assert!(
+            store
+                .list()
+                .unwrap_err()
+                .to_string()
+                .contains("trusted_senders.json is unreadable")
+        );
         assert!(store.add("ana@example.com").is_err());
         assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), b"{not json");
     }

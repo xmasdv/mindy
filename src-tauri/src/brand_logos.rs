@@ -69,12 +69,17 @@ pub fn registrable_domain(host: &str) -> Option<String> {
     if host.is_empty() || host.len() > 253 {
         return None;
     }
-    if !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') {
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
         return None;
     }
     let labels: Vec<&str> = host.split('.').collect();
     if labels.len() < 2
-        || labels.iter().any(|l| l.is_empty() || l.len() > 63 || l.starts_with('-') || l.ends_with('-'))
+        || labels
+            .iter()
+            .any(|l| l.is_empty() || l.len() > 63 || l.starts_with('-') || l.ends_with('-'))
     {
         return None;
     }
@@ -87,7 +92,10 @@ pub fn registrable_domain(host: &str) -> Option<String> {
 
 /// Whether `host` is `domain` itself or one of its subdomains.
 fn within_domain(host: &str, domain: &str) -> bool {
-    host == domain || host.strip_suffix(domain).is_some_and(|rest| rest.ends_with('.'))
+    host == domain
+        || host
+            .strip_suffix(domain)
+            .is_some_and(|rest| rest.ends_with('.'))
 }
 
 /// Which hosts a fetch may contact, checked before any DNS resolution.
@@ -101,7 +109,9 @@ enum Scope<'a> {
 
 impl Scope<'_> {
     fn allows(self, url: &url::Url) -> bool {
-        let Some(host) = url.host_str() else { return false };
+        let Some(host) = url.host_str() else {
+            return false;
+        };
         let host = host.trim_end_matches('.');
         match self {
             // Same registrable domain, not just a textual suffix: a private
@@ -118,8 +128,15 @@ impl Scope<'_> {
 
 /// The destination of a redirect, if it may be followed: https, inside the scope
 /// and within the redirect budget.
-fn next_hop(current: &url::Url, location: &str, redirects: usize, scope: Scope<'_>) -> Result<url::Url, String> {
-    let next = current.join(location).map_err(|_| "a redirect to an invalid address".to_string())?;
+fn next_hop(
+    current: &url::Url,
+    location: &str,
+    redirects: usize,
+    scope: Scope<'_>,
+) -> Result<url::Url, String> {
+    let next = current
+        .join(location)
+        .map_err(|_| "a redirect to an invalid address".to_string())?;
     if redirects >= crate::signature_images::MAX_REDIRECTS {
         return Err("too many redirects".into());
     }
@@ -156,11 +173,17 @@ pub fn parse_bimi(record: &str) -> Option<String> {
         return None;
     }
     for tag in tags {
-        let Some((key, value)) = tag.split_once('=') else { continue };
+        let Some((key, value)) = tag.split_once('=') else {
+            continue;
+        };
         if key.trim().eq_ignore_ascii_case("l") {
             let value = value.trim();
             let url = url::Url::parse(value).ok()?;
-            if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
+            if url.scheme() != "https"
+                || url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+            {
                 return None;
             }
             return Some(url.to_string());
@@ -264,7 +287,8 @@ fn parse_tag(input: &str, mut i: usize) -> Option<(Tag, usize)> {
         i += 1;
     }
     let start = i;
-    while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b':' | b'-' | b'_' | b'.')) {
+    while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b':' | b'-' | b'_' | b'.'))
+    {
         i += 1;
     }
     if i == start {
@@ -275,15 +299,36 @@ fn parse_tag(input: &str, mut i: usize) -> Option<(Tag, usize)> {
     loop {
         i = skip_ws(b, i);
         match b.get(i)? {
-            b'>' => return Some((Tag { name, closing, self_closing: false, attrs }, i + 1)),
+            b'>' => {
+                return Some((
+                    Tag {
+                        name,
+                        closing,
+                        self_closing: false,
+                        attrs,
+                    },
+                    i + 1,
+                ));
+            }
             b'/' if !closing && b.get(i + 1) == Some(&b'>') => {
-                return Some((Tag { name, closing, self_closing: true, attrs }, i + 2));
+                return Some((
+                    Tag {
+                        name,
+                        closing,
+                        self_closing: true,
+                        attrs,
+                    },
+                    i + 2,
+                ));
             }
             _ if closing => return None,
             _ => {}
         }
         let name_start = i;
-        while i < b.len() && !b[i].is_ascii_whitespace() && !matches!(b[i], b'=' | b'>' | b'/' | b'"' | b'\'' | b'<') {
+        while i < b.len()
+            && !b[i].is_ascii_whitespace()
+            && !matches!(b[i], b'=' | b'>' | b'/' | b'"' | b'\'' | b'<')
+        {
             i += 1;
         }
         if i == name_start {
@@ -315,19 +360,36 @@ fn parse_tag(input: &str, mut i: usize) -> Option<(Tag, usize)> {
 }
 
 fn is_ident(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128 && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
 }
 
 /// Whether an attribute value may be kept. `url(...)` survives only as a bare
 /// reference to a local id in `fill`/`stroke`; nothing external ever does.
 fn safe_value(attr: &str, value: &str) -> bool {
-    if value.len() > MAX_ATTR_VALUE || value.chars().any(|c| matches!(c, '<' | '>' | '&' | '\\') || c.is_control()) {
+    if value.len() > MAX_ATTR_VALUE
+        || value
+            .chars()
+            .any(|c| matches!(c, '<' | '>' | '&' | '\\') || c.is_control())
+    {
         return false;
     }
     let lower = value.to_ascii_lowercase();
-    if ["javascript:", "vbscript:", "data:", "expression(", "@import", "http:", "https:", "//"]
-        .iter()
-        .any(|bad| lower.contains(bad))
+    if [
+        "javascript:",
+        "vbscript:",
+        "data:",
+        "expression(",
+        "@import",
+        "http:",
+        "https:",
+        "//",
+    ]
+    .iter()
+    .any(|bad| lower.contains(bad))
     {
         return false;
     }
@@ -336,7 +398,10 @@ fn safe_value(attr: &str, value: &str) -> bool {
             return false;
         }
         let v = value.trim();
-        return v.strip_prefix("url(#").and_then(|r| r.strip_suffix(')')).is_some_and(is_ident);
+        return v
+            .strip_prefix("url(#")
+            .and_then(|r| r.strip_suffix(')'))
+            .is_some_and(is_ident);
     }
     match attr {
         "id" => is_ident(value),
@@ -346,7 +411,10 @@ fn safe_value(attr: &str, value: &str) -> bool {
 }
 
 fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// Rebuilds an SVG keeping only the allowed shapes, gradients and attributes.
@@ -403,7 +471,10 @@ pub fn sanitize_svg(input: &str) -> Option<String> {
             }
             continue;
         }
-        let canonical = SVG_ELEMENTS.iter().find(|(l, _)| *l == tag.name).map(|(_, c)| *c);
+        let canonical = SVG_ELEMENTS
+            .iter()
+            .find(|(l, _)| *l == tag.name)
+            .map(|(_, c)| *c);
         if tag.closing {
             let canonical = canonical?;
             if stack.pop() != Some(canonical) {
@@ -414,7 +485,13 @@ pub fn sanitize_svg(input: &str) -> Option<String> {
             out.push('>');
             continue;
         }
-        let keep = canonical.filter(|c| if *c == "svg" { !root_seen } else { root_seen && !stack.is_empty() });
+        let keep = canonical.filter(|c| {
+            if *c == "svg" {
+                !root_seen
+            } else {
+                root_seen && !stack.is_empty()
+            }
+        });
         let Some(canonical) = keep else {
             if !root_seen && canonical != Some("svg") {
                 return None; // the root must be <svg>
@@ -433,7 +510,9 @@ pub fn sanitize_svg(input: &str) -> Option<String> {
         let mut seen: Vec<&str> = Vec::new();
         for (name, value) in &tag.attrs {
             let name = name.strip_prefix("xlink:").unwrap_or(name);
-            let Some((lower, canon)) = SVG_ATTRIBUTES.iter().find(|(l, _)| *l == name) else { continue };
+            let Some((lower, canon)) = SVG_ATTRIBUTES.iter().find(|(l, _)| *l == name) else {
+                continue;
+            };
             if seen.contains(lower) || !safe_value(lower, value.trim()) {
                 continue;
             }
@@ -475,8 +554,14 @@ fn declared_size(sizes: &str) -> u32 {
             if s.eq_ignore_ascii_case("any") {
                 return 512;
             }
-            let (w, h) = s.to_ascii_lowercase().split_once('x').map(|(w, h)| (w.to_string(), h.to_string())).unwrap_or_default();
-            w.parse::<u32>().unwrap_or(0).max(h.parse::<u32>().unwrap_or(0))
+            let (w, h) = s
+                .to_ascii_lowercase()
+                .split_once('x')
+                .map(|(w, h)| (w.to_string(), h.to_string()))
+                .unwrap_or_default();
+            w.parse::<u32>()
+                .unwrap_or(0)
+                .max(h.parse::<u32>().unwrap_or(0))
         })
         .max()
         .unwrap_or(0)
@@ -488,19 +573,29 @@ pub fn icon_links(html: &str, base: &url::Url) -> Vec<IconLink> {
     let document = dom_query::Document::from(html);
     let mut found: Vec<(u8, bool, IconLink)> = Vec::new();
     for node in document.select("link").nodes() {
-        let (Some(rel), Some(href)) = (node.attr("rel"), node.attr("href")) else { continue };
+        let (Some(rel), Some(href)) = (node.attr("rel"), node.attr("href")) else {
+            continue;
+        };
         let rel = rel.to_ascii_lowercase();
         let tokens: Vec<&str> = rel.split_whitespace().collect();
         let apple = tokens.iter().any(|t| t.starts_with("apple-touch-icon"));
         if !apple && !tokens.contains(&"icon") {
             continue;
         }
-        let Ok(url) = base.join(href.trim()) else { continue };
+        let Ok(url) = base.join(href.trim()) else {
+            continue;
+        };
         if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
             continue;
         }
         let size = node.attr("sizes").map(|s| declared_size(&s)).unwrap_or(0);
-        let bucket = if size >= PREFERRED_PX { 0 } else if size == 0 { 1 } else { 2 };
+        let bucket = if size >= PREFERRED_PX {
+            0
+        } else if size == 0 {
+            1
+        } else {
+            2
+        };
         let url = url.to_string();
         if found.iter().any(|(_, _, l)| l.url == url) {
             continue;
@@ -531,7 +626,9 @@ fn sniff_raster(bytes: &[u8]) -> Option<ImageFormat> {
 
 fn encode_png(image: &DynamicImage) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    image.write_to(&mut Cursor::new(&mut out), ImageFormat::Png).ok()?;
+    image
+        .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
+        .ok()?;
     Some(out)
 }
 
@@ -539,7 +636,9 @@ fn encode_png(image: &DynamicImage) -> Option<Vec<u8>> {
 /// 128 px, with its original longest side. `None` when it is not a sane image.
 fn normalize_raster(bytes: &[u8]) -> Option<(u32, Vec<u8>)> {
     let format = sniff_raster(bytes)?;
-    let (w, h) = image::ImageReader::with_format(Cursor::new(bytes), format).into_dimensions().ok()?;
+    let (w, h) = image::ImageReader::with_format(Cursor::new(bytes), format)
+        .into_dimensions()
+        .ok()?;
     if w.max(h) > MAX_SOURCE_PX || w.max(h) < 8 {
         return None;
     }
@@ -548,14 +647,19 @@ fn normalize_raster(bytes: &[u8]) -> Option<(u32, Vec<u8>)> {
     if side > LOGO_PX {
         image = image.resize(LOGO_PX, LOGO_PX, image::imageops::FilterType::Lanczos3);
     }
-    Some((side, encode_png(&DynamicImage::ImageRgba8(image.to_rgba8()))?))
+    Some((
+        side,
+        encode_png(&DynamicImage::ImageRgba8(image.to_rgba8()))?,
+    ))
 }
 
 /// The logo contained on a white square, for the toast's circular crop.
 fn toast_png(png: &[u8]) -> Option<Vec<u8>> {
     let image = image::load_from_memory_with_format(png, ImageFormat::Png).ok()?;
     let inner = LOGO_PX * 3 / 4;
-    let fitted = image.resize(inner, inner, image::imageops::FilterType::Lanczos3).to_rgba8();
+    let fitted = image
+        .resize(inner, inner, image::imageops::FilterType::Lanczos3)
+        .to_rgba8();
     let mut canvas = RgbaImage::from_pixel(LOGO_PX, LOGO_PX, Rgba([255, 255, 255, 255]));
     let x = (LOGO_PX - fitted.width()) / 2;
     let y = (LOGO_PX - fitted.height()) / 2;
@@ -591,13 +695,23 @@ struct Fetched {
 
 /// One bounded https GET. Redirects are followed by hand so that each hop is
 /// vetted and pinned (`signature_images::vet`); no cookies, no credentials.
-async fn fetch(url: &str, max_bytes: usize, accept: &str, scope: Scope<'_>) -> Result<Fetched, String> {
+async fn fetch(
+    url: &str,
+    max_bytes: usize,
+    accept: &str,
+    scope: Scope<'_>,
+) -> Result<Fetched, String> {
     tokio::time::timeout(FETCH_TIMEOUT, fetch_inner(url, max_bytes, accept, scope))
         .await
         .unwrap_or_else(|_| Err("timed out after 3 seconds".into()))
 }
 
-async fn fetch_inner(url: &str, max_bytes: usize, accept: &str, scope: Scope<'_>) -> Result<Fetched, String> {
+async fn fetch_inner(
+    url: &str,
+    max_bytes: usize,
+    accept: &str,
+    scope: Scope<'_>,
+) -> Result<Fetched, String> {
     crate::install_tls_provider();
     let mut current = url::Url::parse(url).map_err(|_| "invalid address".to_string())?;
     if current.scheme() != "https" {
@@ -619,7 +733,12 @@ async fn fetch_inner(url: &str, max_bytes: usize, accept: &str, scope: Scope<'_>
             builder = builder.resolve(&host, addr);
         }
         let client = builder.build().map_err(|e| e.to_string())?;
-        let response = client.get(current.clone()).header("Accept", accept).send().await.map_err(|e| e.without_url().to_string())?;
+        let response = client
+            .get(current.clone())
+            .header("Accept", accept)
+            .send()
+            .await
+            .map_err(|e| e.without_url().to_string())?;
         if !response.status().is_redirection() {
             break response;
         }
@@ -634,32 +753,56 @@ async fn fetch_inner(url: &str, max_bytes: usize, accept: &str, scope: Scope<'_>
         current = next;
     };
     if !response.status().is_success() {
-        return Err(format!("the server answered HTTP {}", response.status().as_u16()));
+        return Err(format!(
+            "the server answered HTTP {}",
+            response.status().as_u16()
+        ));
     }
     let content_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .map(|v| v.split(';').next().unwrap_or_default().trim().to_ascii_lowercase())
+        .map(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        })
         .unwrap_or_default();
-    if response.content_length().is_some_and(|n| n > max_bytes as u64) {
+    if response
+        .content_length()
+        .is_some_and(|n| n > max_bytes as u64)
+    {
         return Err("too large".into());
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url().to_string())? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| e.without_url().to_string())?
+    {
         if bytes.len() + chunk.len() > max_bytes {
             return Err("too large".into());
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(Fetched { bytes, content_type, url: current })
+    Ok(Fetched {
+        bytes,
+        content_type,
+        url: current,
+    })
 }
 
 /// TXT records (each record's strings joined) of a name; empty on any failure.
 async fn dns_txt(name: &str) -> Vec<String> {
     let name = name.to_string();
     let task = tokio::task::spawn_blocking(move || dns::txt(&name));
-    tokio::time::timeout(FETCH_TIMEOUT, task).await.ok().and_then(Result::ok).unwrap_or_default()
+    tokio::time::timeout(FETCH_TIMEOUT, task)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default()
 }
 
 #[cfg(windows)]
@@ -708,7 +851,16 @@ mod dns {
         // SAFETY: `wide` is NUL-terminated; on success `list` is a record list
         // owned by dnsapi that is only read while linked and freed once below.
         unsafe {
-            if DnsQuery_W(wide.as_ptr(), DNS_TYPE_TEXT, 0, std::ptr::null_mut(), &mut list, std::ptr::null_mut()) != 0 || list.is_null() {
+            if DnsQuery_W(
+                wide.as_ptr(),
+                DNS_TYPE_TEXT,
+                0,
+                std::ptr::null_mut(),
+                &mut list,
+                std::ptr::null_mut(),
+            ) != 0
+                || list.is_null()
+            {
                 return records;
             }
             let mut record = list;
@@ -760,21 +912,36 @@ pub enum Found {
 pub trait Source {
     /// Looks a domain up (`host` is the sender's full domain, `org` its registrable domain).
     /// `live` turns false when the user switches logos off: stop making requests.
-    fn find<'a>(&'a self, org: &'a str, host: &'a str, live: &'a AtomicBool) -> impl Future<Output = Option<Found>> + Send + 'a;
+    fn find<'a>(
+        &'a self,
+        org: &'a str,
+        host: &'a str,
+        live: &'a AtomicBool,
+    ) -> impl Future<Output = Option<Found>> + Send + 'a;
 }
 
 pub struct NetSource;
 
 impl Source for NetSource {
-    fn find<'a>(&'a self, org: &'a str, host: &'a str, live: &'a AtomicBool) -> impl Future<Output = Option<Found>> + Send + 'a {
+    fn find<'a>(
+        &'a self,
+        org: &'a str,
+        host: &'a str,
+        live: &'a AtomicBool,
+    ) -> impl Future<Output = Option<Found>> + Send + 'a {
         async move {
-            if let Ok(Some(svg)) = tokio::time::timeout(Duration::from_secs(9), bimi_logo(org, host, live)).await {
+            if let Ok(Some(svg)) =
+                tokio::time::timeout(Duration::from_secs(9), bimi_logo(org, host, live)).await
+            {
                 return Some(Found::Svg(svg));
             }
             if !live.load(Ordering::Relaxed) {
                 return None;
             }
-            tokio::time::timeout(Duration::from_secs(14), site_icon(org, live)).await.ok().flatten()
+            tokio::time::timeout(Duration::from_secs(14), site_icon(org, live))
+                .await
+                .ok()
+                .flatten()
         }
     }
 }
@@ -789,14 +956,25 @@ async fn bimi_logo(org: &str, host: &str, live: &AtomicBool) -> Option<String> {
             return None;
         }
         for record in dns_txt(&format!("default._bimi.{name}")).await {
-            let Some(url) = parse_bimi(&record) else { continue };
+            let Some(url) = parse_bimi(&record) else {
+                continue;
+            };
             // The domain owner published this URL in its own DNS: any public https
             // host is fine, but redirects may not leave that host.
-            let Some(logo_host) = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)) else { continue };
+            let Some(logo_host) = url::Url::parse(&url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+            else {
+                continue;
+            };
             if !live.load(Ordering::Relaxed) {
                 return None;
             }
-            let Ok(file) = fetch(&url, MAX_BIMI_SVG, "image/svg+xml", Scope::Host(&logo_host)).await else { continue };
+            let Ok(file) =
+                fetch(&url, MAX_BIMI_SVG, "image/svg+xml", Scope::Host(&logo_host)).await
+            else {
+                continue;
+            };
             if let Some(svg) = std::str::from_utf8(&file.bytes).ok().and_then(sanitize_svg) {
                 return Some(svg);
             }
@@ -819,7 +997,10 @@ async fn site_icon(domain: &str, live: &AtomicBool) -> Option<Found> {
     if let Ok(favicon) = base.join("/favicon.ico") {
         let favicon = favicon.to_string();
         if !candidates.iter().any(|c| c.url == favicon) {
-            candidates.push(IconLink { url: favicon, size: 0 });
+            candidates.push(IconLink {
+                url: favicon,
+                size: 0,
+            });
         }
     }
     candidates.truncate(MAX_CANDIDATES);
@@ -829,7 +1010,9 @@ async fn site_icon(domain: &str, live: &AtomicBool) -> Option<Found> {
             return None;
         }
         let Ok(file) = fetch(&candidate.url, MAX_ICON, "image/png,image/x-icon,image/vnd.microsoft.icon,image/webp,image/jpeg,image/svg+xml,*/*;q=0.1", scope).await else { continue };
-        let Some((side, found)) = process_icon(&file.bytes, &file.content_type) else { continue };
+        let Some((side, found)) = process_icon(&file.bytes, &file.content_type) else {
+            continue;
+        };
         if best.as_ref().is_none_or(|(b, _)| side > *b) {
             best = Some((side, found));
         }
@@ -887,7 +1070,11 @@ impl Index {
     /// The entry when still inside its time to live (30 days found, 7 days not).
     fn fresh(&self, domain: &str, now: u64) -> Option<&Entry> {
         let entry = self.entries.get(domain)?;
-        let ttl = if entry.kind.is_some() { HIT_TTL } else { MISS_TTL };
+        let ttl = if entry.kind.is_some() {
+            HIT_TTL
+        } else {
+            MISS_TTL
+        };
         (now.saturating_sub(entry.fetched) < ttl).then_some(entry)
     }
 
@@ -900,7 +1087,14 @@ impl Index {
     /// Adds or replaces an entry and drops the least recently used ones beyond
     /// `max`; returns the dropped domains.
     fn insert(&mut self, domain: &str, kind: Option<Kind>, now: u64, max: usize) -> Vec<String> {
-        self.entries.insert(domain.to_string(), Entry { kind, fetched: now, used: now });
+        self.entries.insert(
+            domain.to_string(),
+            Entry {
+                kind,
+                fetched: now,
+                used: now,
+            },
+        );
         let mut dropped = Vec::new();
         while self.entries.len() > max {
             let oldest = self
@@ -923,12 +1117,17 @@ fn file_stem(domain: &str) -> String {
 }
 
 fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// `%LOCALAPPDATA%\<identifier>\logos` (the system temp folder without it).
 pub fn logos_dir(identifier: &str) -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
     base.join(identifier).join("logos")
 }
 
@@ -941,7 +1140,11 @@ pub struct Logo {
 
 impl Logo {
     pub fn data_uri(&self) -> String {
-        format!("data:{};base64,{}", self.mime, base64::engine::general_purpose::STANDARD.encode(&self.bytes))
+        format!(
+            "data:{};base64,{}",
+            self.mime,
+            base64::engine::general_purpose::STANDARD.encode(&self.bytes)
+        )
     }
 }
 
@@ -989,7 +1192,8 @@ impl BrandLogos {
 
     /// Saves first; the live value only changes once the file is written.
     pub fn set_enabled(&self, enabled: bool) -> AppResult<()> {
-        let json = serde_json::to_vec_pretty(&Settings { enabled }).map_err(|e| AppError::Storage(e.to_string()))?;
+        let json = serde_json::to_vec_pretty(&Settings { enabled })
+            .map_err(|e| AppError::Storage(e.to_string()))?;
         write_atomic(&self.settings_path, &json)?;
         self.enabled.store(enabled, Ordering::Relaxed);
         Ok(())
@@ -1014,7 +1218,10 @@ impl BrandLogos {
         let Some(kind) = kind else { return Some(None) };
         let bytes = std::fs::read(self.logo_path(org, kind)).ok()?;
         index.touch(org, now);
-        Some(Some(Logo { mime: kind.mime(), bytes }))
+        Some(Some(Logo {
+            mime: kind.mime(),
+            bytes,
+        }))
     }
 
     fn save_index(&self, index: &Index) {
@@ -1040,9 +1247,21 @@ impl BrandLogos {
                 if let Some(toast) = toast_png(&png) {
                     let _ = std::fs::write(self.path(org, ".toast.png"), toast);
                 }
-                (Some(Kind::Png), Some(Logo { mime: Kind::Png.mime(), bytes: png }))
+                (
+                    Some(Kind::Png),
+                    Some(Logo {
+                        mime: Kind::Png.mime(),
+                        bytes: png,
+                    }),
+                )
             }
-            Some(Found::Svg(svg)) => (Some(Kind::Svg), Some(Logo { mime: Kind::Svg.mime(), bytes: svg.into_bytes() })),
+            Some(Found::Svg(svg)) => (
+                Some(Kind::Svg),
+                Some(Logo {
+                    mime: Kind::Svg.mime(),
+                    bytes: svg.into_bytes(),
+                }),
+            ),
             None => (None, None),
         };
         if let (Some(kind), Some(logo)) = (kind, &logo) {
@@ -1089,7 +1308,11 @@ impl BrandLogos {
                 // The setting may have been switched off while waiting for a turn.
                 if self.enabled() {
                     let found = source.find(&org, &host, &self.enabled).await;
-                    if self.enabled() { self.store(&org, found, now_secs()) } else { None }
+                    if self.enabled() {
+                        self.store(&org, found, now_secs())
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
@@ -1126,7 +1349,11 @@ impl BrandLogos {
         if let Ok(entries) = std::fs::read_dir(&self.dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_file() && path.extension().is_some_and(|x| x == "png" || x == "svg" || x == "json") {
+                if path.is_file()
+                    && path
+                        .extension()
+                        .is_some_and(|x| x == "png" || x == "svg" || x == "json")
+                {
                     let _ = std::fs::remove_file(path);
                 }
             }
@@ -1160,7 +1387,8 @@ mod tests {
 
     impl TempDir {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-logos-test-{}", uuid::Uuid::new_v4()));
+            let dir =
+                std::env::temp_dir().join(format!("mindy-logos-test-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }
@@ -1173,7 +1401,12 @@ mod tests {
     }
 
     fn png(w: u32, h: u32) -> Vec<u8> {
-        encode_png(&DynamicImage::ImageRgba8(RgbaImage::from_pixel(w, h, Rgba([200, 30, 30, 255])))).unwrap()
+        encode_png(&DynamicImage::ImageRgba8(RgbaImage::from_pixel(
+            w,
+            h,
+            Rgba([200, 30, 30, 255]),
+        )))
+        .unwrap()
     }
 
     struct Fake {
@@ -1183,7 +1416,10 @@ mod tests {
 
     impl Fake {
         fn new(result: Option<Found>) -> Self {
-            Self { calls: AtomicUsize::new(0), result }
+            Self {
+                calls: AtomicUsize::new(0),
+                result,
+            }
         }
         fn calls(&self) -> usize {
             self.calls.load(Ordering::SeqCst)
@@ -1191,7 +1427,12 @@ mod tests {
     }
 
     impl Source for Fake {
-        fn find<'a>(&'a self, _org: &'a str, _host: &'a str, _live: &'a AtomicBool) -> impl Future<Output = Option<Found>> + Send + 'a {
+        fn find<'a>(
+            &'a self,
+            _org: &'a str,
+            _host: &'a str,
+            _live: &'a AtomicBool,
+        ) -> impl Future<Output = Option<Found>> + Send + 'a {
             async move {
                 self.calls.fetch_add(1, Ordering::SeqCst);
                 tokio::task::yield_now().await;
@@ -1206,16 +1447,43 @@ mod tests {
 
     #[test]
     fn domains_reduce_to_the_registrable_domain() {
-        assert_eq!(registrable_domain("mail.github.com").as_deref(), Some("github.com"));
-        assert_eq!(registrable_domain("GitHub.com.").as_deref(), Some("github.com"));
-        assert_eq!(registrable_domain("a.b.c.example.org").as_deref(), Some("example.org"));
-        assert_eq!(registrable_domain("bancos.galicia.com.ar").as_deref(), Some("galicia.com.ar"));
-        assert_eq!(registrable_domain("news.bbc.co.uk").as_deref(), Some("bbc.co.uk"));
-        assert_eq!(registrable_domain("mail.example.com.ar").as_deref(), Some("example.com.ar"));
-        assert_eq!(registrable_domain("example.co.uk").as_deref(), Some("example.co.uk"));
+        assert_eq!(
+            registrable_domain("mail.github.com").as_deref(),
+            Some("github.com")
+        );
+        assert_eq!(
+            registrable_domain("GitHub.com.").as_deref(),
+            Some("github.com")
+        );
+        assert_eq!(
+            registrable_domain("a.b.c.example.org").as_deref(),
+            Some("example.org")
+        );
+        assert_eq!(
+            registrable_domain("bancos.galicia.com.ar").as_deref(),
+            Some("galicia.com.ar")
+        );
+        assert_eq!(
+            registrable_domain("news.bbc.co.uk").as_deref(),
+            Some("bbc.co.uk")
+        );
+        assert_eq!(
+            registrable_domain("mail.example.com.ar").as_deref(),
+            Some("example.com.ar")
+        );
+        assert_eq!(
+            registrable_domain("example.co.uk").as_deref(),
+            Some("example.co.uk")
+        );
         // Private suffixes: tenants are separate registrants.
-        assert_eq!(registrable_domain("tenant.github.io").as_deref(), Some("tenant.github.io"));
-        assert_eq!(registrable_domain("www.tenant.github.io").as_deref(), Some("tenant.github.io"));
+        assert_eq!(
+            registrable_domain("tenant.github.io").as_deref(),
+            Some("tenant.github.io")
+        );
+        assert_eq!(
+            registrable_domain("www.tenant.github.io").as_deref(),
+            Some("tenant.github.io")
+        );
         assert_eq!(registrable_domain("github.io"), None);
         assert_eq!(registrable_domain("com.ar"), None);
         assert_eq!(registrable_domain("co.uk"), None);
@@ -1229,16 +1497,29 @@ mod tests {
 
     #[test]
     fn email_domains_take_the_part_after_the_last_at() {
-        assert_eq!(email_domains(" <No.Reply@Mail.GitHub.com> "), Some(("mail.github.com".into(), "github.com".into())));
-        assert_eq!(email_domains("x@y@shop.example.com"), Some(("shop.example.com".into(), "example.com".into())));
+        assert_eq!(
+            email_domains(" <No.Reply@Mail.GitHub.com> "),
+            Some(("mail.github.com".into(), "github.com".into()))
+        );
+        assert_eq!(
+            email_domains("x@y@shop.example.com"),
+            Some(("shop.example.com".into(), "example.com".into()))
+        );
         assert_eq!(email_domains("nobody"), None);
         assert_eq!(email_domains("me@localhost"), None);
     }
 
     #[test]
     fn bimi_records_are_parsed() {
-        assert_eq!(parse_bimi("v=BIMI1; l=https://x.example/logo.svg; a=https://x.example/vmc.pem").as_deref(), Some("https://x.example/logo.svg"));
-        assert_eq!(parse_bimi(" V=bimi1 ;L=https://x.example/a.svg;").as_deref(), Some("https://x.example/a.svg"));
+        assert_eq!(
+            parse_bimi("v=BIMI1; l=https://x.example/logo.svg; a=https://x.example/vmc.pem")
+                .as_deref(),
+            Some("https://x.example/logo.svg")
+        );
+        assert_eq!(
+            parse_bimi(" V=bimi1 ;L=https://x.example/a.svg;").as_deref(),
+            Some("https://x.example/a.svg")
+        );
         assert_eq!(parse_bimi("v=BIMI1; l="), None); // the domain declined
         assert_eq!(parse_bimi("v=BIMI1; l=http://x.example/a.svg"), None);
         assert_eq!(parse_bimi("v=BIMI1; l=https://user@x.example/a.svg"), None);
@@ -1253,7 +1534,14 @@ mod tests {
         let svg = r##"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" baseProfile="tiny-ps"><title>Acme</title><defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></defs><g fill="url(#g)"><path d="M0 0h10v10z" fill-rule="evenodd"/><circle cx="5" cy="5" r="3" stroke="#000"/></g></svg>"##;
         let clean = sanitize_svg(svg).unwrap();
         assert!(clean.starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" baseProfile="tiny-ps">"#), "{clean}");
-        for kept in ["<title>Acme</title>", "<linearGradient id=\"g\">", "<stop offset=\"0\" stop-color=\"#fff\"/>", "fill=\"url(#g)\"", "<path d=\"M0 0h10v10z\" fill-rule=\"evenodd\"/>", "<circle cx=\"5\""] {
+        for kept in [
+            "<title>Acme</title>",
+            "<linearGradient id=\"g\">",
+            "<stop offset=\"0\" stop-color=\"#fff\"/>",
+            "fill=\"url(#g)\"",
+            "<path d=\"M0 0h10v10z\" fill-rule=\"evenodd\"/>",
+            "<circle cx=\"5\"",
+        ] {
             assert!(clean.contains(kept), "{kept} missing from {clean}");
         }
         assert!(clean.ends_with("</svg>"));
@@ -1275,12 +1563,31 @@ mod tests {
             <linearGradient id="m" href="http://evil.example/g"/>
         </svg>"##;
         let clean = sanitize_svg(svg).unwrap();
-        for bad in ["script", "foreignObject", "alert", "evil", "style", "<image", "<use", "<a ", "onload", "onclick", "javascript", "div", "xlink", "&#", "id=\"a b\""] {
+        for bad in [
+            "script",
+            "foreignObject",
+            "alert",
+            "evil",
+            "style",
+            "<image",
+            "<use",
+            "<a ",
+            "onload",
+            "onclick",
+            "javascript",
+            "div",
+            "xlink",
+            "&#",
+            "id=\"a b\"",
+        ] {
             assert!(!clean.contains(bad), "{bad} survived in {clean}");
         }
         assert!(clean.contains("stroke=\"url(#ok)\""), "{clean}");
         assert!(clean.contains("<rect width=\"5\" height=\"5\""), "{clean}");
-        assert!(clean.contains("<linearGradient id=\"l\" href=\"#other\"/>"), "{clean}");
+        assert!(
+            clean.contains("<linearGradient id=\"l\" href=\"#other\"/>"),
+            "{clean}"
+        );
         assert!(clean.contains("<linearGradient id=\"m\"/>"), "{clean}");
     }
 
@@ -1290,11 +1597,20 @@ mod tests {
         assert_eq!(sanitize_svg("<svg><g></svg>"), None);
         assert_eq!(sanitize_svg("<svg><g></g>"), None);
         assert_eq!(sanitize_svg("not xml"), None);
-        assert_eq!(sanitize_svg("<!DOCTYPE svg [<!ENTITY x \"y\">]><svg/>"), None);
-        assert_eq!(sanitize_svg(&format!("<svg>{}</svg>", " ".repeat(200 * 1024))), None);
+        assert_eq!(
+            sanitize_svg("<!DOCTYPE svg [<!ENTITY x \"y\">]><svg/>"),
+            None
+        );
+        assert_eq!(
+            sanitize_svg(&format!("<svg>{}</svg>", " ".repeat(200 * 1024))),
+            None
+        );
         // A second root and content after it never reach the output.
         let clean = sanitize_svg("<svg><rect/></svg><svg><circle/></svg><rect/>").unwrap();
-        assert_eq!(clean, "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>");
+        assert_eq!(
+            clean,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>"
+        );
     }
 
     #[test]
@@ -1312,8 +1628,16 @@ mod tests {
         assert!(Scope::Within("tenant.github.io").allows(&url("https://tenant.github.io/a.png")));
         // A site's own redirect inside the domain is followed; one leaving it is not.
         let here = url("https://example.com.ar/");
-        assert_eq!(next_hop(&here, "https://www.example.com.ar/home", 0, site).unwrap().as_str(), "https://www.example.com.ar/home");
-        assert_eq!(next_hop(&here, "/x", 0, site).unwrap().as_str(), "https://example.com.ar/x");
+        assert_eq!(
+            next_hop(&here, "https://www.example.com.ar/home", 0, site)
+                .unwrap()
+                .as_str(),
+            "https://www.example.com.ar/home"
+        );
+        assert_eq!(
+            next_hop(&here, "/x", 0, site).unwrap().as_str(),
+            "https://example.com.ar/x"
+        );
         assert!(next_hop(&here, "https://evil.test/", 0, site).is_err());
         assert!(next_hop(&here, "https://example.com.ar.evil.test/", 0, site).is_err());
         assert!(next_hop(&here, "http://example.com.ar/", 0, site).is_err());
@@ -1336,7 +1660,11 @@ mod tests {
         let dir = TempDir::new();
         let logos = logos(&dir);
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
-        let held = logos.permits.acquire_many(MAX_CONCURRENT as u32).await.unwrap();
+        let held = logos
+            .permits
+            .acquire_many(MAX_CONCURRENT as u32)
+            .await
+            .unwrap();
         let waiting = logos.logo("a@slow.example", &source);
         let switch = async {
             logos.set_enabled(false).unwrap();
@@ -1362,13 +1690,19 @@ mod tests {
             <link rel="icon" href="/big.png" sizes="96x96">
             </head></html>"#;
         let base = url::Url::parse("https://www.example.com/app/").unwrap();
-        let links: Vec<(String, u32)> = icon_links(html, &base).into_iter().map(|l| (l.url, l.size)).collect();
+        let links: Vec<(String, u32)> = icon_links(html, &base)
+            .into_iter()
+            .map(|l| (l.url, l.size))
+            .collect();
         assert_eq!(
             links,
             vec![
                 ("https://cdn.example.com/apple.png".to_string(), 180),
                 ("https://www.example.com/big.png".to_string(), 96),
-                ("https://www.example.com/app/favicon-plain.ico".to_string(), 0),
+                (
+                    "https://www.example.com/app/favicon-plain.ico".to_string(),
+                    0
+                ),
                 ("https://www.example.com/small.png".to_string(), 16),
             ]
         );
@@ -1387,7 +1721,13 @@ mod tests {
         assert!(normalize_raster(b"<html>not an image</html>").is_none());
         let toast = image::load_from_memory(&toast_png(&small).unwrap()).unwrap();
         assert_eq!((toast.width(), toast.height()), (128, 128));
-        assert!(matches!(process_icon(b"<svg xmlns='http://www.w3.org/2000/svg'><rect/></svg>", "image/svg+xml"), Some((_, Found::Svg(_)))));
+        assert!(matches!(
+            process_icon(
+                b"<svg xmlns='http://www.w3.org/2000/svg'><rect/></svg>",
+                "image/svg+xml"
+            ),
+            Some((_, Found::Svg(_)))
+        ));
         assert!(process_icon(b"<html></html>", "text/html").is_none());
     }
 
@@ -1410,9 +1750,18 @@ mod tests {
         index.insert("b.com", None, 20, 3);
         index.insert("c.com", Some(Kind::Svg), 30, 3);
         index.touch("a.com", 40);
-        assert_eq!(index.insert("d.com", None, 50, 3), vec!["b.com".to_string()]);
-        assert_eq!(index.entries.keys().cloned().collect::<Vec<_>>(), ["a.com", "c.com", "d.com"]);
-        assert_eq!(index.insert("e.com", None, 60, 3), vec!["c.com".to_string()]);
+        assert_eq!(
+            index.insert("d.com", None, 50, 3),
+            vec!["b.com".to_string()]
+        );
+        assert_eq!(
+            index.entries.keys().cloned().collect::<Vec<_>>(),
+            ["a.com", "c.com", "d.com"]
+        );
+        assert_eq!(
+            index.insert("e.com", None, 60, 3),
+            vec!["c.com".to_string()]
+        );
     }
 
     #[tokio::test]
@@ -1447,7 +1796,9 @@ mod tests {
     async fn concurrent_requests_for_one_domain_share_one_lookup() {
         let dir = TempDir::new();
         let logos = logos(&dir);
-        let source = Fake::new(Some(Found::Svg("<svg xmlns=\"http://www.w3.org/2000/svg\"/>".into())));
+        let source = Fake::new(Some(Found::Svg(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".into(),
+        )));
         let (a, b, c) = tokio::join!(
             logos.logo("a@x.example", &source),
             logos.logo("b@x.example", &source),
@@ -1487,7 +1838,10 @@ mod tests {
         let source = Fake::new(Some(Found::Raster(png(64, 64))));
         assert!(logos.logo("a@one.example", &source).await.is_some());
         logos.clear().unwrap();
-        let left: Vec<_> = std::fs::read_dir(dir.0.join("logos")).unwrap().flatten().collect();
+        let left: Vec<_> = std::fs::read_dir(dir.0.join("logos"))
+            .unwrap()
+            .flatten()
+            .collect();
         assert!(left.is_empty(), "{left:?}");
         assert!(logos.logo("a@one.example", &source).await.is_some());
         assert_eq!(source.calls(), 2);

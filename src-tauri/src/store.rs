@@ -17,7 +17,9 @@ pub struct AccountStore {
 
 impl AccountStore {
     pub fn new(dir: &Path) -> Self {
-        Self { path: dir.join(FILE_NAME) }
+        Self {
+            path: dir.join(FILE_NAME),
+        }
     }
 
     /// Loads the saved accounts; a missing file means no accounts yet.
@@ -33,8 +35,8 @@ impl AccountStore {
 
     /// Replaces the saved accounts atomically.
     pub fn save(&self, accounts: &[Account]) -> AppResult<()> {
-        let json = serde_json::to_vec_pretty(accounts)
-            .map_err(|e| AppError::Storage(e.to_string()))?;
+        let json =
+            serde_json::to_vec_pretty(accounts).map_err(|e| AppError::Storage(e.to_string()))?;
         write_atomic(&self.path, &json)
     }
 }
@@ -77,7 +79,10 @@ pub fn validate_new(existing: &[Account], account: &Account) -> AppResult<()> {
     }
     check_server("IMAP", &account.imap)?;
     check_server("SMTP", &account.smtp)?;
-    if existing.iter().any(|a| a.email.trim().eq_ignore_ascii_case(email)) {
+    if existing
+        .iter()
+        .any(|a| a.email.trim().eq_ignore_ascii_case(email))
+    {
         return Err(AppError::Invalid(format!("{email} is already added")));
     }
     Ok(())
@@ -86,7 +91,11 @@ pub fn validate_new(existing: &[Account], account: &Account) -> AppResult<()> {
 /// Checks an edited account: the same rules as a new one, where the account's
 /// own e-mail address does not count as a duplicate.
 pub fn validate_update(existing: &[Account], account: &Account) -> AppResult<()> {
-    let others: Vec<Account> = existing.iter().filter(|a| a.id != account.id).cloned().collect();
+    let others: Vec<Account> = existing
+        .iter()
+        .filter(|a| a.id != account.id)
+        .cloned()
+        .collect();
     validate_new(&others, account)
 }
 
@@ -99,13 +108,23 @@ pub fn needs_connection_test(old: &Account, new: &Account, password_given: bool)
 /// Whether the settings a login depends on (servers, username) or the
 /// credential version differ between two snapshots of an account.
 pub fn login_settings_changed(a: &Account, b: &Account) -> bool {
-    a.username != b.username || a.imap != b.imap || a.smtp != b.smtp || a.credential_version != b.credential_version
+    a.username != b.username
+        || a.imap != b.imap
+        || a.smtp != b.smtp
+        || a.credential_version != b.credential_version
 }
 
 /// Whether the IMAP or SMTP host differs (ignoring case).
 pub fn server_host_changed(old: &Account, new: &Account) -> bool {
-    !old.imap.host.trim().eq_ignore_ascii_case(new.imap.host.trim())
-        || !old.smtp.host.trim().eq_ignore_ascii_case(new.smtp.host.trim())
+    !old.imap
+        .host
+        .trim()
+        .eq_ignore_ascii_case(new.imap.host.trim())
+        || !old
+            .smtp
+            .host
+            .trim()
+            .eq_ignore_ascii_case(new.smtp.host.trim())
 }
 
 /// Whether the SMTP server must be probed too: its host, port, security, the
@@ -137,10 +156,14 @@ pub fn reordered(accounts: &[Account], ids: &[String]) -> AppResult<Vec<Account>
 
 fn check_server(label: &str, server: &ServerConfig) -> AppResult<()> {
     if server.host.trim().is_empty() {
-        return Err(AppError::Invalid(format!("{label} server host is required")));
+        return Err(AppError::Invalid(format!(
+            "{label} server host is required"
+        )));
     }
     if server.port == 0 {
-        return Err(AppError::Invalid(format!("{label} server port is required")));
+        return Err(AppError::Invalid(format!(
+            "{label} server port is required"
+        )));
     }
     Ok(())
 }
@@ -173,10 +196,20 @@ mod tests {
             display_name: "Ana".into(),
             email: email.into(),
             username: email.into(),
-            imap: ServerConfig { host: "imap.example.com".into(), port: 993, security: Security::Tls },
-            smtp: ServerConfig { host: "smtp.example.com".into(), port: 587, security: Security::StartTls },
+            imap: ServerConfig {
+                host: "imap.example.com".into(),
+                port: 993,
+                security: Security::Tls,
+            },
+            smtp: ServerConfig {
+                host: "smtp.example.com".into(),
+                port: 587,
+                security: Security::StartTls,
+            },
             auth: AuthMethod::Password,
-            check_minutes: None, special_folders: Default::default(), credential_version: 0,
+            check_minutes: None,
+            special_folders: Default::default(),
+            credential_version: 0,
         }
     }
 
@@ -191,7 +224,10 @@ mod tests {
     fn saved_accounts_round_trip() {
         let dir = TempDir::new();
         let store = AccountStore::new(&dir.0.join("nested"));
-        let accounts = vec![account("a1", "ana@example.com"), account("a2", "bob@example.com")];
+        let accounts = vec![
+            account("a1", "ana@example.com"),
+            account("a2", "bob@example.com"),
+        ];
         store.save(&accounts).unwrap();
         assert_eq!(store.load().unwrap(), accounts);
         // No temporary file is left behind.
@@ -289,17 +325,29 @@ mod tests {
         let store = AccountStore::new(&dir.0);
         let mut chosen = account("a1", "ana@example.com");
         assert!(chosen.special_folders.set("trash", Some("Basura".into())));
-        assert!(chosen.special_folders.set("archive", Some("Archivo/2024".into())));
+        assert!(
+            chosen
+                .special_folders
+                .set("archive", Some("Archivo/2024".into()))
+        );
         store.save(&[chosen.clone()]).unwrap();
         let raw = std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap();
-        assert!(raw.contains("\"specialFolders\"") && raw.contains("\"trash\": \"Basura\"") && !raw.contains("junk"));
+        assert!(
+            raw.contains("\"specialFolders\"")
+                && raw.contains("\"trash\": \"Basura\"")
+                && !raw.contains("junk")
+        );
         assert_eq!(store.load().unwrap(), vec![chosen]);
         // A file written before the field existed, and one with the field absent after saving none.
         let old = r#"[{"id":"a1","displayName":"Ana","email":"ana@example.com","username":"ana@example.com","imap":{"host":"i","port":993,"security":"tls"},"smtp":{"host":"s","port":587,"security":"starttls"},"auth":"password"}]"#;
         std::fs::write(dir.0.join(FILE_NAME), old).unwrap();
         assert!(store.load().unwrap()[0].special_folders.is_empty());
         store.save(&[account("a2", "bob@example.com")]).unwrap();
-        assert!(!std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap().contains("specialFolders"));
+        assert!(
+            !std::fs::read_to_string(dir.0.join(FILE_NAME))
+                .unwrap()
+                .contains("specialFolders")
+        );
     }
 
     #[test]
@@ -312,7 +360,12 @@ mod tests {
            "imap":{"host":"i","port":993,"security":"tls"},"smtp":{"host":"s","port":465,"security":"tls"},"auth":"password"}
         ]"#;
         std::fs::write(dir.0.join(FILE_NAME), raw).unwrap();
-        let ids: Vec<_> = AccountStore::new(&dir.0).load().unwrap().into_iter().map(|a| a.id).collect();
+        let ids: Vec<_> = AccountStore::new(&dir.0)
+            .load()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
         assert_eq!(ids, vec!["b", "a"]);
     }
 
@@ -320,20 +373,28 @@ mod tests {
     fn saved_array_order_is_the_account_order() {
         let dir = TempDir::new();
         let store = AccountStore::new(&dir.0);
-        store.save(&[account("b", "b@example.com"), account("a", "a@example.com")]).unwrap();
+        store
+            .save(&[account("b", "b@example.com"), account("a", "a@example.com")])
+            .unwrap();
         let ids: Vec<_> = store.load().unwrap().into_iter().map(|a| a.id).collect();
         assert_eq!(ids, vec!["b", "a"]);
     }
 
     #[test]
     fn updating_keeps_the_own_email_but_not_another_accounts() {
-        let existing = vec![account("a1", "ana@example.com"), account("a2", "bob@example.com")];
+        let existing = vec![
+            account("a1", "ana@example.com"),
+            account("a2", "bob@example.com"),
+        ];
         validate_update(&existing, &account("a1", "ana@example.com")).unwrap();
         let err = validate_update(&existing, &account("a1", "bob@example.com")).unwrap_err();
         assert_eq!(err.to_string(), "bob@example.com is already added");
         let mut blank = account("a1", "ana@example.com");
         blank.imap.host = " ".into();
-        assert_eq!(validate_update(&existing, &blank).unwrap_err().to_string(), "IMAP server host is required");
+        assert_eq!(
+            validate_update(&existing, &blank).unwrap_err().to_string(),
+            "IMAP server host is required"
+        );
     }
 
     #[test]
@@ -379,7 +440,11 @@ mod tests {
         let dir = TempDir::new();
         let store = AccountStore::new(&dir.0);
         store.save(&[account("a1", "ana@example.com")]).unwrap();
-        assert!(!std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap().contains("credentialVersion"));
+        assert!(
+            !std::fs::read_to_string(dir.0.join(FILE_NAME))
+                .unwrap()
+                .contains("credentialVersion")
+        );
         let mut a = store.load().unwrap().remove(0);
         assert_eq!(a.credential_version, 0);
         assert_eq!(a.secret_key(), "a1");
@@ -394,10 +459,26 @@ mod tests {
         let accounts = vec![account("a", "a@example.com"), account("b", "b@example.com")];
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let next = reordered(&accounts, &ids(&["b", "a"])).unwrap();
-        assert_eq!(next.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec!["b", "a"]);
-        assert_eq!(reordered(&accounts, &ids(&["a", "a"])).unwrap_err().to_string(), "Duplicate account in the new order");
-        assert_eq!(reordered(&accounts, &ids(&["a", "zz"])).unwrap_err().to_string(), "Unknown account in the new order");
-        assert_eq!(reordered(&accounts, &ids(&["a"])).unwrap_err().to_string(), "The new order must list every account");
+        assert_eq!(
+            next.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            vec!["b", "a"]
+        );
+        assert_eq!(
+            reordered(&accounts, &ids(&["a", "a"]))
+                .unwrap_err()
+                .to_string(),
+            "Duplicate account in the new order"
+        );
+        assert_eq!(
+            reordered(&accounts, &ids(&["a", "zz"]))
+                .unwrap_err()
+                .to_string(),
+            "Unknown account in the new order"
+        );
+        assert_eq!(
+            reordered(&accounts, &ids(&["a"])).unwrap_err().to_string(),
+            "The new order must list every account"
+        );
     }
 
     #[test]

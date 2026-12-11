@@ -9,8 +9,8 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
 use crate::compose::{FileAttachment, enforce_size_limit, extract_inline_images, html_to_text};
 use crate::error::{AppError, AppResult};
-use crate::imap::Credential;
 use crate::identities::{self, Identity};
+use crate::imap::Credential;
 use crate::model::{Account, OutgoingMessage, Security};
 use crate::sanitize::sanitize_signature_html;
 
@@ -75,10 +75,14 @@ fn build_inner(
     identity: Option<&Identity>,
     draft: bool,
 ) -> AppResult<Message> {
-    if outgoing.account_id != account.id || outgoing.identity_id.as_deref() != identity.map(|i| i.id.as_str()) {
+    if outgoing.account_id != account.id
+        || outgoing.identity_id.as_deref() != identity.map(|i| i.id.as_str())
+    {
         return Err(AppError::Invalid("Identity not found".into()));
     }
-    if let Some(identity) = identity { identities::validate(identity)?; }
+    if let Some(identity) = identity {
+        identities::validate(identity)?;
+    }
     enforce_size_limit(files.iter().map(|f| f.bytes.len()).sum())?;
     let from_address: lettre::Address = account
         .email
@@ -86,8 +90,13 @@ fn build_inner(
         .parse()
         .map_err(|_| AppError::Invalid(format!("Invalid sender address: {}", account.email)))?;
     let (name, sender) = match identity {
-        Some(identity) => (identity.display_name.trim(), identity.email.parse::<lettre::Address>()
-            .map_err(|_| AppError::Invalid("Invalid identity sender address".into()))?),
+        Some(identity) => (
+            identity.display_name.trim(),
+            identity
+                .email
+                .parse::<lettre::Address>()
+                .map_err(|_| AppError::Invalid("Invalid identity sender address".into()))?,
+        ),
         None => (account.display_name.trim(), from_address.clone()),
     };
     let from = Mailbox::new((!name.is_empty()).then(|| name.to_string()), sender);
@@ -110,18 +119,25 @@ fn build_inner(
         )));
     if draft {
         // Never sent: the envelope only satisfies the builder when there are no recipients.
-        let envelope = lettre::address::Envelope::new(Some(from_address.clone()), vec![from_address.clone()])
-            .map_err(|e| AppError::Invalid(e.to_string()))?;
+        let envelope =
+            lettre::address::Envelope::new(Some(from_address.clone()), vec![from_address.clone()])
+                .map_err(|e| AppError::Invalid(e.to_string()))?;
         builder = builder.envelope(envelope).keep_bcc();
     } else if identity.is_some() {
         // The account remains the SMTP envelope sender, even when From is an alias.
-        let recipients = to.iter().chain(&cc).chain(&bcc).map(|mailbox| mailbox.email.clone()).collect();
+        let recipients = to
+            .iter()
+            .chain(&cc)
+            .chain(&bcc)
+            .map(|mailbox| mailbox.email.clone())
+            .collect();
         let envelope = lettre::address::Envelope::new(Some(from_address.clone()), recipients)
             .map_err(|e| AppError::Invalid(e.to_string()))?;
         builder = builder.envelope(envelope);
     }
     if let Some(reply) = identity.and_then(|i| i.reply_to.as_deref()) {
-        let address = reply.parse::<lettre::Address>()
+        let address = reply
+            .parse::<lettre::Address>()
             .map_err(|_| AppError::Invalid("Invalid identity reply-to address".into()))?;
         builder = builder.reply_to(Mailbox::new(None, address));
     }
@@ -134,7 +150,11 @@ fn build_inner(
     for mailbox in bcc {
         builder = builder.bcc(mailbox);
     }
-    if let Some(id) = outgoing.in_reply_to.as_deref().filter(|id| !id.trim().is_empty()) {
+    if let Some(id) = outgoing
+        .in_reply_to
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+    {
         builder = builder.in_reply_to(bracketed(id));
     }
     let references: Vec<String> = outgoing
@@ -166,7 +186,10 @@ fn content_type(raw: &str) -> ContentType {
 fn image_extension(content_type: &str) -> &str {
     match content_type {
         "image/jpeg" => "jpg",
-        other => other.strip_prefix("image/").filter(|e| !e.is_empty()).unwrap_or("bin"),
+        other => other
+            .strip_prefix("image/")
+            .filter(|e| !e.is_empty())
+            .unwrap_or("bin"),
     }
 }
 
@@ -177,7 +200,11 @@ fn image_extension(content_type: &str) -> &str {
 /// itself); every inline image has `Content-ID: <cid>`, `Content-Disposition:
 /// inline; filename="imageN.ext"` and base64 encoding.
 fn build_body(outgoing: &OutgoingMessage, files: &[FileAttachment]) -> Body {
-    let html = outgoing.html.as_deref().map(str::trim).filter(|h| !h.is_empty());
+    let html = outgoing
+        .html
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty());
     let main = match html {
         None => Body::Single(SinglePart::plain(outgoing.body.clone())),
         Some(html) => {
@@ -193,7 +220,11 @@ fn build_body(outgoing: &OutgoingMessage, files: &[FileAttachment]) -> Body {
                     MultiPart::related().singlepart(html_part),
                     |related, (index, image)| {
                         // A file name helps clients that list or save inline images.
-                        let name = format!("image{}.{}", index + 1, image_extension(&image.content_type));
+                        let name = format!(
+                            "image{}.{}",
+                            index + 1,
+                            image_extension(&image.content_type)
+                        );
                         related.singlepart(
                             Attachment::new_inline_with_name(image.cid, name)
                                 .body(image.bytes, content_type(&image.content_type)),
@@ -221,7 +252,10 @@ fn build_body(outgoing: &OutgoingMessage, files: &[FileAttachment]) -> Body {
 
 /// The SMTP transport of an account. TLS is always required: either from the
 /// first byte or by upgrading with STARTTLS (a failed upgrade is an error).
-fn transport(account: &Account, credential: &Credential) -> AppResult<AsyncSmtpTransport<Tokio1Executor>> {
+fn transport(
+    account: &Account,
+    credential: &Credential,
+) -> AppResult<AsyncSmtpTransport<Tokio1Executor>> {
     let host = account.smtp.host.trim();
     let builder = match account.smtp.security {
         Security::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(host),
@@ -229,7 +263,9 @@ fn transport(account: &Account, credential: &Credential) -> AppResult<AsyncSmtpT
     }
     .map_err(|e| AppError::Smtp(e.to_string()))?;
     let (secret, mechanisms) = match credential {
-        Credential::Password(password) => (password.clone(), vec![Mechanism::Plain, Mechanism::Login]),
+        Credential::Password(password) => {
+            (password.clone(), vec![Mechanism::Plain, Mechanism::Login])
+        }
         Credential::Bearer(token) => (token.clone(), vec![Mechanism::Xoauth2]),
     };
     let login = Credentials::new(account.username.clone(), secret);
@@ -246,7 +282,9 @@ fn transport(account: &Account, credential: &Credential) -> AppResult<AsyncSmtpT
 pub async fn test_connection(account: &Account, credential: &Credential) -> AppResult<()> {
     match transport(account, credential)?.test_connection().await {
         Ok(true) => Ok(()),
-        Ok(false) => Err(AppError::Smtp("The SMTP server did not accept the connection".into())),
+        Ok(false) => Err(AppError::Smtp(
+            "The SMTP server did not accept the connection".into(),
+        )),
         Err(e) => Err(AppError::Smtp(e.to_string())),
     }
 }
@@ -274,8 +312,8 @@ pub async fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mail_parser::MimeHeaders;
     use crate::model::{AuthMethod, Security, ServerConfig};
+    use mail_parser::MimeHeaders;
 
     fn account() -> Account {
         Account {
@@ -283,10 +321,20 @@ mod tests {
             display_name: "Ana Pérez".into(),
             email: "ana@example.com".into(),
             username: "ana@example.com".into(),
-            imap: ServerConfig { host: "imap.example.com".into(), port: 993, security: Security::Tls },
-            smtp: ServerConfig { host: "smtp.example.com".into(), port: 465, security: Security::Tls },
+            imap: ServerConfig {
+                host: "imap.example.com".into(),
+                port: 993,
+                security: Security::Tls,
+            },
+            smtp: ServerConfig {
+                host: "smtp.example.com".into(),
+                port: 465,
+                security: Security::Tls,
+            },
             auth: AuthMethod::Password,
-            check_minutes: None, special_folders: Default::default(), credential_version: 0,
+            check_minutes: None,
+            special_folders: Default::default(),
+            credential_version: 0,
         }
     }
 
@@ -294,7 +342,10 @@ mod tests {
         OutgoingMessage {
             account_id: "a1".into(),
             identity_id: None,
-            to: vec!["bob@example.com".into(), "\"Carol, C.\" <carol@example.com>".into()],
+            to: vec![
+                "bob@example.com".into(),
+                "\"Carol, C.\" <carol@example.com>".into(),
+            ],
             cc: vec!["Dan <dan@example.com>".into()],
             bcc: vec!["eve@example.com".into()],
             subject: "Hola".into(),
@@ -324,7 +375,10 @@ mod tests {
             "{raw}"
         );
         assert!(raw.contains("Cc: Dan <dan@example.com>"));
-        assert!(!raw.contains("eve@example.com"), "Bcc must not appear in headers");
+        assert!(
+            !raw.contains("eve@example.com"),
+            "Bcc must not appear in headers"
+        );
         assert!(raw.contains("Subject: Hola"));
         assert!(raw.contains("Content-Type: text/plain; charset=utf-8"));
         assert!(raw.contains("Message-ID: <"));
@@ -332,12 +386,25 @@ mod tests {
         assert!(!raw.contains("In-Reply-To"));
         assert!(!raw.contains("Reply-To:"));
 
-        let envelope: Vec<String> = message.envelope().to().iter().map(|a| a.to_string()).collect();
+        let envelope: Vec<String> = message
+            .envelope()
+            .to()
+            .iter()
+            .map(|a| a.to_string())
+            .collect();
         assert_eq!(
             envelope,
-            ["bob@example.com", "carol@example.com", "dan@example.com", "eve@example.com"]
+            [
+                "bob@example.com",
+                "carol@example.com",
+                "dan@example.com",
+                "eve@example.com"
+            ]
         );
-        assert_eq!(message.envelope().from().unwrap().to_string(), "ana@example.com");
+        assert_eq!(
+            message.envelope().from().unwrap().to_string(),
+            "ana@example.com"
+        );
     }
 
     #[test]
@@ -345,22 +412,45 @@ mod tests {
         let account = account();
         let mut outgoing = outgoing();
         outgoing.identity_id = Some("alias".into());
-        let identity = Identity { id: "alias".into(), display_name: "Work".into(),
-            email: "alias@other.test".into(), reply_to: Some("reply@other.test".into()) };
-        let message = build_message_with_identity(&account, &outgoing, &[], Some(&identity)).unwrap();
+        let identity = Identity {
+            id: "alias".into(),
+            display_name: "Work".into(),
+            email: "alias@other.test".into(),
+            reply_to: Some("reply@other.test".into()),
+        };
+        let message =
+            build_message_with_identity(&account, &outgoing, &[], Some(&identity)).unwrap();
         let raw = formatted(&message);
         assert!(raw.contains("From: Work <alias@other.test>"), "{raw}");
         assert!(raw.contains("Reply-To: reply@other.test"), "{raw}");
         assert!(raw.contains("@example.com>"), "{raw}");
         assert!(!raw.contains("eve@example.com"));
-        assert_eq!(message.envelope().from().unwrap().to_string(), account.email);
-        let recipients: Vec<_> = message.envelope().to().iter().map(ToString::to_string).collect();
-        assert_eq!(recipients, ["bob@example.com", "carol@example.com", "dan@example.com", "eve@example.com"]);
+        assert_eq!(
+            message.envelope().from().unwrap().to_string(),
+            account.email
+        );
+        let recipients: Vec<_> = message
+            .envelope()
+            .to()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            recipients,
+            [
+                "bob@example.com",
+                "carol@example.com",
+                "dan@example.com",
+                "eve@example.com"
+            ]
+        );
         assert_eq!(account.smtp.host, "smtp.example.com");
         assert_eq!(account.username, "ana@example.com");
         let mut without_reply = identity.clone();
         without_reply.reply_to = None;
-        let raw = formatted(&build_message_with_identity(&account, &outgoing, &[], Some(&without_reply)).unwrap());
+        let raw = formatted(
+            &build_message_with_identity(&account, &outgoing, &[], Some(&without_reply)).unwrap(),
+        );
         assert!(!raw.contains("Reply-To:"), "{raw}");
 
         let mut invalid = identity.clone();
@@ -378,7 +468,10 @@ mod tests {
         reply.references = vec!["m0@example.com".into(), "<m1@example.com>".into()];
         let raw = formatted(&build_message(&account(), &reply, &[]).unwrap());
         assert!(raw.contains("In-Reply-To: <m1@example.com>"), "{raw}");
-        assert!(raw.contains("References: <m0@example.com> <m1@example.com>"), "{raw}");
+        assert!(
+            raw.contains("References: <m0@example.com> <m1@example.com>"),
+            "{raw}"
+        );
     }
 
     #[test]
@@ -429,12 +522,26 @@ mod tests {
         )
         .unwrap();
         let raw = formatted(&message);
-        assert!(at(&raw, "multipart/alternative") < at(&raw, "text/plain"), "{raw}");
-        assert!(at(&raw, "text/plain") < at(&raw, "text/html"), "plain comes before html: {raw}");
-        assert!(!raw.contains("multipart/mixed") && !raw.contains("multipart/related"), "{raw}");
+        assert!(
+            at(&raw, "multipart/alternative") < at(&raw, "text/plain"),
+            "{raw}"
+        );
+        assert!(
+            at(&raw, "text/plain") < at(&raw, "text/html"),
+            "plain comes before html: {raw}"
+        );
+        assert!(
+            !raw.contains("multipart/mixed") && !raw.contains("multipart/related"),
+            "{raw}"
+        );
 
-        let parsed = mail_parser::MessageParser::default().parse(raw.as_bytes()).unwrap();
-        assert_eq!(parsed.body_text(0).unwrap().trim().replace("\r\n", "\n"), "Hola Ana\n\nChau");
+        let parsed = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .unwrap();
+        assert_eq!(
+            parsed.body_text(0).unwrap().trim().replace("\r\n", "\n"),
+            "Hola Ana\n\nChau"
+        );
         let html = parsed.body_html(0).unwrap();
         assert!(html.contains("<b>Ana</b>"), "{html}");
         assert_eq!(parsed.attachments().count(), 0);
@@ -444,19 +551,40 @@ mod tests {
     fn data_images_are_sent_as_inline_related_parts() {
         let html = r#"<p>Hi</p><img src="data:image/png;base64,AAEC" alt="logo">"#;
         let raw = formatted(&build_message(&account(), &html_outgoing(html), &[]).unwrap());
-        assert!(at(&raw, "multipart/alternative") < at(&raw, "multipart/related"), "{raw}");
-        assert!(at(&raw, "multipart/related") < at(&raw, "text/html"), "{raw}");
+        assert!(
+            at(&raw, "multipart/alternative") < at(&raw, "multipart/related"),
+            "{raw}"
+        );
+        assert!(
+            at(&raw, "multipart/related") < at(&raw, "text/html"),
+            "{raw}"
+        );
         assert!(at(&raw, "text/html") < at(&raw, "image/png"), "{raw}");
         assert!(!raw.contains("multipart/mixed"), "{raw}");
         assert!(raw.contains("Content-Disposition: inline"), "{raw}");
 
-        let parsed = mail_parser::MessageParser::default().parse(raw.as_bytes()).unwrap();
+        let parsed = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .unwrap();
         let body = parsed.body_html(0).unwrap().into_owned();
         assert!(!body.contains("data:"), "{body}");
-        let cid = body.split("cid:").nth(1).unwrap().split('"').next().unwrap().to_string();
+        let cid = body
+            .split("cid:")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_string();
         let image = parsed.attachments().next().expect("inline image part");
         assert_eq!(image.contents(), &[0u8, 1, 2]);
-        assert_eq!(image.content_id().unwrap().trim_matches(|c| c == '<' || c == '>'), cid);
+        assert_eq!(
+            image
+                .content_id()
+                .unwrap()
+                .trim_matches(|c| c == '<' || c == '>'),
+            cid
+        );
     }
 
     #[test]
@@ -464,11 +592,19 @@ mod tests {
         let raw = formatted(
             &build_message(&account(), &html_outgoing("<p>See file</p>"), &[pdf()]).unwrap(),
         );
-        assert!(at(&raw, "multipart/mixed") < at(&raw, "multipart/alternative"), "{raw}");
-        assert!(at(&raw, "multipart/alternative") < at(&raw, "application/pdf"), "{raw}");
+        assert!(
+            at(&raw, "multipart/mixed") < at(&raw, "multipart/alternative"),
+            "{raw}"
+        );
+        assert!(
+            at(&raw, "multipart/alternative") < at(&raw, "application/pdf"),
+            "{raw}"
+        );
         assert!(raw.contains("Content-Disposition: attachment"), "{raw}");
 
-        let parsed = mail_parser::MessageParser::default().parse(raw.as_bytes()).unwrap();
+        let parsed = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .unwrap();
         let part = parsed.attachments().next().unwrap();
         assert_eq!(part.attachment_name(), Some("report.pdf"));
         assert_eq!(part.contents(), b"%PDF-1.4 fake");
@@ -485,17 +621,31 @@ mod tests {
             at(&raw, "multipart/related"),
         );
         assert!(mixed < alt && alt < related, "{raw}");
-        assert!(related < at(&raw, "image/png") && at(&raw, "image/png") < at(&raw, "application/pdf"), "{raw}");
-        let parsed = mail_parser::MessageParser::default().parse(raw.as_bytes()).unwrap();
+        assert!(
+            related < at(&raw, "image/png") && at(&raw, "image/png") < at(&raw, "application/pdf"),
+            "{raw}"
+        );
+        let parsed = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .unwrap();
         assert_eq!(parsed.attachments().count(), 2);
     }
 
     #[test]
     fn plain_text_with_attachment_is_mixed() {
         let raw = formatted(&build_message(&account(), &outgoing(), &[pdf()]).unwrap());
-        assert!(at(&raw, "multipart/mixed") < at(&raw, "text/plain"), "{raw}");
-        assert!(!raw.contains("multipart/alternative") && !raw.contains("text/html"), "{raw}");
-        assert!(at(&raw, "text/plain") < at(&raw, "application/pdf"), "{raw}");
+        assert!(
+            at(&raw, "multipart/mixed") < at(&raw, "text/plain"),
+            "{raw}"
+        );
+        assert!(
+            !raw.contains("multipart/alternative") && !raw.contains("text/html"),
+            "{raw}"
+        );
+        assert!(
+            at(&raw, "text/plain") < at(&raw, "application/pdf"),
+            "{raw}"
+        );
     }
 
     #[test]
@@ -503,7 +653,10 @@ mod tests {
         let mut message = outgoing();
         message.html = Some("  ".into());
         let raw = formatted(&build_message(&account(), &message, &[]).unwrap());
-        assert!(raw.contains("Content-Type: text/plain; charset=utf-8"), "{raw}");
+        assert!(
+            raw.contains("Content-Type: text/plain; charset=utf-8"),
+            "{raw}"
+        );
         assert!(!raw.contains("multipart"), "{raw}");
     }
 
@@ -511,10 +664,15 @@ mod tests {
     fn outgoing_html_is_sanitized() {
         let html = r#"<p onclick="x()">Hi</p><script>alert(1)</script>"#;
         let raw = formatted(&build_message(&account(), &html_outgoing(html), &[]).unwrap());
-        let parsed = mail_parser::MessageParser::default().parse(raw.as_bytes()).unwrap();
+        let parsed = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .unwrap();
         let body = parsed.body_html(0).unwrap();
         assert!(body.contains("Hi"));
-        assert!(!body.contains("script") && !body.contains("onclick"), "{body}");
+        assert!(
+            !body.contains("script") && !body.contains("onclick"),
+            "{body}"
+        );
     }
 
     #[test]
@@ -525,19 +683,27 @@ mod tests {
             bytes: vec![0; 26 * 1024 * 1024],
         };
         let err = build_message(&account(), &outgoing(), &[big]).unwrap_err();
-        assert_eq!(err.to_string(), "Attachments total 26.0 MB; the limit is 25 MB");
+        assert_eq!(
+            err.to_string(),
+            "Attachments total 26.0 MB; the limit is 25 MB"
+        );
     }
 
     /// Splits a raw message into (headers, body) of each leaf part, depth first.
     fn leaf_parts(raw: &str) -> Vec<(String, String)> {
-        let parsed = mail_parser::MessageParser::default().parse(raw.as_bytes()).unwrap();
+        let parsed = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .unwrap();
         parsed
             .parts
             .iter()
             .filter(|p| !matches!(p.body, mail_parser::PartType::Multipart(_)))
             .map(|p| {
                 let headers = raw[p.offset_header as usize..p.offset_body as usize].to_string();
-                (headers, raw[p.offset_body as usize..p.offset_end as usize].to_string())
+                (
+                    headers,
+                    raw[p.offset_body as usize..p.offset_end as usize].to_string(),
+                )
             })
             .collect()
     }
@@ -548,33 +714,74 @@ mod tests {
     }
 
     fn assert_signature_mime(raw: &str, with_files: bool) {
-        let parsed = mail_parser::MessageParser::default().parse(raw.as_bytes()).unwrap();
+        let parsed = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .unwrap();
         // Tree: [mixed >] alternative > (text/plain, related > (text/html, images...)).
-        let (mixed, alt, related) = (raw.find("multipart/mixed"), at(raw, "multipart/alternative"), at(raw, "multipart/related"));
+        let (mixed, alt, related) = (
+            raw.find("multipart/mixed"),
+            at(raw, "multipart/alternative"),
+            at(raw, "multipart/related"),
+        );
         assert_eq!(mixed.is_some(), with_files, "{raw}");
         if let Some(mixed) = mixed {
             assert!(mixed < alt, "{raw}");
         }
-        assert!(alt < at(raw, "text/plain") && at(raw, "text/plain") < related && related < at(raw, "text/html"), "{raw}");
+        assert!(
+            alt < at(raw, "text/plain")
+                && at(raw, "text/plain") < related
+                && related < at(raw, "text/html"),
+            "{raw}"
+        );
 
         let html = parsed.body_html(0).unwrap().into_owned();
         assert!(!html.contains("data:"), "{html}");
-        assert!(html.contains(r#"href="https://acme.example/""#) && html.contains(r#"alt="Acme""#), "{html}");
-        let referenced: Vec<String> = html.split("cid:").skip(1).map(|r| r.split('"').next().unwrap().to_string()).collect();
+        assert!(
+            html.contains(r#"href="https://acme.example/""#) && html.contains(r#"alt="Acme""#),
+            "{html}"
+        );
+        let referenced: Vec<String> = html
+            .split("cid:")
+            .skip(1)
+            .map(|r| r.split('"').next().unwrap().to_string())
+            .collect();
         assert_eq!(referenced.len(), 3, "{html}");
-        assert_eq!(referenced[0], referenced[2], "the same image shares one part");
+        assert_eq!(
+            referenced[0], referenced[2],
+            "the same image shares one part"
+        );
 
-        let images: Vec<_> = leaf_parts(raw).into_iter().filter(|(h, _)| h.contains("Content-Disposition: inline")).collect();
+        let images: Vec<_> = leaf_parts(raw)
+            .into_iter()
+            .filter(|(h, _)| h.contains("Content-Disposition: inline"))
+            .collect();
         assert_eq!(images.len(), 2, "one part per distinct image: {raw}");
         let mut ids = Vec::new();
         for (i, (headers, _)) in images.iter().enumerate() {
-            let id = headers.lines().find_map(|l| l.strip_prefix("Content-ID: ")).unwrap().trim().to_string();
+            let id = headers
+                .lines()
+                .find_map(|l| l.strip_prefix("Content-ID: "))
+                .unwrap()
+                .trim()
+                .to_string();
             assert!(id.starts_with('<') && id.ends_with('>'), "{headers}");
             ids.push(id[1..id.len() - 1].to_string());
             let ext = if i == 0 { "png" } else { "jpg" };
-            assert!(headers.contains(&format!("filename=\"image{}.{ext}\"", i + 1)), "{headers}");
-            assert!(headers.contains(&format!("Content-Type: image/{}", if i == 0 { "png" } else { "jpeg" })), "{headers}");
-            assert!(headers.contains("Content-Transfer-Encoding: base64"), "{headers}");
+            assert!(
+                headers.contains(&format!("filename=\"image{}.{ext}\"", i + 1)),
+                "{headers}"
+            );
+            assert!(
+                headers.contains(&format!(
+                    "Content-Type: image/{}",
+                    if i == 0 { "png" } else { "jpeg" }
+                )),
+                "{headers}"
+            );
+            assert!(
+                headers.contains("Content-Transfer-Encoding: base64"),
+                "{headers}"
+            );
         }
         assert_eq!(ids[0], referenced[0]);
         assert_eq!(ids[1], referenced[1]);
@@ -584,22 +791,44 @@ mod tests {
 
     #[test]
     fn signature_images_form_the_expected_mime_tree_without_attachments() {
-        let raw = formatted(&build_message(&account(), &html_outgoing(&signature_html()), &[]).unwrap());
+        let raw =
+            formatted(&build_message(&account(), &html_outgoing(&signature_html()), &[]).unwrap());
         assert_signature_mime(&raw, false);
     }
 
     #[test]
     fn signature_images_form_the_expected_mime_tree_with_attachments() {
-        let raw = formatted(&build_message(&account(), &html_outgoing(&signature_html()), &[pdf()]).unwrap());
+        let raw = formatted(
+            &build_message(&account(), &html_outgoing(&signature_html()), &[pdf()]).unwrap(),
+        );
         assert_signature_mime(&raw, true);
-        assert!(at(&raw, "multipart/related") < at(&raw, "application/pdf"), "{raw}");
-        assert!(raw.contains("Content-Disposition: attachment; filename=\"report.pdf\""), "{raw}");
+        assert!(
+            at(&raw, "multipart/related") < at(&raw, "application/pdf"),
+            "{raw}"
+        );
+        assert!(
+            raw.contains("Content-Disposition: attachment; filename=\"report.pdf\""),
+            "{raw}"
+        );
     }
 
     #[test]
     fn signatures_without_images_keep_the_simple_tree() {
-        let raw = formatted(&build_message(&account(), &html_outgoing("<p>Hola</p><p>--<br>Ana</p>"), &[]).unwrap());
-        assert!(!raw.contains("multipart/related") && !raw.contains("Content-ID"), "{raw}");
-        assert!(at(&raw, "multipart/alternative") < at(&raw, "text/plain"), "{raw}");
+        let raw = formatted(
+            &build_message(
+                &account(),
+                &html_outgoing("<p>Hola</p><p>--<br>Ana</p>"),
+                &[],
+            )
+            .unwrap(),
+        );
+        assert!(
+            !raw.contains("multipart/related") && !raw.contains("Content-ID"),
+            "{raw}"
+        );
+        assert!(
+            at(&raw, "multipart/alternative") < at(&raw, "text/plain"),
+            "{raw}"
+        );
     }
 }

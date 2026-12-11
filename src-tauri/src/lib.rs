@@ -1,18 +1,18 @@
 mod attachment_open;
 mod attachment_safety;
-mod css;
-pub mod brand_logos;
 pub mod autodiscover;
+pub mod brand_logos;
 pub mod cache;
 pub mod commands;
 pub mod compose;
 pub mod cross_move;
+mod css;
 pub mod drafts;
 pub mod error;
 pub mod folder_management;
 pub mod host_guard;
-pub mod imap;
 pub mod identities;
+pub mod imap;
 pub mod keychain;
 pub mod language;
 pub mod logging;
@@ -24,24 +24,45 @@ pub mod paging;
 pub mod preview;
 pub mod rules;
 pub mod sanitize;
-pub mod taskbar_badge;
 pub mod search;
+pub mod shell;
 pub mod signature_images;
 pub mod signatures;
 pub mod smtp;
-pub mod shell;
 pub mod state;
 pub mod store;
+pub mod taskbar_badge;
 mod tls;
 pub mod trusted;
 pub mod unified;
 pub mod watch;
 
+/// Shared fixtures for the unit tests (one scratch directory type instead of one per module).
+#[cfg(test)]
+pub(crate) mod test_support {
+    /// A fresh directory under the system temp dir, removed when dropped.
+    pub struct TempDir(pub std::path::PathBuf);
+
+    impl TempDir {
+        pub fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
 use std::sync::Arc;
 
+use base64::Engine;
 use tauri::Manager;
 use tauri_plugin_notification::NotificationExt;
-use base64::Engine;
 
 /// A second launch brings the running window forward, except the --minimized
 /// login launch, which must stay quiet in the tray.
@@ -53,13 +74,25 @@ fn updater_trusted(config: Option<&serde_json::Value>) -> bool {
     let Some(config) = config else { return false };
     let key = config.get("pubkey").and_then(|v| v.as_str()).unwrap_or("");
     let endpoints = config.get("endpoints").and_then(|v| v.as_array());
-    let key_valid = base64::engine::general_purpose::STANDARD.decode(key)
+    let key_valid = base64::engine::general_purpose::STANDARD
+        .decode(key)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .is_some_and(|text| minisign_verify::PublicKey::decode(&text).is_ok());
-    key_valid && endpoints.is_some_and(|items| !items.is_empty() && items.iter().all(|item| {
-        item.as_str().and_then(|s| url::Url::parse(s).ok()).is_some_and(|url| url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty() && url.password().is_none())
-    }))
+    key_valid
+        && endpoints.is_some_and(|items| {
+            !items.is_empty()
+                && items.iter().all(|item| {
+                    item.as_str()
+                        .and_then(|s| url::Url::parse(s).ok())
+                        .is_some_and(|url| {
+                            url.scheme() == "https"
+                                && url.host_str().is_some()
+                                && url.username().is_empty()
+                                && url.password().is_none()
+                        })
+                })
+        })
 }
 
 #[cfg(test)]
@@ -70,16 +103,22 @@ mod single_instance_tests {
     fn a_second_launch_shows_the_window_unless_it_is_the_minimized_login_start() {
         let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(second_launch_shows_window(&args(&["mindy.exe"])));
-        assert!(second_launch_shows_window(&args(&["mindy.exe", "mailto:ana@example.com"])));
-        assert!(!second_launch_shows_window(&args(&["mindy.exe", "--minimized"])));
+        assert!(second_launch_shows_window(&args(&[
+            "mindy.exe",
+            "mailto:ana@example.com"
+        ])));
+        assert!(!second_launch_shows_window(&args(&[
+            "mindy.exe",
+            "--minimized"
+        ])));
     }
 }
 
 #[cfg(test)]
 mod updater_tests {
     use super::updater_trusted;
-    use serde_json::json;
     use base64::Engine;
+    use serde_json::json;
 
     #[test]
     fn trust_requires_a_key_and_https_endpoints() {
@@ -88,13 +127,30 @@ mod updater_tests {
         let key = base64::engine::general_purpose::STANDARD.encode(public);
         let endpoint = "https://example.test/latest.json";
         assert!(!updater_trusted(None));
-        for invalid in ["", "fixture", "%%%%", "dW50cnVzdGVkIGNvbW1lbnQ6IG9ubHk=", "/w=="] {
-            assert!(!updater_trusted(Some(&json!({"pubkey": invalid, "endpoints": [endpoint]}))), "{invalid}");
+        for invalid in [
+            "",
+            "fixture",
+            "%%%%",
+            "dW50cnVzdGVkIGNvbW1lbnQ6IG9ubHk=",
+            "/w==",
+        ] {
+            assert!(
+                !updater_trusted(Some(&json!({"pubkey": invalid, "endpoints": [endpoint]}))),
+                "{invalid}"
+            );
         }
-        assert!(!updater_trusted(Some(&json!({"pubkey": key, "endpoints": []}))));
-        assert!(!updater_trusted(Some(&json!({"pubkey": key, "endpoints": ["http://example.test/latest.json"]}))));
-        assert!(!updater_trusted(Some(&json!({"pubkey": key, "endpoints": ["https://user@example.test/latest.json"]}))));
-        assert!(updater_trusted(Some(&json!({"pubkey": key, "endpoints": [endpoint]}))));
+        assert!(!updater_trusted(Some(
+            &json!({"pubkey": key, "endpoints": []})
+        )));
+        assert!(!updater_trusted(Some(
+            &json!({"pubkey": key, "endpoints": ["http://example.test/latest.json"]})
+        )));
+        assert!(!updater_trusted(Some(
+            &json!({"pubkey": key, "endpoints": ["https://user@example.test/latest.json"]})
+        )));
+        assert!(updater_trusted(Some(
+            &json!({"pubkey": key, "endpoints": [endpoint]})
+        )));
     }
 }
 
@@ -140,7 +196,9 @@ pub fn run() {
             // Closing the main window keeps Mindy running in the tray (when set).
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == shell::MAIN_WINDOW
-                && window.try_state::<shell::GeneralSettings>().is_some_and(|s| s.keep_in_tray())
+                && window
+                    .try_state::<shell::GeneralSettings>()
+                    .is_some_and(|s| s.keep_in_tray())
             {
                 api.prevent_close();
                 let _ = window.hide();
@@ -151,7 +209,8 @@ pub fn run() {
             attachment_open::clean(&attachment_open::open_root());
             #[cfg(desktop)]
             if updater_trusted(app.config().plugins.0.get("updater")) {
-                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
             if let Ok(log_dir) = app.path().app_log_dir() {
                 logging::init(&log_dir);
@@ -159,11 +218,14 @@ pub fn run() {
             let dir = app.path().app_config_dir()?;
             let store = store::AccountStore::new(&dir);
             let accounts = store.load().unwrap_or_else(|e| {
-                eprintln!("mindy: starting without accounts: {e}");
+                logging::log("-", "startup", &format!("starting without accounts: {e}"));
                 Vec::new()
             });
             app.manage(trusted::TrustedSenders::new(&dir));
-            app.manage(brand_logos::BrandLogos::new(&dir, &brand_logos::logos_dir(&app.config().identifier)));
+            app.manage(brand_logos::BrandLogos::new(
+                &dir,
+                &brand_logos::logos_dir(&app.config().identifier),
+            ));
             app.manage(signatures::SignatureStore::new(&dir));
             app.manage(identities::IdentityStore::new(&dir));
             app.manage(rules::RuleStore::new(&dir));
@@ -175,13 +237,19 @@ pub fn run() {
                 Arc::new(cache::KeychainKey::new(secrets.clone())),
             );
             if let Err(e) = header_cache.retain_accounts(&account_ids) {
-                eprintln!("mindy: could not tidy the header index: {e}");
+                logging::log(
+                    "-",
+                    "header-index",
+                    &format!("could not tidy the header index: {e}"),
+                );
             }
             app.manage(header_cache);
             app.manage(state::AppState::new(store, accounts, secrets));
             #[cfg(windows)]
             notifications::register_app_id(&app.config().identifier);
-            app.manage(notifications::NotificationSettings::new(notifications::SettingsStore::new(&dir)));
+            app.manage(notifications::NotificationSettings::new(
+                notifications::SettingsStore::new(&dir),
+            ));
             app.manage(language::Language::new(&dir));
             app.manage(shell::GeneralSettings::new(&dir));
             app.manage(shell::NotificationTargets::default());
@@ -197,7 +265,7 @@ pub fn run() {
             // tray. Without a tray icon it is always shown so Mindy stays reachable.
             let tray = shell::create_tray(app.handle());
             if let Err(e) = &tray {
-                eprintln!("mindy: could not create the tray icon: {e}");
+                logging::log("-", "tray", &format!("could not create the tray icon: {e}"));
             }
             if tray.is_err() || !shell::launched_minimized(std::env::args()) {
                 shell::show_main(app.handle());
@@ -217,80 +285,80 @@ pub fn run() {
             shell::set_keep_in_tray,
             shell::set_autostart,
             shell::set_tray_unread,
-            commands::list_accounts,
-            commands::google_sign_in_available,
-            commands::discover_mail_settings,
-            commands::add_password_account,
-            commands::add_google_account,
-            commands::update_account,
-            commands::reorder_accounts,
-            commands::remove_account,
-            commands::set_check_interval,
-            commands::list_folders,
-            commands::get_special_folders,
-            commands::set_special_folders,
-            commands::create_folder,
-            commands::rename_folder,
-            commands::delete_folder,
-            commands::move_folder,
-            commands::folder_snapshot,
-            commands::empty_folder,
-            commands::mark_folder_read,
-            commands::list_messages,
-            commands::cached_messages,
-            commands::get_header_cache_enabled,
-            commands::set_header_cache_enabled,
-            commands::clear_header_cache,
-            commands::folder_status,
-            commands::list_unified_inbox,
-            commands::search_unified,
-            commands::search_all,
-            commands::read_language,
-            commands::set_language,
-            commands::get_notifications_enabled,
-            commands::set_notifications_enabled,
-            commands::set_taskbar_badge,
-            commands::get_notification_sound,
-            commands::get_sender_logo,
-            commands::get_brand_logos_enabled,
-            commands::set_brand_logos_enabled,
-            commands::clear_brand_logos,
-            commands::set_notification_sound,
-            commands::send_test_notification,
-            commands::search_messages,
-            commands::get_message,
-            commands::get_print_message,
-            commands::export_message,
-            commands::list_trusted_senders,
-            commands::trust_sender,
-            commands::untrust_sender,
-            commands::set_flag,
-            commands::move_messages,
-            commands::move_across_accounts,
-            commands::delete_messages,
-            commands::report_spam,
-            commands::send_message,
-            commands::save_attachment,
-            commands::open_attachment,
-            commands::pick_attachments,
-            commands::describe_attachments,
-            commands::save_draft,
-            commands::get_draft,
-            commands::delete_draft,
-            commands::list_identities,
-            commands::save_identity,
-            commands::delete_identity,
-            commands::list_rules,
-            commands::save_rule,
-            commands::delete_rule,
-            commands::reorder_rules,
-            commands::apply_rule_now,
-            commands::list_signatures,
-            commands::save_signature,
-            commands::delete_signature,
-            commands::pick_signature_image,
-            commands::optimize_signatures,
-            commands::set_default_signature,
+            commands::accounts::list_accounts,
+            commands::accounts::google_sign_in_available,
+            commands::accounts::discover_mail_settings,
+            commands::accounts::add_password_account,
+            commands::accounts::add_google_account,
+            commands::accounts::update_account,
+            commands::accounts::reorder_accounts,
+            commands::accounts::remove_account,
+            commands::accounts::set_check_interval,
+            commands::folders::list_folders,
+            commands::folders::get_special_folders,
+            commands::folders::set_special_folders,
+            commands::folders::create_folder,
+            commands::folders::rename_folder,
+            commands::folders::delete_folder,
+            commands::folders::move_folder,
+            commands::folders::folder_snapshot,
+            commands::folders::empty_folder,
+            commands::folders::mark_folder_read,
+            commands::messages::list_messages,
+            commands::messages::cached_messages,
+            commands::settings::get_header_cache_enabled,
+            commands::settings::set_header_cache_enabled,
+            commands::settings::clear_header_cache,
+            commands::folders::folder_status,
+            commands::messages::list_unified_inbox,
+            commands::messages::search_unified,
+            commands::messages::search_all,
+            commands::settings::read_language,
+            commands::settings::set_language,
+            commands::settings::get_notifications_enabled,
+            commands::settings::set_notifications_enabled,
+            commands::settings::set_taskbar_badge,
+            commands::settings::get_notification_sound,
+            commands::settings::get_sender_logo,
+            commands::settings::get_brand_logos_enabled,
+            commands::settings::set_brand_logos_enabled,
+            commands::settings::clear_brand_logos,
+            commands::settings::set_notification_sound,
+            commands::settings::send_test_notification,
+            commands::messages::search_messages,
+            commands::messages::get_message,
+            commands::messages::get_print_message,
+            commands::attachments::export_message,
+            commands::settings::list_trusted_senders,
+            commands::settings::trust_sender,
+            commands::settings::untrust_sender,
+            commands::messages::set_flag,
+            commands::messages::move_messages,
+            commands::messages::move_across_accounts,
+            commands::messages::delete_messages,
+            commands::messages::report_spam,
+            commands::outgoing::send_message,
+            commands::attachments::save_attachment,
+            commands::attachments::open_attachment,
+            commands::outgoing::pick_attachments,
+            commands::outgoing::describe_attachments,
+            commands::outgoing::save_draft,
+            commands::outgoing::get_draft,
+            commands::outgoing::delete_draft,
+            commands::settings::list_identities,
+            commands::settings::save_identity,
+            commands::settings::delete_identity,
+            commands::rules::list_rules,
+            commands::rules::save_rule,
+            commands::rules::delete_rule,
+            commands::rules::reorder_rules,
+            commands::rules::apply_rule_now,
+            commands::signatures::list_signatures,
+            commands::signatures::save_signature,
+            commands::signatures::delete_signature,
+            commands::signatures::pick_signature_image,
+            commands::signatures::optimize_signatures,
+            commands::signatures::set_default_signature,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

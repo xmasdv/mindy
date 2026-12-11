@@ -6,21 +6,22 @@
 
 use tauri::{AppHandle, Manager, State};
 
-use super::{fan_out, note_index, MAX_PAGE_SIZE, SEARCH_LIMIT, UNIFIED_ACCOUNT_TIMEOUT};
+use super::{MAX_PAGE_SIZE, SEARCH_LIMIT, UNIFIED_ACCOUNT_TIMEOUT, fan_out, note_index};
 use crate::cache::{CacheStore, CachedPage};
 use crate::cross_move::{self, MoveResult};
 use crate::error::{AppError, AppResult};
 use crate::imap;
-use crate::message_ref::{group_by_folder, single_folder, FolderRef, MessageRef};
+use crate::message_ref::{FolderRef, MessageRef, group_by_folder, single_folder};
 use crate::model::{MessageDetail, MessagePage};
-use crate::search::{build_criteria, merge_hits, SearchFilters, SearchScope, MAX_RESULTS};
+use crate::search::{MAX_RESULTS, SearchFilters, SearchScope, build_criteria, merge_hits};
 use crate::state::AppState;
 use crate::trusted::TrustedSenders;
 use crate::unified::{self, AccountPage, Criterion, Cursor, UnifiedFailure, UnifiedPage};
 
 /// The folder generation shared by `messages`, or a refusal when they span several folders.
 fn one_folder(messages: &[MessageRef]) -> AppResult<(FolderRef, Vec<u32>)> {
-    single_folder(messages).ok_or_else(|| AppError::Invalid("Choose messages from one folder".into()))
+    single_folder(messages)
+        .ok_or_else(|| AppError::Invalid("Choose messages from one folder".into()))
 }
 
 /// The locally cached headers of a folder (sender, subject, date, flags,
@@ -53,7 +54,9 @@ pub async fn list_messages(
         .with_session(&account_id, |s| {
             let folder = folder.clone();
             let sync = cache.handle(&account_id);
-            Box::pin(async move { imap::list_messages_synced(s, &folder, page, page_size, sync).await })
+            Box::pin(
+                async move { imap::list_messages_synced(s, &folder, page, page_size, sync).await },
+            )
         })
         .await
 }
@@ -79,7 +82,9 @@ pub async fn list_unified_inbox(
             let fetched = state
                 .with_session_for(&id, UNIFIED_ACCOUNT_TIMEOUT, |s| {
                     let sync = cache.handle(&id);
-                    Box::pin(async move { imap::list_offset_synced(s, unified::INBOX, offset, page_size, sync).await })
+                    Box::pin(async move {
+                        imap::list_offset_synced(s, unified::INBOX, offset, page_size, sync).await
+                    })
                 })
                 .await;
             fetched.map(|found| (offset, found))
@@ -94,14 +99,28 @@ pub async fn list_unified_inbox(
         match fetched {
             Ok((offset, (exists, uid_validity, messages))) => {
                 total = total.saturating_add(exists);
-                pages.push(AccountPage { account_id, offset, total: exists, uid_validity, messages });
+                pages.push(AccountPage {
+                    account_id,
+                    offset,
+                    total: exists,
+                    uid_validity,
+                    messages,
+                });
             }
-            Err(e) => failures.push(UnifiedFailure { account_id, error: e.to_string() }),
+            Err(e) => failures.push(UnifiedFailure {
+                account_id,
+                error: e.to_string(),
+            }),
         }
     }
     let merged = unified::merge(pages, page_size as usize);
     let cursor = unified::next_cursor(&cursor, &merged);
-    Ok(UnifiedPage { messages: merged.messages, cursor, failures, total })
+    Ok(UnifiedPage {
+        messages: merged.messages,
+        cursor,
+        failures,
+        total,
+    })
 }
 
 /// Unread or flagged messages across every account's INBOX, newest first.
@@ -121,7 +140,9 @@ pub async fn search_unified(
         async move {
             state
                 .with_session_for(&id, UNIFIED_ACCOUNT_TIMEOUT, |s| {
-                    Box::pin(async move { imap::search_flag(s, unified::INBOX, criterion.keyword(), limit).await })
+                    Box::pin(async move {
+                        imap::search_flag(s, unified::INBOX, criterion.keyword(), limit).await
+                    })
                 })
                 .await
         }
@@ -135,13 +156,27 @@ pub async fn search_unified(
         match fetched {
             Ok((found, uid_validity, messages)) => {
                 total = total.saturating_add(found);
-                pages.push(AccountPage { account_id, offset: 0, total: found, uid_validity, messages });
+                pages.push(AccountPage {
+                    account_id,
+                    offset: 0,
+                    total: found,
+                    uid_validity,
+                    messages,
+                });
             }
-            Err(e) => failures.push(UnifiedFailure { account_id, error: e.to_string() }),
+            Err(e) => failures.push(UnifiedFailure {
+                account_id,
+                error: e.to_string(),
+            }),
         }
     }
     let merged = unified::merge(pages, limit);
-    Ok(UnifiedPage { messages: merged.messages, cursor: None, failures, total })
+    Ok(UnifiedPage {
+        messages: merged.messages,
+        cursor: None,
+        failures,
+        total,
+    })
 }
 
 /// Searches every account at once (INBOX only, or every folder), newest first,
@@ -165,7 +200,9 @@ pub async fn search_all(
             state
                 .with_session(&id, |s| {
                     let (id, criteria, mapping) = (id.clone(), criteria.clone(), mapping.clone());
-                    Box::pin(async move { imap::search_account(s, &id, scope, &criteria, MAX_RESULTS, &mapping).await })
+                    Box::pin(async move {
+                        imap::search_account(s, &id, scope, &criteria, MAX_RESULTS, &mapping).await
+                    })
                 })
                 .await
         }
@@ -181,14 +218,25 @@ pub async fn search_all(
                 total = hits.iter().fold(total, |t, h| t.saturating_add(h.found));
                 all_hits.extend(hits);
                 if !errors.is_empty() {
-                    failures.push(UnifiedFailure { account_id, error: errors.join("; ") });
+                    failures.push(UnifiedFailure {
+                        account_id,
+                        error: errors.join("; "),
+                    });
                 }
             }
-            Err(e) => failures.push(UnifiedFailure { account_id, error: e.to_string() }),
+            Err(e) => failures.push(UnifiedFailure {
+                account_id,
+                error: e.to_string(),
+            }),
         }
     }
     let messages = merge_hits(all_hits, MAX_RESULTS);
-    Ok(UnifiedPage { messages, cursor: None, failures, total })
+    Ok(UnifiedPage {
+        messages,
+        cursor: None,
+        failures,
+        total,
+    })
 }
 
 #[tauri::command]
@@ -226,7 +274,11 @@ pub async fn get_message(
 ) -> AppResult<MessageDetail> {
     // A settings file that cannot be read fails closed: images stay blocked.
     let trusted = trusted.list().unwrap_or_else(|e| {
-        crate::logging::log(&message.account_id, "trusted-senders", &format!("unavailable: {e}"));
+        crate::logging::log(
+            &message.account_id,
+            "trusted-senders",
+            &format!("unavailable: {e}"),
+        );
         Vec::new()
     });
     let allow = allow_remote_images.unwrap_or(false);
@@ -241,7 +293,9 @@ pub async fn get_message(
                 let detail = imap::parse_message(&raw, &message, allow, &trusted)?;
                 // Remote images never load in Junk, trusted sender or not. The folder
                 // role is only looked up when images would otherwise be shown.
-                if detail.remote_images == crate::model::RemoteImages::Shown && imap::is_junk_folder(s, &message.folder, &mapping).await? {
+                if detail.remote_images == crate::model::RemoteImages::Shown
+                    && imap::is_junk_folder(s, &message.folder, &mapping).await?
+                {
                     return imap::parse_message_in(&raw, &message, allow, &trusted, true);
                 }
                 Ok(detail)
@@ -255,7 +309,10 @@ pub async fn get_message(
 
 /// Fetch a separate print view with remote content blocked even for trusted senders.
 #[tauri::command]
-pub async fn get_print_message(state: State<'_, AppState>, message: MessageRef) -> AppResult<MessageDetail> {
+pub async fn get_print_message(
+    state: State<'_, AppState>,
+    message: MessageRef,
+) -> AppResult<MessageDetail> {
     state
         .with_session(&message.account_id, |s| {
             let message = message.clone();
@@ -284,7 +341,10 @@ pub async fn set_flag(
                 Box::pin(async move { imap::set_flag(s, &folder, &uids, &flag, enabled).await })
             })
             .await?;
-        note_index(&folder.account_id, cache.set_flag(&folder, &uids, &flag, enabled));
+        note_index(
+            &folder.account_id,
+            cache.set_flag(&folder, &uids, &flag, enabled),
+        );
     }
     Ok(())
 }
@@ -294,22 +354,33 @@ pub async fn set_flag(
 /// shown under (`select_bound`). Delete only ever moves to the Trash folder
 /// with the server's native MOVE (never an EXPUNGE, so it refuses when the
 /// server lacks MOVE, there is no Trash, or the message is already in it).
-pub async fn run_toast_action(app: &AppHandle, kind: crate::notifications::ToastActionKind, target: &crate::notifications::ToastTarget) -> AppResult<()> {
+pub async fn run_toast_action(
+    app: &AppHandle,
+    kind: crate::notifications::ToastActionKind,
+    target: &crate::notifications::ToastTarget,
+) -> AppResult<()> {
     use crate::notifications::ToastActionKind;
     let state = app.state::<AppState>();
     let cache = app.state::<CacheStore>();
     let folder = target.folder_ref();
     let uid = target.uid;
     match kind {
-        ToastActionKind::Reply => Err(AppError::Invalid("Reply is handled by the interface".into())),
+        ToastActionKind::Reply => Err(AppError::Invalid(
+            "Reply is handled by the interface".into(),
+        )),
         ToastActionKind::Flag => {
             state
                 .with_session(&target.account_id, |s| {
                     let folder = folder.clone();
-                    Box::pin(async move { imap::set_flag(s, &folder, &[uid], "flagged", true).await })
+                    Box::pin(
+                        async move { imap::set_flag(s, &folder, &[uid], "flagged", true).await },
+                    )
                 })
                 .await?;
-            note_index(&target.account_id, cache.set_flag(&folder, &[uid], "flagged", true));
+            note_index(
+                &target.account_id,
+                cache.set_flag(&folder, &[uid], "flagged", true),
+            );
             Ok(())
         }
         ToastActionKind::Delete => {
@@ -326,11 +397,19 @@ pub async fn run_toast_action(app: &AppHandle, kind: crate::notifications::Toast
                             .map(|f| f.path.clone())
                             .ok_or_else(|| AppError::SpecialFolderMissing("trash".into()))?;
                         if trash == folder.folder {
-                            return Err(AppError::Refused("The message is already in the Trash".into()));
+                            return Err(AppError::Refused(
+                                "The message is already in the Trash".into(),
+                            ));
                         }
-                        imap::move_messages(s, &folder, &[uid], &trash, imap::MovePolicy::NativeOnly)
-                            .await
-                            .map_err(AppError::from)
+                        imap::move_messages(
+                            s,
+                            &folder,
+                            &[uid],
+                            &trash,
+                            imap::MovePolicy::NativeOnly,
+                        )
+                        .await
+                        .map_err(AppError::from)
                     })
                 })
                 .await?;
@@ -353,11 +432,18 @@ pub async fn move_messages(
         return Ok(());
     }
     // Archive, junk and every other move share this guard: no source folder in a conflicting mapping.
-    imap::ensure_source_not_contested(&state.account(&folder.account_id).await?.special_folders, &folder.folder)?;
+    imap::ensure_source_not_contested(
+        &state.account(&folder.account_id).await?.special_folders,
+        &folder.folder,
+    )?;
     state
         .with_session_once(&folder.account_id, |s| {
             let (folder, uids, target) = (folder.clone(), uids.clone(), target.clone());
-            Box::pin(async move { imap::move_messages(s, &folder, &uids, &target, imap::MovePolicy::Any).await.map_err(AppError::from) })
+            Box::pin(async move {
+                imap::move_messages(s, &folder, &uids, &target, imap::MovePolicy::Any)
+                    .await
+                    .map_err(AppError::from)
+            })
         })
         .await?;
     note_index(&folder.account_id, cache.forget_messages(&folder, &uids));
@@ -380,7 +466,10 @@ pub async fn move_across_accounts(
     use cross_move::MoveStatus;
     const LOST: &str = "not attempted because the connection was lost";
     let (source, uids) = one_folder(&messages)?;
-    imap::ensure_source_not_contested(&state.account(&source.account_id).await?.special_folders, &source.folder)?;
+    imap::ensure_source_not_contested(
+        &state.account(&source.account_id).await?.special_folders,
+        &source.folder,
+    )?;
     if source.account_id == target_account_id && source.folder == target_folder {
         return Err(AppError::Invalid("Choose a different folder".into()));
     }
@@ -442,7 +531,11 @@ pub async fn move_across_accounts(
     }
     if let Some(why) = stopped {
         for &uid in &uids[results.len()..] {
-            results.push(MoveResult { uid, status: MoveStatus::Failed, reason: Some(why.into()) });
+            results.push(MoveResult {
+                uid,
+                status: MoveStatus::Failed,
+                reason: Some(why.into()),
+            });
         }
     }
     Ok(results)
@@ -462,7 +555,9 @@ pub async fn delete_messages(
     let outcome = state
         .with_session_once(&folder.account_id, |s| {
             let (folder, uids, mapping) = (folder.clone(), uids.clone(), mapping.clone());
-            Box::pin(async move { imap::delete_messages(s, &folder, &uids, &mapping, allow_permanent).await })
+            Box::pin(async move {
+                imap::delete_messages(s, &folder, &uids, &mapping, allow_permanent).await
+            })
         })
         .await?;
     note_index(&folder.account_id, cache.forget_messages(&folder, &uids));
@@ -490,7 +585,9 @@ pub async fn report_spam(
                 let folders = imap::list_folders_mapped(s, &mapping).await?;
                 let target = imap::spam_target(&folders, spam)?;
                 if target == folder.folder {
-                    return Err(AppError::Invalid("The messages are already in that folder".into()));
+                    return Err(AppError::Invalid(
+                        "The messages are already in that folder".into(),
+                    ));
                 }
                 imap::report_spam(s, &folder, &uids, &target, spam).await
             })
@@ -505,16 +602,27 @@ mod tests {
     use super::*;
 
     fn r(folder: &str, validity: u32, uid: u32) -> MessageRef {
-        MessageRef { account_id: "a".into(), folder: folder.into(), uid_validity: validity, uid }
+        MessageRef {
+            account_id: "a".into(),
+            folder: folder.into(),
+            uid_validity: validity,
+            uid,
+        }
     }
 
     #[test]
     fn commands_that_need_one_folder_refuse_a_mix_or_nothing() {
         assert!(one_folder(&[]).is_err());
         assert!(one_folder(&[r("INBOX", 1, 1), r("Sent", 1, 2)]).is_err());
-        assert!(one_folder(&[r("INBOX", 1, 1), r("INBOX", 2, 2)]).is_err(), "another generation is another folder");
+        assert!(
+            one_folder(&[r("INBOX", 1, 1), r("INBOX", 2, 2)]).is_err(),
+            "another generation is another folder"
+        );
         let (folder, uids) = one_folder(&[r("INBOX", 1, 1), r("INBOX", 1, 2)]).unwrap();
-        assert_eq!((folder.folder.as_str(), folder.uid_validity, uids), ("INBOX", 1, vec![1, 2]));
+        assert_eq!(
+            (folder.folder.as_str(), folder.uid_validity, uids),
+            ("INBOX", 1, vec![1, 2])
+        );
     }
 
     #[test]

@@ -25,12 +25,53 @@ const MAX_NAME_CHARS: usize = 200;
 
 /// Extensions that can execute code or change system state when opened.
 const DANGEROUS_EXTENSIONS: &[&str] = &[
-    "exe", "scr", "com", "pif", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
-    "wsh", "hta", "lnk", "url", "msi", "msp", "mst", "reg", "cpl", "jar", "iso", "img", "vhd",
-    "vhdx", "scf", "inf", "chm", "appref-ms",
+    "exe",
+    "scr",
+    "com",
+    "pif",
+    "bat",
+    "cmd",
+    "ps1",
+    "psm1",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "hta",
+    "lnk",
+    "url",
+    "msi",
+    "msp",
+    "mst",
+    "reg",
+    "cpl",
+    "jar",
+    "iso",
+    "img",
+    "vhd",
+    "vhdx",
+    "scf",
+    "inf",
+    "chm",
+    "appref-ms",
     // Also refused by "Abrir" before the shared classifier existed.
-    "dll", "msc", "gadget", "application", "appx", "msix", "ws", "ps1xml", "psc1", "sh", "app",
-    "apk", "docm", "xlsm", "pptm",
+    "dll",
+    "msc",
+    "gadget",
+    "application",
+    "appx",
+    "msix",
+    "ws",
+    "ps1xml",
+    "psc1",
+    "sh",
+    "app",
+    "apk",
+    "docm",
+    "xlsm",
+    "pptm",
 ];
 
 /// Extensions users expect to be harmless documents/media; when one of these
@@ -47,10 +88,15 @@ const DOCUMENT_EXTENSIONS: &[&str] = &[
 pub enum Risk {
     Safe,
     /// Dangerous final extension (lowercase, without the dot).
-    Dangerous { ext: String },
+    Dangerous {
+        ext: String,
+    },
     /// Document-like extension (`shown`) followed by a dangerous one (`real`),
     /// both lowercase without the dot.
-    DoubleExtension { shown: String, real: String },
+    DoubleExtension {
+        shown: String,
+        real: String,
+    },
 }
 
 /// True for Unicode format (Cf) characters and bidi controls.
@@ -130,7 +176,11 @@ pub fn safe_attachment_name(raw: &str) -> String {
         name = out;
         // Truncation may expose trailing dots/spaces or a reserved name.
         let trimmed = name.trim_end_matches(['.', ' ']).to_string();
-        name = if trimmed.is_empty() { "attachment".into() } else { trimmed };
+        name = if trimmed.is_empty() {
+            "attachment".into()
+        } else {
+            trimmed
+        };
     }
     name
 }
@@ -155,7 +205,10 @@ pub fn risk(name: &str) -> Risk {
     if parts.len() >= 3 {
         let shown = &parts[parts.len() - 2];
         if DOCUMENT_EXTENSIONS.contains(&shown.as_str()) {
-            return Risk::DoubleExtension { shown: shown.clone(), real: real.clone() };
+            return Risk::DoubleExtension {
+                shown: shown.clone(),
+                real: real.clone(),
+            };
         }
     }
     Risk::Dangerous { ext: real.clone() }
@@ -216,12 +269,12 @@ fn client_guid() -> windows::core::GUID {
 
 #[cfg(windows)]
 fn com_save(path: &Path, source: &str) -> ComResult {
-    use windows::core::{GUID, HSTRING};
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-        COINIT_APARTMENTTHREADED,
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
     };
     use windows::Win32::UI::Shell::IAttachmentExecute;
+    use windows::core::{GUID, HSTRING};
 
     // CLSID_AttachmentServices {4125DD96-E03A-4103-8F70-E0597D803B9C}
     const CLSID_ATTACHMENT_SERVICES: GUID = GUID::from_u128(0x4125dd96_e03a_4103_8f70_e0597d803b9c);
@@ -262,7 +315,10 @@ fn com_save(path: &Path, source: &str) -> ComResult {
 /// unavailable. Does not delete a blocked file; the caller decides.
 #[cfg(windows)]
 pub fn scan_and_mark(path: &Path, source_hint: Option<&str>) -> Result<ScanOutcome, String> {
-    let source = source_hint.filter(|s| !s.is_empty()).unwrap_or("mail").to_string();
+    let source = source_hint
+        .filter(|s| !s.is_empty())
+        .unwrap_or("mail")
+        .to_string();
     let owned = path.to_path_buf();
     // Dedicated thread: COM apartment state never leaks into the caller's thread.
     let handle = std::thread::Builder::new()
@@ -320,17 +376,27 @@ mod tests {
 
     #[test]
     fn strips_all_listed_bidi_and_format_chars() {
-        for c in ['\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}',
-                  '\u{2067}', '\u{2068}', '\u{2069}', '\u{200E}', '\u{200F}', '\u{061C}',
-                  '\u{200B}', '\u{FEFF}', '\u{00AD}'] {
-            assert_eq!(safe_attachment_name(&format!("a{c}b.txt")), "ab.txt", "{:?}", c);
+        for c in [
+            '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}',
+            '\u{2068}', '\u{2069}', '\u{200E}', '\u{200F}', '\u{061C}', '\u{200B}', '\u{FEFF}',
+            '\u{00AD}',
+        ] {
+            assert_eq!(
+                safe_attachment_name(&format!("a{c}b.txt")),
+                "ab.txt",
+                "{:?}",
+                c
+            );
         }
     }
 
     #[test]
     fn strips_control_and_forbidden_chars() {
         assert_eq!(safe_attachment_name("a\u{0}b\nc\td.txt"), "abcd.txt");
-        assert_eq!(safe_attachment_name("a<b>c:d\"e/f\\g|h?i*j.txt"), "abcdefghij.txt");
+        assert_eq!(
+            safe_attachment_name("a<b>c:d\"e/f\\g|h?i*j.txt"),
+            "abcdefghij.txt"
+        );
         assert_eq!(safe_attachment_name("../../etc/passwd"), "....etcpasswd");
     }
 
@@ -350,8 +416,22 @@ mod tests {
 
     #[test]
     fn reserved_names_are_prefixed() {
-        for n in ["CON", "con", "Prn", "AUX", "nul", "COM1", "com9", "LPT1", "lpt9",
-                  "CON.txt", "nul.tar.gz", "Aux.pdf", "COM3.txt", "CON .txt"] {
+        for n in [
+            "CON",
+            "con",
+            "Prn",
+            "AUX",
+            "nul",
+            "COM1",
+            "com9",
+            "LPT1",
+            "lpt9",
+            "CON.txt",
+            "nul.tar.gz",
+            "Aux.pdf",
+            "COM3.txt",
+            "CON .txt",
+        ] {
             let out = safe_attachment_name(n);
             assert_eq!(out, format!("_{n}").replace("CON .txt", "CON .txt"), "{n}");
             assert!(out.starts_with('_'));
@@ -360,8 +440,16 @@ mod tests {
 
     #[test]
     fn non_reserved_lookalikes_unchanged() {
-        for n in ["COM0", "COM10", "LPT0", "CONSOLE.txt", "console", "com.txt", "xCON.txt",
-                  "COM1x.txt"] {
+        for n in [
+            "COM0",
+            "COM10",
+            "LPT0",
+            "CONSOLE.txt",
+            "console",
+            "com.txt",
+            "xCON.txt",
+            "COM1x.txt",
+        ] {
             assert_eq!(safe_attachment_name(n), n);
         }
     }
@@ -373,7 +461,10 @@ mod tests {
 
     #[test]
     fn normal_names_unchanged() {
-        assert_eq!(safe_attachment_name("factura enero.pdf"), "factura enero.pdf");
+        assert_eq!(
+            safe_attachment_name("factura enero.pdf"),
+            "factura enero.pdf"
+        );
         assert_eq!(safe_attachment_name("año ñandú.docx"), "año ñandú.docx");
     }
 
@@ -403,7 +494,10 @@ mod tests {
     #[test]
     fn dangerous_extensions_all_detected_case_insensitive() {
         for e in DANGEROUS_EXTENSIONS {
-            assert_eq!(risk(&format!("file.{e}")), Risk::Dangerous { ext: e.to_string() });
+            assert_eq!(
+                risk(&format!("file.{e}")),
+                Risk::Dangerous { ext: e.to_string() }
+            );
             assert_eq!(
                 risk(&format!("file.{}", e.to_uppercase())),
                 Risk::Dangerous { ext: e.to_string() }
@@ -415,36 +509,97 @@ mod tests {
     #[test]
     fn trailing_dots_and_spaces_do_not_hide_the_extension() {
         assert_eq!(risk("invoice.exe."), Risk::Dangerous { ext: "exe".into() });
-        assert_eq!(risk("invoice.exe. ."), Risk::Dangerous { ext: "exe".into() });
+        assert_eq!(
+            risk("invoice.exe. ."),
+            Risk::Dangerous { ext: "exe".into() }
+        );
         assert_eq!(
             risk("a.pdf.exe. "),
-            Risk::DoubleExtension { shown: "pdf".into(), real: "exe".into() }
+            Risk::DoubleExtension {
+                shown: "pdf".into(),
+                real: "exe".into()
+            }
         );
-        assert_eq!(risk("x.appref-ms"), Risk::Dangerous { ext: "appref-ms".into() });
+        assert_eq!(
+            risk("x.appref-ms"),
+            Risk::Dangerous {
+                ext: "appref-ms".into()
+            }
+        );
     }
 
     #[test]
     fn every_unicode_cf_range_is_stripped() {
-        for c in ['\u{0600}', '\u{0605}', '\u{06DD}', '\u{070F}', '\u{0890}', '\u{0891}', '\u{08E2}',
-                  '\u{180E}', '\u{2060}', '\u{2064}', '\u{206F}', '\u{FFF9}', '\u{FFFB}',
-                  '\u{110BD}', '\u{110CD}', '\u{13430}', '\u{1343F}', '\u{1BCA0}', '\u{1BCA3}',
-                  '\u{1D173}', '\u{1D17A}', '\u{E0001}', '\u{E0020}', '\u{E007F}'] {
-            assert_eq!(safe_attachment_name(&format!("a{c}b.txt")), "ab.txt", "{:?}", c);
-            assert_eq!(risk(&format!("a.p{c}df.e{c}xe")), Risk::DoubleExtension { shown: "pdf".into(), real: "exe".into() });
+        for c in [
+            '\u{0600}',
+            '\u{0605}',
+            '\u{06DD}',
+            '\u{070F}',
+            '\u{0890}',
+            '\u{0891}',
+            '\u{08E2}',
+            '\u{180E}',
+            '\u{2060}',
+            '\u{2064}',
+            '\u{206F}',
+            '\u{FFF9}',
+            '\u{FFFB}',
+            '\u{110BD}',
+            '\u{110CD}',
+            '\u{13430}',
+            '\u{1343F}',
+            '\u{1BCA0}',
+            '\u{1BCA3}',
+            '\u{1D173}',
+            '\u{1D17A}',
+            '\u{E0001}',
+            '\u{E0020}',
+            '\u{E007F}',
+        ] {
+            assert_eq!(
+                safe_attachment_name(&format!("a{c}b.txt")),
+                "ab.txt",
+                "{:?}",
+                c
+            );
+            assert_eq!(
+                risk(&format!("a.p{c}df.e{c}xe")),
+                Risk::DoubleExtension {
+                    shown: "pdf".into(),
+                    real: "exe".into()
+                }
+            );
         }
     }
 
     #[test]
     fn superscript_device_aliases_are_prefixed() {
-        for n in ["COM\u{B9}", "COM\u{B2}.txt", "com\u{B3}", "LPT\u{B9}", "LPT\u{B2}.pdf", "lpt\u{B3}"] {
+        for n in [
+            "COM\u{B9}",
+            "COM\u{B2}.txt",
+            "com\u{B3}",
+            "LPT\u{B9}",
+            "LPT\u{B2}.pdf",
+            "lpt\u{B3}",
+        ] {
             assert_eq!(safe_attachment_name(n), format!("_{n}"), "{n}");
         }
     }
 
     #[test]
     fn safe_names() {
-        for n in ["photo.jpg", "doc.pdf", "notes.txt", "noext", "", ".gitignore", "exe",
-                  "archive.exe.txt", "file.", "a.pdf.zip"] {
+        for n in [
+            "photo.jpg",
+            "doc.pdf",
+            "notes.txt",
+            "noext",
+            "",
+            ".gitignore",
+            "exe",
+            "archive.exe.txt",
+            "file.",
+            "a.pdf.zip",
+        ] {
             assert_eq!(risk(n), Risk::Safe, "{n}");
         }
     }
@@ -458,19 +613,31 @@ mod tests {
     fn double_extension_detected() {
         assert_eq!(
             risk("factura.pdf.exe"),
-            Risk::DoubleExtension { shown: "pdf".into(), real: "exe".into() }
+            Risk::DoubleExtension {
+                shown: "pdf".into(),
+                real: "exe".into()
+            }
         );
         assert_eq!(
             risk("foto.jpg .scr"),
-            Risk::DoubleExtension { shown: "jpg".into(), real: "scr".into() }
+            Risk::DoubleExtension {
+                shown: "jpg".into(),
+                real: "scr".into()
+            }
         );
         assert_eq!(
             risk("Foto.JPG   .SCR"),
-            Risk::DoubleExtension { shown: "jpg".into(), real: "scr".into() }
+            Risk::DoubleExtension {
+                shown: "jpg".into(),
+                real: "scr".into()
+            }
         );
         assert_eq!(
             risk("a.docx.js"),
-            Risk::DoubleExtension { shown: "docx".into(), real: "js".into() }
+            Risk::DoubleExtension {
+                shown: "docx".into(),
+                real: "js".into()
+            }
         );
     }
 
@@ -481,7 +648,10 @@ mod tests {
 
     #[test]
     fn risk_sees_through_bidi_spoof() {
-        assert_eq!(risk("invoice\u{202E}fdp.exe"), Risk::Dangerous { ext: "exe".into() });
+        assert_eq!(
+            risk("invoice\u{202E}fdp.exe"),
+            Risk::Dangerous { ext: "exe".into() }
+        );
     }
 
     #[test]
@@ -517,7 +687,10 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn scan_and_mark_non_windows_is_clean() {
-        assert_eq!(scan_and_mark(Path::new("/nonexistent/x.bin"), None), Ok(ScanOutcome::Clean));
+        assert_eq!(
+            scan_and_mark(Path::new("/nonexistent/x.bin"), None),
+            Ok(ScanOutcome::Clean)
+        );
         assert_eq!(
             scan_and_mark(Path::new("/nonexistent/x.bin"), Some("web")),
             Ok(ScanOutcome::Clean)

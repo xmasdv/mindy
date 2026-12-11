@@ -32,19 +32,30 @@ pub struct MessageRef {
 impl MessageRef {
     /// The folder generation this message belongs to.
     pub fn folder_ref(&self) -> FolderRef {
-        FolderRef { account_id: self.account_id.clone(), folder: self.folder.clone(), uid_validity: self.uid_validity }
+        FolderRef {
+            account_id: self.account_id.clone(),
+            folder: self.folder.clone(),
+            uid_validity: self.uid_validity,
+        }
     }
 
     /// True when both refs point into the same folder generation.
     pub fn same_folder(&self, other: &MessageRef) -> bool {
-        self.account_id == other.account_id && self.folder == other.folder && self.uid_validity == other.uid_validity
+        self.account_id == other.account_id
+            && self.folder == other.folder
+            && self.uid_validity == other.uid_validity
     }
 }
 
 impl FolderRef {
     /// The ref of message `uid` in this folder generation.
     pub fn message(&self, uid: u32) -> MessageRef {
-        MessageRef { account_id: self.account_id.clone(), folder: self.folder.clone(), uid_validity: self.uid_validity, uid }
+        MessageRef {
+            account_id: self.account_id.clone(),
+            folder: self.folder.clone(),
+            uid_validity: self.uid_validity,
+            uid,
+        }
     }
 }
 
@@ -54,7 +65,10 @@ impl FolderRef {
 pub fn group_by_folder(refs: &[MessageRef]) -> Vec<(FolderRef, Vec<u32>)> {
     let mut groups: Vec<(FolderRef, Vec<u32>)> = Vec::new();
     for message in refs {
-        match groups.iter_mut().find(|(folder, _)| *folder == message.folder_ref()) {
+        match groups
+            .iter_mut()
+            .find(|(folder, _)| *folder == message.folder_ref())
+        {
             Some((_, uids)) => uids.push(message.uid),
             None => groups.push((message.folder_ref(), vec![message.uid])),
         }
@@ -78,14 +92,22 @@ mod tests {
     use super::*;
 
     fn r(folder: &str, validity: u32, uid: u32) -> MessageRef {
-        MessageRef { account_id: "a".into(), folder: folder.into(), uid_validity: validity, uid }
+        MessageRef {
+            account_id: "a".into(),
+            folder: folder.into(),
+            uid_validity: validity,
+            uid,
+        }
     }
 
     #[test]
     fn serializes_camel_case_and_round_trips() {
         let m = r("INBOX", 7, 42);
         let json = serde_json::to_value(&m).unwrap();
-        assert_eq!(json, serde_json::json!({ "accountId": "a", "folder": "INBOX", "uidValidity": 7, "uid": 42 }));
+        assert_eq!(
+            json,
+            serde_json::json!({ "accountId": "a", "folder": "INBOX", "uidValidity": 7, "uid": 42 })
+        );
         assert_eq!(serde_json::from_value::<MessageRef>(json).unwrap(), m);
     }
 
@@ -99,7 +121,12 @@ mod tests {
 
     #[test]
     fn refs_group_by_folder_generation_and_single_folder_refuses_a_mix() {
-        let refs = [r("INBOX", 7, 3), r("Sent", 1, 9), r("INBOX", 7, 4), r("INBOX", 8, 5)];
+        let refs = [
+            r("INBOX", 7, 3),
+            r("Sent", 1, 9),
+            r("INBOX", 7, 4),
+            r("INBOX", 8, 5),
+        ];
         let groups = group_by_folder(&refs);
         assert_eq!(groups.len(), 3, "another generation is another group");
         assert_eq!(groups[0].1, vec![3, 4]);
@@ -107,7 +134,10 @@ mod tests {
         assert_eq!(groups[2].1, vec![5]);
         assert_eq!(single_folder(&refs), None);
         assert_eq!(single_folder(&[]), None);
-        assert_eq!(single_folder(&refs[..1]), Some((refs[0].folder_ref(), vec![3])));
+        assert_eq!(
+            single_folder(&refs[..1]),
+            Some((refs[0].folder_ref(), vec![3]))
+        );
         let same = [r("INBOX", 7, 3), r("INBOX", 7, 4)];
         assert_eq!(single_folder(&same).map(|(_, uids)| uids), Some(vec![3, 4]));
     }

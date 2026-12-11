@@ -42,6 +42,8 @@ import type {
   SearchScope,
   SpecialFolders,
   SpecialFoldersInfo,
+  FolderRef,
+  MessageRef,
 } from "./types";
 
 export const PAGE_SIZE = 50;
@@ -99,13 +101,15 @@ export const api = {
   renameFolder: (accountId: string, folder: string, name: string) => call<null>("rename_folder", { accountId, folder, name }),
   deleteFolder: (accountId: string, folder: string) => call<null>("delete_folder", { accountId, folder }),
   moveFolder: (accountId: string, folder: string, parent: string | null) => call<null>("move_folder", { accountId, folder, parent }),
-  /** Permanently deletes every message of a Trash or Junk folder; returns how many. */
-  /** The count and UIDVALIDITY the "empty folder" confirmation is bound to. */
+  /** The count, UIDVALIDITY and highest UID (`maxUid`) the "empty folder" confirmation is bound to. */
   folderSnapshot: (accountId: string, folder: string) => call<FolderSnapshot>("folder_snapshot", { accountId, folder }),
-  /** `expectedUidValidity` is required: the server refuses when the folder is not the one confirmed. */
-  emptyFolder: (accountId: string, folder: string, expectedUidValidity: number) =>
-    call<number>("empty_folder", { accountId, folder, expectedUidValidity }),
-  markFolderRead: (accountId: string, folder: string) => call<number>("mark_folder_read", { accountId, folder }),
+  /**
+   * Permanently deletes the messages of a Trash or Junk folder; returns how many. Only the generation in
+   * `folder.uidValidity` and the UIDs up to `maxUid` (both from the snapshot the user confirmed) are touched.
+   */
+  emptyFolder: (folder: FolderRef, maxUid: number) => call<number>("empty_folder", { folder, maxUid }),
+  /** Marks every unread message of the folder, at the generation the user saw, as read. */
+  markFolderRead: (folder: FolderRef) => call<number>("mark_folder_read", { folder }),
   listMessages: (accountId: string, folder: string, page: number, pageSize = PAGE_SIZE) =>
     call<MessagePage>("list_messages", { accountId, folder, page, pageSize }),
   /** Headers kept in the encrypted local index; empty when it is off or the folder was never opened. */
@@ -144,43 +148,37 @@ export const api = {
   setTrayUnread: (count: number) => call<null>("set_tray_unread", { count }),
   searchMessages: (accountId: string, folder: string, query: string) =>
     call<MessagePage>("search_messages", { accountId, folder, query }),
-  /** `expectedUidValidity`: the server refuses when the folder was recreated since the list was read. */
-  getMessage: (accountId: string, folder: string, uid: number, allowRemoteImages = false, expectedUidValidity: number | null = null) =>
-    call<MessageDetail>("get_message", { accountId, folder, uid, allowRemoteImages, expectedUidValidity }),
-  getPrintMessage: (accountId: string, folder: string, uid: number) =>
-    call<MessageDetail>("get_print_message", { accountId, folder, uid }),
-  exportMessage: (accountId: string, folder: string, uid: number) =>
-    call<string | null>("export_message", { accountId, folder, uid }),
+  /** Every message command takes a `MessageRef`: another folder generation is refused with `stale_folder`. */
+  getMessage: (message: MessageRef, allowRemoteImages = false) =>
+    call<MessageDetail>("get_message", { message, allowRemoteImages }),
+  getPrintMessage: (message: MessageRef) => call<MessageDetail>("get_print_message", { message }),
+  exportMessage: (message: MessageRef) => call<string | null>("export_message", { message }),
   listTrustedSenders: () => call<string[]>("list_trusted_senders"),
   trustSender: (email: string) => call<null>("trust_sender", { email }),
   untrustSender: (email: string) => call<null>("untrust_sender", { email }),
-  setFlag: (accountId: string, folder: string, uids: number[], flag: FlagName, enabled: boolean) =>
-    call<null>("set_flag", { accountId, folder, uids, flag, enabled }),
-  /** `expectedUidValidity`: when given, the server refuses the move if the folder generation changed. */
-  moveMessages: (accountId: string, folder: string, uids: number[], target: string, expectedUidValidity?: number) =>
-    call<null>("move_messages", { accountId, folder, uids, target, ...(expectedUidValidity === undefined ? {} : { expectedUidValidity }) }),
-  /** Copies each message to a folder of another account, then removes the original. One result per UID. */
-  /** `expectedUidValidity`: the generation of the source list; the server refuses another one. */
-  moveAcrossAccounts: (sourceAccountId: string, sourceFolder: string, uids: number[], expectedUidValidity: number, targetAccountId: string, targetFolder: string) =>
-    call<MoveResult[]>("move_across_accounts", { sourceAccountId, sourceFolder, uids, expectedUidValidity, targetAccountId, targetFolder }),
-  /** Resolves to what the server really did: moved to Trash, or removed for good. */
-  /** `allowPermanent` is only true after the user confirmed: without it the server refuses to delete for good. */
-  /** A permanent delete also needs `expectedUidValidity` (the generation the UIDs were listed under). */
-  deleteMessages: (accountId: string, folder: string, uids: number[], allowPermanent = false, expectedUidValidity: number | null = null) =>
-    call<DeleteOutcome | null>("delete_messages", { accountId, folder, uids, allowPermanent, expectedUidValidity }),
+  /** All messages must be of one folder generation (one `select_bound`); the flag applies to each. */
+  setFlag: (messages: MessageRef[], flag: FlagName, enabled: boolean) =>
+    call<null>("set_flag", { messages, flag, enabled }),
+  moveMessages: (messages: MessageRef[], target: string) => call<null>("move_messages", { messages, target }),
+  /** Copies each message to a folder of another account, then removes the original. One result per message. */
+  moveAcrossAccounts: (messages: MessageRef[], targetAccountId: string, targetFolder: string) =>
+    call<MoveResult[]>("move_across_accounts", { messages, targetAccountId, targetFolder }),
+  /**
+   * Resolves to what the server really did: moved to Trash, or removed for good. `allowPermanent` is only
+   * true after the user confirmed: without it the server refuses (`confirm_permanent_delete`).
+   */
+  deleteMessages: (messages: MessageRef[], allowPermanent = false) =>
+    call<DeleteOutcome | null>("delete_messages", { messages, allowPermanent }),
   /** Es spam (move to Junk, mark read, $Junk when allowed) or No es spam (back to INBOX, $NotJunk). */
-  reportSpam: (accountId: string, folder: string, uids: number[], expectedUidValidity: number, spam: boolean) =>
-    call<null>("report_spam", { accountId, folder, uids, expectedUidValidity, spam }),
+  reportSpam: (messages: MessageRef[], spam: boolean) => call<null>("report_spam", { messages, spam }),
   sendMessage: (message: OutgoingMessage) => call<null>("send_message", { message }),
-  saveAttachment: (accountId: string, folder: string, uid: number, index: number) =>
-    call<string | null>("save_attachment", { accountId, folder, uid, index }),
-  openAttachment: (accountId: string, folder: string, uid: number, index: number, expectedUidValidity: number | null) =>
-    call<null>("open_attachment", { accountId, folder, uid, index, expectedUidValidity }),
+  saveAttachment: (message: MessageRef, index: number) => call<string | null>("save_attachment", { message, index }),
+  openAttachment: (message: MessageRef, index: number) => call<null>("open_attachment", { message, index }),
   saveDraft: (message: OutgoingMessage, previous: DraftRef | null) =>
     call<DraftSaved>("save_draft", { message, previous }),
-  getDraft: (accountId: string, uid: number, allowRemoteImages = false) =>
-    call<DraftDetail>("get_draft", { accountId, uid, allowRemoteImages }),
-  deleteDraft: (accountId: string, draft: DraftRef) => call<boolean>("delete_draft", { accountId, draft }),
+  /** `draft` is the ref of the message in the account's Drafts folder, as listed. */
+  getDraft: (draft: DraftRef, allowRemoteImages = false) => call<DraftDetail>("get_draft", { draft, allowRemoteImages }),
+  deleteDraft: (draft: DraftRef) => call<boolean>("delete_draft", { draft }),
   pickAttachments: () => call<AttachmentFile[]>("pick_attachments"),
   describeAttachments: (paths: string[]) => call<AttachmentFile[]>("describe_attachments", { paths }),
   listIdentities: (accountId: string) => call<Identity[]>("list_identities", { accountId }),

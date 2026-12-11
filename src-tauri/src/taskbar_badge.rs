@@ -1,7 +1,7 @@
 //! Unread count badge for the Windows taskbar icon (an overlay icon), drawn with
 //! the avatar rasterizer and its built-in glyph font; no image dependency.
 
-use crate::notifications::{encode_png, render, Disc};
+use crate::notifications::{Disc, encode_png, render};
 
 /// Side of the overlay image in pixels (Windows scales it for the DPI).
 pub const BADGE_SIZE: u32 = 32;
@@ -27,8 +27,15 @@ pub fn badge_rgba(count: u32) -> Option<Vec<u8>> {
         _ => 15.0,
     };
     let disc = Disc {
-        cx: 24.0, cy: 24.0, r: 24.0, color: RED, ring: 0.0, ring_color: RED,
-        initials: Some(&text), text_height, bold: true,
+        cx: 24.0,
+        cy: 24.0,
+        r: 24.0,
+        color: RED,
+        ring: 0.0,
+        ring_color: RED,
+        initials: Some(&text),
+        text_height,
+        bold: true,
     };
     Some(render(&[disc], BADGE_SIZE))
 }
@@ -45,7 +52,8 @@ pub fn apply(app: &tauri::AppHandle, count: u32) -> Result<(), String> {
     let Some(window) = app.get_webview_window(crate::shell::MAIN_WINDOW) else {
         return Ok(());
     };
-    let icon = badge_rgba(count).map(|rgba| tauri::image::Image::new_owned(rgba, BADGE_SIZE, BADGE_SIZE));
+    let icon =
+        badge_rgba(count).map(|rgba| tauri::image::Image::new_owned(rgba, BADGE_SIZE, BADGE_SIZE));
     window.set_overlay_icon(icon).map_err(|e| e.to_string())
 }
 
@@ -60,14 +68,21 @@ mod tests {
     use super::*;
 
     fn png_size(png: &[u8]) -> (u32, u32) {
-        (u32::from_be_bytes(png[16..20].try_into().unwrap()), u32::from_be_bytes(png[20..24].try_into().unwrap()))
+        (
+            u32::from_be_bytes(png[16..20].try_into().unwrap()),
+            u32::from_be_bytes(png[20..24].try_into().unwrap()),
+        )
     }
 
     #[test]
     fn counts_render_valid_pngs_with_an_opaque_center() {
         for count in [1u32, 9, 42, 99, 150] {
             let png = badge_png(count).expect("a badge");
-            assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a], "count {count}");
+            assert_eq!(
+                &png[..8],
+                &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a],
+                "count {count}"
+            );
             assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
             assert_eq!(png_size(&png), (BADGE_SIZE, BADGE_SIZE));
             let rgba = badge_rgba(count).unwrap();
@@ -81,7 +96,11 @@ mod tests {
     #[test]
     fn the_badge_is_red_with_white_digits() {
         let rgba = badge_rgba(1).unwrap();
-        let px: Vec<[u8; 3]> = rgba.chunks(4).filter(|p| p[3] == 255).map(|p| [p[0], p[1], p[2]]).collect();
+        let px: Vec<[u8; 3]> = rgba
+            .chunks(4)
+            .filter(|p| p[3] == 255)
+            .map(|p| [p[0], p[1], p[2]])
+            .collect();
         assert!(px.contains(&RED));
         assert!(px.contains(&[255, 255, 255]));
     }

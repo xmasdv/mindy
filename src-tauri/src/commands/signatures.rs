@@ -16,9 +16,19 @@ pub fn list_signatures(store: State<'_, SignatureStore>) -> AppResult<Signatures
 }
 
 #[tauri::command]
-pub async fn save_signature(store: State<'_, SignatureStore>, signature: Signature, skip_images: Option<Vec<String>>) -> AppResult<SavedSignature> {
-    let (signature, image_failures, replacements) = store.save_with_images_report(signature, &skip_images.unwrap_or_default()).await?;
-    Ok(SavedSignature { signature, image_failures, replacements })
+pub async fn save_signature(
+    store: State<'_, SignatureStore>,
+    signature: Signature,
+    skip_images: Option<Vec<String>>,
+) -> AppResult<SavedSignature> {
+    let (signature, image_failures, replacements) = store
+        .save_with_images_report(signature, &skip_images.unwrap_or_default())
+        .await?;
+    Ok(SavedSignature {
+        signature,
+        image_failures,
+        replacements,
+    })
 }
 
 /// The saved signature (its canonical HTML, images embedded) plus the images
@@ -37,13 +47,18 @@ pub struct SavedSignature {
 #[tauri::command]
 pub async fn pick_signature_image(app: AppHandle) -> AppResult<Option<LocalImage>> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog().file().add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"]).pick_file(move |picked| {
-        let _ = tx.send(picked);
-    });
+    app.dialog()
+        .file()
+        .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
     let Some(picked) = rx.await.ok().flatten() else {
         return Ok(None);
     };
-    let path = picked.into_path().map_err(|e| AppError::Invalid(format!("Cannot use that image: {e}")))?;
+    let path = picked
+        .into_path()
+        .map_err(|e| AppError::Invalid(format!("Cannot use that image: {e}")))?;
     tokio::task::spawn_blocking(move || signature_images::local_image(&path))
         .await
         .map_err(|e| AppError::Invalid(e.to_string()))?

@@ -68,12 +68,17 @@ pub struct KeychainKey {
 
 impl KeychainKey {
     pub fn new(secrets: Arc<dyn SecretStore>) -> Self {
-        Self { secrets, loaded: Mutex::new(None) }
+        Self {
+            secrets,
+            loaded: Mutex::new(None),
+        }
     }
 }
 
 fn decode_key(text: &str) -> Option<[u8; KEY_LEN]> {
-    let bytes = base64::engine::general_purpose::STANDARD.decode(text.trim()).ok()?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(text.trim())
+        .ok()?;
     <[u8; KEY_LEN]>::try_from(bytes).ok()
 }
 
@@ -85,11 +90,14 @@ fn random_bytes<const N: usize>() -> AppResult<[u8; N]> {
 
 impl KeyProvider for KeychainKey {
     fn key(&self) -> AppResult<[u8; KEY_LEN]> {
-        let mut loaded = self.loaded.lock().unwrap_or_else(|p| p.into_inner());
+        let mut loaded = crate::state::lock(&self.loaded);
         if let Some(key) = *loaded {
             return Ok(key);
         }
-        let stored = self.secrets.get(KEY_ENTRY)?.and_then(|text| decode_key(&text));
+        let stored = self
+            .secrets
+            .get(KEY_ENTRY)?
+            .and_then(|text| decode_key(&text));
         let key = match stored {
             Some(key) => key,
             None => {
@@ -113,7 +121,13 @@ fn seal(key: &[u8; KEY_LEN], account_id: &str, plain: &[u8]) -> AppResult<Vec<u8
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| storage("invalid index key"))?;
     let nonce_bytes = random_bytes::<NONCE_LEN>()?;
     let sealed = cipher
-        .encrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: plain, aad: account_id.as_bytes() })
+        .encrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload {
+                msg: plain,
+                aad: account_id.as_bytes(),
+            },
+        )
         .map_err(|_| storage("could not encrypt the header index"))?;
     let mut out = Vec::with_capacity(MAGIC.len() + NONCE_LEN + sealed.len());
     out.extend_from_slice(MAGIC);
@@ -131,7 +145,13 @@ fn open(key: &[u8; KEY_LEN], account_id: &str, file: &[u8]) -> Option<Vec<u8>> {
     let (nonce, sealed) = rest.split_at(NONCE_LEN);
     let cipher = Aes256Gcm::new_from_slice(key).ok()?;
     cipher
-        .decrypt(Nonce::from_slice(nonce), Payload { msg: sealed, aad: account_id.as_bytes() })
+        .decrypt(
+            Nonce::from_slice(nonce),
+            Payload {
+                msg: sealed,
+                aad: account_id.as_bytes(),
+            },
+        )
         .ok()
 }
 
@@ -206,7 +226,11 @@ pub struct Delta {
 
 /// The newest `limit` UIDs above `highest` (newest first), and whether there
 /// were more than that: then the cached rows no longer reach the newest ones.
-pub fn newest_new_uids(found: impl IntoIterator<Item = u32>, highest: u32, limit: usize) -> (Vec<u32>, bool) {
+pub fn newest_new_uids(
+    found: impl IntoIterator<Item = u32>,
+    highest: u32,
+    limit: usize,
+) -> (Vec<u32>, bool) {
     let mut uids: Vec<u32> = found.into_iter().filter(|&u| u > highest).collect();
     uids.sort_unstable_by(|a, b| b.cmp(a));
     uids.dedup();
@@ -229,7 +253,12 @@ pub struct FolderIndex {
 
 impl FolderIndex {
     pub fn new(uid_validity: u32) -> Self {
-        Self { uid_validity, highest_uid: 0, highest_modseq: None, messages: Vec::new() }
+        Self {
+            uid_validity,
+            highest_uid: 0,
+            highest_modseq: None,
+            messages: Vec::new(),
+        }
     }
 
     /// Newest first, one row per UID, at most `cap` rows.
@@ -244,8 +273,12 @@ impl FolderIndex {
 
     /// Adds messages, replacing rows with the same UID, then trims to `cap`.
     pub fn upsert(&mut self, fresh: Vec<MessageSummary>, cap: usize) {
-        let mut at: HashMap<u32, usize> =
-            self.messages.iter().enumerate().map(|(i, m)| (m.uid, i)).collect();
+        let mut at: HashMap<u32, usize> = self
+            .messages
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.uid, i))
+            .collect();
         for summary in fresh {
             self.highest_uid = self.highest_uid.max(summary.uid);
             let row = StoredRow::from_summary(&summary);
@@ -264,7 +297,8 @@ impl FolderIndex {
     /// then the new messages are added.
     pub fn apply_delta(&mut self, delta: Delta, cap: usize) {
         if let Some(presence) = &delta.presence {
-            self.messages.retain(|m| m.uid < presence.from || presence.uids.contains(&m.uid));
+            self.messages
+                .retain(|m| m.uid < presence.from || presence.uids.contains(&m.uid));
         }
         let flags: HashMap<u32, &FlagUpdate> = delta.flags.iter().map(|f| (f.uid, f)).collect();
         if !flags.is_empty() {
@@ -349,7 +383,9 @@ pub struct CacheStore {
 /// Missing means on (the default); an unreadable file fails closed (off).
 fn read_enabled(path: &Path) -> bool {
     match std::fs::read(path) {
-        Ok(raw) => serde_json::from_slice::<Settings>(&raw).map(|s| s.enabled).unwrap_or(false),
+        Ok(raw) => serde_json::from_slice::<Settings>(&raw)
+            .map(|s| s.enabled)
+            .unwrap_or(false),
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     }
 }
@@ -393,11 +429,14 @@ impl CacheStore {
 
     /// A sync handle for an account, or `None` while the index is off.
     pub fn handle(&self, account_id: &str) -> Option<CacheSync> {
-        self.enabled().then(|| CacheSync { store: self.clone(), account_id: account_id.to_string() })
+        self.enabled().then(|| CacheSync {
+            store: self.clone(),
+            account_id: account_id.to_string(),
+        })
     }
 
     fn guard(&self) -> MutexGuard<'_, ()> {
-        self.inner.lock.lock().unwrap_or_else(|p| p.into_inner())
+        crate::state::lock(&self.inner.lock)
     }
 
     /// Whether the index is on, read from the persisted setting so a switch
@@ -409,7 +448,7 @@ impl CacheStore {
     }
 
     fn is_removed(&self, account_id: &str) -> bool {
-        self.inner.removed.lock().unwrap_or_else(|p| p.into_inner()).contains(account_id)
+        crate::state::lock(&self.inner.removed).contains(account_id)
     }
 
     fn dir(&self) -> PathBuf {
@@ -418,7 +457,9 @@ impl CacheStore {
 
     fn file_for(&self, account_id: &str) -> AppResult<PathBuf> {
         let safe = !account_id.is_empty()
-            && account_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            && account_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
         if !safe {
             return Err(AppError::Invalid("Invalid account id".into()));
         }
@@ -469,11 +510,7 @@ impl CacheStore {
     pub fn remove_account(&self, account_id: &str) -> AppResult<()> {
         let path = self.file_for(account_id)?;
         let _guard = self.guard();
-        self.inner
-            .removed
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(account_id.to_string());
+        crate::state::lock(&self.inner.removed).insert(account_id.to_string());
         match ignore_missing(std::fs::remove_file(path)) {
             Ok(()) => Ok(()),
             Err(e) => {
@@ -482,7 +519,13 @@ impl CacheStore {
                     pending.accounts.push(account_id.to_string());
                 }
                 if let Err(pending_error) = self.write_pending(&pending) {
-                    crate::logging::log(account_id, "header-index", &format!("could not record the file for a retry at the next start: {pending_error}"));
+                    crate::logging::log(
+                        account_id,
+                        "header-index",
+                        &format!(
+                            "could not record the file for a retry at the next start: {pending_error}"
+                        ),
+                    );
                 }
                 Err(AppError::Storage(format!(
                     "the local header index of the removed account could not be deleted ({e}); it will be retried at the next start"
@@ -501,7 +544,9 @@ impl CacheStore {
             Ok(entries) => {
                 for entry in entries.flatten() {
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    let kept = name.strip_suffix(".bin").is_some_and(|id| keep.iter().any(|k| k == id));
+                    let kept = name
+                        .strip_suffix(".bin")
+                        .is_some_and(|id| keep.iter().any(|k| k == id));
                     if kept {
                         continue;
                     }
@@ -519,7 +564,9 @@ impl CacheStore {
             .into_iter()
             .filter(|id| self.file_for(id).map(|p| p.exists()).unwrap_or(false))
             .collect();
-        if let Err(e) = self.write_pending(&Pending { accounts: remaining }) {
+        if let Err(e) = self.write_pending(&Pending {
+            accounts: remaining,
+        }) {
             failures.push(format!("{PENDING_FILE}: {e}"));
         }
         if failures.is_empty() {
@@ -569,13 +616,20 @@ impl CacheStore {
             return None;
         }
         let mut data = self.read(account_id).ok()?;
-        let matches = data.folders.get(folder).map(|i| i.uid_validity == uid_validity);
+        let matches = data
+            .folders
+            .get(folder)
+            .map(|i| i.uid_validity == uid_validity);
         match matches {
             Some(true) => data.folders.get(folder).cloned(),
             Some(false) => {
                 data.folders.remove(folder);
                 if let Err(e) = self.write(account_id, &data) {
-                    crate::logging::log(account_id, "header-index", &format!("could not discard the stale rows of {folder}: {e}"));
+                    crate::logging::log(
+                        account_id,
+                        "header-index",
+                        &format!("could not discard the stale rows of {folder}: {e}"),
+                    );
                 }
                 None
             }
@@ -591,13 +645,19 @@ impl CacheStore {
             return None;
         }
         let data = self.read(account_id).ok()?;
-        data.folders
-            .get(folder)
-            .map(|i| CachedPage { uid_validity: i.uid_validity, messages: i.messages.clone() })
+        data.folders.get(folder).map(|i| CachedPage {
+            uid_validity: i.uid_validity,
+            messages: i.messages.clone(),
+        })
     }
 
     /// Saves a folder's index (trimmed to the cap). Does nothing while off.
-    pub fn store_folder(&self, account_id: &str, folder: &str, mut index: FolderIndex) -> AppResult<()> {
+    pub fn store_folder(
+        &self,
+        account_id: &str,
+        folder: &str,
+        mut index: FolderIndex,
+    ) -> AppResult<()> {
         index.trim(self.cap());
         let _guard = self.guard();
         if !self.active() || self.is_removed(account_id) {
@@ -612,7 +672,11 @@ impl CacheStore {
     /// folder AND its UIDVALIDITY: a change meant for another generation of
     /// the folder (its UIDs are other messages) touches nothing. Does nothing
     /// while off or when the folder is not cached.
-    fn update_folder(&self, folder: &FolderRef, change: impl FnOnce(&mut FolderIndex)) -> AppResult<()> {
+    fn update_folder(
+        &self,
+        folder: &FolderRef,
+        change: impl FnOnce(&mut FolderIndex),
+    ) -> AppResult<()> {
         let _guard = self.guard();
         if !self.active() || self.is_removed(&folder.account_id) {
             return Ok(());
@@ -630,7 +694,13 @@ impl CacheStore {
         self.update_folder(folder, |i| i.remove(uids))
     }
 
-    pub fn set_flag(&self, folder: &FolderRef, uids: &[u32], flag: &str, enabled: bool) -> AppResult<()> {
+    pub fn set_flag(
+        &self,
+        folder: &FolderRef,
+        uids: &[u32],
+        flag: &str,
+        enabled: bool,
+    ) -> AppResult<()> {
         self.update_folder(folder, |i| i.set_flag(uids, flag, enabled))
     }
 
@@ -643,24 +713,9 @@ impl CacheStore {
 mod tests {
     use super::*;
     use crate::keychain::MemoryStore;
+    use crate::test_support::TempDir;
 
     /// A fresh directory under the system temp dir, removed on drop.
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     struct FixedKey([u8; KEY_LEN]);
 
     impl KeyProvider for FixedKey {
@@ -677,8 +732,14 @@ mod tests {
         MessageSummary {
             uid,
             subject: format!("Secret subject {uid}"),
-            from: vec![Address { name: Some("Ana".into()), email: "ana@example.com".into() }],
-            to: vec![Address { name: None, email: "recipient@example.org".into() }],
+            from: vec![Address {
+                name: Some("Ana".into()),
+                email: "ana@example.com".into(),
+            }],
+            to: vec![Address {
+                name: None,
+                email: "recipient@example.org".into(),
+            }],
             date: Some("2025-07-01T10:00:00+00:00".into()),
             seen: false,
             flagged: false,
@@ -699,7 +760,11 @@ mod tests {
     }
 
     fn fr_in(account: &str, folder: &str, validity: u32) -> FolderRef {
-        FolderRef { account_id: account.into(), folder: folder.into(), uid_validity: validity }
+        FolderRef {
+            account_id: account.into(),
+            folder: folder.into(),
+            uid_validity: validity,
+        }
     }
 
     fn fr(account: &str, validity: u32) -> FolderRef {
@@ -715,7 +780,9 @@ mod tests {
         let dir = TempDir::new();
         let key = [7u8; KEY_LEN];
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(11, &[3, 4])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(11, &[3, 4]))
+            .unwrap();
 
         let raw = std::fs::read(file(&dir, "acc-1")).unwrap();
         let plain = open(&key, "acc-1", &raw).expect("decrypts with the right key");
@@ -725,7 +792,10 @@ mod tests {
 
         let mut folder_keys: Vec<_> = folder.as_object().unwrap().keys().cloned().collect();
         folder_keys.sort();
-        assert_eq!(folder_keys, vec!["highestModseq", "highestUid", "messages", "uidValidity"]);
+        assert_eq!(
+            folder_keys,
+            vec!["highestModseq", "highestUid", "messages", "uidValidity"]
+        );
         assert_eq!(folder["highestUid"], 4);
 
         let rows = folder["messages"].as_array().unwrap();
@@ -735,11 +805,23 @@ mod tests {
             row_keys.sort();
             assert_eq!(
                 row_keys,
-                vec!["answered", "date", "flagged", "from", "preview", "seen", "subject", "uid"]
+                vec![
+                    "answered", "date", "flagged", "from", "preview", "seen", "subject", "uid"
+                ]
             );
         }
-        for forbidden in ["recipient@example.org", "\"to\"", "\"size\"", "123456", "hasAttachments", "attachment"] {
-            assert!(!text.contains(forbidden), "{forbidden} must not be persisted");
+        for forbidden in [
+            "recipient@example.org",
+            "\"to\"",
+            "\"size\"",
+            "123456",
+            "hasAttachments",
+            "attachment",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{forbidden} must not be persisted"
+            );
         }
     }
 
@@ -765,7 +847,9 @@ mod tests {
     fn file_is_ciphertext_with_a_fresh_nonce_per_write() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
         let first = std::fs::read(file(&dir, "acc-1")).unwrap();
         assert!(first.starts_with(MAGIC));
         let text = String::from_utf8_lossy(&first);
@@ -773,9 +857,14 @@ mod tests {
         assert!(!text.contains("ana@example.com"));
         assert!(!text.contains("preview text"));
 
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
         let second = std::fs::read(file(&dir, "acc-1")).unwrap();
-        assert_ne!(first[MAGIC.len()..MAGIC.len() + NONCE_LEN], second[MAGIC.len()..MAGIC.len() + NONCE_LEN]);
+        assert_ne!(
+            first[MAGIC.len()..MAGIC.len() + NONCE_LEN],
+            second[MAGIC.len()..MAGIC.len() + NONCE_LEN]
+        );
         let names: Vec<_> = std::fs::read_dir(dir.0.join(DIR_NAME))
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -787,7 +876,9 @@ mod tests {
     fn tampered_file_is_discarded() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(1, &[1, 2])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1, 2]))
+            .unwrap();
         let path = file(&dir, "acc-1");
         let mut raw = std::fs::read(&path).unwrap();
         let last = raw.len() - 1;
@@ -797,7 +888,9 @@ mod tests {
         assert_eq!(store.folder("acc-1", "INBOX", 1), None);
         assert_eq!(store.snapshot("acc-1", "INBOX"), None);
         assert!(!path.exists(), "the unreadable file is deleted");
-        store.store_folder("acc-1", "INBOX", index(1, &[5])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[5]))
+            .unwrap();
         assert_eq!(uids(&store.folder("acc-1", "INBOX", 1).unwrap()), vec![5]);
     }
 
@@ -812,7 +905,9 @@ mod tests {
             assert_eq!(store.snapshot("acc-1", "INBOX"), None);
             assert!(!path.exists());
         }
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
         let other_key = CacheStore::new(&dir.0, keys(8));
         assert_eq!(other_key.folder("acc-1", "INBOX", 1), None);
         assert!(!path.exists());
@@ -822,7 +917,9 @@ mod tests {
     fn a_file_copied_to_another_account_does_not_decrypt() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
         std::fs::copy(file(&dir, "acc-1"), file(&dir, "acc-2")).unwrap();
         assert_eq!(store.snapshot("acc-2", "INBOX"), None);
         assert_eq!(uids(&store.folder("acc-1", "INBOX", 1).unwrap()), vec![1]);
@@ -832,14 +929,22 @@ mod tests {
     fn uidvalidity_change_discards_the_folder_and_keeps_the_others() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(1, &[1, 2])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1, 2]))
+            .unwrap();
         store.store_folder("acc-1", "Sent", index(5, &[9])).unwrap();
 
         assert_eq!(store.folder("acc-1", "INBOX", 2), None);
-        assert_eq!(store.snapshot("acc-1", "INBOX"), None, "stale rows are gone");
+        assert_eq!(
+            store.snapshot("acc-1", "INBOX"),
+            None,
+            "stale rows are gone"
+        );
         assert_eq!(uids(&store.folder("acc-1", "Sent", 5).unwrap()), vec![9]);
 
-        store.store_folder("acc-1", "INBOX", index(2, &[7])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(2, &[7]))
+            .unwrap();
         assert_eq!(uids(&store.folder("acc-1", "INBOX", 2).unwrap()), vec![7]);
     }
 
@@ -868,11 +973,24 @@ mod tests {
         let delta = Delta {
             fresh: vec![msg(5), changed, msg(6)],
             flags: vec![
-                FlagUpdate { uid: 1, seen: true, flagged: true, answered: false },
-                FlagUpdate { uid: 99, seen: true, flagged: true, answered: true },
+                FlagUpdate {
+                    uid: 1,
+                    seen: true,
+                    flagged: true,
+                    answered: false,
+                },
+                FlagUpdate {
+                    uid: 99,
+                    seen: true,
+                    flagged: true,
+                    answered: true,
+                },
             ],
             // UID 4 was expunged; UID 1 is below the checked range.
-            presence: Some(Presence { from: 2, uids: HashSet::from([2, 3, 5, 6]) }),
+            presence: Some(Presence {
+                from: 2,
+                uids: HashSet::from([2, 3, 5, 6]),
+            }),
             highest_modseq: Some(77),
         };
         index.apply_delta(delta, FOLDER_CAP);
@@ -905,7 +1023,10 @@ mod tests {
         assert_eq!(newest.len(), MAX_NEW_FETCH);
         assert_eq!(newest.first(), Some(&500));
         assert_eq!(newest.last(), Some(&301));
-        assert!(overflow, "a bigger gap is reported so older rows are not trusted");
+        assert!(
+            overflow,
+            "a bigger gap is reported so older rows are not trusted"
+        );
 
         let (none, overflow) = newest_new_uids(Vec::<u32>::new(), 0, 10);
         assert!(none.is_empty() && !overflow);
@@ -915,14 +1036,26 @@ mod tests {
     fn local_changes_update_the_cached_rows() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(1, &[1, 2, 3])).unwrap();
-        store.set_flag(&fr("acc-1", 1), &[1, 2], "seen", true).unwrap();
-        store.set_flag(&fr("acc-1", 1), &[2], "flagged", true).unwrap();
-        store.set_flag(&fr("acc-1", 1), &[3], "answered", true).unwrap();
-        store.set_flag(&fr("acc-1", 1), &[3], "bogus", true).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1, 2, 3]))
+            .unwrap();
+        store
+            .set_flag(&fr("acc-1", 1), &[1, 2], "seen", true)
+            .unwrap();
+        store
+            .set_flag(&fr("acc-1", 1), &[2], "flagged", true)
+            .unwrap();
+        store
+            .set_flag(&fr("acc-1", 1), &[3], "answered", true)
+            .unwrap();
+        store
+            .set_flag(&fr("acc-1", 1), &[3], "bogus", true)
+            .unwrap();
         store.forget_messages(&fr("acc-1", 1), &[1]).unwrap();
         store.opened(&fr("acc-1", 1).message(3)).unwrap();
-        store.forget_messages(&fr_in("acc-1", "Nowhere", 1), &[1]).unwrap();
+        store
+            .forget_messages(&fr_in("acc-1", "Nowhere", 1), &[1])
+            .unwrap();
 
         let rows = store.snapshot("acc-1", "INBOX").unwrap().messages;
         assert_eq!(rows.iter().map(|m| m.uid).collect::<Vec<_>>(), vec![3, 2]);
@@ -934,9 +1067,13 @@ mod tests {
     fn changes_meant_for_another_generation_of_the_folder_touch_nothing() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(1, &[1, 2])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1, 2]))
+            .unwrap();
         // UIDVALIDITY 2: these UIDs are other messages than the cached ones.
-        store.set_flag(&fr("acc-1", 2), &[1, 2], "seen", true).unwrap();
+        store
+            .set_flag(&fr("acc-1", 2), &[1, 2], "seen", true)
+            .unwrap();
         store.forget_messages(&fr("acc-1", 2), &[2]).unwrap();
         store.opened(&fr("acc-1", 2).message(1)).unwrap();
         let rows = store.snapshot("acc-1", "INBOX").unwrap().messages;
@@ -946,15 +1083,22 @@ mod tests {
         store.set_flag(&fr("acc-1", 1), &[1], "seen", true).unwrap();
         store.forget_messages(&fr("acc-1", 1), &[2]).unwrap();
         let rows = store.snapshot("acc-1", "INBOX").unwrap().messages;
-        assert_eq!(rows.iter().map(|m| (m.uid, m.seen)).collect::<Vec<_>>(), vec![(1, true)]);
+        assert_eq!(
+            rows.iter().map(|m| (m.uid, m.seen)).collect::<Vec<_>>(),
+            vec![(1, true)]
+        );
     }
 
     #[test]
     fn removing_an_account_deletes_its_file_only() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
-        store.store_folder("acc-2", "INBOX", index(1, &[2])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
+        store
+            .store_folder("acc-2", "INBOX", index(1, &[2]))
+            .unwrap();
         store.remove_account("acc-1").unwrap();
         assert!(!file(&dir, "acc-1").exists());
         assert!(file(&dir, "acc-2").exists());
@@ -966,9 +1110,13 @@ mod tests {
     fn a_sync_in_flight_cannot_recreate_a_removed_accounts_file() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
         store.remove_account("acc-1").unwrap();
-        store.store_folder("acc-1", "INBOX", index(1, &[1, 2])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1, 2]))
+            .unwrap();
         store.set_flag(&fr("acc-1", 1), &[1], "seen", true).unwrap();
         assert!(!file(&dir, "acc-1").exists());
     }
@@ -977,7 +1125,9 @@ mod tests {
     fn failed_account_deletion_is_reported_recorded_and_retried_at_startup() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
         // A directory in place of the file makes the deletion fail.
         let path = file(&dir, "acc-1");
         std::fs::remove_file(&path).unwrap();
@@ -985,7 +1135,10 @@ mod tests {
 
         let err = store.remove_account("acc-1").unwrap_err();
         assert!(err.to_string().contains("could not be deleted"), "{err}");
-        assert!(err.to_string().contains("retried at the next start"), "{err}");
+        assert!(
+            err.to_string().contains("retried at the next start"),
+            "{err}"
+        );
         let pending = std::fs::read_to_string(dir.0.join(PENDING_FILE)).unwrap();
         assert!(pending.contains("acc-1"));
 
@@ -993,7 +1146,10 @@ mod tests {
         let restarted = CacheStore::new(&dir.0, keys(7));
         let err = restarted.retain_accounts(&[]).unwrap_err();
         assert!(err.to_string().contains("acc-1.bin"), "{err}");
-        assert!(dir.0.join(PENDING_FILE).exists(), "still recorded for the next start");
+        assert!(
+            dir.0.join(PENDING_FILE).exists(),
+            "still recorded for the next start"
+        );
 
         // Once the obstacle is gone the retry succeeds and clears the record.
         std::fs::remove_dir_all(&path).unwrap();
@@ -1006,7 +1162,9 @@ mod tests {
     fn startup_cleanup_removes_files_of_unknown_accounts() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
         store.store_folder("gone", "INBOX", index(1, &[1])).unwrap();
         std::fs::write(dir.0.join(DIR_NAME).join("stray.json.tmp"), b"x").unwrap();
         store.retain_accounts(&["acc-1".to_string()]).unwrap();
@@ -1020,7 +1178,9 @@ mod tests {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
         assert!(store.enabled(), "on by default");
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
         assert!(file(&dir, "acc-1").exists());
 
         store.set_enabled(false).unwrap();
@@ -1028,9 +1188,14 @@ mod tests {
         assert!(!dir.0.join(DIR_NAME).exists());
         assert!(store.handle("acc-1").is_none());
 
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
         store.set_flag(&fr("acc-1", 1), &[1], "seen", true).unwrap();
-        assert!(!dir.0.join(DIR_NAME).exists(), "nothing is written while off");
+        assert!(
+            !dir.0.join(DIR_NAME).exists(),
+            "nothing is written while off"
+        );
         assert_eq!(store.snapshot("acc-1", "INBOX"), None);
         assert_eq!(store.folder("acc-1", "INBOX", 1), None);
 
@@ -1038,7 +1203,9 @@ mod tests {
 
         store.set_enabled(true).unwrap();
         assert!(store.handle("acc-1").is_some());
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
         assert!(file(&dir, "acc-1").exists());
         assert!(CacheStore::new(&dir.0, keys(7)).enabled());
     }
@@ -1048,13 +1215,17 @@ mod tests {
         let dir = TempDir::new();
         let first = CacheStore::new(&dir.0, keys(7));
         let second = CacheStore::new(&dir.0, keys(7));
-        first.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        first
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
 
         // The setting is switched off through the other instance.
         second.set_enabled(false).unwrap();
         assert!(first.enabled(), "the first instance has not noticed yet");
 
-        first.store_folder("acc-1", "INBOX", index(1, &[1, 2])).unwrap();
+        first
+            .store_folder("acc-1", "INBOX", index(1, &[1, 2]))
+            .unwrap();
         first.set_flag(&fr("acc-1", 1), &[1], "seen", true).unwrap();
         assert!(!dir.0.join(DIR_NAME).exists(), "its write was refused");
         assert!(!first.enabled(), "and it now knows the index is off");
@@ -1064,7 +1235,9 @@ mod tests {
     fn no_write_succeeds_after_a_disable_returns_even_with_concurrent_writers() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
         let stop = Arc::new(AtomicBool::new(false));
 
         let writers: Vec<_> = (0..4)
@@ -1074,7 +1247,8 @@ mod tests {
                     let mut round = 0u32;
                     while !stop.load(Ordering::SeqCst) {
                         round += 1;
-                        let _ = store.store_folder(&format!("acc-{n}"), "INBOX", index(1, &[round]));
+                        let _ =
+                            store.store_folder(&format!("acc-{n}"), "INBOX", index(1, &[round]));
                         let _ = store.set_flag(&fr(&format!("acc-{n}"), 1), &[round], "seen", true);
                     }
                 })
@@ -1089,15 +1263,22 @@ mod tests {
         for w in writers {
             w.join().unwrap();
         }
-        assert!(!dir.0.join(DIR_NAME).exists(), "nothing was written after the disable");
+        assert!(
+            !dir.0.join(DIR_NAME).exists(),
+            "nothing was written after the disable"
+        );
     }
 
     #[test]
     fn clear_all_erases_every_account_but_keeps_the_setting() {
         let dir = TempDir::new();
         let store = CacheStore::new(&dir.0, keys(7));
-        store.store_folder("acc-1", "INBOX", index(1, &[1])).unwrap();
-        store.store_folder("acc-2", "INBOX", index(1, &[1])).unwrap();
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
+        store
+            .store_folder("acc-2", "INBOX", index(1, &[1]))
+            .unwrap();
         store.clear_all().unwrap();
         assert!(!dir.0.join(DIR_NAME).exists());
         store.clear_all().unwrap();
@@ -1126,6 +1307,9 @@ mod tests {
         secrets.set(KEY_ENTRY, "not base64!").unwrap();
         let fresh = KeychainKey::new(secrets.clone()).key().unwrap();
         assert_ne!(fresh, key);
-        assert_eq!(decode_key(&secrets.get(KEY_ENTRY).unwrap().unwrap()), Some(fresh));
+        assert_eq!(
+            decode_key(&secrets.get(KEY_ENTRY).unwrap().unwrap()),
+            Some(fresh)
+        );
     }
 }

@@ -7,8 +7,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem};
@@ -78,12 +78,19 @@ impl GeneralSettings {
         let path = dir.join(FILE_NAME);
         let settings = match std::fs::read(&path) {
             Ok(raw) => serde_json::from_slice(&raw).unwrap_or_else(|e| {
-                eprintln!("mindy: using default general settings: {e}");
+                crate::logging::log(
+                    "-",
+                    "general-settings",
+                    &format!("using default general settings: {e}"),
+                );
                 Settings::default()
             }),
             Err(_) => Settings::default(),
         };
-        Self { path, keep_in_tray: AtomicBool::new(settings.keep_in_tray) }
+        Self {
+            path,
+            keep_in_tray: AtomicBool::new(settings.keep_in_tray),
+        }
     }
 
     pub fn keep_in_tray(&self) -> bool {
@@ -109,7 +116,10 @@ impl GeneralSettings {
 pub enum OpenTarget {
     Message(MessageRef),
     #[serde(rename_all = "camelCase")]
-    Folder { account_id: String, folder: String },
+    Folder {
+        account_id: String,
+        folder: String,
+    },
 }
 
 /// Remembers which message each shown notification stands for, so a click
@@ -124,11 +134,18 @@ impl NotificationTargets {
     /// message when there is one, else (a grouped notice) the account's INBOX.
     pub fn register(&self, account_id: &str, message: Option<MessageRef>) -> i32 {
         let mut guard = crate::state::lock(&self.inner);
-        guard.0 = if guard.0 >= i32::MAX - 1 { 1 } else { guard.0 + 1 };
+        guard.0 = if guard.0 >= i32::MAX - 1 {
+            1
+        } else {
+            guard.0 + 1
+        };
         let id = guard.0;
         let target = match message {
             Some(message) => OpenTarget::Message(message),
-            None => OpenTarget::Folder { account_id: account_id.to_string(), folder: "INBOX".into() },
+            None => OpenTarget::Folder {
+                account_id: account_id.to_string(),
+                folder: "INBOX".into(),
+            },
         };
         guard.1.insert(id, target);
         while guard.1.len() > MAX_TARGETS {
@@ -164,7 +181,13 @@ pub fn notification_clicked(app: &AppHandle, id: Option<i32>) {
     show_main(app);
     let target = id.and_then(|id| app.state::<NotificationTargets>().take(id));
     if let Some(target) = target {
-        let _ = app.emit("shell:open-message", target);
+        if let Err(e) = app.emit("shell:open-message", target) {
+            crate::logging::log(
+                "-",
+                "notification",
+                &format!("could not open the clicked message: {e}"),
+            );
+        }
     }
 }
 
@@ -193,7 +216,12 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
                 show_main(tray.app_handle());
             }
         });
@@ -206,7 +234,9 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
 
 /// Re-applies the language to the tray menu and tooltip.
 pub fn refresh_tray(app: &AppHandle) {
-    let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
     let locale = app.state::<Language>().read();
     if let Ok(menu) = build_menu(app, locale) {
         let _ = tray.set_menu(Some(menu));
@@ -238,35 +268,26 @@ pub fn set_keep_in_tray(settings: State<'_, GeneralSettings>, enabled: bool) -> 
 #[tauri::command]
 pub fn set_autostart(app: AppHandle, enabled: bool) -> AppResult<()> {
     let manager = app.autolaunch();
-    let result = if enabled { manager.enable() } else { manager.disable() };
+    let result = if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
     result.map_err(|e| AppError::Storage(e.to_string()))
 }
 
 #[tauri::command]
 pub fn set_tray_unread(app: AppHandle, count: u32) {
-    app.state::<TrayState>().unread.store(count, Ordering::Relaxed);
+    app.state::<TrayState>()
+        .unread
+        .store(count, Ordering::Relaxed);
     refresh_tray(&app);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-shell-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_support::TempDir;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -283,16 +304,31 @@ mod tests {
     #[test]
     fn tooltip_shows_the_unread_total_in_both_languages() {
         assert_eq!(tray_tooltip(0, Locale::En), "Mindy");
-        assert_eq!(tray_tooltip(1, Locale::En), "Mindy \u{2014} 1 unread message");
-        assert_eq!(tray_tooltip(12, Locale::En), "Mindy \u{2014} 12 unread messages");
+        assert_eq!(
+            tray_tooltip(1, Locale::En),
+            "Mindy \u{2014} 1 unread message"
+        );
+        assert_eq!(
+            tray_tooltip(12, Locale::En),
+            "Mindy \u{2014} 12 unread messages"
+        );
         assert_eq!(tray_tooltip(0, Locale::Es419), "Mindy");
-        assert_eq!(tray_tooltip(1, Locale::Es419), "Mindy \u{2014} 1 mensaje sin leer");
-        assert_eq!(tray_tooltip(12, Locale::Es419), "Mindy \u{2014} 12 mensajes sin leer");
+        assert_eq!(
+            tray_tooltip(1, Locale::Es419),
+            "Mindy \u{2014} 1 mensaje sin leer"
+        );
+        assert_eq!(
+            tray_tooltip(12, Locale::Es419),
+            "Mindy \u{2014} 12 mensajes sin leer"
+        );
     }
 
     #[test]
     fn menu_labels_are_localized() {
-        assert_eq!(tray_labels(Locale::Es419), ["Abrir Mindy", "Redactar", "Salir"]);
+        assert_eq!(
+            tray_labels(Locale::Es419),
+            ["Abrir Mindy", "Redactar", "Salir"]
+        );
         assert_eq!(tray_labels(Locale::En), ["Open Mindy", "Compose", "Quit"]);
     }
 
@@ -328,25 +364,45 @@ mod tests {
     #[test]
     fn a_clicked_notification_maps_to_its_message_once() {
         let targets = NotificationTargets::default();
-        let message = MessageRef { account_id: "acc".into(), folder: "INBOX".into(), uid_validity: 7, uid: 42 };
+        let message = MessageRef {
+            account_id: "acc".into(),
+            folder: "INBOX".into(),
+            uid_validity: 7,
+            uid: 42,
+        };
         let one = targets.register("acc", Some(message.clone()));
         let group = targets.register("acc", None);
         assert_ne!(one, group);
         assert_eq!(targets.take(one), Some(OpenTarget::Message(message)));
         assert_eq!(targets.take(one), None);
-        assert_eq!(targets.take(group), Some(OpenTarget::Folder { account_id: "acc".into(), folder: "INBOX".into() }));
+        assert_eq!(
+            targets.take(group),
+            Some(OpenTarget::Folder {
+                account_id: "acc".into(),
+                folder: "INBOX".into()
+            })
+        );
         assert_eq!(targets.take(9999), None);
     }
 
     #[test]
     fn the_open_target_the_interface_receives_names_the_generation_or_only_the_folder() {
-        let message = MessageRef { account_id: "acc".into(), folder: "INBOX".into(), uid_validity: 7, uid: 42 };
+        let message = MessageRef {
+            account_id: "acc".into(),
+            folder: "INBOX".into(),
+            uid_validity: 7,
+            uid: 42,
+        };
         assert_eq!(
             serde_json::to_value(OpenTarget::Message(message)).unwrap(),
             serde_json::json!({ "kind": "message", "accountId": "acc", "folder": "INBOX", "uidValidity": 7, "uid": 42 })
         );
         assert_eq!(
-            serde_json::to_value(OpenTarget::Folder { account_id: "acc".into(), folder: "INBOX".into() }).unwrap(),
+            serde_json::to_value(OpenTarget::Folder {
+                account_id: "acc".into(),
+                folder: "INBOX".into()
+            })
+            .unwrap(),
             serde_json::json!({ "kind": "folder", "accountId": "acc", "folder": "INBOX" })
         );
     }
@@ -354,7 +410,14 @@ mod tests {
     #[test]
     fn only_the_newest_targets_are_remembered() {
         let targets = NotificationTargets::default();
-        let at = |uid: u32| Some(MessageRef { account_id: "acc".into(), folder: "INBOX".into(), uid_validity: 7, uid });
+        let at = |uid: u32| {
+            Some(MessageRef {
+                account_id: "acc".into(),
+                folder: "INBOX".into(),
+                uid_validity: 7,
+                uid,
+            })
+        };
         let first = targets.register("acc", at(1));
         for uid in 2..=(MAX_TARGETS as u32 + 1) {
             targets.register("acc", at(uid));

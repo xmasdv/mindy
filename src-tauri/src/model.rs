@@ -22,6 +22,16 @@ pub struct ServerConfig {
     pub security: Security,
 }
 
+impl ServerConfig {
+    /// The same server with the host's surrounding whitespace removed.
+    pub fn trimmed(self) -> Self {
+        Self {
+            host: self.host.trim().to_string(),
+            ..self
+        }
+    }
+}
+
 /// How Mindy signs in to an account. Secrets never live here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -66,7 +76,11 @@ fn is_zero(n: &u32) -> bool {
 impl Account {
     /// The credential-store key of this account's secret at `version`.
     pub fn secret_key_at(&self, version: u32) -> String {
-        if version == 0 { self.id.clone() } else { format!("{}#v{version}", self.id) }
+        if version == 0 {
+            self.id.clone()
+        } else {
+            format!("{}#v{version}", self.id)
+        }
     }
 
     /// The credential-store key of the active secret.
@@ -113,10 +127,17 @@ impl SpecialFolders {
 
     /// The roles whose manual path is also the manual path of another role, with that path.
     pub fn conflicts(&self) -> Vec<(&'static str, String)> {
-        let chosen: Vec<(&'static str, &str)> = SPECIAL_ROLES.iter().filter_map(|r| self.get(r).map(|p| (*r, p))).collect();
+        let chosen: Vec<(&'static str, &str)> = SPECIAL_ROLES
+            .iter()
+            .filter_map(|r| self.get(r).map(|p| (*r, p)))
+            .collect();
         chosen
             .iter()
-            .filter(|(role, path)| chosen.iter().any(|(other, p)| other != role && same_mailbox(p, path)))
+            .filter(|(role, path)| {
+                chosen
+                    .iter()
+                    .any(|(other, p)| other != role && same_mailbox(p, path))
+            })
             .map(|(role, path)| (*role, (*path).to_owned()))
             .collect()
     }
@@ -126,8 +147,16 @@ impl SpecialFolders {
         match self.conflicts().first() {
             None => Ok(()),
             Some((_, path)) => {
-                let roles: Vec<&str> = self.conflicts().iter().filter(|(_, p)| same_mailbox(p, path)).map(|(r, _)| *r).collect();
-                Err(AppError::Invalid(format!("“{path}” cannot be used for more than one role ({}); choose a different folder for each", roles.join(", "))))
+                let roles: Vec<&str> = self
+                    .conflicts()
+                    .iter()
+                    .filter(|(_, p)| same_mailbox(p, path))
+                    .map(|(r, _)| *r)
+                    .collect();
+                Err(AppError::Invalid(format!(
+                    "“{path}” cannot be used for more than one role ({}); choose a different folder for each",
+                    roles.join(", ")
+                )))
             }
         }
     }
@@ -394,7 +423,11 @@ mod tests {
 
     #[test]
     fn debug_output_hides_the_password() {
-        let server = ServerConfig { host: "h".into(), port: 993, security: Security::Tls };
+        let server = ServerConfig {
+            host: "h".into(),
+            port: 993,
+            security: Security::Tls,
+        };
         let input = NewPasswordAccount {
             display_name: "Ana".into(),
             email: "ana@example.com".into(),

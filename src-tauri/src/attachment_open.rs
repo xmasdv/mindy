@@ -9,13 +9,39 @@ use std::path::{Path, PathBuf};
 use crate::error::{AppError, AppResult};
 
 const RESERVED: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1",
-    "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "COM\u{B9}", "COM\u{B2}", "COM\u{B3}",
-    "LPT\u{B9}", "LPT\u{B2}", "LPT\u{B3}",
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
+    "COM\u{B9}",
+    "COM\u{B2}",
+    "COM\u{B3}",
+    "LPT\u{B9}",
+    "LPT\u{B2}",
+    "LPT\u{B3}",
 ];
 
 /// Shown when a file is not opened because of its type.
-pub const REFUSED_MESSAGE: &str = "Por seguridad, Mindy no abre este tipo de archivo. Guardalo y revisalo antes.";
+pub const REFUSED_MESSAGE: &str =
+    "Por seguridad, Mindy no abre este tipo de archivo. Guardalo y revisalo antes.";
 
 const MAX_NAME: usize = 120;
 
@@ -41,7 +67,11 @@ pub fn sanitize_name(name: &str) -> String {
             c => c,
         })
         .collect();
-    let cleaned = cleaned.trim().trim_end_matches(['.', ' ']).trim_start_matches('.').to_string();
+    let cleaned = cleaned
+        .trim()
+        .trim_end_matches(['.', ' '])
+        .trim_start_matches('.')
+        .to_string();
     if cleaned.is_empty() {
         return "attachment".into();
     }
@@ -50,13 +80,25 @@ pub fn sanitize_name(name: &str) -> String {
         None => (cleaned.as_str(), ""),
     };
     let stem = stem.trim_end_matches(['.', ' ']);
-    let mut stem: String = if stem.is_empty() { "attachment".into() } else { stem.to_string() };
+    let mut stem: String = if stem.is_empty() {
+        "attachment".into()
+    } else {
+        stem.to_string()
+    };
     let ext: String = ext.chars().take(16).collect();
     if stem.chars().count() + ext.chars().count() > MAX_NAME {
-        stem = stem.chars().take(MAX_NAME.saturating_sub(ext.chars().count()).max(1)).collect();
+        stem = stem
+            .chars()
+            .take(MAX_NAME.saturating_sub(ext.chars().count()).max(1))
+            .collect();
     }
     // `CON.txt` is the device CON too: the part before the first dot decides.
-    let device = stem.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let device = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
     if RESERVED.contains(&device.as_str()) {
         stem.insert(0, '_');
     }
@@ -66,7 +108,7 @@ pub fn sanitize_name(name: &str) -> String {
 /// True when the shared classifier ([`crate::attachment_safety::risk`]) rates
 /// either the received name or the staged (sanitized) name as risky.
 pub fn is_dangerous(name: &str) -> bool {
-    use crate::attachment_safety::{risk, Risk};
+    use crate::attachment_safety::{Risk, risk};
     risk(name) != Risk::Safe || risk(&sanitize_name(name)) != Risk::Safe
 }
 
@@ -97,7 +139,10 @@ mod tests {
     #[test]
     fn sanitizes_paths_characters_and_keeps_the_extension() {
         assert_eq!(sanitize_name("..\\..\\evil/report.pdf"), "report.pdf");
-        assert_eq!(sanitize_name("a<b>c:d\"e|f?g*h.docx"), "a_b_c_d_e_f_g_h.docx");
+        assert_eq!(
+            sanitize_name("a<b>c:d\"e|f?g*h.docx"),
+            "a_b_c_d_e_f_g_h.docx"
+        );
         assert_eq!(sanitize_name("  name.txt. . "), "name.txt");
         assert_eq!(sanitize_name(""), "attachment");
         assert_eq!(sanitize_name("..."), "attachment");
@@ -123,10 +168,39 @@ mod tests {
 
     #[test]
     fn refuses_executable_and_script_extensions() {
-        for n in ["a.exe", "A.EXE", "x.msi", "x.bat", "x.cmd", "x.com", "x.scr", "x.ps1", "x.vbs", "x.js", "x.jar", "x.lnk", "x.hta", "doc.pdf.exe", "x.exe. ", "dir\\x.exe", "invoice.exe.", "a.pdf.scr", "x.appref-ms", "x.dll", "m.docm"] {
+        for n in [
+            "a.exe",
+            "A.EXE",
+            "x.msi",
+            "x.bat",
+            "x.cmd",
+            "x.com",
+            "x.scr",
+            "x.ps1",
+            "x.vbs",
+            "x.js",
+            "x.jar",
+            "x.lnk",
+            "x.hta",
+            "doc.pdf.exe",
+            "x.exe. ",
+            "dir\\x.exe",
+            "invoice.exe.",
+            "a.pdf.scr",
+            "x.appref-ms",
+            "x.dll",
+            "m.docm",
+        ] {
             assert!(is_dangerous(n), "{n}");
         }
-        for n in ["a.pdf", "photo.jpg", "notes", "archive.zip", "x.json", "exe"] {
+        for n in [
+            "a.pdf",
+            "photo.jpg",
+            "notes",
+            "archive.zip",
+            "x.json",
+            "exe",
+        ] {
             assert!(!is_dangerous(n), "{n}");
         }
     }

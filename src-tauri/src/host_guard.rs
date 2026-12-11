@@ -63,7 +63,11 @@ fn classify_error(error: &AppError) -> Outcome {
     match error {
         AppError::Network(text) => {
             let text = text.to_lowercase();
-            if text.contains(NO_ANSWER) || text.contains("stopped answering") || text.contains("timed out") || text.contains("properly respond") {
+            if text.contains(NO_ANSWER)
+                || text.contains("stopped answering")
+                || text.contains("timed out")
+                || text.contains("properly respond")
+            {
                 Outcome::NoAnswer
             } else if text.contains("refused") || text.contains("aborted") {
                 Outcome::Refused
@@ -100,7 +104,11 @@ impl HostGuard {
         let now = Instant::now();
         let mut hosts = crate::state::lock(&self.hosts);
         let host = hosts.entry(key.to_string()).or_default();
-        while host.started.front().is_some_and(|t| now.duration_since(*t) >= WINDOW) {
+        while host
+            .started
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= WINDOW)
+        {
             host.started.pop_front();
         }
         if let Some(until) = host.blocked_until.filter(|u| *u > now) {
@@ -108,19 +116,31 @@ impl HostGuard {
             return Err(if host.timeouts >= TIMEOUTS_BEFORE_WARNING {
                 AppError::HostUnresponsive { wait }
             } else {
-                AppError::HostPaused { host: label.to_string(), minutes: minutes(wait), wait }
+                AppError::HostPaused {
+                    host: label.to_string(),
+                    minutes: minutes(wait),
+                    wait,
+                }
             });
         }
         if host.started.len() >= MAX_CONNECTS_PER_WINDOW {
             let wait = (*host.started.front().unwrap() + WINDOW) - now;
             if !host.budget_logged {
                 host.budget_logged = true;
-                crate::logging::log(label, "host", &format!(
-                    "connection budget used up ({MAX_CONNECTS_PER_WINDOW} per hour); pausing new connections for {} min",
-                    minutes(wait)
-                ));
+                crate::logging::log(
+                    label,
+                    "host",
+                    &format!(
+                        "connection budget used up ({MAX_CONNECTS_PER_WINDOW} per hour); pausing new connections for {} min",
+                        minutes(wait)
+                    ),
+                );
             }
-            return Err(AppError::HostPaused { host: label.to_string(), minutes: minutes(wait), wait });
+            return Err(AppError::HostPaused {
+                host: label.to_string(),
+                minutes: minutes(wait),
+                wait,
+            });
         }
         host.budget_logged = false;
         host.started.push_back(now);
@@ -142,15 +162,27 @@ impl HostGuard {
             }
             Outcome::NoAnswer | Outcome::Refused => {
                 host.failures = host.failures.saturating_add(1);
-                host.timeouts = if outcome == Outcome::NoAnswer { host.timeouts + 1 } else { 0 };
+                host.timeouts = if outcome == Outcome::NoAnswer {
+                    host.timeouts + 1
+                } else {
+                    0
+                };
                 let wait = BACKOFF[(host.failures as usize - 1).min(BACKOFF.len() - 1)];
                 host.blocked_until = Some(now + wait);
                 // Once per pause, not once per attempt.
-                crate::logging::log(label, "host", &format!(
-                    "{}; pausing all connections to this server for {} min",
-                    if outcome == Outcome::NoAnswer { "no answer" } else { "connection refused" },
-                    minutes(wait)
-                ));
+                crate::logging::log(
+                    label,
+                    "host",
+                    &format!(
+                        "{}; pausing all connections to this server for {} min",
+                        if outcome == Outcome::NoAnswer {
+                            "no answer"
+                        } else {
+                            "connection refused"
+                        },
+                        minutes(wait)
+                    ),
+                );
             }
         }
     }
@@ -173,9 +205,13 @@ impl HostGuard {
     /// The error to show for a failed attempt: after repeated timeouts it
     /// is the firewall warning, otherwise the original error.
     pub fn explain(&self, key: &str, error: AppError) -> AppError {
-        let timeouts = crate::state::lock(&self.hosts).get(key).map_or(0, |h| h.timeouts);
+        let timeouts = crate::state::lock(&self.hosts)
+            .get(key)
+            .map_or(0, |h| h.timeouts);
         if timeouts >= TIMEOUTS_BEFORE_WARNING && classify_error(&error) == Outcome::NoAnswer {
-            AppError::HostUnresponsive { wait: self.wait(key).unwrap_or_default() }
+            AppError::HostUnresponsive {
+                wait: self.wait(key).unwrap_or_default(),
+            }
         } else {
             error
         }
@@ -209,7 +245,10 @@ mod tests {
 
     impl Server {
         fn new(script: Vec<AppResult<()>>) -> Self {
-            Self { script: Mutex::new(script.into()), connects: Cell::new(0) }
+            Self {
+                script: Mutex::new(script.into()),
+                connects: Cell::new(0),
+            }
         }
         async fn connect(&self, guard: &HostGuard, key: &str) -> AppResult<()> {
             guard
@@ -244,7 +283,10 @@ mod tests {
         // Typed, not text: the interface words it in its own language from the kind and detail.
         assert_eq!(err.kind(), crate::error::ErrorKind::HostPaused);
         assert_eq!(err.detail().as_deref(), Some("mail.example.com"));
-        assert!(matches!(err, AppError::HostPaused { minutes: 1, .. }), "{err:?}");
+        assert!(
+            matches!(err, AppError::HostPaused { minutes: 1, .. }),
+            "{err:?}"
+        );
         assert_eq!(err.retry_after(), Some(Duration::from_secs(60)));
         // Another host is unaffected.
         assert!(server.connect(&guard, "5.6.7.8").await.is_ok());
@@ -260,7 +302,10 @@ mod tests {
         let guard = HostGuard::default();
         let server = Server::new(vec![refused()]);
         assert!(server.connect(&guard, "h").await.is_err());
-        assert!(matches!(server.connect(&guard, "h").await, Err(AppError::HostPaused { .. })));
+        assert!(matches!(
+            server.connect(&guard, "h").await,
+            Err(AppError::HostPaused { .. })
+        ));
         assert_eq!(server.connects.get(), 1);
     }
 
@@ -271,7 +316,10 @@ mod tests {
         let _ = server.connect(&guard, "h").await;
         advance(Duration::from_secs(61)).await;
         guard.acquire("h", "x").unwrap(); // the probe, still running
-        assert!(matches!(guard.acquire("h", "x"), Err(AppError::HostPaused { .. })));
+        assert!(matches!(
+            guard.acquire("h", "x"),
+            Err(AppError::HostPaused { .. })
+        ));
     }
 
     #[tokio::test(start_paused = true)]
@@ -324,7 +372,10 @@ mod tests {
         assert_eq!(server.connects.get() as usize, MAX_CONNECTS_PER_WINDOW);
         // The oldest connection is 30 min old, so 30 min remain.
         assert_eq!(err.kind(), crate::error::ErrorKind::HostPaused);
-        assert!(matches!(err, AppError::HostPaused { minutes: 30, .. }), "{err:?}");
+        assert!(
+            matches!(err, AppError::HostPaused { minutes: 30, .. }),
+            "{err:?}"
+        );
         assert_eq!(err.detail().as_deref(), Some("mail.example.com"));
         // Still exhausted shortly before the oldest slot expires.
         advance(Duration::from_secs(29 * 60)).await;
@@ -343,15 +394,29 @@ mod tests {
             guard.acquire("h", "x").unwrap(); // account A: watcher reconnects
             guard.acquire("h", "x").unwrap(); // account B
         }
-        assert!(matches!(guard.acquire("h", "x"), Err(AppError::HostPaused { .. })));
+        assert!(matches!(
+            guard.acquire("h", "x"),
+            Err(AppError::HostPaused { .. })
+        ));
         assert!(guard.acquire("other", "y").is_ok());
     }
 
     #[test]
     fn server_answers_that_are_not_connect_failures_do_not_back_off() {
-        assert_eq!(classify::<()>(&Err(AppError::Auth("bad password".into()))), Outcome::Reached);
-        assert_eq!(classify::<()>(&Err(AppError::Network("connection lost".into()))), Outcome::Reached);
+        assert_eq!(
+            classify::<()>(&Err(AppError::Auth("bad password".into()))),
+            Outcome::Reached
+        );
+        assert_eq!(
+            classify::<()>(&Err(AppError::Network("connection lost".into()))),
+            Outcome::Reached
+        );
         assert_eq!(classify::<()>(&Ok(())), Outcome::Reached);
-        assert_eq!(classify::<()>(&Err(AppError::Network("the server stopped answering (connect)".into()))), Outcome::NoAnswer);
+        assert_eq!(
+            classify::<()>(&Err(AppError::Network(
+                "the server stopped answering (connect)".into()
+            ))),
+            Outcome::NoAnswer
+        );
     }
 }

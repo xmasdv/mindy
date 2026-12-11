@@ -1,0 +1,226 @@
+//! Accounts: sign-in, editing, ordering and removal.
+
+use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
+
+use super::GMAIL_IMAP_HOST;
+use crate::cache::CacheStore;
+use crate::error::{AppError, AppResult};
+use crate::identities::IdentityStore;
+use crate::imap::Credential;
+use crate::model::{
+    Account, AccountUpdate, AuthMethod, NewPasswordAccount, Security, ServerConfig,
+};
+use crate::oauth::{self, GoogleClient};
+use crate::rules::RuleStore;
+use crate::signatures::SignatureStore;
+use crate::state::AppState;
+use crate::watch::Watchers;
+
+#[tauri::command]
+pub async fn list_accounts(state: State<'_, AppState>) -> AppResult<Vec<Account>> {
+    Ok(state.accounts().await)
+}
+
+#[tauri::command]
+pub fn google_sign_in_available() -> bool {
+    GoogleClient::from_env().is_ok()
+}
+
+/// Looks up IMAP/SMTP settings for an address. Sends no credentials.
+#[tauri::command]
+pub async fn discover_mail_settings(
+    email: String,
+) -> AppResult<Option<crate::autodiscover::Discovered>> {
+    crate::autodiscover::discover(&email).await
+}
+
+#[tauri::command]
+pub async fn add_password_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
+    input: NewPasswordAccount,
+) -> AppResult<Account> {
+    let email = input.email.trim().to_string();
+    let account = Account {
+        id: uuid::Uuid::new_v4().to_string(),
+        display_name: input.display_name.trim().to_string(),
+        username: input
+            .username
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+            .unwrap_or(&email)
+            .to_string(),
+        email,
+        imap: input.imap.trimmed(),
+        smtp: input.smtp.trimmed(),
+        auth: AuthMethod::Password,
+        check_minutes: None,
+        special_folders: Default::default(),
+        credential_version: 0,
+    };
+    crate::store::validate_new(&state.accounts().await, &account)?;
+    if input.password.is_empty() {
+        return Err(AppError::Invalid("Password is required".into()));
+    }
+    // Sign in before saving anything, so only working accounts are kept.
+    let session = state
+        .connect_with(&account, &Credential::Password(input.password.clone()))
+        .await?;
+    state.add_account(account.clone(), &input.password).await?;
+    state.cache_session(&account.id, session).await;
+    watchers.start(&app, &account.id);
+    Ok(account)
+}
+
+#[tauri::command]
+pub async fn add_google_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
+    login_hint: Option<String>,
+) -> AppResult<Account> {
+    let client = GoogleClient::from_env()?;
+    let hint = login_hint
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty());
+    let signed_in = oauth::sign_in(&client, hint, |url| {
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| AppError::Auth(format!("Could not open the browser: {e}")))
+    })
+    .await?;
+
+    let account = Account {
+        id: uuid::Uuid::new_v4().to_string(),
+        display_name: signed_in
+            .name
+            .clone()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| signed_in.email.clone()),
+        email: signed_in.email.clone(),
+        username: signed_in.email.clone(),
+        imap: ServerConfig {
+            host: GMAIL_IMAP_HOST.into(),
+            port: 993,
+            security: Security::Tls,
+        },
+        smtp: ServerConfig {
+            host: "smtp.gmail.com".into(),
+            port: 465,
+            security: Security::Tls,
+        },
+        auth: AuthMethod::GoogleOauth,
+        check_minutes: None,
+        special_folders: Default::default(),
+        credential_version: 0,
+    };
+    crate::store::validate_new(&state.accounts().await, &account)?;
+    let session = state
+        .connect_with(
+            &account,
+            &Credential::Bearer(signed_in.access.token.clone()),
+        )
+        .await?;
+    state
+        .add_account(account.clone(), &signed_in.refresh_token)
+        .await?;
+    state.cache_token(&account.id, signed_in.access).await;
+    state.cache_session(&account.id, session).await;
+    watchers.start(&app, &account.id);
+    Ok(account)
+}
+
+/// Chooses how often an account looks for new mail (`None` = automatic,
+/// instant) and restarts its watcher so the change applies immediately.
+#[tauri::command]
+pub async fn set_check_interval(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
+    account_id: String,
+    minutes: Option<u32>,
+) -> AppResult<()> {
+    state.set_check_minutes(&account_id, minutes).await?;
+    watchers.start(&app, &account_id);
+    Ok(())
+}
+
+/// Edits an account. A changed server, username or password is tested with a
+/// real sign-in before anything is saved; the account's watcher then restarts
+/// and its cached sessions are dropped so the new settings take effect.
+#[tauri::command]
+pub async fn update_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
+    input: AccountUpdate,
+) -> AppResult<Account> {
+    let st: &AppState = &state;
+    let password_given = input.password.as_deref().is_some_and(|p| !p.is_empty());
+    let account = st
+        .update_account(input, |before, account, credential| async move {
+            let mut session = st.connect_with(&account, &credential).await?;
+            let _ = session.logout().await;
+            if crate::store::needs_smtp_test(&before, &account, password_given) {
+                crate::smtp::test_connection(&account, &credential).await?;
+            }
+            Ok(())
+        })
+        .await?;
+    watchers.start(&app, &account.id);
+    Ok(account)
+}
+
+/// Saves the order of the accounts (sidebar, unified lists, pickers).
+#[tauri::command]
+pub async fn reorder_accounts(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> AppResult<Vec<Account>> {
+    state.reorder_accounts(&ids).await
+}
+
+#[tauri::command]
+pub async fn remove_account(
+    state: State<'_, AppState>,
+    signatures: State<'_, SignatureStore>,
+    identities: State<'_, IdentityStore>,
+    rules: State<'_, RuleStore>,
+    watchers: State<'_, Watchers>,
+    cache: State<'_, CacheStore>,
+    account_id: String,
+) -> AppResult<()> {
+    state.remove_account(&account_id).await?;
+    watchers.stop(&account_id);
+    if let Err(e) = rules.forget_account(&account_id) {
+        crate::logging::log(
+            &account_id,
+            "remove-account",
+            &format!("could not clear account rules: {e}"),
+        );
+    }
+    if let Err(e) = signatures.forget_account(&account_id) {
+        // The account is already gone; a stale default is harmless.
+        crate::logging::log(
+            &account_id,
+            "remove-account",
+            &format!("could not clear the signature default: {e}"),
+        );
+    }
+    if let Err(e) = identities.forget_account(&account_id) {
+        crate::logging::log(
+            &account_id,
+            "remove-account",
+            &format!("could not clear account identities: {e}"),
+        );
+    }
+    // The account is already gone; only the leftover index file is reported.
+    cache.remove_account(&account_id).map_err(|e| {
+        crate::logging::log(&account_id, "remove-account", &e.to_string());
+        AppError::Storage(format!("The account was removed, but {e}"))
+    })
+}

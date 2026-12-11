@@ -24,7 +24,12 @@ pub fn init(dir: &Path) {
 /// One log line: timestamp, account id, stage and error on a single line.
 pub fn format_line(timestamp: &str, account_id: &str, stage: &str, error: &str) -> String {
     let flat = |s: &str| s.replace(['\r', '\n'], " ");
-    format!("{timestamp} [{}] {}: {}\n", flat(account_id), flat(stage), flat(error))
+    format!(
+        "{timestamp} [{}] {}: {}\n",
+        flat(account_id),
+        flat(stage),
+        flat(error)
+    )
 }
 
 /// Appends `line` to `dir/mindy.log`, rotating first when the cap would be passed.
@@ -35,7 +40,10 @@ pub fn append(dir: &Path, line: &str, max_bytes: u64) -> std::io::Result<()> {
     if size > 0 && size + line.len() as u64 > max_bytes {
         std::fs::rename(&path, dir.join(OLD_NAME))?;
     }
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
     file.write_all(line.as_bytes())
 }
 

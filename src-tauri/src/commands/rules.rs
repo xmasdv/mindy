@@ -8,19 +8,32 @@ use crate::rules::{ApplyResult, Rule, RuleEnv, RuleList, RuleStore};
 use crate::state::AppState;
 
 #[tauri::command]
-pub async fn list_rules(state: State<'_, AppState>, store: State<'_, RuleStore>, account_id: String) -> AppResult<RuleList> {
+pub async fn list_rules(
+    state: State<'_, AppState>,
+    store: State<'_, RuleStore>,
+    account_id: String,
+) -> AppResult<RuleList> {
     state.account(&account_id).await?;
     store.list_all(&account_id)
 }
 
 #[tauri::command]
-pub async fn save_rule(state: State<'_, AppState>, store: State<'_, RuleStore>, rule: Rule) -> AppResult<Rule> {
+pub async fn save_rule(
+    state: State<'_, AppState>,
+    store: State<'_, RuleStore>,
+    rule: Rule,
+) -> AppResult<Rule> {
     state.account(&rule.account_id).await?;
     store.save(rule)
 }
 
 #[tauri::command]
-pub async fn delete_rule(state: State<'_, AppState>, store: State<'_, RuleStore>, account_id: String, id: String) -> AppResult<()> {
+pub async fn delete_rule(
+    state: State<'_, AppState>,
+    store: State<'_, RuleStore>,
+    account_id: String,
+    id: String,
+) -> AppResult<()> {
     state.account(&account_id).await?;
     store.delete(&account_id, &id)
 }
@@ -51,7 +64,11 @@ pub async fn apply_rule_now(
             let rule = rule.clone();
             let (lock, mapping) = (lock.clone(), mapping.clone());
             Box::pin(async move {
-                let env = RuleEnv { account_id: &rule.account_id, lock: &lock, mapping: &mapping };
+                let env = RuleEnv {
+                    account_id: &rule.account_id,
+                    lock: &lock,
+                    mapping: &mapping,
+                };
                 crate::rules::apply_now(s, &env, &rule).await
             })
         })

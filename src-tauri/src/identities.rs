@@ -35,7 +35,9 @@ pub fn validate(identity: &Identity) -> AppResult<()> {
 }
 
 fn address(value: &str, error: &str) -> AppResult<()> {
-    if value.is_empty() || value != value.trim() || value.chars().any(char::is_control)
+    if value.is_empty()
+        || value != value.trim()
+        || value.chars().any(char::is_control)
         || value.parse::<lettre::Address>().is_err()
     {
         return Err(AppError::Invalid(error.into()));
@@ -56,7 +58,10 @@ pub struct IdentityStore {
 
 impl IdentityStore {
     pub fn new(dir: &Path) -> Self {
-        Self { path: dir.join(FILE_NAME), lock: Mutex::new(()) }
+        Self {
+            path: dir.join(FILE_NAME),
+            lock: Mutex::new(()),
+        }
     }
 
     fn read(&self) -> AppResult<Data> {
@@ -82,7 +87,10 @@ impl IdentityStore {
     /// Resolve only within the sending account and revalidate persisted values.
     pub fn resolve(&self, account_id: &str, id: Option<&str>) -> AppResult<Option<Identity>> {
         let Some(id) = id else { return Ok(None) };
-        let identity = self.list(account_id)?.into_iter().find(|identity| identity.id == id)
+        let identity = self
+            .list(account_id)?
+            .into_iter()
+            .find(|identity| identity.id == id)
             .ok_or_else(|| AppError::Invalid("Identity not found".into()))?;
         validate(&identity)?;
         Ok(Some(identity))
@@ -91,7 +99,10 @@ impl IdentityStore {
     pub fn save(&self, account_id: &str, mut identity: Identity) -> AppResult<Identity> {
         identity.display_name = identity.display_name.trim().to_string();
         identity.email = identity.email.trim().to_string();
-        identity.reply_to = identity.reply_to.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        identity.reply_to = identity
+            .reply_to
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         validate(&identity)?;
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut data = self.read()?;
@@ -100,7 +111,9 @@ impl IdentityStore {
             identity.id = uuid::Uuid::new_v4().to_string();
             identities.push(identity.clone());
         } else {
-            let existing = identities.iter_mut().find(|i| i.id == identity.id)
+            let existing = identities
+                .iter_mut()
+                .find(|i| i.id == identity.id)
                 .ok_or_else(|| AppError::Invalid("Identity not found".into()))?;
             *existing = identity.clone();
         }
@@ -111,19 +124,27 @@ impl IdentityStore {
     pub fn delete(&self, account_id: &str, id: &str) -> AppResult<()> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut data = self.read()?;
-        let identities = data.accounts.get_mut(account_id)
+        let identities = data
+            .accounts
+            .get_mut(account_id)
             .ok_or_else(|| AppError::Invalid("Identity not found".into()))?;
-        let index = identities.iter().position(|i| i.id == id)
+        let index = identities
+            .iter()
+            .position(|i| i.id == id)
             .ok_or_else(|| AppError::Invalid("Identity not found".into()))?;
         identities.remove(index);
-        if identities.is_empty() { data.accounts.remove(account_id); }
+        if identities.is_empty() {
+            data.accounts.remove(account_id);
+        }
         self.write(&data)
     }
 
     pub fn forget_account(&self, account_id: &str) -> AppResult<()> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut data = self.read()?;
-        if data.accounts.remove(account_id).is_some() { self.write(&data)?; }
+        if data.accounts.remove(account_id).is_some() {
+            self.write(&data)?;
+        }
         Ok(())
     }
 }
@@ -135,16 +156,24 @@ mod tests {
     struct TempDir(PathBuf);
     impl TempDir {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!("mindy-identities-{}", uuid::Uuid::new_v4()));
+            let path =
+                std::env::temp_dir().join(format!("mindy-identities-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&path).unwrap();
             Self(path)
         }
     }
     impl Drop for TempDir {
-        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
     fn identity() -> Identity {
-        Identity { id: String::new(), display_name: "Work".into(), email: "alias@example.test".into(), reply_to: Some("reply@example.test".into()) }
+        Identity {
+            id: String::new(),
+            display_name: "Work".into(),
+            email: "alias@example.test".into(),
+            reply_to: Some("reply@example.test".into()),
+        }
     }
 
     #[test]
@@ -152,12 +181,24 @@ mod tests {
         let dir = TempDir::new();
         let store = IdentityStore::new(&dir.0);
         let saved = store.save("a", identity()).unwrap();
-        assert_eq!(IdentityStore::new(&dir.0).list("a").unwrap(), vec![saved.clone()]);
+        assert_eq!(
+            IdentityStore::new(&dir.0).list("a").unwrap(),
+            vec![saved.clone()]
+        );
         assert!(store.list("b").unwrap().is_empty());
-        assert_eq!(store.resolve("a", Some(&saved.id)).unwrap(), Some(saved.clone()));
+        assert_eq!(
+            store.resolve("a", Some(&saved.id)).unwrap(),
+            Some(saved.clone())
+        );
         assert_eq!(store.resolve("a", None).unwrap(), None);
-        assert_eq!(store.resolve("b", Some(&saved.id)).unwrap_err().to_string(), "Identity not found");
-        assert_eq!(store.resolve("a", Some("missing")).unwrap_err().to_string(), "Identity not found");
+        assert_eq!(
+            store.resolve("b", Some(&saved.id)).unwrap_err().to_string(),
+            "Identity not found"
+        );
+        assert_eq!(
+            store.resolve("a", Some("missing")).unwrap_err().to_string(),
+            "Identity not found"
+        );
         assert!(store.delete("b", &saved.id).is_err());
         store.delete("a", &saved.id).unwrap();
         assert!(store.list("a").unwrap().is_empty());

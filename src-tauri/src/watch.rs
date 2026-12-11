@@ -5,8 +5,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use async_imap::extensions::idle::IdleResponse;
 use async_imap::Session;
+use async_imap::extensions::idle::IdleResponse;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
@@ -35,7 +35,8 @@ pub fn backoff_delay(attempt: u32) -> Duration {
 /// until the pause ends, but at most [`BUDGET_POLL`] (10 minutes), the way
 /// interval-mode watchers poll.
 pub fn pause_delay(wait: Duration) -> Duration {
-    wait.min(crate::host_guard::BUDGET_POLL).max(Duration::from_secs(1))
+    wait.min(crate::host_guard::BUDGET_POLL)
+        .max(Duration::from_secs(1))
 }
 
 /// The UIDs above `last_seen`, ascending and without repeats. A UID FETCH of
@@ -87,7 +88,12 @@ struct Timing {
     done: Duration,
 }
 
-const TIMING: Timing = Timing { op: OP_TIMEOUT, idle: IDLE_REISSUE, poll: POLL_INTERVAL, done: DONE_TIMEOUT };
+const TIMING: Timing = Timing {
+    op: OP_TIMEOUT,
+    idle: IDLE_REISSUE,
+    poll: POLL_INTERVAL,
+    done: DONE_TIMEOUT,
+};
 
 /// Fails with a connection error when `fut` does not finish within `limit`,
 /// so a hung server leads to a reconnect instead of a stuck watcher.
@@ -103,7 +109,9 @@ async fn bounded<T, E: Into<AppError>>(
             Err(AppError::Network(text)) => AppError::Network(format!("{text} ({stage})")),
             Err(other) => other,
         }),
-        Err(_) => Err(AppError::Network(format!("the server stopped answering ({stage})"))),
+        Err(_) => Err(AppError::Network(format!(
+            "the server stopped answering ({stage})"
+        ))),
     }
 }
 
@@ -152,10 +160,19 @@ impl Triage for StoreTriage {
         // Junk resolves with the account's manual special-folder mapping, like the interface.
         let mapping = {
             let state = self.app.state::<crate::state::AppState>();
-            state.account(&self.account_id).await.map(|a| a.special_folders).unwrap_or_default()
+            state
+                .account(&self.account_id)
+                .await
+                .map(|a| a.special_folders)
+                .unwrap_or_default()
         };
-        let env = crate::rules::RuleEnv { account_id: &self.account_id, lock: &lock, mapping: &mapping };
-        let (remaining, errors) = crate::rules::apply_new(session, &env, &rules, fresh, validity, progress).await;
+        let env = crate::rules::RuleEnv {
+            account_id: &self.account_id,
+            lock: &lock,
+            mapping: &mapping,
+        };
+        let (remaining, errors) =
+            crate::rules::apply_new(session, &env, &rules, fresh, validity, progress).await;
         for error in errors {
             crate::logging::log(&self.account_id, "rules", &error);
         }
@@ -163,8 +180,16 @@ impl Triage for StoreTriage {
     }
 
     fn failed(&self, error: &AppError, announce: bool) {
-        let what = if announce { "announcing the untouched mail" } else { "the batch stays pending and is retried" };
-        crate::logging::log(&self.account_id, "rules", &format!("rules did not finish; {what}: {error}"));
+        let what = if announce {
+            "announcing the untouched mail"
+        } else {
+            "the batch stays pending and is retried"
+        };
+        crate::logging::log(
+            &self.account_id,
+            "rules",
+            &format!("rules did not finish; {what}: {error}"),
+        );
     }
 }
 
@@ -189,7 +214,10 @@ async fn triaged<S: Stream, R: Triage>(
 ) -> (Option<Vec<NewMessage>>, Option<AppError>) {
     let batch = fresh.clone();
     let progress = Progress::default();
-    let outcome = bounded(limit, "rules", async { Ok::<_, AppError>(triage.triage(session, validity, fresh, &progress).await) }).await;
+    let outcome = bounded(limit, "rules", async {
+        Ok::<_, AppError>(triage.triage(session, validity, fresh, &progress).await)
+    })
+    .await;
     match outcome {
         Ok(remaining) => {
             *retries = 0;
@@ -204,7 +232,15 @@ async fn triaged<S: Stream, R: Triage>(
             }
             *retries = 0;
             let gone = progress.gone();
-            (Some(batch.into_iter().filter(|m| !gone.contains(&m.uid)).collect()), Some(e))
+            (
+                Some(
+                    batch
+                        .into_iter()
+                        .filter(|m| !gone.contains(&m.uid))
+                        .collect(),
+                ),
+                Some(e),
+            )
         }
     }
 }
@@ -235,7 +271,20 @@ fn emit_status(app: &AppHandle, account_id: &str, state: WatchState) {
         WatchState::Idle => ("idle", None),
         WatchState::Error(e) => ("error", Some(e)),
     };
-    let _ = app.emit("watcher:status", StatusEvent { account_id: account_id.to_string(), state, error });
+    if let Err(e) = app.emit(
+        "watcher:status",
+        StatusEvent {
+            account_id: account_id.to_string(),
+            state,
+            error,
+        },
+    ) {
+        crate::logging::log(
+            account_id,
+            "watcher",
+            &format!("could not tell the interface: {e}"),
+        );
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -263,7 +312,10 @@ pub struct Watchers {
 
 impl Default for Watchers {
     fn default() -> Self {
-        Self { running: Mutex::default(), wake: Arc::new(watch::channel(0u64).0) }
+        Self {
+            running: Mutex::default(),
+            wake: Arc::new(watch::channel(0u64).0),
+        }
     }
 }
 
@@ -307,7 +359,9 @@ impl Watchers {
     /// watcher checks at once instead of waiting for its timers.
     pub fn watch_clock(&self) {
         let wake = self.wake.clone();
-        tauri::async_runtime::spawn(clock_watch(CLOCK_TICK, SystemTime::now, move || bump(&wake)));
+        tauri::async_runtime::spawn(clock_watch(CLOCK_TICK, SystemTime::now, move || {
+            bump(&wake)
+        }));
     }
 }
 
@@ -318,7 +372,9 @@ pub const CLOCK_TICK: Duration = Duration::from_secs(30);
 /// the computer was suspended (or the clock was set forward). A clock set
 /// backwards is not a resume.
 pub fn clock_jumped(previous: SystemTime, now: SystemTime, tick: Duration) -> bool {
-    now.duration_since(previous).map(|elapsed| elapsed > tick * 2).unwrap_or(false)
+    now.duration_since(previous)
+        .map(|elapsed| elapsed > tick * 2)
+        .unwrap_or(false)
 }
 
 /// Sleeps `tick` at a time and calls `on_jump` whenever the wall clock
@@ -365,7 +421,9 @@ impl IdleLearner {
     pub fn record_drop(&mut self, elapsed: Duration) -> bool {
         self.consecutive_drops = self.consecutive_drops.saturating_add(1);
         self.dropped = true;
-        let Some(previous) = self.last_drop.replace(elapsed) else { return false };
+        let Some(previous) = self.last_drop.replace(elapsed) else {
+            return false;
+        };
         let (short, long) = (previous.min(elapsed), previous.max(elapsed));
         if long.is_zero() || (long - short).as_secs_f64() > DROP_TOLERANCE * long.as_secs_f64() {
             return false;
@@ -422,7 +480,12 @@ async fn wait_for_next_check(
 /// Keeps one account watched until it is cancelled or removed, reconnecting
 /// with exponential backoff after every failure. Depending on the account's
 /// setting it holds an IDLE connection or checks every few minutes.
-async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<bool>, mut wake: watch::Receiver<u64>) {
+async fn run(
+    app: AppHandle,
+    account_id: String,
+    mut cancel: watch::Receiver<bool>,
+    mut wake: watch::Receiver<u64>,
+) {
     let mut attempt = 0u32;
     let mut last_seen: Option<u32> = None;
     let mut validity: Option<u32> = None;
@@ -437,18 +500,32 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
             Ok(account) => account,
             Err(_) => return, // the account was removed
         };
-        let every = account.check_minutes.map(|m| Duration::from_secs(u64::from(m) * 60));
+        let every = account
+            .check_minutes
+            .map(|m| Duration::from_secs(u64::from(m) * 60));
         let renew_before = learner.renew();
         let result = {
             let mut on_new = |fresh: Vec<NewMessage>| {
                 announce_new(&app, &account, fresh);
-                let _ = app.emit(
+                if let Err(e) = app.emit(
                     "mail:changed",
-                    ChangedEvent { account_id: account.id.clone(), folder: INBOX.to_string() },
-                );
+                    ChangedEvent {
+                        account_id: account.id.clone(),
+                        folder: INBOX.to_string(),
+                    },
+                ) {
+                    crate::logging::log(
+                        &account.id,
+                        "watcher",
+                        &format!("could not tell the interface: {e}"),
+                    );
+                }
             };
             let mut on_state = |state: WatchState| emit_status(&app, &account.id, state);
-            let triage = StoreTriage { app: app.clone(), account_id: account.id.clone() };
+            let triage = StoreTriage {
+                app: app.clone(),
+                account_id: account.id.clone(),
+            };
             async {
                 let session = bounded(TIMING.op, "connect", app.state::<AppState>().connect(&account)).await?;
                 if every.is_some() {
@@ -482,7 +559,10 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
                 crate::logging::log(
                     &account.id,
                     "watch",
-                    &format!("the server closes idle connections; renewing IDLE every {} s", renew.as_secs()),
+                    &format!(
+                        "the server closes idle connections; renewing IDLE every {} s",
+                        renew.as_secs()
+                    ),
                 );
             }
         }
@@ -491,7 +571,9 @@ async fn run(app: AppHandle, account_id: String, mut cancel: watch::Receiver<boo
             Ok(Flow::Checked) => {
                 attempt = 0;
                 emit_status(&app, &account.id, WatchState::Connected);
-                if !wait_for_next_check(every.unwrap_or(POLL_INTERVAL), &mut cancel, &mut wake).await {
+                if !wait_for_next_check(every.unwrap_or(POLL_INTERVAL), &mut cancel, &mut wake)
+                    .await
+                {
                     return;
                 }
                 continue;
@@ -577,10 +659,16 @@ where
     N: FnMut(Vec<NewMessage>),
 {
     let (last, observed) = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
-    let fresh = bounded(timing.op, "fetch", imap::fetch_new(&mut session, last, observed)).await?;
+    let fresh = bounded(
+        timing.op,
+        "fetch",
+        imap::fetch_new(&mut session, last, observed),
+    )
+    .await?;
     if let Some(newest) = fresh.last().map(|m| m.uid) {
         // The cursor moves only once the batch is triaged and announced.
-        let (shown, failure) = triaged(triage, &mut session, *validity, fresh, timing.op, retries).await;
+        let (shown, failure) =
+            triaged(triage, &mut session, *validity, fresh, timing.op, retries).await;
         if let Some(shown) = shown {
             on_new(shown);
             *last_seen = Some(newest);
@@ -628,7 +716,9 @@ where
     N: FnMut(Vec<NewMessage>),
     T: FnMut(WatchState),
 {
-    let can_idle = bounded(timing.op, "capability", session.capabilities()).await?.has_str("IDLE");
+    let can_idle = bounded(timing.op, "capability", session.capabilities())
+        .await?
+        .has_str("IDLE");
     // Existing mail never notifies; after a reconnect, mail that arrived in
     // the meantime does.
     let (mut last, observed) = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
@@ -639,10 +729,16 @@ where
     loop {
         // Always fetch after a wait: a timeout, or an EXISTS that arrived
         // before IDLE started or while it was ending, must not be missed.
-        let fresh = bounded(timing.op, "fetch", imap::fetch_new(&mut session, last, observed)).await?;
+        let fresh = bounded(
+            timing.op,
+            "fetch",
+            imap::fetch_new(&mut session, last, observed),
+        )
+        .await?;
         if let Some(newest) = fresh.last().map(|m| m.uid) {
             // The cursor moves only once the batch is triaged and announced.
-            let (shown, failure) = triaged(triage, &mut session, *validity, fresh, timing.op, retries).await;
+            let (shown, failure) =
+                triaged(triage, &mut session, *validity, fresh, timing.op, retries).await;
             if let Some(shown) = shown {
                 on_new(shown);
                 last = newest;
@@ -684,7 +780,9 @@ where
                         Ok(Ok(s)) => session = s,
                         _ => {
                             learner.dropped = true;
-                            return Err(AppError::Network("the connection was lost while the computer slept".into()));
+                            return Err(AppError::Network(
+                                "the connection was lost while the computer slept".into(),
+                            ));
                         }
                     }
                     continue;
@@ -694,9 +792,9 @@ where
                     // ended: we never interrupt it before this point. That is a
                     // closed connection, not a quiet mailbox.
                     let closed = match response {
-                        Ok(IdleResponse::ManualInterrupt) => {
-                            Some(AppError::Network("the server closed the connection (idle)".into()))
-                        }
+                        Ok(IdleResponse::ManualInterrupt) => Some(AppError::Network(
+                            "the server closed the connection (idle)".into(),
+                        )),
                         Err(e) => Some(AppError::from(e)),
                         Ok(_) => None,
                     };
@@ -736,12 +834,26 @@ fn announce_new(app: &AppHandle, account: &Account, messages: Vec<NewMessage>) {
         for notice in notifications::plan(&account.email, &messages, locale, sound) {
             // The id lets a click find its message (see shell::notification_clicked).
             let target = notifications::target_for(&account.id, &notice);
-            let id = app.state::<crate::shell::NotificationTargets>().register(&account.id, target);
+            let id = app
+                .state::<crate::shell::NotificationTargets>()
+                .register(&account.id, target);
             let _ = notifications::show_logged(app, &account.id, id, &notice);
         }
     }
     if !messages.is_empty() {
-        let _ = app.emit("mail:new", NewMailEvent { account_id: account.id.clone(), messages });
+        if let Err(e) = app.emit(
+            "mail:new",
+            NewMailEvent {
+                account_id: account.id.clone(),
+                messages,
+            },
+        ) {
+            crate::logging::log(
+                &account.id,
+                "watcher",
+                &format!("could not tell the interface: {e}"),
+            );
+        }
     }
 }
 
@@ -751,7 +863,13 @@ struct NoTriage;
 
 #[cfg(test)]
 impl Triage for NoTriage {
-    async fn triage<S: Stream>(&self, _session: &mut Session<S>, _validity: Option<u32>, fresh: Vec<NewMessage>, _progress: &Progress) -> Vec<NewMessage> {
+    async fn triage<S: Stream>(
+        &self,
+        _session: &mut Session<S>,
+        _validity: Option<u32>,
+        fresh: Vec<NewMessage>,
+        _progress: &Progress,
+    ) -> Vec<NewMessage> {
         fresh
     }
 }
@@ -785,7 +903,16 @@ mod tests {
 
     impl Script {
         fn new(fetches: Vec<Vec<u32>>) -> Self {
-            Script { idle: true, validity: 1, uid_next: 5, exists_before_plus: false, hang: "", close_on_idle: false, drop_idle_after: None, fetches }
+            Script {
+                idle: true,
+                validity: 1,
+                uid_next: 5,
+                exists_before_plus: false,
+                hang: "",
+                close_on_idle: false,
+                drop_idle_after: None,
+                fetches,
+            }
         }
     }
 
@@ -813,7 +940,9 @@ mod tests {
                 drop_at = None;
                 commands.push("DONE".to_string());
                 if script.hang != "DONE" {
-                    let _ = write.write_all(format!("{idle_tag} OK idle done\r\n").as_bytes()).await;
+                    let _ = write
+                        .write_all(format!("{idle_tag} OK idle done\r\n").as_bytes())
+                        .await;
                 }
                 continue;
             }
@@ -823,7 +952,10 @@ mod tests {
                 continue;
             }
             let response = if command == "CAPABILITY" {
-                format!("* CAPABILITY IMAP4rev1{}\r\n{tag} OK capability\r\n", if script.idle { " IDLE" } else { "" })
+                format!(
+                    "* CAPABILITY IMAP4rev1{}\r\n{tag} OK capability\r\n",
+                    if script.idle { " IDLE" } else { "" }
+                )
             } else if command.starts_with("EXAMINE ") {
                 format!(
                     "* 1 EXISTS\r\n* OK [UIDVALIDITY {}] ok\r\n* OK [UIDNEXT {}] next\r\n{tag} OK [READ-ONLY] done\r\n",
@@ -839,8 +971,17 @@ mod tests {
                 format!("{out}{tag} OK fetch\r\n")
             } else if command == "IDLE" {
                 idle_tag = tag.to_string();
-                drop_at = script.drop_idle_after.map(|d| tokio::time::Instant::now() + d);
-                format!("{}+ idling\r\n", if script.exists_before_plus { "* 2 EXISTS\r\n" } else { "" })
+                drop_at = script
+                    .drop_idle_after
+                    .map(|d| tokio::time::Instant::now() + d);
+                format!(
+                    "{}+ idling\r\n",
+                    if script.exists_before_plus {
+                        "* 2 EXISTS\r\n"
+                    } else {
+                        ""
+                    }
+                )
             } else if command == "LOGOUT" {
                 format!("* BYE bye\r\n{tag} OK logout\r\n")
             } else {
@@ -900,7 +1041,13 @@ mod tests {
             .expect("the watcher hung instead of failing")
         };
         let commands = server.await.unwrap();
-        Outcome { result, announced, commands, last_seen, validity }
+        Outcome {
+            result,
+            announced,
+            commands,
+            last_seen,
+            validity,
+        }
     }
 
     fn uids(announced: &[NewMessage]) -> Vec<u32> {
@@ -909,29 +1056,76 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_that_never_answers_fetch_ends_in_a_connection_error() {
-        let out = run_script(Script { hang: "UID FETCH", ..Script::new(vec![]) }, None, None).await;
-        assert!(matches!(out.result, Err(AppError::Network(_))), "{:?}", out.result);
+        let out = run_script(
+            Script {
+                hang: "UID FETCH",
+                ..Script::new(vec![])
+            },
+            None,
+            None,
+        )
+        .await;
+        assert!(
+            matches!(out.result, Err(AppError::Network(_))),
+            "{:?}",
+            out.result
+        );
         assert!(out.announced.is_empty());
     }
 
     #[tokio::test]
     async fn a_server_that_never_acknowledges_idle_ends_in_a_connection_error() {
-        let out = run_script(Script { hang: "IDLE", ..Script::new(vec![]) }, None, None).await;
-        assert!(matches!(out.result, Err(AppError::Network(_))), "{:?}", out.result);
+        let out = run_script(
+            Script {
+                hang: "IDLE",
+                ..Script::new(vec![])
+            },
+            None,
+            None,
+        )
+        .await;
+        assert!(
+            matches!(out.result, Err(AppError::Network(_))),
+            "{:?}",
+            out.result
+        );
     }
 
     #[tokio::test]
     async fn a_server_that_never_acknowledges_done_ends_in_a_connection_error() {
-        let out = run_script(Script { hang: "DONE", ..Script::new(vec![]) }, None, None).await;
-        assert!(matches!(out.result, Err(AppError::Network(_))), "{:?}", out.result);
+        let out = run_script(
+            Script {
+                hang: "DONE",
+                ..Script::new(vec![])
+            },
+            None,
+            None,
+        )
+        .await;
+        assert!(
+            matches!(out.result, Err(AppError::Network(_))),
+            "{:?}",
+            out.result
+        );
         assert!(out.commands.contains(&"DONE".to_string()));
     }
 
     #[tokio::test]
     async fn a_server_that_closes_the_connection_during_idle_ends_in_a_connection_error() {
-        let out = run_script(Script { close_on_idle: true, ..Script::new(vec![]) }, None, None).await;
+        let out = run_script(
+            Script {
+                close_on_idle: true,
+                ..Script::new(vec![])
+            },
+            None,
+            None,
+        )
+        .await;
         match out.result {
-            Err(AppError::Network(text)) => assert!(text.contains("closed the connection") || text.contains("connection lost"), "{text}"),
+            Err(AppError::Network(text)) => assert!(
+                text.contains("closed the connection") || text.contains("connection lost"),
+                "{text}"
+            ),
             other => panic!("expected a connection error, got {other:?}"),
         }
     }
@@ -993,7 +1187,11 @@ mod tests {
         // Far longer than OP_TIMEOUT (60 s), shorter than IDLE_REISSUE.
         let (result, commands) = run_quiet(Script::new(vec![]), Duration::from_secs(300)).await;
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(commands.iter().filter(|c| *c == "IDLE").count(), 1, "{commands:?}");
+        assert_eq!(
+            commands.iter().filter(|c| *c == "IDLE").count(),
+            1,
+            "{commands:?}"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -1001,54 +1199,100 @@ mod tests {
         // 25 minutes: IDLE at 0, 10 and 20 minutes, each ended with DONE.
         let (result, commands) = run_quiet(Script::new(vec![]), Duration::from_secs(25 * 60)).await;
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(commands.iter().filter(|c| *c == "IDLE").count(), 3, "{commands:?}");
+        assert_eq!(
+            commands.iter().filter(|c| *c == "IDLE").count(),
+            3,
+            "{commands:?}"
+        );
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_quiet_server_without_idle_is_polled_each_minute_without_error() {
-        let (result, commands) = run_quiet(Script { idle: false, ..Script::new(vec![]) }, Duration::from_secs(5 * 60 + 30)).await;
+        let (result, commands) = run_quiet(
+            Script {
+                idle: false,
+                ..Script::new(vec![])
+            },
+            Duration::from_secs(5 * 60 + 30),
+        )
+        .await;
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(commands.iter().filter(|c| *c == "NOOP").count(), 5, "{commands:?}");
+        assert_eq!(
+            commands.iter().filter(|c| *c == "NOOP").count(),
+            5,
+            "{commands:?}"
+        );
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_server_that_stops_answering_still_errors_after_the_operation_timeout() {
         let started = tokio::time::Instant::now();
-        let (result, _) = run_quiet(Script { hang: "UID FETCH", ..Script::new(vec![]) }, Duration::from_secs(3600)).await;
-        assert!(matches!(&result, Err(AppError::Network(t)) if t.contains("stopped answering")), "{result:?}");
+        let (result, _) = run_quiet(
+            Script {
+                hang: "UID FETCH",
+                ..Script::new(vec![])
+            },
+            Duration::from_secs(3600),
+        )
+        .await;
+        assert!(
+            matches!(&result, Err(AppError::Network(t)) if t.contains("stopped answering")),
+            "{result:?}"
+        );
         assert_eq!(started.elapsed(), OP_TIMEOUT);
     }
 
     #[tokio::test]
     async fn exists_sent_before_idle_starts_is_fetched_after_the_timeout() {
-        let script = Script { exists_before_plus: true, ..Script::new(vec![vec![4], vec![5]]) };
+        let script = Script {
+            exists_before_plus: true,
+            ..Script::new(vec![vec![4], vec![5]])
+        };
         let out = run_script(script, None, None).await;
         assert!(out.result.is_ok(), "{:?}", out.result);
         assert_eq!(uids(&out.announced), [5]);
         assert_eq!(out.last_seen, Some(5));
-        let fetches = out.commands.iter().filter(|c| c.starts_with("UID FETCH ")).count();
+        let fetches = out
+            .commands
+            .iter()
+            .filter(|c| c.starts_with("UID FETCH "))
+            .count();
         assert_eq!(fetches, 2);
     }
 
     #[tokio::test]
     async fn a_server_without_idle_is_polled_with_fetch_not_status() {
-        let script = Script { idle: false, ..Script::new(vec![vec![4], vec![5]]) };
+        let script = Script {
+            idle: false,
+            ..Script::new(vec![vec![4], vec![5]])
+        };
         let out = run_script(script, None, None).await;
         assert!(out.result.is_ok(), "{:?}", out.result);
         assert_eq!(uids(&out.announced), [5]);
-        assert!(out.commands.iter().all(|c| !c.starts_with("STATUS") && c != "IDLE"));
+        assert!(
+            out.commands
+                .iter()
+                .all(|c| !c.starts_with("STATUS") && c != "IDLE")
+        );
         assert!(out.commands.iter().any(|c| c == "NOOP"));
     }
 
     #[tokio::test]
     async fn a_changed_uidvalidity_restarts_from_the_new_end_and_announces_new_mail() {
         // The old numbering reached 99; the server now numbers from 5.
-        let script = Script { validity: 2, ..Script::new(vec![vec![4], vec![5]]) };
+        let script = Script {
+            validity: 2,
+            ..Script::new(vec![vec![4], vec![5]])
+        };
         let out = run_script(script, Some(99), Some(1)).await;
         assert!(out.result.is_ok(), "{:?}", out.result);
         assert_eq!(uids(&out.announced), [5]);
         assert_eq!(out.validity, Some(2));
-        assert!(out.commands.iter().any(|c| c == &format!("UID FETCH 5:* {}", crate::imap::NEW_MAIL_ITEMS)));
+        assert!(
+            out.commands
+                .iter()
+                .any(|c| c == &format!("UID FETCH 5:* {}", crate::imap::NEW_MAIL_ITEMS))
+        );
     }
 
     #[tokio::test]
@@ -1056,7 +1300,11 @@ mod tests {
         let out = run_script(Script::new(vec![vec![100]]), Some(99), Some(1)).await;
         assert!(out.result.is_ok(), "{:?}", out.result);
         assert_eq!(uids(&out.announced), [100]);
-        assert!(out.commands.iter().any(|c| c == &format!("UID FETCH 100:* {}", crate::imap::NEW_MAIL_ITEMS)));
+        assert!(
+            out.commands
+                .iter()
+                .any(|c| c == &format!("UID FETCH 100:* {}", crate::imap::NEW_MAIL_ITEMS))
+        );
     }
 
     const SECS: fn(u64) -> Duration = Duration::from_secs;
@@ -1067,7 +1315,10 @@ mod tests {
 
     /// One connection whose idle session the server closes after `after`.
     async fn dropped_after(learner: &mut IdleLearner, after: Duration) -> AppResult<()> {
-        let script = Script { drop_idle_after: Some(after), ..Script::new(vec![]) };
+        let script = Script {
+            drop_idle_after: Some(after),
+            ..Script::new(vec![])
+        };
         run_with(script, SECS(3600), learner, None).await.0
     }
 
@@ -1083,7 +1334,11 @@ mod tests {
         let second = dropped_after(&mut learner, SECS(54)).await;
         assert!(matches!(second, Err(AppError::Network(_))), "{second:?}");
         // 75 % of the shorter observed lifetime.
-        assert!(close_enough(learner.renew().unwrap(), Duration::from_millis(40_500)), "{:?}", learner.renew());
+        assert!(
+            close_enough(learner.renew().unwrap(), Duration::from_millis(40_500)),
+            "{:?}",
+            learner.renew()
+        );
     }
 
     #[test]
@@ -1095,7 +1350,10 @@ mod tests {
         // Consistent drops pair with the previous one, even after a stray.
         assert!(learner.record_drop(SECS(100)));
         assert_eq!(learner.renew(), Some(SECS(75)));
-        assert!(!learner.record_drop(SECS(100)), "an unchanged interval is not news");
+        assert!(
+            !learner.record_drop(SECS(100)),
+            "an unchanged interval is not news"
+        );
 
         let mut short = IdleLearner::default();
         short.record_drop(SECS(10));
@@ -1130,13 +1388,27 @@ mod tests {
         learner.record_drop(SECS(60));
         learner.record_drop(SECS(60));
         assert_eq!(learner.renew(), Some(SECS(45)));
-        assert!(learner.take_dropped(), "the two setup drops leave the mark set; clear it before the run");
+        assert!(
+            learner.take_dropped(),
+            "the two setup drops leave the mark set; clear it before the run"
+        );
         // The server would close each IDLE after 60 s; renewing at 45 s avoids it.
-        let script = Script { drop_idle_after: Some(SECS(60)), ..Script::new(vec![]) };
+        let script = Script {
+            drop_idle_after: Some(SECS(60)),
+            ..Script::new(vec![])
+        };
         let (result, commands) = run_with(script, SECS(200), &mut learner, None).await;
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(commands.iter().filter(|c| *c == "IDLE").count(), 5, "{commands:?}");
-        assert_eq!(commands.iter().filter(|c| *c == "DONE").count(), 5, "{commands:?}");
+        assert_eq!(
+            commands.iter().filter(|c| *c == "IDLE").count(),
+            5,
+            "{commands:?}"
+        );
+        assert_eq!(
+            commands.iter().filter(|c| *c == "DONE").count(),
+            5,
+            "{commands:?}"
+        );
         assert!(!learner.take_dropped());
     }
 
@@ -1146,7 +1418,13 @@ mod tests {
         learner.record_drop(SECS(60));
         learner.record_drop(SECS(60));
         // The server stops dropping: an hour of renewals later, probe again.
-        let (result, _) = run_with(Script::new(vec![]), HEALTHY_RESET + SECS(100), &mut learner, None).await;
+        let (result, _) = run_with(
+            Script::new(vec![]),
+            HEALTHY_RESET + SECS(100),
+            &mut learner,
+            None,
+        )
+        .await;
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(learner.renew(), None);
     }
@@ -1154,23 +1432,44 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_check_request_ends_idle_early_and_fetches_without_waiting_ten_minutes() {
         let started = Instant::now();
-        let (result, commands) =
-            run_with(Script::new(vec![]), SECS(30), &mut IdleLearner::default(), Some(SECS(5))).await;
+        let (result, commands) = run_with(
+            Script::new(vec![]),
+            SECS(30),
+            &mut IdleLearner::default(),
+            Some(SECS(5)),
+        )
+        .await;
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(started.elapsed(), SECS(30));
-        let fetches = commands.iter().filter(|c| c.starts_with("UID FETCH ")).count();
-        assert_eq!(fetches, 2, "one at start, one right after the request: {commands:?}");
-        assert_eq!(commands.iter().filter(|c| *c == "IDLE").count(), 2, "{commands:?}");
+        let fetches = commands
+            .iter()
+            .filter(|c| c.starts_with("UID FETCH "))
+            .count();
+        assert_eq!(
+            fetches, 2,
+            "one at start, one right after the request: {commands:?}"
+        );
+        assert_eq!(
+            commands.iter().filter(|c| *c == "IDLE").count(),
+            2,
+            "{commands:?}"
+        );
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_check_request_on_a_dead_connection_reconnects_quietly() {
         // The server never answers DONE, as after a night of sleep.
-        let script = Script { hang: "DONE", ..Script::new(vec![]) };
+        let script = Script {
+            hang: "DONE",
+            ..Script::new(vec![])
+        };
         let mut learner = IdleLearner::default();
         let (result, _) = run_with(script, SECS(3600), &mut learner, Some(SECS(5))).await;
         assert!(matches!(result, Err(AppError::Network(_))), "{result:?}");
-        assert!(learner.take_dropped(), "a quiet reconnect, not a status error");
+        assert!(
+            learner.take_dropped(),
+            "a quiet reconnect, not a status error"
+        );
     }
 
     #[tokio::test]
@@ -1181,16 +1480,36 @@ mod tests {
         let (mut last_seen, mut validity) = (Some(4), Some(1));
         let mut announced = Vec::new();
         let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
-        check_once(session, &mut last_seen, &mut validity, FAST, &NoTriage, &mut 0, &mut on_new).await.unwrap();
+        check_once(
+            session,
+            &mut last_seen,
+            &mut validity,
+            FAST,
+            &NoTriage,
+            &mut 0,
+            &mut on_new,
+        )
+        .await
+        .unwrap();
         let commands = server.await.unwrap();
         assert_eq!(uids(&announced), [5]);
         assert_eq!(last_seen, Some(5));
-        let at = |p: &dyn Fn(&String) -> bool| commands.iter().position(|c| p(c)).unwrap_or_else(|| panic!("{commands:?}"));
+        let at = |p: &dyn Fn(&String) -> bool| {
+            commands
+                .iter()
+                .position(|c| p(c))
+                .unwrap_or_else(|| panic!("{commands:?}"))
+        };
         let examine = at(&|c| c.starts_with("EXAMINE "));
         let fetch = at(&|c| *c == format!("UID FETCH 5:* {}", crate::imap::NEW_MAIL_ITEMS));
         let logout = at(&|c| c == "LOGOUT");
         assert!(examine < fetch && fetch < logout, "{commands:?}");
-        assert!(commands.iter().all(|c| c != "IDLE" && c != "NOOP" && c != "CAPABILITY"), "{commands:?}");
+        assert!(
+            commands
+                .iter()
+                .all(|c| c != "IDLE" && c != "NOOP" && c != "CAPABILITY"),
+            "{commands:?}"
+        );
     }
 
     #[tokio::test]
@@ -1200,15 +1519,30 @@ mod tests {
             (None, None, 1, vec![4], vec![], 4),
             (Some(99), Some(1), 2, vec![5], vec![5], 5),
         ];
-        for (saved, saved_validity, server_validity, fetched, expected_announced, expected_last) in cases {
+        for (saved, saved_validity, server_validity, fetched, expected_announced, expected_last) in
+            cases
+        {
             let (client, server) = tokio::io::duplex(65536);
-            let script = Script { validity: server_validity, ..Script::new(vec![fetched]) };
+            let script = Script {
+                validity: server_validity,
+                ..Script::new(vec![fetched])
+            };
             let server = tokio::spawn(serve(server, script));
             let session = Client::new(client).login("user", "password").await.unwrap();
             let (mut last_seen, mut validity) = (saved, saved_validity);
             let mut announced = Vec::new();
             let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
-            check_once(session, &mut last_seen, &mut validity, FAST, &NoTriage, &mut 0, &mut on_new).await.unwrap();
+            check_once(
+                session,
+                &mut last_seen,
+                &mut validity,
+                FAST,
+                &NoTriage,
+                &mut 0,
+                &mut on_new,
+            )
+            .await
+            .unwrap();
             let commands = server.await.unwrap();
             let want = format!("UID FETCH 5:* {}", crate::imap::NEW_MAIL_ITEMS);
             assert!(commands.contains(&want), "{commands:?}");
@@ -1221,11 +1555,26 @@ mod tests {
     #[tokio::test]
     async fn a_failed_interval_check_reports_a_connection_error() {
         let (client, server) = tokio::io::duplex(65536);
-        let server = tokio::spawn(serve(server, Script { hang: "UID FETCH", ..Script::new(vec![]) }));
+        let server = tokio::spawn(serve(
+            server,
+            Script {
+                hang: "UID FETCH",
+                ..Script::new(vec![])
+            },
+        ));
         let session = Client::new(client).login("user", "password").await.unwrap();
         let (mut last_seen, mut validity) = (None, None);
         let mut on_new = |_: Vec<NewMessage>| {};
-        let result = check_once(session, &mut last_seen, &mut validity, FAST, &NoTriage, &mut 0, &mut on_new).await;
+        let result = check_once(
+            session,
+            &mut last_seen,
+            &mut validity,
+            FAST,
+            &NoTriage,
+            &mut 0,
+            &mut on_new,
+        )
+        .await;
         assert!(matches!(result, Err(AppError::Network(_))), "{result:?}");
         server.abort();
     }
@@ -1241,7 +1590,11 @@ mod tests {
         bump(&wake_tx);
         let before = Instant::now();
         assert!(wait_for_next_check(SECS(180), &mut cancel, &mut wake).await);
-        assert_eq!(before.elapsed(), Duration::ZERO, "a check request does not wait");
+        assert_eq!(
+            before.elapsed(),
+            Duration::ZERO,
+            "a check request does not wait"
+        );
 
         stop.send(true).unwrap();
         assert!(!wait_for_next_check(SECS(180), &mut cancel, &mut wake).await);
@@ -1269,7 +1622,10 @@ mod tests {
         assert!(!clock_jumped(t0, t0 + SECS(60), tick));
         assert!(clock_jumped(t0, t0 + SECS(61), tick));
         assert!(clock_jumped(t0, t0 + SECS(3600), tick));
-        assert!(!clock_jumped(t0, t0 - SECS(3600), tick), "going back is not a resume");
+        assert!(
+            !clock_jumped(t0, t0 - SECS(3600), tick),
+            "going back is not a resume"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -1288,12 +1644,20 @@ mod tests {
             counter.fetch_add(1, Ordering::SeqCst);
         }));
         tokio::time::sleep(SECS(100)).await;
-        assert_eq!(jumps.load(Ordering::SeqCst), 0, "a steady clock never triggers");
+        assert_eq!(
+            jumps.load(Ordering::SeqCst),
+            0,
+            "a steady clock never triggers"
+        );
         offset.store(3600, Ordering::SeqCst); // the computer slept for an hour
         tokio::time::sleep(SECS(30)).await;
         assert_eq!(jumps.load(Ordering::SeqCst), 1);
         tokio::time::sleep(SECS(90)).await;
-        assert_eq!(jumps.load(Ordering::SeqCst), 1, "only the jump triggers, not the time after it");
+        assert_eq!(
+            jumps.load(Ordering::SeqCst),
+            1,
+            "only the jump triggers, not the time after it"
+        );
         task.abort();
 
         // The request reaches every subscribed watcher.
@@ -1307,8 +1671,14 @@ mod tests {
 
     #[test]
     fn a_paused_host_makes_watchers_wait_for_the_pause_but_poll_at_most_every_ten_minutes() {
-        assert_eq!(pause_delay(Duration::from_secs(60)), Duration::from_secs(60));
-        assert_eq!(pause_delay(Duration::from_secs(30 * 60)), Duration::from_secs(10 * 60));
+        assert_eq!(
+            pause_delay(Duration::from_secs(60)),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            pause_delay(Duration::from_secs(30 * 60)),
+            Duration::from_secs(10 * 60)
+        );
         assert_eq!(pause_delay(Duration::ZERO), Duration::from_secs(1));
     }
 
@@ -1330,10 +1700,22 @@ mod tests {
     }
 
     impl Triage for FixedRules {
-        async fn triage<S: Stream>(&self, session: &mut Session<S>, validity: Option<u32>, fresh: Vec<NewMessage>, progress: &Progress) -> Vec<NewMessage> {
+        async fn triage<S: Stream>(
+            &self,
+            session: &mut Session<S>,
+            validity: Option<u32>,
+            fresh: Vec<NewMessage>,
+            progress: &Progress,
+        ) -> Vec<NewMessage> {
             let lock = tokio::sync::Mutex::new(());
-            let env = crate::rules::RuleEnv { account_id: "a", lock: &lock, mapping: &self.1 };
-            crate::rules::apply_new(session, &env, &self.0, fresh, validity, progress).await.0
+            let env = crate::rules::RuleEnv {
+                account_id: "a",
+                lock: &lock,
+                mapping: &self.1,
+            };
+            crate::rules::apply_new(session, &env, &self.0, fresh, validity, progress)
+                .await
+                .0
         }
     }
 
@@ -1341,7 +1723,13 @@ mod tests {
     struct Hanging;
 
     impl Triage for Hanging {
-        async fn triage<S: Stream>(&self, _session: &mut Session<S>, _validity: Option<u32>, _fresh: Vec<NewMessage>, _progress: &Progress) -> Vec<NewMessage> {
+        async fn triage<S: Stream>(
+            &self,
+            _session: &mut Session<S>,
+            _validity: Option<u32>,
+            _fresh: Vec<NewMessage>,
+            _progress: &Progress,
+        ) -> Vec<NewMessage> {
             std::future::pending().await
         }
     }
@@ -1350,7 +1738,13 @@ mod tests {
     struct MovedFiveThenHangs;
 
     impl Triage for MovedFiveThenHangs {
-        async fn triage<S: Stream>(&self, _session: &mut Session<S>, _validity: Option<u32>, _fresh: Vec<NewMessage>, progress: &Progress) -> Vec<NewMessage> {
+        async fn triage<S: Stream>(
+            &self,
+            _session: &mut Session<S>,
+            _validity: Option<u32>,
+            _fresh: Vec<NewMessage>,
+            progress: &Progress,
+        ) -> Vec<NewMessage> {
             progress.begin();
             progress.record_gone(&[5]);
             std::future::pending().await
@@ -1364,7 +1758,11 @@ mod tests {
     }
 
     /// [`serve_rules`] where the UIDs in `deleted` carry the `\Deleted` flag.
-    async fn serve_rules_with(server: DuplexStream, log: Arc<Mutex<Vec<String>>>, deleted: Vec<u32>) {
+    async fn serve_rules_with(
+        server: DuplexStream,
+        log: Arc<Mutex<Vec<String>>>,
+        deleted: Vec<u32>,
+    ) {
         let (read, mut write) = tokio::io::split(server);
         let mut read = BufReader::new(read);
         loop {
@@ -1375,17 +1773,31 @@ mod tests {
             let (tag, command) = line.trim_end().split_once(' ').unwrap();
             log.lock().unwrap().push(command.to_string());
             let envelope = |uid: u32, name: &str, host: &str| {
-                let flags = if deleted.contains(&uid) { " FLAGS (\\Deleted)" } else { "" };
-                format!("* {uid} FETCH (UID {uid}{flags} ENVELOPE (\"Mon, 1 Jan 2024 00:00:00 +0000\" \"Hi\" ((NIL NIL \"{name}\" \"{host}\")) NIL NIL NIL NIL NIL NIL NIL))\r\n")
+                let flags = if deleted.contains(&uid) {
+                    " FLAGS (\\Deleted)"
+                } else {
+                    ""
+                };
+                format!(
+                    "* {uid} FETCH (UID {uid}{flags} ENVELOPE (\"Mon, 1 Jan 2024 00:00:00 +0000\" \"Hi\" ((NIL NIL \"{name}\" \"{host}\")) NIL NIL NIL NIL NIL NIL NIL))\r\n"
+                )
             };
             let response = if command == "CAPABILITY" {
                 format!("* CAPABILITY IMAP4rev1 IDLE MOVE\r\n{tag} OK capability\r\n")
             } else if command.starts_with("EXAMINE ") || command.starts_with("SELECT ") {
-                format!("* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* OK [UIDNEXT 7] next\r\n{tag} OK [READ-WRITE] done\r\n")
+                format!(
+                    "* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* OK [UIDNEXT 7] next\r\n{tag} OK [READ-WRITE] done\r\n"
+                )
             } else if command.starts_with("UID FETCH ") {
-                format!("{}{}{tag} OK fetch\r\n", envelope(5, "bob", "ex.com"), envelope(6, "carol", "ex.com"))
+                format!(
+                    "{}{}{tag} OK fetch\r\n",
+                    envelope(5, "bob", "ex.com"),
+                    envelope(6, "carol", "ex.com")
+                )
             } else if command.starts_with("LIST ") {
-                format!("* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Basura\"\r\n{tag} OK list\r\n")
+                format!(
+                    "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Basura\"\r\n{tag} OK list\r\n"
+                )
             } else if command == "LOGOUT" {
                 format!("* BYE bye\r\n{tag} OK logout\r\n")
             } else {
@@ -1405,9 +1817,15 @@ mod tests {
             account_id: "a".into(),
             enabled: true,
             name: "Bob".into(),
-            conditions: vec![Condition { field: Field::From, op: Op::Contains, value: "BOB@ex.com".into() }],
+            conditions: vec![Condition {
+                field: Field::From,
+                op: Op::Contains,
+                value: "BOB@ex.com".into(),
+            }],
             match_mode: MatchMode::All,
-            actions: vec![Action::Move { folder: "Bob".into() }],
+            actions: vec![Action::Move {
+                folder: "Bob".into(),
+            }],
             stop_processing: false,
         }
     }
@@ -1425,14 +1843,37 @@ mod tests {
             announced.extend(m);
         };
         let triage = FixedRules::new(vec![move_bob_rule()]);
-        check_once(session, &mut last_seen, &mut validity, FAST, &triage, &mut 0, &mut on_new).await.unwrap();
+        check_once(
+            session,
+            &mut last_seen,
+            &mut validity,
+            FAST,
+            &triage,
+            &mut 0,
+            &mut on_new,
+        )
+        .await
+        .unwrap();
         server.await.unwrap();
         let commands = log.lock().unwrap().clone();
-        let position = |p: &dyn Fn(&String) -> bool| commands.iter().position(|c| p(c)).unwrap_or_else(|| panic!("{commands:?}"));
+        let position = |p: &dyn Fn(&String) -> bool| {
+            commands
+                .iter()
+                .position(|c| p(c))
+                .unwrap_or_else(|| panic!("{commands:?}"))
+        };
         let moved = position(&|c| c.starts_with("UID MOVE 5 ") && c.contains("Bob"));
         let announce = position(&|c| c == "ANNOUNCE");
-        assert!(moved < announce, "the move happens before the announcement: {commands:?}");
-        assert!(commands.iter().all(|c| !c.contains("EXPUNGE") && !c.starts_with("UID MOVE 6")), "{commands:?}");
+        assert!(
+            moved < announce,
+            "the move happens before the announcement: {commands:?}"
+        );
+        assert!(
+            commands
+                .iter()
+                .all(|c| !c.contains("EXPUNGE") && !c.starts_with("UID MOVE 6")),
+            "{commands:?}"
+        );
         assert_eq!(uids(&announced), [6], "the moved message is not announced");
         assert_eq!(last_seen, Some(6));
     }
@@ -1452,10 +1893,23 @@ mod tests {
         let mut announced = Vec::new();
         let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
         let triage = FixedRules(vec![junk_bob], mapping);
-        check_once(session, &mut last_seen, &mut validity, FAST, &triage, &mut 0, &mut on_new).await.unwrap();
+        check_once(
+            session,
+            &mut last_seen,
+            &mut validity,
+            FAST,
+            &triage,
+            &mut 0,
+            &mut on_new,
+        )
+        .await
+        .unwrap();
         server.await.unwrap();
         let commands = log.lock().unwrap().clone();
-        assert!(commands.iter().any(|c| c == "UID MOVE 5 \"Basura\""), "{commands:?}");
+        assert!(
+            commands.iter().any(|c| c == "UID MOVE 5 \"Basura\""),
+            "{commands:?}"
+        );
         assert_eq!(uids(&announced), [6], "the junked message is not announced");
     }
 
@@ -1476,11 +1930,17 @@ mod tests {
                     }
                     let (tag, command) = line.trim_end().split_once(' ').unwrap();
                     log.lock().unwrap().push(command.to_string());
-                    let env = |uid: u32| format!("* {uid} FETCH (UID {uid} ENVELOPE (\"Mon, 1 Jan 2024 00:00:00 +0000\" \"Hi\" ((NIL NIL \"bob\" \"ex.com\")) NIL NIL NIL NIL NIL NIL NIL))\r\n");
+                    let env = |uid: u32| {
+                        format!(
+                            "* {uid} FETCH (UID {uid} ENVELOPE (\"Mon, 1 Jan 2024 00:00:00 +0000\" \"Hi\" ((NIL NIL \"bob\" \"ex.com\")) NIL NIL NIL NIL NIL NIL NIL))\r\n"
+                        )
+                    };
                     let response = if command == "CAPABILITY" {
                         format!("* CAPABILITY IMAP4rev1 MOVE\r\n{tag} OK capability\r\n")
                     } else if command.starts_with("EXAMINE ") || command.starts_with("SELECT ") {
-                        format!("* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* OK [UIDNEXT 6] next\r\n{tag} OK done\r\n")
+                        format!(
+                            "* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* OK [UIDNEXT 6] next\r\n{tag} OK done\r\n"
+                        )
                     } else if command.starts_with("UID FETCH ") {
                         format!("{}{tag} OK fetch\r\n", env(5))
                     } else if command.starts_with("UID MOVE ") {
@@ -1502,10 +1962,25 @@ mod tests {
         let mut announced = Vec::new();
         let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
         let triage = FixedRules::new(vec![move_bob_rule()]);
-        check_once(session, &mut last_seen, &mut validity, FAST, &triage, &mut 0, &mut on_new).await.unwrap();
+        check_once(
+            session,
+            &mut last_seen,
+            &mut validity,
+            FAST,
+            &triage,
+            &mut 0,
+            &mut on_new,
+        )
+        .await
+        .unwrap();
         failing.await.unwrap();
         assert_eq!(uids(&announced), [5]);
-        assert!(log.lock().unwrap().iter().any(|c| c.starts_with("UID MOVE 5 ")));
+        assert!(
+            log.lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.starts_with("UID MOVE 5 "))
+        );
     }
 
     /// One interval check against a fresh scripted server (UIDs 5 and 6 are new).
@@ -1523,22 +1998,48 @@ mod tests {
         let mut validity = Some(1);
         let mut announced = Vec::new();
         let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
-        let result = check_once(session, last_seen, &mut validity, FAST, triage, retries, &mut on_new).await;
+        let result = check_once(
+            session,
+            last_seen,
+            &mut validity,
+            FAST,
+            triage,
+            retries,
+            &mut on_new,
+        )
+        .await;
         server.abort();
         let commands = log.lock().unwrap().clone();
         (result, announced, commands)
     }
 
     #[tokio::test]
-    async fn a_triage_that_times_out_before_any_change_keeps_the_batch_pending_and_gives_up_after_three_retries() {
+    async fn a_triage_that_times_out_before_any_change_keeps_the_batch_pending_and_gives_up_after_three_retries()
+     {
         let (mut last_seen, mut retries) = (Some(4), 0);
         for attempt in 1..=MAX_PENDING_RETRIES {
-            let (result, announced, commands) = check(&Hanging, &mut last_seen, &mut retries, &[]).await;
-            assert!(matches!(result, Err(AppError::Network(_))), "the connection is rebuilt: {result:?}");
-            assert!(announced.is_empty(), "attempt {attempt}: nothing is announced yet");
-            assert_eq!(last_seen, Some(4), "attempt {attempt}: the cursor stays so the batch is fetched again");
+            let (result, announced, commands) =
+                check(&Hanging, &mut last_seen, &mut retries, &[]).await;
+            assert!(
+                matches!(result, Err(AppError::Network(_))),
+                "the connection is rebuilt: {result:?}"
+            );
+            assert!(
+                announced.is_empty(),
+                "attempt {attempt}: nothing is announced yet"
+            );
+            assert_eq!(
+                last_seen,
+                Some(4),
+                "attempt {attempt}: the cursor stays so the batch is fetched again"
+            );
             assert_eq!(retries, attempt);
-            assert!(commands.iter().all(|c| !c.starts_with("UID MOVE") && !c.contains("STORE")), "{commands:?}");
+            assert!(
+                commands
+                    .iter()
+                    .all(|c| !c.starts_with("UID MOVE") && !c.contains("STORE")),
+                "{commands:?}"
+            );
         }
         // Still stuck: the mail is announced rather than silently held back.
         let (result, announced, _) = check(&Hanging, &mut last_seen, &mut retries, &[]).await;
@@ -1556,18 +2057,29 @@ mod tests {
         assert_eq!((last_seen, retries), (Some(4), 1));
         // Next cycle: UID 5 has meanwhile been marked \Deleted (by apply-now), so only 6 is handled.
         let triage = FixedRules::new(vec![move_bob_rule()]);
-        let (result, announced, commands) = check(&triage, &mut last_seen, &mut retries, &[5]).await;
+        let (result, announced, commands) =
+            check(&triage, &mut last_seen, &mut retries, &[5]).await;
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(uids(&announced), [6]);
         assert_eq!((last_seen, retries), (Some(6), 0));
-        assert!(commands.iter().all(|c| !c.starts_with("UID MOVE") && !c.contains("COPY") && !c.contains("STORE")), "{commands:?}");
+        assert!(
+            commands
+                .iter()
+                .all(|c| !c.starts_with("UID MOVE") && !c.contains("COPY") && !c.contains("STORE")),
+            "{commands:?}"
+        );
     }
 
     #[tokio::test]
-    async fn a_triage_that_times_out_after_moving_some_mail_announces_only_the_untouched_messages() {
+    async fn a_triage_that_times_out_after_moving_some_mail_announces_only_the_untouched_messages()
+    {
         let (mut last_seen, mut retries) = (Some(4), 0);
-        let (result, announced, _) = check(&MovedFiveThenHangs, &mut last_seen, &mut retries, &[]).await;
-        assert!(matches!(result, Err(AppError::Network(_))), "the connection is rebuilt: {result:?}");
+        let (result, announced, _) =
+            check(&MovedFiveThenHangs, &mut last_seen, &mut retries, &[]).await;
+        assert!(
+            matches!(result, Err(AppError::Network(_))),
+            "the connection is rebuilt: {result:?}"
+        );
         assert_eq!(uids(&announced), [6], "the moved message is not announced");
         assert_eq!(last_seen, Some(6), "the batch is not replayed");
         assert_eq!(retries, 0);
@@ -1577,12 +2089,23 @@ mod tests {
     async fn mail_marked_deleted_is_neither_announced_nor_triaged() {
         let (mut last_seen, mut retries) = (Some(4), 0);
         let triage = FixedRules::new(vec![move_bob_rule()]);
-        let (result, announced, commands) = check(&triage, &mut last_seen, &mut retries, &[5]).await;
+        let (result, announced, commands) =
+            check(&triage, &mut last_seen, &mut retries, &[5]).await;
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(uids(&announced), [6]);
         assert_eq!(last_seen, Some(6));
-        assert!(commands.iter().all(|c| !c.starts_with("UID MOVE") && !c.contains("COPY")), "{commands:?}");
-        assert!(commands.iter().any(|c| c.starts_with("UID FETCH") && c.contains("FLAGS")), "{commands:?}");
+        assert!(
+            commands
+                .iter()
+                .all(|c| !c.starts_with("UID MOVE") && !c.contains("COPY")),
+            "{commands:?}"
+        );
+        assert!(
+            commands
+                .iter()
+                .any(|c| c.starts_with("UID FETCH") && c.contains("FLAGS")),
+            "{commands:?}"
+        );
     }
 
     #[tokio::test]
@@ -1594,13 +2117,31 @@ mod tests {
         let (mut last_seen, mut validity) = (Some(4), Some(1));
         let mut announced = Vec::new();
         let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
-        let slow = Timing { op: Duration::from_secs(30), ..FAST };
-        let outcome =
-            tokio::time::timeout(Duration::from_millis(100), check_once(session, &mut last_seen, &mut validity, slow, &Hanging, &mut 0, &mut on_new)).await;
+        let slow = Timing {
+            op: Duration::from_secs(30),
+            ..FAST
+        };
+        let outcome = tokio::time::timeout(
+            Duration::from_millis(100),
+            check_once(
+                session,
+                &mut last_seen,
+                &mut validity,
+                slow,
+                &Hanging,
+                &mut 0,
+                &mut on_new,
+            ),
+        )
+        .await;
         server.abort();
         assert!(outcome.is_err(), "the check was cancelled");
         assert!(announced.is_empty());
-        assert_eq!(last_seen, Some(4), "nothing was announced, so nothing is skipped");
+        assert_eq!(
+            last_seen,
+            Some(4),
+            "nothing was announced, so nothing is skipped"
+        );
     }
 
     #[test]
