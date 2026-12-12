@@ -1,5 +1,13 @@
 // Theme preference (S12). A UI preference in localStorage, never mail data (S4).
-import { loadThemePref, resolveTheme, saveThemePref, type Resolved, type ThemePref } from "./themes";
+import {
+  loadDarkMessages,
+  loadThemePref,
+  resolveTheme,
+  saveDarkMessages,
+  saveThemePref,
+  type Resolved,
+  type ThemePref,
+} from "./themes";
 
 export type { ThemePref } from "./themes";
 
@@ -8,15 +16,27 @@ const storage = () => (typeof localStorage !== "undefined" ? localStorage : null
 
 class ThemeStore {
   pref = $state<ThemePref>(loadThemePref(storage()));
+  darkMessages = $state<boolean>(loadDarkMessages(storage()));
+  private systemDark = $state<boolean>(media?.matches ?? false);
 
   get resolved(): Resolved {
-    return resolveTheme(this.pref, media?.matches ?? false);
+    return resolveTheme(this.pref, this.systemDark);
   }
 
   set(pref: ThemePref) {
     this.pref = pref;
     saveThemePref(storage(), pref);
     this.apply();
+  }
+
+  setDarkMessages(enabled: boolean) {
+    this.darkMessages = enabled;
+    saveDarkMessages(storage(), enabled);
+  }
+
+  onSystemChange(dark: boolean) {
+    this.systemDark = dark;
+    if (this.pref === "system") this.apply();
   }
 
   apply() {
@@ -32,6 +52,6 @@ export const theme = new ThemeStore();
 
 // Apply before the first paint and follow the system while "system" is selected.
 theme.apply();
-media?.addEventListener("change", () => {
-  if (theme.pref === "system") theme.apply();
+media?.addEventListener("change", (event) => {
+  theme.onSystemChange(event.matches);
 });

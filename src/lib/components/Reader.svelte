@@ -8,6 +8,7 @@
   import { toasts } from "#lib/toast.svelte";
   import type { Address } from "#lib/types";
   import { view } from "#lib/view.svelte";
+  import { theme } from "#lib/theme.svelte";
   import { showBackToList } from "#lib/list-actions";
   import { canOfferImages, spamActions } from "#lib/spam";
   import { moveGroups } from "#lib/move-targets";
@@ -51,6 +52,7 @@
   let showAllRecipients = $state(false);
   let menu = $state<{ x: number; y: number; label: string; items: MenuItem[]; live?: boolean } | null>(null);
   let showOriginal = $state(false);
+  let showOriginalColours = $state(false);
   let saving = $state<number | null>(null);
 
   $effect(() => {
@@ -58,7 +60,13 @@
     showAllRecipients = false;
     menu = null;
     showOriginal = false;
+    showOriginalColours = false;
   });
+
+  const showDarkMailToggle = $derived(
+    theme.resolved.scheme === "dark" && theme.darkMessages && !!detail?.html.trim() && !showOriginal && !junkImages,
+  );
+  const mailUsesLightSheet = $derived(showOriginal || showOriginalColours || !theme.darkMessages);
 
   const moveTargets = $derived.by((): MenuItem[] => {
     const loc = mail.activeLocation;
@@ -207,6 +215,9 @@
       {/if}
       <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
       <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openKey !== null && mail.requestDelete([mail.openKey])}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
+      {#if showDarkMailToggle}
+        <button class={["tb", showOriginalColours && "active"]} type="button" title={tr("Show original colours", "Mostrar colores originales")} aria-label={tr("Show original colours", "Mostrar colores originales")} aria-pressed={showOriginalColours} onclick={() => (showOriginalColours = !showOriginalColours)}><Icon name="sun" size={17} /></button>
+      {/if}
       <button class="tb" type="button" title={tr("More actions", "Más acciones")} aria-label={tr("More actions", "Más acciones")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, tr("More actions", "Más acciones"), moreItems)}><Icon name="more" size={17} /></button>
       <span class="grow" data-tauri-drag-region></span>
     </div>
@@ -309,9 +320,9 @@
             </div>
           {/if}
 
-          <div class="body">
+          <div class={["body", mailUsesLightSheet && "light-sheet"]}>
             {#if detail.html.trim() && !showOriginal && !junkImages}
-              <MessageFrame html={detail.html} title={tr(`Message body: ${detail.subject}`, `Contenido del mensaje: ${detail.subject}`)} />
+              <MessageFrame html={detail.html} title={tr(`Message body: ${detail.subject}`, `Contenido del mensaje: ${detail.subject}`)} originalColours={showOriginalColours} />
             {:else}
               <pre class="plain">{detail.text}</pre>
             {/if}
@@ -589,8 +600,8 @@
     border-radius: var(--radius-md);
     overflow: hidden;
   }
-  /* Mail HTML is authored for light backgrounds; in the dark theme present it on its own light sheet. */
-  :global(:root[data-theme="dark"]) .body {
+  /* Keep the light sheet in dark themes only when showing original colours, raw text, or when dark messages are turned off. */
+  :global(:root[data-theme="dark"]) .body.light-sheet {
     background: var(--mail-sheet-bg);
     padding: var(--space-3) var(--space-4);
   }
@@ -603,7 +614,7 @@
     overflow-wrap: anywhere;
     max-width: 90ch;
   }
-  :global(:root[data-theme="dark"]) .plain {
+  :global(:root[data-theme="dark"]) .body.light-sheet .plain {
     color: var(--mail-sheet-text);
   }
   .loading {
