@@ -1,11 +1,16 @@
 // Which composer is open (modal or inline in the reader) and the unsent messages waiting for it to close.
 import { putHandoff, type ComposeHandoff } from "../compose-handoff";
 import type { ComposeDraft } from "../format";
+import type { MessageRef } from "../types";
 
 /** A message whose send was undone or failed after its composer was gone: it comes back as it was written. */
 export interface UnsentMessage {
   draft: ComposeDraft;
   handoff: ComposeHandoff;
+  /** Whether the send started from the inline reply composer rather than the modal. */
+  inline?: boolean;
+  /** The reader message that hosted the inline composer, so Undo only reopens inline on that same message. */
+  hostRef?: MessageRef | null;
 }
 
 export class ComposeStore {
@@ -37,20 +42,20 @@ export class ComposeStore {
   }
 
   /** Closes whichever composer is open; an unsent message waiting for it opens next. */
-  close() {
+  close(canOpenInline: (message: UnsentMessage) => boolean = () => false) {
     this.draft = null;
     this.inline = false;
     const next = this.unsent.shift();
-    if (next) this.openUnsent(next);
+    if (next) this.openUnsent(next, canOpenInline(next));
   }
 
-  /** Reopens an unsent message in the modal composer; returns false when it was queued behind the open one. */
-  restoreUnsent(message: UnsentMessage): boolean {
+  /** Reopens an unsent message in its original mode (falling back to modal); returns false when queued behind an open composer. */
+  restoreUnsent(message: UnsentMessage, canOpenInline: (message: UnsentMessage) => boolean = () => false): boolean {
     if (this.draft) {
       this.unsent.push(message);
       return false;
     }
-    this.openUnsent(message);
+    this.openUnsent(message, canOpenInline(message));
     return true;
   }
 
@@ -78,8 +83,9 @@ export class ComposeStore {
     this.inlineCloser = null;
   }
 
-  private openUnsent(message: UnsentMessage) {
+  private openUnsent(message: UnsentMessage, inline: boolean) {
     putHandoff(message.handoff);
-    this.openModal(message.draft);
+    if (inline) this.openInline(message.draft);
+    else this.openModal(message.draft);
   }
 }

@@ -3,7 +3,7 @@ import { api, PAGE_SIZE } from "./api";
 import { permanentDeleteText } from "./delete-confirm";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
-import { loadList } from "./mail/list";
+import { loadList, loadMore } from "./mail/list";
 import { mailChanged } from "./mail/accounts";
 import { cachedRow, keysOf, live, raw, refOfRow, resetStore, select, unifiedRaw } from "./test-support";
 import { refKey, type Folder, type FolderRole, type ServerRow } from "./types";
@@ -169,5 +169,91 @@ describe("background refresh of the unified list", () => {
     await loadList(mail, false, true);
     expect(mail.list.messages).toHaveLength(5);
     expect(mail.list.unifiedCursor).toBe("old-cursor");
+  });
+
+  it("loadMore after a merged background refresh continues cleanly across page boundaries with no gaps or duplicates", async () => {
+    // Single-folder: 2 pages loaded (uids 200..101), then 3 messages in page 1 are deleted on the server.
+    // Server now has 197 messages: 200, 196..1.
+    const serverUids = [200, ...Array.from({ length: 196 }, (_, i) => 196 - i)];
+    seedFolder(Array.from({ length: 2 * PAGE_SIZE }, (_, i) => 200 - i));
+    mail.list.total = 200;
+    mail.list.page = 1;
+    const listMock = vi.spyOn(api, "listMessages").mockImplementation(async (_acc, _folder, page, pageSize = PAGE_SIZE) => {
+      const start = page * pageSize;
+      const slice = serverUids.slice(start, start + pageSize).map((u) => row(u));
+      return { folder: "INBOX", total: serverUids.length, page, pageSize, uidValidity: 1, messages: slice };
+    });
+
+    // Background refresh merges page 1 (50 rows) with kept older rows (47 rows) -> 97 rows total.
+    await loadList(mail, false, true);
+    expect(mail.list.messages).toHaveLength(97);
+
+    // Load more must NOT skip uids 100, 99, 98 (which sit at indices 97..99 on the server) and must not duplicate.
+    await loadMore(mail);
+    await loadMore(mail);
+    const loadedUids = mail.list.messages.map((m) => (m.state === "live" ? m.ref.uid : m.uid));
+    expect(new Set(loadedUids).size).toBe(loadedUids.length);
+    expect(loadedUids).toContain(100);
+    expect(loadedUids).toContain(99);
+    expect(loadedUids).toContain(98);
+    expect(loadedUids).toEqual(serverUids.slice(0, loadedUids.length));
+    listMock.mockRestore();
+
+    // Unified view: account "a" has 4 rows loaded, account "b" has 2 rows loaded; 1 new arrives in "a".
+    seedFolder([]);
+    mail.list.unified = true;
+    mail.list.unifiedView = "all";
+    mail.list.current = null;
+    const date = (u: number) => new Date(2024, 0, 1, 0, u).toISOString();
+    mail.list.messages = [
+      live("a", "INBOX", 100, 1, { date: date(100), seen: true }),
+      live("a", "INBOX", 99, 1, { date: date(99), seen: true }),
+      live("b", "INBOX", 98, 1, { date: date(98), seen: true }),
+      live("b", "INBOX", 97, 1, { date: date(97), seen: true }),
+      live("a", "INBOX", 96, 1, { date: date(96), seen: true }),
+      live("a", "INBOX", 95, 1, { date: date(95), seen: true }),
+    ];
+    mail.list.unifiedCursor = { a: 4, b: 2 };
+    const freshUnified = [
+      unifiedRaw("a", "INBOX", 101, 1, { date: date(101), seen: true }),
+      unifiedRaw("a", "INBOX", 100, 1, { date: date(100), seen: true }),
+      unifiedRaw("a", "INBOX", 99, 1, { date: date(99), seen: true }),
+      unifiedRaw("b", "INBOX", 98, 1, { date: date(98), seen: true }),
+    ];
+    const unifiedSpy = vi.spyOn(api, "listUnifiedInbox")
+      .mockResolvedValueOnce({ messages: freshUnified, total: 9, cursor: { a: 3, b: 1 }, failures: [] })
+      .mockResolvedValueOnce({
+        messages: [unifiedRaw("a", "INBOX", 94, 1, { date: date(94), seen: true })],
+        total: 9,
+        cursor: null,
+        failures: [],
+      });
+    await loadList(mail, false, true);
+    expect(mail.list.unifiedCursor).toEqual({ a: 5, b: 2 });
+    await loadMore(mail);
+    expect(unifiedSpy).toHaveBeenLastCalledWith({ a: 5, b: 2 });
+  });
+
+  it("loadMore advances past an overlapping page when unrefreshed arrivals shift the server window", async () => {
+    // 1 page loaded (uids 100..51), then 50 new messages arrive on the server without a refresh.
+    const serverUids = Array.from({ length: 3 * PAGE_SIZE }, (_, i) => 150 - i);
+    seedFolder(Array.from({ length: PAGE_SIZE }, (_, i) => 100 - i));
+    mail.list.total = serverUids.length;
+    mail.list.page = 0;
+    const listMock = vi.spyOn(api, "listMessages").mockImplementation(async (_acc, _folder, page, pageSize = PAGE_SIZE) => {
+      const start = page * pageSize;
+      const slice = serverUids.slice(start, start + pageSize).map((u) => row(u));
+      return { folder: "INBOX", total: serverUids.length, page, pageSize, uidValidity: 1, messages: slice };
+    });
+
+    // First loadMore hits page 1 (uids 100..51 — all already known).
+    await loadMore(mail);
+    expect(listMock).toHaveBeenLastCalledWith("a", "INBOX", 1, PAGE_SIZE);
+    expect(mail.list.messages).toHaveLength(PAGE_SIZE);
+
+    // Second loadMore must advance to page 2 (uids 50..1) instead of looping on page 1.
+    await loadMore(mail);
+    expect(listMock).toHaveBeenLastCalledWith("a", "INBOX", 2, PAGE_SIZE);
+    expect(mail.list.messages).toHaveLength(2 * PAGE_SIZE);
   });
 });

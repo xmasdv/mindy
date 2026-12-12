@@ -11,7 +11,7 @@ import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { createUndoSend, UNDO_SEND_MS } from "./undo-send";
 import { claimSend } from "./pending-registry";
-import type { DraftRef, ForwardAttachments } from "./types";
+import type { DraftRef, ForwardAttachments, MessageRef } from "./types";
 
 export interface PendingSendInput {
   draft: ComposeDraft;
@@ -22,6 +22,10 @@ export interface PendingSendInput {
   saved: DraftRef | null;
   /** What the composer needs to come back exactly as it was (see compose-handoff.ts). */
   restore: Pick<ComposeHandoff, "files" | "forwarded" | "signatureId" | "signatureTouched" | "showCcBcc">;
+  /** Whether the send started from the inline composer (reopens inline if its reader host is still open). */
+  inline?: boolean;
+  /** The reader message that hosted the inline composer. */
+  hostRef?: MessageRef | null;
 }
 
 export interface PendingSend {
@@ -81,9 +85,12 @@ export function startPendingSend(input: PendingSendInput, onDispatch: () => void
   void result.then(() => live.delete(entry), () => live.delete(entry));
 
   const reopen = (uncertain: boolean) => {
+    const inline = input.inline ?? false;
     mail.restoreUnsent({
       draft: { ...input.draft, resume: null },
       handoff: { ...input.restore, html: input.content.html, identityId: input.identityId, saved: input.saved, savedKey: null, imagesBlocked: false, ...(uncertain ? { uncertain } : {}) },
+      inline,
+      hostRef: input.hostRef ?? (inline ? (input.draft.source ?? input.draft.forward?.ref ?? null) : null),
     });
   };
   void result.then(

@@ -58,3 +58,40 @@ describe("reordering accounts", () => {
     expect(mail.accounts.items.map((a) => a.id)).toEqual(["a", "b", "c"]);
   });
 });
+
+describe("removing an account while loadFolders is in flight", () => {
+  const account = (id: string) => ({ id, email: `${id}@x.test`, displayName: id }) as Account;
+
+  beforeEach(() => {
+    resetStore(mail);
+    vi.restoreAllMocks();
+    vi.spyOn(api, "removeAccount").mockResolvedValue(null);
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+  });
+
+  it("does not write folders, foldersLoading, or foldersError back when loadFolders resolves or rejects after removeAccount", async () => {
+    // Resolve case
+    mail.accounts.items = [account("a")];
+    let resolveFolders!: (v: Folder[]) => void;
+    vi.spyOn(api, "listFolders").mockReturnValueOnce(new Promise((r) => (resolveFolders = r)));
+    const loading = mail.loadFolders("a");
+    await mail.removeAccount("a");
+    resolveFolders(folders);
+    expect(await loading).toEqual([]);
+    expect("a" in mail.accounts.folders).toBe(false);
+    expect("a" in mail.accounts.foldersLoading).toBe(false);
+    expect("a" in mail.accounts.foldersError).toBe(false);
+
+    // Reject case
+    mail.accounts.items = [account("b")];
+    let rejectFolders!: (err: Error) => void;
+    vi.spyOn(api, "listFolders").mockReturnValueOnce(new Promise((_, rej) => (rejectFolders = rej)));
+    const failing = mail.loadFolders("b");
+    await mail.removeAccount("b");
+    rejectFolders(new Error("connection dropped"));
+    expect(await failing).toEqual([]);
+    expect("b" in mail.accounts.folders).toBe(false);
+    expect("b" in mail.accounts.foldersLoading).toBe(false);
+    expect("b" in mail.accounts.foldersError).toBe(false);
+  });
+});

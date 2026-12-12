@@ -40,6 +40,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Undoing a pending send after its composer closed now reopens the composer in its original mode (inline when the reader still shows that message, falling back to the modal when the inline host is gone).
+- Loading more messages after a merged background refresh now continues from the updated page boundary in both single-folder and unified views without skipping or duplicating messages.
+- An in-flight folder load that settles after an account is removed no longer writes stale folder, loading, or error state back for the removed account.
+- Capped server searches (`complete: false`) now show a notice in the message list header reporting the loaded and minimum matched counts and prompting the user to narrow the search.
 - A connection drop while removing the previous copy of a saved draft now retries cleanup on a fresh session and always returns the newly saved draft instead of causing a duplicate on retry.
 - Removing an account now immediately clears its in-memory notification targets, rule run locks, and folder cache, and prevents removed-account header-index reads even when deleting the cache file is deferred until the next start.
 - Removing an account while a reply was open inline no longer leaves the inline composer flag set without a draft.

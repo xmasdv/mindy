@@ -160,6 +160,17 @@
   </div>
 {/if}
 
+{#if mail.list.searchActive && !mail.list.listLoading && !mail.list.listError && mail.list.searchComplete === false}
+  {@const shown = mail.list.messages.length}
+  {@const matched = Math.max(shown, mail.list.searchMatches ?? shown)}
+  <div class="banner notice num" role="status">
+    {tr(
+      `Showing the newest ${shown} of at least ${matched} matches. Narrow the search to see older ones.`,
+      `Se muestran los ${shown} más recientes de al menos ${matched} resultados. Acota la búsqueda para ver los anteriores.`,
+    )}
+  </div>
+{/if}
+
 <style>
   .toolbar {
     display: flex;
@@ -307,6 +318,11 @@
   .banner.warn {
     color: var(--status-danger);
     overflow-wrap: anywhere;
+  }
+  .banner.notice {
+    padding: var(--space-2) var(--space-4);
+    background: var(--status-warning-bg);
+    color: var(--status-warning);
   }
   .link {
     padding: 0;

@@ -39,11 +39,17 @@ export class ListStore {
   syncError = $state<string | null>(null);
   searchActive = $state(false);
   searchQuery = $state("");
+  /** Server match count for the active search (a lower bound when `searchComplete` is false). */
+  searchMatches = $state<number | null>(null);
+  /** Whether the active search scanned the full scope (`false` when stopped at the window or scan cap). */
+  searchComplete = $state<boolean | null>(null);
 
   /** UIDVALIDITY of the folder list on screen (a page of another one is never appended). Not reactive: only the flow reads it. */
   listValidity: number | null = null;
   /** Cursor of the next unified page (null when there is none). Not reactive: only the flow reads it. */
   unifiedCursor: UnifiedCursor | null = null;
+  /** Last single-folder page that returned only already-loaded rows, so the next Load more advances past it. */
+  emptyPage: number | null = null;
   /** Unsubscribes the mail-event listener (set once, on init). */
   unlistenMail: (() => void) | null = null;
   /** The pending debounced background refresh. */
@@ -113,5 +119,6 @@ export class ListStore {
   navigate() {
     this.listToken++;
     this.viewEpoch++;
+    this.emptyPage = null;
   }
 }
