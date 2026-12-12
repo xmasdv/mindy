@@ -499,7 +499,10 @@
     flex-direction: column;
     height: 100%;
     min-width: 0;
-    background: var(--surface-subtle);
+    background: var(--pane-list-bg);
+    border-radius: var(--radius-pane);
+    box-shadow: var(--pane-shadow);
+    overflow: hidden;
   }
   .toolbar {
     display: flex;
@@ -686,7 +689,7 @@
     top: 0;
     z-index: 1;
     padding: 6px var(--space-4) 4px;
-    background: var(--surface-subtle);
+    background: var(--pane-list-bg);
     border-bottom: 1px solid var(--border-subtle);
     font-size: var(--text-xs);
     font-weight: 600;
@@ -751,7 +754,8 @@
     margin: 0 var(--space-2);
     padding: 8px 10px 8px 22px;
     font-size: var(--text-body);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-row);
+    border-bottom: var(--row-separator);
     cursor: default;
     user-select: none;
     -webkit-user-select: none;
@@ -777,6 +781,7 @@
   }
   .row:hover {
     background: var(--selection-hover);
+    border-bottom-color: transparent;
   }
   .row.cursor {
     background: var(--selection-hover);
@@ -785,6 +790,7 @@
   .row.open {
     background: var(--selection-strong-bg);
     box-shadow: none;
+    border-bottom-color: transparent;
     /* Text roles on a selected row; defaults equal the normal row colors (Brisa overrides the tokens). */
     --row-text: var(--selection-strong-text);
     --row-muted: var(--selection-strong-muted);

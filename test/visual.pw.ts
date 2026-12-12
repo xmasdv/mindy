@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const THEMES = ["light", "dark", "brisa"] as const;
+const THEMES = ["light", "dark", "brisa", "aire"] as const;
 type ThemeId = (typeof THEMES)[number];
 
 /** Fixed clock so mock message timestamps and date groups stay identical across runs. */
