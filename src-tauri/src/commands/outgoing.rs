@@ -137,6 +137,31 @@ async fn mark_answered(
     }
 }
 
+struct AccountDraftSession<'a> {
+    state: &'a AppState,
+    account_id: &'a str,
+}
+
+impl drafts::DraftSession for AccountDraftSession<'_> {
+    type Stream = tokio_rustls::client::TlsStream<tokio::net::TcpStream>;
+
+    async fn run_once<T, F>(&self, op: F) -> AppResult<T>
+    where
+        F: for<'s> FnMut(&'s mut async_imap::Session<Self::Stream>) -> drafts::SessionFuture<'s, T>
+            + Send,
+    {
+        self.state.with_session_once(self.account_id, op).await
+    }
+
+    async fn run_retry<T, F>(&self, op: F) -> AppResult<T>
+    where
+        F: for<'s> FnMut(&'s mut async_imap::Session<Self::Stream>) -> drafts::SessionFuture<'s, T>
+            + Send,
+    {
+        self.state.with_session(self.account_id, op).await
+    }
+}
+
 /// Replaces the account's server draft. The previous draft (if any) is removed
 /// only after the new one was appended.
 #[tauri::command]
@@ -154,30 +179,21 @@ pub async fn save_draft(
         .parse(&raw)
         .and_then(|m| m.message_id().map(str::to_owned))
         .ok_or_else(|| AppError::Invalid("Could not build the draft".into()))?;
-    // APPEND is not idempotent: never replayed.
-    state
-        .with_session_once(&account.id, |s| {
-            let (raw, message_id, previous, account_id, mapping) = (
-                raw.clone(),
-                message_id.clone(),
-                previous.clone(),
-                account.id.clone(),
-                account.special_folders.clone(),
-            );
-            Box::pin(async move {
-                let folder = drafts::drafts_folder_for(s, &mapping).await?;
-                drafts::save_draft_in(
-                    s,
-                    &folder,
-                    &account_id,
-                    &raw,
-                    &message_id,
-                    previous.as_ref(),
-                )
-                .await
-            })
-        })
-        .await
+    let runner = AccountDraftSession {
+        state: &state,
+        account_id: &account.id,
+    };
+    drafts::replace_draft(
+        &runner,
+        drafts::ReplaceDraft {
+            account_id: &account.id,
+            mapping: &account.special_folders,
+            raw: &raw,
+            message_id: &message_id,
+            previous: previous.as_ref(),
+        },
+    )
+    .await
 }
 
 /// Opens a draft for editing. `draft` is the ref of the message in the
