@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Newsletter preview text hidden with `overflow`, `opacity` or `visibility` (for example in LinkedIn mail) showed down the left edge one letter per line; those properties are now kept, with safe values only.
+
 ## [1.0.0] - 2026-12-12
 
 First stable release.

@@ -628,6 +628,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn hidden_preview_text_stays_hidden() {
+        // The usual preheader of newsletters: hidden by size, overflow and opacity, no `display: none`.
+        let out = sanitize_html(
+            r#"<div style="max-height:0;max-width:0;overflow:hidden;opacity:0;visibility:hidden;mso-hide:all">Preview text</div><p>Body</p>"#,
+        );
+        for kept in [
+            "max-height: 0",
+            "max-width: 0",
+            "overflow: hidden",
+            "opacity: 0",
+            "visibility: hidden",
+        ] {
+            assert!(out.contains(kept), "{kept} missing: {out}");
+        }
+        assert!(!out.contains("mso-hide"), "{out}");
+    }
+
+    #[test]
+    fn overflow_opacity_and_visibility_accept_only_safe_values() {
+        let out = sanitize_html(
+            r#"<p style="opacity:2;overflow:url(x);visibility:inherit expression(alert(1))">a</p><p style="opacity:0.5;overflow-x:clip;overflow-y:auto">b</p>"#,
+        );
+        assert!(
+            !out.contains("opacity: 2") && !out.contains("url(") && !out.contains("expression"),
+            "{out}"
+        );
+        for kept in ["opacity: 0.5", "overflow-x: clip", "overflow-y: auto"] {
+            assert!(out.contains(kept), "{kept} missing: {out}");
+        }
+    }
+
     const GITHUB: &str = include_str!("../tests/fixtures/github_actions.html");
     const NEWSLETTER: &str = include_str!("../tests/fixtures/newsletter.html");
 

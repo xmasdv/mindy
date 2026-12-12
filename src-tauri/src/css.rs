@@ -12,6 +12,8 @@ enum Kind {
     FontSize,
     LineHeight,
     Spacing,
+    /// A number from 0 to 1 (`opacity`).
+    Fraction,
 }
 
 struct Declaration<'a> {
@@ -174,6 +176,11 @@ impl Declaration<'_> {
             Kind::FontSize => length(v) || FONT_SIZES.contains(&v),
             Kind::LineHeight => line_height(v),
             Kind::Spacing => v == "normal" || length(v),
+            Kind::Fraction => {
+                !v.is_empty()
+                    && v.chars().all(|c| c.is_ascii_digit() || c == '.')
+                    && v.parse::<f32>().is_ok_and(|n| (0.0..=1.0).contains(&n))
+            }
             Kind::Font => {
                 // [style] [weight] size[/line-height] family-list
                 let mut rest = v;
@@ -269,6 +276,13 @@ pub fn sanitize_inline(input: &str) -> Option<String> {
             | "border-left-style" => Kind::Keyword(BORDER_STYLES),
             "border-collapse" => Kind::Keyword(&["collapse", "separate"]),
             "display" => Kind::Keyword(DISPLAY),
+            // Mail hides its preview text with these (often without `display: none`);
+            // dropping them leaves that text visible, squeezed into a zero-width box.
+            "overflow" | "overflow-x" | "overflow-y" => {
+                Kind::Keyword(&["visible", "hidden", "clip", "auto"])
+            }
+            "visibility" => Kind::Keyword(&["visible", "hidden", "collapse"]),
+            "opacity" => Kind::Fraction,
             "text-align" => Kind::Keyword(&["left", "right", "center", "justify", "start", "end"]),
             "vertical-align" => Kind::Keyword(&["top", "middle", "bottom", "baseline"]),
             "white-space" => Kind::Keyword(&["normal", "nowrap", "pre", "pre-wrap", "pre-line"]),
