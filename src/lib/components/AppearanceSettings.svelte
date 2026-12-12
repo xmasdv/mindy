@@ -4,6 +4,7 @@
   import { SYSTEM_LABEL, THEMES, type Scheme, type ThemePref } from "#lib/themes";
   import Card from "./settings/Card.svelte";
   import Row from "./settings/Row.svelte";
+  import Switch from "./settings/Switch.svelte";
   import ViewSettings from "./ViewSettings.svelte";
 
   // One swatch card per registry entry, plus "System" (the plain light and dark themes side by side).
@@ -30,6 +31,13 @@
         </label>
       {/each}
     </div>
+  </Row>
+  <Row
+    interactive
+    label={tr("Show messages in dark mode when the theme is dark", "Mostrar mensajes en modo oscuro cuando el tema es oscuro")}
+    hint={tr("Adapts light emails to match dark themes while keeping images unchanged.", "Adapta los correos claros a los temas oscuros sin modificar las imágenes.")}
+  >
+    <Switch checked={theme.darkMessages} onchange={(v) => theme.setDarkMessages(v)} />
   </Row>
   <ViewSettings />
 </Card>
