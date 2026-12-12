@@ -412,6 +412,14 @@ pub struct MessagePage {
     /// UIDVALIDITY of the folder the UIDs belong to, when the server reported it.
     pub uid_validity: Option<u32>,
     pub messages: Vec<MessageSummary>,
+    /// True when the search stopped at the result or server-scan cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub capped: Option<bool>,
+    /// Number of newest messages scanned when a search was capped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub scanned: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
