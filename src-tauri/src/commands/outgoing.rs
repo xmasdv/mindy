@@ -15,7 +15,8 @@ use crate::identities::IdentityStore;
 use crate::imap;
 use crate::logging::Stage;
 use crate::model::{
-    AnsweredOutcome, AttachmentFile, DraftRef, MessageFlag, OutgoingMessage, SendOutcome,
+    Account, AnsweredOutcome, AttachmentFile, AuthMethod, DraftRef, MessageFlag, OutgoingMessage,
+    SendOutcome,
 };
 use crate::smtp;
 use crate::state::AppState;
@@ -42,6 +43,14 @@ async fn collect_files(
         files.extend(fetched);
     }
     Ok(files)
+}
+
+/// Gmail and Sign in with Microsoft personal accounts file sent mail themselves;
+/// other accounts (including existing password accounts on `outlook.office365.com`)
+/// still need Mindy to APPEND the copy to Sent.
+fn should_append_sent(account: &Account) -> bool {
+    !account.imap.host.eq_ignore_ascii_case(GMAIL_IMAP_HOST)
+        && account.auth != AuthMethod::MicrosoftOauth
 }
 
 #[tauri::command]
@@ -83,8 +92,8 @@ pub async fn send_message(
             crate::logging::log_error(&account.id, Stage::Send, &e);
         }
     }
-    // Gmail files sent mail itself; other servers need the copy appended.
-    if !account.imap.host.eq_ignore_ascii_case(GMAIL_IMAP_HOST) {
+    // Gmail and Sign in with Microsoft file sent mail themselves; other accounts need the copy appended.
+    if should_append_sent(&account) {
         let appended = state
             .with_session_once(&account.id, |s| {
                 let (raw, mapping) = (raw.clone(), account.special_folders.clone());
@@ -262,4 +271,35 @@ pub fn describe_attachments(paths: Vec<String>) -> AppResult<Vec<AttachmentFile>
         .iter()
         .map(|p| compose::attachment_file(std::path::Path::new(p)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::MICROSOFT_IMAP_HOST;
+    use crate::test_support::fixtures;
+
+    #[test]
+    fn sent_append_is_skipped_for_microsoft_oauth_but_kept_for_password_accounts_on_same_host() {
+        let mut password_office = fixtures::account("a1", "user@company.example");
+        password_office.imap.host = MICROSOFT_IMAP_HOST.into();
+        password_office.auth = AuthMethod::Password;
+        assert!(
+            should_append_sent(&password_office),
+            "existing password accounts on outlook.office365.com must still APPEND to Sent"
+        );
+
+        let mut microsoft_oauth = fixtures::account("a2", "user@outlook.com");
+        microsoft_oauth.imap.host = MICROSOFT_IMAP_HOST.into();
+        microsoft_oauth.auth = AuthMethod::MicrosoftOauth;
+        assert!(
+            !should_append_sent(&microsoft_oauth),
+            "Microsoft OAuth accounts must skip Sent APPEND"
+        );
+
+        let mut gmail = fixtures::account("a3", "user@gmail.com");
+        gmail.imap.host = GMAIL_IMAP_HOST.into();
+        gmail.auth = AuthMethod::GoogleOauth;
+        assert!(!should_append_sent(&gmail));
+    }
 }

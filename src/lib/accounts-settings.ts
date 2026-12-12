@@ -16,7 +16,8 @@ export interface AccountEditForm {
   smtpSecurity: Security;
 }
 
-export const isOAuth = (account: Pick<Account, "auth">): boolean => account.auth === "google-oauth";
+export const isOAuth = (account: Pick<Account, "auth">): boolean =>
+  account.auth === "google-oauth" || account.auth === "microsoft-oauth";
 
 export function formFromAccount(account: Account): AccountEditForm {
   return {
@@ -102,7 +103,9 @@ export function needsSmtpTest(account: Account, form: AccountEditForm): boolean 
 
 /** Provider/host line of an account card. */
 export function providerLine(account: Account): string {
-  return isOAuth(account) ? tr("Google · sign-in with Google", "Google · inicio de sesión con Google") : account.imap.host;
+  if (account.auth === "google-oauth") return tr("Google · sign-in with Google", "Google · inicio de sesión con Google");
+  if (account.auth === "microsoft-oauth") return tr("Microsoft · sign-in with Microsoft", "Microsoft · inicio de sesión con Microsoft");
+  return account.imap.host;
 }
 
 /** Accounts in the order of `ids`; unknown ids are skipped, accounts not listed keep their relative order at the end. */

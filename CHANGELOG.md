@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Sign in with Microsoft** (OAuth 2.0 + PKCE) for Outlook.com, Hotmail, and Live personal accounts, shown in Add account when configured (#141).
 - **Cristal** theme with a translucent Windows 11 Mica backdrop that follows the system light/dark mode and falls back cleanly to solid frosted surfaces when transparency is off or on other platforms. Needs an owner check on Windows 11 before the next release.
 - **Aire** light theme with a soft grey canvas, borderless rounded white panes, dotted list separators, blue accents and orange unread indicators.
 

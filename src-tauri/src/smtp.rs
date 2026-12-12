@@ -1069,4 +1069,88 @@ mod tests {
             "expected Network(Tls), got {tls_err:?}"
         );
     }
+
+    #[tokio::test]
+    async fn microsoft_smtp_xoauth2_sends_sasl_bearer_and_supports_starttls_587() {
+        use base64::Engine;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::TcpListener;
+
+        crate::install_tls_provider();
+
+        // 1. Production transport builder accepts Outlook.com STARTTLS on port 587 with Bearer.
+        let mut ms_account = crate::test_support::fixtures::account("ms1", "ana@outlook.com");
+        ms_account.auth = crate::model::AuthMethod::MicrosoftOauth;
+        ms_account.smtp = crate::model::ServerConfig {
+            host: "smtp-mail.outlook.com".into(),
+            port: 587,
+            security: Security::StartTls,
+        };
+        assert!(transport(&ms_account, &Credential::Bearer("ms-token-123".into())).is_ok());
+
+        // 2. Wire-level XOAUTH2 transcript against a loopback SMTP server.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (read, mut write) = socket.into_split();
+            let mut reader = BufReader::new(read);
+            write
+                .write_all(b"220 smtp-mail.outlook.com ESMTP\r\n")
+                .await
+                .unwrap();
+
+            let mut ehlo = String::new();
+            reader.read_line(&mut ehlo).await.unwrap();
+            assert!(ehlo.starts_with("EHLO "), "{ehlo}");
+            write
+                .write_all(b"250-smtp-mail.outlook.com\r\n250 AUTH XOAUTH2\r\n")
+                .await
+                .unwrap();
+
+            let mut auth_line = String::new();
+            reader.read_line(&mut auth_line).await.unwrap();
+            let encoded = auth_line
+                .trim_end()
+                .strip_prefix("AUTH XOAUTH2 ")
+                .expect("expected AUTH XOAUTH2 initial response");
+            let decoded = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .unwrap();
+            assert_eq!(
+                String::from_utf8(decoded).unwrap(),
+                "user=ana@outlook.com\x01auth=Bearer ms-token-123\x01\x01"
+            );
+            write
+                .write_all(b"235 2.7.0 Authentication successful\r\n")
+                .await
+                .unwrap();
+
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                if line.starts_with("NOOP") {
+                    write.write_all(b"250 OK\r\n").await.unwrap();
+                } else if line.starts_with("QUIT") {
+                    write.write_all(b"221 Bye\r\n").await.unwrap();
+                    break;
+                }
+                line.clear();
+            }
+        });
+
+        let ok = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
+            .port(port)
+            .credentials(Credentials::new(
+                "ana@outlook.com".into(),
+                "ms-token-123".into(),
+            ))
+            .authentication(vec![Mechanism::Xoauth2])
+            .timeout(Some(Duration::from_secs(5)))
+            .build::<Tokio1Executor>()
+            .test_connection()
+            .await
+            .unwrap();
+        assert!(ok);
+        server.await.unwrap();
+    }
 }

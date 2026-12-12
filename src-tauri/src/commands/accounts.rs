@@ -3,7 +3,7 @@
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
-use super::GMAIL_IMAP_HOST;
+use super::{GMAIL_IMAP_HOST, MICROSOFT_IMAP_HOST, MICROSOFT_SMTP_HOST};
 use crate::cache::CacheStore;
 use crate::error::{AppError, AppResult, invalid};
 use crate::identities::IdentityStore;
@@ -12,7 +12,7 @@ use crate::logging::Stage;
 use crate::model::{
     Account, AccountUpdate, AuthMethod, NewPasswordAccount, Security, ServerConfig,
 };
-use crate::oauth::{self, GoogleClient};
+use crate::oauth::{self, GoogleClient, MicrosoftClient};
 use crate::rules::RuleStore;
 use crate::shell::NotificationTargets;
 use crate::signatures::SignatureStore;
@@ -27,6 +27,11 @@ pub async fn list_accounts(state: State<'_, AppState>) -> AppResult<Vec<Account>
 #[tauri::command]
 pub fn google_sign_in_available() -> bool {
     GoogleClient::from_env().is_ok()
+}
+
+#[tauri::command]
+pub fn microsoft_sign_in_available() -> bool {
+    MicrosoftClient::from_env().is_ok()
 }
 
 /// Looks up IMAP/SMTP settings for an address. Sends no credentials.
@@ -120,6 +125,66 @@ pub async fn add_google_account(
             security: Security::Tls,
         },
         auth: AuthMethod::GoogleOauth,
+        check_minutes: None,
+        special_folders: Default::default(),
+        credential_version: 0,
+        authserv_id: None,
+    };
+    crate::store::validate_new(&state.accounts().await, &account)?;
+    let session = state
+        .connect_with(
+            &account,
+            &Credential::Bearer(signed_in.access.token.clone()),
+        )
+        .await?;
+    state
+        .add_account(account.clone(), &signed_in.refresh_token)
+        .await?;
+    state.cache_token(&account.id, signed_in.access).await;
+    state.cache_session(&account.id, session).await;
+    watchers.start(&app, &account.id);
+    Ok(account)
+}
+
+#[tauri::command]
+pub async fn add_microsoft_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
+    login_hint: Option<String>,
+) -> AppResult<Account> {
+    let client = MicrosoftClient::from_env()?;
+    let hint = login_hint
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty());
+    let signed_in = oauth::sign_in_microsoft(&client, hint, |url| {
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|_| AppError::rejected(invalid::BROWSER_OPEN, "Could not open the browser"))
+    })
+    .await?;
+
+    let account = Account {
+        id: uuid::Uuid::new_v4().to_string(),
+        display_name: signed_in
+            .name
+            .clone()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| signed_in.email.clone()),
+        email: signed_in.email.clone(),
+        username: signed_in.email.clone(),
+        imap: ServerConfig {
+            host: MICROSOFT_IMAP_HOST.into(),
+            port: 993,
+            security: Security::Tls,
+        },
+        smtp: ServerConfig {
+            host: MICROSOFT_SMTP_HOST.into(),
+            port: 587,
+            security: Security::StartTls,
+        },
+        auth: AuthMethod::MicrosoftOauth,
         check_minutes: None,
         special_folders: Default::default(),
         credential_version: 0,
