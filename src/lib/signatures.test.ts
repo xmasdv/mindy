@@ -84,8 +84,8 @@ const settle = (ms = 1000) => vi.advanceTimersByTimeAsync(ms);
 
 describe("soft-deleting a signature", () => {
   beforeEach(async () => {
-    mail.signatures = [];
-    mail.pendingSignatureDeletes = [];
+    mail.prefs.signatures = [];
+    mail.prefs.pendingSignatureDeletes = [];
     toasts.items.splice(0);
     await mail.loadSignatures();
     vi.useFakeTimers();
@@ -93,16 +93,16 @@ describe("soft-deleting a signature", () => {
   afterEach(() => vi.useRealTimers());
 
   it("hides it at once, keeps it during the undo window and restores it on Undo", async () => {
-    const target = mail.signatures[0];
+    const target = mail.prefs.signatures[0];
     mail.softDeleteSignature(target);
-    expect(mail.visibleSignatures.map((s) => s.id)).not.toContain(target.id);
-    expect(mail.signatures.map((s) => s.id)).toContain(target.id);
+    expect(mail.prefs.visibleSignatures.map((s) => s.id)).not.toContain(target.id);
+    expect(mail.prefs.signatures.map((s) => s.id)).toContain(target.id);
     const toast = toasts.items.at(-1)!;
     expect(toast.action?.label).toBe("Undo");
 
     toast.action!.run();
     await settle((SIGNATURE_UNDO_SECONDS + 1) * 1000);
-    expect(mail.visibleSignatures.map((s) => s.id)).toContain(target.id);
+    expect(mail.prefs.visibleSignatures.map((s) => s.id)).toContain(target.id);
     const read = mockInvoke("list_signatures", {});
     await settle();
     const data = (await read) as { signatures: { id: string }[] };
@@ -110,21 +110,21 @@ describe("soft-deleting a signature", () => {
   });
 
   it("deletes for real after the window and clears its defaults (new and reply)", async () => {
-    const target = mail.signatures[0];
+    const target = mail.prefs.signatures[0];
     const first = mail.setDefaultSignature("demo-1", target.id, "new");
     const second = mail.setDefaultSignature("demo-1", target.id, "reply");
     await settle();
     await Promise.all([first, second]);
     mail.softDeleteSignature(target);
     await settle((SIGNATURE_UNDO_SECONDS - 1) * 1000);
-    expect(mail.signatures.map((s) => s.id)).toContain(target.id);
-    expect(mail.signatureDefaults["demo-1"]).toBe(target.id);
+    expect(mail.prefs.signatures.map((s) => s.id)).toContain(target.id);
+    expect(mail.prefs.signatureDefaults["demo-1"]).toBe(target.id);
 
     await settle(2000);
-    expect(mail.signatures.map((s) => s.id)).not.toContain(target.id);
-    expect(mail.pendingSignatureDeletes).toEqual([]);
-    expect(mail.signatureDefaults["demo-1"]).toBeUndefined();
-    expect(mail.signatureReplyDefaults["demo-1"]).toBeUndefined();
+    expect(mail.prefs.signatures.map((s) => s.id)).not.toContain(target.id);
+    expect(mail.prefs.pendingSignatureDeletes).toEqual([]);
+    expect(mail.prefs.signatureDefaults["demo-1"]).toBeUndefined();
+    expect(mail.prefs.signatureReplyDefaults["demo-1"]).toBeUndefined();
     const read = mockInvoke("list_signatures", {});
     await settle();
     const data = (await read) as { defaults: object; replyDefaults: object };
@@ -135,7 +135,7 @@ describe("soft-deleting a signature", () => {
 
 describe("new vs reply default signature", () => {
   beforeEach(async () => {
-    mail.signatures = [];
+    mail.prefs.signatures = [];
     await mail.loadSignatures();
   });
 
@@ -244,6 +244,6 @@ describe("canonical signature HTML", () => {
   it("the store returns the canonical result and keeps only the signature in the list", async () => {
     const saved = await mail.saveSignature({ id: "", name: "Canon", html: "<p>c</p>" }, ["https://x.example/a.png"]);
     expect(saved.html).toBe("<p>c</p>");
-    expect(mail.signatures.find((s) => s.id === saved.id)).toEqual({ id: saved.id, name: "Canon", html: "<p>c</p>" });
+    expect(mail.prefs.signatures.find((s) => s.id === saved.id)).toEqual({ id: saved.id, name: "Canon", html: "<p>c</p>" });
   });
 });

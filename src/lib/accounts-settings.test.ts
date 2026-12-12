@@ -53,6 +53,8 @@ describe("account edit form", () => {
     expect(needsConnectionTest(a, { ...form, imapHost: " imap.example.com " })).toBe(false);
     const g = account("g", { auth: "google-oauth" });
     expect(needsConnectionTest(g, { ...formFromAccount(g), imapHost: "x" })).toBe(false);
+    const m = account("m", { auth: "microsoft-oauth" });
+    expect(needsConnectionTest(m, { ...formFromAccount(m), imapHost: "x" })).toBe(false);
   });
 
   it("requires the password again when a host changes", () => {
@@ -68,6 +70,8 @@ describe("account edit form", () => {
     }
     const g = account("g", { auth: "google-oauth" });
     expect(passwordRequired(g, { ...formFromAccount(g), imapHost: "x" })).toBe(false);
+    const m = account("m", { auth: "microsoft-oauth" });
+    expect(passwordRequired(m, { ...formFromAccount(m), imapHost: "x" })).toBe(false);
   });
 
   it("probes SMTP only when its settings, the username or the password changed", () => {
@@ -83,6 +87,7 @@ describe("account edit form", () => {
   it("describes the provider line", () => {
     expect(providerLine(account("a"))).toBe("imap.example.com");
     expect(providerLine(account("g", { auth: "google-oauth" }))).toContain("Google");
+    expect(providerLine(account("m", { auth: "microsoft-oauth" }))).toContain("Microsoft");
   });
 });
 

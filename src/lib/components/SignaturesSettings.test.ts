@@ -15,9 +15,9 @@ const sig = { id: "s1", name: "Work", html: "<p>Ana</p>" };
 
 beforeEach(() => {
   vi.restoreAllMocks();
-  mail.accounts = [];
-  mail.signatures = [sig];
-  mail.pendingSignatureDeletes = [];
+  mail.accounts.items = [];
+  mail.prefs.signatures = [sig];
+  mail.prefs.pendingSignatureDeletes = [];
   vi.spyOn(mail, "ensureSignatures").mockResolvedValue(undefined as never);
 });
 afterEach(cleanup);
@@ -32,7 +32,7 @@ describe("signatures settings: optimize", () => {
   });
 
   it("is disabled while there is nothing to optimize", () => {
-    mail.signatures = [];
+    mail.prefs.signatures = [];
     render(SignaturesSettings);
     expect((screen.getByRole("button", { name: /Optimize signatures/ }) as HTMLButtonElement).disabled).toBe(true);
   });

@@ -3,18 +3,41 @@
 // be shown for the very message it was fetched for). Reader actions use `refOf(detail)`.
 import { api } from "../api";
 import { errorKind, userMessage } from "../errors";
-import { tr } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { OPEN_PROGRESS_BYTES } from "../attachment-open";
-import { refKey, refOf, sameRef, type MessageRef } from "../types";
-import type { MailStore } from "../store.svelte";
+import { refKey, refOf, sameRef, type DraftRef, type Folder, type MessageRef } from "../types";
+import type { AccountsStore } from "../stores/accounts.svelte";
+import type { ComposeStore } from "../stores/compose.svelte";
+import type { ListStore } from "../stores/list.svelte";
+import type { PrefsStore } from "../stores/prefs.svelte";
+import type { ReaderStore } from "../stores/reader.svelte";
+import type { SelectionStore } from "../stores/selection.svelte";
 import { isActionable } from "./rows";
+import type { Addressed } from "./accounts";
+
+/** What the reader flow reads and writes: the open message and its body, the list, and the account and draft flows it uses. */
+export interface ReaderContext {
+  readonly accounts: AccountsStore;
+  readonly composer: ComposeStore;
+  readonly list: ListStore;
+  readonly prefs: PrefsStore;
+  readonly reader: ReaderStore;
+  readonly selection: SelectionStore;
+  folderRole(accountId: string, folder: string): string | null;
+  loadFolders(accountId: string): Promise<Folder[]>;
+  refresh(): Promise<void>;
+  refreshStatus(accountId: string, paths?: string[]): Promise<void>;
+  rememberRecipients(accountId: string, messages: Addressed[]): void;
+  resumeDraft(draft: DraftRef): Promise<void>;
+  setSeen(keys: string[], seen: boolean): Promise<void>;
+}
 
 /**
  * A body fetched with remote images allowed must not outlive its folder becoming Junk
  * (a changed mapping or a refreshed list): drop it, and refetch it if it is the open one.
  */
-export function dropJunkImageDetails(s: MailStore, accountId: string) {
+export function dropJunkImageDetails(s: ReaderContext, accountId: string) {
   const openedRef = s.reader.detail ? refOf(s.reader.detail) : undefined;
   let reopen = false;
   s.reader.dropDetailsWhere((ref, detail) => {
@@ -29,32 +52,32 @@ export function dropJunkImageDetails(s: MailStore, accountId: string) {
 }
 
 /** Opens a message; `key` is its row id. Display-only rows (no generation, or header-index) are never opened. */
-export async function open(s: MailStore, key: string) {
+export async function open(s: ReaderContext, key: string) {
   if (s.composer.inlineOpen) {
     // An inline reply belongs to the open message: keep it, or save it before moving on.
     if (key === s.reader.openKey) return;
     if (!(await s.composer.closeInline())) return;
   }
-  const summary = s.find(key);
+  const summary = s.list.find(key);
   if (!isActionable(summary)) return;
   const ref = summary.ref;
   if (s.folderRole(ref.accountId, ref.folder) === "drafts") {
-    s.cursorKey = key;
+    s.selection.cursorKey = key;
     await s.resumeDraft(ref);
     return;
   }
-  s.cursorKey = key;
+  s.selection.cursorKey = key;
   s.reader.openKey = key;
   s.reader.openRef = ref;
-  if (!s.folders[ref.accountId] && !s.foldersLoading[ref.accountId]) void s.loadFolders(ref.accountId);
+  if (!s.accounts.folders[ref.accountId] && !s.accounts.foldersLoading[ref.accountId]) void s.loadFolders(ref.accountId);
   s.reader.detailError = null;
   const token = ++s.reader.detailToken;
   clearTimeout(s.reader.readTimer); // another message opened: its pending "mark as read" is cancelled
   const wasUnread = !summary.seen;
   // With "after N seconds" or "manually" the message stays unread for now.
-  const defer = wasUnread && s.reading.mode !== "open";
+  const defer = wasUnread && s.prefs.reading.mode !== "open";
   const setSeenLocal = (seen: boolean) => {
-    const m = s.find(key);
+    const m = s.list.find(key);
     if (m) m.seen = seen;
   };
   if (!defer) setSeenLocal(true); // optimistic: get_message marks read
@@ -75,7 +98,7 @@ export async function open(s: MailStore, key: string) {
         () => void s.refreshStatus(ref.accountId, [ref.folder]),
         (e) => {
           setSeenLocal(false);
-          toasts.error(tr(`Could not mark as read: ${userMessage(e)}`, `No se pudo marcar como leído: ${userMessage(e)}`));
+          toasts.error(t("mail.actions.markReadFailed", { reason: userMessage(e) }));
         },
       );
     }
@@ -93,7 +116,7 @@ export async function open(s: MailStore, key: string) {
     }
     s.rememberRecipients(ref.accountId, [detail]);
     s.reader.cacheDetail(detail);
-    const listed = s.find(key);
+    const listed = s.list.find(key);
     if (listed) listed.hasAttachments = detail.attachments.length > 0;
     // get_message reads with BODY[] and so marks the message seen on the server: undo that when deferring.
     const reverted = defer ? keepUnread(s, key, ref) : null;
@@ -118,46 +141,46 @@ export async function open(s: MailStore, key: string) {
  * Opens a message known only by its ref (a notification click or toast): it must be in the list on
  * screen under the same generation. Resolves true when it is open.
  */
-export async function openRef(s: MailStore, ref: MessageRef): Promise<boolean> {
+export async function openRef(s: ReaderContext, ref: MessageRef): Promise<boolean> {
   const key = refKey(ref);
-  if (!isActionable(s.find(key))) return false;
+  if (!isActionable(s.list.find(key))) return false;
   await open(s, key);
   return s.reader.openKey === key;
 }
 
 /** The server says the open message's folder changed generation: show nothing of it and refresh the list. */
-function staleDetail(s: MailStore) {
+function staleDetail(s: ReaderContext) {
   s.reader.close();
-  toasts.error(tr("The message changed on the server; the list was refreshed.", "El mensaje cambió en el servidor; la lista se actualizó."));
+  toasts.error(t("mail.reader.staleDetail"));
   void s.refresh();
 }
 
 /** Puts the unread flag back after get_message read the message; false when the server refused. */
-async function keepUnread(s: MailStore, key: string, ref: MessageRef): Promise<boolean> {
+async function keepUnread(s: ReaderContext, key: string, ref: MessageRef): Promise<boolean> {
   try {
     await api.setFlag([ref], "seen", false);
     void s.refreshStatus(ref.accountId, [ref.folder]);
     return true;
   } catch (e) {
-    const m = s.find(key);
+    const m = s.list.find(key);
     if (m) m.seen = true; // the server did mark it read
-    toasts.error(tr(`Could not keep the message unread: ${userMessage(e)}`, `No se pudo mantener el mensaje como no leído: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.keepUnreadFailed", { reason: userMessage(e) }));
     return false;
   }
 }
 
 /** In "after N seconds" mode, marks the open message read once it has stayed open. */
-function scheduleRead(s: MailStore, key: string) {
+function scheduleRead(s: ReaderContext, key: string) {
   clearTimeout(s.reader.readTimer);
-  if (s.reading.mode !== "delay") return;
+  if (s.prefs.reading.mode !== "delay") return;
   s.reader.readTimer = setTimeout(() => {
-    const m = s.find(key);
+    const m = s.list.find(key);
     if (s.reader.openKey === key && m && !m.seen) void s.setSeen([key], true);
-  }, s.reading.seconds * 1000);
+  }, s.prefs.reading.seconds * 1000);
 }
 
 /** Re-fetches the open message with remote images shown (this message only). */
-export async function showRemoteImages(s: MailStore) {
+export async function showRemoteImages(s: ReaderContext) {
   const ref = s.reader.detail ? refOf(s.reader.detail) : undefined;
   if (!ref) return;
   const token = ++s.reader.detailToken;
@@ -172,42 +195,42 @@ export async function showRemoteImages(s: MailStore) {
       staleDetail(s);
       return;
     }
-    toasts.error(tr(`Could not load images: ${userMessage(e)}`, `No se pudieron cargar las imágenes: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.loadImagesFailed", { reason: userMessage(e) }));
   }
 }
 
 // ---------- Trusted senders ----------
 
-export async function loadTrustedSenders(s: MailStore) {
+export async function loadTrustedSenders(s: ReaderContext) {
   try {
     s.reader.trustedSenders = await api.listTrustedSenders();
   } catch (e) {
-    toasts.error(tr(`Could not load trusted senders: ${userMessage(e)}`, `No se pudieron cargar los remitentes de confianza: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.loadTrustedFailed", { reason: userMessage(e) }));
   }
 }
 
 /** Always show images from this sender, then reload the open message. */
-export async function trustSender(s: MailStore, email: string) {
+export async function trustSender(s: ReaderContext, email: string) {
   if (!s.reader.detail) return;
   try {
     await api.trustSender(email);
   } catch (e) {
-    toasts.error(tr(`Could not trust sender: ${userMessage(e)}`, `No se pudo agregar el remitente de confianza: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.trustFailed", { reason: userMessage(e) }));
     return;
   }
   s.reader.clearCache(); // cached messages from this sender were fetched with images blocked
   await loadTrustedSenders(s);
   await showRemoteImages(s);
-  toasts.success(tr(`Images from ${email} will be shown`, `Se mostrarán las imágenes de ${email}`));
+  toasts.success(t("mail.reader.trusted", { email }));
 }
 
 /** Removes the senders in ONE backend call (all or none), then forgets the bodies fetched under their trust. */
-export async function untrustSenders(s: MailStore, emails: string[]) {
+export async function untrustSenders(s: ReaderContext, emails: string[]) {
   if (!emails.length) return;
   try {
     await api.untrustSenders(emails);
   } catch (e) {
-    toasts.error(tr(`Could not remove the senders: ${userMessage(e)}`, `No se pudieron quitar los remitentes: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.untrustFailed", { reason: userMessage(e) }));
     return;
   }
   s.reader.clearCache();
@@ -216,22 +239,22 @@ export async function untrustSenders(s: MailStore, emails: string[]) {
 
 // ---------- Attachments (by the open message's ref) ----------
 
-export async function saveAttachment(s: MailStore, ref: MessageRef, index: number) {
+export async function saveAttachment(s: ReaderContext, ref: MessageRef, index: number) {
   try {
     const path = await api.saveAttachment(ref, index);
-    if (path) toasts.success(tr(`Saved to ${path}`, `Guardado en ${path}`));
+    if (path) toasts.success(t("mail.reader.attachmentSaved", { path }));
   } catch (e) {
-    toasts.error(tr(`Could not save attachment: ${userMessage(e)}`, `No se pudo guardar el archivo adjunto: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.attachmentSaveFailed", { reason: userMessage(e) }));
   }
 }
 
 /** Opens an attachment with the system default app (via a Mindy temp file). */
-export async function openAttachment(s: MailStore, ref: MessageRef, index: number, size = 0) {
-  const progress = size >= OPEN_PROGRESS_BYTES ? toasts.show("info", tr("Preparing attachment…", "Preparando el archivo adjunto…"), 60000) : null;
+export async function openAttachment(s: ReaderContext, ref: MessageRef, index: number, size = 0) {
+  const progress = size >= OPEN_PROGRESS_BYTES ? toasts.show("info", t("mail.reader.attachmentPreparing"), 60000) : null;
   try {
     await api.openAttachment(ref, index);
   } catch (e) {
-    toasts.error(tr(`Could not open attachment: ${userMessage(e)}`, `No se pudo abrir el archivo adjunto: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.attachmentOpenFailed", { reason: userMessage(e) }));
   } finally {
     if (progress !== null) toasts.dismiss(progress);
   }

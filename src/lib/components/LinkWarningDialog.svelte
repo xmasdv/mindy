@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import Modal from "./Modal.svelte";
 
   interface Props {
@@ -10,20 +10,19 @@
   }
   let { shownHost, realHost, onconfirm, oncancel }: Props = $props();
   const uid = $props.id();
-  const title = tr("This link doesn’t go where it says", "Este enlace no lleva a donde dice");
 </script>
 
 <Modal role="alertdialog" labelledby="{uid}-title" describedby="{uid}-message" width="420px" onrequestclose={oncancel}>
   <div class="confirm">
-    <h2 id="{uid}-title">{title}</h2>
+    <h2 id="{uid}-title">{t("linkWarning.title")}</h2>
     <div id="{uid}-message" class="hosts">
-      <p>{tr("The text says:", "El texto dice:")} <strong>{shownHost}</strong></p>
-      <p>{tr("It goes to:", "Lleva a:")} <strong>{realHost}</strong></p>
+      <p>{t("linkWarning.shown")} <strong>{shownHost}</strong></p>
+      <p>{t("linkWarning.real")} <strong>{realHost}</strong></p>
     </div>
     <div class="actions">
       <!-- svelte-ignore a11y_autofocus -- the warning opens on its safe choice (Cancel) so a stray Enter cannot open the link -->
-      <button class="btn" type="button" onclick={oncancel} autofocus>{tr("Cancel", "Cancelar")}</button>
-      <button class="btn danger" type="button" onclick={onconfirm}>{tr("Open anyway", "Abrir igual")}</button>
+      <button class="btn" type="button" onclick={oncancel} autofocus>{t("common.cancel")}</button>
+      <button class="btn danger" type="button" onclick={onconfirm}>{t("linkWarning.openAnyway")}</button>
     </div>
   </div>
 </Modal>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from "#lib/api";
   import { userMessage } from "#lib/errors";
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { mail } from "#lib/store.svelte";
   import { duplicateError, mappableFolders, roleLabel, roleQuestion, SPECIAL_ROLES, withRole } from "#lib/special-folders";
   import type { Folder, SpecialFolders, SpecialFoldersInfo, SpecialRole } from "#lib/types";
@@ -20,7 +20,7 @@
   const uid = $props.id();
   let { accountId, focus = null, asking = false, onclose }: Props = $props();
 
-  const account = $derived(mail.accounts.find((a) => a.id === accountId));
+  const account = $derived(mail.accounts.find(accountId));
   let info = $state<SpecialFoldersInfo | null>(null);
   let folders = $state<Folder[]>([]);
   let draft = $state<SpecialFolders>({});
@@ -55,7 +55,7 @@
   function options(role: SpecialRole) {
     const detected = info?.detected[role];
     return [
-      { value: "", label: tr(`Automatic (${detected ?? "not detected"})`, `Automático (${detected ?? "no detectada"})`) },
+      { value: "", label: t("specialFolders.automatic", { detected: detected ?? t("specialFolders.notDetected") }) },
       ...folders.map((f) => ({ value: f.path, label: f.path })),
     ];
   }
@@ -77,17 +77,17 @@
 
 <Modal labelledby="{uid}-title" width="540px" onrequestclose={() => !saving && onclose(false)}>
   <form class="special" onsubmit={(event) => { event.preventDefault(); void save(); }}>
-    <h2 id="{uid}-title">{tr("Special folders", "Carpetas especiales")}</h2>
+    <h2 id="{uid}-title">{t("specialFolders.title")}</h2>
     <p class="who">{account?.email ?? ""}</p>
     {#if asking && focus}
       <p class="ask" role="status">{roleQuestion(focus, account?.email ?? "")}</p>
     {:else}
-      <p class="hint">{tr("Tell Mindy which folder plays each role. “Automatic” uses what the server says or the folder name.", "Indicá qué carpeta cumple cada función. «Automático» usa lo que informa el servidor o el nombre de la carpeta.")}</p>
+      <p class="hint">{t("specialFolders.hint")}</p>
     {/if}
     {#if loadError}
       <p class="error" role="alert">{loadError}</p>
     {:else if !info}
-      <p class="hint">{tr("Loading folders…", "Cargando carpetas…")}</p>
+      <p class="hint">{t("common.loadingFolders")}</p>
     {:else}
       <div class="rows">
         {#each SPECIAL_ROLES as role (role)}
@@ -109,8 +109,8 @@
     {#if duplicate}<p class="error" role="alert">{duplicate}</p>{/if}
     {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
     <div class="actions">
-      <button class="btn" type="button" disabled={saving} onclick={() => onclose(false)}>{tr("Cancel", "Cancelar")}</button>
-      <button class="btn primary" type="submit" disabled={!canSave}>{asking ? tr("Save and continue", "Guardar y continuar") : tr("Save", "Guardar")}</button>
+      <button class="btn" type="button" disabled={saving} onclick={() => onclose(false)}>{t("common.cancel")}</button>
+      <button class="btn primary" type="submit" disabled={!canSave}>{asking ? t("specialFolders.saveAndContinue") : t("common.save")}</button>
     </div>
   </form>
 </Modal>

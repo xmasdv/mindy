@@ -1,50 +1,44 @@
 <script lang="ts">
+  import { untrack } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { accountChipLabel } from "#lib/account-chip";
-  import { addressListLabel, senderLabel, folderLabel, formatFullDate, formatListDate } from "#lib/format";
   import { moveGroups } from "#lib/move-targets";
   import { mail } from "#lib/store.svelte";
-  import { tr, currentLocale } from "#lib/locale.svelte";
-  import { userMessage } from "#lib/errors";
+  import { theme } from "#lib/theme.svelte";
+  import { t } from "#lib/i18n";
   import { isActionable, rowAccountId } from "#lib/mail/rows";
-  import type { ListRow } from "#lib/types";
-  import { listKeyAction, QUICK_FILTERS, type QuickFilter } from "#lib/list-actions";
+  import type { ListRow, SearchScope } from "#lib/types";
+  import { listKeyAction } from "#lib/list-actions";
   import { dragBadgeText, dropTargetAt } from "#lib/drag-move";
   import { spamActions } from "#lib/spam";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
-  import QuickFilters from "./QuickFilters.svelte";
-  import SelectionToolbar from "./SelectionToolbar.svelte";
-  import { accountColor, avatarColor, initials } from "#lib/avatar";
-  import SenderAvatar from "./SenderAvatar.svelte";
+  import MessageListBar from "./MessageListBar.svelte";
+  import MessageRow, { domId } from "./MessageRow.svelte";
   import { groupByDate } from "#lib/date-groups";
   import { view } from "#lib/view.svelte";
+  import { flattenGroups, layoutOffsets, scrollTopToReveal, visibleRange, windowSections, OVERSCAN_ITEMS } from "#lib/virtual-list";
   import { ui } from "#lib/ui.svelte";
   import { seedFromMessage } from "#lib/rules";
-  import { activeFilterCount, defaultOptions, hasCriteria, loadScope, MAX_SEARCH_RESULTS, saveScope, toFilters } from "#lib/search-all";
-  import type { SearchScope } from "#lib/types";
-  import SearchFilters from "./SearchFilters.svelte";
+  import { defaultOptions, hasCriteria, loadScope, saveScope, toFilters, type SearchOptions } from "#lib/search-all";
 
   let { searchInput = $bindable() }: { searchInput?: HTMLInputElement } = $props();
 
   let listEl = $state<HTMLDivElement>();
   let sentinel = $state<HTMLDivElement>();
   let query = $state("");
+  let filtersOpen = $state(false);
+  let options = $state<SearchOptions>({ ...defaultOptions(), scope: loadScope() });
   let suppressClick = false;
 
   // ---- Search across all accounts (when a unified view is open) ----
-  let options = $state({ ...defaultOptions(), scope: loadScope() });
-  let filtersOpen = $state(false);
-  let searchBox = $state<HTMLDivElement>();
-  const filterCount = $derived(mail.unified ? activeFilterCount(options) : mail.quickFilter === "all" ? 0 : 1);
-  const quickLabel = (f: QuickFilter) =>
-    f === "all" ? tr("All", "Todos") : f === "unread" ? tr("Unread", "No leídos") : f === "flagged" ? tr("Flagged", "Destacados") : tr("With attachments", "Con adjuntos");
 
   function runSearch() {
-    if (!mail.unified) return void mail.search(query);
+    if (!mail.list.unified) return void mail.search(query);
     const filters = toFilters(options);
     if (!hasCriteria(query, filters)) {
       // Nothing to search for: leave the search results if they are open.
-      if (mail.searchActive) void mail.clearSearch();
+      if (mail.list.searchActive) void mail.clearSearch();
       return;
     }
     filtersOpen = false;
@@ -60,22 +54,36 @@
     options = { ...defaultOptions(), scope: options.scope };
   }
 
-  function onWindowPointerDown(event: PointerEvent) {
-    if (filtersOpen && !searchBox?.contains(event.target as Node)) filtersOpen = false;
+  function clear() {
+    query = "";
+    resetFilters();
+    void mail.clearSearch();
+    searchInput?.focus();
   }
 
-  /** A row id as a DOM id (a ref key holds quotes and spaces; an IDREF cannot). */
-  const domId = (id: string) => `msg-${encodeURIComponent(id)}`;
+  /** The row a keyboard or global menu anchors to: the cursor when the menu acts on it, else the menu's first row. */
+  function anchorRow(rows: string[]): string {
+    const cursor = mail.selection.cursorKey;
+    return cursor !== null && rows.includes(cursor) ? cursor : rows[0];
+  }
+
+  /** Just below a row, from the virtual layout and the list's place on screen: the same whether or not the row is rendered. Kept inside the list. */
+  function anchorOf(id: string): { x: number; y: number } {
+    const rect = listEl?.getBoundingClientRect();
+    const index = items.findIndex((item) => item.kind === "row" && item.row.id === id);
+    if (!rect || index < 0) return { x: rect?.left ?? 0, y: rect?.top ?? 0 };
+    const bottom = rect.top + offsets[index + 1] - scrollTop;
+    return { x: rect.left + 24, y: Math.min(Math.max(bottom - 4, rect.top), rect.bottom) };
+  }
+
+  /** Where the open menu goes: the pointer's place, or (opened without one) just below its anchor row. */
+  function menuPlace(menu: { at: { x: number; y: number } | null; rows: string[] }) {
+    return menu.at ?? anchorOf(anchorRow(menu.rows));
+  }
   const rowElement = (id: string) => listEl?.querySelector(`[id="${domId(id)}"]`) ?? null;
 
-  /** Where the open menu goes: the pointer's place, or (opened from the keyboard) the bottom of its row. */
-  function menuPlace(menu: { at: { x: number; y: number } | null; rows: string[] }) {
-    if (menu.at) return menu.at;
-    const rect = rowElement(menu.rows[0])?.getBoundingClientRect();
-    return { x: (rect?.left ?? 0) + 24, y: (rect?.bottom ?? 0) - 4 };
-  }
-
-  // The row keeps pointer capture during a drag, so the folder under the cursor comes from coordinates.
+  // ---- Pointer gestures: a press on a row, then a drag that moves the selection to a folder ----
+  // The list keeps pointer capture during a drag (it stays mounted while rows scroll in and out of the window), so the folder under the cursor comes from coordinates.
   let captured: { el: Element; id: number } | null = null;
   let badge = $state<{ x: number; y: number } | null>(null);
 
@@ -86,9 +94,31 @@
     }
   }
 
+  function press(event: PointerEvent, id: string) {
+    suppressClick = false;
+    mail.beginPointerMove(id, event.pointerId, event.clientX, event.clientY);
+    releaseCapture();
+  }
+
+  // Once a drag starts, the list (not the row) takes the capture: it stays mounted while rows scroll in and out of the window.
+  // A plain click keeps the row as its target, so nothing is captured on press.
+  function captureDrag(pointerId: number) {
+    if (captured || !listEl) return;
+    try {
+      listEl.setPointerCapture(pointerId);
+      captured = { el: listEl, id: pointerId };
+    } catch { /* capture is best-effort */ }
+  }
+
+  function choose(event: MouseEvent, id: string) {
+    if (suppressClick) { suppressClick = false; return; }
+    mail.clickRow(id, event.ctrlKey || event.metaKey, event.shiftKey);
+  }
+
   function pointerMove(event: PointerEvent) {
     if (mail.updatePointerMove(event.pointerId, event.clientX, event.clientY)) {
       suppressClick = true;
+      captureDrag(event.pointerId);
       badge = { x: event.clientX, y: event.clientY };
       mail.updateDragHover(dropTargetAt(event.clientX, event.clientY));
     }
@@ -107,7 +137,7 @@
   }
 
   function onWindowKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && (mail.ui.dragRows.length || mail.pointerArmed)) {
+    if (event.key === "Escape" && (mail.ui.dragRows.length || mail.ui.pointerArmed)) {
       event.preventDefault();
       event.stopPropagation();
       releaseCapture();
@@ -117,30 +147,55 @@
   }
 
   const folder = $derived(mail.currentFolder);
-  const accountLabel = (id: string | undefined) => {
-    const a = mail.accounts.find((x) => x.id === id);
-    return a ? a.email : "";
-  };
-  const chipLabel = (id: string) => {
-    const a = mail.accounts.find((x) => x.id === id);
-    return a ? accountChipLabel(a, mail.accounts) : "";
+  const chipOf = (m: ListRow) => {
+    if (!mail.list.unified) return null;
+    const id = rowAccountId(m);
+    const a = mail.accounts.find(id);
+    return { id, label: a ? accountChipLabel(a, mail.accounts.items) : "", email: a ? a.email : "" };
   };
   const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
   const compact = $derived(view.density === "compact");
-  const groups = $derived(groupByDate(mail.visibleMessages));
-  const filtered = $derived(mail.quickFilter !== "all");
+  const groups = $derived(groupByDate(mail.selection.visibleMessages));
+  const rowCount = $derived(mail.selection.visibleMessages.length);
+
+  // ---- Virtualisation: only the rows near the viewport are in the DOM; spacers stand in for the rest ----
+  // Heights are the rendered ones once measured (below); the rest take the mean of the measured ones of their kind.
+  // A measured height holds for one layout only: the density, the theme and the list width (layoutKey). When any of them
+  // changes, every measured height is dropped at once (off-screen ones too), and the rendered rows are measured again.
+  const ROW_HEIGHT = { comfortable: 88, compact: 32 };
+  const GROUP_HEIGHT = 28;
+  const NO_HEIGHTS: ReadonlyMap<string, number> = new Map();
+  let viewportHeight = $state(0);
+  let listWidth = $state(0);
+  let scrollTop = $state(0);
+  const layoutKey = $derived(`${view.density}:${theme.resolved.palette}:${Math.round(listWidth)}`);
+  // Replaced as a whole, never patched: the offsets read it, so a new cache recomputes the layout.
+  let measured = $state.raw<{ key: string; heights: ReadonlyMap<string, number> }>({ key: "", heights: NO_HEIGHTS });
+  const items = $derived(flattenGroups(groups));
+  const offsets = $derived.by(() => {
+    const heights = measured.key === layoutKey ? measured.heights : NO_HEIGHTS;
+    return layoutOffsets(items, heights, { row: ROW_HEIGHT[view.density], group: GROUP_HEIGHT });
+  });
+  const range = $derived(visibleRange(offsets, scrollTop, viewportHeight, OVERSCAN_ITEMS));
+  const windowed = $derived(windowSections(items, offsets, range.start, range.end));
+  const activeRowId = $derived.by(() => {
+    const id = mail.selection.cursorKey;
+    return id !== null && windowed.sections.some((s) => s.rows.some((r) => r.row.id === id)) ? id : null;
+  });
+  // A row that is not rendered has no element to reveal: the list scrolls to its place first, then reveals it once it is rendered.
+  let pendingReveal: string | null = null;
 
   // ---- Context menu: acts on the selection when the clicked row is in it, else on that row ----
   // The menu target lives in the store (refs, closed when its rows leave the list).
 
   function menuItems(rows: string[]): MenuItem[] {
-    const messages = rows.map((r) => mail.find(r)).filter(isActionable);
+    const messages = rows.map((r) => mail.list.find(r)).filter(isActionable);
     const one = rows.length === 1;
     const allSeen = messages.every((m) => m.seen);
     const allFlagged = messages.every((m) => m.flagged);
-    const busy = mail.batchBusy || mail.specialBusy;
+    const busy = mail.selection.batchBusy || mail.selection.specialBusy;
     // Folders of every account, grouped by account (a heading only when there are several).
-    const groups = moveGroups(mail.accounts, mail.folders);
+    const groups = moveGroups(mail.accounts.items, mail.accounts.folders);
     const targets: MenuItem[] = groups.flatMap((g): MenuItem[] => [
       ...(groups.length > 1 ? [{ label: g.account, heading: true, disabled: true }] : []),
       ...g.targets.map((t) => ({ label: t.label, icon: t.icon, run: () => void mail.moveSelected(t.accountId, t.path, rows) })),
@@ -150,31 +205,30 @@
     // The seed's account is the row's own (the open folder is null in unified views).
     const ruleSeed = one && messages[0] ? seedFromMessage(messages[0], messages[0].ref.accountId) : null;
     return [
-      { label: tr("Reply", "Responder"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "reply") },
-      { label: tr("Reply all", "Responder a todos"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "replyAll") },
-      { label: tr("Forward", "Reenviar"), icon: "forward", disabled: !one, run: () => void mail.composeFor(row, "forward") },
+      { label: t("compose.title.reply"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "reply") },
+      { label: t("compose.title.replyAll"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "replyAll") },
+      { label: t("compose.title.forward"), icon: "forward", disabled: !one, run: () => void mail.composeFor(row, "forward") },
       allSeen
-        ? { label: tr("Mark as unread", "Marcar como no leído"), icon: "mail", separator: true, disabled: busy, run: () => void mail.setSeen(rows, false) }
-        : { label: tr("Mark as read", "Marcar como leído"), icon: "check", separator: true, disabled: busy, run: () => void mail.setSeen(rows, true) },
-      { label: allFlagged ? tr("Remove flag", "Quitar destacado") : tr("Flag", "Destacar"), icon: "star", run: () => void mail.setFlagged(rows, !allFlagged) },
-      { label: tr("Archive", "Archivar"), icon: "archive", separator: true, disabled: busy, run: () => void mail.moveToSpecial("archive", rows) },
-      ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(true, rows) }] : []),
-      ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(false, rows) }] : []),
+        ? { label: t("messageList.menu.markUnread"), icon: "mail", separator: true, disabled: busy, run: () => void mail.setSeen(rows, false) }
+        : { label: t("messageList.menu.markRead"), icon: "check", separator: true, disabled: busy, run: () => void mail.setSeen(rows, true) },
+      { label: allFlagged ? t("messageList.menu.removeFlag") : t("messageList.menu.flag"), icon: "star", run: () => void mail.setFlagged(rows, !allFlagged) },
+      { label: t("messageList.menu.archive"), icon: "archive", separator: true, disabled: busy, run: () => void mail.moveToSpecial("archive", rows) },
+      ...(spam.spam ? [{ label: t("messageList.menu.reportSpam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(true, rows) }] : []),
+      ...(spam.notSpam ? [{ label: t("messageList.menu.notSpam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(false, rows) }] : []),
       {
-        label: tr("Move to…", "Mover a…"),
+        label: t("messageList.menu.moveTo"),
         icon: "move",
         disabled: busy,
         submenu: targets,
-        emptyLabel: tr("No folders", "Sin carpetas"),
       },
-      { label: tr("Create rule…", "Crear regla…"), icon: "settings", disabled: !ruleSeed, run: () => { if (ruleSeed) ui.ruleSeed = ruleSeed; } },
-      { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, separator: true, run: () => void mail.requestDelete(rows) },
+      { label: t("messageList.menu.createRule"), icon: "settings", disabled: !ruleSeed, run: () => { if (ruleSeed) ui.ruleSeed = ruleSeed; } },
+      { label: t("messageList.menu.delete"), icon: "trash", danger: true, separator: true, run: () => void mail.requestDelete(rows) },
     ];
   }
 
   // Keep the search box in sync when the store clears the query (folder change).
   $effect(() => {
-    if (!mail.searchActive && !mail.searchQuery) query = "";
+    if (!mail.list.searchActive && !mail.list.searchQuery) query = "";
   });
 
   // Infinite scroll: load the next page when the sentinel scrolls into view.
@@ -190,54 +244,91 @@
     return () => observer.disconnect();
   });
 
-  // Keep the keyboard cursor row visible.
+  // Keep the keyboard cursor row visible, even when it is outside the rendered rows. Only a cursor change reveals:
+  // reading the scroll position here would pull the list back on every wheel tick.
   $effect(() => {
-    const id = mail.cursorKey;
-    if (id === null || !listEl) return;
-    rowElement(id)?.scrollIntoView({ block: "nearest" });
+    const id = mail.selection.cursorKey;
+    if (id === null) return;
+    untrack(() => reveal(id));
   });
 
-  function sender(m: ListRow) {
-    if (showRecipients) return m.to.length ? tr(`To: ${addressListLabel(m.to)}`, `Para: ${addressListLabel(m.to)}`) : tr("(no recipients)", "(sin destinatarios)");
-    return senderLabel(m.from) || tr("(No sender)", "(Sin remitente)");
-  }
+  // A menu without a pointer anchors to its row, so the list reveals that row first (the cursor's, or a global menu's first row).
+  $effect(() => {
+    const menu = mail.ui.menu;
+    if (!menu || menu.at) return;
+    untrack(() => reveal(anchorRow(menu.rows)));
+  });
 
-  /** The person the avatar stands for: recipient in Sent/Drafts, sender elsewhere. */
-  function avatarPerson(m: ListRow) {
-    return showRecipients ? m.to[0] : m.from[0];
-  }
-
-  function onSearchKey(event: KeyboardEvent) {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      runSearch();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      if (query || mail.searchActive) clear();
-      else (event.currentTarget as HTMLInputElement).blur();
+  function reveal(id: string) {
+    const el = listEl;
+    const index = items.findIndex((item) => item.kind === "row" && item.row.id === id);
+    if (!el || index < 0) return;
+    const rendered = rowElement(id);
+    if (rendered) {
+      rendered.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const top = scrollTopToReveal(offsets, index, el.scrollTop, el.clientHeight);
+    pendingReveal = id;
+    if (top !== el.scrollTop) {
+      el.scrollTop = top;
+      scrollTop = el.scrollTop;
     }
   }
 
-  function clear() {
-    query = "";
-    resetFilters();
-    void mail.clearSearch();
-    searchInput?.focus();
-  }
+  // Measure what is on screen after each render. A height that differs moves every item below it (the spacers adjust).
+  $effect(() => {
+    void windowed;
+    const key = layoutKey;
+    if (!listEl) return;
+    const stored = untrack(() => measured);
+    const current = stored.key === key ? stored.heights : NO_HEIGHTS;
+    const found = new SvelteMap<string, number>();
+    const record = (itemKey: string, el: Element | null | undefined) => {
+      const height = el?.getBoundingClientRect().height ?? 0;
+      if (height > 0 && current.get(itemKey) !== height) found.set(itemKey, height);
+    };
+    const heads = listEl.querySelectorAll<HTMLElement>(".group-head");
+    windowed.sections.forEach((section, i) => {
+      record(section.group.key, heads[i]);
+      for (const item of section.rows) record(item.key, rowElement(item.row.id));
+    });
+    if (stored.key !== key || found.size) measured = { key, heights: new SvelteMap([...current, ...found]) };
+  });
+
+  // A row that renders outside the viewport is revealed once it has its real height.
+  $effect(() => {
+    void windowed;
+    if (pendingReveal === null) return;
+    const el = rowElement(pendingReveal);
+    if (!el) return;
+    pendingReveal = null;
+    el.scrollIntoView({ block: "nearest" });
+  });
+
+  // Rows wrap at the list's width, so a width change is a new layout (layoutKey).
+  $effect(() => {
+    const el = listEl;
+    if (!el) return;
+    listWidth = el.clientWidth;
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => { listWidth = el.clientWidth; });
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
 
   function onListKey(event: KeyboardEvent) {
     const typing = !!(event.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]");
-    const action = listKeyAction(event, typing, mail.selected.size);
+    const action = listKeyAction(event, typing, mail.selection.selected.size);
     if (action) {
       event.preventDefault();
       if (action === "selectAll") mail.selectAllVisible();
       else mail.clearSelection();
       return;
     }
-    if (!typing && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mail.cursorKey !== null) {
+    if (!typing && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mail.selection.cursorKey !== null) {
       event.preventDefault();
-      mail.openMenu(null, mail.cursorKey);
+      mail.openMenu(null, mail.selection.cursorKey);
       return;
     }
     // Arrow keys/Enter when the list itself has focus (global j/k are handled by the page).
@@ -247,240 +338,111 @@
       // Shift extends the selection from its anchor, as Shift+click does.
       if (event.shiftKey && !typing) mail.extendSelection(delta);
       else mail.moveCursor(delta);
-    } else if (event.key === "Enter" && mail.cursorKey !== null) {
+    } else if (event.key === "Enter" && mail.selection.cursorKey !== null) {
       event.preventDefault();
-      void mail.open(mail.cursorKey);
+      void mail.open(mail.selection.cursorKey);
     }
   }
 </script>
 
-<svelte:window onpointerdown={onWindowPointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerCancel} onblur={() => { releaseCapture(); badge = null; mail.cancelPointerMove(); }} onkeydowncapture={onWindowKeydown} />
+<svelte:window onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerCancel} onblur={() => { releaseCapture(); badge = null; mail.cancelPointerMove(); }} onkeydowncapture={onWindowKeydown} />
 
 {#if badge && mail.ui.dragRows.length}
-  <div class="drag-badge" style:left="{badge.x + 14}px" style:top="{badge.y + 14}px" aria-hidden="true">{dragBadgeText(mail.ui.dragRows.length, currentLocale() !== "en")}</div>
+  <div class="drag-badge" style:left="{badge.x + 14}px" style:top="{badge.y + 14}px" aria-hidden="true">{dragBadgeText(mail.ui.dragRows.length)}</div>
 {/if}
 
-<section class="pane" aria-label={tr("Messages", "Mensajes")}>
-  {#if mail.selected.size}
-    <!-- The selection toolbar replaces the header in place. -->
-    <SelectionToolbar />
-  {:else}
-    <header class="toolbar" data-tauri-drag-region>
-      <h1 class="title" data-tauri-drag-region title={mail.unified ? undefined : mail.currentAccount?.email}>{mail.unified ? mail.unifiedTitle : folder ? folderLabel(folder) : tr("Mail", "Correo")}</h1>
-      <div class="searchbox" bind:this={searchBox}>
-        <div class="search">
-          <Icon name="search" size={15} />
-          <input
-            bind:this={searchInput}
-            bind:value={query}
-            type="search"
-            placeholder={mail.unified ? tr("Search all", "Buscar en todo") : tr("Search", "Buscar")}
-            aria-label={mail.unified ? tr("Search all accounts (press Enter)", "Buscar en todas las cuentas (presiona Enter)") : tr("Search this folder (press Enter)", "Buscar en esta carpeta (presiona Enter)")}
-            spellcheck="false"
-            disabled={!mail.current && !mail.unified}
-            onkeydown={onSearchKey}
-          />
-          {#if query || mail.searchActive}
-            <button class="clear" type="button" aria-label={tr("Clear search", "Borrar búsqueda")} onclick={clear}><Icon name="x" size={14} /></button>
-          {:else}
-            <kbd aria-hidden="true">/</kbd>
-          {/if}
-        </div>
-        {#if mail.unified && filtersOpen}
-          <SearchFilters bind:options onsearch={runSearch} onreset={resetFilters} onscope={setScope} onclose={() => (filtersOpen = false)} />
-        {:else if !mail.unified && filtersOpen}
-          <div id="search-filters" class="quick-pop" role="dialog" aria-label={tr("Filter messages", "Filtrar mensajes")}>
-            {#each QUICK_FILTERS as f (f)}
-              <button type="button" class={["pop-item", mail.quickFilter === f && "on"]} aria-pressed={mail.quickFilter === f} onclick={() => { mail.setQuickFilter(f); filtersOpen = false; }}>{quickLabel(f)}</button>
-            {/each}
-          </div>
-        {/if}
-      </div>
-      <button
-        class={["icon-btn", "filters-btn", filterCount > 0 && "on"]}
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={filtersOpen}
-        aria-controls="search-filters"
-        title={tr("Filters", "Filtros")}
-        aria-label={filterCount ? tr(`Filters (${filterCount})`, `Filtros (${filterCount})`) : tr("Filters", "Filtros")}
-        onclick={() => (filtersOpen = !filtersOpen)}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6 8v6l-4-2v-4z" /></svg>{#if filterCount}<span class="fcount num">{filterCount}</span>{/if}
-      </button>
-      <button
-        class="icon-btn"
-        type="button"
-        aria-label={mail.listLoading ? tr("Syncing…", "Sincronizando…") : tr("Refresh", "Actualizar")}
-        title={mail.listLoading ? tr("Syncing…", "Sincronizando…") : tr("Refresh", "Actualizar")}
-        aria-busy={mail.listLoading ? "true" : "false"}
-        disabled={!mail.current && !mail.unified}
-        onclick={() => { if (!mail.listLoading) mail.refresh(); }}
-      >
-        <span class={["spin-wrap", mail.listLoading && "spinning"]}><Icon name="refresh" /></span>
-      </button>
-    </header>
-  {/if}
-
-  <QuickFilters />
-
-  {#if mail.unified && mail.unifiedFailures.length}
-    <div class="banner warn" role="alert">
-      {tr("Couldn’t reach", "No se pudo conectar con")} {mail.unifiedFailures
-        .map((f) => accountLabel(f.accountId) || f.accountId)
-        .join(", ")}: {userMessage(mail.unifiedFailures[0])}
-      <button class="link" type="button" onclick={() => mail.refresh()}>{tr("Retry", "Reintentar")}</button>
-    </div>
-  {/if}
-
-  {#if mail.syncError}
-    <div class="banner" role="alert">
-      {tr("Could not sync with the server; showing saved headers, read-only.", "No se pudo sincronizar con el servidor; se muestran cabeceras guardadas, solo lectura.")} {mail.syncError}
-      <button class="link" type="button" onclick={() => mail.refresh()}>{tr("Retry", "Reintentar")}</button>
-    </div>
-  {/if}
-
-  {#if filtered && !mail.listLoading && !mail.listError && mail.messages.length}
-    <div class="banner num" aria-live="polite">
-      {tr(`Showing ${mail.visibleMessages.length} of ${mail.messages.length} loaded · the filter only applies to loaded messages`, `Mostrando ${mail.visibleMessages.length} de ${mail.messages.length} cargados · el filtro solo aplica a los mensajes cargados`)}
-    </div>
-  {:else if mail.searchActive && !mail.listLoading && !mail.listError}
-    <div class="banner num" role="status">
-      {#if mail.searchQuery}
-        {tr(`${mail.messages.length} ${mail.messages.length === 1 ? "result" : "results"} for “${mail.searchQuery}”`, `${mail.messages.length} ${mail.messages.length === 1 ? "resultado" : "resultados"} para “${mail.searchQuery}”`)}
-      {:else}
-        {tr(`${mail.messages.length} ${mail.messages.length === 1 ? "result" : "results"}`, `${mail.messages.length} ${mail.messages.length === 1 ? "resultado" : "resultados"}`)}
-      {/if}
-      {mail.messages.length >= (mail.unified ? MAX_SEARCH_RESULTS : 100) ? tr(` (newest ${mail.unified ? MAX_SEARCH_RESULTS : 100})`, ` (los ${mail.unified ? MAX_SEARCH_RESULTS : 100} más recientes)`) : ""}
-      {#if mail.unified && mail.allSearch?.filters.hasAttachments}
-        · {tr("attachment filter is approximate", "el filtro de adjuntos es aproximado")}
-      {/if}
-    </div>
-  {/if}
+<section class="pane" aria-label={t("messageList.paneLabel")}>
+  <MessageListBar
+    bind:searchInput
+    bind:query
+    bind:options
+    bind:filtersOpen
+    onsearch={runSearch}
+    onreset={resetFilters}
+    onscope={setScope}
+    onclear={clear}
+  />
 
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -- the grid is the one tab stop of the list; rows are reached with the arrow keys (aria-activedescendant) -->
   <div
     class="list"
     bind:this={listEl}
+    bind:clientHeight={viewportHeight}
     role="grid"
-    aria-label={tr("Message list", "Lista de mensajes")}
+    aria-label={t("messageList.gridLabel")}
     aria-multiselectable="true"
+    aria-rowcount={rowCount}
     tabindex="0"
-    aria-activedescendant={mail.cursorKey !== null ? domId(mail.cursorKey) : undefined}
-    aria-busy={mail.listLoading}
+    aria-activedescendant={activeRowId !== null ? domId(activeRowId) : undefined}
+    aria-busy={mail.list.listLoading}
     onkeydown={onListKey}
+    onscroll={(event) => { scrollTop = event.currentTarget.scrollTop; }}
   >
-    {#if mail.listLoading && !mail.messages.length}
+    {#if mail.list.listLoading && !mail.list.messages.length}
       {#each Array.from({ length: 9 }, (_, i) => i) as i (i)}
         <div class="skel-row" aria-hidden="true">
           <div class="skel-line"><span class="skeleton" style:width="{38 + ((i * 17) % 30)}%"></span><span class="skeleton" style:width="44px"></span></div>
           <span class="skeleton" style:width="{55 + ((i * 23) % 35)}%"></span>
         </div>
       {/each}
-    {:else if mail.listError}
+    {:else if mail.list.listError}
       <div class="state error" role="alert">
         <Icon name="alert" size={22} />
-        <p class="state-title">{tr("Couldn’t load messages", "No se pudieron cargar los mensajes")}</p>
-        <p class="state-detail">{mail.listError}</p>
-        <button class="btn" type="button" onclick={() => mail.refresh()}>{tr("Try again", "Intentar de nuevo")}</button>
+        <p class="state-title">{t("messageList.error.title")}</p>
+        <p class="state-detail">{mail.list.listError}</p>
+        <button class="btn" type="button" onclick={() => mail.refresh()}>{t("messageList.error.retry")}</button>
       </div>
-    {:else if !mail.current && !mail.unified}
-      <div class="state"><p class="state-detail">{tr("Select a folder.", "Selecciona una carpeta.")}</p></div>
-    {:else if !mail.messages.length}
+    {:else if !mail.list.current && !mail.list.unified}
+      <div class="state"><p class="state-detail">{t("messageList.state.selectFolder")}</p></div>
+    {:else if !mail.list.messages.length}
       <div class="state">
-        <Icon name={mail.searchActive ? "search" : "inbox"} size={22} />
-        <p class="state-title">{mail.searchActive ? tr("No matches", "Sin resultados") : tr("This folder is empty", "Esta carpeta está vacía")}</p>
-        {#if mail.searchActive}
-          <button class="btn" type="button" onclick={clear}>{tr("Clear search", "Borrar búsqueda")}</button>
+        <Icon name={mail.list.searchActive ? "search" : "inbox"} size={22} />
+        <p class="state-title">{mail.list.searchActive ? t("messageList.state.noMatches") : t("messageList.state.folderEmpty")}</p>
+        {#if mail.list.searchActive}
+          <button class="btn" type="button" onclick={clear}>{t("messageList.clearSearch")}</button>
         {/if}
       </div>
-    {:else if !mail.visibleMessages.length}
+    {:else if !mail.selection.visibleMessages.length}
       <div class="state">
         <Icon name="search" size={22} />
-        <p class="state-title">{tr("No loaded messages match this filter", "Ningún mensaje cargado coincide con este filtro")}</p>
-        {#if mail.hasMore}
-          <button class="btn" type="button" disabled={mail.loadingMore} onclick={() => mail.loadMore()}>{tr("Load more", "Cargar más")}</button>
+        <p class="state-title">{t("messageList.state.noLoadedMatch")}</p>
+        {#if mail.list.hasMore}
+          <button class="btn" type="button" disabled={mail.list.loadingMore} onclick={() => mail.loadMore()}>{t("messageList.loadMore")}</button>
         {/if}
-        <button class="btn quiet" type="button" onclick={() => mail.setQuickFilter("all")}>{tr("Show all", "Mostrar todos")}</button>
+        <button class="btn quiet" type="button" onclick={() => mail.setQuickFilter("all")}>{t("messageList.state.showAll")}</button>
       </div>
     {:else}
-      {#each groups as group (group.key)}
-      <div role="rowgroup" aria-label={group.label}>
-        <div class="group-head" aria-hidden="true">{group.label}</div>
-      {#each group.items as m (m.id)}
-        {@const row = m.id}
-        {@const person = avatarPerson(m)}
-        {@const chosen = mail.selected.has(row)}
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -- keyboard is handled by the grid (aria-activedescendant); the row only adds pointer gestures -->
-        <div
-          id={domId(row)}
-          role="row"
-          tabindex="-1"
-          aria-selected={chosen}
-          class={["row", compact && "compact", !m.seen && "unread", mail.cursorKey === row && "cursor", (mail.reader.openKey === row || chosen) && "open"]}
-          onpointerdown={(event) => {
-            if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
-            suppressClick = false;
-            mail.beginPointerMove(row, event.pointerId, event.clientX, event.clientY);
-            releaseCapture();
-            try {
-              event.currentTarget.setPointerCapture(event.pointerId);
-              captured = { el: event.currentTarget, id: event.pointerId };
-            } catch { /* capture is best-effort */ }
-          }}
-          ondragstart={(event) => event.preventDefault()}
-          oncontextmenu={(event) => {
-            event.preventDefault();
-            mail.openMenu({ x: event.clientX, y: event.clientY }, row);
-          }}
-          onclick={(event) => {
-            // The star is a button in its own cell of this row: its click is the star's, not the row's.
-            if ((event.target as Element).closest("button")) return;
-            if (suppressClick) { suppressClick = false; return; }
-            mail.clickRow(row, event.ctrlKey || event.metaKey, event.shiftKey);
-          }}
-        >
-          <div role="gridcell" class="cell main">
-          <span class="dot" aria-hidden="true"></span>
-          {#if !compact}
-            <SenderAvatar email={showRecipients ? "" : (person?.email ?? "")} verified={m.senderVerified} label={initials(person)} background={avatarColor(person?.email ?? "")} />
-          {/if}
-          <div class="content">
-          <div class="line1">
-            <span class="from">{sender(m)}</span>
-            {#if m.answered}<span class="answered" title={tr("Replied", "Respondido")}><Icon name="reply" size={12} label={tr("Replied", "Respondido")} /></span>{/if}
-            {#if mail.unified}{@const account = rowAccountId(m)}<span class="acct" title={accountLabel(account)} style:--chip={accountColor(account)}><span class="acct-text" aria-hidden="true">{chipLabel(account)}</span><span class="sr-only">{accountLabel(account)}</span></span>{/if}
-            <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
-          </div>
-          <div class="line2">
-            <span class="subject">{m.subject || tr("(no subject)", "(sin asunto)")}</span>
-          </div>
-          {#if !compact && m.preview}<div class="preview">{m.preview}</div>{/if}
-          </div>
-          {#if !m.seen}<span class="sr-only">{tr("Unread", "No leído")}</span>{/if}
-          </div>
-          <!-- The star is its own cell: a button never sits inside the cell that selects the row. -->
-          <div role="gridcell" class="cell flag">
-            <button
-              type="button"
-              tabindex="-1"
-              class={["star", m.flagged && "on"]}
-              aria-label={m.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar")}
-              aria-pressed={m.flagged}
-              onclick={() => void mail.toggleFlagged([row])}
-            >
-              <Icon name="star" size={14} filled={m.flagged} />
-            </button>
-          </div>
-        </div>
-      {/each}
+      {#if windowed.leading > 0}<div class="spacer" style:height="{windowed.leading}px" aria-hidden="true"></div>{/if}
+      {#each windowed.sections as section (section.group.key)}
+      <div role="rowgroup" aria-label={section.group.label}>
+        <div class="group-head" aria-hidden="true">{section.group.label}</div>
+        {#if section.padBefore > 0}<div class="spacer" style:height="{section.padBefore}px" aria-hidden="true"></div>{/if}
+        {#each section.rows as item (item.key)}
+          {@const m = item.row}
+          <MessageRow
+            message={m}
+            rowIndex={item.rowIndex}
+            {compact}
+            {showRecipients}
+            selected={mail.selection.selected.has(m.id)}
+            cursor={mail.selection.cursorKey === m.id}
+            open={mail.reader.openKey === m.id || mail.selection.selected.has(m.id)}
+            account={chipOf(m)}
+            onpress={(event) => press(event, m.id)}
+            onchoose={(event) => choose(event, m.id)}
+            oncontext={(event) => mail.openMenu({ x: event.clientX, y: event.clientY }, m.id)}
+            ontoggleflag={() => void mail.toggleFlagged([m.id])}
+          />
+        {/each}
+        {#if section.padAfter > 0}<div class="spacer" style:height="{section.padAfter}px" aria-hidden="true"></div>{/if}
       </div>
       {/each}
+      {#if windowed.trailing > 0}<div class="spacer" style:height="{windowed.trailing}px" aria-hidden="true"></div>{/if}
       <div bind:this={sentinel} class="sentinel"></div>
-      {#if mail.hasMore}
+      {#if mail.list.hasMore}
         <div class="more">
-          <button class="btn quiet" type="button" disabled={mail.loadingMore} onclick={() => mail.loadMore()}>
-            {#if mail.loadingMore}<span class="spinner"></span> {tr("Loading…", "Cargando…")}{:else}{tr("Load more", "Cargar más")}{/if}
+          <button class="btn quiet" type="button" disabled={mail.list.loadingMore} onclick={() => mail.loadMore()}>
+            {#if mail.list.loadingMore}<span class="spinner"></span> {t("messageList.loading")}{:else}{t("messageList.loadMore")}{/if}
           </button>
         </div>
       {/if}
@@ -490,7 +452,7 @@
 
 {#if mail.ui.menu}
   {@const place = menuPlace(mail.ui.menu)}
-  <Menu x={place.x} y={place.y} items={menuItems(mail.ui.menu.rows)} label={tr("Message actions", "Acciones del mensaje")} onclose={() => mail.closeMenu()} />
+  <Menu x={place.x} y={place.y} items={menuItems(mail.ui.menu.rows)} label={t("messageList.menuLabel")} emptyLabel={t("messageList.noFolders")} onclose={() => mail.closeMenu()} />
 {/if}
 
 <style>
@@ -504,185 +466,17 @@
     box-shadow: var(--pane-shadow);
     overflow: hidden;
   }
-  .toolbar {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: 0 var(--space-2) 0 var(--space-4);
-    height: 48px;
-    flex: none;
-  }
-  h1.title {
-    flex: 0 1 auto;
-    max-width: 40%;
-    margin: 0;
-    font-size: var(--text-lg);
-    font-weight: 600;
-    font-family: var(--font-display);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    line-height: 1.2;
-  }
-  .spin-wrap {
-    display: grid;
-  }
-  .spinning {
-    animation: spin 0.9s linear infinite;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .spinning {
-      animation: sync-pulse 1.2s ease-in-out infinite;
-    }
-  }
-  @keyframes sync-pulse {
-    50% {
-      opacity: 0.35;
-    }
-  }
-  .searchbox {
-    position: relative;
-    flex: 1;
-    min-width: 0;
-  }
-  .filters-btn {
-    position: relative;
-    flex: none;
-  }
-  .filters-btn.on {
-    color: var(--selection-edge);
-  }
-  .fcount {
-    position: absolute;
-    top: 1px;
-    right: 1px;
-    min-width: 14px;
-    padding: 0 3px;
-    border-radius: var(--radius-pill);
+  .drag-badge {
+    position: fixed;
+    z-index: 1000;
+    pointer-events: none;
+    padding: 4px 10px;
+    border-radius: var(--radius-md);
     background: var(--action-primary);
     color: var(--action-primary-text);
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 14px;
-    text-align: center;
-  }
-  .quick-pop {
-    position: absolute;
-    z-index: 5;
-    top: calc(100% + 4px);
-    right: 0;
-    min-width: 180px;
-    padding: var(--space-1);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--surface-overlay);
+    font-size: var(--text-body);
     box-shadow: var(--overlay-shadow);
-  }
-  .pop-item {
-    display: block;
-    width: 100%;
-    min-height: 32px;
-    padding: 4px 10px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-primary);
-    text-align: start;
-  }
-  .pop-item:hover {
-    background: var(--action-quiet-hover);
-  }
-  .pop-item.on {
-    background: var(--selection-open);
-    font-weight: 600;
-  }
-  .search {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: 0 6px 0 10px;
-    height: 32px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--surface-base);
-    color: var(--text-secondary);
-    transition: border-color var(--dur-fast) var(--ease);
-  }
-  .search:focus-within {
-    border-color: var(--border-focus);
-    box-shadow: 0 0 0 1px var(--border-focus);
-  }
-  .search input {
-    flex: 1;
-    min-width: 0;
-    height: 100%;
-    border: 0;
-    outline: none;
-    background: transparent;
-    color: var(--text-primary);
-  }
-  .search input::-webkit-search-cancel-button {
-    display: none;
-  }
-  .search input::placeholder {
-    color: var(--text-placeholder);
-  }
-  .clear {
-    display: grid;
-    place-items: center;
-    width: 22px;
-    height: 22px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-secondary);
-  }
-  .clear:hover {
-    background: var(--action-quiet-hover);
-    color: var(--text-primary);
-  }
-  .banner {
-    padding: 2px var(--space-4) 6px;
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    border-bottom: 1px solid var(--border-subtle);
-  }
-  .banner.warn {
-    color: var(--status-danger);
-    overflow-wrap: anywhere;
-  }
-  .link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: inherit;
-    text-decoration: underline;
-  }
-  .acct {
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 96px;
-    display: inline-flex;
-    align-items: center;
-    padding: 0 7px;
-    height: 16px;
-    border-radius: 999px;
-    font-size: var(--text-xs);
-    font-weight: 600;
-    line-height: 16px;
-    /* Translucent tint works on any row background (hover, selected); text mixes toward the primary text color for AA in light and dark. */
-    background: color-mix(in srgb, var(--chip) 18%, transparent);
-    color: color-mix(in srgb, var(--chip) 30%, var(--text-primary));
-    border: 1px solid color-mix(in srgb, var(--chip) 35%, transparent);
-  }
-  .acct-text {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .row.open .acct {
-    box-shadow: var(--selection-strong-chip-ring);
   }
   .group-head {
     position: sticky;
@@ -697,222 +491,12 @@
     text-transform: uppercase;
     color: var(--text-secondary);
   }
-  .content {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .preview {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
-    font-size: var(--text-preview);
-    color: var(--row-muted, var(--text-secondary));
-  }
-  /* Compact: one line, no avatar or preview. */
-  .row.compact {
-    padding-block: 5px;
-  }
-  .row.compact .content {
-    flex-direction: row;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .row.compact .line1,
-  .row.compact .line2 {
-    display: contents;
-  }
-  .row.compact .from {
-    flex: 0 0 32%;
-  }
-  .row.compact .date {
-    order: 5;
-  }
-  .row.compact .date {
-    margin-inline-end: 22px;
-  }
   .list {
     flex: 1;
     overflow-y: auto;
     outline: none;
     padding: 0 0 var(--space-1);
     scroll-padding-top: 28px;
-  }
-  .list:focus-visible .row.cursor {
-    box-shadow: inset 0 0 0 2px var(--border-focus);
-  }
-  .row {
-    position: relative;
-    display: flex;
-    flex-direction: row;
-    align-items: flex-start;
-    gap: 10px;
-    margin: 0 var(--space-2);
-    padding: 8px 10px 8px 22px;
-    font-size: var(--text-body);
-    border-radius: var(--radius-row);
-    border-bottom: var(--row-separator);
-    cursor: default;
-    user-select: none;
-    -webkit-user-select: none;
-    -webkit-user-drag: none;
-    touch-action: none;
-    transition: background-color var(--dur-fast) var(--ease);
-  }
-  .row :global(*) {
-    -webkit-user-drag: none;
-    user-select: none;
-  }
-  .drag-badge {
-    position: fixed;
-    z-index: 1000;
-    pointer-events: none;
-    padding: 4px 10px;
-    border-radius: var(--radius-md);
-    background: var(--action-primary);
-    color: var(--action-primary-text);
-    font-size: var(--text-body);
-    box-shadow: var(--overlay-shadow);
-    white-space: nowrap;
-  }
-  .row:hover {
-    background: var(--selection-hover);
-    border-bottom-color: transparent;
-  }
-  .row.cursor {
-    background: var(--selection-hover);
-    box-shadow: inset 0 0 0 1px var(--border-default);
-  }
-  .row.open {
-    background: var(--selection-strong-bg);
-    box-shadow: none;
-    border-bottom-color: transparent;
-    /* Text roles on a selected row; defaults equal the normal row colors (Brisa overrides the tokens). */
-    --row-text: var(--selection-strong-text);
-    --row-muted: var(--selection-strong-muted);
-    --row-dot: var(--selection-strong-dot);
-    --row-flag: var(--selection-strong-flag);
-  }
-  .row.open:hover {
-    background: var(--selection-strong-bg-hover);
-  }
-  .row.open::before {
-    content: "";
-    position: absolute;
-    inset-inline-start: 0;
-    top: 8px;
-    bottom: 8px;
-    width: 2px;
-    border-radius: 2px;
-    background: var(--selection-strong-edge);
-  }
-  .dot {
-    position: absolute;
-    inset-inline-start: 7px;
-    top: 21px;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: transparent;
-  }
-  .row.compact .dot {
-    top: 50%;
-    transform: translateY(-50%);
-  }
-  .row.compact { align-items: center; }
-  .unread .dot {
-    background: var(--row-dot, var(--data-unread));
-  }
-  .line1,
-  .line2 {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-  }
-  .from {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--row-text, var(--text-primary));
-  }
-  .answered {
-    color: var(--row-muted, var(--text-secondary));
-    display: grid;
-  }
-  .date {
-    flex: none;
-    font-size: var(--text-sm);
-    color: var(--row-muted, var(--text-secondary));
-  }
-  .subject {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--row-muted, var(--text-secondary));
-  }
-  /* Unread uses weight without changing row geometry. */
-  .unread .from,
-  .unread .subject {
-    font-weight: 600;
-    color: var(--row-text, var(--text-primary));
-  }
-  .cell.main {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: row;
-    align-items: inherit;
-    gap: 10px;
-  }
-  /* The star cell sits over the right end of the second line (or the middle of a compact row). */
-  .cell.flag {
-    position: absolute;
-    inset-inline-end: 10px;
-    top: 31px;
-  }
-  .row.compact .cell.flag {
-    top: 50%;
-    transform: translateY(-50%);
-  }
-  .line2 {
-    padding-inline-end: 22px;
-  }
-  .star {
-    display: grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--row-muted, var(--text-secondary));
-    opacity: 0;
-    transition:
-      opacity var(--dur-fast) var(--ease),
-      color var(--dur-fast) var(--ease);
-  }
-  .row:hover .star,
-  .row.cursor .star,
-  .row.open .star,
-  .star.on {
-    opacity: 1;
-  }
-  .star:hover {
-    color: var(--row-flag, var(--data-flagged));
-  }
-  .star.on {
-    color: var(--row-flag, var(--data-flagged));
   }
   .skel-row {
     display: flex;

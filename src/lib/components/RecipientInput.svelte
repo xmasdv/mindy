@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { tick } from "svelte";
   import { suggestionsForAccount, insertSuggestion, recipientRange } from "#lib/recipient-suggestions";
   import type { Address } from "#lib/types";
@@ -52,7 +52,7 @@
 <div class="recipient-input">
   <input bind:this={input} bind:value {disabled} {placeholder} aria-label={label} role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls={listId} aria-activedescendant={open ? `${listId}-${active}` : undefined} spellcheck="false" autocomplete="off" onfocus={() => { focused = true; update(); }} onblur={() => (focused = false)} oninput={update} onclick={update} onkeyup={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") update(); }} onkeydown={keydown} />
   {#if open}
-    <ul id={listId} role="listbox" aria-label={tr(`${label} suggestions`, `Sugerencias para ${label}`)}>
+    <ul id={listId} role="listbox" aria-label={t("compose.recipientSuggestions", { label })}>
       {#each matches as address, i (address.email)}
         <li id={`${listId}-${i}`} role="option" aria-selected={i === active} onpointerdown={(event) => { event.preventDefault(); void choose(address); }}>
           {#if address.name}<strong class="name">{address.name}</strong>{/if}<span class="address">{address.email}</span>

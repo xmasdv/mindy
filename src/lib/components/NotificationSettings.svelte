@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from "#lib/api";
   import { userMessage } from "#lib/errors";
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { CHECK_OPTIONS, checkValue, parseCheckValue } from "#lib/check-interval";
   import { mail } from "#lib/store.svelte";
@@ -15,32 +15,32 @@
       // The native Windows toast is the only feedback; the app shows errors only.
       await api.sendTestNotification();
     } catch (e) {
-      toasts.error(tr(`Could not show the test notification: ${userMessage(e)}`, `No se pudo mostrar la notificación de prueba: ${userMessage(e)}`));
+      toasts.error(t("notifications.testFailed", { reason: userMessage(e) }));
     }
   }
 </script>
 
 <Card>
-  <Row interactive label={tr("Desktop notifications", "Notificaciones de escritorio")} hint={tr("Show an alert when new mail arrives. Same switch as in the sidebar.", "Muestra un aviso cuando llega correo nuevo. Es el mismo interruptor de la barra lateral.")}>
-    <Switch checked={mail.notificationsEnabled} onchange={(v) => mail.setNotifications(v)} />
+  <Row interactive label={t("notifications.desktop")} hint={t("notifications.desktopHint")}>
+    <Switch checked={mail.prefs.notificationsEnabled} onchange={(v) => mail.setNotifications(v)} />
   </Row>
-  <Row interactive label={tr("Play sound", "Reproducir sonido")} hint={tr("Play the default Windows notification sound with each alert. Off shows a silent alert.", "Reproduce el sonido de notificación predeterminado de Windows con cada aviso. Desactivado, el aviso es silencioso.")}>
-    <Switch checked={mail.notificationSound} onchange={(v) => mail.setNotificationSound(v)} />
+  <Row interactive label={t("notifications.sound")} hint={t("notifications.soundHint")}>
+    <Switch checked={mail.prefs.notificationSound} onchange={(v) => mail.setNotificationSound(v)} />
   </Row>
-  <Row label={tr("Test notification", "Notificación de prueba")} hint={tr("Shows a native Windows test alert to check that notifications work.", "Muestra un aviso de prueba de Windows para comprobar que las notificaciones funcionan.")}>
-    <button class="btn" type="button" onclick={testNotification}>{tr("Send test notification", "Enviar notificación de prueba")}</button>
+  <Row label={t("notifications.test")} hint={t("notifications.testHint")}>
+    <button class="btn" type="button" onclick={testNotification}>{t("notifications.sendTest")}</button>
   </Row>
 </Card>
 
-{#if mail.accounts.length}
-  <Card title={tr("Check for new mail", "Buscar correo nuevo")}>
-    {#each mail.accounts as account (account.id)}
+{#if mail.accounts.items.length}
+  <Card title={t("notifications.checkTitle")}>
+    {#each mail.accounts.items as account (account.id)}
       <Row label={account.displayName || account.email} hint={account.displayName ? account.email : undefined}>
         <ThemedSelect
           variant="field"
-          label={tr(`Check for new mail: ${account.email}`, `Buscar correo nuevo: ${account.email}`)}
+          label={t("notifications.checkForAccount", { email: account.email })}
           value={checkValue(account.checkMinutes)}
-          options={CHECK_OPTIONS.map((o) => ({ value: o.value, label: tr(o.en, o.es) }))}
+          options={CHECK_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
           onchange={(v) => mail.setCheckInterval(account.id, parseCheckValue(v))}
         />
       </Row>

@@ -27,15 +27,15 @@ beforeEach(() => {
   vi.restoreAllMocks();
   resetStore(mail);
   mail.composer.setInlineCloser(null);
-  mail.accounts = [account];
-  mail.current = { accountId: "a", folder: "INBOX" };
-  mail.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" })];
-  mail.reader.openKey = rowKey(mail.messages[0]);
-  mail.reader.openRef = refOfRow(mail.messages[0]);
+  mail.accounts.items = [account];
+  mail.list.current = { accountId: "a", folder: "INBOX" };
+  mail.list.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" })];
+  mail.reader.openKey = rowKey(mail.list.messages[0]);
+  mail.reader.openRef = refOfRow(mail.list.messages[0]);
   mail.reader.detail = detail;
-  mail.signatures = [];
-  mail.signatureDefaults = {};
-  mail.signatureReplyDefaults = {};
+  mail.prefs.signatures = [];
+  mail.prefs.signatureDefaults = {};
+  mail.prefs.signatureReplyDefaults = {};
   vi.spyOn(mail, "ensureSignatures").mockResolvedValue(undefined as never);
   vi.spyOn(api, "listIdentities").mockResolvedValue([]);
   vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: null, previousRemoved: false });
@@ -62,16 +62,16 @@ describe("modal composer", () => {
     await tick();
     expect(screen.queryByText("From")).toBeNull();
     view.unmount();
-    mail.accounts = [account, second];
+    mail.accounts.items = [account, second];
     render(Composer, { draft: emptyDraft("a") });
     await tick();
     expect(screen.getByText("From")).toBeTruthy();
   });
 
   it("starts from the default signature of its mode (new vs reply)", async () => {
-    mail.signatures = [{ id: "n", name: "New sig", html: "<p>SIG-NEW</p>" }, { id: "r", name: "Reply sig", html: "<p>SIG-REPLY</p>" }];
-    mail.signatureDefaults = { a: "n" };
-    mail.signatureReplyDefaults = { a: "r" };
+    mail.prefs.signatures = [{ id: "n", name: "New sig", html: "<p>SIG-NEW</p>" }, { id: "r", name: "Reply sig", html: "<p>SIG-REPLY</p>" }];
+    mail.prefs.signatureDefaults = { a: "n" };
+    mail.prefs.signatureReplyDefaults = { a: "r" };
     const view = render(Composer, { draft: emptyDraft("a") });
     const body = async () => (await screen.findByRole("textbox", { name: "Message body", hidden: true })).textContent;
     expect(await body()).toContain("SIG-NEW");
@@ -218,10 +218,10 @@ describe("a sent reply during its undo window", () => {
 
   it("opening another message leaves the send alone", async () => {
     const { send } = await sendInline();
-    mail.messages = [...mail.messages, live("a", "INBOX", 9, 1, { seen: true })];
+    mail.list.messages = [...mail.list.messages, live("a", "INBOX", 9, 1, { seen: true })];
     vi.spyOn(api, "getMessage").mockResolvedValue({ ...detail, uid: 9 } as never);
-    await mail.open(rowKey(mail.messages[1]));
-    expect(mail.reader.openKey).toBe(rowKey(mail.messages[1]));
+    await mail.open(rowKey(mail.list.messages[1]));
+    expect(mail.reader.openKey).toBe(rowKey(mail.list.messages[1]));
     await vi.advanceTimersByTimeAsync(5500);
     expect(send).toHaveBeenCalledTimes(1);
   });

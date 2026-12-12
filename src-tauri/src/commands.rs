@@ -29,6 +29,8 @@ pub mod settings;
 pub mod signatures;
 
 pub(crate) const GMAIL_IMAP_HOST: &str = "imap.gmail.com";
+pub(crate) const MICROSOFT_IMAP_HOST: &str = "outlook.office365.com";
+pub(crate) const MICROSOFT_SMTP_HOST: &str = "smtp-mail.outlook.com";
 pub(crate) const SEARCH_LIMIT: usize = 100;
 pub(crate) const MAX_PAGE_SIZE: u32 = 200;
 /// One unreachable account must not stall a view that spans accounts. It is

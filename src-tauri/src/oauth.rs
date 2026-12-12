@@ -1,5 +1,5 @@
-//! Google OAuth 2.0 for Gmail (installed-app flow with PKCE and a loopback
-//! redirect), plus the XOAUTH2 strings IMAP and SMTP use to sign in.
+//! OAuth 2.0 for Google and Microsoft (installed-app flow with PKCE and a
+//! loopback redirect), plus the XOAUTH2 strings IMAP and SMTP use to sign in.
 
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,10 @@ const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const USERINFO_URL: &str = "https://openidconnect.googleapis.com/v1/userinfo";
 const SCOPES: &str = "https://mail.google.com/ openid email profile";
+const MICROSOFT_AUTH_URL: &str =
+    "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
+const MICROSOFT_TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+const MICROSOFT_SCOPES: &str = "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access openid profile email";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 /// Connecting to Google, and one whole request.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -51,21 +55,22 @@ impl std::fmt::Debug for GoogleClient {
     }
 }
 
+fn read_env(name: &str, built: Option<&'static str>) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| built.map(str::to_owned).filter(|v| !v.trim().is_empty()))
+}
+
 impl GoogleClient {
     /// Reads credentials from the environment at run time, falling back to
     /// values embedded at build time.
     pub fn from_env() -> AppResult<Self> {
-        let read = |name: &str, built: Option<&'static str>| {
-            std::env::var(name)
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-                .or_else(|| built.map(str::to_owned).filter(|v| !v.trim().is_empty()))
-        };
-        let client_id = read(
+        let client_id = read_env(
             "MINDY_GOOGLE_CLIENT_ID",
             option_env!("MINDY_GOOGLE_CLIENT_ID"),
         );
-        let client_secret = read(
+        let client_secret = read_env(
             "MINDY_GOOGLE_CLIENT_SECRET",
             option_env!("MINDY_GOOGLE_CLIENT_SECRET"),
         );
@@ -76,6 +81,30 @@ impl GoogleClient {
             }),
             _ => Err(AppError::Auth(
                 "Google sign-in is not configured in this build".into(),
+            )),
+        }
+    }
+}
+
+/// Microsoft OAuth public client configuration for personal accounts
+/// (Outlook.com, Hotmail, Live). Desktop public clients use PKCE without a
+/// client secret.
+#[derive(Debug, Clone)]
+pub struct MicrosoftClient {
+    pub client_id: String,
+}
+
+impl MicrosoftClient {
+    /// Reads the client ID from the environment at run time, falling back to
+    /// the value embedded at build time.
+    pub fn from_env() -> AppResult<Self> {
+        match read_env(
+            "MINDY_MICROSOFT_CLIENT_ID",
+            option_env!("MINDY_MICROSOFT_CLIENT_ID"),
+        ) {
+            Some(client_id) => Ok(Self { client_id }),
+            None => Err(AppError::Auth(
+                "Microsoft sign-in is not configured in this build".into(),
             )),
         }
     }
@@ -142,9 +171,45 @@ pub fn authorization_url(
         .unwrap_or_else(|_| AUTH_URL.to_string())
 }
 
+/// The Microsoft consent URL for personal accounts (`/consumers`) using the
+/// loopback PKCE flow.
+pub fn microsoft_authorization_url(
+    client_id: &str,
+    redirect_uri: &str,
+    challenge: &str,
+    state: &str,
+    login_hint: Option<&str>,
+) -> String {
+    let mut params = vec![
+        ("client_id", client_id),
+        ("redirect_uri", redirect_uri),
+        ("response_type", "code"),
+        ("response_mode", "query"),
+        ("scope", MICROSOFT_SCOPES),
+        ("code_challenge", challenge),
+        ("code_challenge_method", "S256"),
+        ("state", state),
+        ("prompt", "select_account"),
+    ];
+    if let Some(hint) = login_hint.filter(|h| !h.trim().is_empty()) {
+        params.push(("login_hint", hint));
+    }
+    url::Url::parse_with_params(MICROSOFT_AUTH_URL, &params)
+        .map(String::from)
+        .unwrap_or_else(|_| MICROSOFT_AUTH_URL.to_string())
+}
+
 /// Extracts the authorization code from the loopback request line
 /// (`GET /?code=...&state=... HTTP/1.1`) after checking `state`.
 pub fn parse_redirect(request_line: &str, expected_state: &str) -> AppResult<String> {
+    parse_redirect_for(request_line, expected_state, "Google")
+}
+
+fn parse_redirect_for(
+    request_line: &str,
+    expected_state: &str,
+    provider: &str,
+) -> AppResult<String> {
     let target = request_line
         .split_whitespace()
         .nth(1)
@@ -169,10 +234,10 @@ pub fn parse_redirect(request_line: &str, expected_state: &str) -> AppResult<Str
         ));
     }
     if let Some(error) = error {
-        return Err(AppError::Auth(format!("Google returned {error}")));
+        return Err(AppError::Auth(format!("{provider} returned {error}")));
     }
     code.filter(|c| !c.is_empty())
-        .ok_or_else(|| AppError::Auth("Google did not return an authorization code".into()))
+        .ok_or_else(|| AppError::Auth(format!("{provider} did not return an authorization code")))
 }
 
 #[derive(Deserialize)]
@@ -180,6 +245,7 @@ struct TokenResponse {
     access_token: String,
     expires_in: Option<u64>,
     refresh_token: Option<String>,
+    id_token: Option<String>,
 }
 
 impl std::fmt::Debug for TokenResponse {
@@ -191,8 +257,49 @@ impl std::fmt::Debug for TokenResponse {
                 "refresh_token",
                 &self.refresh_token.as_ref().map(|_| Redacted),
             )
+            .field("id_token", &self.id_token.as_ref().map(|_| Redacted))
             .finish()
     }
+}
+
+#[derive(Deserialize)]
+struct IdTokenClaims {
+    email: Option<String>,
+    preferred_username: Option<String>,
+    name: Option<String>,
+}
+
+/// Extracts the account's email and optional display name from the JWT payload
+/// of an OIDC ID token returned directly by Microsoft's HTTPS token endpoint.
+fn parse_id_token_user(id_token: &str) -> AppResult<UserInfo> {
+    let mut parts = id_token.split('.');
+    let (_header, Some(payload), Some(_sig), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(AppError::Auth(
+            "Microsoft sent an unreadable identity token".into(),
+        ));
+    };
+    let bytes = URL_SAFE_NO_PAD
+        .decode(payload)
+        .map_err(|_| AppError::Auth("Microsoft sent an unreadable identity token".into()))?;
+    let claims: IdTokenClaims = serde_json::from_slice(&bytes)
+        .map_err(|_| AppError::Auth("Microsoft sent an unreadable identity token".into()))?;
+    let email = [claims.email, claims.preferred_username]
+        .into_iter()
+        .flatten()
+        .map(|e| e.trim().to_string())
+        .find(|e| {
+            !e.is_empty()
+                && e.contains('@')
+                && !e.chars().any(|c| c.is_whitespace() || c.is_control())
+        })
+        .ok_or_else(|| AppError::Auth("Microsoft did not return an email address".into()))?;
+    let name = claims
+        .name
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty());
+    Ok(UserInfo { email, name })
 }
 
 #[derive(Debug, Deserialize)]
@@ -238,6 +345,32 @@ pub struct GoogleSignIn {
     pub name: Option<String>,
     pub refresh_token: String,
     pub access: AccessToken,
+}
+
+/// The result of a completed Microsoft sign-in.
+pub struct MicrosoftSignIn {
+    pub email: String,
+    pub name: Option<String>,
+    pub refresh_token: String,
+    pub access: AccessToken,
+}
+
+/// Result of refreshing an OAuth access token, including any rotated refresh token.
+pub struct RefreshedToken {
+    pub access: AccessToken,
+    pub refresh_token: Option<String>,
+}
+
+impl std::fmt::Debug for RefreshedToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RefreshedToken")
+            .field("access", &self.access)
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| Redacted),
+            )
+            .finish()
+    }
 }
 
 /// What every client for Google's endpoints shares: bounded connect and total
@@ -320,6 +453,117 @@ pub async fn refresh(client: &GoogleClient, refresh_token: &str) -> AppResult<Ac
     Ok(AccessToken::from_response(&tokens))
 }
 
+/// Runs the browser sign-in for a personal Microsoft account (Outlook.com,
+/// Hotmail, Live). Mindy never sees the Microsoft password.
+pub async fn sign_in_microsoft(
+    client: &MicrosoftClient,
+    login_hint: Option<&str>,
+    open_browser: impl FnOnce(&str) -> AppResult<()>,
+) -> AppResult<MicrosoftSignIn> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let redirect_uri = format!("http://localhost:{}", listener.local_addr()?.port());
+    let pkce = Pkce::generate();
+    let state = uuid::Uuid::new_v4().simple().to_string();
+    let url = microsoft_authorization_url(
+        &client.client_id,
+        &redirect_uri,
+        &pkce.challenge,
+        &state,
+        login_hint,
+    );
+    open_browser(&url)?;
+
+    let code = tokio::time::timeout(
+        SIGN_IN_TIMEOUT,
+        receive_code_for(&listener, &state, "Microsoft"),
+    )
+    .await
+    .map_err(|_| AppError::Auth("Microsoft sign-in timed out".into()))??;
+
+    exchange_microsoft_code(
+        &http()?,
+        MICROSOFT_TOKEN_URL,
+        client,
+        &code,
+        &pkce.verifier,
+        &redirect_uri,
+    )
+    .await
+}
+
+async fn exchange_microsoft_code(
+    http: &reqwest::Client,
+    token_url: &str,
+    client: &MicrosoftClient,
+    code: &str,
+    verifier: &str,
+    redirect_uri: &str,
+) -> AppResult<MicrosoftSignIn> {
+    let tokens = post_token_at_for(
+        http,
+        token_url,
+        "Microsoft",
+        &[
+            ("client_id", client.client_id.as_str()),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("grant_type", "authorization_code"),
+            ("redirect_uri", redirect_uri),
+            ("scope", MICROSOFT_SCOPES),
+        ],
+    )
+    .await?;
+    let refresh_token = tokens
+        .refresh_token
+        .clone()
+        .ok_or_else(|| AppError::Auth("Microsoft did not return a refresh token".into()))?;
+    let id_token = tokens
+        .id_token
+        .as_deref()
+        .ok_or_else(|| AppError::Auth("Microsoft did not return an identity token".into()))?;
+    let info = parse_id_token_user(id_token)?;
+
+    Ok(MicrosoftSignIn {
+        email: info.email,
+        name: info.name,
+        refresh_token,
+        access: AccessToken::from_response(&tokens),
+    })
+}
+
+/// Exchanges a stored Microsoft refresh token for a new access token (and any
+/// rotated refresh token returned by Microsoft).
+pub async fn refresh_microsoft(
+    client: &MicrosoftClient,
+    refresh_token: &str,
+) -> AppResult<RefreshedToken> {
+    refresh_microsoft_at(&http()?, MICROSOFT_TOKEN_URL, client, refresh_token).await
+}
+
+async fn refresh_microsoft_at(
+    http: &reqwest::Client,
+    token_url: &str,
+    client: &MicrosoftClient,
+    refresh_token: &str,
+) -> AppResult<RefreshedToken> {
+    let tokens = post_token_at_for(
+        http,
+        token_url,
+        "Microsoft",
+        &[
+            ("client_id", client.client_id.as_str()),
+            ("refresh_token", refresh_token),
+            ("grant_type", "refresh_token"),
+            ("scope", MICROSOFT_SCOPES),
+        ],
+    )
+    .await?;
+    Ok(RefreshedToken {
+        access: AccessToken::from_response(&tokens),
+        refresh_token: tokens.refresh_token,
+    })
+}
+
 async fn post_token(form: &[(&str, &str)]) -> AppResult<TokenResponse> {
     post_token_at(&http()?, TOKEN_URL, form).await
 }
@@ -346,17 +590,26 @@ async fn post_token_at(
     url: &str,
     form: &[(&str, &str)],
 ) -> AppResult<TokenResponse> {
+    post_token_at_for(client, url, "Google", form).await
+}
+
+async fn post_token_at_for(
+    client: &reqwest::Client,
+    url: &str,
+    provider: &str,
+    form: &[(&str, &str)],
+) -> AppResult<TokenResponse> {
     let (status, body) = send_capped(client.post(url).form(form)).await?;
     if !status.is_success() {
         let reason = if String::from_utf8_lossy(&body).contains("invalid_grant") {
-            "Google sign-in expired; sign in again".to_string()
+            format!("{provider} sign-in expired; sign in again")
         } else {
             format!("token request failed ({status})")
         };
         return Err(AppError::Auth(reason));
     }
     serde_json::from_slice(&body)
-        .map_err(|_| AppError::Auth("Google sent an unreadable answer".into()))
+        .map_err(|_| AppError::Auth(format!("{provider} sent an unreadable answer")))
 }
 
 async fn fetch_user_info(
@@ -390,13 +643,31 @@ fn request_state(request_line: &str) -> Option<String> {
 /// requests (favicons, other states, idle or broken connections) are
 /// answered or dropped and the wait goes on.
 async fn receive_code(listener: &TcpListener, state: &str) -> AppResult<String> {
-    receive_code_within(listener, state, REQUEST_READ_TIMEOUT).await
+    receive_code_within_for(listener, state, REQUEST_READ_TIMEOUT, "Google").await
 }
 
+async fn receive_code_for(
+    listener: &TcpListener,
+    state: &str,
+    provider: &str,
+) -> AppResult<String> {
+    receive_code_within_for(listener, state, REQUEST_READ_TIMEOUT, provider).await
+}
+
+#[cfg(test)]
 async fn receive_code_within(
     listener: &TcpListener,
     state: &str,
     read_timeout: Duration,
+) -> AppResult<String> {
+    receive_code_within_for(listener, state, read_timeout, "Google").await
+}
+
+async fn receive_code_within_for(
+    listener: &TcpListener,
+    state: &str,
+    read_timeout: Duration,
+    provider: &str,
 ) -> AppResult<String> {
     loop {
         let (mut stream, _) = listener.accept().await?;
@@ -424,7 +695,7 @@ async fn receive_code_within(
                 .await;
             continue;
         }
-        let result = parse_redirect(&line, state);
+        let result = parse_redirect_for(&line, state, provider);
         let page = match &result {
             Ok(_) => {
                 "<h2>Mindy is signed in.</h2><p>You can close this window and return to Mindy.</p>"
@@ -533,6 +804,7 @@ mod tests {
             access_token: "ya29.access-x".into(),
             expires_in: Some(3600),
             refresh_token: Some("1//refresh-x".into()),
+            id_token: Some("hdr.id-token-x.sig".into()),
         };
         for out in [
             format!("{client:?}"),
@@ -542,6 +814,7 @@ mod tests {
             assert!(!out.contains("csecret-x"), "{out}");
             assert!(!out.contains("access-x"), "{out}");
             assert!(!out.contains("refresh-x"), "{out}");
+            assert!(!out.contains("id-token-x"), "{out}");
             assert!(out.contains("<redacted>"), "{out}");
         }
         assert!(format!("{client:?}").contains("cid"));
@@ -761,5 +1034,140 @@ mod tests {
             0,
             "nothing was sent over plain http"
         );
+    }
+
+    fn fake_id_token(payload_json: &str) -> String {
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","typ":"JWT"}"#);
+        let payload = URL_SAFE_NO_PAD.encode(payload_json);
+        format!("{header}.{payload}.sig")
+    }
+
+    #[test]
+    fn microsoft_authorization_url_targets_consumers_with_pkce_and_scopes() {
+        let url = microsoft_authorization_url(
+            "ms-client-id",
+            "http://localhost:5001",
+            "chal-ms",
+            "st-ms",
+            Some("ana@outlook.com"),
+        );
+        let parsed = url::Url::parse(&url).unwrap();
+        let q: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
+        assert!(url.starts_with(MICROSOFT_AUTH_URL));
+        assert!(parsed.path().contains("/consumers/"));
+        assert_eq!(q["client_id"], "ms-client-id");
+        assert_eq!(q["redirect_uri"], "http://localhost:5001");
+        assert_eq!(q["response_type"], "code");
+        assert_eq!(q["response_mode"], "query");
+        assert_eq!(q["code_challenge"], "chal-ms");
+        assert_eq!(q["code_challenge_method"], "S256");
+        assert_eq!(q["state"], "st-ms");
+        assert_eq!(q["scope"], MICROSOFT_SCOPES);
+        assert_eq!(q["login_hint"], "ana@outlook.com");
+    }
+
+    #[test]
+    fn microsoft_authorization_url_omits_blank_login_hint() {
+        let url = microsoft_authorization_url(
+            "ms-client-id",
+            "http://localhost:5001",
+            "chal-ms",
+            "st-ms",
+            Some("   "),
+        );
+        let parsed = url::Url::parse(&url).unwrap();
+        let q: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
+        assert!(!q.contains_key("login_hint"));
+    }
+
+    #[test]
+    fn parse_id_token_user_reads_email_preferred_username_and_rejects_malformed() {
+        let jwt = fake_id_token(r#"{"email":"ana@outlook.com","name":"Ana Perez"}"#);
+        let info = parse_id_token_user(&jwt).unwrap();
+        assert_eq!(info.email, "ana@outlook.com");
+        assert_eq!(info.name.as_deref(), Some("Ana Perez"));
+
+        let fallback = fake_id_token(r#"{"preferred_username":"ana@hotmail.com","name":"  "}"#);
+        let info = parse_id_token_user(&fallback).unwrap();
+        assert_eq!(info.email, "ana@hotmail.com");
+        assert_eq!(info.name, None);
+
+        assert!(parse_id_token_user("not-a-jwt").is_err());
+        assert!(parse_id_token_user(&fake_id_token(r#"{"name":"No Email"}"#)).is_err());
+    }
+
+    #[tokio::test]
+    async fn microsoft_token_exchange_and_refresh_work_against_fake_http() {
+        use crate::test_support::fake_http::{Reply, serve};
+
+        let id_token = fake_id_token(r#"{"preferred_username":"ana@live.com","name":"Ana"}"#);
+        let exchange_body = serde_json::json!({
+            "access_token": "ms-at-1",
+            "expires_in": 3600,
+            "refresh_token": "ms-rt-1",
+            "id_token": id_token,
+        })
+        .to_string();
+        let refresh_body = serde_json::json!({
+            "access_token": "ms-at-2",
+            "expires_in": 3600,
+            "refresh_token": "ms-rt-2",
+        })
+        .to_string();
+
+        let (base, hits) = serve(vec![
+            (
+                "/exchange",
+                Reply::ok("application/json", exchange_body.into_bytes()),
+            ),
+            (
+                "/refresh",
+                Reply::ok("application/json", refresh_body.into_bytes()),
+            ),
+            (
+                "/expired",
+                Reply {
+                    status: "400 Bad Request",
+                    headers: vec![("Content-Type", "application/json".into())],
+                    body: br#"{"error":"invalid_grant"}"#.to_vec(),
+                    stream: false,
+                },
+            ),
+        ])
+        .await;
+
+        let client = MicrosoftClient {
+            client_id: "ms-cid".into(),
+        };
+        let signed = exchange_microsoft_code(
+            &loopback(),
+            &format!("{base}/exchange"),
+            &client,
+            "auth-code",
+            "pkce-verifier",
+            "http://localhost:5001",
+        )
+        .await
+        .unwrap();
+        assert_eq!(signed.email, "ana@live.com");
+        assert_eq!(signed.name.as_deref(), Some("Ana"));
+        assert_eq!(signed.refresh_token, "ms-rt-1");
+        assert_eq!(signed.access.token, "ms-at-1");
+
+        let refreshed =
+            refresh_microsoft_at(&loopback(), &format!("{base}/refresh"), &client, "ms-rt-1")
+                .await
+                .unwrap();
+        assert_eq!(refreshed.access.token, "ms-at-2");
+        assert_eq!(refreshed.refresh_token.as_deref(), Some("ms-rt-2"));
+
+        let err = refresh_microsoft_at(&loopback(), &format!("{base}/expired"), &client, "ms-rt-1")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Sign-in failed: Microsoft sign-in expired; sign in again"
+        );
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 }

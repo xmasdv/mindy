@@ -1,15 +1,15 @@
 <script lang="ts">
   import { mail } from "#lib/store.svelte";
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { QUICK_FILTERS, type QuickFilter } from "#lib/list-actions";
 
   const label = (f: QuickFilter) =>
-    f === "all" ? tr("All", "Todos") : f === "unread" ? tr("Unread", "No leídos") : f === "flagged" ? tr("Flagged", "Destacados") : tr("With attachments", "Con adjuntos");
+    f === "all" ? t("quickFilter.all") : f === "unread" ? t("unified.title.unseen") : f === "flagged" ? t("unified.title.flagged") : t("common.withAttachments");
 </script>
 
-<div class="filters" role="group" aria-label={tr("Quick filters", "Filtros rápidos")}>
+<div class="filters" role="group" aria-label={t("quickFilter.group")}>
   {#each QUICK_FILTERS as f (f)}
-    <button type="button" class={["chip", mail.quickFilter === f && "on"]} aria-pressed={mail.quickFilter === f} onclick={() => mail.setQuickFilter(f)}>
+    <button type="button" class={["chip", mail.selection.quickFilter === f && "on"]} aria-pressed={mail.selection.quickFilter === f} onclick={() => mail.setQuickFilter(f)}>
       {label(f)}
     </button>
   {/each}

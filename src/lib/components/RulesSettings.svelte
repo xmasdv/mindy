@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { api } from "#lib/api";
   import { problemMessage, userMessage } from "#lib/errors";
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
     import { appliedPartially, appliedText, describeRule, dropIds, emptyRule, MAX_RULE_ITEMS, reorderedIds, ruleFolderLabel, ruleProblem, targetFolders } from "#lib/rules";
   import ReorderList from "./ReorderList.svelte";
   import SectionHeader from "./settings/SectionHeader.svelte";
@@ -35,15 +35,15 @@
 
   function menuItems(rule: Rule, index: number): MenuItem[] {
     return [
-      { label: tr("Edit", "Editar"), icon: "compose", run: () => startEdit(rule) },
-      { label: tr("Apply now", "Aplicar ahora"), icon: "refresh", run: () => void runNow(rule) },
-      { label: tr("Move up", "Subir"), disabled: index === 0, run: () => void reorder(reorderedIds(rules, index, -1)) },
-      { label: tr("Move down", "Bajar"), disabled: index === rules.length - 1, run: () => void reorder(reorderedIds(rules, index, 1)) },
-      { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, run: () => (deleting = rule) },
+      { label: t("common.edit"), icon: "compose", run: () => startEdit(rule) },
+      { label: t("rules.menu.applyNow"), icon: "refresh", run: () => void runNow(rule) },
+      { label: t("common.moveUp"), disabled: index === 0, run: () => void reorder(reorderedIds(rules, index, -1)) },
+      { label: t("common.moveDown"), disabled: index === rules.length - 1, run: () => void reorder(reorderedIds(rules, index, 1)) },
+      { label: t("common.delete"), icon: "trash", danger: true, run: () => (deleting = rule) },
     ];
   }
 
-  const folders = $derived(targetFolders(mail.folders[accountId]));
+  const folders = $derived(targetFolders(mail.accounts.folders[accountId]));
 
   async function load(id: string) {
     const mine = ++token;
@@ -54,7 +54,7 @@
     error = null;
     if (!id) return;
     loading = true;
-    if (!mail.folders[id]) void mail.loadFolders(id);
+    if (!mail.accounts.folders[id]) void mail.loadFolders(id);
     try {
       const list = await api.listRules(id);
       if (mine === token) {
@@ -69,7 +69,7 @@
   }
 
   onMount(() => {
-    if (mail.accounts[0]) void load(mail.accounts[0].id);
+    if (mail.accounts.items[0]) void load(mail.accounts.items[0].id);
   });
 
   async function guarded(work: () => Promise<void>) {
@@ -155,7 +155,7 @@
           toasts[appliedPartially(result) ? "error" : "success"](appliedText(result));
           if (result.matched) void mail.refresh();
         } catch (e) {
-          toasts.error(tr(`Could not apply the rule to existing mail: ${userMessage(e)}`, `No se pudo aplicar la regla al correo existente: ${userMessage(e)}`));
+          toasts.error(t("rules.applyExistingFailed", { reason: userMessage(e) }));
         }
       }
     } catch (e) {
@@ -185,52 +185,52 @@
 </script>
 
 <div class="rules">
-  {#if mail.accounts.length}
-    {#if mail.accounts.length > 1}
+  {#if mail.accounts.items.length}
+    {#if mail.accounts.items.length > 1}
       <label class="field">
-        <span class="field-label">{tr("Account", "Cuenta")}</span>
-        <ThemedSelect variant="field" label={tr("Rules account", "Cuenta de las reglas")} value={accountId} options={mail.accounts.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={(v) => void load(v)} />
+        <span class="field-label">{t("folder.form.account")}</span>
+        <ThemedSelect variant="field" label={t("rules.accountLabel")} value={accountId} options={mail.accounts.items.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={(v) => void load(v)} />
       </label>
     {/if}
 
     {#if error}<div class="alert" role="alert">{error}</div>{/if}
 
-    <SectionHeader title={tr("Rules", "Reglas")}>
+    <SectionHeader title={t("settings.cat.rules")}>
       {#snippet actions()}
         {#if !editing}
-          <button class="btn quiet" type="button" disabled={busy || loading || !accountId} onclick={startNew}><Icon name="plus" size={14} /> {tr("New rule", "Nueva regla")}</button>
+          <button class="btn quiet" type="button" disabled={busy || loading || !accountId} onclick={startNew}><Icon name="plus" size={14} /> {t("rules.new")}</button>
         {/if}
       {/snippet}
     </SectionHeader>
 
     {#if loading}
-      <p class="hint">{tr("Loading rules…", "Cargando reglas…")}</p>
+      <p class="hint">{t("rules.loading")}</p>
     {:else if rules.length}
-      <p class="hint">{tr("Rules run from top to bottom on each new message in the Inbox. Drag a rule or use its ⋯ menu to change the order.", "Las reglas se ejecutan de arriba abajo en cada mensaje nuevo de la bandeja de entrada. Arrastra una regla o usa su menú ⋯ para cambiar el orden.")}</p>
+      <p class="hint">{t("rules.reorderHint")}</p>
       <Card>
        <ReorderList items={rules} key={(r) => r.id} enabled={!busy} onmove={(from, to) => reorder(dropIds(rules, from, to))}>
         {#snippet row(rule, index)}
           <div class="rrow">
-            <Switch checked={rule.enabled} disabled={busy} label={tr(`Enable rule ${rule.name}`, `Activar la regla ${rule.name}`)} onchange={(v) => setEnabled(rule, v)} />
+            <Switch checked={rule.enabled} disabled={busy} label={t("rules.enableLabel", { name: rule.name })} onchange={(v) => setEnabled(rule, v)} />
             <span class="rtext"><span class="rname">{rule.name}</span><span class="rdesc">{describeRule(rule)}</span></span>
-            <button class="btn quiet icon" type="button" aria-label={tr(`Options for ${rule.name}`, `Opciones de ${rule.name}`)} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, rule, index)}><Icon name="more" size={16} /></button>
+            <button class="btn quiet icon" type="button" aria-label={t("common.optionsFor", { name: rule.name })} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, rule, index)}><Icon name="more" size={16} /></button>
           </div>
         {/snippet}
        </ReorderList>
       </Card>
     {:else}
-      <p class="hint empty">{tr("No rules for this account yet. Right-click a message and choose “Create rule…”, or add one here.", "Aún no hay reglas para esta cuenta. Haz clic derecho en un mensaje y elige “Crear regla…”, o agrega una aquí.")}</p>
+      <p class="hint empty">{t("rules.empty")}</p>
     {/if}
 
     {#if invalid.length}
       <div class="alert" role="alert">
-        <strong>{tr("Some saved rules cannot run and were skipped:", "Algunas reglas guardadas no se pueden ejecutar y se omitieron:")}</strong>
+        <strong>{t("rules.invalidHeading")}</strong>
         <ul class="skipped">
           {#each invalid as item, i (i)}
             <li>
-              <span>{item.name || tr("(unnamed rule)", "(regla sin nombre)")} — {problemMessage(item.reason)}</span>
+              <span>{item.name || t("rules.unnamed")} — {problemMessage(item.reason)}</span>
               {#if item.id}
-                <button class="btn quiet small" type="button" disabled={busy} onclick={() => guarded(async () => { await api.deleteRule(accountId, item.id); invalid = invalid.filter((x) => x !== item); })}>{tr("Delete", "Eliminar")}</button>
+                <button class="btn quiet small" type="button" disabled={busy} onclick={() => guarded(async () => { await api.deleteRule(accountId, item.id); invalid = invalid.filter((x) => x !== item); })}>{t("common.delete")}</button>
               {/if}
             </li>
           {/each}
@@ -239,24 +239,24 @@
     {/if}
 
     {#if editing}
-      <form class="editor" onsubmit={(e) => { e.preventDefault(); void saveEditing(); }} aria-label={editing.id ? tr("Edit rule", "Editar regla") : tr("New rule", "Nueva regla")}>
-        <h4>{editing.id ? tr("Edit rule", "Editar regla") : tr("New rule", "Nueva regla")}</h4>
+      <form class="editor" onsubmit={(e) => { e.preventDefault(); void saveEditing(); }} aria-label={editing.id ? t("rules.editTitle") : t("rules.new")}>
+        <h4>{editing.id ? t("rules.editTitle") : t("rules.new")}</h4>
         <label class="field">
-          <span class="field-label">{tr("Name", "Nombre")}</span>
+          <span class="field-label">{t("common.name")}</span>
           <input class="input" bind:value={editing.name} disabled={busy} maxlength="100" />
         </label>
 
         <fieldset>
-          <legend>{tr("Conditions", "Condiciones")}</legend>
+          <legend>{t("rules.conditions")}</legend>
           {#if editing.conditions.length > 1}
             <ThemedSelect
               variant="field"
               class="inline"
-              label={tr("How conditions combine", "Cómo se combinan las condiciones")}
+              label={t("rules.matchLabel")}
               value={editing.match}
               options={[
-                { value: "all", label: tr("Match all conditions", "Cumplir todas las condiciones") },
-                { value: "any", label: tr("Match any condition", "Cumplir cualquier condición") },
+                { value: "all", label: t("rules.matchAll") },
+                { value: "any", label: t("rules.matchAny") },
               ]}
               disabled={busy}
               onchange={(v) => editing && (editing.match = v as Rule["match"])}
@@ -266,53 +266,53 @@
             <div class="line">
               <ThemedSelect
                 variant="field"
-                label={tr("Field", "Campo")}
+                label={t("rules.fieldAria")}
                 value={condition.field}
                 options={[
-                  { value: "from", label: tr("Sender", "Remitente") },
-                  { value: "to", label: tr("Recipient", "Destinatario") },
-                  { value: "subject", label: tr("Subject", "Asunto") },
-                  { value: "fromAddress", label: tr("Sender address (exact)", "Dirección del remitente (exacta)") },
-                  { value: "toAddress", label: tr("Recipient address (exact)", "Dirección del destinatario (exacta)") },
+                  { value: "from", label: t("rules.fieldLabel.from") },
+                  { value: "to", label: t("rules.fieldLabel.to") },
+                  { value: "subject", label: t("compose.forward.subject") },
+                  { value: "fromAddress", label: t("rules.fieldLabel.fromAddressExact") },
+                  { value: "toAddress", label: t("rules.fieldLabel.toAddressExact") },
                 ]}
                 disabled={busy}
                 onchange={(v) => (condition.field = v as typeof condition.field)}
               />
               {#if condition.field === "fromAddress" || condition.field === "toAddress"}
-                <span class="exact">{tr("is", "es")}</span>
+                <span class="exact">{t("rules.op.equals")}</span>
               {:else}
                 <ThemedSelect
                   variant="field"
-                  label={tr("Comparison", "Comparación")}
+                  label={t("rules.comparisonAria")}
                   value={condition.op}
                   options={[
-                    { value: "contains", label: tr("contains", "contiene") },
-                    { value: "equals", label: tr("is", "es") },
+                    { value: "contains", label: t("rules.op.contains") },
+                    { value: "equals", label: t("rules.op.equals") },
                   ]}
                   disabled={busy}
                   onchange={(v) => (condition.op = v as typeof condition.op)}
                 />
               {/if}
-              <input class="input grow" aria-label={tr("Value", "Valor")} bind:value={condition.value} disabled={busy} maxlength="256" />
-              <button class="btn quiet small" type="button" aria-label={tr("Remove condition", "Quitar condición")} disabled={busy || editing.conditions.length === 1} onclick={() => editing?.conditions.splice(i, 1)}>✕</button>
+              <input class="input grow" aria-label={t("rules.valueAria")} bind:value={condition.value} disabled={busy} maxlength="256" />
+              <button class="btn quiet small" type="button" aria-label={t("rules.removeCondition")} disabled={busy || editing.conditions.length === 1} onclick={() => editing?.conditions.splice(i, 1)}>✕</button>
             </div>
           {/each}
-          <div><button class="btn small" type="button" disabled={busy || editing.conditions.length >= MAX_RULE_ITEMS} onclick={addCondition}>+ {tr("Condition", "Condición")}</button></div>
+          <div><button class="btn small" type="button" disabled={busy || editing.conditions.length >= MAX_RULE_ITEMS} onclick={addCondition}>+ {t("rules.addCondition")}</button></div>
         </fieldset>
 
         <fieldset>
-          <legend>{tr("Actions", "Acciones")}</legend>
+          <legend>{t("rules.actions")}</legend>
           {#each editing.actions as action, i (i)}
             <div class="line">
               <ThemedSelect
                 variant="field"
-                label={tr("Action", "Acción")}
+                label={t("rules.actionAria")}
                 value={action.type}
                 options={[
-                  { value: "move", label: tr("Move to folder", "Mover a la carpeta") },
-                  { value: "markRead", label: tr("Mark as read", "Marcar como leído") },
-                  { value: "flag", label: tr("Flag", "Destacar") },
-                  { value: "junk", label: tr("Mark as junk", "Marcar como no deseado") },
+                  { value: "move", label: t("rules.editor.actionMove") },
+                  { value: "markRead", label: t("common.markAsRead") },
+                  { value: "flag", label: t("reader.flag") },
+                  { value: "junk", label: t("rules.editor.actionJunk") },
                 ]}
                 disabled={busy}
                 onchange={(v) => setActionType(i, v as RuleAction["type"])}
@@ -321,46 +321,46 @@
                 <ThemedSelect
                   variant="field"
                   class="grow"
-                  label={tr("Folder", "Carpeta")}
+                  label={t("rules.folderAria")}
                   value={action.folder}
                   options={[
                     ...(action.folder && !folderOptions(action.folder).known ? [{ value: action.folder, label: action.folder }] : []),
                     ...folders.map((f) => ({ value: f.path, label: ruleFolderLabel(f) })),
                   ]}
-                  placeholder={tr("Choose a folder…", "Elige una carpeta…")}
+                  placeholder={t("common.chooseFolder")}
                   disabled={busy}
                   onchange={(v) => (action.folder = v)}
                 />
               {/if}
-              <button class="btn quiet small" type="button" aria-label={tr("Remove action", "Quitar acción")} disabled={busy || editing.actions.length === 1} onclick={() => editing?.actions.splice(i, 1)}>✕</button>
+              <button class="btn quiet small" type="button" aria-label={t("rules.removeAction")} disabled={busy || editing.actions.length === 1} onclick={() => editing?.actions.splice(i, 1)}>✕</button>
             </div>
           {/each}
-          <div><button class="btn small" type="button" disabled={busy || editing.actions.length >= MAX_RULE_ITEMS} onclick={addAction}>+ {tr("Action", "Acción")}</button></div>
+          <div><button class="btn small" type="button" disabled={busy || editing.actions.length >= MAX_RULE_ITEMS} onclick={addAction}>+ {t("rules.actionAria")}</button></div>
         </fieldset>
 
-        <label class="check"><input type="checkbox" bind:checked={editing.stopProcessing} disabled={busy} /> <span>{tr("Stop processing more rules when this one matches", "Dejar de procesar más reglas cuando esta coincida")}</span></label>
-        <label class="check"><input type="checkbox" bind:checked={applyExisting} disabled={busy} /> <span>{tr("Also apply to existing messages in the Inbox", "Aplicar también a los correos existentes de la bandeja de entrada")}</span></label>
+        <label class="check"><input type="checkbox" bind:checked={editing.stopProcessing} disabled={busy} /> <span>{t("rules.stopProcessing")}</span></label>
+        <label class="check"><input type="checkbox" bind:checked={applyExisting} disabled={busy} /> <span>{t("rules.applyExistingInbox")}</span></label>
         {#if editorError}<div class="alert" role="alert">{editorError}</div>{/if}
         <div class="actions">
-          <button class="btn primary" type="submit" disabled={busy}>{tr("Save rule", "Guardar regla")}</button>
-          <button class="btn" type="button" disabled={busy} onclick={() => (editing = null)}>{tr("Cancel", "Cancelar")}</button>
+          <button class="btn primary" type="submit" disabled={busy}>{t("rules.save")}</button>
+          <button class="btn" type="button" disabled={busy} onclick={() => (editing = null)}>{t("common.cancel")}</button>
         </div>
       </form>
     {/if}
   {:else}
-    <p class="hint">{tr("Add an account to create rules.", "Agrega una cuenta para crear reglas.")}</p>
+    <p class="hint">{t("rules.noAccounts")}</p>
   {/if}
 </div>
 
 {#if menu}
-  <Menu x={menu.x} y={menu.y} label={tr("Rule options", "Opciones de la regla")} items={menuItems(menu.rule, menu.index)} onclose={() => (menu = null)} />
+  <Menu x={menu.x} y={menu.y} label={t("rules.options")} items={menuItems(menu.rule, menu.index)} onclose={() => (menu = null)} />
 {/if}
 
 {#if deleting}
   <ConfirmDialog
-    title={tr("Delete rule?", "¿Eliminar la regla?")}
-    message={tr(`“${deleting.name}” will stop sorting new mail. Messages already moved stay where they are.`, `“${deleting.name}” dejará de ordenar el correo nuevo. Los mensajes ya movidos se quedan donde están.`)}
-    confirmLabel={tr("Delete", "Eliminar")}
+    title={t("rules.deleteTitle")}
+    message={t("rules.deleteMessage", { name: deleting.name })}
+    confirmLabel={t("common.delete")}
     danger
     {busy}
     onconfirm={confirmDelete}

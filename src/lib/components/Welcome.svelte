@@ -1,7 +1,8 @@
 <script lang="ts">
   import { mail } from "#lib/store.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
-  import { tr, currentLocale, setLocale } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
+  import { currentLocale, setLocale } from "#lib/locale.svelte";
   import Icon from "./Icon.svelte";
   import Logo from "./Logo.svelte";
   const LOCALE_OPTIONS = [
@@ -13,20 +14,20 @@
 <main class="welcome">
   <div class="panel">
     <span class="logo"><Logo size={56} /></span>
-    <h1>{tr("Welcome to Mindy", "Te damos la bienvenida a Mindy")}</h1>
-    <label>{tr("Language", "Idioma")}
-      <ThemedSelect variant="field" label={tr("Language", "Idioma")} value={currentLocale()} options={LOCALE_OPTIONS} onchange={(v) => setLocale(v as "en" | "es-419")} />
+    <h1>{t("welcome.title")}</h1>
+    <label>{t("welcome.language")}
+      <ThemedSelect variant="field" label={t("welcome.language")} value={currentLocale()} options={LOCALE_OPTIONS} onchange={(v) => setLocale(v as "en" | "es-419")} />
     </label>
     <p>
-      {tr("A fast, calm mail client that works directly with your mail server. Nothing is downloaded to this computer — your mail stays online.", "Un cliente de correo rápido y sencillo que se conecta directamente a tu servidor. No se descarga nada a esta computadora: tu correo permanece en línea.")}
+      {t("welcome.description")}
     </p>
-    {#if mail.accountsError}
-      <div class="alert" role="alert"><Icon name="alert" /> <span>{mail.accountsError}</span></div>
+    {#if mail.accounts.error}
+      <div class="alert" role="alert"><Icon name="alert" /> <span>{mail.accounts.error}</span></div>
     {/if}
     <button class="btn primary" type="button" onclick={() => mail.ui.openAddAccount()}>
-      <Icon name="plus" size={15} /> {tr("Add account", "Agregar cuenta")}
+      <Icon name="plus" size={15} /> {t("common.addAccount")}
     </button>
-    <p class="fine">{tr("Gmail, iCloud, Yahoo, Fastmail, or any IMAP server. Passwords are kept in your system keychain.", "Gmail, iCloud, Yahoo, Fastmail o cualquier servidor IMAP. Las contraseñas se guardan en el llavero del sistema.")}</p>
+    <p class="fine">{t("welcome.providers")}</p>
   </div>
 </main>
 

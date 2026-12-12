@@ -2,7 +2,7 @@
 // snapshot taken at Send, so closing, replacing or unmounting the composer never cancels it. Only Undo does.
 // If the send fails or is undone while no composer is on screen, the message is reopened from this
 // in-memory snapshot: the text is never dropped, whatever happens to the Drafts copy.
-import { tr } from "#lib/locale.svelte";
+import { t, tFor } from "#lib/i18n";
 import { userMessage } from "./errors";
 import { showUndoSendToast } from "./compose-undo";
 import type { ComposeHandoff } from "./compose-handoff";
@@ -11,7 +11,7 @@ import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { createUndoSend, UNDO_SEND_MS } from "./undo-send";
 import { claimSend } from "./pending-registry";
-import type { DraftRef, ForwardAttachments } from "./types";
+import type { DraftRef, ForwardAttachments, MessageRef } from "./types";
 
 export interface PendingSendInput {
   draft: ComposeDraft;
@@ -22,6 +22,10 @@ export interface PendingSendInput {
   saved: DraftRef | null;
   /** What the composer needs to come back exactly as it was (see compose-handoff.ts). */
   restore: Pick<ComposeHandoff, "files" | "forwarded" | "signatureId" | "signatureTouched" | "showCcBcc">;
+  /** Whether the send started from the inline composer (reopens inline if its reader host is still open). */
+  inline?: boolean;
+  /** The reader message that hosted the inline composer. */
+  hostRef?: MessageRef | null;
 }
 
 export interface PendingSend {
@@ -36,8 +40,8 @@ export interface PendingSend {
 /** One ownership set covers preparation, the undo window and delivery. */
 const live = new Set<object>();
 let closing = false;
-export const QUIT_WAIT_EN = "A message is sending. Wait 5 seconds and try quitting again.";
-export const QUIT_WAIT_ES = "Hay un correo saliendo. Aguarda 5 segundos e intenta salir de nuevo.";
+export const QUIT_WAIT_EN = tFor("en", "send.quitWait");
+export const QUIT_WAIT_ES = tFor("es-419", "send.quitWait");
 
 export function isSendBusy(): boolean { return live.size > 0; }
 export function beginClosing(): boolean {
@@ -81,9 +85,12 @@ export function startPendingSend(input: PendingSendInput, onDispatch: () => void
   void result.then(() => live.delete(entry), () => live.delete(entry));
 
   const reopen = (uncertain: boolean) => {
+    const inline = input.inline ?? false;
     mail.restoreUnsent({
       draft: { ...input.draft, resume: null },
       handoff: { ...input.restore, html: input.content.html, identityId: input.identityId, saved: input.saved, savedKey: null, imagesBlocked: false, ...(uncertain ? { uncertain } : {}) },
+      inline,
+      hostRef: input.hostRef ?? (inline ? (input.draft.source ?? input.draft.forward?.ref ?? null) : null),
     });
   };
   void result.then(
@@ -92,7 +99,7 @@ export function startPendingSend(input: PendingSendInput, onDispatch: () => void
     },
     (e) => {
       if (!detached) return;
-      toasts.error(tr(`Could not send the message: ${userMessage(e)}. It is open again so you can send or save it.`, `No se pudo enviar el mensaje: ${userMessage(e)}. Se abrió de nuevo para que lo envíes o lo guardes.`));
+      toasts.error(t("send.failedReopened", { reason: userMessage(e) }));
       reopen(true);
     },
   );

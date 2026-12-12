@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { isTauri } from "#lib/api";
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
 
   // The native frame is gone (decorations: false). There is no separate bar: the existing pane
   // headers (sidebar brand row, list toolbar, reader toolbar) carry data-tauri-drag-region on their
@@ -40,18 +40,18 @@
 </script>
 
 
-  <div class="controls" role="toolbar" aria-label={tr("Window controls", "Controles de ventana")}>
-    <button type="button" class="ctl" disabled={!isTauri} aria-label={tr("Minimize", "Minimizar")} onclick={minimize}>
+  <div class="controls" role="toolbar" aria-label={t("window.controls")}>
+    <button type="button" class="ctl" disabled={!isTauri} aria-label={t("window.minimize")} onclick={minimize}>
       <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
     </button>
-    <button type="button" class="ctl" disabled={!isTauri} aria-label={maximized ? tr("Restore", "Restaurar") : tr("Maximize", "Maximizar")} onclick={toggle}>
+    <button type="button" class="ctl" disabled={!isTauri} aria-label={maximized ? t("window.restore") : t("window.maximize")} onclick={toggle}>
       {#if maximized}
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" stroke="currentColor" stroke-width="1" fill="none" /></svg>
       {:else}
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" stroke="currentColor" stroke-width="1" fill="none" /></svg>
       {/if}
     </button>
-    <button type="button" class="ctl close" disabled={!isTauri} aria-label={tr("Close", "Cerrar")} onclick={close}>
+    <button type="button" class="ctl close" disabled={!isTauri} aria-label={t("common.close")} onclick={close}>
       <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
     </button>
   </div>

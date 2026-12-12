@@ -1,6 +1,6 @@
 // Special folders (Trash, Junk, Drafts, Sent, Archive): manual mapping helpers
 // and the ask-and-retry flow used when an action needs a role nobody resolved.
-import { tr } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
 import { errorDetail, errorKind } from "./errors";
 import type { Folder, SpecialFolders, SpecialRole } from "./types";
 
@@ -13,22 +13,22 @@ export function isSpecialRole(value: unknown): value is SpecialRole {
 /** Short role name, as shown in the dialog. */
 export function roleLabel(role: SpecialRole): string {
   switch (role) {
-    case "trash": return tr("Trash", "Papelera");
-    case "junk": return tr("Junk", "Correo no deseado");
-    case "drafts": return tr("Drafts", "Borradores");
-    case "sent": return tr("Sent", "Enviados");
-    case "archive": return tr("Archive", "Archivo");
+    case "trash": return t("folder.role.trash");
+    case "junk": return t("folder.role.junk");
+    case "drafts": return t("folder.role.drafts");
+    case "sent": return t("folder.role.sent");
+    case "archive": return t("folder.role.archive");
   }
 }
 
-/** Why the user is asked, e.g. "No encontramos la Papelera de ana@x.com. Elegí cuál es." */
+/** Why the user is asked, e.g. "No encontramos la Papelera de ana@x.com. Elige cuál es." */
 export function roleQuestion(role: SpecialRole, email: string): string {
   switch (role) {
-    case "trash": return tr(`We could not find the Trash folder of ${email}. Choose which one it is.`, `No encontramos la Papelera de ${email}. Elegí cuál es.`);
-    case "junk": return tr(`We could not find the Junk folder of ${email}. Choose which one it is.`, `No encontramos la carpeta de Correo no deseado de ${email}. Elegí cuál es.`);
-    case "drafts": return tr(`We could not find the Drafts folder of ${email}. Choose which one it is.`, `No encontramos la carpeta de Borradores de ${email}. Elegí cuál es.`);
-    case "sent": return tr(`We could not find the Sent folder of ${email}. Choose which one it is.`, `No encontramos la carpeta de Enviados de ${email}. Elegí cuál es.`);
-    case "archive": return tr(`We could not find the Archive folder of ${email}. Choose which one it is.`, `No encontramos la carpeta de Archivo de ${email}. Elegí cuál es.`);
+    case "trash": return t("specialFolder.question.trash", { email });
+    case "junk": return t("specialFolder.question.junk", { email });
+    case "drafts": return t("specialFolder.question.drafts", { email });
+    case "sent": return t("specialFolder.question.sent", { email });
+    case "archive": return t("specialFolder.question.archive", { email });
   }
 }
 
@@ -43,7 +43,7 @@ export function missingRole(error: unknown): SpecialRole | null {
 export class RolePromptCancelled extends Error {
   readonly role: SpecialRole;
   constructor(role: SpecialRole) {
-    super(tr(`Cancelled: no ${roleLabel(role)} folder was chosen.`, `Cancelado: no se eligió la carpeta de ${roleLabel(role)}.`));
+    super(t("specialFolder.cancelled", { role: roleLabel(role) }));
     this.name = "RolePromptCancelled";
     this.role = role;
   }
@@ -115,5 +115,5 @@ export function duplicateError(mapping: SpecialFolders): string | null {
   const first = duplicateChoices(mapping)[0];
   if (!first) return null;
   const names = first.roles.map(roleLabel).join(", ");
-  return tr(`“${first.path}” cannot be used for more than one role (${names}). Choose a different folder for each.`, `«${first.path}» no puede usarse para más de una función (${names}). Elegí una carpeta distinta para cada una.`);
+  return t("specialFolder.duplicate", { path: first.path, roles: names });
 }

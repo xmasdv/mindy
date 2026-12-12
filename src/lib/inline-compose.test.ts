@@ -18,11 +18,11 @@ const detail = {
 } as unknown as MessageDetail;
 
 function openMessage() {
-  mail.accounts = [account];
-  mail.current = { accountId: "a", folder: "INBOX" };
-  mail.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" }), live("a", "INBOX", 9, 1, { seen: true })];
-  mail.reader.openKey = rowKey(mail.messages[0]);
-  mail.reader.openRef = refOfRow(mail.messages[0]);
+  mail.accounts.items = [account];
+  mail.list.current = { accountId: "a", folder: "INBOX" };
+  mail.list.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" }), live("a", "INBOX", 9, 1, { seen: true })];
+  mail.reader.openKey = rowKey(mail.list.messages[0]);
+  mail.reader.openRef = refOfRow(mail.list.messages[0]);
   mail.reader.detail = detail;
 }
 
@@ -75,11 +75,11 @@ describe("inline reply", () => {
     mail.startCompose("reply");
     const closer = vi.fn(async () => false);
     mail.composer.setInlineCloser(closer);
-    await mail.open(rowKey(mail.messages[0]));
+    await mail.open(rowKey(mail.list.messages[0]));
     expect(closer).not.toHaveBeenCalled();
-    await mail.open(rowKey(mail.messages[1]));
+    await mail.open(rowKey(mail.list.messages[1]));
     expect(closer).toHaveBeenCalledTimes(1);
-    expect(mail.reader.openKey).toBe(rowKey(mail.messages[0]));
+    expect(mail.reader.openKey).toBe(rowKey(mail.list.messages[0]));
     expect(mail.composer.draft).not.toBeNull();
   });
 

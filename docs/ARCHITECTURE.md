@@ -134,9 +134,11 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 |---|---|
 | `list_accounts` | `Account[]` in the user's order (each with its optional `authservId`) |
 | `google_sign_in_available` | `bool`: whether this build embeds a Google OAuth client |
+| `microsoft_sign_in_available` | `bool`: whether this build embeds a Microsoft OAuth client |
 | `discover_mail_settings` | Server settings for an email address: built-in provider table, then the provider's autoconfig, then verified host guesses (see [Network destinations](SECURITY.md#network-destinations)) |
 | `add_password_account` | `Account`; logs in before saving; the password goes to the credential store |
 | `add_google_account` | `Account` after the browser PKCE sign-in (`loginHint?`) |
+| `add_microsoft_account` | `Account` after the Microsoft browser PKCE sign-in for Outlook.com, Hotmail and Live (`loginHint?`) |
 | `update_account` | Edits name, servers, security, username and optionally the password of an account; verifies the login before saving |
 | `reorder_accounts` | Saves the account order used by the sidebar, unified lists and pickers |
 | `remove_account` | Removes the account, its secret, its header index file and its watcher |
@@ -187,7 +189,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `move_across_accounts` | `MoveResult[]`: copies to the other account, then removes the original, one message at a time; refusals are typed `{kind, detail?}` reasons |
 | `delete_messages` | `"trashed"` or `"deleted"`: to Trash; permanent only when already in Trash **and** `allowPermanent` (the user confirmed), else `confirm_permanent_delete` |
 | `report_spam` | "Report spam" (to Junk, read, `$Junk` when the server allows) / "Not spam" (back to INBOX) |
-| `send_message` | SMTP send through the account; stores `\Answered` on `message.source` after success and returns `{answered: "stored" \| "failed" \| "none"}`; the copy is appended to Sent except on Gmail |
+| `send_message` | SMTP send through the account; stores `\Answered` on `message.source` after success and returns `{answered: "stored" \| "failed" \| "none"}`; the copy is appended to Sent except on Gmail and Outlook.com |
 | `save_attachment` | Saved path, or `null` if cancelled; the effective name is classified, a risky one is confirmed, and the file is scanned and marked by Windows |
 | `open_attachment` | Stages the attachment in Mindy's temp folder, scans it and opens it with the default app; risky types are refused |
 | `pick_attachments` | `{path, name, size}[]` from the native file picker (empty if cancelled) |

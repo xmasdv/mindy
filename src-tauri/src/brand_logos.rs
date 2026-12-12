@@ -30,7 +30,8 @@
 //! vetted as a public address, pinned, redirects re-checked and kept inside the
 //! domain, no proxy, no cookies or credentials); nothing here re-checks that.
 //! On Windows the BIMI TXT lookup uses the Windows DNS API; other platforms
-//! skip BIMI DNS until a portable resolver is wired and fall back to the site icon.
+//! use `hickory-resolver` with the system DNS configuration under the same
+//! timeout and record limits.
 //! Lookups run at most four at a time and concurrent requests for one domain
 //! share a single lookup.
 //!
@@ -617,7 +618,12 @@ async fn fetch(
     safe_http::get(url, &policy).await
 }
 
+const MAX_DNS_TXT_STRINGS: usize = 16;
+const MAX_DNS_TXT_RECORDS: usize = 64;
+const MAX_DNS_TXT_CHARS: usize = 1024;
+
 /// TXT records (each record's strings joined) of a name; empty on any failure.
+#[cfg(windows)]
 async fn dns_txt(name: &str) -> Vec<String> {
     let name = name.to_string();
     let task = tokio::task::spawn_blocking(move || dns::txt(&name));
@@ -626,6 +632,12 @@ async fn dns_txt(name: &str) -> Vec<String> {
         .ok()
         .and_then(Result::ok)
         .unwrap_or_default()
+}
+
+/// TXT records (each record's strings joined) of a name; empty on any failure.
+#[cfg(not(windows))]
+async fn dns_txt(name: &str) -> Vec<String> {
+    dns::txt(name).await
 }
 
 /// The BIMI TXT lookup through the Windows DNS API.
@@ -637,9 +649,7 @@ mod dns {
     };
     use windows::core::HSTRING;
 
-    const MAX_STRINGS: u32 = 16;
-    const MAX_RECORDS: usize = 64;
-    const MAX_CHARS: usize = 1024;
+    use super::{MAX_DNS_TXT_CHARS, MAX_DNS_TXT_RECORDS, MAX_DNS_TXT_STRINGS};
 
     /// The TXT records of `name` (each record's strings joined); empty on any failure.
     pub fn txt(name: &str) -> Vec<String> {
@@ -664,12 +674,12 @@ mod dns {
             }
             let mut record = list.cast::<DNS_RECORDW>().cast_const();
             let mut walked = 0;
-            while !record.is_null() && walked < MAX_RECORDS {
+            while !record.is_null() && walked < MAX_DNS_TXT_RECORDS {
                 walked += 1;
                 let current = &*record;
                 if current.wType == DNS_TYPE_TEXT.0 {
                     let txt = &current.Data.TXT;
-                    let count = txt.dwStringCount.min(MAX_STRINGS) as usize;
+                    let count = (txt.dwStringCount as usize).min(MAX_DNS_TXT_STRINGS);
                     let first = txt.pStringArray.as_ptr();
                     let mut joined = String::new();
                     for n in 0..count {
@@ -679,7 +689,7 @@ mod dns {
                         }
                         let wide = string.as_wide();
                         joined.push_str(&String::from_utf16_lossy(
-                            &wide[..wide.len().min(MAX_CHARS)],
+                            &wide[..wide.len().min(MAX_DNS_TXT_CHARS)],
                         ));
                     }
                     records.push(joined);
@@ -692,11 +702,82 @@ mod dns {
     }
 }
 
-/// Portable BIMI TXT fallback: returns no records so [`NetSource`] falls back to the site icon.
+/// Portable BIMI TXT lookup via `hickory-resolver` using the host system DNS configuration.
 #[cfg(not(windows))]
 mod dns {
-    pub fn txt(_name: &str) -> Vec<String> {
-        Vec::new()
+    use std::time::Duration;
+
+    use hickory_resolver::TokioResolver;
+    use hickory_resolver::proto::rr::RData;
+
+    use super::{FETCH_TIMEOUT, MAX_DNS_TXT_CHARS, MAX_DNS_TXT_RECORDS, MAX_DNS_TXT_STRINGS};
+
+    /// Joins each TXT record's character-strings while enforcing the same record,
+    /// chunk, and character limits as the Windows DNS path.
+    pub(super) fn collect_txt_records<'a, R, S>(records: R) -> Vec<String>
+    where
+        R: IntoIterator<Item = S>,
+        S: IntoIterator<Item = &'a [u8]>,
+    {
+        records
+            .into_iter()
+            .take(MAX_DNS_TXT_RECORDS)
+            .map(|chunks| {
+                let mut joined = String::new();
+                for chunk in chunks.into_iter().take(MAX_DNS_TXT_STRINGS) {
+                    let text = String::from_utf8_lossy(chunk);
+                    for ch in text.chars().take(MAX_DNS_TXT_CHARS) {
+                        joined.push(ch);
+                    }
+                }
+                joined
+            })
+            .collect()
+    }
+
+    /// Queries TXT records for `name` through `resolver`, bounded by `timeout`
+    /// and the shared record/string/character limits. Returns an empty `Vec` on
+    /// any resolution error or timeout.
+    pub(super) async fn txt_with_resolver(
+        resolver: &TokioResolver,
+        name: &str,
+        timeout: Duration,
+    ) -> Vec<String> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        // Always query as an FQDN so local search domains are never appended to
+        // BIMI lookups (`default._bimi.<registrable-domain>.`).
+        let fqdn = if trimmed.ends_with('.') {
+            trimmed.to_string()
+        } else {
+            format!("{trimmed}.")
+        };
+        let Ok(Ok(lookup)) = tokio::time::timeout(timeout, resolver.txt_lookup(fqdn)).await else {
+            return Vec::new();
+        };
+        let txt_records = lookup
+            .answers()
+            .iter()
+            .filter_map(|record| match &record.data {
+                RData::TXT(txt) => Some(txt.txt_data.iter().map(Box::as_ref)),
+                _ => None,
+            });
+        collect_txt_records(txt_records)
+    }
+
+    /// The TXT records of `name` (each record's strings joined); empty on any failure.
+    pub async fn txt(name: &str) -> Vec<String> {
+        let Ok(mut builder) = TokioResolver::builder_tokio() else {
+            return Vec::new();
+        };
+        builder.options_mut().timeout = FETCH_TIMEOUT;
+        builder.options_mut().attempts = 1;
+        let Ok(resolver) = builder.build() else {
+            return Vec::new();
+        };
+        txt_with_resolver(&resolver, name, FETCH_TIMEOUT).await
     }
 }
 
@@ -1899,7 +1980,147 @@ mod tests {
 
     #[cfg(not(windows))]
     #[test]
-    fn portable_dns_txt_returns_empty() {
-        assert!(dns::txt("default._bimi.example.com").is_empty());
+    fn portable_dns_collect_txt_records_enforces_limits() {
+        // Multi-chunk TXT record is joined in order.
+        let joined = dns::collect_txt_records([vec![
+            b"v=BIMI1; ".as_slice(),
+            b"l=https://example.com/logo.svg".as_slice(),
+        ]]);
+        assert_eq!(joined, vec!["v=BIMI1; l=https://example.com/logo.svg"]);
+
+        // Record count is capped at MAX_DNS_TXT_RECORDS.
+        let many_records: Vec<Vec<&[u8]>> = (0..MAX_DNS_TXT_RECORDS + 10)
+            .map(|_| vec![b"v=BIMI1; l=https://example.com/a.svg".as_slice()])
+            .collect();
+        assert_eq!(
+            dns::collect_txt_records(many_records).len(),
+            MAX_DNS_TXT_RECORDS
+        );
+
+        // Character-string count per record is capped at MAX_DNS_TXT_STRINGS.
+        let many_chunks: Vec<&[u8]> = vec![b"x"; MAX_DNS_TXT_STRINGS + 5];
+        let capped_chunks = dns::collect_txt_records([many_chunks]);
+        assert_eq!(capped_chunks, vec!["x".repeat(MAX_DNS_TXT_STRINGS)]);
+
+        // Each chunk is capped at MAX_DNS_TXT_CHARS.
+        let long_chunk = "a".repeat(MAX_DNS_TXT_CHARS + 50);
+        let capped_chars = dns::collect_txt_records([[long_chunk.as_bytes()]]);
+        assert_eq!(capped_chars[0].chars().count(), MAX_DNS_TXT_CHARS);
+    }
+
+    #[cfg(not(windows))]
+    fn local_udp_resolver(
+        addr: std::net::SocketAddr,
+        timeout: Duration,
+    ) -> hickory_resolver::TokioResolver {
+        use hickory_resolver::TokioResolver;
+        use hickory_resolver::config::{ConnectionConfig, NameServerConfig, ResolverConfig};
+        use hickory_resolver::net::runtime::TokioRuntimeProvider;
+
+        let mut conn = ConnectionConfig::udp();
+        conn.port = addr.port();
+        let ns = NameServerConfig::new(addr.ip(), true, vec![conn]);
+        let mut builder = TokioResolver::builder_with_config(
+            ResolverConfig::from_name_servers(vec![ns]),
+            TokioRuntimeProvider::default(),
+        );
+        builder.options_mut().timeout = timeout;
+        builder.options_mut().attempts = 1;
+        builder.build().unwrap()
+    }
+
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn portable_dns_txt_resolves_multi_chunk_bimi_record_over_local_udp() {
+        use hickory_resolver::proto::op::{Message, OpCode, ResponseCode};
+        use hickory_resolver::proto::rr::{RData, Record, rdata::TXT};
+
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let mut buf = [0u8; 512];
+            let (len, peer) = socket.recv_from(&mut buf).await.unwrap();
+            let req = Message::from_vec(&buf[..len]).unwrap();
+            let query = req.queries[0].clone();
+
+            let mut resp = Message::response(req.metadata.id, OpCode::Query);
+            resp.metadata.recursion_desired = req.metadata.recursion_desired;
+            resp.metadata.recursion_available = true;
+            resp.metadata.response_code = ResponseCode::NoError;
+            resp.add_query(query.clone());
+            let txt = TXT::try_new(
+                [b"v=BIMI1; ".as_slice(), b"l=https://brand.example/logo.svg"]
+                    .into_iter()
+                    .map(|chunk| chunk.to_vec().into_boxed_slice()),
+            )
+            .unwrap();
+            resp.add_answer(Record::from_rdata(
+                query.name().clone(),
+                60,
+                RData::TXT(txt),
+            ));
+            let wire = resp.to_vec().unwrap();
+            socket.send_to(&wire, peer).await.unwrap();
+        });
+
+        let resolver = local_udp_resolver(addr, FETCH_TIMEOUT);
+        let records =
+            dns::txt_with_resolver(&resolver, "default._bimi.brand.example", FETCH_TIMEOUT).await;
+        server.await.unwrap();
+
+        assert_eq!(records, vec!["v=BIMI1; l=https://brand.example/logo.svg"]);
+        assert_eq!(
+            parse_bimi(&records[0]).as_deref(),
+            Some("https://brand.example/logo.svg")
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn portable_dns_txt_returns_empty_on_nxdomain_and_timeout() {
+        use hickory_resolver::proto::op::{Message, OpCode, ResponseCode};
+
+        // NXDOMAIN returns an empty Vec.
+        let nx_socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let nx_addr = nx_socket.local_addr().unwrap();
+        let nx_server = tokio::spawn(async move {
+            let mut buf = [0u8; 512];
+            let (len, peer) = nx_socket.recv_from(&mut buf).await.unwrap();
+            let req = Message::from_vec(&buf[..len]).unwrap();
+            let mut resp = Message::response(req.metadata.id, OpCode::Query);
+            resp.metadata.recursion_desired = req.metadata.recursion_desired;
+            resp.metadata.recursion_available = true;
+            resp.metadata.response_code = ResponseCode::NXDomain;
+            resp.add_query(req.queries[0].clone());
+            nx_socket
+                .send_to(&resp.to_vec().unwrap(), peer)
+                .await
+                .unwrap();
+        });
+
+        let nx_resolver = local_udp_resolver(nx_addr, FETCH_TIMEOUT);
+        let missing =
+            dns::txt_with_resolver(&nx_resolver, "default._bimi.missing.example", FETCH_TIMEOUT)
+                .await;
+        nx_server.await.unwrap();
+        assert!(missing.is_empty());
+
+        // Silent UDP socket hits the timeout and returns an empty Vec.
+        let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let silent_addr = silent.local_addr().unwrap();
+        let timeout = Duration::from_millis(120);
+        let slow_resolver = local_udp_resolver(silent_addr, timeout);
+        let timed_out =
+            dns::txt_with_resolver(&slow_resolver, "default._bimi.slow.example", timeout).await;
+        assert!(timed_out.is_empty());
+        drop(silent);
+
+        // Empty name returns immediately without querying.
+        assert!(
+            dns::txt_with_resolver(&nx_resolver, "   ", FETCH_TIMEOUT)
+                .await
+                .is_empty()
+        );
     }
 }

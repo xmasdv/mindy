@@ -1,9 +1,9 @@
 <script lang="ts">
   import { folderLabel, folderRole, type FolderNode } from "#lib/format";
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { createTypeahead, isTypeaheadKey } from "#lib/popup";
   import type { Folder } from "#lib/types";
-  import { mail } from "#lib/store.svelte";
+  import type { Location } from "../stores/ui.svelte";
   import Icon from "./Icon.svelte";
 
   interface Props {
@@ -14,8 +14,10 @@
     /** Unread count for a folder path; 0 hides the badge. */
     unseen?: (path: string) => number;
     onoptions?: (folder: Folder, x: number, y: number) => void;
+    /** The folder a dragged message is hovering over (highlighted as a drop target). */
+    dragHover?: Location | null;
   }
-  let { nodes, accountId, selectedPath, onselect, unseen, onoptions }: Props = $props();
+  let { nodes, accountId, selectedPath, onselect, unseen, onoptions, dragHover = null }: Props = $props();
 
   // WAI-ARIA tree: one tab stop (roving tabindex on the treeitems), arrows/Home/End/Enter/typeahead,
   // Shift+F10 or the Menu key opens the folder menu.
@@ -131,7 +133,7 @@
         aria-expanded={hasChildren ? isOpen : undefined}
       >
         <div
-          class={["row", selectedPath === node.folder?.path && selectable && "selected", selectable && mail.ui.dragHover?.accountId === accountId && mail.ui.dragHover.folder === node.folder?.path && "drop-hover"]}
+          class={["row", selectedPath === node.folder?.path && selectable && "selected", selectable && dragHover?.accountId === accountId && dragHover.folder === node.folder?.path && "drop-hover"]}
           style:padding-inline-start="{8 + depth * 14}px"
           role="presentation"
           oncontextmenu={(event) => {
@@ -145,7 +147,7 @@
               type="button"
               class="twisty"
               tabindex="-1"
-              aria-label={isOpen ? tr(`Collapse ${label}`, `Contraer ${label}`) : tr(`Expand ${label}`, `Expandir ${label}`)}
+              aria-label={isOpen ? t("folderTree.collapse", { label }) : t("folderTree.expand", { label })}
               onclick={() => toggle(node, !isOpen)}
             >
               <Icon name={isOpen ? "chevronDown" : "chevronRight"} size={12} />
@@ -167,7 +169,7 @@
             <Icon name={(role && ROLE_ICONS[role]) || "folder"} size={15} />
             <span class="name" title={node.folder?.path ?? node.key}>{label}</span>
             {#if node.folder && unseen?.(node.folder.path)}
-              <span class="badge num" aria-label={tr(`${unseen(node.folder.path)} unread`, `${unseen(node.folder.path)} sin leer`)}>{unseen(node.folder.path)}</span>
+              <span class="badge num" aria-label={t("common.unreadCount", { count: unseen(node.folder.path) })}>{unseen(node.folder.path)}</span>
             {/if}
           </button>
           {#if node.folder && onoptions}
@@ -175,7 +177,7 @@
               type="button"
               class="options"
               tabindex="-1"
-              aria-label={tr(`Folder options for ${label}`, `Opciones de la carpeta ${label}`)}
+              aria-label={t("folderTree.optionsFor", { label })}
               aria-haspopup="menu"
               onclick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
@@ -193,7 +195,7 @@
     {/each}
 {/snippet}
 
-<ul bind:this={root} role="tree" class="tree" aria-label={tr("Folders", "Carpetas")} {onfocusin} {onkeydown}>
+<ul bind:this={root} role="tree" class="tree" aria-label={t("folderTree.folders")} {onfocusin} {onkeydown}>
   {@render level(nodes, 0)}
 </ul>
 

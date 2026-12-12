@@ -64,6 +64,10 @@ psl = "2"
 # tauri-winrt-notification cannot do; the DNS feature is the BIMI TXT lookup (brand_logos.rs).
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_NetworkManagement_Dns", "Win32_System_Antimalware", "Win32_System_Com", "Win32_UI_Shell"] }
 
+[target.'cfg(not(windows))'.dependencies]
+# Portable DNS TXT lookup for BIMI sender logos (brand_logos.rs) using the host system config.
+hickory-resolver = "0.26.4"
+
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["full", "test-util"] }
 ts-rs = "12.0.1"

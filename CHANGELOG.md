@@ -8,15 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Sign in with Microsoft** (OAuth 2.0 + PKCE) for Outlook.com, Hotmail, and Live personal accounts, shown in Add account when configured (#141).
 - **Cristal** theme with a translucent Windows 11 Mica backdrop that follows the system light/dark mode and falls back cleanly to solid frosted surfaces when transparency is off or on other platforms. Needs an owner check on Windows 11 before the next release.
 - **Aire** light theme with a soft grey canvas, borderless rounded white panes, dotted list separators, blue accents and orange unread indicators.
 
 ### Changed
 
+- Internal: added a typed keyed i18n message catalogue (`src/lib/i18n/`) with `Intl.PluralRules` support and key/placeholder parity tests, and migrated all non-component TypeScript modules off inline `tr()` calls while normalizing remaining Spanish voseo strings to tú-neutral `es-419` (first step of #124).
 - Search IPC responses (`MessagePage` and `UnifiedPage`) now expose optional `matches` and `complete` metadata indicating the server match count and whether the entire folder was scanned, without affecting normal folder pagination.
 - IMAP search in very large folders now scans newest-first in bounded server-side sequence windows and streams matching UIDs in bounded memory.
 - Internal: the open dialogs, row menu, delete prompt and drag feedback live in one UI store, and the composer state in its own store; components no longer write mail state fields directly (first step of #121).
+- Internal: the message list is split into a search/filter bar, a row component and the list body, `FolderTree` takes the drag hover as a prop and `Menu` takes its submenu empty label from the caller (first step of #123).
+- Internal: the composer is split into one shared compose controller (recipients, attachments, send and undo, server drafts) and two thin shells, the modal and the inline reply, which share the notices, dialogs and drop overlay (completes #123).
 - Internal: the open message, its body cache and the trusted senders live in a reader store, and the reader and the mail actions no longer import each other (second step of #121).
+- Internal: the list on screen and its loading state live in a list store, and the selection, cursor and quick filter in a selection store; the redundant list counters are kept apart and documented, with no change to behaviour (third step of #121).
+- Internal: the accounts, folders and preferences live in their own stores, the mail modules receive only the narrow state they use, and the main store is now a thin composition root (completes #121).
 - Consolidated Rust test fake IMAP/HTTP servers and fixture builders into `crate::test_support` and added missing tests for SMTP error mapping, preview network-error propagation vs server refusals, and end-to-end watcher `authserv-id` learning.
 - Generated TypeScript IPC payload types directly from Rust using `ts-rs` and verified them against the backend in `cargo test`.
 - Split the IMAP engine into focused modules, made all session helpers generic over `imap::Stream`, and avoided selecting a folder twice when reporting spam.
@@ -31,9 +37,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In dark themes, messages now render on a dark background with light text (adapting light-designed HTML while leaving images untouched), with a per-message "Show original colours" toggle in the reader toolbar and an Appearance setting.
 - Windows-only backend APIs (attachment scanning, BIMI DNS and WinRT toasts) are gated behind `cfg(windows)` with portable fallbacks, and CI now checks the Rust backend on macOS and Linux.
 - The release workflow now also builds Linux `.AppImage` (signed for the updater) and `.deb` packages on Ubuntu 22.04 and attaches them alongside the Windows installer in the same draft release (Part of #136).
+- The message list is now virtualised: only the rows near the viewport are in the DOM, so very large folders no longer grow it without bound (#122).
+- Internal: `MessageList`, `MessageRow` and `MessageListBar` now use the keyed message catalogue (`src/lib/i18n/`), and the legacy `tr()` helper has been removed and guarded against regression (completes #124).
 
 ### Fixed
 
+- Undoing a pending send after its composer closed now reopens the composer in its original mode (inline when the reader still shows that message, falling back to the modal when the inline host is gone).
+- Loading more messages after a merged background refresh now continues from the updated page boundary in both single-folder and unified views without skipping or duplicating messages.
+- An in-flight folder load that settles after an account is removed no longer writes stale folder, loading, or error state back for the removed account.
+- Capped server searches (`complete: false`) now show a notice in the message list header reporting the loaded and minimum matched counts and prompting the user to narrow the search.
 - A connection drop while removing the previous copy of a saved draft now retries cleanup on a fresh session and always returns the newly saved draft instead of causing a duplicate on retry.
 - Removing an account now immediately clears its in-memory notification targets, rule run locks, and folder cache, and prevents removed-account header-index reads even when deleting the cache file is deferred until the next start.
 - Removing an account while a reply was open inline no longer leaves the inline composer flag set without a draft.
@@ -44,6 +56,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - With no message open, the reader's top edge now works as a title bar (drag, double-click to maximize), and its keyboard hints keep a margin and wrap as whole shortcuts.
 - In a narrow window the reader toolbar no longer slides under the window controls: Reply all, Forward and Archive move into More actions.
 - Newsletter preview text hidden with `overflow`, `opacity` or `visibility` (for example in LinkedIn mail) showed down the left edge one letter per line; those properties are now kept, with safe values only.
+- Removing an account now also clears its watcher errors and its folder loading and error state, so a removed account no longer leaves a stale warning or spinner state behind.
+- The virtual message list drops its measured row heights when the theme, density or list width changes, so the scroll height stays correct; the keyboard and global Move to menus anchor to their row even when it is scrolled out of view (the list reveals it first); and a drag keeps its pointer capture on the list while rows scroll in and out of the window.
 
 ## [1.0.0] - 2026-12-12
 

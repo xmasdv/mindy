@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t, type MessageKey } from "#lib/i18n";
   import ThemedSelect from "./ThemedSelect.svelte";
   import type { DatePreset, SearchOptions } from "#lib/search-all";
   import type { SearchScope } from "#lib/types";
@@ -12,12 +12,12 @@
     onscope: (scope: SearchScope) => void;
   } = $props();
 
-  const DATES: { value: DatePreset; en: string; es: string }[] = [
-    { value: "any", en: "Any time", es: "Cualquier fecha" },
-    { value: "7d", en: "Last 7 days", es: "Últimos 7 días" },
-    { value: "30d", en: "Last 30 days", es: "Últimos 30 días" },
-    { value: "year", en: "This year", es: "Este año" },
-    { value: "custom", en: "Since a date…", es: "Desde una fecha…" },
+  const DATES: { value: DatePreset; key: MessageKey }[] = [
+    { value: "any", key: "searchFilters.date.any" },
+    { value: "7d", key: "searchFilters.date.7d" },
+    { value: "30d", key: "searchFilters.date.30d" },
+    { value: "year", key: "searchFilters.date.year" },
+    { value: "custom", key: "searchFilters.date.custom" },
   ];
 
   function onkeydown(event: KeyboardEvent) {
@@ -33,51 +33,51 @@
 </script>
 
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the dialog container only closes on Escape; every control inside is a real input or button -->
-      <div id="search-filters" class="filters" role="dialog" aria-label={tr("Search filters", "Filtros de búsqueda")} tabindex="-1" {onkeydown}>
+      <div id="search-filters" class="filters" role="dialog" aria-label={t("searchFilters.title")} tabindex="-1" {onkeydown}>
         <label class="field">
-          <span>{tr("Search in", "Buscar en")}</span>
+          <span>{t("searchFilters.searchIn")}</span>
           <ThemedSelect
             variant="field"
-            label={tr("Search in", "Buscar en")}
+            label={t("searchFilters.searchIn")}
             value={options.scope}
             options={[
-              { value: "inboxes", label: tr("Inboxes", "Bandejas de entrada") },
-              { value: "all", label: tr("All folders", "Todas las carpetas") },
+              { value: "inboxes", label: t("searchFilters.scope.inboxes") },
+              { value: "all", label: t("searchFilters.scope.all") },
             ]}
             onchange={(v) => onscope(v as SearchScope)}
           />
         </label>
         {#if options.scope === "all"}
-          <p class="note">{tr("Trash, Junk and “All Mail” folders are skipped. Searching every folder can take longer.", "Se omiten las carpetas Papelera, Correo no deseado y “Todos los mensajes”. Buscar en todas las carpetas puede tardar más.")}</p>
+          <p class="note">{t("searchFilters.scope.allNote")}</p>
         {/if}
         <label class="field">
-          <span>{tr("From", "De")}</span>
-          <input class="input" type="text" placeholder={tr("Sender contains…", "El remitente contiene…")} spellcheck="false" bind:value={options.from} />
+          <span>{t("compose.forward.from")}</span>
+          <input class="input" type="text" placeholder={t("searchFilters.fromPlaceholder")} spellcheck="false" bind:value={options.from} />
         </label>
         <label class="field">
-          <span>{tr("Date", "Fecha")}</span>
+          <span>{t("compose.forward.date")}</span>
           <ThemedSelect
             variant="field"
-            label={tr("Date", "Fecha")}
+            label={t("compose.forward.date")}
             value={options.date}
-            options={DATES.map((d) => ({ value: d.value, label: tr(d.en, d.es) }))}
+            options={DATES.map((d) => ({ value: d.value, label: t(d.key) }))}
             onchange={(v) => (options.date = v as DatePreset)}
           />
         </label>
         {#if options.date === "custom"}
           <label class="field">
-            <span>{tr("Since", "Desde")}</span>
+            <span>{t("searchFilters.since")}</span>
             <input class="input" type="date" bind:value={options.customSince} />
           </label>
         {/if}
-        <label class="check"><input type="checkbox" bind:checked={options.hasAttachments} /> {tr("With attachments", "Con adjuntos")}</label>
+        <label class="check"><input type="checkbox" bind:checked={options.hasAttachments} /> {t("common.withAttachments")}</label>
         {#if options.hasAttachments}
-          <p class="note">{tr("Approximate: matches messages whose type is multipart/mixed, which usually (not always) means they carry files.", "Aproximado: coincide con mensajes de tipo multipart/mixed, que normalmente (no siempre) llevan archivos.")}</p>
+          <p class="note">{t("searchFilters.attachmentsNote")}</p>
         {/if}
-        <label class="check"><input type="checkbox" bind:checked={options.unread} /> {tr("Unread", "No leídos")}</label>
+        <label class="check"><input type="checkbox" bind:checked={options.unread} /> {t("unified.title.unseen")}</label>
         <div class="actions">
-          <button class="btn quiet" type="button" onclick={onreset}>{tr("Reset", "Restablecer")}</button>
-          <button class="btn" type="button" onclick={onsearch}>{tr("Search", "Buscar")}</button>
+          <button class="btn quiet" type="button" onclick={onreset}>{t("searchFilters.reset")}</button>
+          <button class="btn" type="button" onclick={onsearch}>{t("searchFilters.search")}</button>
         </div>
       </div>
 

@@ -1,5 +1,5 @@
 // Pure helpers for Settings → Cuentas: edit form, validation and display text.
-import { tr } from "./locale.svelte";
+import { t } from "./i18n";
 import type { Account, AccountUpdateInput, Security } from "./types";
 
 export interface AccountEditForm {
@@ -16,7 +16,8 @@ export interface AccountEditForm {
   smtpSecurity: Security;
 }
 
-export const isOAuth = (account: Pick<Account, "auth">): boolean => account.auth === "google-oauth";
+export const isOAuth = (account: Pick<Account, "auth">): boolean =>
+  account.auth === "google-oauth" || account.auth === "microsoft-oauth";
 
 export function formFromAccount(account: Account): AccountEditForm {
   return {
@@ -52,15 +53,15 @@ export function passwordRequired(account: Account, form: AccountEditForm): boole
  */
 export function editErrors(form: AccountEditForm, oauth: boolean, account?: Account): Record<string, string> {
   const e: Record<string, string> = {};
-  if (!form.displayName.trim()) e.displayName = tr("Enter a name.", "Ingresa un nombre.");
+  if (!form.displayName.trim()) e.displayName = t("account.error.displayName");
   if (oauth) return e;
-  if (!form.username.trim()) e.username = tr("Enter the username.", "Ingresa el nombre de usuario.");
-  if (!form.imapHost.trim()) e.imapHost = tr("Enter the IMAP server.", "Ingresa el servidor IMAP.");
-  if (!form.smtpHost.trim()) e.smtpHost = tr("Enter the SMTP server.", "Ingresa el servidor SMTP.");
-  if (!validPort(form.imapPort)) e.imapPort = tr("Port must be 1–65535.", "El puerto debe estar entre 1 y 65535.");
-  if (!validPort(form.smtpPort)) e.smtpPort = tr("Port must be 1–65535.", "El puerto debe estar entre 1 y 65535.");
+  if (!form.username.trim()) e.username = t("account.error.username");
+  if (!form.imapHost.trim()) e.imapHost = t("account.error.imapHost");
+  if (!form.smtpHost.trim()) e.smtpHost = t("account.error.smtpHost");
+  if (!validPort(form.imapPort)) e.imapPort = t("account.error.port");
+  if (!validPort(form.smtpPort)) e.smtpPort = t("account.error.port");
   if (account && passwordRequired(account, form) && form.password === "") {
-    e.password = tr("Enter the password again to use a different server.", "Ingresa de nuevo la contraseña para usar otro servidor.");
+    e.password = t("account.error.passwordAgain");
   }
   return e;
 }
@@ -102,7 +103,9 @@ export function needsSmtpTest(account: Account, form: AccountEditForm): boolean 
 
 /** Provider/host line of an account card. */
 export function providerLine(account: Account): string {
-  return isOAuth(account) ? tr("Google · sign-in with Google", "Google · inicio de sesión con Google") : account.imap.host;
+  if (account.auth === "google-oauth") return t("account.provider.google");
+  if (account.auth === "microsoft-oauth") return t("account.provider.microsoft");
+  return account.imap.host;
 }
 
 /** Accounts in the order of `ids`; unknown ids are skipped, accounts not listed keep their relative order at the end. */

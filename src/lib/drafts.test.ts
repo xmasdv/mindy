@@ -132,12 +132,12 @@ describe("opening from Drafts", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     mail.composer.reset();
-    mail.folders = { acc: [folder("INBOX", "inbox"), folder("Entwürfe", "drafts")] };
-    mail.current = { accountId: "acc", folder: "Entwürfe" };
+    mail.accounts.folders = { acc: [folder("INBOX", "inbox"), folder("Entwürfe", "drafts")] };
+    mail.list.current = { accountId: "acc", folder: "Entwürfe" };
     resetStore(mail);
-    mail.folders = { acc: [folder("INBOX", "inbox"), folder("Entwürfe", "drafts")] };
-    mail.current = { accountId: "acc", folder: "Entwürfe" };
-    mail.messages = [live("acc", "Entwürfe", 9, 3, { subject: "Plan", seen: true, size: 1 })];
+    mail.accounts.folders = { acc: [folder("INBOX", "inbox"), folder("Entwürfe", "drafts")] };
+    mail.list.current = { accountId: "acc", folder: "Entwürfe" };
+    mail.list.messages = [live("acc", "Entwürfe", 9, 3, { subject: "Plan", seen: true, size: 1 })];
   });
 
   it("resumes a message from the Drafts folder in the composer instead of the reader", async () => {
@@ -147,7 +147,7 @@ describe("opening from Drafts", () => {
       bcc: [], inReplyTo: null, identityId: null,
     });
     const getMessage = vi.spyOn(api, "getMessage");
-    await mail.open(mail.messages[0].id);
+    await mail.open(mail.list.messages[0].id);
     expect(getDraft).toHaveBeenCalledExactlyOnceWith({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 }, false);
     expect(getMessage).not.toHaveBeenCalled();
     expect(mail.composer.draft?.resume?.draft).toEqual({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });

@@ -69,8 +69,8 @@ describe("cached folder open", () => {
     vi.restoreAllMocks();
     resetStore(mail);
     vi.spyOn(api, "folderStatus").mockResolvedValue([]);
-    mail.unified = false;
-    mail.unifiedView = "all";
+    mail.list.unified = false;
+    mail.list.unifiedView = "all";
   });
 
   it("shows cached headers at once with a syncing state, then the server result", async () => {
@@ -79,15 +79,15 @@ describe("cached folder open", () => {
     vi.spyOn(api, "listMessages").mockReturnValue(server.promise);
 
     const opening = mail.selectFolder("a", "INBOX");
-    await vi.waitFor(() => expect(mail.messages.map((m) => m.subject)).toEqual(["cached"]));
-    expect(mail.syncing).toBe(true);
-    expect(mail.listError).toBeNull();
+    await vi.waitFor(() => expect(mail.list.messages.map((m) => m.subject)).toEqual(["cached"]));
+    expect(mail.list.syncing).toBe(true);
+    expect(mail.list.listError).toBeNull();
 
     server.resolve(serverPage([row(2, { subject: "fresh" }), row(1, { subject: "cached" })]));
     await opening;
-    expect(mail.messages.map((m) => m.subject)).toEqual(["fresh", "cached"]);
-    expect(mail.total).toBe(2);
-    expect(mail.syncing).toBe(false);
+    expect(mail.list.messages.map((m) => m.subject)).toEqual(["fresh", "cached"]);
+    expect(mail.list.total).toBe(2);
+    expect(mail.list.syncing).toBe(false);
   });
 
   it("drops a cached answer that arrives after the server's", async () => {
@@ -98,7 +98,7 @@ describe("cached folder open", () => {
     await mail.selectFolder("a", "INBOX");
     cached.resolve(cachedPage([row(1, { subject: "stale" })]));
     await flush();
-    expect(mail.messages.map((m) => m.subject)).toEqual(["fresh"]);
+    expect(mail.list.messages.map((m) => m.subject)).toEqual(["fresh"]);
   });
 
   it("keeps the cached list and reports the failure when the server cannot be reached", async () => {
@@ -106,13 +106,13 @@ describe("cached folder open", () => {
     const server = deferred<MessagePage>();
     vi.spyOn(api, "listMessages").mockReturnValue(server.promise);
     const opening = mail.selectFolder("a", "INBOX");
-    await vi.waitFor(() => expect(mail.messages).toHaveLength(1));
+    await vi.waitFor(() => expect(mail.list.messages).toHaveLength(1));
     server.reject(typedError("network", "offline"));
     await opening;
-    expect(mail.messages.map((m) => m.subject)).toEqual(["cached"]);
-    expect(mail.listError).toBeNull();
-    expect(mail.syncError).toBe(OFFLINE);
-    expect(mail.syncing).toBe(false);
+    expect(mail.list.messages.map((m) => m.subject)).toEqual(["cached"]);
+    expect(mail.list.listError).toBeNull();
+    expect(mail.list.syncError).toBe(OFFLINE);
+    expect(mail.list.syncing).toBe(false);
   });
 
   it("still shows the cache, with the error, when the server fails before the cache arrives", async () => {
@@ -120,22 +120,22 @@ describe("cached folder open", () => {
     vi.spyOn(api, "cachedMessages").mockReturnValue(cached.promise);
     vi.spyOn(api, "listMessages").mockRejectedValue(typedError("network", "offline"));
     await mail.selectFolder("a", "INBOX");
-    expect(mail.listError).toBe(OFFLINE);
-    expect(mail.messages).toHaveLength(0);
+    expect(mail.list.listError).toBe(OFFLINE);
+    expect(mail.list.messages).toHaveLength(0);
 
     cached.resolve(cachedPage([row(1, { subject: "cached" })]));
-    await vi.waitFor(() => expect(mail.messages.map((m) => m.subject)).toEqual(["cached"]));
-    expect(mail.listError).toBeNull();
-    expect(mail.syncError).toBe(OFFLINE);
-    expect(mail.messages[0].state).toBe("display");
+    await vi.waitFor(() => expect(mail.list.messages.map((m) => m.subject)).toEqual(["cached"]));
+    expect(mail.list.listError).toBeNull();
+    expect(mail.list.syncError).toBe(OFFLINE);
+    expect(mail.list.messages[0].state).toBe("display");
   });
 
   it("shows the error state when nothing was cached and the server fails", async () => {
     vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
     vi.spyOn(api, "listMessages").mockRejectedValue(typedError("network", "offline"));
     await mail.selectFolder("a", "INBOX");
-    expect(mail.messages).toHaveLength(0);
-    expect(mail.listError).toBe(OFFLINE);
+    expect(mail.list.messages).toHaveLength(0);
+    expect(mail.list.listError).toBe(OFFLINE);
   });
 
   it("does not read the cache again when refreshing a list already on screen", async () => {
@@ -151,8 +151,8 @@ describe("cached folder open", () => {
     vi.spyOn(api, "cachedMessages").mockRejectedValue(new Error("locked"));
     vi.spyOn(api, "listMessages").mockResolvedValue(serverPage([row(1)]));
     await mail.selectFolder("a", "INBOX");
-    expect(mail.messages).toHaveLength(1);
-    expect(mail.listError).toBeNull();
+    expect(mail.list.messages).toHaveLength(1);
+    expect(mail.list.listError).toBeNull();
   });
 });
 
@@ -163,7 +163,7 @@ describe("cached unified inbox", () => {
     vi.restoreAllMocks();
     resetStore(mail);
     vi.spyOn(api, "folderStatus").mockResolvedValue([]);
-    mail.accounts = [account("a"), account("b")];
+    mail.accounts.items = [account("a"), account("b")];
   });
 
   it("merges the cached inboxes newest first, then shows the server result", async () => {
@@ -174,19 +174,19 @@ describe("cached unified inbox", () => {
     vi.spyOn(api, "listUnifiedInbox").mockReturnValue(server.promise);
 
     const opening = mail.selectUnified("all");
-    await vi.waitFor(() => expect(mail.messages).toHaveLength(2));
-    expect(mail.messages.map((m) => [rowAccountId(m), m.subject])).toEqual([
+    await vi.waitFor(() => expect(mail.list.messages).toHaveLength(2));
+    expect(mail.list.messages.map((m) => [rowAccountId(m), m.subject])).toEqual([
       ["b", "b-new"],
       ["a", "a-old"],
     ]);
-    expect(mail.messages.every((m) => rowFolderName(m) === "INBOX")).toBe(true);
-    expect(new Set(mail.messages.map((m) => m.id)).size).toBe(2);
-    expect(mail.syncing).toBe(true);
+    expect(mail.list.messages.every((m) => rowFolderName(m) === "INBOX")).toBe(true);
+    expect(new Set(mail.list.messages.map((m) => m.id)).size).toBe(2);
+    expect(mail.list.syncing).toBe(true);
 
     server.resolve(unifiedPage([{ ...row(4, { subject: "server" }), accountId: "a", folder: "INBOX", uidValidity: 1 }]));
     await opening;
-    expect(mail.messages.map((m) => m.subject)).toEqual(["server"]);
-    expect(mail.syncing).toBe(false);
+    expect(mail.list.messages.map((m) => m.subject)).toEqual(["server"]);
+    expect(mail.list.syncing).toBe(false);
   });
 
   it("filters the cached inboxes for the unread and flagged views", async () => {
@@ -197,8 +197,8 @@ describe("cached unified inbox", () => {
     vi.spyOn(api, "searchUnified").mockReturnValue(server.promise);
 
     const opening = mail.selectUnified("unseen");
-    await vi.waitFor(() => expect(mail.messages.length).toBeGreaterThan(0));
-    expect(new Set(mail.messages.map((m) => m.subject))).toEqual(new Set(["unread"]));
+    await vi.waitFor(() => expect(mail.list.messages.length).toBeGreaterThan(0));
+    expect(new Set(mail.list.messages.map((m) => m.subject))).toEqual(new Set(["unread"]));
     server.resolve(unifiedPage([]));
     await opening;
   });
@@ -211,15 +211,15 @@ describe("cached rows are display-only until the server list replaces them", () 
     vi.restoreAllMocks();
     resetStore(mail);
     vi.spyOn(api, "folderStatus").mockResolvedValue([]);
-    mail.unified = false;
-    mail.folders = { a: [] };
+    mail.list.unified = false;
+    mail.accounts.folders = { a: [] };
   });
 
   async function showCachedOnly() {
     vi.spyOn(api, "cachedMessages").mockResolvedValue(cachedPage([row(1, { seen: false }), row(2)]));
     const list = vi.spyOn(api, "listMessages").mockRejectedValue(typedError("network", "offline"));
     await mail.selectFolder("a", "INBOX");
-    await vi.waitFor(() => expect(mail.messages).toHaveLength(2));
+    await vi.waitFor(() => expect(mail.list.messages).toHaveLength(2));
     return { list };
   }
 
@@ -230,17 +230,17 @@ describe("cached rows are display-only until the server list replaces them", () 
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(null);
     const { list } = await showCachedOnly();
     const error = vi.spyOn(toasts, "error").mockImplementation(() => 0);
-    expect(mail.displayOnly).toBe(true);
-    expect(mail.messages.every((m) => m.state === "display" && m.to.length === 0 && m.size === 0)).toBe(true);
+    expect(mail.list.displayOnly).toBe(true);
+    expect(mail.list.messages.every((m) => m.state === "display" && m.to.length === 0 && m.size === 0)).toBe(true);
 
-    const [k1, k2] = keysOf(mail.messages);
+    const [k1, k2] = keysOf(mail.list.messages);
     await mail.open(k1);
     await mail.setSeen([k1], true);
     await mail.toggleFlagged([k1]);
     await mail.toggleRead([k1]);
     await mail.deleteRows([k1]);
     select(mail, [k1, k2]);
-    await mail.setSeen([...mail.selected], true);
+    await mail.setSeen([...mail.selection.selected], true);
     await mail.setFlagged([k1], true);
     await mail.deleteRows([k1, k2]);
     await mail.moveSelected("a", "Archive", [k1]);
@@ -252,13 +252,13 @@ describe("cached rows are display-only until the server list replaces them", () 
     expect(setFlag).not.toHaveBeenCalled();
     expect(move).not.toHaveBeenCalled();
     expect(del).not.toHaveBeenCalled();
-    expect(mail.messages).toHaveLength(2);
-    expect(mail.hasMore).toBe(false);
+    expect(mail.list.messages).toHaveLength(2);
+    expect(mail.list.hasMore).toBe(false);
 
     // Back online: the same action syncs the list (the index rows become live rows of the same ids) and then runs.
     list.mockResolvedValue({ ...serverPage([row(2), row(1)]), uidValidity: 1 });
     await mail.setSeen([k1], false);
-    expect(mail.displayOnly).toBe(false);
+    expect(mail.list.displayOnly).toBe(false);
     expect(setFlag).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 2)], "seen", false); // k1 is the newest row (uid 2)
   });
 
@@ -267,12 +267,12 @@ describe("cached rows are display-only until the server list replaces them", () 
     vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
     vi.spyOn(api, "listMessages").mockResolvedValue({ ...serverPage([row(1, { seen: true })]), uidValidity: 5 });
     await mail.selectFolder("a", "INBOX");
-    await mail.open(mail.messages[0].id);
+    await mail.open(mail.list.messages[0].id);
     expect(getMessage).toHaveBeenCalledWith(ref("a", "INBOX", 1, 5), false);
   });
 
   it("keeps cached rows of accounts that failed in the unified list, display-only", async () => {
-    mail.accounts = [account("a"), account("b")];
+    mail.accounts.items = [account("a"), account("b")];
     vi.spyOn(api, "cachedMessages").mockImplementation(async (id) =>
       id === "b" ? cachedPage([row(3, { subject: "b-cached" })]) : null,
     );
@@ -283,11 +283,11 @@ describe("cached rows are display-only until the server list replaces them", () 
       total: 1,
     });
     await mail.selectUnified("all");
-    expect(mail.messages.map((m) => [rowAccountId(m), m.subject, !!(m.state === "display")])).toEqual([
+    expect(mail.list.messages.map((m) => [rowAccountId(m), m.subject, !!(m.state === "display")])).toEqual([
       ["a", "a-live", false],
       ["b", "b-cached", true],
     ]);
-    expect(mail.unifiedFailures).toHaveLength(1);
+    expect(mail.list.unifiedFailures).toHaveLength(1);
   });
 });
 
@@ -299,8 +299,8 @@ describe("cached rows never lend their selection, reader or recovery state to li
     vi.restoreAllMocks();
     resetStore(mail);
     vi.spyOn(api, "folderStatus").mockResolvedValue([]);
-    mail.unified = false;
-    mail.folders = { a: [], b: [] };
+    mail.list.unified = false;
+    mail.accounts.folders = { a: [], b: [] };
     mail.composer.reset();
   });
 
@@ -309,25 +309,25 @@ describe("cached rows never lend their selection, reader or recovery state to li
     const server = deferred<MessagePage>();
     vi.spyOn(api, "listMessages").mockReturnValue(server.promise);
     const opening = mail.selectFolder("a", "INBOX");
-    await vi.waitFor(() => expect(mail.messages).toHaveLength(2));
-    const keys = keysOf(mail.messages);
+    await vi.waitFor(() => expect(mail.list.messages).toHaveLength(2));
+    const keys = keysOf(mail.list.messages);
     select(mail, [...keys]);
-    mail.selectionAnchor = keys[0];
-    mail.cursorKey = keys[1];
+    mail.selection.selectionAnchor = keys[0];
+    mail.selection.cursorKey = keys[1];
     mail.beginPointerMove(keys[0], 7, 0, 0);
 
     // The folder was recreated: the same UIDs are other messages now.
     server.resolve({ ...serverPage([row(2, { subject: "other" }), row(1, { subject: "other too" })]), uidValidity: 2 });
     await opening;
-    expect(mail.displayOnly).toBe(false);
-    expect([...mail.selected]).toEqual([]);
-    expect(mail.selectionAnchor).toBeNull();
-    expect(mail.cursorKey).toBeNull();
+    expect(mail.list.displayOnly).toBe(false);
+    expect([...mail.selection.selected]).toEqual([]);
+    expect(mail.selection.selectionAnchor).toBeNull();
+    expect(mail.selection.cursorKey).toBeNull();
     expect(mail.ui.dragRows).toEqual([]);
 
     // Nothing selected, so a batch action reaches no message.
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(null);
-    await mail.deleteRows([...mail.selected]);
+    await mail.deleteRows([...mail.selection.selected]);
     expect(del).not.toHaveBeenCalled();
   });
 
@@ -335,27 +335,27 @@ describe("cached rows never lend their selection, reader or recovery state to li
     vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
     const list = vi.spyOn(api, "listMessages").mockResolvedValue({ ...serverPage([row(2), row(1)]), uidValidity: 1 });
     await mail.selectFolder("a", "INBOX");
-    select(mail, [mail.messages[0].id]);
+    select(mail, [mail.list.messages[0].id]);
     list.mockResolvedValue({ ...serverPage([row(2), row(1)]), uidValidity: 9 });
     await mail.refresh();
-    expect([...mail.selected]).toEqual([]);
+    expect([...mail.selection.selected]).toEqual([]);
   });
 
   it("closes the reader and refuses reader actions when the open row is only cached", async () => {
-    mail.accounts = [account("a"), account("b")];
+    mail.accounts.items = [account("a"), account("b")];
     const live = (uid: number, id: string) => ({ ...row(uid), accountId: id, folder: "INBOX", uidValidity: 1 });
     vi.spyOn(api, "cachedMessages").mockImplementation(async (id) => (id === "b" ? cachedPage([row(3)]) : null));
     const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({ messages: [live(4, "a"), live(3, "b")], cursor: null, failures: [], total: 2 });
     vi.spyOn(api, "getMessage").mockImplementation(async (r) => detailOf(r));
     await mail.selectUnified("all");
-    const bRow = mail.messages.find((m) => rowAccountId(m) === "b")!;
+    const bRow = mail.list.messages.find((m) => rowAccountId(m) === "b")!;
     await mail.open(bRow.id);
     expect(mail.reader.openKey).toBe(bRow.id);
 
     // Account b fails on refresh: its row is cached now, so the reader closes.
     list.mockResolvedValue({ messages: [live(4, "a")], cursor: null, failures: [{ accountId: "b", error: "timeout", kind: "timeout" }], total: 1 });
     await mail.refresh();
-    expect(mail.messages.find((m) => rowAccountId(m) === "b")?.state).toBe("display");
+    expect(mail.list.messages.find((m) => rowAccountId(m) === "b")?.state).toBe("display");
     expect(mail.reader.openKey).toBeNull();
     expect(mail.reader.detail).toBeNull();
   });
@@ -363,9 +363,9 @@ describe("cached rows never lend their selection, reader or recovery state to li
   it("a row that is only cached now closes the reader, so reply, forward and images have nothing to act on", async () => {
     const getMessage = vi.spyOn(api, "getMessage").mockImplementation(async (r) => detailOf(r));
     const trust = vi.spyOn(api, "trustSender").mockResolvedValue(null);
-    mail.current = { accountId: "a", folder: "INBOX" };
+    mail.list.current = { accountId: "a", folder: "INBOX" };
     replaceRows(mail, [{ ...detailRow(3) }]);
-    await mail.open(mail.messages[0].id);
+    await mail.open(mail.list.messages[0].id);
     expect(mail.reader.detail && refOf(mail.reader.detail)).toEqual(ref("a", "INBOX", 3));
     getMessage.mockClear();
 
@@ -382,7 +382,7 @@ describe("cached rows never lend their selection, reader or recovery state to li
   });
 
   it("replaces a failed account's cached row when it recovers on load more", async () => {
-    mail.accounts = [account("a"), account("b")];
+    mail.accounts.items = [account("a"), account("b")];
     const live = (uid: number, id: string) => ({ ...row(uid), accountId: id, folder: "INBOX", uidValidity: 1 });
     vi.spyOn(api, "cachedMessages").mockImplementation(async (id) => (id === "b" ? cachedPage([row(3, { subject: "b-cached" })]) : null));
     const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({
@@ -392,7 +392,7 @@ describe("cached rows never lend their selection, reader or recovery state to li
       total: 3,
     });
     await mail.selectUnified("all");
-    const before = mail.messages.find((m) => rowAccountId(m) === "b")!;
+    const before = mail.list.messages.find((m) => rowAccountId(m) === "b")!;
     expect(before.state).toBe("display");
     const rowId = before.id;
     select(mail, [rowId]);
@@ -400,35 +400,35 @@ describe("cached rows never lend their selection, reader or recovery state to li
     // On load more the account answers: the same UID comes back live.
     list.mockResolvedValue({ messages: [live(3, "b"), live(2, "a")], cursor: { a: 2, b: 1 }, failures: [], total: 3 });
     await mail.loadMore();
-    const after = mail.messages.filter((m) => rowAccountId(m) === "b");
+    const after = mail.list.messages.filter((m) => rowAccountId(m) === "b");
     expect(after).toHaveLength(1);
     expect(after[0].state).toBe("live");
     expect(after[0].id).toBe(rowId);
-    expect(mail.messages.map((m) => uidOfRow(m)).sort()).toEqual([2, 3, 4]);
-    expect(mail.unifiedFailures).toEqual([]);
-    expect(mail.hasMore).toBe(true);
+    expect(mail.list.messages.map((m) => uidOfRow(m)).sort()).toEqual([2, 3, 4]);
+    expect(mail.list.unifiedFailures).toEqual([]);
+    expect(mail.list.hasMore).toBe(true);
     // Same generation, same UID: it is the very message the user selected.
-    expect([...mail.selected]).toEqual([rowId]);
+    expect([...mail.selection.selected]).toEqual([rowId]);
   });
 });
 
 describe("removing an account whose local index could not be deleted", () => {
   it("drops the account and reports the leftover file", async () => {
-    mail.accounts = [account("a"), account("b")];
+    mail.accounts.items = [account("a"), account("b")];
     vi.spyOn(api, "removeAccount").mockRejectedValue(new Error("The account was removed, but the local header index could not be deleted"));
     vi.spyOn(api, "listAccounts").mockResolvedValue([account("b")]);
     vi.spyOn(api, "folderStatus").mockResolvedValue([]);
     vi.spyOn(api, "listFolders").mockResolvedValue([]);
     await mail.removeAccount("a");
-    expect(mail.accounts.map((a) => a.id)).toEqual(["b"]);
+    expect(mail.accounts.items.map((a) => a.id)).toEqual(["b"]);
   });
 
   it("keeps the account when it is really still there", async () => {
-    mail.accounts = [account("a")];
+    mail.accounts.items = [account("a")];
     vi.spyOn(api, "removeAccount").mockRejectedValue(new Error("Credential store error: locked"));
     vi.spyOn(api, "listAccounts").mockResolvedValue([account("a")]);
     await mail.removeAccount("a");
-    expect(mail.accounts.map((a) => a.id)).toEqual(["a"]);
+    expect(mail.accounts.items.map((a) => a.id)).toEqual(["a"]);
   });
 });
 

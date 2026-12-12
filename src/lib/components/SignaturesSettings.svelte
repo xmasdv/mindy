@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { api } from "#lib/api";
   import { imageFailureMessage, userMessage } from "#lib/errors";
@@ -72,7 +72,7 @@
   async function persist(): Promise<boolean> {
     const trimmed = name.trim();
     if (selectedId === null || !trimmed) return false;
-    const current = selectedId ? mail.signatures.find((s) => s.id === selectedId) : undefined;
+    const current = selectedId ? mail.prefs.signatures.find((s) => s.id === selectedId) : undefined;
     if (current && current.name === trimmed && current.html === html) return false;
     const sent = html;
     const saved = await mail.saveSignature({ id: selectedId, name: trimmed, html: sent }, [...failedImages]);
@@ -122,9 +122,9 @@
 
   async function duplicate(signature: Signature) {
     try {
-      await mail.saveSignature({ id: "", name: tr(`${signature.name} (copy)`, `${signature.name} (copia)`).slice(0, 80), html: signature.html });
+      await mail.saveSignature({ id: "", name: t("signatures.copyName", { name: signature.name }).slice(0, 80), html: signature.html });
     } catch (e) {
-      toasts.error(tr(`Could not duplicate signature: ${userMessage(e)}`, `No se pudo duplicar la firma: ${userMessage(e)}`));
+      toasts.error(t("signatures.duplicateFailed", { reason: userMessage(e) }));
     }
   }
 
@@ -133,11 +133,11 @@
     menu = {
       x: rect.right - 180,
       y: rect.bottom + 4,
-      label: tr(`Actions for ${signature.name}`, `Acciones para ${signature.name}`),
+      label: t("common.actionsFor", { name: signature.name }),
       items: [
-        { label: tr("Edit", "Editar"), icon: "compose", run: () => openSheet(signature) },
-        { label: tr("Duplicate", "Duplicar"), icon: "all", run: () => void duplicate(signature) },
-        { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, run: () => mail.softDeleteSignature(signature) },
+        { label: t("common.edit"), icon: "compose", run: () => openSheet(signature) },
+        { label: t("signatures.duplicate"), icon: "all", run: () => void duplicate(signature) },
+        { label: t("common.delete"), icon: "trash", danger: true, run: () => mail.softDeleteSignature(signature) },
       ],
     };
   }
@@ -153,28 +153,28 @@
 
   const statusText = $derived(
     !name.trim()
-      ? tr("Add a name to save", "Escribe un nombre para guardar")
+      ? t("signatures.status.needName")
       : saveState === "saving"
-        ? tr("Saving…", "Guardando…")
+        ? t("signatures.status.saving")
         : saveState === "pending"
-          ? tr("Unsaved changes…", "Cambios sin guardar…")
+          ? t("signatures.status.pending")
           : saveState === "saved"
-            ? tr("Saved", "Guardado")
+            ? t("signatures.status.saved")
             : "",
   );
 </script>
 
-<section class="signatures" aria-label={tr("Signatures", "Firmas")}>
-  <SectionHeader title={tr("Signatures", "Firmas")}>
+<section class="signatures" aria-label={t("signatures.title")}>
+  <SectionHeader title={t("signatures.title")}>
     {#snippet actions()}
-      <button type="button" class="btn quiet" disabled={optimizing || !mail.visibleSignatures.length} aria-describedby="optimize-hint" onclick={optimize}>{optimizing ? tr("Optimizing…", "Optimizando…") : tr("Optimize signatures", "Optimizar firmas")}</button>
-      <button type="button" class="btn quiet" onclick={() => openSheet(null)}><Icon name="plus" size={14} /> {tr("New signature", "Nueva firma")}</button>
+      <button type="button" class="btn quiet" disabled={optimizing || !mail.prefs.visibleSignatures.length} aria-describedby="optimize-hint" onclick={optimize}>{optimizing ? t("signatures.optimizing") : t("signatures.optimize")}</button>
+      <button type="button" class="btn quiet" onclick={() => openSheet(null)}><Icon name="plus" size={14} /> {t("signatures.new")}</button>
     {/snippet}
   </SectionHeader>
-  <p id="optimize-hint" class="hint">{tr("Optimize signatures embeds the images signatures load from the internet and shrinks large ones, so every recipient sees them without downloading anything.", "Optimizar firmas incrusta las imágenes que las firmas cargan desde internet y reduce las grandes, para que todos los destinatarios las vean sin descargar nada.")}</p>
+  <p id="optimize-hint" class="hint">{t("signatures.optimizeHint")}</p>
   {#if optimizeSummary}
     <div class="summary" role="status">
-      <span>{tr(`${optimizeSummary.embedded} images embedded, ${optimizeSummary.optimized} optimized, ${optimizeSummary.failed.length} failed.`, `${optimizeSummary.embedded} imágenes incrustadas, ${optimizeSummary.optimized} optimizadas, ${optimizeSummary.failed.length} con error.`)}</span>
+      <span>{t("signatures.optimizeSummary", { embedded: optimizeSummary.embedded, optimized: optimizeSummary.optimized, failed: optimizeSummary.failed.length })}</span>
       {#if optimizeSummary.failed.length}
         <ul>
           {#each optimizeSummary.failed as f (`${f.signature}\u0000${f.url}`)}
@@ -188,13 +188,13 @@
     <div class="alert" role="alert"><Icon name="alert" /> <span>{optimizeError}</span></div>
   {/if}
 
-  {#if mail.visibleSignatures.length}
-    <ul class="cards" aria-label={tr("Saved signatures", "Firmas guardadas")}>
-      {#each mail.visibleSignatures as s (s.id)}
+  {#if mail.prefs.visibleSignatures.length}
+    <ul class="cards" aria-label={t("signatures.savedList")}>
+      {#each mail.prefs.visibleSignatures as s (s.id)}
         <li class="sig">
           <div class="sig-head">
-            <button type="button" class="sig-name" onclick={() => openSheet(s)} title={tr("Edit", "Editar")}>{s.name}</button>
-            <button type="button" class="icon-btn" aria-haspopup="menu" aria-label={tr(`Actions for ${s.name}`, `Acciones para ${s.name}`)} onclick={(e) => openMenu(e, s)}><Icon name="more" size={16} /></button>
+            <button type="button" class="sig-name" onclick={() => openSheet(s)} title={t("common.edit")}>{s.name}</button>
+            <button type="button" class="icon-btn" aria-haspopup="menu" aria-label={t("common.actionsFor", { name: s.name })} onclick={(e) => openMenu(e, s)}><Icon name="more" size={16} /></button>
           </div>
           <button type="button" class="preview" tabindex="-1" aria-hidden="true" onclick={() => openSheet(s)}>
             <!-- eslint-disable-next-line svelte/no-at-html-tags -- signatures are sanitized by the backend when saved, and previewHtml drops every remote image -->
@@ -204,27 +204,27 @@
       {/each}
     </ul>
   {:else}
-    <p class="empty">{tr("No signatures yet. Create one to add it to your messages.", "Aún no hay firmas. Crea una para agregarla a tus mensajes.")}</p>
+    <p class="empty">{t("signatures.empty")}</p>
   {/if}
 
-  <SectionHeader title={tr("Default signature", "Firma predeterminada")} />
+  <SectionHeader title={t("signatures.defaultTitle")} />
   <Card>
-    <div class="table" role="table" aria-label={tr("Default signature per account", "Firma predeterminada por cuenta")}>
+    <div class="table" role="table" aria-label={t("signatures.defaultTable")}>
       <div class="tr th" role="row">
-        <span role="columnheader">{tr("Account", "Cuenta")}</span>
-        <span role="columnheader">{tr("New messages", "Mensajes nuevos")}</span>
-        <span role="columnheader">{tr("Replies and forwards", "Respuestas y reenvíos")}</span>
+        <span role="columnheader">{t("folder.form.account")}</span>
+        <span role="columnheader">{t("signatures.newMessages")}</span>
+        <span role="columnheader">{t("signatures.repliesAndForwards")}</span>
       </div>
-      {#each mail.accounts as account (account.id)}
+      {#each mail.accounts.items as account (account.id)}
         <div class="tr" role="row">
           <span class="who" role="cell" title={account.email}>{account.email}</span>
-          {#each [["new", mail.signatureDefaults, tr("New messages", "Mensajes nuevos")], ["reply", mail.signatureReplyDefaults, tr("Replies and forwards", "Respuestas y reenvíos")]] as const as [kind, map, label] (kind)}
+          {#each [["new", mail.prefs.signatureDefaults, t("signatures.newMessages")], ["reply", mail.prefs.signatureReplyDefaults, t("signatures.repliesAndForwards")]] as const as [kind, map, label] (kind)}
             <span role="cell">
               <ThemedSelect
                 variant="field"
                 label={`${label}: ${account.email}`}
                 value={map[account.id] ?? ""}
-                options={[{ value: "", label: tr("None", "Ninguna") }, ...mail.visibleSignatures.map((s) => ({ value: s.id, label: s.name }))]}
+                options={[{ value: "", label: t("signatures.none") }, ...mail.prefs.visibleSignatures.map((s) => ({ value: s.id, label: s.name }))]}
                 onchange={(v) => setDefault(account.id, v, kind)}
               />
             </span>
@@ -246,22 +246,22 @@
   <Modal labelledby="{uid}-title" width="620px" onrequestclose={done}>
     <div class="sheet">
       <header class="sheet-head">
-        <h3 id="{uid}-title">{selectedId ? tr("Edit signature", "Editar firma") : tr("New signature", "Nueva firma")}</h3>
+        <h3 id="{uid}-title">{selectedId ? t("signatures.editTitle") : t("signatures.new")}</h3>
         <span class="status" role="status" aria-live="polite">{statusText}</span>
       </header>
       <label class="field">
-        <span class="field-label">{tr("Name", "Nombre")}</span>
-        <input class="input" bind:value={name} oninput={edited} placeholder={tr("Work, Personal…", "Trabajo, personal…")} maxlength="80" />
+        <span class="field-label">{t("common.name")}</span>
+        <input class="input" bind:value={name} oninput={edited} placeholder={t("signatures.namePlaceholder")} maxlength="80" />
       </label>
       <div class="editor-box">
-        <RichTextEditor content={initialHtml} label={tr("Signature", "Firma")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES} pickImage={api.pickSignatureImage} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
+        <RichTextEditor content={initialHtml} label={t("compose.signature")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES} pickImage={api.pickSignatureImage} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
       </div>
       {#if error}
         <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
       {/if}
       {#if imageProblems.length}
         <div class="summary" role="status">
-          <span>{tr("Some images could not be embedded; your text was saved.", "No se pudieron incrustar algunas imágenes; tu texto se guardó.")}</span>
+          <span>{t("signatures.imageProblemsNote")}</span>
           <ul>
             {#each imageProblems as problem, i (i)}
               <li>{problem}</li>
@@ -270,7 +270,7 @@
         </div>
       {/if}
       <footer class="sheet-foot">
-        <button type="button" class="btn primary" onclick={done}>{tr("Done", "Listo")}</button>
+        <button type="button" class="btn primary" onclick={done}>{t("common.done")}</button>
       </footer>
     </div>
   </Modal>

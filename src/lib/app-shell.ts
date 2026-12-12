@@ -4,15 +4,15 @@
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri, onShellEvents } from "./api";
-import { beginClosing, endClosing, isSendBusy, QUIT_WAIT_EN, QUIT_WAIT_ES } from "./pending-send";
-import { tr } from "#lib/locale.svelte";
+import { beginClosing, endClosing, isSendBusy } from "./pending-send";
+import { t } from "#lib/i18n";
 import { toasts } from "./toast.svelte";
 import { userMessage } from "./errors";
 import { refOf, type GeneralSettings, type MessageRef, type OpenMessageTarget } from "./types";
 
 /** The parts of the mail store the shell drives (kept narrow so it is testable). */
 export interface ShellMail {
-  accounts: { id: string }[];
+  accounts: { readonly items: readonly { id: string }[] };
   selectFolder(accountId: string, folder: string): Promise<void>;
   /** Opens the message with exactly this ref when the list on screen holds it; false otherwise. */
   openByRef(ref: MessageRef): Promise<boolean>;
@@ -26,7 +26,7 @@ export interface ShellMail {
  * single message, open it by its ref. A grouped notice is a folder target and stops at the Inbox.
  */
 export async function openNotificationTarget(mail: ShellMail, target: OpenMessageTarget): Promise<void> {
-  if (!mail.accounts.some((a) => a.id === target.accountId)) return;
+  if (!mail.accounts.items.some((a) => a.id === target.accountId)) return;
   await mail.selectFolder(target.accountId, target.folder || "INBOX");
   if (target.kind === "message") await mail.openByRef(refOf(target));
 }
@@ -51,7 +51,7 @@ export interface ToastErrorEvent {
 export async function runToastAction(mail: ShellMail, event: ToastActionEvent): Promise<void> {
   if (event.action !== "reply") return;
   const ref = refOf(event);
-  if (!mail.accounts.some((a) => a.id === ref.accountId)) return;
+  if (!mail.accounts.items.some((a) => a.id === ref.accountId)) return;
   await mail.selectFolder(ref.accountId, ref.folder || "INBOX");
   if (!(await mail.openByRef(ref))) {
     mail.reportToastError("reply", { kind: "stale_folder" });
@@ -82,7 +82,7 @@ export async function onToastEvents(handlers: {
 /** Tray Quit refuses while any send is being prepared or delivered; it never schedules a retry. */
 export async function finishAndQuit(): Promise<void> {
   if (isSendBusy()) {
-    toasts.info(tr(QUIT_WAIT_EN, QUIT_WAIT_ES));
+    toasts.info(t("send.quitWait"));
     await invoke("cancel_quit");
     return;
   }

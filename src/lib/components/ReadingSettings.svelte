@@ -1,40 +1,40 @@
 <script lang="ts">
   import { mail } from "#lib/store.svelte";
-  import { tr } from "#lib/locale.svelte";
+  import { t, type MessageKey } from "#lib/i18n";
   import { MAX_READ_SECONDS, MIN_READ_SECONDS, type ReadMode } from "#lib/list-actions";
   import Card from "./settings/Card.svelte";
   import Row from "./settings/Row.svelte";
   import Segmented from "./settings/Segmented.svelte";
 
-  const MODES: { value: ReadMode; label: string; es: string }[] = [
-    { value: "open", label: "When opened", es: "Al abrir" },
-    { value: "delay", label: "After a delay", es: "Después de unos segundos" },
-    { value: "manual", label: "Manually", es: "Manualmente" },
+  const MODES: { value: ReadMode; labelKey: MessageKey }[] = [
+    { value: "open", labelKey: "reading.mode.open" },
+    { value: "delay", labelKey: "reading.mode.delay" },
+    { value: "manual", labelKey: "reading.mode.manual" },
   ];
-  const options = $derived(MODES.map((m) => ({ value: m.value, label: tr(m.label, m.es) })));
+  const options = $derived(MODES.map((m) => ({ value: m.value, label: t(m.labelKey) })));
 </script>
 
 <Card>
   <Row
-    label={tr("Mark as read", "Marcar como leído")}
-    hint={mail.reading.mode === "manual"
-      ? tr("Messages stay unread until you mark them as read.", "Los mensajes siguen sin leer hasta que los marques como leídos.")
-      : mail.reading.mode === "delay"
-        ? tr("A message is marked as read once it has stayed open for this long. Opening another message cancels it.", "Un mensaje se marca como leído cuando permanece abierto ese tiempo. Abrir otro mensaje lo cancela.")
-        : tr("A message is marked as read as soon as you open it.", "Un mensaje se marca como leído apenas lo abres.")}
+    label={t("common.markAsRead")}
+    hint={mail.prefs.reading.mode === "manual"
+      ? t("reading.hint.manual")
+      : mail.prefs.reading.mode === "delay"
+        ? t("reading.hint.delay")
+        : t("reading.hint.open")}
   >
-    <Segmented {options} name="read-mode" label={tr("Mark as read", "Marcar como leído")} value={mail.reading.mode} onchange={(mode) => mail.setReading({ mode })} />
+    <Segmented {options} name="read-mode" label={t("common.markAsRead")} value={mail.prefs.reading.mode} onchange={(mode) => mail.setReading({ mode })} />
   </Row>
   <!-- The delay belongs to "After a delay" only: it appears with it instead of sitting disabled. -->
-  {#if mail.reading.mode === "delay"}
-    <Row interactive label={tr("Seconds before marking as read", "Segundos antes de marcar como leído")} hint={tr(`From ${MIN_READ_SECONDS} to ${MAX_READ_SECONDS} seconds.`, `De ${MIN_READ_SECONDS} a ${MAX_READ_SECONDS} segundos.`)}>
+  {#if mail.prefs.reading.mode === "delay"}
+    <Row interactive label={t("reading.delayLabel")} hint={t("reading.delayHint", { min: MIN_READ_SECONDS, max: MAX_READ_SECONDS })}>
       <input
         class="input secs"
         type="number"
         min={MIN_READ_SECONDS}
         max={MAX_READ_SECONDS}
         step="1"
-        value={mail.reading.seconds}
+        value={mail.prefs.reading.seconds}
         onchange={(event) => mail.setReading({ seconds: event.currentTarget.valueAsNumber })}
       />
     </Row>

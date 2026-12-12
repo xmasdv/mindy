@@ -98,10 +98,13 @@ async function call<T>(command: ApiCommand, args?: Record<string, unknown>): Pro
 export const api = {
   listAccounts: () => call<Account[]>("list_accounts"),
   googleSignInAvailable: () => call<boolean>("google_sign_in_available"),
+  microsoftSignInAvailable: () => call<boolean>("microsoft_sign_in_available"),
   discoverMailSettings: (email: string) => call<DiscoveredSettings | null>("discover_mail_settings", { email }),
   addPasswordAccount: (input: NewPasswordAccount) => call<Account>("add_password_account", { input }),
   addGoogleAccount: (loginHint?: string) =>
     call<Account>("add_google_account", { loginHint: loginHint || null }),
+  addMicrosoftAccount: (loginHint?: string) =>
+    call<Account>("add_microsoft_account", { loginHint: loginHint || null }),
   /** Saves an account edit; a changed server, username or password is tested by signing in first. */
   updateAccount: (input: AccountUpdateInput) => call<Account>("update_account", { input }),
   /** `ids` must list every account once, in the new order. */

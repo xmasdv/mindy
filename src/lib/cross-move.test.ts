@@ -71,19 +71,19 @@ describe("cross-account move helpers", () => {
 describe("store routing of moves", () => {
   let k: string[] = [];
   const seed = (rows = [row("a", 1), row("b", 1), row("a", 2)]) => {
-    mail.messages = rows;
-    mail.total = rows.length;
+    mail.list.messages = rows;
+    mail.list.total = rows.length;
     k = keysOf(rows);
   };
   beforeEach(() => {
     vi.restoreAllMocks();
     resetStore(mail);
     locale.value = "en";
-    mail.unified = true;
-    mail.current = null;
-    mail.accounts = [{ id: "a", email: "a@x" }, { id: "b", email: "b@x" }] as typeof mail.accounts;
+    mail.list.unified = true;
+    mail.list.current = null;
+    mail.accounts.items = [{ id: "a", email: "a@x" }, { id: "b", email: "b@x" }] as typeof mail.accounts.items;
     seed();
-    mail.folders = { a: [folder("Target")], b: [folder("Dest"), folder("Locked", false)] };
+    mail.accounts.folders = { a: [folder("Target")], b: [folder("Dest"), folder("Locked", false)] };
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
     vi.spyOn(toasts, "error").mockImplementation(() => 0);
     vi.spyOn(toasts, "success").mockImplementation(() => 0);
@@ -97,7 +97,7 @@ describe("store routing of moves", () => {
     await mail.moveSelected("a", "Target");
     expect(same).toHaveBeenCalledExactlyOnceWith([ref("a", "INBOX", 1, 5)], "Target");
     expect(across).toHaveBeenCalledExactlyOnceWith([ref("b", "INBOX", 1, 5)], "a", "Target");
-    expect(keysOf(mail.messages)).toEqual([k[2]]);
+    expect(keysOf(mail.list.messages)).toEqual([k[2]]);
   });
 
   it("moves each message across accounts one at a time and summarises", async () => {
@@ -108,8 +108,8 @@ describe("store routing of moves", () => {
     await mail.moveSelected("b", "Dest");
     expect(across.mock.calls.map((c) => c[0].map((r) => r.uid))).toEqual([[1], [2], [3]]);
     // Only the moved message leaves the list; copied-only and failed stay.
-    expect(keysOf(mail.messages)).toEqual([k[1], k[2]]);
-    expect([...mail.selected]).toEqual([k[1], k[2]]);
+    expect(keysOf(mail.list.messages)).toEqual([k[1], k[2]]);
+    expect([...mail.selection.selected]).toEqual([k[1], k[2]]);
     expect(toasts.error).toHaveBeenCalledWith("1 message moved to Dest (b@x); 1 copied only, the originals were kept (The server refused the request.); 1 failed (The server took too long to answer. Try again.)");
   });
 
@@ -117,7 +117,7 @@ describe("store routing of moves", () => {
     vi.spyOn(api, "moveAcrossAccounts").mockRejectedValue(typedError("network", "offline"));
     select(mail, [k[1]]);
     await mail.moveSelected("a", "Target");
-    expect(mail.messages).toHaveLength(3);
+    expect(mail.list.messages).toHaveLength(3);
     expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("1 failed (Could not reach the server. Check your connection.)"));
   });
 
@@ -126,8 +126,8 @@ describe("store routing of moves", () => {
     seed([row("a", 1), row("a", 2)]);
     select(mail, [...k]);
     await mail.moveSelected("b", "Dest");
-    expect(keysOf(mail.messages)).toEqual(k);
-    expect([...mail.selected]).toEqual(k);
+    expect(keysOf(mail.list.messages)).toEqual(k);
+    expect([...mail.selection.selected]).toEqual(k);
     expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("1 copied, but the server did not remove the original"));
   });
 
@@ -135,8 +135,8 @@ describe("store routing of moves", () => {
     const across = vi.spyOn(api, "moveAcrossAccounts").mockImplementation(async (refs) => [result(refs[0].uid, "moved")]);
     seed([row("a", 1, 11), row("b", 1, 22)]);
     select(mail, [...k]);
-    mail.folders = { ...mail.folders, c: [folder("Dest")] };
-    mail.accounts = [...mail.accounts, { id: "c", email: "c@x" }] as typeof mail.accounts;
+    mail.accounts.folders = { ...mail.accounts.folders, c: [folder("Dest")] };
+    mail.accounts.items = [...mail.accounts.items, { id: "c", email: "c@x" }] as typeof mail.accounts.items;
     await mail.moveSelected("c", "Dest");
     expect(across.mock.calls.map((c) => [c[0][0].accountId, c[0][0].uidValidity])).toEqual([["a", 11], ["b", 22]]);
   });
@@ -148,7 +148,7 @@ describe("store routing of moves", () => {
     select(mail, [k[0]]);
     await mail.moveSelected("b", "Dest");
     expect(across).not.toHaveBeenCalled();
-    expect(mail.messages).toHaveLength(1);
+    expect(mail.list.messages).toHaveLength(1);
     expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("nothing was changed"));
   });
 
@@ -156,7 +156,7 @@ describe("store routing of moves", () => {
     vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([result(1, "failed", { kind: "stale_folder" })]);
     select(mail, [k[0]]);
     await mail.moveSelected("b", "Dest");
-    expect(keysOf(mail.messages)).toContain(k[0]);
+    expect(keysOf(mail.list.messages)).toContain(k[0]);
     expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("Refresh the list"));
   });
 

@@ -35,10 +35,10 @@ function detailFor(uid: number, html: string, text = "Plain text body"): Message
 }
 
 function open(uid: number, html: string, text = "Plain text body") {
-  mail.accounts = [account];
-  mail.current = { accountId: "a", folder: "INBOX" };
+  mail.accounts.items = [account];
+  mail.list.current = { accountId: "a", folder: "INBOX" };
   const row = live("a", "INBOX", uid, 1, { seen: true, subject: `Subject ${uid}` });
-  mail.messages = [row];
+  mail.list.messages = [row];
   mail.reader.openKey = rowKey(row);
   mail.reader.openRef = refOfRow(row);
   mail.reader.detail = detailFor(uid, html, text);

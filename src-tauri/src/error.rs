@@ -53,6 +53,7 @@ pub mod invalid {
     pub const PASSWORD_REQUIRED: &str = "password_required";
     pub const PASSWORD_AGAIN: &str = "password_again";
     pub const GOOGLE_SIGN_IN: &str = "google_sign_in";
+    pub const MICROSOFT_SIGN_IN: &str = "microsoft_sign_in";
     pub const USERNAME_REQUIRED: &str = "username_required";
     pub const SERVER_HOST_REQUIRED: &str = "server_host_required";
     pub const SERVER_PORT_REQUIRED: &str = "server_port_required";

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { onMount } from "svelte";
   import { api } from "#lib/api";
@@ -59,47 +59,47 @@
     menu = {
       x: rect.right - 180,
       y: rect.bottom + 4,
-      label: tr(`Actions for ${identity.email}`, `Acciones para ${identity.email}`),
+      label: t("common.actionsFor", { name: identity.email }),
       items: [
-        { label: tr("Edit", "Editar"), icon: "compose", run: () => edit(identity) },
-        { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, run: () => (confirmDelete = identity) },
+        { label: t("common.edit"), icon: "compose", run: () => edit(identity) },
+        { label: t("common.delete"), icon: "trash", danger: true, run: () => (confirmDelete = identity) },
       ],
     };
   }
-  onMount(() => { if (mail.accounts[0]) switchAccount(mail.accounts[0].id); });
+  onMount(() => { if (mail.accounts.items[0]) switchAccount(mail.accounts.items[0].id); });
 </script>
 
-<section class="identities" aria-label={tr("Sender identities", "Identidades de remitente")}>
-  <SectionHeader title={tr("Sender identities", "Identidades de remitente")}>
+<section class="identities" aria-label={t("identities.title")}>
+  <SectionHeader title={t("identities.title")}>
     {#snippet actions()}
-      {#if mail.accounts.length}
-        <button type="button" class="btn quiet" disabled={busy || view.loading} onclick={openNew}><Icon name="plus" size={14} /> {tr("New identity", "Nueva identidad")}</button>
+      {#if mail.accounts.items.length}
+        <button type="button" class="btn quiet" disabled={busy || view.loading} onclick={openNew}><Icon name="plus" size={14} /> {t("identities.new")}</button>
       {/if}
     {/snippet}
   </SectionHeader>
-  {#if mail.accounts.length}
+  {#if mail.accounts.items.length}
     <Card>
       <div class="account">
-        <label for="identity-account">{tr("Account", "Cuenta")}</label>
-        <ThemedSelect id="identity-account" variant="field" label={tr("Identity account", "Cuenta de la identidad")} value={view.accountId} options={mail.accounts.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={switchAccount} />
+        <label for="identity-account">{t("folder.form.account")}</label>
+        <ThemedSelect id="identity-account" variant="field" label={t("identities.accountLabel")} value={view.accountId} options={mail.accounts.items.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={switchAccount} />
       </div>
-      {#if view.loading}<p class="note">{tr("Loading identities…", "Cargando identidades…")}</p>{/if}
-      {#if view.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {view.error}</div>{/if}
+      {#if view.loading}<p class="note">{t("identities.loading")}</p>{/if}
+      {#if view.error}<div class="alert" role="alert">{t("compose.identitiesError")} {view.error}</div>{/if}
       {#if !view.loading && !view.error && !view.identities.length}
-        <p class="note">{tr("No extra identities. Add an alias your provider allows you to send from.", "Sin identidades adicionales. Agrega un alias desde el que tu proveedor te permita enviar.")}</p>
+        <p class="note">{t("identities.empty")}</p>
       {/if}
       {#each view.identities as identity (identity.id)}
         <div class="item">
           <div class="text">
             <span class="title">{identity.displayName || identity.email}</span>
-            <span class="sub">{identity.email}{identity.replyTo ? ` · ${tr("Reply-To", "Responder a")}: ${identity.replyTo}` : ""}</span>
+            <span class="sub">{identity.email}{identity.replyTo ? ` · ${t("reader.replyTo")}: ${identity.replyTo}` : ""}</span>
           </div>
-          <button type="button" class="icon-btn" aria-haspopup="menu" aria-label={tr(`Actions for ${identity.email}`, `Acciones para ${identity.email}`)} disabled={busy} onclick={(e) => openMenu(e, identity)}><Icon name="more" size={16} /></button>
+          <button type="button" class="icon-btn" aria-haspopup="menu" aria-label={t("common.actionsFor", { name: identity.email })} disabled={busy} onclick={(e) => openMenu(e, identity)}><Icon name="more" size={16} /></button>
         </div>
       {/each}
     </Card>
     {#if error && editing === null}<div class="alert" role="alert">{error}</div>{/if}
-  {:else}<p class="note">{tr("Add an account to configure identities.", "Agrega una cuenta para configurar identidades.")}</p>{/if}
+  {:else}<p class="note">{t("identities.noAccounts")}</p>{/if}
 </section>
 
 {#if menu}
@@ -109,14 +109,14 @@
 {#if editing !== null}
   <Modal labelledby="{uid}-title" width="460px" onrequestclose={() => !busy && closeSheet()}>
     <form class="sheet" onsubmit={(e) => { e.preventDefault(); void save(); }}>
-      <h3 id="{uid}-title">{editing ? tr("Edit identity", "Editar identidad") : tr("New identity", "Nueva identidad")}</h3>
-      <label class="field"><span class="field-label">{tr("Display name", "Nombre visible")}</span><input class="input" bind:value={displayName} disabled={busy} /></label>
-      <label class="field"><span class="field-label">{tr("Sender address", "Dirección del remitente")}</span><input class="input" type="email" bind:value={email} disabled={busy} /><span class="hint">{tr("Your provider must allow this address.", "Tu proveedor debe permitir esta dirección.")}</span></label>
-      <label class="field"><span class="field-label">{tr("Reply-To (optional)", "Responder a (opcional)")}</span><input class="input" type="email" bind:value={replyTo} disabled={busy} /></label>
+      <h3 id="{uid}-title">{editing ? t("identities.editTitle") : t("identities.new")}</h3>
+      <label class="field"><span class="field-label">{t("common.displayName")}</span><input class="input" bind:value={displayName} disabled={busy} /></label>
+      <label class="field"><span class="field-label">{t("identities.senderAddress")}</span><input class="input" type="email" bind:value={email} disabled={busy} /><span class="hint">{t("identities.senderAddressHint")}</span></label>
+      <label class="field"><span class="field-label">{t("identities.replyToOptional")}</span><input class="input" type="email" bind:value={replyTo} disabled={busy} /></label>
       {#if error}<div class="alert" role="alert">{error}</div>{/if}
       <div class="actions">
-        <button class="btn" type="button" disabled={busy} onclick={closeSheet}>{tr("Cancel", "Cancelar")}</button>
-        <button class="btn primary" type="submit" disabled={busy || view.loading || !email.trim()}>{tr("Save", "Guardar")}</button>
+        <button class="btn" type="button" disabled={busy} onclick={closeSheet}>{t("common.cancel")}</button>
+        <button class="btn primary" type="submit" disabled={busy || view.loading || !email.trim()}>{t("common.save")}</button>
       </div>
     </form>
   </Modal>
@@ -124,9 +124,9 @@
 
 {#if confirmDelete}
   <ConfirmDialog
-    title={tr(`Delete “${confirmDelete.email}”?`, `¿Eliminar “${confirmDelete.email}”?`)}
-    message={tr("You will no longer be able to send from this identity.", "Ya no podrás enviar desde esta identidad.")}
-    confirmLabel={tr("Delete identity", "Eliminar identidad")}
+    title={t("identities.deleteTitle", { email: confirmDelete.email })}
+    message={t("identities.deleteMessage")}
+    confirmLabel={t("identities.deleteConfirm")}
     danger
     {busy}
     onconfirm={remove}

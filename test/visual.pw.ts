@@ -30,6 +30,7 @@ async function bootMindy(page: Page, theme: ThemeCase): Promise<void> {
   if (theme.colorScheme) {
     await page.emulateMedia({ colorScheme: theme.colorScheme });
   }
+  // Playwright injects init scripts into every frame, including the sandboxed about:srcdoc message iframe, which logs harmless "Blocked script execution" messages.
   await page.addInitScript((selectedTheme: ThemeCase["pref"]) => {
     localStorage.clear();
     localStorage.setItem("mindy.ui.theme", selectedTheme);

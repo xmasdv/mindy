@@ -1,5 +1,6 @@
 // Groups a newest-first message list under date headers.
-import { currentLocale, tr } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
+import { currentLocale } from "#lib/locale.svelte";
 
 export interface DateGroup<T> {
   /** Stable key, independent of language. */
@@ -31,11 +32,11 @@ export function groupKey(iso: string | null, now: Date = new Date()): string {
 
 export function groupLabel(key: string): string {
   switch (key) {
-    case "today": return tr("Today", "Hoy");
-    case "yesterday": return tr("Yesterday", "Ayer");
-    case "week": return tr("This week", "Esta semana");
-    case "month": return tr("This month", "Este mes");
-    case "none": return tr("No date", "Sin fecha");
+    case "today": return t("date.today");
+    case "yesterday": return t("date.yesterday");
+    case "week": return t("date.week");
+    case "month": return t("date.month");
+    case "none": return t("date.none");
   }
   const [year, month] = key.split("-").map(Number);
   const text = new Date(year, month - 1, 1).toLocaleDateString(currentLocale(), { month: "long", year: "numeric" });

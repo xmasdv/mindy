@@ -14,7 +14,7 @@ const { default: PrivacySettings } = await import("./PrivacySettings.svelte");
 
 beforeEach(() => {
   resetStore(mail);
-  mail.accounts = [{ id: "a", email: "ada@example.com", displayName: "Ada", imap: { host: "imap.example.com", port: 993, security: "tls" }, smtp: { host: "smtp.example.com", port: 465, security: "tls" } }] as unknown as Account[];
+  mail.accounts.items = [{ id: "a", email: "ada@example.com", displayName: "Ada", imap: { host: "imap.example.com", port: 993, security: "tls" }, smtp: { host: "smtp.example.com", port: 465, security: "tls" } }] as unknown as Account[];
 });
 afterEach(cleanup);
 

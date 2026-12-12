@@ -16,8 +16,8 @@ const ref = (uid: number) => ({ accountId: "a", folder: "Drafts", uidValidity: 1
 beforeEach(() => {
   vi.restoreAllMocks();
   resetStore(mail);
-  mail.accounts = [{ id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account];
-  mail.signatures = [];
+  mail.accounts.items = [{ id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account];
+  mail.prefs.signatures = [];
   vi.spyOn(mail, "ensureSignatures").mockResolvedValue(undefined as never);
   vi.spyOn(api, "listIdentities").mockResolvedValue([]);
 });

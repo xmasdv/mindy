@@ -6,9 +6,11 @@
 export const API_COMMANDS = [
   "list_accounts",
   "google_sign_in_available",
+  "microsoft_sign_in_available",
   "discover_mail_settings",
   "add_password_account",
   "add_google_account",
+  "add_microsoft_account",
   "update_account",
   "reorder_accounts",
   "remove_account",

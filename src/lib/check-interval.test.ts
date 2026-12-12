@@ -30,12 +30,12 @@ describe("check interval setting", () => {
   });
 
   it("the store updates the account and keeps the previous value when saving fails", async () => {
-    mail.accounts = [{ id: "demo-1", displayName: "A", email: "a@x.test", username: "a", imap: { host: "h", port: 1, security: "tls" }, smtp: { host: "h", port: 1, security: "tls" }, auth: "password" }];
+    mail.accounts.items = [{ id: "demo-1", displayName: "A", email: "a@x.test", username: "a", imap: { host: "h", port: 1, security: "tls" }, smtp: { host: "h", port: 1, security: "tls" }, auth: "password" }];
     await mail.setCheckInterval("demo-1", 3);
-    expect(mail.accounts[0].checkMinutes).toBe(3);
+    expect(mail.accounts.items[0].checkMinutes).toBe(3);
     await mail.setCheckInterval("demo-1", 4); // the preview rejects it
-    expect(mail.accounts[0].checkMinutes).toBe(3);
+    expect(mail.accounts.items[0].checkMinutes).toBe(3);
     await mail.setCheckInterval("demo-1", null);
-    expect(mail.accounts[0].checkMinutes).toBeNull();
+    expect(mail.accounts.items[0].checkMinutes).toBeNull();
   });
 });

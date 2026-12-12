@@ -52,8 +52,8 @@ describe("store badge", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    mail.accounts = [];
-    mail.status = {};
+    mail.accounts.items = [];
+    mail.accounts.status = {};
     mail.setTaskbarBadge(true);
   });
 
@@ -61,8 +61,8 @@ describe("store badge", () => {
     const spy = vi.spyOn(api, "setTaskbarBadge").mockResolvedValue(null);
     const unseen = { a: 2, b: 3 } as Record<string, number>;
     vi.spyOn(api, "folderStatus").mockImplementation(async (id: string) => [{ path: "INBOX", unseen: unseen[id], total: 10 }] as never);
-    mail.accounts = [{ id: "a" }, { id: "b" }] as never;
-    mail.status = {};
+    mail.accounts.items = [{ id: "a" }, { id: "b" }] as never;
+    mail.accounts.status = {};
     await mail.refreshStatus("a");
     await mail.refreshStatus("b");
     vi.advanceTimersByTime(300);

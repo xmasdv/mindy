@@ -2,21 +2,41 @@
 // message, resuming drafts, and sending.
 import { api } from "../api";
 import { userMessage } from "../errors";
-import { tr } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
-import { isSendPending, SEND_PENDING_EN, SEND_PENDING_ES } from "../pending-registry";
+import { isSendPending } from "../pending-registry";
 import { resumedDraft } from "../drafts";
 import { emptyDraft, forwardDraft, replyDraft, type ComposeDraft } from "../format";
 import { RolePromptCancelled } from "../special-folders";
-import { refKey, type DraftRef, type ForwardAttachments } from "../types";
-import type { MailStore } from "../store.svelte";
-import type { UnsentMessage } from "../stores/compose.svelte";
+import { refKey, refOf, sameRef, type Account, type DraftRef, type ForwardAttachments, type SpecialRole } from "../types";
+import type { AccountsStore } from "../stores/accounts.svelte";
+import type { ComposeStore, UnsentMessage } from "../stores/compose.svelte";
+import type { ListStore } from "../stores/list.svelte";
+import type { ReaderStore } from "../stores/reader.svelte";
+import type { UiStore } from "../stores/ui.svelte";
+
+/** What the compose flow reads and writes: the composers, the open message, and the account and list flows it uses. */
+export interface ComposeContext {
+  readonly accounts: AccountsStore;
+  readonly composer: ComposeStore;
+  readonly list: ListStore;
+  readonly reader: ReaderStore;
+  readonly ui: UiStore;
+  readonly activeAccount: Account | null;
+  readonly currentAccount: Account | null;
+  ensureRole(accountId: string, role: SpecialRole, load?: boolean): Promise<boolean>;
+  open(key: string): Promise<void>;
+  refresh(): Promise<void>;
+  refreshStatus(accountId: string, paths?: string[]): Promise<void>;
+  draftsChanged(accountId: string): Promise<void>;
+  resumeDraft(draft: DraftRef): Promise<void>;
+}
 
 export type { UnsentMessage };
 
-export function startCompose(s: MailStore, mode: "new" | "reply" | "replyAll" | "forward") {
+export function startCompose(s: ComposeContext, mode: "new" | "reply" | "replyAll" | "forward") {
   if (s.composer.draft) return;
-  const account = s.activeAccount ?? s.currentAccount ?? s.accounts[0];
+  const account = s.activeAccount ?? s.currentAccount ?? s.accounts.items[0];
   if (!account) {
     s.ui.openAddAccount();
     return;
@@ -32,38 +52,43 @@ export function startCompose(s: MailStore, mode: "new" | "reply" | "replyAll" | 
 }
 
 /** Opens a row if needed, then starts a reply/forward on it (context menu on a row that is not open). */
-export async function composeFor(s: MailStore, key: string, mode: "reply" | "replyAll" | "forward") {
+export async function composeFor(s: ComposeContext, key: string, mode: "reply" | "replyAll" | "forward") {
   if (s.reader.openKey !== key || !s.reader.detail) await s.open(key);
   if (s.reader.openKey === key && s.reader.detail) startCompose(s, mode);
 }
 
 /** Moves the open inline composer to the modal one, which starts from `draft` (carrying the work in progress). */
-export function popOutCompose(s: MailStore, draft: ComposeDraft) {
+export function popOutCompose(s: ComposeContext, draft: ComposeDraft) {
   s.composer.openModal(draft);
 }
 
-/** Reopens an unsent message in the modal composer; if another composer is open it opens when that one closes. */
-export function restoreUnsent(s: MailStore, message: UnsentMessage) {
-  if (s.composer.restoreUnsent(message)) return;
-  toasts.info(tr(
-    "A message that was not sent will open when you close this one.",
-    "Un mensaje que no se envió se abrirá cuando cierres este.",
-  ));
+/** Whether the reader is currently hosting the message an inline composer belongs to. */
+function canHostInline(reader: ReaderStore, message: UnsentMessage): boolean {
+  if (!message.inline) return false;
+  if (reader.openKey === null || reader.detailLoading || reader.detailError !== null || !reader.detail) return false;
+  const host = message.hostRef ?? message.draft.source ?? message.draft.forward?.ref ?? null;
+  return host ? sameRef(refOf(reader.detail), host) : true;
+}
+
+/** Reopens an unsent message in its original mode (or modal if the inline host is gone); queues behind an open composer. */
+export function restoreUnsent(s: ComposeContext, message: UnsentMessage) {
+  if (s.composer.restoreUnsent(message, (m) => canHostInline(s.reader, m))) return;
+  toasts.info(t("mail.compose.unsentQueued"));
 }
 
 /** Closes whichever composer is open; an unsent message waiting for it opens next. */
-export function closeCompose(s: MailStore) {
-  s.composer.close();
+export function closeCompose(s: ComposeContext) {
+  s.composer.close((m) => canHostInline(s.reader, m));
 }
 
 /** Opens a server draft in the composer (its recipients, subject, body, identity, attachments). */
-export async function resumeDraft(s: MailStore, draft: DraftRef) {
+export async function resumeDraft(s: ComposeContext, draft: DraftRef) {
   if (isSendPending(draft)) {
-    toasts.info(tr(SEND_PENDING_EN, SEND_PENDING_ES));
+    toasts.info(t("send.pending"));
     return;
   }
   if (s.composer.draft) {
-    toasts.info(tr("Close the message you are writing before opening a draft.", "Cierra el mensaje que estás redactando antes de abrir un borrador."));
+    toasts.info(t("mail.compose.closeBeforeDraft"));
     return;
   }
   try {
@@ -71,26 +96,26 @@ export async function resumeDraft(s: MailStore, draft: DraftRef) {
     const detail = await api.getDraft(draft, false);
     // A send may have claimed the draft while it was being fetched.
     if (isSendPending(draft)) {
-      toasts.info(tr(SEND_PENDING_EN, SEND_PENDING_ES));
+      toasts.info(t("send.pending"));
       return;
     }
     if (s.composer.draft) return;
     s.composer.openModal(resumedDraft(draft.accountId, detail));
   } catch (e) {
-    toasts.error(tr(`Could not open the draft: ${userMessage(e)}`, `No se pudo abrir el borrador: ${userMessage(e)}`));
+    toasts.error(t("mail.compose.openDraftFailed", { reason: userMessage(e) }));
   }
 }
 
 /** The Drafts folder changed on the server; refresh what is on screen. */
-export async function draftsChanged(s: MailStore, accountId: string) {
-  const drafts = s.folders[accountId]?.find((f) => f.role === "drafts");
+export async function draftsChanged(s: ComposeContext, accountId: string) {
+  const drafts = s.accounts.folders[accountId]?.find((f) => f.role === "drafts");
   if (!drafts) return;
   void s.refreshStatus(accountId, [drafts.path]);
-  if (s.current?.accountId === accountId && s.current.folder === drafts.path) await s.refresh();
+  if (s.list.current?.accountId === accountId && s.list.current.folder === drafts.path) await s.refresh();
 }
 
 export async function send(
-  s: MailStore,
+  s: ComposeContext,
   draft: ComposeDraft,
   recipients: { to: string[]; cc: string[]; bcc: string[] },
   content: { html: string; text: string; attachments: { path: string }[]; forward: ForwardAttachments | null },
@@ -117,13 +142,13 @@ export async function send(
     draft: saved,
     source,
   });
-  toasts.success(tr("Message sent", "Mensaje enviado"));
+  toasts.success(t("mail.compose.sent"));
   if (saved !== null) void s.draftsChanged(draft.accountId);
   // The list shows "replied" only when the server stored the flag, and only on the message that was answered.
   if (source && sent.answered === "stored") {
-    const row = s.find(refKey(source));
+    const row = s.list.find(refKey(source));
     if (row) row.answered = true;
   } else if (source && sent.answered === "failed") {
-    toasts.info(tr("Sent, but the original message could not be marked as replied.", "Enviado, pero no se pudo marcar el mensaje original como respondido."));
+    toasts.info(t("mail.compose.sentNotAnswered"));
   }
 }

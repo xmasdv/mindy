@@ -1,6 +1,6 @@
 <script lang="ts">
   import { buildFolderTree, folderLabel } from "#lib/format";
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { canMoveToRoot, childPath, deletionMessage, deleteIfConfirmed, emptyMessage, folderLeaf, folderMenuEntries, folderNameError, hasSubfolders, moveTargets, renamedPath } from "#lib/folder-actions";
   import { api } from "#lib/api";
   import { userMessage } from "#lib/errors";
@@ -34,7 +34,7 @@
   let folderBusy = $state(false);
 
   /** The hierarchy delimiter of an account (every folder shares one). */
-  const delimiterOf = (account: Account) => mail.folders[account.id]?.find((f) => f.delimiter)?.delimiter ?? null;
+  const delimiterOf = (account: Account) => mail.accounts.folders[account.id]?.find((f) => f.delimiter)?.delimiter ?? null;
 
   function openFolderForm(mode: "create" | "rename", account: Account, folder?: Folder, parent: Folder | null = null) {
     folderName = mode === "rename" && folder ? folderLeaf(folder) : "";
@@ -47,29 +47,29 @@
     try {
       confirmEmpty = { account, folder, snapshot: await api.folderSnapshot(account.id, folder.path) };
     } catch (error) {
-      toasts.error(tr(`Could not read the folder: ${userMessage(error)}`, `No se pudo leer la carpeta: ${userMessage(error)}`));
+      toasts.error(t("folder.readFailed", { reason: userMessage(error) }));
     }
   }
 
   async function markRead(account: Account, folder: Folder) {
     try {
       const count = await mail.markFolderRead(account.id, folder.path);
-      toasts.success(tr(`Marked ${count} as read`, `${count} marcados como leídos`));
+      toasts.success(t("folder.markedRead", { count }));
     } catch (error) {
-      toasts.error(tr(`Could not mark as read: ${userMessage(error)}`, `No se pudo marcar como leído: ${userMessage(error)}`));
+      toasts.error(t("mail.actions.markReadFailed", { reason: userMessage(error) }));
     }
   }
 
   function folderMenuItems(account: Account, folder: Folder): MenuItem[] {
     const labels = {
-      newSubfolder: { label: tr("New subfolder…", "Nueva subcarpeta…"), icon: "plus", run: () => openFolderForm("create", account, undefined, folder) },
-      rename: { label: tr("Rename…", "Renombrar…"), icon: "name", run: () => openFolderForm("rename", account, folder) },
-      move: { label: tr("Move to…", "Mover a…"), icon: "move", run: () => (moveForm = { account, folder, parent: "" }) },
-      markRead: { label: tr("Mark all as read", "Marcar todo como leído"), icon: "check", run: () => void markRead(account, folder) },
-      empty: { label: tr("Empty folder…", "Vaciar carpeta…"), icon: "trash", danger: true, run: () => void askEmpty(account, folder) },
-      delete: { label: tr("Delete folder…", "Eliminar carpeta…"), icon: "remove", danger: true, run: () => (confirmFolder = { account, folder }) },
+      newSubfolder: { label: t("folder.menu.newSubfolder"), icon: "plus", run: () => openFolderForm("create", account, undefined, folder) },
+      rename: { label: t("folder.menu.rename"), icon: "name", run: () => openFolderForm("rename", account, folder) },
+      move: { label: t("common.moveTo"), icon: "move", run: () => (moveForm = { account, folder, parent: "" }) },
+      markRead: { label: t("folder.menu.markAllRead"), icon: "check", run: () => void markRead(account, folder) },
+      empty: { label: t("folder.menu.empty"), icon: "trash", danger: true, run: () => void askEmpty(account, folder) },
+      delete: { label: t("folder.menu.delete"), icon: "remove", danger: true, run: () => (confirmFolder = { account, folder }) },
     };
-    return folderMenuEntries(folder, mail.folders[account.id] ?? []).map((entry) => ({ ...labels[entry.action], disabled: !entry.enabled }));
+    return folderMenuEntries(folder, mail.accounts.folders[account.id] ?? []).map((entry) => ({ ...labels[entry.action], disabled: !entry.enabled }));
   }
 
   async function saveFolder() {
@@ -82,10 +82,10 @@
     try {
       if (mode === "create") await mail.createFolder(account.id, childPath(parent ?? null, folderName, delimiter));
       else if (folder) await mail.renameFolder(account.id, folder.path, renamedPath(folder, folderName));
-      toasts.success(mode === "create" ? tr("Folder created", "Carpeta creada") : tr("Folder renamed", "Nombre de carpeta cambiado"));
+      toasts.success(t(mode === "create" ? "folder.created" : "folder.renamed"));
       folderForm = null;
     } catch (error) {
-      toasts.error(tr(`Could not ${mode} folder: ${userMessage(error)}`, `No se pudo ${mode === "create" ? "crear la carpeta" : "cambiar el nombre de la carpeta"}: ${userMessage(error)}`));
+      toasts.error(t(mode === "create" ? "folder.createFailed" : "folder.renameFailed", { reason: userMessage(error) }));
     } finally { folderBusy = false; }
   }
 
@@ -95,10 +95,10 @@
     folderBusy = true;
     try {
       await mail.moveFolder(account.id, folder.path, parent || null);
-      toasts.success(tr("Folder moved", "Carpeta movida"));
+      toasts.success(t("folder.moved"));
       moveForm = null;
     } catch (error) {
-      toasts.error(tr(`Could not move folder: ${userMessage(error)}`, `No se pudo mover la carpeta: ${userMessage(error)}`));
+      toasts.error(t("folder.moveFailed", { reason: userMessage(error) }));
     } finally { folderBusy = false; }
   }
 
@@ -108,10 +108,10 @@
     folderBusy = true;
     try {
       const count = await mail.emptyFolder(account.id, folder.path, snapshot);
-      toasts.success(tr(`Deleted ${count} message(s)`, `Se eliminaron ${count} mensaje(s)`));
+      toasts.success(t("folder.emptied", { count }));
       confirmEmpty = null;
     } catch (error) {
-      toasts.error(tr(`Could not empty folder: ${userMessage(error)}`, `No se pudo vaciar la carpeta: ${userMessage(error)}`));
+      toasts.error(t("folder.emptyFailed", { reason: userMessage(error) }));
     } finally { folderBusy = false; }
   }
 
@@ -121,10 +121,10 @@
     folderBusy = true;
     try {
       await deleteIfConfirmed(true, account.id, folder.path, (id, path) => mail.deleteFolder(id, path));
-      toasts.success(tr("Folder deleted", "Carpeta eliminada"));
+      toasts.success(t("folder.deleted"));
       confirmFolder = null;
     } catch (error) {
-      toasts.error(tr(`Could not delete folder: ${userMessage(error)}`, `No se pudo eliminar la carpeta: ${userMessage(error)}`));
+      toasts.error(t("folder.deleteFailed", { reason: userMessage(error) }));
     } finally { folderBusy = false; }
   }
 
@@ -134,10 +134,10 @@
 
   function menuItems(account: Account): MenuItem[] {
     return [
-      { label: tr("New folder…", "Nueva carpeta…"), icon: "plus", run: () => openFolderForm("create", account) },
-      { label: tr("Refresh folders", "Actualizar carpetas"), icon: "refresh", run: () => void mail.loadFolders(account.id) },
-      { label: tr("Special folders…", "Carpetas especiales…"), icon: "folder", run: () => mail.openSpecialFolders(account.id) },
-      { label: tr("Remove account…", "Eliminar cuenta…"), icon: "trash", danger: true, run: () => (confirmRemove = account) },
+      { label: t("sidebar.accountMenu.newFolder"), icon: "plus", run: () => openFolderForm("create", account) },
+      { label: t("sidebar.accountMenu.refreshFolders"), icon: "refresh", run: () => void mail.loadFolders(account.id) },
+      { label: t("sidebar.accountMenu.specialFolders"), icon: "folder", run: () => mail.openSpecialFolders(account.id) },
+      { label: t("sidebar.accountMenu.removeAccount"), icon: "trash", danger: true, run: () => (confirmRemove = account) },
     ];
   }
 
@@ -151,40 +151,40 @@
 
 </script>
 
-<nav class={["sidebar", rail && "rail"]} aria-label={tr("Accounts and folders", "Cuentas y carpetas")}>
+<nav class={["sidebar", rail && "rail"]} aria-label={t("sidebar.nav")}>
   {#if rail}
     <div class="rail-col">
-      <button type="button" class="rail-btn" aria-label={tr("Expand sidebar", "Expandir barra lateral")} title={tr("Expand sidebar", "Expandir barra lateral")} aria-expanded="false" onclick={() => ontoggle?.()}>
+      <button type="button" class="rail-btn" aria-label={t("sidebar.expand")} title={t("sidebar.expand")} aria-expanded="false" onclick={() => ontoggle?.()}>
         <Icon name="all" size={18} />
       </button>
-      <button type="button" class="rail-btn primary" aria-label={tr("Compose", "Redactar")} title={tr("New message (Ctrl+N)", "Nuevo mensaje (Ctrl+N)")} onclick={() => mail.startCompose("new")}>
+      <button type="button" class="rail-btn primary" aria-label={t("sidebar.compose")} title={t("sidebar.composeTitle")} onclick={() => mail.startCompose("new")}>
         <Icon name="compose" size={18} />
       </button>
       <div class="rail-sep"></div>
-      <button type="button" class={["rail-btn", mail.unified && mail.unifiedView === "all" && "selected"]} aria-label={tr("All inboxes", "Todas las bandejas")} title={tr("All inboxes", "Todas las bandejas")} onclick={() => mail.selectUnified("all")}>
+      <button type="button" class={["rail-btn", mail.list.unified && mail.list.unifiedView === "all" && "selected"]} aria-label={t("sidebar.allInboxes")} title={t("sidebar.allInboxes")} onclick={() => mail.selectUnified("all")}>
         <Icon name="inbox" size={18} />
-        {#if mail.unifiedUnseen}<span class="rail-dot" aria-hidden="true"></span>{/if}
+        {#if mail.accounts.unifiedUnseen}<span class="rail-dot" aria-hidden="true"></span>{/if}
       </button>
-      <button type="button" class={["rail-btn", mail.unified && mail.unifiedView === "unseen" && "selected"]} aria-label={tr("Unread", "No leídos")} title={tr("Unread", "No leídos")} onclick={() => mail.selectUnified("unseen")}>
+      <button type="button" class={["rail-btn", mail.list.unified && mail.list.unifiedView === "unseen" && "selected"]} aria-label={t("unified.title.unseen")} title={t("unified.title.unseen")} onclick={() => mail.selectUnified("unseen")}>
         <Icon name="mail" size={18} />
       </button>
-      <button type="button" class={["rail-btn", mail.unified && mail.unifiedView === "flagged" && "selected"]} aria-label={tr("Flagged", "Destacados")} title={tr("Flagged", "Destacados")} onclick={() => mail.selectUnified("flagged")}>
+      <button type="button" class={["rail-btn", mail.list.unified && mail.list.unifiedView === "flagged" && "selected"]} aria-label={t("unified.title.flagged")} title={t("unified.title.flagged")} onclick={() => mail.selectUnified("flagged")}>
         <Icon name="star" size={18} />
       </button>
       <div class="rail-sep"></div>
       <div class="rail-accounts">
-        {#each mail.accounts as account (account.id)}
-          {@const here = !mail.unified && mail.current?.accountId === account.id}
+        {#each mail.accounts.items as account (account.id)}
+          {@const here = !mail.list.unified && mail.list.current?.accountId === account.id}
           <button type="button" class={["rail-btn", here && "selected"]} aria-label={account.displayName || account.email} title={account.email} onclick={() => mail.expandAndOpenInbox(account.id)}>
             <ProviderIcon provider={providerOf(account.imap.host)} accountId={account.id} size={18} />
-            {#if mail.unseenOf(account.id, "INBOX")}<span class="rail-dot" aria-hidden="true"></span>{/if}
+            {#if mail.accounts.unseenOf(account.id, "INBOX")}<span class="rail-dot" aria-hidden="true"></span>{/if}
           </button>
         {/each}
       </div>
-      <button type="button" class="rail-btn" aria-pressed={mail.notificationsEnabled} aria-label={mail.notificationsEnabled ? tr("Desktop notifications are on", "Las notificaciones de escritorio están activadas") : tr("Desktop notifications are off", "Las notificaciones de escritorio están desactivadas")} title={mail.notificationsEnabled ? tr("Desktop notifications are on", "Las notificaciones de escritorio están activadas") : tr("Desktop notifications are off", "Las notificaciones de escritorio están desactivadas")} onclick={() => mail.setNotifications(!mail.notificationsEnabled)}>
-        <Icon name={mail.notificationsEnabled ? "bell" : "bellOff"} size={17} />
+      <button type="button" class="rail-btn" aria-pressed={mail.prefs.notificationsEnabled} aria-label={mail.prefs.notificationsEnabled ? t("sidebar.notificationsOn") : t("sidebar.notificationsOff")} title={mail.prefs.notificationsEnabled ? t("sidebar.notificationsOn") : t("sidebar.notificationsOff")} onclick={() => mail.setNotifications(!mail.prefs.notificationsEnabled)}>
+        <Icon name={mail.prefs.notificationsEnabled ? "bell" : "bellOff"} size={17} />
       </button>
-      <button type="button" class="rail-btn" aria-label={tr("Settings", "Configuración")} title={tr("Settings", "Configuración")} onclick={() => (ui.settingsOpen = true)}>
+      <button type="button" class="rail-btn" aria-label={t("sidebar.settings")} title={t("sidebar.settings")} onclick={() => (ui.settingsOpen = true)}>
         <Icon name="settings" size={17} />
       </button>
     </div>
@@ -193,39 +193,39 @@
     <span class="mark" data-tauri-drag-region><Logo size={22} /></span>
     <span class="word" data-tauri-drag-region>Mindy</span>
     {#if collapsible}
-      <button type="button" class="rail-btn small" aria-label={tr("Collapse sidebar", "Contraer barra lateral")} title={tr("Collapse sidebar", "Contraer barra lateral")} aria-expanded="true" onclick={() => ontoggle?.()}>
+      <button type="button" class="rail-btn small" aria-label={t("sidebar.collapse")} title={t("sidebar.collapse")} aria-expanded="true" onclick={() => ontoggle?.()}>
         <Icon name="chevronRight" size={14} />
       </button>
     {/if}
   </div>
   <div class="compose-wrap">
-    <button class="compose btn primary block" type="button" onclick={() => mail.startCompose("new")} title={tr("New message (Ctrl+N)", "Nuevo mensaje (Ctrl+N)")}>
-      <Icon name="compose" size={16} /> {tr("Compose", "Redactar")}
+    <button class="compose btn primary block" type="button" onclick={() => mail.startCompose("new")} title={t("sidebar.composeTitle")}>
+      <Icon name="compose" size={16} /> {t("sidebar.compose")}
     </button>
   </div>
 
   <div class="accounts">
-    {#if mail.accounts.length}
-      <h2 class="section">{tr("Favorites", "Favoritos")}</h2>
-      <button type="button" style="--folder-icon: var(--folder-icon-all)" class={["item", mail.unified && mail.unifiedView === "all" && "selected"]} aria-current={mail.unified && mail.unifiedView === "all" ? "true" : undefined} onclick={() => mail.selectUnified("all")}>
+    {#if mail.accounts.items.length}
+      <h2 class="section">{t("sidebar.favorites")}</h2>
+      <button type="button" style="--folder-icon: var(--folder-icon-all)" class={["item", mail.list.unified && mail.list.unifiedView === "all" && "selected"]} aria-current={mail.list.unified && mail.list.unifiedView === "all" ? "true" : undefined} onclick={() => mail.selectUnified("all")}>
         <Icon name="inbox" size={16} />
-        <span class="name">{tr("All inboxes", "Todas las bandejas")}</span>
-        {#if mail.unifiedUnseen}<span class="badge num" aria-label={tr(`${mail.unifiedUnseen} unread`, `${mail.unifiedUnseen} sin leer`)}>{mail.unifiedUnseen}</span>{/if}
+        <span class="name">{t("sidebar.allInboxes")}</span>
+        {#if mail.accounts.unifiedUnseen}<span class="badge num" aria-label={t("common.unreadCount", { count: mail.accounts.unifiedUnseen })}>{mail.accounts.unifiedUnseen}</span>{/if}
       </button>
-      <button type="button" style="--folder-icon: var(--folder-icon-unread)" class={["item", mail.unified && mail.unifiedView === "unseen" && "selected"]} aria-current={mail.unified && mail.unifiedView === "unseen" ? "true" : undefined} onclick={() => mail.selectUnified("unseen")}>
+      <button type="button" style="--folder-icon: var(--folder-icon-unread)" class={["item", mail.list.unified && mail.list.unifiedView === "unseen" && "selected"]} aria-current={mail.list.unified && mail.list.unifiedView === "unseen" ? "true" : undefined} onclick={() => mail.selectUnified("unseen")}>
         <Icon name="mail" size={16} />
-        <span class="name">{tr("Unread", "No leídos")}</span>
-        {#if mail.unifiedUnseen}<span class="badge num" aria-label={tr(`${mail.unifiedUnseen} unread`, `${mail.unifiedUnseen} sin leer`)}>{mail.unifiedUnseen}</span>{/if}
+        <span class="name">{t("unified.title.unseen")}</span>
+        {#if mail.accounts.unifiedUnseen}<span class="badge num" aria-label={t("common.unreadCount", { count: mail.accounts.unifiedUnseen })}>{mail.accounts.unifiedUnseen}</span>{/if}
       </button>
-      <button type="button" style="--folder-icon: var(--folder-icon-flagged)" class={["item", mail.unified && mail.unifiedView === "flagged" && "selected"]} aria-current={mail.unified && mail.unifiedView === "flagged" ? "true" : undefined} onclick={() => mail.selectUnified("flagged")}>
+      <button type="button" style="--folder-icon: var(--folder-icon-flagged)" class={["item", mail.list.unified && mail.list.unifiedView === "flagged" && "selected"]} aria-current={mail.list.unified && mail.list.unifiedView === "flagged" ? "true" : undefined} onclick={() => mail.selectUnified("flagged")}>
         <Icon name="star" size={16} />
-        <span class="name">{tr("Flagged", "Destacados")}</span>
+        <span class="name">{t("unified.title.flagged")}</span>
       </button>
       <div class="section-gap"></div>
     {/if}
-    {#each mail.accounts as account (account.id)}
-      {@const open = !!mail.expanded[account.id]}
-      {@const folders = mail.folders[account.id]}
+    {#each mail.accounts.items as account (account.id)}
+      {@const open = !!mail.accounts.expanded[account.id]}
+      {@const folders = mail.accounts.folders[account.id]}
       <section class="account">
         <div
           class="account-head"
@@ -245,21 +245,21 @@
             <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
             <ProviderIcon provider={providerOf(account.imap.host)} accountId={account.id} size={16} />
             <span class="name" title={account.displayName ? `${account.displayName} <${account.email}>` : account.email}>{account.displayName || account.email}</span>
-            {#if mail.watcherErrors[account.id]}
+            {#if mail.accounts.watcherErrors[account.id]}
               <span
                 class="warn"
                 role="img"
-                title={tr(`New-mail check failing: ${mail.watcherErrors[account.id]}`, `Falla la revisión de correo nuevo: ${mail.watcherErrors[account.id]}`)}
-                aria-label={tr("New-mail check failing", "Falla la revisión de correo nuevo")}>!</span>
+                title={t("sidebar.watcherError", { error: mail.accounts.watcherErrors[account.id] })}
+                aria-label={t("sidebar.watcherErrorLabel")}>!</span>
             {/if}
-            {#if !open && mail.unseenOf(account.id, "INBOX")}
-              <span class="badge num" aria-label={tr(`${mail.unseenOf(account.id, 'INBOX')} unread`, `${mail.unseenOf(account.id, 'INBOX')} sin leer`)}>{mail.unseenOf(account.id, "INBOX")}</span>
+            {#if !open && mail.accounts.unseenOf(account.id, "INBOX")}
+              <span class="badge num" aria-label={t("common.unreadCount", { count: mail.accounts.unseenOf(account.id, "INBOX") })}>{mail.accounts.unseenOf(account.id, "INBOX")}</span>
             {/if}
           </button>
           <button
             type="button"
             class="more"
-            aria-label={tr(`Account options for ${account.email}`, `Opciones de la cuenta ${account.email}`)}
+            aria-label={t("sidebar.accountOptionsFor", { email: account.email })}
             aria-haspopup="menu"
             onclick={(e) => {
               const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -272,23 +272,24 @@
 
         {#if open}
           <div class="folders">
-            {#if mail.foldersLoading[account.id] && !folders}
+            {#if mail.accounts.foldersLoading[account.id] && !folders}
               {#each [0, 1, 2, 3] as i (i)}
                 <div class="folder-skel"><span class="skeleton nav-skel" style:width="{60 + i * 12}%"></span></div>
               {/each}
-            {:else if mail.foldersError[account.id]}
+            {:else if mail.accounts.foldersError[account.id]}
               <div class="folder-error">
-                <span>{mail.foldersError[account.id]}</span>
-                <button type="button" class="link" onclick={() => mail.loadFolders(account.id)}>{tr("Retry", "Reintentar")}</button>
+                <span>{mail.accounts.foldersError[account.id]}</span>
+                <button type="button" class="link" onclick={() => mail.loadFolders(account.id)}>{t("common.retry")}</button>
               </div>
             {:else if folders}
               <FolderTree
                 nodes={buildFolderTree(folders)}
                 accountId={account.id}
-                selectedPath={mail.current?.accountId === account.id ? mail.current.folder : null}
+                selectedPath={mail.list.current?.accountId === account.id ? mail.list.current.folder : null}
                 onselect={(path) => mail.selectFolder(account.id, path)}
-                unseen={(path) => mail.unseenOf(account.id, path)}
+                unseen={(path) => mail.accounts.unseenOf(account.id, path)}
                 onoptions={(folder, x, y) => (folderMenu = { account, folder, x, y })}
+                dragHover={mail.ui.dragHover}
               />
             {/if}
           </div>
@@ -299,19 +300,19 @@
 
   <div class="foot">
     <button type="button" class="add" onclick={() => mail.ui.openAddAccount()}>
-      <Icon name="plus" size={15} /> {tr("Add account", "Agregar cuenta")}
+      <Icon name="plus" size={15} /> {t("common.addAccount")}
     </button>
     <button
       type="button"
       class="gear"
-      aria-pressed={mail.notificationsEnabled}
-      aria-label={mail.notificationsEnabled ? tr("Desktop notifications are on", "Las notificaciones de escritorio están activadas") : tr("Desktop notifications are off", "Las notificaciones de escritorio están desactivadas")}
-      title={mail.notificationsEnabled ? tr("Desktop notifications are on", "Las notificaciones de escritorio están activadas") : tr("Desktop notifications are off", "Las notificaciones de escritorio están desactivadas")}
-      onclick={() => mail.setNotifications(!mail.notificationsEnabled)}
+      aria-pressed={mail.prefs.notificationsEnabled}
+      aria-label={mail.prefs.notificationsEnabled ? t("sidebar.notificationsOn") : t("sidebar.notificationsOff")}
+      title={mail.prefs.notificationsEnabled ? t("sidebar.notificationsOn") : t("sidebar.notificationsOff")}
+      onclick={() => mail.setNotifications(!mail.prefs.notificationsEnabled)}
     >
-      <Icon name={mail.notificationsEnabled ? "bell" : "bellOff"} size={16} />
+      <Icon name={mail.prefs.notificationsEnabled ? "bell" : "bellOff"} size={16} />
     </button>
-    <button type="button" class="gear" aria-label={tr("Settings", "Configuración")} title={tr("Settings", "Configuración")} onclick={() => (ui.settingsOpen = true)}>
+    <button type="button" class="gear" aria-label={t("sidebar.settings")} title={t("sidebar.settings")} onclick={() => (ui.settingsOpen = true)}>
       <Icon name="settings" size={16} />
     </button>
   </div>
@@ -319,73 +320,73 @@
 </nav>
 
 {#if menu}
-  <Menu x={menu.x} y={menu.y} label={tr("Account options", "Opciones de la cuenta")} items={menuItems(menu.account)} onclose={() => (menu = null)} />
+  <Menu x={menu.x} y={menu.y} label={t("sidebar.accountOptions")} items={menuItems(menu.account)} onclose={() => (menu = null)} />
 {/if}
 
 {#if folderMenu}
-  <Menu x={folderMenu.x} y={folderMenu.y} label={tr("Folder options", "Opciones de la carpeta")} items={folderMenuItems(folderMenu.account, folderMenu.folder)} onclose={() => (folderMenu = null)} />
+  <Menu x={folderMenu.x} y={folderMenu.y} label={t("sidebar.folderOptions")} items={folderMenuItems(folderMenu.account, folderMenu.folder)} onclose={() => (folderMenu = null)} />
 {/if}
 
 {#if folderForm}
   <Modal labelledby="{uid}-folder-title" onrequestclose={() => !folderBusy && (folderForm = null)}>
     <form class="folder-form" onsubmit={(event) => { event.preventDefault(); void saveFolder(); }}>
-      <h2 id="{uid}-folder-title">{folderForm.mode === "create" ? tr("New folder", "Nueva carpeta") : tr("Rename folder", "Cambiar nombre de carpeta")}</h2>
-      <p>{tr("Account", "Cuenta")}: {folderForm.account.email}</p>
+      <h2 id="{uid}-folder-title">{t(folderForm.mode === "create" ? "folder.form.newTitle" : "folder.form.renameTitle")}</h2>
+      <p>{t("folder.form.account")}: {folderForm.account.email}</p>
       {#if folderForm.mode === "create"}
-        <p class="folder-hint">{folderForm.parent ? tr(`Inside: ${folderLabel(folderForm.parent)}`, `Dentro de: ${folderLabel(folderForm.parent)}`) : tr("At the account root", "En la raíz de la cuenta")}</p>
+        <p class="folder-hint">{folderForm.parent ? t("folder.form.inside", { parent: folderLabel(folderForm.parent) }) : t("folder.form.atRoot")}</p>
       {/if}
-      <label class="field" for="folder-name">{tr("Folder name", "Nombre de la carpeta")}</label>
+      <label class="field" for="folder-name">{t("folder.form.nameLabel")}</label>
       <!-- svelte-ignore a11y_autofocus -- the folder-name form just opened on user request and the name is the only field -->
       <input id="folder-name" class="input" bind:value={folderName} oninput={() => (folderFormError = "")} required disabled={folderBusy} autocomplete="off" autofocus />
       {#if folderFormError}<p class="folder-error-text" role="alert">{folderFormError}</p>{/if}
       <div class="folder-actions">
-        <button class="btn" type="button" disabled={folderBusy} onclick={() => (folderForm = null)}>{tr("Cancel", "Cancelar")}</button>
-        <button class="btn primary" type="submit" disabled={folderBusy || !folderName.trim()}>{folderForm.mode === "create" ? tr("Create", "Crear") : tr("Rename", "Cambiar nombre")}</button>
+        <button class="btn" type="button" disabled={folderBusy} onclick={() => (folderForm = null)}>{t("common.cancel")}</button>
+        <button class="btn primary" type="submit" disabled={folderBusy || !folderName.trim()}>{t(folderForm.mode === "create" ? "folder.form.create" : "folder.form.rename")}</button>
       </div>
     </form>
   </Modal>
 {/if}
 
 {#if moveForm}
-  {@const targets = moveTargets(moveForm.folder, mail.folders[moveForm.account.id] ?? [])}
+  {@const targets = moveTargets(moveForm.folder, mail.accounts.folders[moveForm.account.id] ?? [])}
   <Modal labelledby="{uid}-move-title" onrequestclose={() => !folderBusy && (moveForm = null)}>
     <form class="folder-form" onsubmit={(event) => { event.preventDefault(); void saveMove(); }}>
-      <h2 id="{uid}-move-title">{tr("Move folder", "Mover carpeta")}</h2>
+      <h2 id="{uid}-move-title">{t("folder.move.title")}</h2>
       <p>{folderLabel(moveForm.folder)} · {moveForm.account.email}</p>
-      <label class="field" for="move-parent">{tr("Move under", "Mover dentro de")}</label>
+      <label class="field" for="move-parent">{t("folder.move.under")}</label>
       <ThemedSelect
         id="move-parent"
         variant="field"
-        label={tr("Destination folder", "Carpeta de destino")}
+        label={t("folder.move.destination")}
         value={moveForm.parent}
         options={[
-          ...(canMoveToRoot(moveForm.folder) ? [{ value: "", label: tr("Account root", "Raíz de la cuenta") }] : []),
+          ...(canMoveToRoot(moveForm.folder) ? [{ value: "", label: t("folder.move.accountRoot") }] : []),
           ...targets.map((t) => ({ value: t.path, label: t.path })),
         ]}
-        placeholder={tr("Choose a folder", "Elige una carpeta")}
+        placeholder={t("folder.move.placeholder")}
         onchange={(value) => moveForm && (moveForm.parent = value)}
       />
       <div class="folder-actions">
-        <button class="btn" type="button" disabled={folderBusy} onclick={() => (moveForm = null)}>{tr("Cancel", "Cancelar")}</button>
-        <button class="btn primary" type="submit" disabled={folderBusy || (moveForm.parent === "" && !canMoveToRoot(moveForm.folder))}>{tr("Move", "Mover")}</button>
+        <button class="btn" type="button" disabled={folderBusy} onclick={() => (moveForm = null)}>{t("common.cancel")}</button>
+        <button class="btn primary" type="submit" disabled={folderBusy || (moveForm.parent === "" && !canMoveToRoot(moveForm.folder))}>{t("common.move")}</button>
       </div>
     </form>
   </Modal>
 {/if}
 
 {#if confirmEmpty}
-  <ConfirmDialog title={tr("Empty folder?", "¿Vaciar carpeta?")} message={emptyMessage(confirmEmpty.account.email, folderLabel(confirmEmpty.folder), confirmEmpty.snapshot.count)} confirmLabel={tr("Empty folder", "Vaciar carpeta")} danger busy={folderBusy} onconfirm={emptyIt} oncancel={() => !folderBusy && (confirmEmpty = null)} />
+  <ConfirmDialog title={t("folder.empty.title")} message={emptyMessage(confirmEmpty.account.email, folderLabel(confirmEmpty.folder), confirmEmpty.snapshot.count)} confirmLabel={t("folder.empty.confirmButton")} danger busy={folderBusy} onconfirm={emptyIt} oncancel={() => !folderBusy && (confirmEmpty = null)} />
 {/if}
 
 {#if confirmFolder}
-  <ConfirmDialog title={tr("Delete folder?", "¿Eliminar carpeta?")} message={deletionMessage(confirmFolder.account.email, confirmFolder.folder.path, hasSubfolders(confirmFolder.folder, mail.folders[confirmFolder.account.id] ?? []))} confirmLabel={tr("Delete folder", "Eliminar carpeta")} danger busy={folderBusy} onconfirm={removeFolder} oncancel={() => !folderBusy && (confirmFolder = null)} />
+  <ConfirmDialog title={t("folder.delete.title")} message={deletionMessage(confirmFolder.account.email, confirmFolder.folder.path, hasSubfolders(confirmFolder.folder, mail.accounts.folders[confirmFolder.account.id] ?? []))} confirmLabel={t("folder.delete.confirmButton")} danger busy={folderBusy} onconfirm={removeFolder} oncancel={() => !folderBusy && (confirmFolder = null)} />
 {/if}
 
 {#if confirmRemove}
   <ConfirmDialog
-    title={tr(`Remove ${confirmRemove.email}?`, `¿Eliminar ${confirmRemove.email}?`)}
-    message={tr("Mindy will forget this account and delete its saved password or sign-in token from your system keychain. Your mail stays on the server.", "Mindy olvidará esta cuenta y eliminará su contraseña o token de acceso del llavero del sistema. Tu correo permanecerá en el servidor.")}
-    confirmLabel={tr("Remove account", "Eliminar cuenta")}
+    title={t("sidebar.removeAccount.title", { email: confirmRemove.email })}
+    message={t("sidebar.removeAccount.message")}
+    confirmLabel={t("sidebar.removeAccount.confirm")}
     danger
     busy={removing}
     onconfirm={remove}

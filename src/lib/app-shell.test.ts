@@ -8,7 +8,7 @@ import type { MessageRef } from "./types";
 function fakeMail(accounts = ["a", "b"], opts: { hasMessage?: boolean } = {}) {
   const calls: string[] = [];
   const mail: ShellMail = {
-    accounts: accounts.map((id) => ({ id })),
+    accounts: { items: accounts.map((id) => ({ id })) },
     selectFolder: vi.fn(async (account: string, folder: string) => void calls.push(`select ${account} ${folder}`)),
     // Opens by the exact ref only when the list on screen holds it.
     openByRef: vi.fn(async (r: MessageRef) => {

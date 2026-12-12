@@ -11,8 +11,8 @@ const page = (messages: UnifiedPage["messages"] = []): UnifiedPage => ({ message
 describe("unified views", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    mail.unifiedView = "all";
-    mail.unified = false;
+    mail.list.unifiedView = "all";
+    mail.list.unified = false;
   });
 
   it("opens all inboxes through the existing unified listing", async () => {
@@ -21,8 +21,8 @@ describe("unified views", () => {
     await mail.selectUnified();
     expect(list).toHaveBeenCalledWith(null);
     expect(search).not.toHaveBeenCalled();
-    expect(mail.unified).toBe(true);
-    expect(mail.unifiedView).toBe("all");
+    expect(mail.list.unified).toBe(true);
+    expect(mail.list.unifiedView).toBe("all");
     expect(mail.unifiedTitle).toBe("All inboxes");
   });
 
@@ -37,10 +37,10 @@ describe("unified views", () => {
     await mail.selectUnified(view);
     expect(search).toHaveBeenCalledWith(view);
     expect(list).not.toHaveBeenCalled();
-    expect(mail.unifiedView).toBe(view);
+    expect(mail.list.unifiedView).toBe(view);
     expect(mail.unifiedTitle).toBe(title);
-    expect(mail.messages).toHaveLength(1);
-    expect(mail.hasMore).toBe(false);
+    expect(mail.list.messages).toHaveLength(1);
+    expect(mail.list.hasMore).toBe(false);
   });
 
   it("leaves the unified views when a folder is selected", async () => {
@@ -48,7 +48,7 @@ describe("unified views", () => {
     vi.spyOn(api, "listMessages").mockResolvedValue({ folder: "INBOX", total: 0, page: 0, pageSize: 50, uidValidity: null, messages: [] });
     await mail.selectUnified("unseen");
     await mail.selectFolder("a", "INBOX");
-    expect(mail.unified).toBe(false);
+    expect(mail.list.unified).toBe(false);
   });
 });
 

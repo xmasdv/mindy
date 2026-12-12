@@ -2,6 +2,7 @@
 // backend actually did. Nothing here touches the DOM or the store. (The backend
 // refusing to delete for good, or a stale folder, are typed errors: see `errorKind`.)
 
+import { tFor, tp, tpFor } from "./i18n";
 import type { DeleteOutcome } from "./types";
 
 /** What the backend did: moved to Trash, or removed for good. */
@@ -14,13 +15,14 @@ export function needsPermanentConfirm(roles: (string | null | undefined)[]): boo
 
 /** The confirmation text. */
 export function permanentDeleteText(count: number, moved = 0): { title: { en: string; es: string }; message: { en: string; es: string }; confirm: { en: string; es: string } } {
+  const messageFor = (locale: "en" | "es-419") => {
+    const base = tpFor(locale, "delete.confirm.message", count);
+    return moved ? `${base} ${tpFor(locale, "delete.confirm.alsoMoved", moved)}` : base;
+  };
   return {
-    title: { en: "Delete permanently?", es: "¿Eliminar definitivamente?" },
-    message: {
-      en: `Permanently delete ${count} ${count === 1 ? "message" : "messages"}. This can't be undone.${moved ? ` The other ${moved} will be moved to Trash.` : ""}`,
-      es: `Eliminar definitivamente ${count} ${count === 1 ? "correo" : "correos"}. No se puede deshacer.${moved ? ` ${moved === 1 ? "El otro se moverá" : `Los otros ${moved} se moverán`} a la papelera.` : ""}`,
-    },
-    confirm: { en: `Delete ${count}`, es: `Eliminar ${count}` },
+    title: { en: tFor("en", "delete.confirm.title"), es: tFor("es-419", "delete.confirm.title") },
+    message: { en: messageFor("en"), es: messageFor("es-419") },
+    confirm: { en: tFor("en", "delete.confirm.button", { count }), es: tFor("es-419", "delete.confirm.button", { count }) },
   };
 }
 
@@ -30,13 +32,11 @@ export function resolveOutcome(result: unknown, wasInTrash: boolean): DeleteOutc
   return wasInTrash ? "deleted" : "trashed";
 }
 
+export function deleteToastMessage(outcome: DeleteOutcome, count: number): string {
+  return tp(outcome === "deleted" ? "delete.toast.deleted" : "delete.toast.trashed", count);
+}
+
 export function deleteToastText(outcome: DeleteOutcome, count: number): { en: string; es: string } {
-  if (count === 1) {
-    return outcome === "deleted"
-      ? { en: "Message deleted permanently", es: "Mensaje eliminado permanentemente" }
-      : { en: "Moved to Trash", es: "Movido a la papelera" };
-  }
-  return outcome === "deleted"
-    ? { en: `${count} messages deleted permanently`, es: `${count} mensajes eliminados permanentemente` }
-    : { en: `${count} messages moved to Trash`, es: `${count} mensajes movidos a la papelera` };
+  const key = outcome === "deleted" ? "delete.toast.deleted" : "delete.toast.trashed";
+  return { en: tpFor("en", key, count), es: tpFor("es-419", key, count) };
 }

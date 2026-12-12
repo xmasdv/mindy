@@ -96,6 +96,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          MINDY_GOOGLE_CLIENT_ID: ${{ vars.MINDY_GOOGLE_CLIENT_ID }}
+          MINDY_GOOGLE_CLIENT_SECRET: ${{ secrets.MINDY_GOOGLE_CLIENT_SECRET }}
+          MINDY_MICROSOFT_CLIENT_ID: ${{ vars.MINDY_MICROSOFT_CLIENT_ID }}
         with:
           # projectPath fixes the action working directory at the repository root.
           projectPath: .
@@ -254,6 +257,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          MINDY_GOOGLE_CLIENT_ID: ${{ vars.MINDY_GOOGLE_CLIENT_ID }}
+          MINDY_GOOGLE_CLIENT_SECRET: ${{ secrets.MINDY_GOOGLE_CLIENT_SECRET }}
+          MINDY_MICROSOFT_CLIENT_ID: ${{ vars.MINDY_MICROSOFT_CLIENT_ID }}
         with:
           # projectPath fixes the action working directory at the repository root.
           projectPath: .
