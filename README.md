@@ -76,8 +76,9 @@ While you write, Mindy saves the message to the account's **Drafts** folder on t
 ## Install
 
 1. Open the [Releases page](https://github.com/xmasdv/mindy/releases).
-2. Download the latest `Mindy_*_x64-setup.exe` (Windows 10/11, 64-bit; requires the WebView2 runtime, which Windows 11 includes and the installer fetches on Windows 10 if missing).
-3. Run it. The installer is **unsigned**, so Windows SmartScreen may show "Windows protected your PC". Choose **More info → Run anyway** only if you downloaded the file from this repository's Releases page. Code signing is on the [roadmap](docs/ROADMAP.md).
+2. **Windows (10/11, 64-bit):** download `Mindy_*_x64-setup.exe` (requires the WebView2 runtime, which Windows 11 includes and the installer fetches on Windows 10 if missing). Run it — the installer is **unsigned**, so Windows SmartScreen may show "Windows protected your PC". Choose **More info → Run anyway** only if you downloaded the file from this repository's Releases page. Code signing is on the [roadmap](docs/ROADMAP.md).
+3. **Linux (x86_64):** download either `Mindy_*_amd64.deb` (Debian/Ubuntu) or `Mindy_*_amd64.AppImage`.
+   - **Runtime dependencies:** both packages require **WebKitGTK 4.1** (`libwebkit2gtk-4.1-0`) and a running Secret Service keyring (such as GNOME Keyring or KWallet) for stored credentials; the `.deb` declares its runtime dependencies for `apt`, while the `.AppImage` additionally requires **FUSE 2** (`libfuse2`).
 
 Releases are built by [GitHub Actions](.github/workflows/release.yml) from a tagged commit and published by the maintainer after review; see [docs/RELEASING.md](docs/RELEASING.md).
 

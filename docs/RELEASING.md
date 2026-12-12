@@ -39,7 +39,7 @@ The private key never enters the repository or build logs. The maintainer keeps 
 1. Make sure CI is green on the commit to release (a tag must never point at a red commit). Bump the version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`, and in `CHANGELOG.md` replace the `YYYY-MM-DD` placeholder of that version with the release date.
 2. Merge to `main` and run the [installer smoke test](INSTALLER-TESTING.md).
 3. Push the tag: `git tag -a v1.0.0 -m "Mindy 1.0.0" && git push origin v1.0.0` (replace `1.0.0` with the version).
-4. Review the draft release: the Windows `.exe` and its `.sig`, the Linux `.AppImage` and its `.sig`, the Linux `.deb`, and `latest.json` (version, `windows-x86_64` and `linux-x86_64` URLs and signatures).
+4. Review the draft release: the Windows `.exe` and its `.sig`, the Linux `.AppImage` and its `.sig`, the Linux `.deb`, and `latest.json` (version, `windows-x86_64` and `linux-x86_64` URLs and signatures). On the first release built with the Linux job, compare `latest.json`'s `windows-x86_64` entry (`url`, `signature`, and `version`) directly against the Windows assets in that same draft before publishing — the Linux job rewrites `latest.json`, and installed 1.0 clients read it, so a wrong Windows entry would break their updates.
 5. Add release notes from `docs/release-notes/` and publish it as a regular release (not a prerelease).
 6. Only after the new release is published and verified as latest, delete superseded releases if wanted. Publish first, delete after, so `releases/latest` never points at nothing. Keep the git tags.
 
