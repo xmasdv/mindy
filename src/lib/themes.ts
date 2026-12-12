@@ -3,12 +3,13 @@
 // swatches read that theme's own tokens (a swatch element carries data-theme + data-palette), so no
 // colour is repeated here.
 export type Scheme = "light" | "dark";
+export type ThemeScheme = Scheme | "system";
 export type ThemePref = "system" | (typeof THEMES)[number]["id"];
 
 export interface ThemeDef {
   id: string;
   label: { en: string; es: string };
-  scheme: Scheme;
+  scheme: ThemeScheme;
 }
 
 export const THEMES = [
@@ -16,6 +17,7 @@ export const THEMES = [
   { id: "dark", label: { en: "Dark", es: "Oscuro" }, scheme: "dark" },
   { id: "brisa", label: { en: "Brisa", es: "Brisa" }, scheme: "light" },
   { id: "aire", label: { en: "Aire", es: "Aire" }, scheme: "light" },
+  { id: "cristal", label: { en: "Cristal", es: "Cristal" }, scheme: "system" },
 ] as const satisfies readonly ThemeDef[];
 
 export const SYSTEM_LABEL = { en: "System", es: "Sistema" };
@@ -33,11 +35,17 @@ export function parseTheme(value: unknown): ThemePref {
   return typeof value === "string" && (value === "system" || getTheme(value)) ? (value as ThemePref) : "system";
 }
 
-/** System follows Windows between the plain light and dark themes. */
+/** Whether the selected theme preference follows the OS light/dark setting. */
+export function themeFollowsSystem(pref: ThemePref): boolean {
+  return pref === "system" || getTheme(pref)?.scheme === "system";
+}
+
+/** System follows Windows between the plain light and dark themes; Cristal follows between its own light and dark variants. */
 export function resolveTheme(pref: ThemePref, systemDark: boolean): Resolved {
   const id = pref === "system" ? (systemDark ? "dark" : "light") : pref;
   const def = getTheme(id) ?? getTheme(systemDark ? "dark" : "light")!;
-  return { scheme: def.scheme, palette: def.id };
+  const scheme: Scheme = def.scheme === "system" ? (systemDark ? "dark" : "light") : def.scheme;
+  return { scheme, palette: def.id };
 }
 
 type Store = Pick<Storage, "getItem" | "setItem">;

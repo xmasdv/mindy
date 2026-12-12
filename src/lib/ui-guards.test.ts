@@ -35,10 +35,12 @@ const COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?(?!\(\{)|hwb|lab|lch|oklab|o
 const lines = (text: string) => text.split(/\r?\n/);
 
 describe("theme tokens", () => {
-  it("defines app.css tokens for light, dark, Brisa and Aire", () => {
+  it("defines app.css tokens for light, dark, Brisa, Aire and Cristal", () => {
     expect(appCss).toContain(':root[data-theme="dark"]');
     expect(appCss).toContain('[data-palette="brisa"]');
     expect(appCss).toContain('[data-palette="aire"]');
+    expect(appCss).toContain('[data-palette="cristal"][data-theme="light"]');
+    expect(appCss).toContain('[data-palette="cristal"][data-theme="dark"]');
     expect(globalTokens.has("--surface-base")).toBe(true);
   });
 
