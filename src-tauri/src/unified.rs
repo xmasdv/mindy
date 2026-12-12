@@ -88,14 +88,14 @@ pub struct UnifiedPage {
     pub failures: Vec<UnifiedFailure>,
     /// INBOX messages across the accounts that answered.
     pub total: u32,
-    /// True when the search stopped at the result or server-scan cap.
+    /// Server match count for a search (a lower bound when `complete` is false).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
-    pub capped: Option<bool>,
-    /// Number of newest messages scanned when a search was capped.
+    pub matches: Option<u32>,
+    /// Whether a search scanned the entire folder (`false` when stopped at the window or scan cap).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
-    pub scanned: Option<u32>,
+    pub complete: Option<bool>,
 }
 
 /// One account's slice of its INBOX, newest first, starting at `offset`.
