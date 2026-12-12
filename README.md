@@ -18,14 +18,14 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 
 </div>
 
-> **Status: 1.0, first stable release.** Official builds are Windows installers that are not yet code-signed; macOS and Linux can be built from source. Please [report problems](https://github.com/xmasdv/mindy/issues/new/choose).
+> **Status: 1.0, first stable release.** Official builds include Windows installers (not yet code-signed) and Linux `.deb` / `.AppImage` packages; macOS can be built from source. Please [report problems](https://github.com/xmasdv/mindy/issues/new/choose).
 
 ## Why Mindy
 
 - **Always online, almost nothing stored locally.** Every mailbox operation goes straight to your IMAP server. Message bodies and attachments are held in memory only and are gone when you quit. The one exception is an optional, encrypted local *index of headers* (sender, subject, date, flags and a short preview) so lists open instantly and then sync with the server; you can turn it off and erase it in Settings → Privacy and security. There is no local mail database of bodies to leak, sync, or corrupt.
 - **Private by default.** Mail HTML is sanitized in Rust and rendered without scripts. Remote images and other remote content are blocked until you approve them. No telemetry.
 - **Several accounts, one window.** Per-account folder trees, a unified "All inboxes" view, unread badges and desktop notifications.
-- **Familiar and fast.** Keyboard shortcuts for every common action, light/dark/system themes plus Brisa, English and Latin American Spanish.
+- **Familiar and fast.** Keyboard shortcuts for every common action, Light, Dark, System, Brisa, Aire and Cristal themes (with dark-mode message rendering), English and Latin American Spanish.
 - **Open.** MIT-licensed, small codebase, a documented architecture and a welcoming contribution process.
 
 ## Screenshots
@@ -38,29 +38,29 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 
 | Area | What you get |
 |---|---|
-| Accounts | Any IMAP/SMTP provider with password or app password, plus Gmail through Google sign-in (OAuth 2.0 with PKCE, XOAUTH2). Server autodiscovery when adding an account; edit, delete and reorder accounts in Settings → Accounts. |
-| Navigation | Folder tree per account, unread counts from the server, and unified views (All inboxes, Unread, Flagged, search across accounts) with an account chip on each message. |
+| Accounts | Any IMAP/SMTP provider with password or app password (with built-in app-password steps and provider links for Gmail, iCloud, Yahoo and Fastmail, and a clear notice for Outlook.com / Hotmail / Live while Microsoft sign-in is tracked in [#141](https://github.com/xmasdv/mindy/issues/141)), plus Gmail through Google sign-in (OAuth 2.0 with PKCE, XOAUTH2). Server autodiscovery when adding an account; edit, delete and drag-to-reorder accounts with live preview in Settings → Accounts. |
+| Navigation | Folder tree per account (clicking a collapsed account expands it and opens its Inbox in one click; clicking an open account collapses it), unread counts from the server, and unified views (All inboxes, Unread, Flagged, search across accounts) with an account chip on each message. |
 | Folders | Create, rename, move, delete and empty folders from the right-click menu. Trash, Junk, Drafts, Sent and Archive are recognized in many languages, can be mapped per account, and Mindy asks when it cannot tell. |
 | Notifications | Windows toasts for new INBOX mail via IMAP IDLE, with sender avatar, grouping and Reply, Flag and Delete buttons. |
-| Reading | Paged list (newest first), previews for every message, server-side search, sanitized HTML reader that uses the full pane width, reply inside the reader. |
+| Reading | Paged list (newest first), previews for every message, server-side search, sanitized HTML reader that uses the full pane width, dark-mode message rendering in dark themes (with a per-message **Show original colours** toggle), reply inside the reader. |
 | Newsletters | A strict allowlist keeps safe layout CSS (selectors, spacing, colors, borders, tables) while stripping anything that could fetch or run code. |
 | Remote images | Blocked by default, and never loaded in Junk. Show them for one message or always for a trusted sender (Settings → Privacy and security). |
 | Link safety | Warns before opening a link whose visible address differs from its real destination, naming the real host. |
 | Writing | Rich-text composer sent as HTML plus a plain-text alternative. Reply, reply all, forward (forwards carry original attachments). Server-saved drafts. |
-| Attachments | Attach files with a picker or drag and drop, up to 25 MB per message. Saving cleans unsafe file names, warns for risky types and goes through Windows security scanning. |
+| Attachments | Attach files with a picker or drag and drop, up to 25 MB per message. Opening or saving cleans unsafe filenames and checks dangerous extensions; on Windows, opening runs an in-memory **AMSI** content scan before writing to disk and marks files with Mark-of-the-Web. |
 | Signatures and identities | Several named HTML signatures with inline images, a default per account, and sender aliases with optional Reply-To. |
 | Undo send | Sending waits five seconds before SMTP is contacted; undo or close the composer to cancel. |
 | Recipient suggestions | To, Cc and Bcc suggest addresses from messages loaded this session (memory only). |
-| Triage | Flags, multi-select, move, drag and drop to folders (also across accounts), archive, **Report spam / Not spam**, delete (to Trash; permanent deletes always ask for confirmation). |
-| Rules | Message rules applied by Mindy while it is open. |
+| Triage | Flags, mouse and keyboard multi-select (`Shift+Up` / `Shift+Down`, with `Delete`, read, star, archive and move shortcuts acting on the whole selection even with no message open), move, drag and drop to folders (also across accounts), archive, **Report spam / Not spam**, delete (to Trash; permanent deletes always ask for confirmation). |
+| Rules | Message rules applied by Mindy while it is open; drag-to-reorder with live preview in Settings → Rules. |
 | Sender logos | Brand logos (BIMI and site icon) cached per domain, with initials as fallback; can be turned off. |
 | Print and export | Print or save as PDF through the system dialog (remote content always blocked) and export the original message as `.eml`. |
-| Appearance | Light, Dark or System, plus the Brisa theme. |
+| Appearance | **Light**, **Dark**, **System**, **Brisa**, **Aire** (light with rounded floating cards) and **Cristal** (translucent Windows 11 Mica backdrop following system light/dark, with solid fallback), plus dark-mode message rendering. |
 | Language | English and Español (Latinoamérica), switchable live. |
 | Shortcuts | Several keyboard presets. Press <kbd>?</kbd> in the app. |
 | Updates | Signed updater: official releases check for new versions and install only after you confirm. Builds without a trusted public key and HTTPS endpoint have no update source. |
 
-Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), Microsoft OAuth, code-signed (Authenticode) installers. See the [roadmap](docs/ROADMAP.md).
+Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), Microsoft OAuth ([#141](https://github.com/xmasdv/mindy/issues/141)), code-signed (Authenticode) installers. See the [roadmap](docs/ROADMAP.md).
 
 ## Server drafts
 
