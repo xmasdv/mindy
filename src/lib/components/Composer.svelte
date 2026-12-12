@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { mail } from "#lib/store.svelte";
   import { ComposeController } from "#lib/compose-controller.svelte";
   import type { ComposeDraft } from "#lib/format";
@@ -27,23 +27,23 @@
       <header>
         <h2 id="{uid}-title">{c.titles[c.draft.mode]}</h2>
         <span class="grow"></span>
-        <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={() => c.requestClose()} disabled={(c.sending && !c.pending) || c.closing}><Icon name="x" /></button>
+        <button class="icon-btn" type="button" aria-label={t("common.close")} onclick={() => c.requestClose()} disabled={(c.sending && !c.pending) || c.closing}><Icon name="x" /></button>
       </header>
 
       <div class="fields">
         {#if c.senderShown}
           <!-- One list: the account and, when it has several, its sender identities. -->
           <div class="row">
-            <span>{tr("From", "De")}</span>
-            <ThemedSelect label={tr("From", "De")} value={c.senderKey} options={c.senders} disabled={c.sending || c.identityState.loading} onchange={(v) => c.chooseSender(v)} />
+            <span>{t("compose.forward.from")}</span>
+            <ThemedSelect label={t("compose.forward.from")} value={c.senderKey} options={c.senders} disabled={c.sending || c.identityState.loading} onchange={(v) => c.chooseSender(v)} />
           </div>
         {/if}
-        {#if c.identityState.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {c.identityState.error}</div>{/if}
+        {#if c.identityState.error}<div class="alert" role="alert">{t("compose.identitiesError")} {c.identityState.error}</div>{/if}
         <div class="row">
-          <span>{tr("To", "Para")}</span>
-          <RecipientInput label={tr("To", "Para")} id="to" bind:input={c.toEl} bind:value={c.draft.to} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} placeholder="name@example.com, …" disabled={c.sending} />
+          <span>{t("compose.forward.to")}</span>
+          <RecipientInput label={t("compose.forward.to")} id="to" bind:input={c.toEl} bind:value={c.draft.to} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} placeholder="name@example.com, …" disabled={c.sending} />
           {#if !c.showCcBcc}
-            <button class="cc-toggle" type="button" onclick={() => (c.showCcBcc = true)}>{tr("Cc Bcc", "Cc Cco")}</button>
+            <button class="cc-toggle" type="button" onclick={() => (c.showCcBcc = true)}>{t("compose.ccBcc")}</button>
           {/if}
         </div>
         {#if c.showCcBcc}
@@ -52,27 +52,27 @@
             <RecipientInput label="Cc" id="cc" bind:value={c.draft.cc} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} disabled={c.sending} />
           </div>
           <div class="row">
-            <span>{tr("Bcc", "Cco")}</span>
-            <RecipientInput label={tr("Bcc", "Cco")} id="bcc" bind:value={c.draft.bcc} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} disabled={c.sending} />
+            <span>{t("compose.bcc")}</span>
+            <RecipientInput label={t("compose.bcc")} id="bcc" bind:value={c.draft.bcc} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} disabled={c.sending} />
           </div>
         {/if}
         <label class="row">
-          <span>{tr("Subject", "Asunto")}</span>
+          <span>{t("compose.forward.subject")}</span>
           <input class="bare subject" bind:value={c.draft.subject} disabled={c.sending} />
         </label>
         {#if mail.prefs.signatures.length}
           <div class="row">
-            <span>{tr("Signature", "Firma")}</span>
-            <ThemedSelect label={tr("Signature", "Firma")} value={c.signatureId} options={[{ value: "", label: tr("No signature", "Sin firma") }, ...mail.prefs.signatures.map((s) => ({ value: s.id, label: s.name }))]} disabled={c.sending || !c.editorReady} onchange={(v) => c.chooseSignature(v)} />
+            <span>{t("compose.signature")}</span>
+            <ThemedSelect label={t("compose.signature")} value={c.signatureId} options={[{ value: "", label: t("compose.noSignature") }, ...mail.prefs.signatures.map((s) => ({ value: s.id, label: s.name }))]} disabled={c.sending || !c.editorReady} onchange={(v) => c.chooseSignature(v)} />
           </div>
         {/if}
       </div>
 
       {#if c.editorReady}
         <div class="editor-wrap">
-          <RichTextEditor content={c.initialContent} label={tr("Message body", "Cuerpo del mensaje")} disabled={c.sending} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)}>
+          <RichTextEditor content={c.initialContent} label={t("compose.bodyLabel")} disabled={c.sending} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)}>
             {#snippet extra()}
-              <button class="attach" type="button" onclick={() => c.attach()} disabled={c.sending} title={tr("Attach files", "Adjuntar archivos")}><Icon name="paperclip" size={15} /> {tr("Attach", "Adjuntar")}</button>
+              <button class="attach" type="button" onclick={() => c.attach()} disabled={c.sending} title={t("compose.attachTitle")}><Icon name="paperclip" size={15} /> {t("compose.attach")}</button>
             {/snippet}
           </RichTextEditor>
         </div>
@@ -84,20 +84,20 @@
 
       {#if c.pending}
         <!-- A modal makes the page (and its toasts) inert, so it keeps its own undo. -->
-        <p class="note" role="status">{tr("Sending in 5 seconds. Undo to cancel and keep editing.", "Se enviará en 5 segundos. Deshaz el envío para cancelarlo y seguir editando.")}</p>
+        <p class="note" role="status">{t("compose.undoNote")}</p>
       {/if}
       <footer>
         <button class="btn primary" type="submit" disabled={c.sending || !c.editorReady || c.overLimit}>
-          {#if c.preparing}<span class="spinner"></span> {tr("Saving draft…", "Guardando borrador…")}{:else if c.pending}{tr("Waiting…", "Esperando…")}{:else if c.sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={15} /> {tr("Send", "Enviar")}{/if}
+          {#if c.preparing}<span class="spinner"></span> {t("compose.savingDraft")}{:else if c.pending}{t("compose.waiting")}{:else if c.sending}<span class="spinner"></span> {t("compose.sending")}{:else}<Icon name="sent" size={15} /> {t("compose.send")}{/if}
         </button>
-        <button class="btn quiet" type="button" onclick={() => (c.confirm = "discard")} disabled={c.sending || c.closing}>{tr("Discard", "Descartar")}</button>
-        {#if c.pending}<button class="btn" type="button" onclick={() => c.cancelSend()}>{tr("Undo send", "Deshacer envío")}</button>{/if}
+        <button class="btn quiet" type="button" onclick={() => (c.confirm = "discard")} disabled={c.sending || c.closing}>{t("common.discard")}</button>
+        {#if c.pending}<button class="btn" type="button" onclick={() => c.cancelSend()}>{t("compose.undoSend")}</button>{/if}
         <span class="hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
         <span class="grow"></span>
         <span class="draft-status" role="status" aria-live="polite">
-          {#if c.draftStatus === "saving"}{tr("Saving draft…", "Guardando borrador…")}
-          {:else if c.draftStatus === "saved"}{tr("Draft saved", "Borrador guardado")}
-          {:else if c.draftStatus === "error"}<span class="warn">{tr("Draft not saved:", "No se guardó el borrador:")} {c.draftError}</span>{/if}
+          {#if c.draftStatus === "saving"}{t("compose.savingDraft")}
+          {:else if c.draftStatus === "saved"}{t("compose.draftSaved")}
+          {:else if c.draftStatus === "error"}<span class="warn">{t("compose.draftNotSaved")} {c.draftError}</span>{/if}
         </span>
       </footer>
 

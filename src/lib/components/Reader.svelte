@@ -1,7 +1,7 @@
 <script lang="ts">
   import { addressLabel, folderLabel, formatAddress, formatFullDate, formatSize } from "#lib/format";
   import { mail } from "#lib/store.svelte";
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { api } from "#lib/api";
   import { userMessage } from "#lib/errors";
   import { printDocument, printMessage } from "#lib/message-actions";
@@ -74,7 +74,7 @@
     if (!loc || key === null) return [];
     // Folders of every account, grouped by account (a heading only when there are several).
     const groups = moveGroups(mail.accounts.items, mail.accounts.folders, { accountId: loc.accountId, folder: loc.folder });
-    if (!groups.length) return [{ label: tr("Loading folders…", "Cargando carpetas…"), disabled: true, run: () => {} }];
+    if (!groups.length) return [{ label: t("common.loadingFolders"), disabled: true, run: () => {} }];
     return groups.flatMap((g): MenuItem[] => [
       ...(groups.length > 1 ? [{ label: g.account, heading: true, run: () => {} }] : []),
       ...g.targets.map((t) => ({ label: t.label, icon: "folder", run: () => void mail.moveSelected(t.accountId, t.path, [key]) })),
@@ -84,7 +84,7 @@
   function openMoveMenu(event: MouseEvent) {
     mail.loadMissingFolders();
     const r = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    menu = { x: r.left, y: r.bottom + 4, label: tr("Move to folder", "Mover a carpeta"), items: [], live: true };
+    menu = { x: r.left, y: r.bottom + 4, label: t("reader.moveToFolder"), items: [], live: true };
   }
 
   const folderName = $derived.by(() => {
@@ -103,8 +103,8 @@
     const key = mail.reader.openKey;
     if (key === null) return [];
     return [
-      { label: tr("Mark as unread", "Marcar como no leído"), icon: "mail", run: () => void mail.setSeen([key], false) },
-      { label: summary?.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar"), icon: "star", run: () => void mail.toggleFlagged([key]) },
+      { label: t("common.markAsUnread"), icon: "mail", run: () => void mail.setSeen([key], false) },
+      { label: summary?.flagged ? t("reader.unflag") : t("reader.flag"), icon: "star", run: () => void mail.toggleFlagged([key]) },
     ];
   });
 
@@ -114,17 +114,17 @@
   let barWidth = $state(0);
   const narrowBar = $derived(barWidth > 0 && barWidth < NARROW_BAR);
   const foldedItems = $derived.by((): MenuItem[] => narrowBar ? [
-    { label: tr("Reply all", "Responder a todos"), icon: "replyAll", disabled: !detail, run: () => mail.startCompose("replyAll") },
-    { label: tr("Forward", "Reenviar"), icon: "forward", disabled: !detail, run: () => mail.startCompose("forward") },
-    { label: tr("Archive", "Archivar"), icon: "archive", disabled: !summary || mail.selection.batchBusy || mail.selection.specialBusy, run: () => mail.reader.openKey !== null && void mail.moveToSpecial("archive", [mail.reader.openKey]) },
+    { label: t("compose.title.replyAll"), icon: "replyAll", disabled: !detail, run: () => mail.startCompose("replyAll") },
+    { label: t("compose.title.forward"), icon: "forward", disabled: !detail, run: () => mail.startCompose("forward") },
+    { label: t("common.archive"), icon: "archive", disabled: !summary || mail.selection.batchBusy || mail.selection.specialBusy, run: () => mail.reader.openKey !== null && void mail.moveToSpecial("archive", [mail.reader.openKey]) },
   ] : []);
   const moreItems = $derived.by((): MenuItem[] => [
     ...foldedItems,
-    ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: !summary || mail.selection.batchBusy || mail.selection.specialBusy, run: () => mail.reader.openKey !== null && void mail.reportSpam(true, [mail.reader.openKey]) }] : []),
-    ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: !summary || mail.selection.batchBusy || mail.selection.specialBusy, run: () => mail.reader.openKey !== null && void mail.reportSpam(false, [mail.reader.openKey]) }] : []),
-    { label: tr("Print / Save PDF", "Imprimir / Guardar PDF"), icon: "download", disabled: !detail || actionBusy, separator: foldedItems.length > 0, run: () => void messageAction("print") },
-    { label: tr("Export .eml", "Exportar .eml"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("export") },
-    { label: showOriginal ? tr("Show formatted", "Mostrar con formato") : tr("Show original", "Mostrar original"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
+    ...(spam.spam ? [{ label: t("reader.reportSpam"), icon: "junk", disabled: !summary || mail.selection.batchBusy || mail.selection.specialBusy, run: () => mail.reader.openKey !== null && void mail.reportSpam(true, [mail.reader.openKey]) }] : []),
+    ...(spam.notSpam ? [{ label: t("common.notSpam"), icon: "junk", disabled: !summary || mail.selection.batchBusy || mail.selection.specialBusy, run: () => mail.reader.openKey !== null && void mail.reportSpam(false, [mail.reader.openKey]) }] : []),
+    { label: t("reader.printPdf"), icon: "download", disabled: !detail || actionBusy, separator: foldedItems.length > 0, run: () => void messageAction("print") },
+    { label: t("reader.exportEml"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("export") },
+    { label: showOriginal ? t("reader.showFormatted") : t("reader.showOriginal"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
   ]);
 
   let chipMenu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
@@ -140,8 +140,8 @@
       x: event.clientX,
       y: event.clientY,
       items: [
-        { label: tr("Open", "Abrir"), icon: "paperclip", run: () => void openAtt(a) },
-        { label: tr("Save…", "Guardar…"), icon: "download", run: () => void save(a) },
+        { label: t("common.open"), icon: "paperclip", run: () => void openAtt(a) },
+        { label: t("common.saveEllipsis"), icon: "download", run: () => void save(a) },
       ],
     };
   }
@@ -167,10 +167,10 @@
       if (action === "print") await printMessage(ref, api.getPrintMessage, printDocument);
       else {
         const path = await api.exportMessage(ref);
-        if (path) toasts.success(tr(`Saved to ${path}`, `Guardado en ${path}`));
+        if (path) toasts.success(t("mail.reader.attachmentSaved", { path }));
       }
     } catch (e) {
-      toasts.error(tr(`Could not ${action === "print" ? "print" : "export"} message: ${userMessage(e)}`, `No se pudo ${action === "print" ? "imprimir" : "exportar"} el mensaje: ${userMessage(e)}`));
+      toasts.error(t(action === "print" ? "reader.printFailed" : "reader.exportFailed", { reason: userMessage(e) }));
     } finally { actionBusy = false; }
   }
 
@@ -179,52 +179,52 @@
   }
 </script>
 
-<section class="reader" aria-label={tr("Message", "Mensaje")}>
+<section class="reader" aria-label={t("reader.section")}>
   {#if mail.reader.openKey === null}
     <!-- No toolbar without a message: this strip keeps the top edge a title bar (drag, double-click maximize). -->
     <div class="drag-strip" data-tauri-drag-region></div>
     <div class="empty">
       <Icon name="mail" size={28} />
-      <p>{tr("Select a message to read it.", "Selecciona un mensaje para leerlo.")}</p>
-      <ul class="keys" aria-label={tr("Keyboard shortcuts", "Atajos de teclado")}>
-        <li><kbd>J</kbd> <kbd>K</kbd> {tr("move", "mover")}</li>
-        <li><kbd>Enter</kbd> {tr("open", "abrir")}</li>
-        <li><kbd>Ctrl</kbd>+<kbd>N</kbd> {tr("compose", "redactar")}</li>
-        <li><kbd>Ctrl</kbd>+<kbd>K</kbd> {tr("search", "buscar")}</li>
-        <li><kbd>?</kbd> {tr("all shortcuts", "todos los atajos")}</li>
+      <p>{t("reader.empty")}</p>
+      <ul class="keys" aria-label={t("reader.shortcutsLabel")}>
+        <li><kbd>J</kbd> <kbd>K</kbd> {t("reader.shortcut.move")}</li>
+        <li><kbd>Enter</kbd> {t("reader.shortcut.open")}</li>
+        <li><kbd>Ctrl</kbd>+<kbd>N</kbd> {t("reader.shortcut.compose")}</li>
+        <li><kbd>Ctrl</kbd>+<kbd>K</kbd> {t("reader.shortcut.search")}</li>
+        <li><kbd>?</kbd> {t("reader.shortcut.all")}</li>
       </ul>
     </div>
   {:else}
     {#if composing}
       <div class="toolbar cmd-slot" bind:this={cmdSlot} data-tauri-drag-region></div>
     {/if}
-    <div class="toolbar" hidden={composing} role="toolbar" aria-label={tr("Message actions", "Acciones del mensaje")} data-tauri-drag-region bind:clientWidth={barWidth}>
+    <div class="toolbar" hidden={composing} role="toolbar" aria-label={t("reader.toolbar")} data-tauri-drag-region bind:clientWidth={barWidth}>
       {#if showBackToList(view.pane)}
-        <button class="tb back" type="button" title={tr("Back to list (Esc)", "Volver a la lista (Esc)")} onclick={() => mail.closeReader()}><span aria-hidden="true">←</span><span>{tr("Back", "Volver")}</span></button>
+        <button class="tb back" type="button" title={t("reader.backTitle")} onclick={() => mail.closeReader()}><span aria-hidden="true">←</span><span>{t("reader.back")}</span></button>
         <span class="sep" aria-hidden="true"></span>
       {/if}
-      <button class="tb" type="button" title={tr("Reply (Ctrl+R)", "Responder (Ctrl+R)")} disabled={!detail} onclick={() => mail.startCompose("reply")}><Icon name="reply" size={17} /><span class="lbl">{tr("Reply", "Responder")}</span></button>
+      <button class="tb" type="button" title={t("reader.replyTitle")} disabled={!detail} onclick={() => mail.startCompose("reply")}><Icon name="reply" size={17} /><span class="lbl">{t("compose.title.reply")}</span></button>
       {#if !narrowBar}
-      <button class="tb" type="button" title={tr("Reply all (Ctrl+Shift+R)", "Responder a todos (Ctrl+Shift+R)")} disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" size={17} /><span class="lbl">{tr("Reply all", "Responder a todos")}</span></button>
-      <button class="tb" type="button" title={tr("Forward (Ctrl+L)", "Reenviar (Ctrl+L)")} disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" size={17} /><span class="lbl">{tr("Forward", "Reenviar")}</span></button>
+      <button class="tb" type="button" title={t("reader.replyAllTitle")} disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" size={17} /><span class="lbl">{t("compose.title.replyAll")}</span></button>
+      <button class="tb" type="button" title={t("reader.forwardTitle")} disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" size={17} /><span class="lbl">{t("compose.title.forward")}</span></button>
       {/if}
       <span class="sep" aria-hidden="true"></span>
-      <button type="button" title={tr("Mark", "Marcar")} class={["tb", summary?.flagged && "active"]} aria-haspopup="menu" disabled={!summary} onclick={(e) => openMenu(e, tr("Mark", "Marcar"), markItems)}><Icon name="star" size={17} filled={!!summary?.flagged} /><span class="lbl">{tr("Mark", "Marcar")}</span></button>
+      <button type="button" title={t("reader.mark")} class={["tb", summary?.flagged && "active"]} aria-haspopup="menu" disabled={!summary} onclick={(e) => openMenu(e, t("reader.mark"), markItems)}><Icon name="star" size={17} filled={!!summary?.flagged} /><span class="lbl">{t("reader.mark")}</span></button>
       {#if !narrowBar}
-      <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.selection.batchBusy || mail.selection.specialBusy} onclick={() => mail.reader.openKey !== null && mail.moveToSpecial("archive", [mail.reader.openKey])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
+      <button class="tb" type="button" title={t("common.archive")} disabled={!summary || mail.selection.batchBusy || mail.selection.specialBusy} onclick={() => mail.reader.openKey !== null && mail.moveToSpecial("archive", [mail.reader.openKey])}><Icon name="archive" size={17} /><span class="lbl">{t("common.archive")}</span></button>
       {/if}
-      <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
-      <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.reader.openKey !== null && mail.requestDelete([mail.reader.openKey])}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
+      <button class="tb" type="button" title={t("reader.moveToFolder")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{t("common.move")}</span></button>
+      <button class="tb danger" type="button" title={t("common.deleteShortcut")} disabled={!summary} onclick={() => mail.reader.openKey !== null && mail.requestDelete([mail.reader.openKey])}><Icon name="trash" size={17} /><span class="lbl">{t("common.delete")}</span></button>
       {#if showDarkMailToggle}
-        <button class={["tb", showOriginalColours && "active"]} type="button" title={tr("Show original colours", "Mostrar colores originales")} aria-label={tr("Show original colours", "Mostrar colores originales")} aria-pressed={showOriginalColours} onclick={() => (showOriginalColours = !showOriginalColours)}><Icon name="sun" size={17} /></button>
+        <button class={["tb", showOriginalColours && "active"]} type="button" title={t("reader.originalColours")} aria-label={t("reader.originalColours")} aria-pressed={showOriginalColours} onclick={() => (showOriginalColours = !showOriginalColours)}><Icon name="sun" size={17} /></button>
       {/if}
-      <button class="tb" type="button" title={tr("More actions", "Más acciones")} aria-label={tr("More actions", "Más acciones")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, tr("More actions", "Más acciones"), moreItems)}><Icon name="more" size={17} /></button>
+      <button class="tb" type="button" title={t("common.moreActions")} aria-label={t("common.moreActions")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, t("common.moreActions"), moreItems)}><Icon name="more" size={17} /></button>
       <span class="grow" data-tauri-drag-region></span>
     </div>
 
     <div class="scroll">
       {#if mail.reader.detailLoading}
-        <div class="loading" aria-busy="true" aria-label={tr("Loading message", "Cargando mensaje")}>
+        <div class="loading" aria-busy="true" aria-label={t("reader.loading")}>
           <span class="skeleton" style:width="60%" style:height="20px"></span>
           <span class="skeleton" style:width="35%"></span>
           <span class="skeleton" style:width="25%"></span>
@@ -234,31 +234,31 @@
       {:else if mail.reader.detailError}
         <div class="error" role="alert">
           <Icon name="alert" size={22} />
-          <p class="title">{tr("Couldn’t open this message", "No se pudo abrir este mensaje")}</p>
+          <p class="title">{t("reader.openErrorTitle")}</p>
           <p class="detail">{mail.reader.detailError}</p>
-          <button class="btn" type="button" onclick={() => mail.reader.openKey !== null && mail.open(mail.reader.openKey)}>{tr("Try again", "Intentar de nuevo")}</button>
+          <button class="btn" type="button" onclick={() => mail.reader.openKey !== null && mail.open(mail.reader.openKey)}>{t("reader.tryAgain")}</button>
         </div>
       {:else if detail}
         <article>
           <!-- While replying, the original lives under the reply (collapsed), so its own header and body step aside. -->
           {#if !composing}
-          <h2 class="subject">{detail.subject || tr("(no subject)", "(sin asunto)")}</h2>
+          <h2 class="subject">{detail.subject || t("message.noSubject")}</h2>
           <div class="meta">
             <div class="from-row">
               <SenderAvatar email={detail.from[0]?.email ?? ""} verified={summary?.senderVerified ?? false} label={initials(detail.from[0])} background="hsl({avatarHue(detail.from[0])} 45% 42%)" size={40} />
               <div class="who">
                 <div class="from-line">
-                  <span class="from-name">{addressLabel(detail.from[0]) || tr("(unknown sender)", "(remitente desconocido)")}</span>
+                  <span class="from-name">{addressLabel(detail.from[0]) || t("common.unknownSender")}</span>
                   {#if detail.from[0]?.name}<span class="from-email">&lt;{detail.from[0].email}&gt;</span>{/if}
                 </div>
                 <dl class={["recipients", showAllRecipients && "all"]}>
-                  {#if detail.to.length}<dt>{tr("to", "para")}</dt><dd>{people(detail.to)}</dd>{/if}
+                  {#if detail.to.length}<dt>{t("reader.to")}</dt><dd>{people(detail.to)}</dd>{/if}
                   {#if detail.cc.length}<dt>Cc</dt><dd>{people(detail.cc)}</dd>{/if}
-                  {#if detail.replyTo.length}<dt>{tr("Reply-To", "Responder a")}</dt><dd>{people(detail.replyTo)}</dd>{/if}
+                  {#if detail.replyTo.length}<dt>{t("reader.replyTo")}</dt><dd>{people(detail.replyTo)}</dd>{/if}
                 </dl>
                 {#if detail.to.length + detail.cc.length > 2}
                   <button class="toggle" type="button" onclick={() => (showAllRecipients = !showAllRecipients)}>
-                    {showAllRecipients ? tr("Show less", "Mostrar menos") : tr("Show all recipients", "Mostrar todos los destinatarios")}
+                    {showAllRecipients ? t("common.showLess") : t("reader.showAllRecipients")}
                   </button>
                 {/if}
               </div>
@@ -279,25 +279,25 @@
 
           {#if !composing}
           {#if detail.attachments.length}
-            <ul class="attachments" aria-label={tr("Attachments", "Archivos adjuntos")}>
+            <ul class="attachments" aria-label={t("common.attachments")}>
               {#each detail.attachments as a (a.index)}
                 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- the attachment chip is a focusable group so Enter/Space open it and Shift+F10 shows its menu -->
                 <li
                   role="group"
                   aria-label={a.filename}
                   tabindex="0"
-                  title={tr("Double-click or use Open", "Doble clic o usa Abrir")}
+                  title={t("reader.attachmentHint")}
                   ondblclick={() => void openAtt(a)}
                   onkeydown={(e) => { if (chipKeyOpens(e)) { e.preventDefault(); void openAtt(a); } }}
                   oncontextmenu={(e) => showChipMenu(e, a)}
                 >
                   <Icon name="paperclip" size={14} />
-                  <span class="att-name" title={displayAttachmentName(a.filename)}>{displayAttachmentName(a.filename) || tr("attachment", "archivo adjunto")}</span>
+                  <span class="att-name" title={displayAttachmentName(a.filename)}>{displayAttachmentName(a.filename) || t("reader.attachmentFallback")}</span>
                   <span class="att-size num">{formatSize(a.size)}</span>
-                  <button class="icon-btn small" type="button" aria-label={tr(`Open ${a.filename}`, `Abrir ${a.filename}`)} title={tr("Open", "Abrir")} onclick={() => void openAtt(a)}>
+                  <button class="icon-btn small" type="button" aria-label={t("reader.openAttachment", { name: a.filename })} title={t("common.open")} onclick={() => void openAtt(a)}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
                   </button>
-                  <button class="icon-btn small" type="button" aria-label={tr(`Save ${a.filename}`, `Guardar ${a.filename}`)} title={tr("Save…", "Guardar…")} disabled={saving === a.index} onclick={() => void save(a)}>
+                  <button class="icon-btn small" type="button" aria-label={t("reader.saveAttachment", { name: a.filename })} title={t("common.saveEllipsis")} disabled={saving === a.index} onclick={() => void save(a)}>
                     {#if saving === a.index}<span class="spinner"></span>{:else}<Icon name="download" size={14} />{/if}
                   </button>
                 </li>
@@ -306,27 +306,27 @@
           {/if}
 
           {#if chipMenu}
-            <Menu x={chipMenu.x} y={chipMenu.y} items={chipMenu.items} label={tr("Attachment actions", "Acciones del adjunto")} onclose={() => (chipMenu = null)} />
+            <Menu x={chipMenu.x} y={chipMenu.y} items={chipMenu.items} label={t("reader.attachmentActions")} onclose={() => (chipMenu = null)} />
           {/if}
 
           {#if imagesBlocked}
             <div class="notice" role="status">
               <Icon name="imageOff" size={14} />
               {#if imagesOffered}
-                <span class="notice-text">{tr("Remote images are blocked to protect your privacy.", "Las imágenes remotas están bloqueadas para proteger tu privacidad.")}</span>
-                <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(false)}>{tr("Show images", "Mostrar imágenes")}</button>
+                <span class="notice-text">{t("reader.imagesBlocked")}</span>
+                <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(false)}>{t("common.showImages")}</button>
                 {#if senderEmail}
-                  <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(true)}>{tr(`Always show from ${senderEmail}`, `Mostrar siempre las imágenes de ${senderEmail}`)}</button>
+                  <button class="btn small" type="button" disabled={loadingImages} onclick={() => loadImages(true)}>{t("reader.alwaysShowFrom", { email: senderEmail })}</button>
                 {/if}
               {:else}
-                <span class="notice-text">{tr("Remote images are never loaded in the Junk folder.", "Las imágenes remotas nunca se cargan en la carpeta de correo no deseado.")}</span>
+                <span class="notice-text">{t("reader.imagesJunkBlocked")}</span>
               {/if}
             </div>
           {/if}
 
           <div class={["body", mailUsesLightSheet && "light-sheet"]}>
             {#if detail.html.trim() && !showOriginal && !junkImages}
-              <MessageFrame html={detail.html} title={tr(`Message body: ${detail.subject}`, `Contenido del mensaje: ${detail.subject}`)} originalColours={showOriginalColours} />
+              <MessageFrame html={detail.html} title={t("reader.bodyTitle", { subject: detail.subject })} originalColours={showOriginalColours} />
             {:else}
               <pre class="plain">{detail.text}</pre>
             {/if}

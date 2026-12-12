@@ -1,7 +1,7 @@
 <script lang="ts">
   import { isPainted } from "#lib/painted";
   import { openExternal } from "#lib/api";
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { toasts } from "#lib/toast.svelte";
   import { blocksFrameContextMenu } from "#lib/frame-menu";
   import { applyZoomAction, loadZoom, saveZoom, zoomKeyAction, zoomWheelAction, ZOOM_DEFAULT, type ZoomAction } from "#lib/reader-zoom";
@@ -114,9 +114,9 @@
   function open(href: string) {
     openExternal(href)
       .then((opened) => {
-        if (!opened) toasts.info(tr("This link type can’t be opened.", "Este tipo de enlace no se puede abrir."));
+        if (!opened) toasts.info(t("reader.linkUnsupported"));
       })
-      .catch(() => toasts.error(tr("Could not open the link.", "No se pudo abrir el enlace.")));
+      .catch(() => toasts.error(t("reader.linkOpenFailed")));
   }
 
   const gate = createLinkGate(open);

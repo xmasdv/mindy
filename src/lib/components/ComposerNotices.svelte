@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { formatSize } from "#lib/format";
-  import { QUIT_WAIT_EN, QUIT_WAIT_ES } from "#lib/pending-send";
   import { toasts } from "#lib/toast.svelte";
   import type { ComposeController } from "#lib/compose-controller.svelte";
   import Icon from "./Icon.svelte";
@@ -10,17 +9,17 @@
   let { c, inline = false }: { c: ComposeController; inline?: boolean } = $props();
 </script>
 
-{#if toasts.items.some((toast) => toast.message === tr(QUIT_WAIT_EN, QUIT_WAIT_ES))}
-  <p class="note" class:flush={inline} role="status">{tr(QUIT_WAIT_EN, QUIT_WAIT_ES)}</p>
+{#if toasts.items.some((toast) => toast.message === t("send.quitWait"))}
+  <p class="note" class:flush={inline} role="status">{t("send.quitWait")}</p>
 {/if}
 {#if c.files.length || c.forwarded.length}
-  <ul class="chips" class:flush={inline} aria-label={tr("Attachments", "Archivos adjuntos")}>
+  <ul class="chips" class:flush={inline} aria-label={t("common.attachments")}>
     {#each c.forwarded as chip (chip.index)}
       <li class="chip">
         <Icon name="paperclip" size={13} />
         <span class="chip-name" title={chip.filename}>{chip.filename}</span>
         <span class="chip-size">{formatSize(chip.size)}</span>
-        <button type="button" class="chip-x" aria-label={`${tr("Remove", "Quitar")} ${chip.filename}`} disabled={c.sending} onclick={() => void c.removeForwarded(chip.index)}><Icon name="x" size={12} /></button>
+        <button type="button" class="chip-x" aria-label={t("common.removeItem", { name: chip.filename })} disabled={c.sending} onclick={() => void c.removeForwarded(chip.index)}><Icon name="x" size={12} /></button>
       </li>
     {/each}
     {#each c.files as file (file.path)}
@@ -28,20 +27,20 @@
         <Icon name="paperclip" size={13} />
         <span class="chip-name" title={file.path}>{file.name}</span>
         <span class="chip-size">{formatSize(file.size)}</span>
-        <button type="button" class="chip-x" aria-label={`${tr("Remove", "Quitar")} ${file.name}`} disabled={c.sending} onclick={() => void c.removeFile(file.path)}><Icon name="x" size={12} /></button>
+        <button type="button" class="chip-x" aria-label={t("common.removeItem", { name: file.name })} disabled={c.sending} onclick={() => void c.removeFile(file.path)}><Icon name="x" size={12} /></button>
       </li>
     {/each}
   </ul>
 {/if}
 {#if c.overLimit}
-  <p class="note warn" class:flush={inline}><Icon name="alert" size={14} /> {tr(`Attachments total ${formatSize(c.attachmentBytes)}; the limit is 25 MB. Remove some files to send.`, `Los archivos adjuntos suman ${formatSize(c.attachmentBytes)}; el límite es 25 MB. Quita algunos archivos para enviar.`)}</p>
+  <p class="note warn" class:flush={inline}><Icon name="alert" size={14} /> {t("compose.notice.overLimit", { size: formatSize(c.attachmentBytes) })}</p>
 {/if}
 {#if c.imagesBlocked}
   <div class="note" class:flush={inline} role="status">
     <Icon name="alert" size={14} />
-    <span>{tr("Remote images in this draft are hidden. Saving is paused until you choose.", "Las imágenes remotas de este borrador están ocultas. El guardado queda en pausa hasta que elijas.")}</span>
-    <button class="btn small" type="button" onclick={() => void c.showImages()} disabled={c.imagesBusy || c.stateKey() !== c.savedKey}>{tr("Show images", "Mostrar imágenes")}</button>
-    <button class="btn small" type="button" onclick={() => c.removeImages()}>{tr("Remove images and continue", "Quitar imágenes y continuar")}</button>
+    <span>{t("compose.notice.imagesBlocked")}</span>
+    <button class="btn small" type="button" onclick={() => void c.showImages()} disabled={c.imagesBusy || c.stateKey() !== c.savedKey}>{t("common.showImages")}</button>
+    <button class="btn small" type="button" onclick={() => c.removeImages()}>{t("compose.notice.removeImages")}</button>
   </div>
 {/if}
 {#if c.error}

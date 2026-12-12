@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t, tp } from "#lib/i18n";
   import { modals } from "#lib/modal-state.svelte";
   import AddAccountDialog from "#lib/components/AddAccountDialog.svelte";
   import Composer from "#lib/components/Composer.svelte";
@@ -15,7 +15,6 @@
   import { blocksWebViewDefault, matchShortcut } from "#lib/shortcuts";
   import { keyboard } from "#lib/keyboard.svelte";
   import { keyboardRows } from "#lib/list-actions";
-  import { permanentDeleteText } from "#lib/delete-confirm";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
   import { mail } from "#lib/store.svelte";
   import { ui } from "#lib/ui.svelte";
@@ -206,7 +205,7 @@
 <svelte:window {onkeydown} bind:innerWidth={windowWidth} />
 
 {#if !mail.accounts.loaded}
-  <div class="boot" aria-busy="true" aria-label={tr("Loading Mindy", "Cargando Mindy")}></div>
+  <div class="boot" aria-busy="true" aria-label={t("shell.loading")}></div>
 {:else if !mail.accounts.items.length}
   <Welcome />
 {:else}
@@ -217,7 +216,7 @@
       class={["splitter", rail && "off"]}
       role="separator"
       aria-orientation="vertical"
-      aria-label={tr("Resize folder pane", "Cambiar el ancho del panel de carpetas")}
+      aria-label={t("shell.resizeFolders")}
       aria-valuenow={sidebarWidth}
       aria-valuemin={180}
       aria-valuemax={420}
@@ -235,7 +234,7 @@
       style:grid-column="4"
       role="separator"
       aria-orientation="vertical"
-      aria-label={tr("Resize message list", "Cambiar el ancho de la lista de mensajes")}
+      aria-label={t("shell.resizeList")}
       aria-valuenow={listWidth}
       aria-valuemin={280}
       aria-valuemax={640}
@@ -285,11 +284,12 @@
 {/if}
 
 {#if mail.pendingDeleteCounts}
-  {@const text = permanentDeleteText(mail.pendingDeleteCounts.permanent, mail.pendingDeleteCounts.moved)}
+  {@const { permanent, moved } = mail.pendingDeleteCounts}
+  {@const baseMessage = tp("delete.confirm.message", permanent)}
   <ConfirmDialog
-    title={tr(text.title.en, text.title.es)}
-    message={tr(text.message.en, text.message.es)}
-    confirmLabel={tr(text.confirm.en, text.confirm.es)}
+    title={t("delete.confirm.title")}
+    message={moved ? `${baseMessage} ${tp("delete.confirm.alsoMoved", moved)}` : baseMessage}
+    confirmLabel={t("delete.confirm.button", { count: permanent })}
     danger
     onconfirm={() => void mail.confirmDelete()}
     oncancel={() => mail.cancelDelete()}
