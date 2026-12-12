@@ -59,14 +59,6 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.66.0-noble
       options: --ipc=host
-
-  # Verify the Rust backend compiles, lints cleanly and passes tests on macOS and Linux (no installers).
-  check-unix:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,6 +79,18 @@ jobs:
             test-results/
             playwright-report/
           retention-days: 7
+
+  # Verify the Rust backend compiles, lints cleanly and passes tests on macOS and Linux (no installers).
+  check-unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Linux Tauri system libraries
         if: matrix.os == 'ubuntu-latest'
