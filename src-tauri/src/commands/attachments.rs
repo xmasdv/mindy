@@ -51,6 +51,12 @@ fn risk_prompt(risk: &Risk, locale: Locale) -> Option<(String, String, String, S
         Risk::Dangerous { ext } => {
             format!("This is a .{ext} file, a type that can run code on your computer. {trust}")
         }
+        Risk::Executable if es => {
+            format!("Este archivo tiene permisos de ejecución en tu equipo. {trust}")
+        }
+        Risk::Executable => {
+            format!("This file is marked as executable on your computer. {trust}")
+        }
     };
     let (ok, cancel) = if es {
         ("Guardar igual", "Cancelar")
@@ -144,11 +150,7 @@ async fn save_checked<C>(
 where
     C: FnOnce(Risk) -> bool + Send + 'static,
 {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let risk = attachment_safety::assess(&name);
+    let risk = attachment_safety::assess_path(path);
     if risk != Risk::Safe {
         let ok = tokio::task::spawn_blocking(move || confirm(risk))
             .await
@@ -247,6 +249,12 @@ fn stage_and_scan_for_open(
         }
     }
     let path = crate::attachment_open::stage(root, name, bytes)?;
+    if attachment_safety::assess_path(&path) != Risk::Safe {
+        let _ = std::fs::remove_file(&path);
+        return Err(AppError::BlockedAttachment(
+            crate::attachment_open::DANGEROUS_TYPE.into(),
+        ));
+    }
     enforce_scan(&path, "mail", scan, mark)?;
     Ok(path)
 }
@@ -623,7 +631,40 @@ mod tests {
             risk_prompt(&Risk::Dangerous { ext: "scr".into() }, Locale::En).unwrap();
         assert!(body.contains(".scr"));
         assert_eq!((ok.as_str(), cancel.as_str()), ("Save anyway", "Cancel"));
+        let (_, exec_en, _, _) = risk_prompt(&Risk::Executable, Locale::En).unwrap();
+        assert!(exec_en.contains("executable"));
+        let (_, exec_es, _, _) = risk_prompt(&Risk::Executable, Locale::Es419).unwrap();
+        assert!(exec_es.contains("ejecución"));
         assert!(risk_prompt(&Risk::Safe, Locale::En).is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn saving_over_an_existing_executable_file_asks_for_confirmation() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = scratch("unix-exec-save");
+        let path = dir.join("notes.txt");
+        std::fs::write(&path, b"old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let saved = save_checked(
+            &path,
+            b"new",
+            move |r| {
+                tx.send(r).unwrap();
+                false
+            },
+            scan_clean,
+            mark_ok,
+        )
+        .await
+        .unwrap();
+        assert!(!saved);
+        assert_eq!(rx.recv().unwrap(), Risk::Executable);
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
