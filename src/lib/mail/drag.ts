@@ -54,7 +54,7 @@ export function updatePointerMove(s: MailStore, pointerId: number, x: number, y:
       return false;
     }
     if (!s.selected.has(gesture.id)) s.selectRow(gesture.id, false, false);
-    s.dragRows = gesture.held.map((h) => h.id);
+    s.ui.dragRows = gesture.held.map((h) => h.id);
     gesture.dragging = true;
   }
   return true;
@@ -63,8 +63,8 @@ export function updatePointerMove(s: MailStore, pointerId: number, x: number, y:
 export function cancelGesture(s: MailStore, pointerId?: number) {
   if (pointerId !== undefined && s.gesture?.pointerId !== pointerId) return;
   s.gesture = null;
-  s.dragRows = [];
-  s.dragHover = null;
+  s.ui.dragRows = [];
+  s.ui.dragHover = null;
 }
 
 /** Every dragged row comes from this folder: dropping there would move nothing. */
@@ -75,9 +75,9 @@ function sourceIs(s: MailStore, target: { accountId: string; folder: string }) {
 
 /** Highlights the folder under the cursor when it can accept the drag. */
 export function updateDragHover(s: MailStore, target: { accountId: string; folder: string } | null) {
-  const valid = !!target && s.dragRows.length > 0 && !!s.folders[target.accountId]?.some((f) => f.selectable && f.path === target.folder) && !sourceIs(s, target);
+  const valid = !!target && s.ui.dragRows.length > 0 && !!s.folders[target.accountId]?.some((f) => f.selectable && f.path === target.folder) && !sourceIs(s, target);
   const next = valid ? target : null;
-  if (next?.accountId !== s.dragHover?.accountId || next?.folder !== s.dragHover?.folder) s.dragHover = next;
+  if (next?.accountId !== s.ui.dragHover?.accountId || next?.folder !== s.ui.dragHover?.folder) s.ui.dragHover = next;
 }
 
 export async function endPointerMove(s: MailStore, pointerId: number, target: { accountId: string; folder: string } | null) {

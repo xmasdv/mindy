@@ -29,64 +29,64 @@ function openMessage() {
 beforeEach(() => {
   resetStore(mail);
   mail.closeCompose();
-  mail.inlineCloser = null;
+  mail.composer.setInlineCloser(null);
   openMessage();
 });
 
 describe("inline reply", () => {
   it.each(["reply", "replyAll", "forward"] as const)("%s opens in the reader, not in the modal", (mode) => {
     mail.startCompose(mode);
-    expect(mail.compose?.mode).toBe(mode);
-    expect(mail.composeInline).toBe(true);
+    expect(mail.composer.draft?.mode).toBe(mode);
+    expect(mail.composer.inline).toBe(true);
   });
 
   it("a new message keeps the modal", () => {
     mail.startCompose("new");
-    expect(mail.compose?.mode).toBe("new");
-    expect(mail.composeInline).toBe(false);
+    expect(mail.composer.draft?.mode).toBe("new");
+    expect(mail.composer.inline).toBe(false);
   });
 
   it("opening in a window switches to the modal with the same draft", () => {
     mail.startCompose("reply");
-    const draft = { ...mail.compose!, subject: "Re: Plan (edited)" };
+    const draft = { ...mail.composer.draft!, subject: "Re: Plan (edited)" };
     mail.popOutCompose(draft);
-    expect(mail.composeInline).toBe(false);
-    expect(mail.compose?.subject).toBe("Re: Plan (edited)");
-    expect(mail.compose?.inReplyTo).toBe("<m@x>");
+    expect(mail.composer.inline).toBe(false);
+    expect(mail.composer.draft?.subject).toBe("Re: Plan (edited)");
+    expect(mail.composer.draft?.inReplyTo).toBe("<m@x>");
   });
 
   it("closing clears the composer and a following new message is modal again", () => {
     mail.startCompose("reply");
     mail.closeCompose();
-    expect(mail.compose).toBeNull();
-    expect(mail.composeInline).toBe(false);
+    expect(mail.composer.draft).toBeNull();
+    expect(mail.composer.inline).toBe(false);
     mail.startCompose("new");
-    expect(mail.composeInline).toBe(false);
+    expect(mail.composer.inline).toBe(false);
   });
 
   it("does not start a second composer while one is open", () => {
     mail.startCompose("reply");
-    const first = mail.compose;
+    const first = mail.composer.draft;
     mail.startCompose("forward");
-    expect(mail.compose).toBe(first);
+    expect(mail.composer.draft).toBe(first);
   });
 
   it("opening the same message keeps the inline reply; another one asks it to close first", async () => {
     mail.startCompose("reply");
     const closer = vi.fn(async () => false);
-    mail.inlineCloser = closer;
+    mail.composer.setInlineCloser(closer);
     await mail.open(rowKey(mail.messages[0]));
     expect(closer).not.toHaveBeenCalled();
     await mail.open(rowKey(mail.messages[1]));
     expect(closer).toHaveBeenCalledTimes(1);
     expect(mail.openKey).toBe(rowKey(mail.messages[0]));
-    expect(mail.compose).not.toBeNull();
+    expect(mail.composer.draft).not.toBeNull();
   });
 
   it("a resumed draft opens in the modal", () => {
     mail.startCompose("reply");
     mail.popOutCompose(emptyDraft("a"));
-    expect(mail.composeInline).toBe(false);
+    expect(mail.composer.inline).toBe(false);
   });
 });
 

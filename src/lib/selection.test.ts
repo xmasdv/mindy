@@ -107,9 +107,9 @@ describe("shared selection actions", () => {
     expect(move).not.toHaveBeenCalled();
     mail.beginPointerMove(k1, 2, 0, 0);
     expect(mail.updatePointerMove(2, 10, 0)).toBe(true);
-    expect(mail.dragRows).toEqual([k1]);
+    expect(mail.ui.dragRows).toEqual([k1]);
     mail.cancelPointerMove(2);
-    expect(mail.dragRows).toEqual([]);
+    expect(mail.ui.dragRows).toEqual([]);
     await mail.endPointerMove(2, { accountId: "a", folder: "Target" });
     expect(move).not.toHaveBeenCalled();
   });
@@ -134,7 +134,7 @@ describe("shared selection actions", () => {
     mail.updatePointerMove(1, 10, 0);
     await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
     expect(move).toHaveBeenCalledExactlyOnceWith("a", "Target", [k1]);
-    expect(mail.dragRows).toEqual([]);
+    expect(mail.ui.dragRows).toEqual([]);
   });
 
   it("ordinary click opens the row without starting a multi-selection", () => {
@@ -528,7 +528,7 @@ describe("drag from cached rows and across accounts", () => {
     const move = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
     mail.beginPointerMove(k, 1, 0, 0);
     expect(mail.updatePointerMove(1, 20, 0)).toBe(true);
-    expect(mail.dragRows).toEqual([k]);
+    expect(mail.ui.dragRows).toEqual([k]);
     await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
     expect(refresh).toHaveBeenCalledOnce();
     // The row id of the index row is the live row's: the drop moves the live message of the same generation.
@@ -577,16 +577,16 @@ describe("drag from cached rows and across accounts", () => {
     mail.messages = [live("a", "INBOX", 7, 5)];
     mail.beginPointerMove(rowKey(mail.messages[0]), 1, 0, 0);
     mail.updateDragHover({ accountId: "a", folder: "Target" });
-    expect(mail.dragHover).toBeNull(); // not dragging yet
+    expect(mail.ui.dragHover).toBeNull(); // not dragging yet
     mail.updatePointerMove(1, 20, 0);
     mail.updateDragHover({ accountId: "a", folder: "Target" });
-    expect(mail.dragHover).toEqual({ accountId: "a", folder: "Target" });
+    expect(mail.ui.dragHover).toEqual({ accountId: "a", folder: "Target" });
     mail.updateDragHover({ accountId: "a", folder: "Missing" });
-    expect(mail.dragHover).toBeNull();
+    expect(mail.ui.dragHover).toBeNull();
     mail.updateDragHover({ accountId: "b", folder: "Other" });
     mail.cancelPointerMove();
-    expect(mail.dragRows).toEqual([]);
-    expect(mail.dragHover).toBeNull();
+    expect(mail.ui.dragRows).toEqual([]);
+    expect(mail.ui.dragHover).toBeNull();
   });
 
   it("a search that replaces the list without the dragged message cancels the drag: no move API is called", async () => {
@@ -597,7 +597,7 @@ describe("drag from cached rows and across accounts", () => {
     mail.beginPointerMove(rowKey(mail.messages[0]), 1, 0, 0);
     mail.updatePointerMove(1, 20, 0);
     await mail.search("hello");
-    expect(mail.dragRows).toEqual([]);
+    expect(mail.ui.dragRows).toEqual([]);
     await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
     expect(across).not.toHaveBeenCalled();
     expect(same).not.toHaveBeenCalled();
@@ -637,9 +637,9 @@ describe("drag from cached rows and across accounts", () => {
     mail.beginPointerMove(k, 1, 0, 0);
     mail.updatePointerMove(1, 20, 0);
     mail.updateDragHover({ accountId: "a", folder: "INBOX" });
-    expect(mail.dragHover).toBeNull();
+    expect(mail.ui.dragHover).toBeNull();
     mail.updateDragHover({ accountId: "a", folder: "Target" });
-    expect(mail.dragHover).toEqual({ accountId: "a", folder: "Target" });
+    expect(mail.ui.dragHover).toEqual({ accountId: "a", folder: "Target" });
     mail.cancelPointerMove();
 
     const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
@@ -685,9 +685,9 @@ describe("drag from cached rows and across accounts", () => {
     // A refresh swaps in UID 7 of generation 6: another message, another id.
     mail.messages = [live("a", "INBOX", 7, 6)];
     expect(mail.updatePointerMove(1, 20, 0)).toBe(false);
-    expect(mail.dragRows).toEqual([]);
+    expect(mail.ui.dragRows).toEqual([]);
     mail.updateDragHover({ accountId: "a", folder: "Archive" });
-    expect(mail.dragHover).toBeNull();
+    expect(mail.ui.dragHover).toBeNull();
     await mail.endPointerMove(1, { accountId: "a", folder: "Archive" });
     expect(across).not.toHaveBeenCalled();
     expect(same).not.toHaveBeenCalled();

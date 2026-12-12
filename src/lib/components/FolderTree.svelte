@@ -131,7 +131,7 @@
         aria-expanded={hasChildren ? isOpen : undefined}
       >
         <div
-          class={["row", selectedPath === node.folder?.path && selectable && "selected", selectable && mail.dragHover?.accountId === accountId && mail.dragHover.folder === node.folder?.path && "drop-hover"]}
+          class={["row", selectedPath === node.folder?.path && selectable && "selected", selectable && mail.ui.dragHover?.accountId === accountId && mail.ui.dragHover.folder === node.folder?.path && "drop-hover"]}
           style:padding-inline-start="{8 + depth * 14}px"
           role="presentation"
           oncontextmenu={(event) => {

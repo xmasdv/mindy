@@ -23,7 +23,7 @@
     {#if mail.accountsError}
       <div class="alert" role="alert"><Icon name="alert" /> <span>{mail.accountsError}</span></div>
     {/if}
-    <button class="btn primary" type="button" onclick={() => (mail.addAccountOpen = true)}>
+    <button class="btn primary" type="button" onclick={() => mail.ui.openAddAccount()}>
       <Icon name="plus" size={15} /> {tr("Add account", "Agregar cuenta")}
     </button>
     <p class="fine">{tr("Gmail, iCloud, Yahoo, Fastmail, or any IMAP server. Passwords are kept in your system keychain.", "Gmail, iCloud, Yahoo, Fastmail o cualquier servidor IMAP. Las contraseñas se guardan en el llavero del sistema.")}</p>

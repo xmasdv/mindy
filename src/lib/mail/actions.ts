@@ -185,7 +185,7 @@ function askPermanent(s: MailStore, groups: Group[], inTrash: (g: Group) => bool
   // Only refs still on screen are asked about; a replaced list has already dropped the prompt.
   const present = groups.filter((g) => g.keys.every((key) => s.find(key)));
   const moved = present.filter((g) => !inTrash(g)).reduce((n, g) => n + g.keys.length, 0);
-  s.pending = present.length ? { groups: present, moved } : null;
+  s.ui.pending = present.length ? { groups: present, moved } : null;
 }
 
 /**
@@ -205,8 +205,8 @@ export async function requestDelete(s: MailStore, rows: string[] | null = null) 
 }
 
 export async function confirmDelete(s: MailStore) {
-  const pending = s.pending;
-  s.pending = null;
+  const pending = s.ui.pending;
+  s.ui.pending = null;
   if (!pending?.groups.length) return;
   await deleteGroups(s, pending.groups, true);
 }

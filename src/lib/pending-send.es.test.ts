@@ -29,8 +29,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.restoreAllMocks();
   resetStore(mail);
-  mail.unsent = [];
-  mail.compose = null;
+  mail.composer.reset();
   takeHandoff();
   toasts.items.splice(0);
   send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
@@ -57,11 +56,11 @@ describe("un envío en su ventana para deshacer", () => {
     await expect(pending.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
     expect(toasts.items.some((t) => t.kind === "error" && t.message.includes("No se pudo enviar el mensaje") && t.message.includes("Se abrió de nuevo"))).toBe(true);
-    expect(mail.compose).toMatchObject({ subject: "Re: Plan" });
+    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
   });
 
   it("con otro redactor abierto avisa que el mensaje se abrirá al cerrarlo", async () => {
-    mail.compose = { ...emptyDraft("a"), subject: "Otro" };
+    mail.composer.openModal({ ...emptyDraft("a"), subject: "Otro" });
     const pending = begin(input());
     pending.detach();
     pending.cancel();
@@ -69,7 +68,7 @@ describe("un envío en su ventana para deshacer", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(toasts.items.some((t) => t.message === "Un mensaje que no se envió se abrirá cuando cierres este.")).toBe(true);
     mail.closeCompose();
-    expect(mail.compose?.subject).toBe("Re: Plan");
+    expect(mail.composer.draft?.subject).toBe("Re: Plan");
   });
 
   it("un borrador con envío pendiente no se abre: 'Este mensaje se está enviando.'", async () => {
@@ -99,7 +98,7 @@ describe("un envío en su ventana para deshacer", () => {
     const pending = begin(input({ saved: draftRef(21) }));
     finish({ message: { to: [], cc: [], references: [], attachments: [], html: "", subject: "" }, bcc: [], inReplyTo: null } as never);
     await opening;
-    expect(mail.compose).toBeNull();
+    expect(mail.composer.draft).toBeNull();
     expect(toasts.items.some((t) => t.message === "Este mensaje se está enviando.")).toBe(true);
     pending.cancel();
   });
