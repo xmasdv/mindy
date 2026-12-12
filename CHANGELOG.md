@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Generated TypeScript IPC payload types directly from Rust using `ts-rs` and verified them against the backend in `cargo test`.
 - Settings no longer repeats itself: checking for updates lives only under Updates (About shows the version), remote images only under Privacy and security (with a labelled count), and the per-account mail check is one titled group named by account. The delay for marking as read appears only with “After a delay”.
 
 ### Changed

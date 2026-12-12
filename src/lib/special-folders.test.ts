@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { applyMapping, duplicateChoices, duplicateError, folderForRole, mappableFolders, missingRole, RolePromptCancelled, roleQuestion, withRole, withRolePrompt } from "./special-folders";
-import type { Folder } from "./types";
+import type { Folder, FolderRole } from "./types";
 import { typedError } from "./test-support";
 
-const folder = (path: string, role: string | null = null, selectable = true): Folder => ({ path, name: path, delimiter: "/", role, selectable });
+const folder = (path: string, role: FolderRole | null = null, selectable = true): Folder => ({ path, name: path, delimiter: "/", role, selectable });
 
 describe("missingRole", () => {
   it("reads the typed backend error and ignores everything else", () => {

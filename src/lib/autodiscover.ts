@@ -1,11 +1,6 @@
-import type { Security, ServerConfig } from "./types";
+import type { DiscoveredSettings, Security } from "./types";
 
-export interface DiscoveredSettings {
-  source: "builtin" | "autoconfig" | "guess";
-  imap: ServerConfig;
-  smtp: ServerConfig;
-  username: string;
-}
+export type { DiscoveredSettings };
 
 export type DiscoverField = "username" | "imapHost" | "imapPort" | "imapSecurity" | "smtpHost" | "smtpPort" | "smtpSecurity";
 

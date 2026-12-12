@@ -14,6 +14,7 @@ use crate::smtp::IDENTITY_HEADER;
 /// Result of replacing a draft on the server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct DraftSaved {
     /// The new draft; absent when the server did not let us identify it with certainty.
     pub draft: Option<DraftRef>,
@@ -24,6 +25,7 @@ pub struct DraftSaved {
 /// A draft opened for editing.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct DraftDetail {
     pub draft: DraftRef,
     pub message: MessageDetail,

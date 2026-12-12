@@ -35,6 +35,7 @@ pub async fn save_signature(
 /// that could not be embedded.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SavedSignature {
     #[serde(flatten)]
     signature: Signature,

@@ -2,29 +2,23 @@
 // (Rust `AppError`); `message` is an English diagnostic for logs only. This
 // file is the ONLY place user-facing error text lives.
 
+import type {
+  BackendErrorKind,
+  ImageFailure,
+  ImageFailureKind,
+  RuleProblem,
+  RuleProblemKind,
+} from "./ipc-types.generated";
 import { tr } from "./locale.svelte";
 
+export type { ImageFailure, ImageFailureKind, RuleProblem, RuleProblemKind };
+
 /**
- * Mirrors Rust `ErrorKind` (snake_case), plus `update_failed`, which only the interface raises (the
- * updater plugin runs in the webview, so its failures never cross IPC) and `unknown` for anything else.
+ * Generated from Rust `ErrorKind` (`BackendErrorKind`), plus `update_failed`, which only the
+ * interface raises (the updater plugin runs in the webview, so its failures never cross IPC)
+ * and `unknown` for anything else.
  */
-export type AppErrorKind =
-  | "stale_folder"
-  | "confirm_permanent_delete"
-  | "special_folder_missing"
-  | "timeout"
-  | "network"
-  | "auth"
-  | "invalid"
-  | "not_found"
-  | "blocked_attachment"
-  | "too_large"
-  | "refused"
-  | "host_paused"
-  | "host_unresponsive"
-  | "storage"
-  | "update_failed"
-  | "unknown";
+export type AppErrorKind = BackendErrorKind | "update_failed" | "unknown";
 
 /** A typed failure carried as data inside a result (a move of a batch, a rule problem, an image that failed, an updater error). */
 export interface ErrorReason {
@@ -32,29 +26,29 @@ export interface ErrorReason {
   detail?: string;
 }
 
-/** The kinds of rule problem (`ProblemKind` in rules.rs); a test pins this list to the backend's. */
-export const RULE_PROBLEM_KINDS = [
-  "set_flag", "no_junk_folder", "find_junk_folder", "move", "marked_deleted", "read_new",
-  "no_uid_validity", "unreadable", "no_id", "duplicate_id", "invalid",
-] as const;
-export type RuleProblemKind = (typeof RULE_PROBLEM_KINDS)[number];
-
-/** A rule problem (`Problem` in rules.rs): its kind, an optional code or folder, and the failure it came from. */
-export interface RuleProblem {
-  kind: RuleProblemKind;
-  detail?: string;
-  cause?: ErrorReason;
-}
-
 export interface AppErrorPayload extends ErrorReason {
   retryAfter?: number;
   message?: string;
 }
 
-const KINDS: ReadonlySet<string> = new Set([
-  "stale_folder", "confirm_permanent_delete", "special_folder_missing", "timeout", "network", "auth", "invalid",
-  "not_found", "blocked_attachment", "too_large", "refused", "host_paused", "host_unresponsive", "storage", "update_failed",
-]);
+const KNOWN_KINDS: Record<Exclude<AppErrorKind, "unknown">, true> = {
+  stale_folder: true,
+  confirm_permanent_delete: true,
+  special_folder_missing: true,
+  timeout: true,
+  network: true,
+  auth: true,
+  invalid: true,
+  not_found: true,
+  blocked_attachment: true,
+  too_large: true,
+  refused: true,
+  host_paused: true,
+  host_unresponsive: true,
+  storage: true,
+  update_failed: true,
+};
+const KINDS: ReadonlySet<string> = new Set(Object.keys(KNOWN_KINDS));
 
 function payload(e: unknown): AppErrorPayload | null {
   if (e && typeof e === "object" && "kind" in e && typeof (e as { kind: unknown }).kind === "string") {
@@ -198,18 +192,6 @@ export const BLOCKED_MESSAGES: Record<string, () => string> = {
   undeletable: () => tr("Blocked, and Mindy couldn't remove it. Delete it manually.", "Bloqueado, y Mindy no pudo eliminarlo. Bórralo manualmente."),
   dangerous_type: () => tr("This file type can run code, so Mindy won't open it.", "Este tipo de archivo puede ejecutar código; Mindy no lo abre."),
 };
-
-/** Why a signature image could not be embedded or optimized (`kind`; `detail` is a media type or an image count). */
-export type ImageFailureKind =
-  | "not_supported" | "content_mismatch" | "unreadable" | "dimensions" | "optimize_failed" | "malformed" | "timeout"
-  | "network" | "refused" | "too_large" | "size_limit" | "tag_too_large" | "too_many_images";
-
-/** A signature image that failed: where it was and why. */
-export interface ImageFailure {
-  url: string;
-  kind: ImageFailureKind;
-  detail?: string;
-}
 
 const IMAGE_FAILURES: Record<ImageFailureKind, (detail?: string) => string> = {
   not_supported: (d) => (d ? tr(`Images of type ${d} aren't supported.`, `No se admiten imágenes de tipo ${d}.`) : tr("That image type isn't supported.", "Ese tipo de imagen no se admite.")),

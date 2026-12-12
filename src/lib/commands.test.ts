@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import apiSource from "./api.ts?raw";
 import { API_COMMANDS, SHELL_COMMANDS } from "./commands";
-import { BLOCKED_MESSAGES, INVALID_CODES, NETWORK_MESSAGES, NOT_FOUND_MESSAGES, QUALIFIER_MESSAGES, REFUSED_MESSAGES, RULE_PROBLEM_KINDS, RULE_PROBLEMS } from "./errors";
+import { BLOCKED_MESSAGES, INVALID_CODES, NETWORK_MESSAGES, NOT_FOUND_MESSAGES, QUALIFIER_MESSAGES, REFUSED_MESSAGES } from "./errors";
 import { mockInvoke } from "./mock";
 
 const rust = import.meta.glob("../../src-tauri/src/**/*.rs", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
@@ -186,16 +186,6 @@ describe("typed error details", () => {
   });
   it("words every blocked-attachment reason in both languages", () => {
     expect(Object.keys(BLOCKED_MESSAGES).sort()).toEqual(["antivirus", "dangerous_type", "policy", "undeletable", "unverified", "windows"]);
-  });
-});
-
-describe("rule problem kinds", () => {
-  it("are worded exactly as the variants of ProblemKind in rules.rs (snake_case)", () => {
-    const block = /pub enum ProblemKind \{([\s\S]*?)\n\}/.exec(rust["../../src-tauri/src/rules.rs"])?.[1] ?? "";
-    const kinds = [...block.replace(/\/\/\/.*$/gm, "").matchAll(/^\s*([A-Z]\w*),?\s*$/gm)].map((m) => m[1].replace(/(?<!^)([A-Z])/g, "_$1").toLowerCase());
-    expect(kinds.length).toBeGreaterThan(0);
-    expect([...RULE_PROBLEM_KINDS].sort()).toEqual(kinds.sort());
-    expect(Object.keys(RULE_PROBLEMS).sort()).toEqual(kinds.filter((k) => k !== "invalid").sort());
   });
 });
 
