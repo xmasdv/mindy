@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- **Cristal** theme with a translucent Windows 11 Mica backdrop that follows the system light/dark mode and falls back cleanly to solid frosted surfaces when transparency is off or on other platforms.
+- **Cristal** theme with a translucent Windows 11 Mica backdrop that follows the system light/dark mode and falls back cleanly to solid frosted surfaces when transparency is off or on other platforms. Needs an owner check on Windows 11 before the next release.
 - **Aire** light theme with a soft grey canvas, borderless rounded white panes, dotted list separators, blue accents and orange unread indicators.
 
 ### Changed
