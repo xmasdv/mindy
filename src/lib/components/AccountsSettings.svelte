@@ -5,7 +5,7 @@
   import { accountColor } from "#lib/avatar";
   import { tr } from "#lib/locale.svelte";
   import { dropIds, reorderedIds } from "#lib/rules";
-  import { reorderItem } from "#lib/reorder";
+  import ReorderList from "./ReorderList.svelte";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import type { Account, Security } from "#lib/types";
@@ -22,9 +22,6 @@
 
   let busy = $state(false);
   let error = $state<string | null>(null);
-  let dragFrom = $state<number | null>(null);
-  let dragOver = $state<number | null>(null);
-  let listEl = $state<HTMLDivElement>();
   let menu = $state<{ account: Account; index: number; x: number; y: number } | null>(null);
   let deleting = $state<Account | null>(null);
   let editing = $state<Account | null>(null);
@@ -201,17 +198,9 @@
         <p class="hint">{tr("This order is used by the sidebar, the combined views and the account pickers. Drag an account or use its ⋯ menu to change it.", "Este orden lo usan la barra lateral, las vistas combinadas y los selectores de cuenta. Arrastra una cuenta o usa su menú ⋯ para cambiarlo.")}</p>
       {/if}
       <Card>
-       <div class="reorder" bind:this={listEl}>
-        {#each mail.accounts as account, index (account.id)}
-          <div
-            data-reorder-item
-            class={["item", mail.accounts.length > 1 && "draggable", dragFrom === index && "dragging", dragOver === index && dragFrom !== index && "over"]}
-            {@attach reorderItem(index, () => listEl, {
-              enabled: () => !busy && mail.accounts.length > 1,
-              onover: (to) => { dragOver = to; dragFrom = to === null ? null : index; },
-              onmove: (from, to) => void reorder(dropIds(mail.accounts, from, to)),
-            })}
-          >
+       <ReorderList items={mail.accounts} key={(a) => a.id} enabled={!busy} onmove={(from, to) => void reorder(dropIds(mail.accounts, from, to))}>
+        {#snippet row(account, index)}
+          <div class="item">
             <span class="swatch" style:background={accountColor(account.id)} aria-hidden="true"></span>
             <span class="text">
               <span class="name">{account.displayName}</span>
@@ -220,8 +209,8 @@
             </span>
             <button class="btn quiet icon" type="button" aria-label={tr(`Options for ${account.email}`, `Opciones de ${account.email}`)} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, account, index)}><Icon name="more" size={16} /></button>
           </div>
-        {/each}
-       </div>
+        {/snippet}
+       </ReorderList>
       </Card>
     {:else}
       <p class="hint">{tr("No accounts yet.", "Aún no hay cuentas.")}</p>
@@ -271,19 +260,6 @@
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
-  }
-  .reorder > :global(* + *) {
-    border-top: 1px solid var(--border-subtle);
-  }
-  .item.draggable {
-    cursor: grab;
-    touch-action: none;
-  }
-  .item.dragging {
-    opacity: 0.5;
-  }
-  .item.over {
-    background: var(--selection-hover);
   }
   .swatch {
     flex: none;

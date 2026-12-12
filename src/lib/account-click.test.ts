@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { mail } from "./store.svelte";
 import { resetStore } from "./test-support";
-import type { Folder } from "./types";
+import type { Account, Folder } from "./types";
 
 const folders: Folder[] = [
   { path: "Archive", name: "Archive", delimiter: "/", role: "archive", selectable: true },
@@ -30,5 +30,31 @@ describe("clicking an account in the sidebar", () => {
     await mail.clickAccount("a");
     expect(mail.expanded.a).toBe(false);
     expect(select).not.toHaveBeenCalled();
+  });
+});
+
+describe("reordering accounts", () => {
+  const account = (id: string) => ({ id, email: `${id}@x.test`, displayName: id }) as Account;
+
+  beforeEach(() => {
+    resetStore(mail);
+    vi.restoreAllMocks();
+    mail.accounts = [account("a"), account("b"), account("c")];
+  });
+
+  it("shows the new order at once, before the save answers", async () => {
+    let answer!: (v: Account[]) => void;
+    vi.spyOn(api, "reorderAccounts").mockReturnValue(new Promise((r) => (answer = r)));
+    const saving = mail.reorderAccounts(["c", "a", "b"]);
+    expect(mail.accounts.map((a) => a.id)).toEqual(["c", "a", "b"]);
+    answer([account("c"), account("a"), account("b")]);
+    await saving;
+    expect(mail.accounts.map((a) => a.id)).toEqual(["c", "a", "b"]);
+  });
+
+  it("puts the old order back when the save fails, and reports it", async () => {
+    vi.spyOn(api, "reorderAccounts").mockRejectedValue(new Error("disk full"));
+    await expect(mail.reorderAccounts(["c", "a", "b"])).rejects.toThrow("disk full");
+    expect(mail.accounts.map((a) => a.id)).toEqual(["a", "b", "c"]);
   });
 });
