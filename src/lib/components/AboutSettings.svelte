@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { onMount } from "svelte";
   import { isTauri, openExternal } from "#lib/api";
   import { GUIDE_URL, ISSUES_URL, LICENSE_URL, REPO_URL, releaseNotesUrl, resolveVersion, supportInfo } from "#lib/about";
@@ -17,9 +17,9 @@
   async function copy() {
     try {
       await navigator.clipboard.writeText(supportInfo(version, navigator));
-      toasts.success(tr("Support information copied.", "Información de soporte copiada."));
+      toasts.success(t("about.supportCopied"));
     } catch {
-      toasts.error(tr("Could not copy.", "No se pudo copiar."));
+      toasts.error(t("about.copyFailed"));
     }
   }
 </script>
@@ -27,21 +27,21 @@
 <div class="stack">
   <Card>
     <div class="brand"><Logo size={40} /><strong>Mindy</strong></div>
-    <Row label={tr("Version", "Versión")}><span>{version}</span></Row>
-    <Row label={tr("License", "Licencia")}>
+    <Row label={t("about.version")}><span>{version}</span></Row>
+    <Row label={t("about.license")}>
       <span>MIT</span>
-      <button class="btn" type="button" onclick={() => void openExternal(LICENSE_URL)}>{tr("View license", "Ver licencia")}</button>
+      <button class="btn" type="button" onclick={() => void openExternal(LICENSE_URL)}>{t("about.viewLicense")}</button>
     </Row>
   </Card>
   <Card>
-    <Row label={tr("Repository", "Repositorio")}><button class="btn" type="button" onclick={() => void openExternal(REPO_URL)}>{tr("Open", "Abrir")}</button></Row>
-    <Row label={tr("Release notes", "Notas de la versión")}><button class="btn" type="button" disabled={version === "…" || version === "preview"} onclick={() => void openExternal(releaseNotesUrl(version))}>{tr("Open", "Abrir")}</button></Row>
-    <Row label={tr("Report a problem", "Informar un problema")}><button class="btn" type="button" onclick={() => void openExternal(ISSUES_URL)}>{tr("Open", "Abrir")}</button></Row>
-    <Row label={tr("User guide", "Guía de usuario")}><button class="btn" type="button" onclick={() => void openExternal(GUIDE_URL)}>{tr("Open", "Abrir")}</button></Row>
+    <Row label={t("about.repository")}><button class="btn" type="button" onclick={() => void openExternal(REPO_URL)}>{t("common.open")}</button></Row>
+    <Row label={t("about.releaseNotes")}><button class="btn" type="button" disabled={version === "…" || version === "preview"} onclick={() => void openExternal(releaseNotesUrl(version))}>{t("common.open")}</button></Row>
+    <Row label={t("about.reportProblem")}><button class="btn" type="button" onclick={() => void openExternal(ISSUES_URL)}>{t("common.open")}</button></Row>
+    <Row label={t("about.userGuide")}><button class="btn" type="button" onclick={() => void openExternal(GUIDE_URL)}>{t("common.open")}</button></Row>
   </Card>
   <Card>
-    <Row label={tr("Support information", "Información de soporte")} hint={tr("Copies the version and operating system only. Nothing personal.", "Copia solo la versión y el sistema operativo. Nada personal.")}>
-      <button class="btn" type="button" onclick={() => void copy()}>{tr("Copy support information", "Copiar información para soporte")}</button>
+    <Row label={t("about.supportInfo")} hint={t("about.supportInfoHint")}>
+      <button class="btn" type="button" onclick={() => void copy()}>{t("about.copySupportInfo")}</button>
     </Row>
   </Card>
 </div>

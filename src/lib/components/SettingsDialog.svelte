@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t, type MessageKey } from "#lib/i18n";
   import { SETTINGS_CATEGORIES, getLastCategory, moveCategory, setLastCategory, type SettingsCategory } from "#lib/settings-nav";
   import { tick } from "svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
@@ -24,17 +24,17 @@
   // svelte-ignore state_referenced_locally -- the prop only seeds the initial category
   let current = $state<SettingsCategory>(setLastCategory(initial ?? getLastCategory()));
 
-  const META: Record<SettingsCategory, { icon: string; title: () => string; desc: () => string }> = {
-    accounts: { icon: "user", title: () => tr("Accounts", "Cuentas"), desc: () => tr("Edit, reorder, add or remove your mail accounts.", "Edita, ordena, agrega o elimina tus cuentas de correo.") },
-    general: { icon: "settings", title: () => tr("General", "General"), desc: () => tr("Startup, tray, keyboard and language.", "Inicio, bandeja, teclado e idioma.") },
-    appearance: { icon: "palette", title: () => tr("Appearance", "Apariencia"), desc: () => tr("Theme, list density and reading pane.", "Tema, densidad de la lista y panel de lectura.") },
-    reading: { icon: "mail", title: () => tr("Reading", "Lectura"), desc: () => tr("When messages are marked as read.", "Cuándo se marcan como leídos los mensajes.") },
-    notifications: { icon: "bell", title: () => tr("Notifications", "Notificaciones"), desc: () => tr("Desktop alerts for new mail.", "Avisos de escritorio para correo nuevo.") },
-    composing: { icon: "compose", title: () => tr("Composing", "Redacción"), desc: () => tr("Signatures and sender identities.", "Firmas e identidades de remitente.") },
-    rules: { icon: "move", title: () => tr("Rules", "Reglas"), desc: () => tr("Sort incoming mail automatically. Rules only run while Mindy is open.", "Ordena el correo entrante automáticamente. Las reglas solo se ejecutan mientras Mindy está abierto.") },
-    privacy: { icon: "lock", title: () => tr("Privacy and security", "Privacidad y seguridad"), desc: () => tr("Trusted senders and the encrypted local index.", "Remitentes de confianza e índice local cifrado.") },
-    updates: { icon: "download", title: () => tr("Updates", "Actualizaciones"), desc: () => tr("Check for and install new versions.", "Busca e instala versiones nuevas.") },
-    about: { icon: "info", title: () => tr("About", "Acerca de"), desc: () => tr("Version, license and support.", "Versión, licencia y soporte.") },
+  const META: Record<SettingsCategory, { icon: string; titleKey: MessageKey; descKey: MessageKey }> = {
+    accounts: { icon: "user", titleKey: "settings.cat.accounts", descKey: "settings.cat.accountsDesc" },
+    general: { icon: "settings", titleKey: "settings.cat.general", descKey: "settings.cat.generalDesc" },
+    appearance: { icon: "palette", titleKey: "settings.cat.appearance", descKey: "settings.cat.appearanceDesc" },
+    reading: { icon: "mail", titleKey: "settings.cat.reading", descKey: "settings.cat.readingDesc" },
+    notifications: { icon: "bell", titleKey: "settings.cat.notifications", descKey: "settings.cat.notificationsDesc" },
+    composing: { icon: "compose", titleKey: "settings.cat.composing", descKey: "settings.cat.composingDesc" },
+    rules: { icon: "move", titleKey: "settings.cat.rules", descKey: "settings.cat.rulesDesc" },
+    privacy: { icon: "lock", titleKey: "settings.cat.privacy", descKey: "settings.cat.privacyDesc" },
+    updates: { icon: "download", titleKey: "settings.cat.updates", descKey: "settings.cat.updatesDesc" },
+    about: { icon: "info", titleKey: "settings.cat.about", descKey: "settings.cat.aboutDesc" },
   };
 
   function select(next: SettingsCategory) {
@@ -54,13 +54,13 @@
 <Modal labelledby="{uid}-title" width="880px" onrequestclose={onclose}>
   <div class="dialog">
     <header>
-      <h2 id="{uid}-title">{tr("Settings", "Configuración")}</h2>
-      <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={onclose}><Icon name="x" /></button>
+      <h2 id="{uid}-title">{t("sidebar.settings")}</h2>
+      <button class="icon-btn" type="button" aria-label={t("common.close")} onclick={onclose}><Icon name="x" /></button>
     </header>
     <div class="layout">
-      <ThemedSelect class="compact-nav" variant="field" label={tr("Settings category", "Categoría de configuración")} value={current} options={SETTINGS_CATEGORIES.map((c) => ({ value: c, label: META[c].title() }))} onchange={(v) => select(v as SettingsCategory)} />
+      <ThemedSelect class="compact-nav" variant="field" label={t("settings.category")} value={current} options={SETTINGS_CATEGORIES.map((c) => ({ value: c, label: t(META[c].titleKey) }))} onchange={(v) => select(v as SettingsCategory)} />
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the nav only adds arrow-key movement between its real buttons -->
-      <nav class="nav" aria-label={tr("Settings categories", "Categorías de configuración")} onkeydown={onnavkeydown}>
+      <nav class="nav" aria-label={t("settings.categories")} onkeydown={onnavkeydown}>
         {#each SETTINGS_CATEGORIES as c (c)}
           <button
             type="button"
@@ -71,13 +71,13 @@
             onclick={() => select(c)}
           >
             <Icon name={META[c].icon} size={16} />
-            <span>{META[c].title()}</span>
+            <span>{t(META[c].titleKey)}</span>
           </button>
         {/each}
       </nav>
       <main class="pane" aria-labelledby="settings-pane-title">
-        <h3 id="settings-pane-title">{META[current].title()}</h3>
-        <p class="desc">{META[current].desc()}</p>
+        <h3 id="settings-pane-title">{t(META[current].titleKey)}</h3>
+        <p class="desc">{t(META[current].descKey)}</p>
         {#if current === "accounts"}
           <AccountsSettings />
         {:else if current === "general"}
