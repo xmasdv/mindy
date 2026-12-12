@@ -51,29 +51,29 @@ export function resetStore(mail: import("./store.svelte").MailStore) {
   mail.cancelPointerMove();
   mail.closeReader();
   mail.composer.reset();
-  mail.messages = [];
-  mail.total = 0;
-  mail.selected = new SvelteSet<string>();
-  mail.selectionAnchor = null;
-  mail.cursorKey = null;
+  mail.list.messages = [];
+  mail.list.total = 0;
+  mail.selection.selected = new SvelteSet<string>();
+  mail.selection.selectionAnchor = null;
+  mail.selection.cursorKey = null;
   mail.ui.menu = null;
   mail.ui.pending = null;
-  mail.quickFilter = "all";
-  mail.searchActive = false;
-  mail.searchQuery = "";
-  mail.listError = null;
-  mail.syncError = null;
-  mail.listValidity = null;
-  mail.unifiedCursor = null;
-  mail.unifiedFailures = [];
+  mail.selection.quickFilter = "all";
+  mail.list.searchActive = false;
+  mail.list.searchQuery = "";
+  mail.list.listError = null;
+  mail.list.syncError = null;
+  mail.list.listValidity = null;
+  mail.list.unifiedCursor = null;
+  mail.list.unifiedFailures = [];
   mail.reader.detailCache.clear();
-  mail.batchBusy = false;
-  mail.specialBusy = false;
+  mail.selection.batchBusy = false;
+  mail.selection.specialBusy = false;
 }
 
 /** Selects rows by id (the selection is always replaced as a whole). */
 export function select(mail: import("./store.svelte").MailStore, ids: string[]) {
-  mail.selected = new SvelteSet(ids);
+  mail.selection.selected = new SvelteSet(ids);
 }
 
 /** The id of a list row (a row id is its ref's key). */

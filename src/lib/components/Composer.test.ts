@@ -28,10 +28,10 @@ beforeEach(() => {
   resetStore(mail);
   mail.composer.setInlineCloser(null);
   mail.accounts = [account];
-  mail.current = { accountId: "a", folder: "INBOX" };
-  mail.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" })];
-  mail.reader.openKey = rowKey(mail.messages[0]);
-  mail.reader.openRef = refOfRow(mail.messages[0]);
+  mail.list.current = { accountId: "a", folder: "INBOX" };
+  mail.list.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" })];
+  mail.reader.openKey = rowKey(mail.list.messages[0]);
+  mail.reader.openRef = refOfRow(mail.list.messages[0]);
   mail.reader.detail = detail;
   mail.signatures = [];
   mail.signatureDefaults = {};
@@ -218,10 +218,10 @@ describe("a sent reply during its undo window", () => {
 
   it("opening another message leaves the send alone", async () => {
     const { send } = await sendInline();
-    mail.messages = [...mail.messages, live("a", "INBOX", 9, 1, { seen: true })];
+    mail.list.messages = [...mail.list.messages, live("a", "INBOX", 9, 1, { seen: true })];
     vi.spyOn(api, "getMessage").mockResolvedValue({ ...detail, uid: 9 } as never);
-    await mail.open(rowKey(mail.messages[1]));
-    expect(mail.reader.openKey).toBe(rowKey(mail.messages[1]));
+    await mail.open(rowKey(mail.list.messages[1]));
+    expect(mail.reader.openKey).toBe(rowKey(mail.list.messages[1]));
     await vi.advanceTimersByTimeAsync(5500);
     expect(send).toHaveBeenCalledTimes(1);
   });

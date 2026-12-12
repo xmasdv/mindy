@@ -23,10 +23,10 @@ const detail = {
 
 function openMessage() {
   mail.accounts = [account];
-  mail.current = { accountId: "a", folder: "INBOX" };
-  mail.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" })];
-  mail.reader.openKey = rowKey(mail.messages[0]);
-  mail.reader.openRef = refOfRow(mail.messages[0]);
+  mail.list.current = { accountId: "a", folder: "INBOX" };
+  mail.list.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" })];
+  mail.reader.openKey = rowKey(mail.list.messages[0]);
+  mail.reader.openRef = refOfRow(mail.list.messages[0]);
   mail.reader.detail = detail;
 }
 
@@ -92,8 +92,8 @@ describe("reader toolbar", () => {
 describe("selection toolbar", () => {
   it("is one row with the actions, no old select + Move button, and acts on the selection", async () => {
     const user = userEvent.setup();
-    mail.messages = [live("a", "INBOX", 1, 1), live("a", "INBOX", 2, 1)];
-    select(mail, mail.messages.map(rowKey));
+    mail.list.messages = [live("a", "INBOX", 1, 1), live("a", "INBOX", 2, 1)];
+    select(mail, mail.list.messages.map(rowKey));
     const request = vi.spyOn(mail, "requestDelete").mockImplementation(async () => {});
     const clear = vi.spyOn(mail, "clearSelection").mockImplementation(async () => {});
     render(SelectionToolbar);
@@ -110,13 +110,13 @@ describe("selection toolbar", () => {
   });
 
   it("disables the batch actions while a batch is running", () => {
-    select(mail, [rowKey(mail.messages[0])]);
-    mail.batchBusy = true;
+    select(mail, [rowKey(mail.list.messages[0])]);
+    mail.selection.batchBusy = true;
     try {
       render(SelectionToolbar);
       for (const name of ["Delete", "Mark as read", "Move to…"]) expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
     } finally {
-      mail.batchBusy = false;
+      mail.selection.batchBusy = false;
     }
   });
 });

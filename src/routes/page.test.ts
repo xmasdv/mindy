@@ -17,10 +17,10 @@ afterEach(cleanup);
 describe("the page owns the one permanent-delete confirmation", () => {
   it("shows it for the pending rows, and Cancel drops the request without deleting", async () => {
     const user = userEvent.setup();
-    mail.messages = [live("a", "Trash", 1, 1), live("a", "Trash", 2, 1)];
+    mail.list.messages = [live("a", "Trash", 1, 1), live("a", "Trash", 2, 1)];
     render(Page);
     mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
-    select(mail, mail.messages.map(rowKey));
+    select(mail, mail.list.messages.map(rowKey));
     await mail.requestDelete();
     await tick();
     const dialog = await screen.findByRole("alertdialog", { name: "Delete permanently?", hidden: true });
@@ -28,30 +28,30 @@ describe("the page owns the one permanent-delete confirmation", () => {
     expect(document.querySelectorAll("[role=alertdialog]")).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "Cancel", hidden: true }));
     expect(mail.pendingDelete).toBeNull();
-    expect(mail.messages).toHaveLength(2);
+    expect(mail.list.messages).toHaveLength(2);
   });
 
   it("the Delete key acts on the whole selection when no message is open and there is no cursor", async () => {
     const user = userEvent.setup();
-    mail.messages = [live("a", "Trash", 1, 1), live("a", "Trash", 2, 1), live("a", "Trash", 3, 1)];
+    mail.list.messages = [live("a", "Trash", 1, 1), live("a", "Trash", 2, 1), live("a", "Trash", 3, 1)];
     render(Page);
     mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
-    select(mail, mail.messages.slice(0, 2).map(rowKey));
-    mail.cursorKey = null;
+    select(mail, mail.list.messages.slice(0, 2).map(rowKey));
+    mail.selection.cursorKey = null;
     mail.reader.openKey = null;
     await user.keyboard("{Delete}");
     const dialog = await screen.findByRole("alertdialog", { name: "Delete permanently?", hidden: true });
     expect(dialog.textContent).toContain("Permanently delete 2 messages.");
-    expect(mail.pendingDelete).toEqual(mail.messages.slice(0, 2).map(rowKey));
+    expect(mail.pendingDelete).toEqual(mail.list.messages.slice(0, 2).map(rowKey));
   });
 
   it("keyboard shortcuts stay off while a Modal is open and come back when it closes", async () => {
     const user = userEvent.setup();
     mail.accounts = [{ id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account];
-    mail.messages = [live("a", "Trash", 1, 1)];
+    mail.list.messages = [live("a", "Trash", 1, 1)];
     mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     render(Page);
-    select(mail, mail.messages.map(rowKey));
+    select(mail, mail.list.messages.map(rowKey));
     await mail.requestDelete();
     const dialog = await screen.findByRole("alertdialog", { name: "Delete permanently?", hidden: true });
     await user.keyboard("{Control>}n{/Control}");

@@ -19,11 +19,11 @@ let key = "";
 describe("cached bodies and Junk", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    mail.unified = true;
-    mail.current = null;
+    mail.list.unified = true;
+    mail.list.current = null;
     resetStore(mail);
-    mail.messages = [live("a", "Spam", 1, 7, { seen: true })];
-    key = rowKey(mail.messages[0]);
+    mail.list.messages = [live("a", "Spam", 1, 7, { seen: true })];
+    key = rowKey(mail.list.messages[0]);
     mail.folders = { a: folders(null) };
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
   });

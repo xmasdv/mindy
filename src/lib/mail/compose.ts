@@ -86,7 +86,7 @@ export async function draftsChanged(s: MailStore, accountId: string) {
   const drafts = s.folders[accountId]?.find((f) => f.role === "drafts");
   if (!drafts) return;
   void s.refreshStatus(accountId, [drafts.path]);
-  if (s.current?.accountId === accountId && s.current.folder === drafts.path) await s.refresh();
+  if (s.list.current?.accountId === accountId && s.list.current.folder === drafts.path) await s.refresh();
 }
 
 export async function send(
@@ -121,7 +121,7 @@ export async function send(
   if (saved !== null) void s.draftsChanged(draft.accountId);
   // The list shows "replied" only when the server stored the flag, and only on the message that was answered.
   if (source && sent.answered === "stored") {
-    const row = s.find(refKey(source));
+    const row = s.list.find(refKey(source));
     if (row) row.answered = true;
   } else if (source && sent.answered === "failed") {
     toasts.info(tr("Sent, but the original message could not be marked as replied.", "Enviado, pero no se pudo marcar el mensaje original como respondido."));

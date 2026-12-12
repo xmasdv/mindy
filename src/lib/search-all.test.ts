@@ -56,10 +56,10 @@ const page = (messages: UnifiedPage["messages"] = [], failures: UnifiedPage["fai
 describe("store: search across accounts", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    mail.unified = false;
-    mail.unifiedView = "all";
-    mail.searchActive = false;
-    mail.searchQuery = "";
+    mail.list.unified = false;
+    mail.list.unifiedView = "all";
+    mail.list.searchActive = false;
+    mail.list.searchQuery = "";
   });
 
   it("opens the Search results view with account-tagged rows and per-account failures", async () => {
@@ -68,16 +68,16 @@ describe("store: search across accounts", () => {
     await mail.searchAll(" hola ", { ...none, unread: true }, "all");
     expect(search).toHaveBeenCalledWith("hola", { ...none, unread: true }, "all");
     expect(list).not.toHaveBeenCalled();
-    expect(mail.unified).toBe(true);
-    expect(mail.unifiedView).toBe("search");
+    expect(mail.list.unified).toBe(true);
+    expect(mail.list.unifiedView).toBe("search");
     expect(mail.unifiedTitle).toBe("Search results");
-    expect(mail.searchActive).toBe(true);
-    expect(mail.messages).toHaveLength(2);
+    expect(mail.list.searchActive).toBe(true);
+    expect(mail.list.messages).toHaveLength(2);
     // Same uid in two accounts/folders stays two distinct rows.
-    expect(new Set(mail.messages.map((m) => m.id)).size).toBe(2);
-    expect(mail.messages.every((m) => m.state === "live" && m.ref.accountId && m.ref.folder && m.ref.uidValidity === 7)).toBe(true);
-    expect(mail.unifiedFailures).toEqual([{ accountId: "c", error: "offline", kind: "network" }]);
-    expect(mail.hasMore).toBe(false);
+    expect(new Set(mail.list.messages.map((m) => m.id)).size).toBe(2);
+    expect(mail.list.messages.every((m) => m.state === "live" && m.ref.accountId && m.ref.folder && m.ref.uidValidity === 7)).toBe(true);
+    expect(mail.list.unifiedFailures).toEqual([{ accountId: "c", error: "offline", kind: "network" }]);
+    expect(mail.list.hasMore).toBe(false);
   });
 
   it("does not search without text or filters", async () => {
@@ -85,8 +85,8 @@ describe("store: search across accounts", () => {
     vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(page());
     await mail.searchAll("  ", none, "inboxes");
     expect(search).not.toHaveBeenCalled();
-    expect(mail.unifiedView).toBe("all");
-    expect(mail.searchActive).toBe(false);
+    expect(mail.list.unifiedView).toBe("all");
+    expect(mail.list.searchActive).toBe(false);
   });
 
   it("returns to All inboxes when the search is cleared", async () => {
@@ -95,8 +95,8 @@ describe("store: search across accounts", () => {
     await mail.searchAll("x", none, "inboxes");
     await mail.clearSearch();
     expect(list).toHaveBeenCalled();
-    expect(mail.unifiedView).toBe("all");
-    expect(mail.searchActive).toBe(false);
+    expect(mail.list.unifiedView).toBe("all");
+    expect(mail.list.searchActive).toBe(false);
   });
 
   it("refresh repeats the same search", async () => {
@@ -110,7 +110,7 @@ describe("store: search across accounts", () => {
   it("shows the error state when every call fails", async () => {
     vi.spyOn(api, "searchAll").mockRejectedValue(Object.assign(new Error("boom"), { kind: "timeout" }));
     await mail.searchAll("x", none, "inboxes");
-    expect(mail.listError).toBe("The server took too long to answer. Try again.");
+    expect(mail.list.listError).toBe("The server took too long to answer. Try again.");
   });
 });
 

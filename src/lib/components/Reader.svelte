@@ -23,7 +23,7 @@
   import SenderAvatar from "./SenderAvatar.svelte";
 
   const detail = $derived(mail.reader.detail);
-  const summary = $derived(mail.find(mail.reader.openKey));
+  const summary = $derived(mail.list.find(mail.reader.openKey));
   const imagesBlocked = $derived(detail?.remoteImages === "blocked");
   const openRole = $derived.by(() => {
     const loc = mail.activeLocation;
@@ -116,12 +116,12 @@
   const foldedItems = $derived.by((): MenuItem[] => narrowBar ? [
     { label: tr("Reply all", "Responder a todos"), icon: "replyAll", disabled: !detail, run: () => mail.startCompose("replyAll") },
     { label: tr("Forward", "Reenviar"), icon: "forward", disabled: !detail, run: () => mail.startCompose("forward") },
-    { label: tr("Archive", "Archivar"), icon: "archive", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.reader.openKey !== null && void mail.moveToSpecial("archive", [mail.reader.openKey]) },
+    { label: tr("Archive", "Archivar"), icon: "archive", disabled: !summary || mail.selection.batchBusy || mail.selection.specialBusy, run: () => mail.reader.openKey !== null && void mail.moveToSpecial("archive", [mail.reader.openKey]) },
   ] : []);
   const moreItems = $derived.by((): MenuItem[] => [
     ...foldedItems,
-    ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.reader.openKey !== null && void mail.reportSpam(true, [mail.reader.openKey]) }] : []),
-    ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.reader.openKey !== null && void mail.reportSpam(false, [mail.reader.openKey]) }] : []),
+    ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: !summary || mail.selection.batchBusy || mail.selection.specialBusy, run: () => mail.reader.openKey !== null && void mail.reportSpam(true, [mail.reader.openKey]) }] : []),
+    ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: !summary || mail.selection.batchBusy || mail.selection.specialBusy, run: () => mail.reader.openKey !== null && void mail.reportSpam(false, [mail.reader.openKey]) }] : []),
     { label: tr("Print / Save PDF", "Imprimir / Guardar PDF"), icon: "download", disabled: !detail || actionBusy, separator: foldedItems.length > 0, run: () => void messageAction("print") },
     { label: tr("Export .eml", "Exportar .eml"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("export") },
     { label: showOriginal ? tr("Show formatted", "Mostrar con formato") : tr("Show original", "Mostrar original"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
@@ -211,7 +211,7 @@
       <span class="sep" aria-hidden="true"></span>
       <button type="button" title={tr("Mark", "Marcar")} class={["tb", summary?.flagged && "active"]} aria-haspopup="menu" disabled={!summary} onclick={(e) => openMenu(e, tr("Mark", "Marcar"), markItems)}><Icon name="star" size={17} filled={!!summary?.flagged} /><span class="lbl">{tr("Mark", "Marcar")}</span></button>
       {#if !narrowBar}
-      <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.reader.openKey !== null && mail.moveToSpecial("archive", [mail.reader.openKey])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
+      <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.selection.batchBusy || mail.selection.specialBusy} onclick={() => mail.reader.openKey !== null && mail.moveToSpecial("archive", [mail.reader.openKey])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
       {/if}
       <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
       <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.reader.openKey !== null && mail.requestDelete([mail.reader.openKey])}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>

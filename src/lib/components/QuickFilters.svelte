@@ -9,7 +9,7 @@
 
 <div class="filters" role="group" aria-label={tr("Quick filters", "Filtros rápidos")}>
   {#each QUICK_FILTERS as f (f)}
-    <button type="button" class={["chip", mail.quickFilter === f && "on"]} aria-pressed={mail.quickFilter === f} onclick={() => mail.setQuickFilter(f)}>
+    <button type="button" class={["chip", mail.selection.quickFilter === f && "on"]} aria-pressed={mail.selection.quickFilter === f} onclick={() => mail.setQuickFilter(f)}>
       {label(f)}
     </button>
   {/each}

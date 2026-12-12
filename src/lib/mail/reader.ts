@@ -35,15 +35,15 @@ export async function open(s: MailStore, key: string) {
     if (key === s.reader.openKey) return;
     if (!(await s.composer.closeInline())) return;
   }
-  const summary = s.find(key);
+  const summary = s.list.find(key);
   if (!isActionable(summary)) return;
   const ref = summary.ref;
   if (s.folderRole(ref.accountId, ref.folder) === "drafts") {
-    s.cursorKey = key;
+    s.selection.cursorKey = key;
     await s.resumeDraft(ref);
     return;
   }
-  s.cursorKey = key;
+  s.selection.cursorKey = key;
   s.reader.openKey = key;
   s.reader.openRef = ref;
   if (!s.folders[ref.accountId] && !s.foldersLoading[ref.accountId]) void s.loadFolders(ref.accountId);
@@ -54,7 +54,7 @@ export async function open(s: MailStore, key: string) {
   // With "after N seconds" or "manually" the message stays unread for now.
   const defer = wasUnread && s.reading.mode !== "open";
   const setSeenLocal = (seen: boolean) => {
-    const m = s.find(key);
+    const m = s.list.find(key);
     if (m) m.seen = seen;
   };
   if (!defer) setSeenLocal(true); // optimistic: get_message marks read
@@ -93,7 +93,7 @@ export async function open(s: MailStore, key: string) {
     }
     s.rememberRecipients(ref.accountId, [detail]);
     s.reader.cacheDetail(detail);
-    const listed = s.find(key);
+    const listed = s.list.find(key);
     if (listed) listed.hasAttachments = detail.attachments.length > 0;
     // get_message reads with BODY[] and so marks the message seen on the server: undo that when deferring.
     const reverted = defer ? keepUnread(s, key, ref) : null;
@@ -120,7 +120,7 @@ export async function open(s: MailStore, key: string) {
  */
 export async function openRef(s: MailStore, ref: MessageRef): Promise<boolean> {
   const key = refKey(ref);
-  if (!isActionable(s.find(key))) return false;
+  if (!isActionable(s.list.find(key))) return false;
   await open(s, key);
   return s.reader.openKey === key;
 }
@@ -139,7 +139,7 @@ async function keepUnread(s: MailStore, key: string, ref: MessageRef): Promise<b
     void s.refreshStatus(ref.accountId, [ref.folder]);
     return true;
   } catch (e) {
-    const m = s.find(key);
+    const m = s.list.find(key);
     if (m) m.seen = true; // the server did mark it read
     toasts.error(tr(`Could not keep the message unread: ${userMessage(e)}`, `No se pudo mantener el mensaje como no leído: ${userMessage(e)}`));
     return false;
@@ -151,7 +151,7 @@ function scheduleRead(s: MailStore, key: string) {
   clearTimeout(s.reader.readTimer);
   if (s.reading.mode !== "delay") return;
   s.reader.readTimer = setTimeout(() => {
-    const m = s.find(key);
+    const m = s.list.find(key);
     if (s.reader.openKey === key && m && !m.seen) void s.setSeen([key], true);
   }, s.reading.seconds * 1000);
 }

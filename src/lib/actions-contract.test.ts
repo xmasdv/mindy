@@ -25,11 +25,11 @@ beforeEach(() => {
   vi.restoreAllMocks();
   locale.value = "es-419";
   resetStore(mail);
-  mail.unified = false;
-  mail.current = { accountId: "a", folder: "INBOX" };
+  mail.list.unified = false;
+  mail.list.current = { accountId: "a", folder: "INBOX" };
   mail.folders = { a: folders(), b: folders() };
-  mail.messages = [live("a", "INBOX", 1, 5, { seen: true }), live("a", "INBOX", 2, 5, { seen: false })];
-  mail.total = 2;
+  mail.list.messages = [live("a", "INBOX", 1, 5, { seen: true }), live("a", "INBOX", 2, 5, { seen: false })];
+  mail.list.total = 2;
   vi.spyOn(mail, "refreshStatus").mockResolvedValue();
   vi.spyOn(toasts, "error").mockImplementation(() => 0);
   vi.spyOn(toasts, "info").mockImplementation(() => 0);
@@ -43,15 +43,15 @@ describe("a stale folder is handled once, in the optimistic step, for every acti
   it("flag: undoes the change, reloads the list and words the refusal in Spanish", async () => {
     const load = vi.spyOn(mail, "loadList").mockResolvedValue();
     vi.spyOn(api, "setFlag").mockRejectedValue(stale());
-    await mail.setFlagged([mail.messages[0].id], true);
-    expect(mail.messages[0].flagged).toBe(false);
+    await mail.setFlagged([mail.list.messages[0].id], true);
+    expect(mail.list.messages[0].flagged).toBe(false);
     expect(load).toHaveBeenCalledOnce();
     expect(toasts.error).toHaveBeenCalledWith(`No se pudo destacar mensajes: ${ES}`);
   });
 
   it("spam, move and delete reload the list too (and each keeps its own Spanish message)", async () => {
     const load = vi.spyOn(mail, "loadList").mockResolvedValue();
-    const id = mail.messages[0].id;
+    const id = mail.list.messages[0].id;
     vi.spyOn(api, "reportSpam").mockRejectedValue(stale());
     await mail.reportSpam(true, [id]);
     expect(load).toHaveBeenCalledTimes(1);
@@ -61,14 +61,14 @@ describe("a stale folder is handled once, in the optimistic step, for every acti
     vi.spyOn(api, "deleteMessages").mockRejectedValue(stale());
     await mail.deleteRows([id]);
     expect(load).toHaveBeenCalledTimes(3);
-    expect(mail.messages).toHaveLength(2); // every action put its row back
+    expect(mail.list.messages).toHaveLength(2); // every action put its row back
     expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining(ES));
   });
 
   it("another failure does not reload the list", async () => {
     const load = vi.spyOn(mail, "loadList").mockResolvedValue();
     vi.spyOn(api, "setFlag").mockRejectedValue(typedError("network", "offline", "no_answer"));
-    await mail.setSeen([mail.messages[0].id], false);
+    await mail.setSeen([mail.list.messages[0].id], false);
     expect(load).not.toHaveBeenCalled();
     expect(toasts.error).toHaveBeenCalledWith("No se pudo marcar como no leído: El servidor no respondió. Revisa el nombre del servidor, el puerto y tu conexión.");
   });
@@ -77,10 +77,10 @@ describe("a stale folder is handled once, in the optimistic step, for every acti
 describe("toggleRead honours the selection", () => {
   it("marks a mixed selection read, and an all-read selection unread", async () => {
     const set = vi.spyOn(api, "setFlag").mockResolvedValue(null);
-    const [a, b] = mail.messages.map((m) => m.id);
+    const [a, b] = mail.list.messages.map((m) => m.id);
     await mail.toggleRead([a, b]); // one is unread: mark read
     expect(set).toHaveBeenLastCalledWith([ref("a", "INBOX", 1, 5), ref("a", "INBOX", 2, 5)], "seen", true);
-    expect(mail.messages.every((m) => m.seen)).toBe(true);
+    expect(mail.list.messages.every((m) => m.seen)).toBe(true);
     await mail.toggleRead([a, b]); // all read now: mark unread
     expect(set).toHaveBeenLastCalledWith([ref("a", "INBOX", 1, 5), ref("a", "INBOX", 2, 5)], "seen", false);
   });
@@ -88,17 +88,17 @@ describe("toggleRead honours the selection", () => {
 
 describe("a row that is not live syncs the list first, once", () => {
   it("tells the user in Spanish when the server cannot confirm it, and sends nothing", async () => {
-    mail.messages = [cachedRow("a", "INBOX", 1, 5)];
+    mail.list.messages = [cachedRow("a", "INBOX", 1, 5)];
     vi.spyOn(mail, "loadList").mockResolvedValue();
     const set = vi.spyOn(api, "setFlag").mockResolvedValue(null);
-    await mail.setSeen([mail.messages[0].id], true);
+    await mail.setSeen([mail.list.messages[0].id], true);
     expect(set).not.toHaveBeenCalled();
     expect(toasts.error).toHaveBeenCalledWith("No se pudo sincronizar la carpeta, así que no se cambió nada. Inténtalo de nuevo con conexión.");
   });
 });
 
 describe("sending a reply stores \\Answered on the source only when the server did", () => {
-  const replyDraft = (): ComposeDraft => ({ ...emptyDraft("a"), mode: "reply", source: refOfRow(mail.messages[0]) });
+  const replyDraft = (): ComposeDraft => ({ ...emptyDraft("a"), mode: "reply", source: refOfRow(mail.list.messages[0]) });
   const send = (draft: ComposeDraft) => mail.send(draft, { to: ["x@y.test"], cc: [], bcc: [] }, { html: "<p>x</p>", text: "x", attachments: [], forward: null });
 
   beforeEach(() => {
@@ -109,22 +109,22 @@ describe("sending a reply stores \\Answered on the source only when the server d
     const sent = vi.spyOn(api, "sendMessage").mockResolvedValue({ answered: "stored" });
     await send(replyDraft());
     expect(sent.mock.calls[0][0].source).toEqual(ref("a", "INBOX", 1, 5));
-    expect(mail.messages[0].answered).toBe(true);
+    expect(mail.list.messages[0].answered).toBe(true);
     expect(toasts.success).toHaveBeenCalledWith("Mensaje enviado");
   });
 
   it("does not mark the row when storing failed, and says so in Spanish", async () => {
     vi.spyOn(api, "sendMessage").mockResolvedValue({ answered: "failed" });
     await send(replyDraft());
-    expect(mail.messages[0].answered).toBe(false);
+    expect(mail.list.messages[0].answered).toBe(false);
     expect(toasts.info).toHaveBeenCalledWith("Enviado, pero no se pudo marcar el mensaje original como respondido.");
   });
 
   it("a new message or a forward sends no source and marks nothing", async () => {
     const sent = vi.spyOn(api, "sendMessage").mockResolvedValue({ answered: "none" });
-    await send({ ...emptyDraft("a"), mode: "forward", source: refOfRow(mail.messages[0]) });
+    await send({ ...emptyDraft("a"), mode: "forward", source: refOfRow(mail.list.messages[0]) });
     expect(sent.mock.calls[0][0].source).toBeNull();
-    expect(mail.messages[0].answered).toBe(false);
+    expect(mail.list.messages[0].answered).toBe(false);
   });
 });
 
@@ -152,33 +152,33 @@ describe("batch and by-name commands", () => {
 
 describe("the context menu is explicit state", () => {
   it("the keyboard request opens it anchored to the cursor row (no coordinates), the pointer with its position", () => {
-    mail.cursorKey = mail.messages[1].id;
+    mail.selection.cursorKey = mail.list.messages[1].id;
     mail.requestMoveMenu();
-    expect(mail.ui.menu).toEqual({ at: null, rows: [mail.messages[1].id] });
+    expect(mail.ui.menu).toEqual({ at: null, rows: [mail.list.messages[1].id] });
     mail.closeMenu();
-    mail.openMenu({ x: 4, y: 9 }, mail.messages[0].id);
-    expect(mail.ui.menu).toEqual({ at: { x: 4, y: 9 }, rows: [mail.messages[0].id] });
+    mail.openMenu({ x: 4, y: 9 }, mail.list.messages[0].id);
+    expect(mail.ui.menu).toEqual({ at: { x: 4, y: 9 }, rows: [mail.list.messages[0].id] });
   });
 
   it("the keyboard request opens on the selection, with no cursor or with the cursor on another row", () => {
-    const ids = mail.messages.map((m) => m.id);
+    const ids = mail.list.messages.map((m) => m.id);
     select(mail, ids.slice(1));
-    mail.cursorKey = null;
+    mail.selection.cursorKey = null;
     mail.requestMoveMenu();
     expect(mail.ui.menu).toEqual({ at: null, rows: ids.slice(1) });
     mail.closeMenu();
-    mail.cursorKey = ids[0];
+    mail.selection.cursorKey = ids[0];
     mail.requestMoveMenu();
     expect(mail.ui.menu?.rows).toEqual(ids.slice(1));
   });
 
   it("acts on the selection when the row is part of it, and never opens on a row that is not live", () => {
-    select(mail, mail.messages.map((m) => m.id));
-    mail.openMenu(null, mail.messages[0].id);
-    expect(mail.ui.menu?.rows).toEqual(mail.messages.map((m) => m.id));
+    select(mail, mail.list.messages.map((m) => m.id));
+    mail.openMenu(null, mail.list.messages[0].id);
+    expect(mail.ui.menu?.rows).toEqual(mail.list.messages.map((m) => m.id));
     mail.closeMenu();
-    mail.messages = [cachedRow("a", "INBOX", 1, 5)];
-    mail.openMenu(null, mail.messages[0].id);
+    mail.list.messages = [cachedRow("a", "INBOX", 1, 5)];
+    mail.openMenu(null, mail.list.messages[0].id);
     expect(mail.ui.menu).toBeNull();
   });
 });
