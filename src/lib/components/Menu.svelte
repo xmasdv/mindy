@@ -11,13 +11,10 @@
     run?: () => void;
     /** Opens a submenu instead of running. */
     submenu?: MenuItem[];
-    /** Shown when a submenu has no entries. */
-    emptyLabel?: string;
   }
 </script>
 
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
   import { modals } from "#lib/modal-state.svelte";
   import { createTypeahead, dismissOnOutside, isTypeaheadKey, placeInViewport } from "#lib/popup";
   import Icon from "./Icon.svelte";
@@ -30,9 +27,11 @@
     label: string;
     /** Optional minimum width in px (e.g. the width of the trigger). */
     minWidth?: number;
+    /** Shown inside a submenu that has no entries. */
+    emptyLabel?: string;
     onclose: () => void;
   }
-  let { x, y, items, label, minWidth, onclose }: Props = $props();
+  let { x, y, items, label, minWidth, emptyLabel, onclose }: Props = $props();
 
   let el = $state<HTMLDivElement>();
   let left = $state(-9999);
@@ -176,7 +175,7 @@
                 </button>
               {/if}
             {:else}
-              <div class="empty">{item.emptyLabel ?? tr("No folders", "Sin carpetas")}</div>
+              <div class="empty">{emptyLabel}</div>
             {/each}
           </div>
         {/if}

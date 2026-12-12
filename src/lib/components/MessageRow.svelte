@@ -1,0 +1,322 @@
+<script lang="ts" module>
+  /** A row id as a DOM id (a ref key holds quotes and spaces; an IDREF cannot). */
+  export const domId = (id: string) => `msg-${encodeURIComponent(id)}`;
+</script>
+
+<script lang="ts">
+  import { addressListLabel, senderLabel, formatFullDate, formatListDate } from "#lib/format";
+  import { tr } from "#lib/locale.svelte";
+  import { accountColor, avatarColor, initials } from "#lib/avatar";
+  import type { ListRow } from "#lib/types";
+  import Icon from "./Icon.svelte";
+  import SenderAvatar from "./SenderAvatar.svelte";
+
+  interface Props {
+    message: ListRow;
+    compact: boolean;
+    /** Sent and Drafts show the recipients instead of the sender. */
+    showRecipients: boolean;
+    selected: boolean;
+    cursor: boolean;
+    open: boolean;
+    /** The account chip; set only in unified views. */
+    account: { id: string; label: string; email: string } | null;
+    /** A primary-button press that starts a pointer gesture (not on a button or input). */
+    onpress: (event: PointerEvent, row: HTMLDivElement) => void;
+    /** A click that is not on the star. */
+    onchoose: (event: MouseEvent) => void;
+    oncontext: (event: MouseEvent) => void;
+    ontoggleflag: () => void;
+  }
+  let { message: m, compact, showRecipients, selected: chosen, cursor, open, account, onpress, onchoose, oncontext, ontoggleflag }: Props = $props();
+
+  const person = $derived(showRecipients ? m.to[0] : m.from[0]);
+
+  function sender() {
+    if (showRecipients) return m.to.length ? tr(`To: ${addressListLabel(m.to)}`, `Para: ${addressListLabel(m.to)}`) : tr("(no recipients)", "(sin destinatarios)");
+    return senderLabel(m.from) || tr("(No sender)", "(Sin remitente)");
+  }
+</script>
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -- keyboard is handled by the grid (aria-activedescendant); the row only adds pointer gestures -->
+<div
+  id={domId(m.id)}
+  role="row"
+  tabindex="-1"
+  aria-selected={chosen}
+  class={["row", compact && "compact", !m.seen && "unread", cursor && "cursor", open && "open"]}
+  onpointerdown={(event) => {
+    if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
+    onpress(event, event.currentTarget);
+  }}
+  ondragstart={(event) => event.preventDefault()}
+  oncontextmenu={(event) => {
+    event.preventDefault();
+    oncontext(event);
+  }}
+  onclick={(event) => {
+    // The star is a button in its own cell of this row: its click is the star's, not the row's.
+    if ((event.target as Element).closest("button")) return;
+    onchoose(event);
+  }}
+>
+  <div role="gridcell" class="cell main">
+  <span class="dot" aria-hidden="true"></span>
+  {#if !compact}
+    <SenderAvatar email={showRecipients ? "" : (person?.email ?? "")} verified={m.senderVerified} label={initials(person)} background={avatarColor(person?.email ?? "")} />
+  {/if}
+  <div class="content">
+  <div class="line1">
+    <span class="from">{sender()}</span>
+    {#if m.answered}<span class="answered" title={tr("Replied", "Respondido")}><Icon name="reply" size={12} label={tr("Replied", "Respondido")} /></span>{/if}
+    {#if account}<span class="acct" title={account.email} style:--chip={accountColor(account.id)}><span class="acct-text" aria-hidden="true">{account.label}</span><span class="sr-only">{account.email}</span></span>{/if}
+    <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
+  </div>
+  <div class="line2">
+    <span class="subject">{m.subject || tr("(no subject)", "(sin asunto)")}</span>
+  </div>
+  {#if !compact && m.preview}<div class="preview">{m.preview}</div>{/if}
+  </div>
+  {#if !m.seen}<span class="sr-only">{tr("Unread", "No leído")}</span>{/if}
+  </div>
+  <!-- The star is its own cell: a button never sits inside the cell that selects the row. -->
+  <div role="gridcell" class="cell flag">
+    <button
+      type="button"
+      tabindex="-1"
+      class={["star", m.flagged && "on"]}
+      aria-label={m.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar")}
+      aria-pressed={m.flagged}
+      onclick={ontoggleflag}
+    >
+      <Icon name="star" size={14} filled={m.flagged} />
+    </button>
+  </div>
+</div>
+
+<style>
+  .content {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .preview {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    font-size: var(--text-preview);
+    color: var(--row-muted, var(--text-secondary));
+  }
+  /* Compact: one line, no avatar or preview. */
+  .row.compact {
+    padding-block: 5px;
+  }
+  .row.compact .content {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .row.compact .line1,
+  .row.compact .line2 {
+    display: contents;
+  }
+  .row.compact .from {
+    flex: 0 0 32%;
+  }
+  .row.compact .date {
+    order: 5;
+  }
+  .row.compact .date {
+    margin-inline-end: 22px;
+  }
+  :global(.list:focus-visible) .row.cursor {
+    box-shadow: inset 0 0 0 2px var(--border-focus);
+  }
+  .row {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 0 var(--space-2);
+    padding: 8px 10px 8px 22px;
+    font-size: var(--text-body);
+    border-radius: var(--radius-row);
+    border-bottom: var(--row-separator);
+    cursor: default;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-user-drag: none;
+    touch-action: none;
+    transition: background-color var(--dur-fast) var(--ease);
+  }
+  .row :global(*) {
+    -webkit-user-drag: none;
+    user-select: none;
+  }
+  .row:hover {
+    background: var(--selection-hover);
+    border-bottom-color: transparent;
+  }
+  .row.cursor {
+    background: var(--selection-hover);
+    box-shadow: inset 0 0 0 1px var(--border-default);
+  }
+  .row.open {
+    background: var(--selection-strong-bg);
+    box-shadow: none;
+    border-bottom-color: transparent;
+    /* Text roles on a selected row; defaults equal the normal row colors (Brisa overrides the tokens). */
+    --row-text: var(--selection-strong-text);
+    --row-muted: var(--selection-strong-muted);
+    --row-dot: var(--selection-strong-dot);
+    --row-flag: var(--selection-strong-flag);
+  }
+  .row.open:hover {
+    background: var(--selection-strong-bg-hover);
+  }
+  .row.open::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--selection-strong-edge);
+  }
+  .dot {
+    position: absolute;
+    inset-inline-start: 7px;
+    top: 21px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: transparent;
+  }
+  .row.compact .dot {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .row.compact { align-items: center; }
+  .unread .dot {
+    background: var(--row-dot, var(--data-unread));
+  }
+  .line1,
+  .line2 {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .from {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--row-text, var(--text-primary));
+  }
+  .answered {
+    color: var(--row-muted, var(--text-secondary));
+    display: grid;
+  }
+  .date {
+    flex: none;
+    font-size: var(--text-sm);
+    color: var(--row-muted, var(--text-secondary));
+  }
+  .subject {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--row-muted, var(--text-secondary));
+  }
+  /* Unread uses weight without changing row geometry. */
+  .unread .from,
+  .unread .subject {
+    font-weight: 600;
+    color: var(--row-text, var(--text-primary));
+  }
+  .acct {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 96px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 7px;
+    height: 16px;
+    border-radius: 999px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 16px;
+    /* Translucent tint works on any row background (hover, selected); text mixes toward the primary text color for AA in light and dark. */
+    background: color-mix(in srgb, var(--chip) 18%, transparent);
+    color: color-mix(in srgb, var(--chip) 30%, var(--text-primary));
+    border: 1px solid color-mix(in srgb, var(--chip) 35%, transparent);
+  }
+  .acct-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row.open .acct {
+    box-shadow: var(--selection-strong-chip-ring);
+  }
+  .cell.main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: row;
+    align-items: inherit;
+    gap: 10px;
+  }
+  /* The star cell sits over the right end of the second line (or the middle of a compact row). */
+  .cell.flag {
+    position: absolute;
+    inset-inline-end: 10px;
+    top: 31px;
+  }
+  .row.compact .cell.flag {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .line2 {
+    padding-inline-end: 22px;
+  }
+  .star {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--row-muted, var(--text-secondary));
+    opacity: 0;
+    transition:
+      opacity var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  .row:hover .star,
+  .row.cursor .star,
+  .row.open .star,
+  .star.on {
+    opacity: 1;
+  }
+  .star:hover {
+    color: var(--row-flag, var(--data-flagged));
+  }
+  .star.on {
+    color: var(--row-flag, var(--data-flagged));
+  }
+</style>

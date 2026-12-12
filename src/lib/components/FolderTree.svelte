@@ -3,7 +3,7 @@
   import { tr } from "#lib/locale.svelte";
   import { createTypeahead, isTypeaheadKey } from "#lib/popup";
   import type { Folder } from "#lib/types";
-  import { mail } from "#lib/store.svelte";
+  import type { Location } from "../stores/ui.svelte";
   import Icon from "./Icon.svelte";
 
   interface Props {
@@ -14,8 +14,10 @@
     /** Unread count for a folder path; 0 hides the badge. */
     unseen?: (path: string) => number;
     onoptions?: (folder: Folder, x: number, y: number) => void;
+    /** The folder a dragged message is hovering over (highlighted as a drop target). */
+    dragHover?: Location | null;
   }
-  let { nodes, accountId, selectedPath, onselect, unseen, onoptions }: Props = $props();
+  let { nodes, accountId, selectedPath, onselect, unseen, onoptions, dragHover = null }: Props = $props();
 
   // WAI-ARIA tree: one tab stop (roving tabindex on the treeitems), arrows/Home/End/Enter/typeahead,
   // Shift+F10 or the Menu key opens the folder menu.
@@ -131,7 +133,7 @@
         aria-expanded={hasChildren ? isOpen : undefined}
       >
         <div
-          class={["row", selectedPath === node.folder?.path && selectable && "selected", selectable && mail.ui.dragHover?.accountId === accountId && mail.ui.dragHover.folder === node.folder?.path && "drop-hover"]}
+          class={["row", selectedPath === node.folder?.path && selectable && "selected", selectable && dragHover?.accountId === accountId && dragHover.folder === node.folder?.path && "drop-hover"]}
           style:padding-inline-start="{8 + depth * 14}px"
           role="presentation"
           oncontextmenu={(event) => {

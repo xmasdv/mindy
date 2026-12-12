@@ -289,6 +289,7 @@
                 onselect={(path) => mail.selectFolder(account.id, path)}
                 unseen={(path) => mail.accounts.unseenOf(account.id, path)}
                 onoptions={(folder, x, y) => (folderMenu = { account, folder, x, y })}
+                dragHover={mail.ui.dragHover}
               />
             {/if}
           </div>
