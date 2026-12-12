@@ -131,6 +131,13 @@ for (const theme of THEMES) {
       expect(clampMetrics.lineClamp).toBe("3");
       expect(clampMetrics.overflows).toBe(true);
 
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme === "dark" ? "dark" : "light");
+      const flushStyles = await page.locator(".inline-composer").evaluate((el) => {
+        const st = getComputedStyle(el);
+        return { borderWidth: st.borderTopWidth, radius: st.borderTopLeftRadius, overflowY: st.overflowY };
+      });
+      expect(flushStyles).toEqual({ borderWidth: "0px", radius: "0px", overflowY: "visible" });
+
       // Remove blinking caret from the focused editor for deterministic screenshots.
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await expect(page).toHaveScreenshot(`inline-reply-${theme}.png`);
