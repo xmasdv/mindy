@@ -133,4 +133,19 @@ describe("FolderTree keyboard navigation", () => {
     await user.click(screen.getByRole("button", { name: /^Zeta$/ }));
     expect(onselect).toHaveBeenCalledExactlyOnceWith("Zeta");
   });
+
+  it("marks the folder under a drag only when dragHover names this account and folder", () => {
+    const onselect = vi.fn();
+    const onoptions = vi.fn();
+    const hover = (dragHover: { accountId: string; folder: string } | null) => {
+      const view = render(FolderTree, { nodes: buildFolderTree(FOLDERS), accountId: "acc", selectedPath: "INBOX", onselect, onoptions, dragHover });
+      const dropHover = (name: string) => screen.getByRole("treeitem", { name }).querySelector(".row")?.classList.contains("drop-hover");
+      const result = { zeta: dropHover("Zeta"), inbox: dropHover("Inbox") };
+      view.unmount();
+      return result;
+    };
+    expect(hover(null)).toEqual({ zeta: false, inbox: false });
+    expect(hover({ accountId: "other", folder: "Zeta" })).toEqual({ zeta: false, inbox: false });
+    expect(hover({ accountId: "acc", folder: "Zeta" })).toEqual({ zeta: true, inbox: false });
+  });
 });

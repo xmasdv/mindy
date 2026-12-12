@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Search IPC responses (`MessagePage` and `UnifiedPage`) now expose optional `matches` and `complete` metadata indicating the server match count and whether the entire folder was scanned, without affecting normal folder pagination.
 - IMAP search in very large folders now scans newest-first in bounded server-side sequence windows and streams matching UIDs in bounded memory.
 - Internal: the open dialogs, row menu, delete prompt and drag feedback live in one UI store, and the composer state in its own store; components no longer write mail state fields directly (first step of #121).
+- Internal: the message list is split into a search/filter bar, a row component and the list body, `FolderTree` takes the drag hover as a prop and `Menu` takes its submenu empty label from the caller (first step of #123).
 - Internal: the open message, its body cache and the trusted senders live in a reader store, and the reader and the mail actions no longer import each other (second step of #121).
 - Internal: the list on screen and its loading state live in a list store, and the selection, cursor and quick filter in a selection store; the redundant list counters are kept apart and documented, with no change to behaviour (third step of #121).
 - Internal: the accounts, folders and preferences live in their own stores, the mail modules receive only the narrow state they use, and the main store is now a thin composition root (completes #121).
