@@ -106,6 +106,7 @@ const INVALID_MESSAGES: Record<string, () => string> = {
   password_required: () => tr("Enter the password.", "Escribe la contraseña."),
   password_again: () => tr("Enter the password again to use a different server.", "Escribe la contraseña de nuevo para usar otro servidor."),
   google_sign_in: () => tr("Google accounts sign in with Google.", "Las cuentas de Google inician sesión con Google."),
+  microsoft_sign_in: () => tr("Microsoft accounts sign in with Microsoft.", "Las cuentas de Microsoft inician sesión con Microsoft."),
   username_required: () => tr("Enter the username.", "Escribe el nombre de usuario."),
   server_host_required: () => tr("Enter the server host.", "Escribe el servidor."),
   server_port_required: () => tr("Enter the server port.", "Escribe el puerto del servidor."),

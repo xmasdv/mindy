@@ -324,12 +324,14 @@ function removeDraft(accountId: string, ref: DraftRef | null | undefined): boole
 }
 
 export async function mockInvoke(command: string, args: Args): Promise<unknown> {
-  await wait(command === "add_google_account" ? 2500 : 180 + Math.random() * 220);
+  await wait(command === "add_google_account" || command === "add_microsoft_account" ? 2500 : 180 + Math.random() * 220);
   switch (command) {
     case "list_accounts":
       return accounts;
     case "google_sign_in_available":
       return true;
+    case "microsoft_sign_in_available":
+      return false;
     case "discover_mail_settings": {
       const domain = String(args.email ?? "").split("@").pop()?.toLowerCase() ?? "";
       if (domain !== "gmail.com") return null;
@@ -365,6 +367,20 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         imap: { host: "imap.gmail.com", port: 993, security: "tls" },
         smtp: { host: "smtp.gmail.com", port: 465, security: "tls" },
         auth: "google-oauth",
+      };
+      accounts.push(account);
+      return account;
+    }
+    case "add_microsoft_account": {
+      const email = (args.loginHint as string | null) ?? "someone@outlook.com";
+      const account: Account = {
+        id: `microsoft-${Date.now()}`,
+        displayName: email.split("@")[0],
+        email,
+        username: email,
+        imap: { host: "outlook.office365.com", port: 993, security: "tls" },
+        smtp: { host: "smtp-mail.outlook.com", port: 587, security: "starttls" },
+        auth: "microsoft-oauth",
       };
       accounts.push(account);
       return account;

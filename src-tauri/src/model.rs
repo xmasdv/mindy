@@ -43,6 +43,8 @@ pub enum AuthMethod {
     Password,
     /// Google OAuth 2.0; the refresh token is stored in the OS credential store.
     GoogleOauth,
+    /// Microsoft OAuth 2.0; the refresh token is stored in the OS credential store.
+    MicrosoftOauth,
 }
 
 /// An account's settings. This is the only data Mindy persists to disk.

@@ -141,8 +141,9 @@
   let { onclose }: { onclose: () => void } = $props();
 
   let googleAvailable = $state(false);
-  let googleWaiting = $state(false);
-  let googleError = $state<string | null>(null);
+  let microsoftAvailable = $state(false);
+  let oauthWaiting = $state<"google" | "microsoft" | null>(null);
+  let oauthError = $state<string | null>(null);
 
   let displayName = $state("");
   let email = $state("");
@@ -167,13 +168,17 @@
   let attempted = $state(false);
 
   const preset = $derived(PRESETS.find((p) => p.id === presetId) ?? PRESETS[4]);
-  const busy = $derived(submitting || googleWaiting);
+  const busy = $derived(submitting || oauthWaiting !== null);
 
   $effect(() => {
     api
       .googleSignInAvailable()
       .then((available) => (googleAvailable = available))
       .catch(() => (googleAvailable = false));
+    api
+      .microsoftSignInAvailable()
+      .then((available) => (microsoftAvailable = available))
+      .catch(() => (microsoftAvailable = false));
   });
 
   /** Exact Yahoo mail domains; a look-alike or typo never selects Yahoo's servers. */
@@ -348,17 +353,19 @@
     }
   }
 
-  async function signInWithGoogle() {
-    googleError = null;
-    googleWaiting = true;
+  async function signInWithOAuth(provider: "google" | "microsoft") {
+    oauthError = null;
+    oauthWaiting = provider;
     try {
       const hint = isValidEmail(email) ? email.trim() : undefined;
-      const account = await api.addGoogleAccount(hint);
+      const account = provider === "google"
+        ? await api.addGoogleAccount(hint)
+        : await api.addMicrosoftAccount(hint);
       await finish(account);
     } catch (e) {
-      googleError = userMessage(e);
+      oauthError = userMessage(e);
     } finally {
-      googleWaiting = false;
+      oauthWaiting = null;
     }
   }
 
@@ -384,29 +391,48 @@
     </header>
 
     <div class="body">
-      {#if googleAvailable}
-        <section class="google" aria-live="polite">
-          {#if googleWaiting}
+      {#if googleAvailable || microsoftAvailable}
+        <section class="oauth" aria-live="polite">
+          {#if oauthWaiting}
             <div class="waiting">
               <span class="spinner"></span>
               <div>
                 <strong>{tr("Complete sign-in in your browser…", "Completa el inicio de sesión en tu navegador…")}</strong>
-                <p class="hint">{tr("Mindy opened Google sign-in in your default browser. Return here when you are done.", "Mindy abrió el inicio de sesión de Google en tu navegador. Vuelve aquí cuando termines.")}</p>
+                <p class="hint">
+                  {#if oauthWaiting === "microsoft"}
+                    {tr("Mindy opened Microsoft sign-in in your default browser. Return here when you are done.", "Mindy abrió el inicio de sesión de Microsoft en tu navegador. Vuelve aquí cuando termines.")}
+                  {:else}
+                    {tr("Mindy opened Google sign-in in your default browser. Return here when you are done.", "Mindy abrió el inicio de sesión de Google en tu navegador. Vuelve aquí cuando termines.")}
+                  {/if}
+                </p>
               </div>
             </div>
           {:else}
-            <button class="btn block google-btn" type="button" onclick={signInWithGoogle} disabled={busy}>
-              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                <path fill="#4285F4" d="M22.6 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h6a5.1 5.1 0 0 1-2.2 3.4v2.8h3.6c2-1.9 3.2-4.7 3.2-8.2z" />
-                <path fill="#34A853" d="M12 23c3 0 5.5-1 7.4-2.7l-3.6-2.8c-1 .7-2.3 1.1-3.8 1.1-2.9 0-5.4-2-6.3-4.6H2v2.9A11 11 0 0 0 12 23z" />
-                <path fill="#FBBC05" d="M5.7 14c-.2-.7-.4-1.3-.4-2s.1-1.4.4-2V7.1H2A11 11 0 0 0 1 12c0 1.8.4 3.4 1.2 4.9z" />
-                <path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0 0 2 7.1L5.7 10c.9-2.6 3.4-4.6 6.3-4.6z" />
-              </svg>
-              {tr("Sign in with Google", "Iniciar sesión con Google")}
-            </button>
+            {#if googleAvailable}
+              <button class="btn block oauth-btn" type="button" onclick={() => void signInWithOAuth("google")} disabled={busy}>
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M22.6 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h6a5.1 5.1 0 0 1-2.2 3.4v2.8h3.6c2-1.9 3.2-4.7 3.2-8.2z" />
+                  <path fill="#34A853" d="M12 23c3 0 5.5-1 7.4-2.7l-3.6-2.8c-1 .7-2.3 1.1-3.8 1.1-2.9 0-5.4-2-6.3-4.6H2v2.9A11 11 0 0 0 12 23z" />
+                  <path fill="#FBBC05" d="M5.7 14c-.2-.7-.4-1.3-.4-2s.1-1.4.4-2V7.1H2A11 11 0 0 0 1 12c0 1.8.4 3.4 1.2 4.9z" />
+                  <path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0 0 2 7.1L5.7 10c.9-2.6 3.4-4.6 6.3-4.6z" />
+                </svg>
+                {tr("Sign in with Google", "Iniciar sesión con Google")}
+              </button>
+            {/if}
+            {#if microsoftAvailable}
+              <button class="btn block oauth-btn" type="button" onclick={() => void signInWithOAuth("microsoft")} disabled={busy}>
+                <svg width="16" height="16" viewBox="0 0 21 21" aria-hidden="true">
+                  <rect x="1" y="1" width="9" height="9" fill="#F25022" />
+                  <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
+                  <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
+                  <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
+                </svg>
+                {tr("Sign in with Microsoft", "Iniciar sesión con Microsoft")}
+              </button>
+            {/if}
           {/if}
-          {#if googleError}
-            <div class="alert" role="alert"><Icon name="alert" /> <span>{googleError}</span></div>
+          {#if oauthError}
+            <div class="alert" role="alert"><Icon name="alert" /> <span>{oauthError}</span></div>
           {/if}
         </section>
         <div class="divider"><span>{tr("or use IMAP with a password", "o usa IMAP con contraseña")}</span></div>
@@ -461,13 +487,28 @@
             {:else if discoverState === "failed"}{tr("Could not detect; fill in the details", "No se pudo detectar; completa los datos")}{/if}
           </span>
           {#if microsoftAccount}
-            <div class="alert" role="status">
-              <Icon name="alert" />
-              <span>{tr(
-                "Microsoft does not allow passwords in other mail apps for Outlook.com, Hotmail and Live accounts; it requires signing in with Microsoft, which Mindy does not offer yet. Until then, use Outlook on the web.",
-                "Microsoft no permite contraseñas en otras aplicaciones de correo para cuentas de Outlook.com, Hotmail y Live; exige iniciar sesión con Microsoft, algo que Mindy todavía no ofrece. Mientras tanto, usa Outlook en la web.",
-              )}</span>
-            </div>
+            {#if microsoftAvailable}
+              <div class="alert ms-action" role="status">
+                <Icon name="alert" />
+                <div>
+                  <span>{tr(
+                    "Microsoft requires signing in with Microsoft for Outlook.com, Hotmail and Live accounts.",
+                    "Microsoft exige iniciar sesión con Microsoft para cuentas de Outlook.com, Hotmail y Live.",
+                  )}</span>
+                  <button class="linklike" type="button" onclick={() => void signInWithOAuth("microsoft")} disabled={busy}>
+                    {tr("Sign in with Microsoft", "Iniciar sesión con Microsoft")}
+                  </button>
+                </div>
+              </div>
+            {:else}
+              <div class="alert" role="status">
+                <Icon name="alert" />
+                <span>{tr(
+                  "Microsoft does not allow passwords in other mail apps for Outlook.com, Hotmail and Live accounts; it requires signing in with Microsoft, which Mindy does not offer yet. Until then, use Outlook on the web.",
+                  "Microsoft no permite contraseñas en otras aplicaciones de correo para cuentas de Outlook.com, Hotmail y Live; exige iniciar sesión con Microsoft, algo que Mindy todavía no ofrece. Mientras tanto, usa Outlook en la web.",
+                )}</span>
+              </div>
+            {/if}
           {/if}
         </div>
 
@@ -596,13 +637,19 @@
     padding: var(--space-2) var(--space-6) var(--space-5);
     overflow: auto;
   }
-  .google {
+  .oauth {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
   }
-  .google-btn {
+  .oauth-btn {
     min-height: 38px;
+  }
+  .ms-action > div {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
   }
   .waiting {
     display: flex;

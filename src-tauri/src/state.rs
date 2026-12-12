@@ -15,7 +15,7 @@ use crate::host_guard::HostGuard;
 use crate::imap::{self, Credential, ImapSession};
 use crate::keychain::SecretStore;
 use crate::model::{Account, AccountUpdate, AuthMethod, Folder};
-use crate::oauth::{self, AccessToken, GoogleClient};
+use crate::oauth::{self, AccessToken, GoogleClient, MicrosoftClient};
 use crate::store::AccountStore;
 
 /// A whole connect (TCP, TLS, login) that takes longer counts as no answer.
@@ -320,10 +320,17 @@ impl AppState {
             updated.imap = update.imap.trimmed();
             updated.smtp = update.smtp.trimmed();
         } else if password.is_some() {
-            return Err(AppError::rejected(
-                invalid::GOOGLE_SIGN_IN,
-                "Google accounts sign in with Google",
-            ));
+            return match old.auth {
+                AuthMethod::GoogleOauth => Err(AppError::rejected(
+                    invalid::GOOGLE_SIGN_IN,
+                    "Google accounts sign in with Google",
+                )),
+                AuthMethod::MicrosoftOauth => Err(AppError::rejected(
+                    invalid::MICROSOFT_SIGN_IN,
+                    "Microsoft accounts sign in with Microsoft",
+                )),
+                AuthMethod::Password => unreachable!(),
+            };
         }
         crate::store::validate_update(&self.accounts().await, &updated)?;
         // Pointing an account at another server must not send the stored
@@ -488,6 +495,36 @@ impl AppState {
                             )
                         })?;
                         oauth::refresh(&GoogleClient::from_env()?, &refresh_token).await
+                    })
+                    .await?;
+                Ok(Credential::Bearer(bearer))
+            }
+            AuthMethod::MicrosoftOauth => {
+                let key = account.secret_key();
+                let account_id = account.id.clone();
+                let bearer = self
+                    .bearer(&account.id, || async move {
+                        let refresh_token = secret.ok_or_else(|| {
+                            AppError::Auth(
+                                "Microsoft sign-in expired; remove the account and add it again"
+                                    .into(),
+                            )
+                        })?;
+                        let refreshed =
+                            oauth::refresh_microsoft(&MicrosoftClient::from_env()?, &refresh_token)
+                                .await?;
+                        if let Some(rotated) = refreshed
+                            .refresh_token
+                            .filter(|next| !next.is_empty() && next != &refresh_token)
+                            && let Err(e) = self.secret_store.set(&key, &rotated)
+                        {
+                            crate::logging::log_error(
+                                &account_id,
+                                crate::logging::Stage::Credentials,
+                                &e,
+                            );
+                        }
+                        Ok(refreshed.access)
                     })
                     .await?;
                 Ok(Credential::Bearer(bearer))

@@ -76,20 +76,29 @@ pub async fn connect(account: &Account, credential: &Credential) -> AppResult<Im
         client.read_response().await?.ok_or_else(AppError::closed)?;
     }
 
-    let session = match credential {
+    authenticate(client, &account.username, credential).await
+}
+
+/// Signs in on an already-upgraded IMAP client using password `LOGIN` or
+/// `AUTHENTICATE XOAUTH2`.
+pub(super) async fn authenticate<S: super::Stream>(
+    client: Client<S>,
+    username: &str,
+    credential: &Credential,
+) -> AppResult<async_imap::Session<S>> {
+    match credential {
         Credential::Password(password) => client
-            .login(&account.username, password)
+            .login(username, password)
             .await
-            .map_err(|(e, _)| AppError::Auth(error_text(e)))?,
+            .map_err(|(e, _)| AppError::Auth(error_text(e))),
         Credential::Bearer(token) => client
             .authenticate(
                 "XOAUTH2",
-                XOAuth2(crate::oauth::xoauth2_response(&account.username, token)),
+                XOAuth2(crate::oauth::xoauth2_response(username, token)),
             )
             .await
-            .map_err(|(e, _)| AppError::Auth(error_text(e)))?,
-    };
-    Ok(session)
+            .map_err(|(e, _)| AppError::Auth(error_text(e))),
+    }
 }
 
 /// Whether the server's greeting is still unread once TLS is up: yes for
@@ -102,5 +111,51 @@ fn error_text(err: async_imap::error::Error) -> String {
     match err {
         async_imap::error::Error::No(m) | async_imap::error::Error::Bad(m) => m,
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    #[tokio::test]
+    async fn microsoft_xoauth2_authenticates_with_sasl_bearer_response() {
+        let (client_io, server_io) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server_io);
+            let mut reader = BufReader::new(read);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let (tag, cmd) = line.trim_end().split_once(' ').unwrap();
+            assert_eq!(cmd, "AUTHENTICATE XOAUTH2");
+
+            write.write_all(b"+ \r\n").await.unwrap();
+
+            let mut response = String::new();
+            reader.read_line(&mut response).await.unwrap();
+            let decoded = base64::engine::general_purpose::STANDARD
+                .decode(response.trim_end())
+                .unwrap();
+            assert_eq!(
+                String::from_utf8(decoded).unwrap(),
+                "user=ana@outlook.com\x01auth=Bearer ms-token-123\x01\x01"
+            );
+
+            write
+                .write_all(format!("{tag} OK AUTHENTICATE completed\r\n").as_bytes())
+                .await
+                .unwrap();
+        });
+
+        let _session = authenticate(
+            Client::new(client_io),
+            "ana@outlook.com",
+            &Credential::Bearer("ms-token-123".into()),
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
     }
 }

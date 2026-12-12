@@ -6,7 +6,7 @@
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
-use super::{GMAIL_IMAP_HOST, note_index};
+use super::{GMAIL_IMAP_HOST, MICROSOFT_IMAP_HOST, note_index};
 use crate::cache::CacheStore;
 use crate::compose::{self, FileAttachment};
 use crate::drafts::{self, DraftDetail, DraftSaved};
@@ -83,8 +83,10 @@ pub async fn send_message(
             crate::logging::log_error(&account.id, Stage::Send, &e);
         }
     }
-    // Gmail files sent mail itself; other servers need the copy appended.
-    if !account.imap.host.eq_ignore_ascii_case(GMAIL_IMAP_HOST) {
+    // Gmail and Outlook.com file sent mail themselves; other servers need the copy appended.
+    if !account.imap.host.eq_ignore_ascii_case(GMAIL_IMAP_HOST)
+        && !account.imap.host.eq_ignore_ascii_case(MICROSOFT_IMAP_HOST)
+    {
         let appended = state
             .with_session_once(&account.id, |s| {
                 let (raw, mapping) = (raw.clone(), account.special_folders.clone());
