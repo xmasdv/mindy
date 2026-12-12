@@ -21,12 +21,12 @@ export interface Gesture extends Press {
 
 export function beginPointerMove(s: MailStore, id: string, pointerId: number, x: number, y: number) {
   // Header-index rows may start a drag too: the drop syncs the list first (see actions.syncFirst).
-  if (s.batchBusy || !s.find(id)) return;
+  if (s.selection.batchBusy || !s.list.find(id)) return;
   cancelGesture(s);
-  const pressed = s.selected.has(id) ? [...s.selected] : [id];
+  const pressed = s.selection.selected.has(id) ? [...s.selection.selected] : [id];
   const held: Held[] = [];
   for (const rowId of pressed) {
-    const row = s.find(rowId);
+    const row = s.list.find(rowId);
     if (!row || !hasGeneration(row)) {
       held.length = 0;
       break;
@@ -49,11 +49,11 @@ export function updatePointerMove(s: MailStore, pointerId: number, x: number, y:
   if (state === "ignored" || state === "armed") return false;
   if (state === "started") {
     // The rows must still be the messages that were pressed, else nothing is dragged.
-    if (!gesture.held.length || !gesture.held.every((h) => s.find(h.id))) {
+    if (!gesture.held.length || !gesture.held.every((h) => s.list.find(h.id))) {
       cancelGesture(s);
       return false;
     }
-    if (!s.selected.has(gesture.id)) s.selectRow(gesture.id, false, false);
+    if (!s.selection.selected.has(gesture.id)) s.selectRow(gesture.id, false, false);
     s.ui.dragRows = gesture.held.map((h) => h.id);
     gesture.dragging = true;
   }
@@ -85,7 +85,7 @@ export async function endPointerMove(s: MailStore, pointerId: number, target: { 
   if (!gesture || gesture.pointerId !== pointerId) return;
   const held = gesture.held;
   cancelGesture(s, pointerId);
-  if (!gesture.dragging || !target || s.batchBusy || !held.length) return;
+  if (!gesture.dragging || !target || s.selection.batchBusy || !held.length) return;
   if (!s.folders[target.accountId]?.some((folder) => folder.selectable && folder.path === target.folder)) return;
   if (held.every((h) => h.accountId === target.accountId && h.folder === target.folder)) return;
   // moveRows resolves the pressed row ids to live refs (syncing the list first for header-index rows).

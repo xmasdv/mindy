@@ -35,16 +35,16 @@
   let options = $state({ ...defaultOptions(), scope: loadScope() });
   let filtersOpen = $state(false);
   let searchBox = $state<HTMLDivElement>();
-  const filterCount = $derived(mail.unified ? activeFilterCount(options) : mail.quickFilter === "all" ? 0 : 1);
+  const filterCount = $derived(mail.list.unified ? activeFilterCount(options) : mail.selection.quickFilter === "all" ? 0 : 1);
   const quickLabel = (f: QuickFilter) =>
     f === "all" ? tr("All", "Todos") : f === "unread" ? tr("Unread", "No leídos") : f === "flagged" ? tr("Flagged", "Destacados") : tr("With attachments", "Con adjuntos");
 
   function runSearch() {
-    if (!mail.unified) return void mail.search(query);
+    if (!mail.list.unified) return void mail.search(query);
     const filters = toFilters(options);
     if (!hasCriteria(query, filters)) {
       // Nothing to search for: leave the search results if they are open.
-      if (mail.searchActive) void mail.clearSearch();
+      if (mail.list.searchActive) void mail.clearSearch();
       return;
     }
     filtersOpen = false;
@@ -127,18 +127,18 @@
   };
   const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
   const compact = $derived(view.density === "compact");
-  const groups = $derived(groupByDate(mail.visibleMessages));
-  const filtered = $derived(mail.quickFilter !== "all");
+  const groups = $derived(groupByDate(mail.selection.visibleMessages));
+  const filtered = $derived(mail.selection.quickFilter !== "all");
 
   // ---- Context menu: acts on the selection when the clicked row is in it, else on that row ----
   // The menu target lives in the store (refs, closed when its rows leave the list).
 
   function menuItems(rows: string[]): MenuItem[] {
-    const messages = rows.map((r) => mail.find(r)).filter(isActionable);
+    const messages = rows.map((r) => mail.list.find(r)).filter(isActionable);
     const one = rows.length === 1;
     const allSeen = messages.every((m) => m.seen);
     const allFlagged = messages.every((m) => m.flagged);
-    const busy = mail.batchBusy || mail.specialBusy;
+    const busy = mail.selection.batchBusy || mail.selection.specialBusy;
     // Folders of every account, grouped by account (a heading only when there are several).
     const groups = moveGroups(mail.accounts, mail.folders);
     const targets: MenuItem[] = groups.flatMap((g): MenuItem[] => [
@@ -174,7 +174,7 @@
 
   // Keep the search box in sync when the store clears the query (folder change).
   $effect(() => {
-    if (!mail.searchActive && !mail.searchQuery) query = "";
+    if (!mail.list.searchActive && !mail.list.searchQuery) query = "";
   });
 
   // Infinite scroll: load the next page when the sentinel scrolls into view.
@@ -192,7 +192,7 @@
 
   // Keep the keyboard cursor row visible.
   $effect(() => {
-    const id = mail.cursorKey;
+    const id = mail.selection.cursorKey;
     if (id === null || !listEl) return;
     rowElement(id)?.scrollIntoView({ block: "nearest" });
   });
@@ -214,7 +214,7 @@
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      if (query || mail.searchActive) clear();
+      if (query || mail.list.searchActive) clear();
       else (event.currentTarget as HTMLInputElement).blur();
     }
   }
@@ -228,16 +228,16 @@
 
   function onListKey(event: KeyboardEvent) {
     const typing = !!(event.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]");
-    const action = listKeyAction(event, typing, mail.selected.size);
+    const action = listKeyAction(event, typing, mail.selection.selected.size);
     if (action) {
       event.preventDefault();
       if (action === "selectAll") mail.selectAllVisible();
       else mail.clearSelection();
       return;
     }
-    if (!typing && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mail.cursorKey !== null) {
+    if (!typing && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mail.selection.cursorKey !== null) {
       event.preventDefault();
-      mail.openMenu(null, mail.cursorKey);
+      mail.openMenu(null, mail.selection.cursorKey);
       return;
     }
     // Arrow keys/Enter when the list itself has focus (global j/k are handled by the page).
@@ -247,9 +247,9 @@
       // Shift extends the selection from its anchor, as Shift+click does.
       if (event.shiftKey && !typing) mail.extendSelection(delta);
       else mail.moveCursor(delta);
-    } else if (event.key === "Enter" && mail.cursorKey !== null) {
+    } else if (event.key === "Enter" && mail.selection.cursorKey !== null) {
       event.preventDefault();
-      void mail.open(mail.cursorKey);
+      void mail.open(mail.selection.cursorKey);
     }
   }
 </script>
@@ -261,12 +261,12 @@
 {/if}
 
 <section class="pane" aria-label={tr("Messages", "Mensajes")}>
-  {#if mail.selected.size}
+  {#if mail.selection.selected.size}
     <!-- The selection toolbar replaces the header in place. -->
     <SelectionToolbar />
   {:else}
     <header class="toolbar" data-tauri-drag-region>
-      <h1 class="title" data-tauri-drag-region title={mail.unified ? undefined : mail.currentAccount?.email}>{mail.unified ? mail.unifiedTitle : folder ? folderLabel(folder) : tr("Mail", "Correo")}</h1>
+      <h1 class="title" data-tauri-drag-region title={mail.list.unified ? undefined : mail.currentAccount?.email}>{mail.list.unified ? mail.unifiedTitle : folder ? folderLabel(folder) : tr("Mail", "Correo")}</h1>
       <div class="searchbox" bind:this={searchBox}>
         <div class="search">
           <Icon name="search" size={15} />
@@ -274,24 +274,24 @@
             bind:this={searchInput}
             bind:value={query}
             type="search"
-            placeholder={mail.unified ? tr("Search all", "Buscar en todo") : tr("Search", "Buscar")}
-            aria-label={mail.unified ? tr("Search all accounts (press Enter)", "Buscar en todas las cuentas (presiona Enter)") : tr("Search this folder (press Enter)", "Buscar en esta carpeta (presiona Enter)")}
+            placeholder={mail.list.unified ? tr("Search all", "Buscar en todo") : tr("Search", "Buscar")}
+            aria-label={mail.list.unified ? tr("Search all accounts (press Enter)", "Buscar en todas las cuentas (presiona Enter)") : tr("Search this folder (press Enter)", "Buscar en esta carpeta (presiona Enter)")}
             spellcheck="false"
-            disabled={!mail.current && !mail.unified}
+            disabled={!mail.list.current && !mail.list.unified}
             onkeydown={onSearchKey}
           />
-          {#if query || mail.searchActive}
+          {#if query || mail.list.searchActive}
             <button class="clear" type="button" aria-label={tr("Clear search", "Borrar búsqueda")} onclick={clear}><Icon name="x" size={14} /></button>
           {:else}
             <kbd aria-hidden="true">/</kbd>
           {/if}
         </div>
-        {#if mail.unified && filtersOpen}
+        {#if mail.list.unified && filtersOpen}
           <SearchFilters bind:options onsearch={runSearch} onreset={resetFilters} onscope={setScope} onclose={() => (filtersOpen = false)} />
-        {:else if !mail.unified && filtersOpen}
+        {:else if !mail.list.unified && filtersOpen}
           <div id="search-filters" class="quick-pop" role="dialog" aria-label={tr("Filter messages", "Filtrar mensajes")}>
             {#each QUICK_FILTERS as f (f)}
-              <button type="button" class={["pop-item", mail.quickFilter === f && "on"]} aria-pressed={mail.quickFilter === f} onclick={() => { mail.setQuickFilter(f); filtersOpen = false; }}>{quickLabel(f)}</button>
+              <button type="button" class={["pop-item", mail.selection.quickFilter === f && "on"]} aria-pressed={mail.selection.quickFilter === f} onclick={() => { mail.setQuickFilter(f); filtersOpen = false; }}>{quickLabel(f)}</button>
             {/each}
           </div>
         {/if}
@@ -311,48 +311,48 @@
       <button
         class="icon-btn"
         type="button"
-        aria-label={mail.listLoading ? tr("Syncing…", "Sincronizando…") : tr("Refresh", "Actualizar")}
-        title={mail.listLoading ? tr("Syncing…", "Sincronizando…") : tr("Refresh", "Actualizar")}
-        aria-busy={mail.listLoading ? "true" : "false"}
-        disabled={!mail.current && !mail.unified}
-        onclick={() => { if (!mail.listLoading) mail.refresh(); }}
+        aria-label={mail.list.listLoading ? tr("Syncing…", "Sincronizando…") : tr("Refresh", "Actualizar")}
+        title={mail.list.listLoading ? tr("Syncing…", "Sincronizando…") : tr("Refresh", "Actualizar")}
+        aria-busy={mail.list.listLoading ? "true" : "false"}
+        disabled={!mail.list.current && !mail.list.unified}
+        onclick={() => { if (!mail.list.listLoading) mail.refresh(); }}
       >
-        <span class={["spin-wrap", mail.listLoading && "spinning"]}><Icon name="refresh" /></span>
+        <span class={["spin-wrap", mail.list.listLoading && "spinning"]}><Icon name="refresh" /></span>
       </button>
     </header>
   {/if}
 
   <QuickFilters />
 
-  {#if mail.unified && mail.unifiedFailures.length}
+  {#if mail.list.unified && mail.list.unifiedFailures.length}
     <div class="banner warn" role="alert">
-      {tr("Couldn’t reach", "No se pudo conectar con")} {mail.unifiedFailures
+      {tr("Couldn’t reach", "No se pudo conectar con")} {mail.list.unifiedFailures
         .map((f) => accountLabel(f.accountId) || f.accountId)
-        .join(", ")}: {userMessage(mail.unifiedFailures[0])}
+        .join(", ")}: {userMessage(mail.list.unifiedFailures[0])}
       <button class="link" type="button" onclick={() => mail.refresh()}>{tr("Retry", "Reintentar")}</button>
     </div>
   {/if}
 
-  {#if mail.syncError}
+  {#if mail.list.syncError}
     <div class="banner" role="alert">
-      {tr("Could not sync with the server; showing saved headers, read-only.", "No se pudo sincronizar con el servidor; se muestran cabeceras guardadas, solo lectura.")} {mail.syncError}
+      {tr("Could not sync with the server; showing saved headers, read-only.", "No se pudo sincronizar con el servidor; se muestran cabeceras guardadas, solo lectura.")} {mail.list.syncError}
       <button class="link" type="button" onclick={() => mail.refresh()}>{tr("Retry", "Reintentar")}</button>
     </div>
   {/if}
 
-  {#if filtered && !mail.listLoading && !mail.listError && mail.messages.length}
+  {#if filtered && !mail.list.listLoading && !mail.list.listError && mail.list.messages.length}
     <div class="banner num" aria-live="polite">
-      {tr(`Showing ${mail.visibleMessages.length} of ${mail.messages.length} loaded · the filter only applies to loaded messages`, `Mostrando ${mail.visibleMessages.length} de ${mail.messages.length} cargados · el filtro solo aplica a los mensajes cargados`)}
+      {tr(`Showing ${mail.selection.visibleMessages.length} of ${mail.list.messages.length} loaded · the filter only applies to loaded messages`, `Mostrando ${mail.selection.visibleMessages.length} de ${mail.list.messages.length} cargados · el filtro solo aplica a los mensajes cargados`)}
     </div>
-  {:else if mail.searchActive && !mail.listLoading && !mail.listError}
+  {:else if mail.list.searchActive && !mail.list.listLoading && !mail.list.listError}
     <div class="banner num" role="status">
-      {#if mail.searchQuery}
-        {tr(`${mail.messages.length} ${mail.messages.length === 1 ? "result" : "results"} for “${mail.searchQuery}”`, `${mail.messages.length} ${mail.messages.length === 1 ? "resultado" : "resultados"} para “${mail.searchQuery}”`)}
+      {#if mail.list.searchQuery}
+        {tr(`${mail.list.messages.length} ${mail.list.messages.length === 1 ? "result" : "results"} for “${mail.list.searchQuery}”`, `${mail.list.messages.length} ${mail.list.messages.length === 1 ? "resultado" : "resultados"} para “${mail.list.searchQuery}”`)}
       {:else}
-        {tr(`${mail.messages.length} ${mail.messages.length === 1 ? "result" : "results"}`, `${mail.messages.length} ${mail.messages.length === 1 ? "resultado" : "resultados"}`)}
+        {tr(`${mail.list.messages.length} ${mail.list.messages.length === 1 ? "result" : "results"}`, `${mail.list.messages.length} ${mail.list.messages.length === 1 ? "resultado" : "resultados"}`)}
       {/if}
-      {mail.messages.length >= (mail.unified ? MAX_SEARCH_RESULTS : 100) ? tr(` (newest ${mail.unified ? MAX_SEARCH_RESULTS : 100})`, ` (los ${mail.unified ? MAX_SEARCH_RESULTS : 100} más recientes)`) : ""}
-      {#if mail.unified && mail.allSearch?.filters.hasAttachments}
+      {mail.list.messages.length >= (mail.list.unified ? MAX_SEARCH_RESULTS : 100) ? tr(` (newest ${mail.list.unified ? MAX_SEARCH_RESULTS : 100})`, ` (los ${mail.list.unified ? MAX_SEARCH_RESULTS : 100} más recientes)`) : ""}
+      {#if mail.list.unified && mail.list.allSearch?.filters.hasAttachments}
         · {tr("attachment filter is approximate", "el filtro de adjuntos es aproximado")}
       {/if}
     </div>
@@ -366,40 +366,40 @@
     aria-label={tr("Message list", "Lista de mensajes")}
     aria-multiselectable="true"
     tabindex="0"
-    aria-activedescendant={mail.cursorKey !== null ? domId(mail.cursorKey) : undefined}
-    aria-busy={mail.listLoading}
+    aria-activedescendant={mail.selection.cursorKey !== null ? domId(mail.selection.cursorKey) : undefined}
+    aria-busy={mail.list.listLoading}
     onkeydown={onListKey}
   >
-    {#if mail.listLoading && !mail.messages.length}
+    {#if mail.list.listLoading && !mail.list.messages.length}
       {#each Array.from({ length: 9 }, (_, i) => i) as i (i)}
         <div class="skel-row" aria-hidden="true">
           <div class="skel-line"><span class="skeleton" style:width="{38 + ((i * 17) % 30)}%"></span><span class="skeleton" style:width="44px"></span></div>
           <span class="skeleton" style:width="{55 + ((i * 23) % 35)}%"></span>
         </div>
       {/each}
-    {:else if mail.listError}
+    {:else if mail.list.listError}
       <div class="state error" role="alert">
         <Icon name="alert" size={22} />
         <p class="state-title">{tr("Couldn’t load messages", "No se pudieron cargar los mensajes")}</p>
-        <p class="state-detail">{mail.listError}</p>
+        <p class="state-detail">{mail.list.listError}</p>
         <button class="btn" type="button" onclick={() => mail.refresh()}>{tr("Try again", "Intentar de nuevo")}</button>
       </div>
-    {:else if !mail.current && !mail.unified}
+    {:else if !mail.list.current && !mail.list.unified}
       <div class="state"><p class="state-detail">{tr("Select a folder.", "Selecciona una carpeta.")}</p></div>
-    {:else if !mail.messages.length}
+    {:else if !mail.list.messages.length}
       <div class="state">
-        <Icon name={mail.searchActive ? "search" : "inbox"} size={22} />
-        <p class="state-title">{mail.searchActive ? tr("No matches", "Sin resultados") : tr("This folder is empty", "Esta carpeta está vacía")}</p>
-        {#if mail.searchActive}
+        <Icon name={mail.list.searchActive ? "search" : "inbox"} size={22} />
+        <p class="state-title">{mail.list.searchActive ? tr("No matches", "Sin resultados") : tr("This folder is empty", "Esta carpeta está vacía")}</p>
+        {#if mail.list.searchActive}
           <button class="btn" type="button" onclick={clear}>{tr("Clear search", "Borrar búsqueda")}</button>
         {/if}
       </div>
-    {:else if !mail.visibleMessages.length}
+    {:else if !mail.selection.visibleMessages.length}
       <div class="state">
         <Icon name="search" size={22} />
         <p class="state-title">{tr("No loaded messages match this filter", "Ningún mensaje cargado coincide con este filtro")}</p>
-        {#if mail.hasMore}
-          <button class="btn" type="button" disabled={mail.loadingMore} onclick={() => mail.loadMore()}>{tr("Load more", "Cargar más")}</button>
+        {#if mail.list.hasMore}
+          <button class="btn" type="button" disabled={mail.list.loadingMore} onclick={() => mail.loadMore()}>{tr("Load more", "Cargar más")}</button>
         {/if}
         <button class="btn quiet" type="button" onclick={() => mail.setQuickFilter("all")}>{tr("Show all", "Mostrar todos")}</button>
       </div>
@@ -410,14 +410,14 @@
       {#each group.items as m (m.id)}
         {@const row = m.id}
         {@const person = avatarPerson(m)}
-        {@const chosen = mail.selected.has(row)}
+        {@const chosen = mail.selection.selected.has(row)}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -- keyboard is handled by the grid (aria-activedescendant); the row only adds pointer gestures -->
         <div
           id={domId(row)}
           role="row"
           tabindex="-1"
           aria-selected={chosen}
-          class={["row", compact && "compact", !m.seen && "unread", mail.cursorKey === row && "cursor", (mail.reader.openKey === row || chosen) && "open"]}
+          class={["row", compact && "compact", !m.seen && "unread", mail.selection.cursorKey === row && "cursor", (mail.reader.openKey === row || chosen) && "open"]}
           onpointerdown={(event) => {
             if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
             suppressClick = false;
@@ -449,7 +449,7 @@
           <div class="line1">
             <span class="from">{sender(m)}</span>
             {#if m.answered}<span class="answered" title={tr("Replied", "Respondido")}><Icon name="reply" size={12} label={tr("Replied", "Respondido")} /></span>{/if}
-            {#if mail.unified}{@const account = rowAccountId(m)}<span class="acct" title={accountLabel(account)} style:--chip={accountColor(account)}><span class="acct-text" aria-hidden="true">{chipLabel(account)}</span><span class="sr-only">{accountLabel(account)}</span></span>{/if}
+            {#if mail.list.unified}{@const account = rowAccountId(m)}<span class="acct" title={accountLabel(account)} style:--chip={accountColor(account)}><span class="acct-text" aria-hidden="true">{chipLabel(account)}</span><span class="sr-only">{accountLabel(account)}</span></span>{/if}
             <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
           </div>
           <div class="line2">
@@ -477,10 +477,10 @@
       </div>
       {/each}
       <div bind:this={sentinel} class="sentinel"></div>
-      {#if mail.hasMore}
+      {#if mail.list.hasMore}
         <div class="more">
-          <button class="btn quiet" type="button" disabled={mail.loadingMore} onclick={() => mail.loadMore()}>
-            {#if mail.loadingMore}<span class="spinner"></span> {tr("Loading…", "Cargando…")}{:else}{tr("Load more", "Cargar más")}{/if}
+          <button class="btn quiet" type="button" disabled={mail.list.loadingMore} onclick={() => mail.loadMore()}>
+            {#if mail.list.loadingMore}<span class="spinner"></span> {tr("Loading…", "Cargando…")}{:else}{tr("Load more", "Cargar más")}{/if}
           </button>
         </div>
       {/if}

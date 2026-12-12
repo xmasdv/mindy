@@ -63,8 +63,8 @@ export async function refreshStatus(s: MailStore, accountId: string, paths: stri
 }
 
 async function startMailEvents(s: MailStore) {
-  if (s.unlistenMail) return;
-  s.unlistenMail = await onMailEvents({
+  if (s.list.unlistenMail) return;
+  s.list.unlistenMail = await onMailEvents({
     changed: (e) => mailChanged(s, e.accountId, e.folder),
     fresh: (e) => void s.refreshStatus(e.accountId),
     status: (e) => s.watcherStatus(e),
@@ -79,11 +79,11 @@ export function watcherStatus(s: MailStore, event: WatcherStatusEvent) {
 /** A watcher saw a change: update badges and, when it is on screen, the list. */
 export function mailChanged(s: MailStore, accountId: string, folder: string) {
   void s.refreshStatus(accountId, [folder]);
-  const visible = s.unified ? folder.toUpperCase() === "INBOX" : s.current?.accountId === accountId && s.current.folder === folder;
-  if (!visible || s.searchActive) return;
-  clearTimeout(s.refreshTimer);
+  const visible = s.list.unified ? folder.toUpperCase() === "INBOX" : s.list.current?.accountId === accountId && s.list.current.folder === folder;
+  if (!visible || s.list.searchActive) return;
+  clearTimeout(s.list.refreshTimer);
   // Several events often arrive together (EXISTS, then flags).
-  s.refreshTimer = setTimeout(() => void loadList(s, false, true), 300);
+  s.list.refreshTimer = setTimeout(() => void loadList(s, false, true), 300);
 }
 
 // ---------- Accounts ----------
@@ -192,18 +192,18 @@ export async function removeAccount(s: MailStore, accountId: string) {
   s.composer.discardFor(accountId);
   delete s.signatureDefaults[accountId];
   delete s.signatureReplyDefaults[accountId];
-  if (s.unified) {
-    if (s.accounts.length >= 2) await selectUnified(s, s.unifiedView);
+  if (s.list.unified) {
+    if (s.accounts.length >= 2) await selectUnified(s, s.list.unifiedView);
     else {
       const next = s.accounts[0];
       if (next) await expandAndOpenInbox(s, next.id);
       else {
-        s.unified = false;
+        s.list.unified = false;
         resetList(s);
       }
     }
-  } else if (s.current?.accountId === accountId) {
-    s.current = null;
+  } else if (s.list.current?.accountId === accountId) {
+    s.list.current = null;
     resetList(s);
     const next = s.accounts[0];
     if (next) await expandAndOpenInbox(s, next.id);
@@ -222,10 +222,10 @@ export async function createFolder(s: MailStore, accountId: string, name: string
 function clearChangedFolder(s: MailStore, accountId: string, folder: string, delimiter: string | null) {
   const inTree = (path: string) => path === folder || (!!delimiter && path.startsWith(folder + delimiter));
   s.reader.dropDetailsWhere((ref) => ref.accountId === accountId && inTree(ref.folder));
-  if (!s.unified && s.current?.accountId === accountId && inTree(s.current.folder)) {
-    s.current = null;
-    s.searchActive = false;
-    s.searchQuery = "";
+  if (!s.list.unified && s.list.current?.accountId === accountId && inTree(s.list.current.folder)) {
+    s.list.current = null;
+    s.list.searchActive = false;
+    s.list.searchQuery = "";
     resetList(s);
   }
 }
@@ -260,7 +260,7 @@ export async function emptyFolder(s: MailStore, accountId: string, folder: strin
   const count = await api.emptyFolder({ accountId, folder, uidValidity: snapshot.uidValidity }, snapshot.maxUid);
   s.reader.dropDetailsWhere((ref) => ref.accountId === accountId && ref.folder === folder);
   await s.refreshStatus(accountId, [folder]);
-  if (!s.unified && s.current?.accountId === accountId && s.current.folder === folder) await selectFolder(s, accountId, folder);
+  if (!s.list.unified && s.list.current?.accountId === accountId && s.list.current.folder === folder) await selectFolder(s, accountId, folder);
   return count;
 }
 
@@ -268,7 +268,7 @@ export async function markFolderRead(s: MailStore, accountId: string, folder: st
   // Not destructive, so it names no generation: the server marks what is in the folder now.
   const count = await api.markFolderRead(accountId, folder);
   await s.refreshStatus(accountId, [folder]);
-  if (!s.unified && s.current?.accountId === accountId && s.current.folder === folder) await selectFolder(s, accountId, folder);
+  if (!s.list.unified && s.list.current?.accountId === accountId && s.list.current.folder === folder) await selectFolder(s, accountId, folder);
   return count;
 }
 

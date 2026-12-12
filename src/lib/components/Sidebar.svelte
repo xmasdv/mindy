@@ -161,20 +161,20 @@
         <Icon name="compose" size={18} />
       </button>
       <div class="rail-sep"></div>
-      <button type="button" class={["rail-btn", mail.unified && mail.unifiedView === "all" && "selected"]} aria-label={tr("All inboxes", "Todas las bandejas")} title={tr("All inboxes", "Todas las bandejas")} onclick={() => mail.selectUnified("all")}>
+      <button type="button" class={["rail-btn", mail.list.unified && mail.list.unifiedView === "all" && "selected"]} aria-label={tr("All inboxes", "Todas las bandejas")} title={tr("All inboxes", "Todas las bandejas")} onclick={() => mail.selectUnified("all")}>
         <Icon name="inbox" size={18} />
         {#if mail.unifiedUnseen}<span class="rail-dot" aria-hidden="true"></span>{/if}
       </button>
-      <button type="button" class={["rail-btn", mail.unified && mail.unifiedView === "unseen" && "selected"]} aria-label={tr("Unread", "No leídos")} title={tr("Unread", "No leídos")} onclick={() => mail.selectUnified("unseen")}>
+      <button type="button" class={["rail-btn", mail.list.unified && mail.list.unifiedView === "unseen" && "selected"]} aria-label={tr("Unread", "No leídos")} title={tr("Unread", "No leídos")} onclick={() => mail.selectUnified("unseen")}>
         <Icon name="mail" size={18} />
       </button>
-      <button type="button" class={["rail-btn", mail.unified && mail.unifiedView === "flagged" && "selected"]} aria-label={tr("Flagged", "Destacados")} title={tr("Flagged", "Destacados")} onclick={() => mail.selectUnified("flagged")}>
+      <button type="button" class={["rail-btn", mail.list.unified && mail.list.unifiedView === "flagged" && "selected"]} aria-label={tr("Flagged", "Destacados")} title={tr("Flagged", "Destacados")} onclick={() => mail.selectUnified("flagged")}>
         <Icon name="star" size={18} />
       </button>
       <div class="rail-sep"></div>
       <div class="rail-accounts">
         {#each mail.accounts as account (account.id)}
-          {@const here = !mail.unified && mail.current?.accountId === account.id}
+          {@const here = !mail.list.unified && mail.list.current?.accountId === account.id}
           <button type="button" class={["rail-btn", here && "selected"]} aria-label={account.displayName || account.email} title={account.email} onclick={() => mail.expandAndOpenInbox(account.id)}>
             <ProviderIcon provider={providerOf(account.imap.host)} accountId={account.id} size={18} />
             {#if mail.unseenOf(account.id, "INBOX")}<span class="rail-dot" aria-hidden="true"></span>{/if}
@@ -207,17 +207,17 @@
   <div class="accounts">
     {#if mail.accounts.length}
       <h2 class="section">{tr("Favorites", "Favoritos")}</h2>
-      <button type="button" style="--folder-icon: var(--folder-icon-all)" class={["item", mail.unified && mail.unifiedView === "all" && "selected"]} aria-current={mail.unified && mail.unifiedView === "all" ? "true" : undefined} onclick={() => mail.selectUnified("all")}>
+      <button type="button" style="--folder-icon: var(--folder-icon-all)" class={["item", mail.list.unified && mail.list.unifiedView === "all" && "selected"]} aria-current={mail.list.unified && mail.list.unifiedView === "all" ? "true" : undefined} onclick={() => mail.selectUnified("all")}>
         <Icon name="inbox" size={16} />
         <span class="name">{tr("All inboxes", "Todas las bandejas")}</span>
         {#if mail.unifiedUnseen}<span class="badge num" aria-label={tr(`${mail.unifiedUnseen} unread`, `${mail.unifiedUnseen} sin leer`)}>{mail.unifiedUnseen}</span>{/if}
       </button>
-      <button type="button" style="--folder-icon: var(--folder-icon-unread)" class={["item", mail.unified && mail.unifiedView === "unseen" && "selected"]} aria-current={mail.unified && mail.unifiedView === "unseen" ? "true" : undefined} onclick={() => mail.selectUnified("unseen")}>
+      <button type="button" style="--folder-icon: var(--folder-icon-unread)" class={["item", mail.list.unified && mail.list.unifiedView === "unseen" && "selected"]} aria-current={mail.list.unified && mail.list.unifiedView === "unseen" ? "true" : undefined} onclick={() => mail.selectUnified("unseen")}>
         <Icon name="mail" size={16} />
         <span class="name">{tr("Unread", "No leídos")}</span>
         {#if mail.unifiedUnseen}<span class="badge num" aria-label={tr(`${mail.unifiedUnseen} unread`, `${mail.unifiedUnseen} sin leer`)}>{mail.unifiedUnseen}</span>{/if}
       </button>
-      <button type="button" style="--folder-icon: var(--folder-icon-flagged)" class={["item", mail.unified && mail.unifiedView === "flagged" && "selected"]} aria-current={mail.unified && mail.unifiedView === "flagged" ? "true" : undefined} onclick={() => mail.selectUnified("flagged")}>
+      <button type="button" style="--folder-icon: var(--folder-icon-flagged)" class={["item", mail.list.unified && mail.list.unifiedView === "flagged" && "selected"]} aria-current={mail.list.unified && mail.list.unifiedView === "flagged" ? "true" : undefined} onclick={() => mail.selectUnified("flagged")}>
         <Icon name="star" size={16} />
         <span class="name">{tr("Flagged", "Destacados")}</span>
       </button>
@@ -285,7 +285,7 @@
               <FolderTree
                 nodes={buildFolderTree(folders)}
                 accountId={account.id}
-                selectedPath={mail.current?.accountId === account.id ? mail.current.folder : null}
+                selectedPath={mail.list.current?.accountId === account.id ? mail.list.current.folder : null}
                 onselect={(path) => mail.selectFolder(account.id, path)}
                 unseen={(path) => mail.unseenOf(account.id, path)}
                 onoptions={(folder, x, y) => (folderMenu = { account, folder, x, y })}

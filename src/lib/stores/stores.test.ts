@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { ComposeStore } from "./compose.svelte";
 import { UiStore } from "./ui.svelte";
 import { ReaderStore } from "./reader.svelte";
+import { ListStore } from "./list.svelte";
+import { SelectionStore } from "./selection.svelte";
+import { cachedRow, live } from "../test-support";
 import { emptyDraft } from "../format";
 import { takeHandoff, type ComposeHandoff } from "../compose-handoff";
 import { refKey, type MessageDetail, type MessageRef } from "../types";
@@ -127,5 +130,105 @@ describe("ReaderStore", () => {
     expect([...r.detailCache.keys()]).toEqual([refKey(ref(2, "Archive")), refKey(ref(3, "INBOX", "b"))]);
     r.clearCache();
     expect(r.detailCache.size).toBe(0);
+  });
+});
+
+describe("ListStore", () => {
+  it("bumps listRevision on a replacement only, and listToken on a load start only", () => {
+    const l = new ListStore();
+    const revision = l.listRevision;
+    const token = l.listToken;
+    l.startLoad();
+    expect(l.listRevision).toBe(revision);
+    expect(l.listToken).toBe(token + 1);
+    l.replace([live("a", "INBOX", 1)]);
+    expect(l.listRevision).toBe(revision + 1);
+    expect(l.listToken).toBe(token + 1);
+  });
+
+  it("makes every earlier load token stale when a later load starts", () => {
+    const l = new ListStore();
+    const first = l.startLoad();
+    const second = l.startLoad();
+    expect(first).not.toBe(l.listToken);
+    expect(second).toBe(l.listToken);
+  });
+
+  it("navigation cancels every load in flight and bumps viewEpoch, which a plain load does not", () => {
+    const l = new ListStore();
+    const epoch = l.viewEpoch;
+    const token = l.startLoad();
+    expect(l.viewEpoch).toBe(epoch);
+    l.navigate();
+    expect(l.viewEpoch).toBe(epoch + 1);
+    expect(l.listToken).toBe(token + 1);
+  });
+
+  it("finds a loaded row by id, and nothing for an unknown or null id", () => {
+    const l = new ListStore();
+    const [a, b] = [live("a", "INBOX", 1), live("a", "INBOX", 2)];
+    l.replace([a, b]);
+    expect(l.find(b.id)?.id).toBe(b.id);
+    expect(l.find("missing")).toBeUndefined();
+    expect(l.find(null)).toBeUndefined();
+  });
+
+  it("has more by total in a folder, by cursor in a unified view, and never during a search or over display rows", () => {
+    const l = new ListStore();
+    l.total = 3;
+    l.replace([live("a", "INBOX", 1), live("a", "INBOX", 2)]);
+    expect(l.hasMore).toBe(true);
+    l.replace([live("a", "INBOX", 1), live("a", "INBOX", 2), live("a", "INBOX", 3)]);
+    expect(l.hasMore).toBe(false);
+    l.searchActive = true;
+    l.total = 9;
+    expect(l.hasMore).toBe(false);
+    l.searchActive = false;
+    l.replace([cachedRow("a", "INBOX", 1)]);
+    expect(l.displayOnly).toBe(true);
+    expect(l.hasMore).toBe(false);
+    l.unified = true;
+    l.unifiedCursor = null;
+    expect(l.hasMore).toBe(false);
+    l.unifiedCursor = { next: 1 } as never;
+    expect(l.hasMore).toBe(true);
+  });
+
+  it("is syncing while the list on screen waits for the server, and not while searching", () => {
+    const l = new ListStore();
+    l.replace([live("a", "INBOX", 1)]);
+    l.listLoading = true;
+    expect(l.syncing).toBe(true);
+    l.searchActive = true;
+    expect(l.syncing).toBe(false);
+  });
+});
+
+describe("SelectionStore", () => {
+  it("replace takes a new set; retain keeps the set when nothing goes and replaces it when something does", () => {
+    const list = new ListStore();
+    const reader = new ReaderStore();
+    const s = new SelectionStore(list, reader);
+    s.replace(["a", "b"]);
+    const before = s.selected;
+    s.retain(() => true);
+    expect(s.selected).toBe(before);
+    s.retain((id) => id === "a");
+    expect([...s.selected]).toEqual(["a"]);
+    expect(s.selected).not.toBe(before);
+  });
+
+  it("filters the visible rows by the quick filter but keeps the open message, and indexes them", () => {
+    const list = new ListStore();
+    const reader = new ReaderStore();
+    const s = new SelectionStore(list, reader);
+    const unread = live("a", "INBOX", 1);
+    const read = live("a", "INBOX", 2, 1, { seen: true });
+    list.replace([unread, read]);
+    s.quickFilter = "unread";
+    expect(s.visibleMessages.map((m) => m.id)).toEqual([unread.id]);
+    reader.openKey = read.id;
+    expect(s.visibleMessages.map((m) => m.id)).toEqual([unread.id, read.id]);
+    expect(s.visibleIndex.get(read.id)).toBe(1);
   });
 });

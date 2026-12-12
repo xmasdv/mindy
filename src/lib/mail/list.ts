@@ -10,7 +10,6 @@ import { sameFolder, type ListRow, type SearchFilters, type SearchScope } from "
 import type { MailStore, UnifiedView } from "../store.svelte";
 import { cancelGesture, checkGesture } from "./drag";
 import { byNewest, folderRows, indexRows, isActionable, reconcile, unifiedRows } from "./rows";
-import { retainSelected } from "./selection";
 
 /**
  * Replaces the list on screen. EVERY replacement goes through here: selection, anchor, cursor,
@@ -18,14 +17,13 @@ import { retainSelected } from "./selection";
  * only when their row (same ref) is still in the new list; anything else is dropped.
  */
 export function replaceRows(s: MailStore, next: ListRow[]) {
-  const kept = reconcile(s.messages, next);
-  s.listRevision++;
-  s.messages = next;
-  retainSelected(s, (id) => kept.has(id));
-  if (s.selectionAnchor !== null && !kept.has(s.selectionAnchor)) s.selectionAnchor = null;
-  if (s.cursorKey !== null && !kept.has(s.cursorKey)) s.cursorKey = null;
+  const kept = reconcile(s.list.messages, next);
+  s.list.replace(next);
+  s.selection.retain((id) => kept.has(id));
+  if (s.selection.selectionAnchor !== null && !kept.has(s.selection.selectionAnchor)) s.selection.selectionAnchor = null;
+  if (s.selection.cursorKey !== null && !kept.has(s.selection.cursorKey)) s.selection.cursorKey = null;
   // A message that is only a header-index row now (its account failed) must not stay readable.
-  if (s.reader.openKey !== null && !(kept.has(s.reader.openKey) && isActionable(s.find(s.reader.openKey)))) s.closeReader();
+  if (s.reader.openKey !== null && !(kept.has(s.reader.openKey) && isActionable(s.list.find(s.reader.openKey)))) s.closeReader();
   s.ui.dropMissingRows(kept);
   checkGesture(s, kept);
 }
@@ -45,76 +43,75 @@ function mergeFirstPage(old: ListRow[], fresh: ListRow[], complete: boolean): { 
 }
 
 export function resetList(s: MailStore) {
-  s.listToken++;
-  s.viewEpoch++;
-  s.quickFilter = "all";
+  s.list.navigate();
+  s.selection.quickFilter = "all";
   s.cancelPointerMove();
   s.closeReader();
   replaceRows(s, []);
-  s.total = 0;
-  s.page = 0;
-  s.listError = null;
-  s.listLoading = false;
-  s.loadingMore = false;
-  s.syncError = null;
-  s.listValidity = null;
-  s.unifiedCursor = null;
-  s.unifiedFailures = [];
+  s.list.total = 0;
+  s.list.page = 0;
+  s.list.listError = null;
+  s.list.listLoading = false;
+  s.list.loadingMore = false;
+  s.list.syncError = null;
+  s.list.listValidity = null;
+  s.list.unifiedCursor = null;
+  s.list.unifiedFailures = [];
 }
 
 /** Searches every account at once and shows the hits as the virtual "Search results" view. */
 export async function searchAll(s: MailStore, query: string, filters: SearchFilters, scope: SearchScope): Promise<void> {
   const q = query.trim();
   if (!hasCriteria(q, filters)) return selectUnified(s, "all");
-  s.unified = true;
-  s.unifiedView = "search";
-  s.allSearch = { query: q, filters: { ...filters }, scope };
-  s.current = null;
+  s.list.unified = true;
+  s.list.unifiedView = "search";
+  s.list.allSearch = { query: q, filters: { ...filters }, scope };
+  s.list.current = null;
   resetList(s);
-  s.searchActive = true;
-  s.searchQuery = q;
+  s.list.searchActive = true;
+  s.list.searchQuery = q;
   await loadList(s);
 }
 
 export async function selectUnified(s: MailStore, view: UnifiedView = "all"): Promise<void> {
   if (view === "search") {
-    const again = s.allSearch;
+    const again = s.list.allSearch;
     if (again) return searchAll(s, again.query, again.filters, again.scope);
     view = "all";
   }
-  s.allSearch = null;
-  s.unified = true;
-  s.unifiedView = view;
-  s.current = null;
-  s.searchActive = false;
-  s.searchQuery = "";
+  s.list.allSearch = null;
+  s.list.unified = true;
+  s.list.unifiedView = view;
+  s.list.current = null;
+  s.list.searchActive = false;
+  s.list.searchQuery = "";
   resetList(s);
   for (const account of s.accounts) void s.refreshStatus(account.id);
   await loadList(s, true);
 }
 
 export async function selectFolder(s: MailStore, accountId: string, folder: string) {
-  s.unified = false;
-  s.current = { accountId, folder };
-  s.searchActive = false;
-  s.searchQuery = "";
+  s.list.unified = false;
+  s.list.current = { accountId, folder };
+  s.list.searchActive = false;
+  s.list.searchQuery = "";
   resetList(s);
   await loadList(s, true);
 }
 
 /** Whether cached rows may replace an empty list: the server has not answered, or it failed first. */
 function cacheMayShow(s: MailStore, token: number) {
-  return token === s.listToken && !s.messages.length && (s.listLoading || s.listError !== null);
+  return token === s.list.listToken && !s.list.messages.length && (s.list.listLoading || s.list.listError !== null);
 }
 
 function adoptCached(s: MailStore, rows: ListRow[]) {
   replaceRows(s, rows);
-  s.total = rows.length;
-  s.page = 0;
-  if (s.listError !== null) {
+  s.list.total = rows.length;
+  s.list.page = 0;
+  if (s.list.listError !== null) {
     // The server failed before the cache arrived: keep the rows and show the error with them.
-    s.syncError = s.listError;
-    s.listError = null;
+    s.list.syncError = s.list.listError;
+    s.list.listError = null;
   }
 }
 
@@ -147,7 +144,7 @@ async function cachedInboxes(accountIds: string[], view: UnifiedView): Promise<L
 }
 
 async function showCachedUnified(s: MailStore, token: number) {
-  const rows = await cachedInboxes(s.accounts.map((a) => a.id), s.unifiedView);
+  const rows = await cachedInboxes(s.accounts.map((a) => a.id), s.list.unifiedView);
   if (!rows.length || !cacheMayShow(s, token)) return;
   adoptCached(s, rows.sort(byNewest).slice(0, PAGE_SIZE));
 }
@@ -158,188 +155,188 @@ function mixesGenerations(shown: ListRow[], fresh: ListRow[]): boolean {
 }
 
 async function loadUnified(s: MailStore, showCached = false, merge = false) {
-  const token = ++s.listToken;
-  s.listLoading = true;
-  s.loadingMore = false;
-  s.listError = null;
-  s.syncError = null;
-  const searching = s.unifiedView === "search" ? s.allSearch : null;
+  const token = s.list.startLoad();
+  s.list.listLoading = true;
+  s.list.loadingMore = false;
+  s.list.listError = null;
+  s.list.syncError = null;
+  const searching = s.list.unifiedView === "search" ? s.list.allSearch : null;
   if (showCached && !searching) void showCachedUnified(s, token);
   try {
-    const view = s.unifiedView;
+    const view = s.list.unifiedView;
     // Search results are never mixed with cached headers: they only show what the server just matched.
     const page = searching
       ? await api.searchAll(searching.query, searching.filters, searching.scope)
       : view === "unseen" || view === "flagged"
         ? await api.searchUnified(view)
         : await api.listUnifiedInbox(null);
-    if (token !== s.listToken) return;
+    if (token !== s.list.listToken) return;
     for (const message of page.messages) s.rememberRecipients(message.accountId, [message]);
     // An account that failed keeps its cached rows (display-only) instead of vanishing from the list.
     const failed = page.failures.map((f) => f.accountId);
-    const stale = failed.length && !searching ? await cachedInboxes(failed, s.unifiedView) : [];
-    if (token !== s.listToken) return;
+    const stale = failed.length && !searching ? await cachedInboxes(failed, s.list.unifiedView) : [];
+    if (token !== s.list.listToken) return;
     const rows = [...unifiedRows(page.messages), ...stale].sort(byNewest);
     // A folder whose UIDs changed meaning is never merged into its earlier generation's rows: replace and adopt the fresh cursor.
-    const merged = merge && !stale.length && !page.failures.length && !mixesGenerations(s.messages, rows) ? mergeFirstPage(s.messages, rows, page.cursor === null) : null;
+    const merged = merge && !stale.length && !page.failures.length && !mixesGenerations(s.list.messages, rows) ? mergeFirstPage(s.list.messages, rows, page.cursor === null) : null;
     replaceRows(s, merged ? merged.rows : rows);
-    s.syncError = null;
-    s.total = page.total;
-    s.page = 0;
-    s.unifiedCursor = merged?.kept ? s.unifiedCursor : page.cursor;
-    s.unifiedFailures = page.failures;
+    s.list.syncError = null;
+    s.list.total = page.total;
+    s.list.page = 0;
+    s.list.unifiedCursor = merged?.kept ? s.list.unifiedCursor : page.cursor;
+    s.list.unifiedFailures = page.failures;
   } catch (e) {
-    if (token !== s.listToken) return;
+    if (token !== s.list.listToken) return;
     reportListError(s, e);
   } finally {
-    if (token === s.listToken) s.listLoading = false;
+    if (token === s.list.listToken) s.list.listLoading = false;
   }
 }
 
 /** A failed refresh keeps the cached list on screen (offline); otherwise it shows the error state. */
 function reportListError(s: MailStore, e: unknown) {
-  if (s.displayOnly) s.syncError = userMessage(e);
-  else s.listError = userMessage(e);
+  if (s.list.displayOnly) s.list.syncError = userMessage(e);
+  else s.list.listError = userMessage(e);
 }
 
 async function loadMoreUnified(s: MailStore) {
-  const cursor = s.unifiedCursor;
-  if (!cursor || s.loadingMore || s.listLoading) return;
-  const token = s.listToken;
-  s.loadingMore = true;
+  const cursor = s.list.unifiedCursor;
+  if (!cursor || s.list.loadingMore || s.list.listLoading) return;
+  const token = s.list.listToken;
+  s.list.loadingMore = true;
   try {
     const page = await api.listUnifiedInbox(cursor);
-    if (token !== s.listToken) return;
+    if (token !== s.list.listToken) return;
     for (const message of page.messages) s.rememberRecipients(message.accountId, [message]);
     const fresh = unifiedRows(page.messages);
     // Rows of another generation of a folder already shown mean its UIDs changed meaning: reload instead of mixing them.
-    if (mixesGenerations(s.messages, fresh)) {
-      s.loadingMore = false;
+    if (mixesGenerations(s.list.messages, fresh)) {
+      s.list.loadingMore = false;
       await loadList(s);
       return;
     }
-    const known = new Map(s.messages.map((m) => [m.id, m]));
+    const known = new Map(s.list.messages.map((m) => [m.id, m]));
     // An account that recovered returns live rows for messages shown from the cache: swap them in place.
     const live = new Map(fresh.filter((m) => known.get(m.id)?.state === "display").map((m) => [m.id, m]));
     const added = fresh.filter((m) => !known.has(m.id));
-    replaceRows(s, [...s.messages.map((m) => live.get(m.id) ?? m), ...added]);
-    s.total = page.total;
-    s.unifiedFailures = page.failures;
+    replaceRows(s, [...s.list.messages.map((m) => live.get(m.id) ?? m), ...added]);
+    s.list.total = page.total;
+    s.list.unifiedFailures = page.failures;
     // Guard against an endless loop if nothing new came back.
-    s.unifiedCursor = added.length || live.size ? page.cursor : null;
+    s.list.unifiedCursor = added.length || live.size ? page.cursor : null;
   } catch (e) {
-    if (token === s.listToken) toasts.error(tr(`Could not load more messages: ${userMessage(e)}`, `No se pudieron cargar más mensajes: ${userMessage(e)}`));
+    if (token === s.list.listToken) toasts.error(tr(`Could not load more messages: ${userMessage(e)}`, `No se pudieron cargar más mensajes: ${userMessage(e)}`));
   } finally {
-    if (token === s.listToken) s.loadingMore = false;
+    if (token === s.list.listToken) s.list.loadingMore = false;
   }
 }
 
 /** `merge`: a background refresh that keeps the pages loaded after the first (see mergeFirstPage). */
 export async function loadList(s: MailStore, showCached = false, merge = false) {
-  if (s.unified) return loadUnified(s, showCached, merge);
-  const loc = s.current;
+  if (s.list.unified) return loadUnified(s, showCached, merge);
+  const loc = s.list.current;
   if (!loc) return;
-  const token = ++s.listToken;
-  s.listLoading = true;
-  s.loadingMore = false;
-  s.listError = null;
-  s.syncError = null;
+  const token = s.list.startLoad();
+  s.list.listLoading = true;
+  s.list.loadingMore = false;
+  s.list.listError = null;
+  s.list.syncError = null;
   if (showCached) void showCachedFolder(s, token, loc.accountId, loc.folder);
   try {
     const page = await api.listMessages(loc.accountId, loc.folder, 0, PAGE_SIZE);
-    if (token !== s.listToken) return;
-    s.syncError = null;
+    if (token !== s.list.listToken) return;
+    s.list.syncError = null;
     // A new generation of the folder means the loaded pages are of another folder: never merged.
-    const sameGeneration = s.listValidity === (page.uidValidity ?? null);
-    s.listValidity = page.uidValidity ?? null;
+    const sameGeneration = s.list.listValidity === (page.uidValidity ?? null);
+    s.list.listValidity = page.uidValidity ?? null;
     s.rememberRecipients(loc.accountId, page.messages);
-    const fresh = folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.listValidity }).sort(byNewest);
-    const merged = merge && sameGeneration ? mergeFirstPage(s.messages, fresh, page.messages.length < PAGE_SIZE) : null;
+    const fresh = folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.list.listValidity }).sort(byNewest);
+    const merged = merge && sameGeneration ? mergeFirstPage(s.list.messages, fresh, page.messages.length < PAGE_SIZE) : null;
     replaceRows(s, merged ? merged.rows : fresh);
-    s.total = page.total;
-    s.page = merged?.kept ? s.page : 0;
-    s.searchActive = false;
+    s.list.total = page.total;
+    s.list.page = merged?.kept ? s.list.page : 0;
+    s.list.searchActive = false;
   } catch (e) {
-    if (token !== s.listToken) return;
+    if (token !== s.list.listToken) return;
     reportListError(s, e);
   } finally {
-    if (token === s.listToken) s.listLoading = false;
+    if (token === s.list.listToken) s.list.listLoading = false;
   }
 }
 
 export async function loadMore(s: MailStore) {
-  if (s.unified) return loadMoreUnified(s);
-  const loc = s.current;
-  if (!loc || s.loadingMore || s.listLoading || !s.hasMore || s.displayOnly) return;
-  const token = s.listToken;
-  const next = s.page + 1;
-  s.loadingMore = true;
+  if (s.list.unified) return loadMoreUnified(s);
+  const loc = s.list.current;
+  if (!loc || s.list.loadingMore || s.list.listLoading || !s.list.hasMore || s.list.displayOnly) return;
+  const token = s.list.listToken;
+  const next = s.list.page + 1;
+  s.list.loadingMore = true;
   try {
     const page = await api.listMessages(loc.accountId, loc.folder, next, PAGE_SIZE);
-    if (token !== s.listToken) return;
+    if (token !== s.list.listToken) return;
     // A page of another generation (or one that cannot be tied to the list's) is never appended: reload.
     const pageValidity = page.uidValidity ?? null;
-    if ((s.listValidity !== null || pageValidity !== null) && s.listValidity !== pageValidity) {
-      s.loadingMore = false;
+    if ((s.list.listValidity !== null || pageValidity !== null) && s.list.listValidity !== pageValidity) {
+      s.list.loadingMore = false;
       await loadList(s);
       return;
     }
     s.rememberRecipients(loc.accountId, page.messages);
-    const known = new Set(s.messages.map((m) => m.id));
+    const known = new Set(s.list.messages.map((m) => m.id));
     const fresh = folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: pageValidity }).filter((m) => !known.has(m.id));
-    replaceRows(s, [...s.messages, ...fresh.sort(byNewest)]);
-    s.total = page.total;
-    s.page = next;
+    replaceRows(s, [...s.list.messages, ...fresh.sort(byNewest)]);
+    s.list.total = page.total;
+    s.list.page = next;
     // Guard against an endless loop if the server returns nothing new.
-    if (!page.messages.length) s.total = s.messages.length;
+    if (!page.messages.length) s.list.total = s.list.messages.length;
   } catch (e) {
-    if (token === s.listToken) toasts.error(tr(`Could not load more messages: ${userMessage(e)}`, `No se pudieron cargar más mensajes: ${userMessage(e)}`));
+    if (token === s.list.listToken) toasts.error(tr(`Could not load more messages: ${userMessage(e)}`, `No se pudieron cargar más mensajes: ${userMessage(e)}`));
   } finally {
-    if (token === s.listToken) s.loadingMore = false;
+    if (token === s.list.listToken) s.list.loadingMore = false;
   }
 }
 
 export async function refresh(s: MailStore) {
-  if (s.searchActive && !s.unified) await search(s, s.searchQuery);
+  if (s.list.searchActive && !s.list.unified) await search(s, s.list.searchQuery);
   else await loadList(s);
 }
 
 export async function search(s: MailStore, query: string) {
-  const loc = s.current;
+  const loc = s.list.current;
   const q = query.trim();
   if (!loc) return;
   if (!q) return clearSearch(s);
-  const token = ++s.listToken;
+  const token = s.list.startLoad();
   cancelGesture(s);
-  s.searchQuery = q;
-  s.searchActive = true;
-  s.listLoading = true;
-  s.listError = null;
-  s.syncError = null;
+  s.list.searchQuery = q;
+  s.list.searchActive = true;
+  s.list.listLoading = true;
+  s.list.listError = null;
+  s.list.syncError = null;
   try {
     const page = await api.searchMessages(loc.accountId, loc.folder, q);
-    if (token !== s.listToken) return;
+    if (token !== s.list.listToken) return;
     // A page without a generation is unbound: its rows are display-only, so actions sync the list first.
-    s.listValidity = page.uidValidity ?? null;
+    s.list.listValidity = page.uidValidity ?? null;
     s.rememberRecipients(loc.accountId, page.messages);
-    replaceRows(s, folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.listValidity }).sort(byNewest));
-    s.total = page.total;
+    replaceRows(s, folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.list.listValidity }).sort(byNewest));
+    s.list.total = page.total;
   } catch (e) {
-    if (token !== s.listToken) return;
-    s.listError = userMessage(e);
+    if (token !== s.list.listToken) return;
+    s.list.listError = userMessage(e);
     replaceRows(s, []);
   } finally {
-    if (token === s.listToken) s.listLoading = false;
+    if (token === s.list.listToken) s.list.listLoading = false;
   }
 }
 
 export async function clearSearch(s: MailStore) {
-  if (s.unified && s.unifiedView === "search") return selectUnified(s, "all");
-  if (!s.searchActive) {
-    s.searchQuery = "";
+  if (s.list.unified && s.list.unifiedView === "search") return selectUnified(s, "all");
+  if (!s.list.searchActive) {
+    s.list.searchQuery = "";
     return;
   }
-  s.searchActive = false;
-  s.searchQuery = "";
+  s.list.searchActive = false;
+  s.list.searchQuery = "";
   await loadList(s);
 }

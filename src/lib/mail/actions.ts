@@ -15,7 +15,6 @@ import { RolePromptCancelled } from "../special-folders";
 import type { FlagName, ListRow, MessageRef, MoveResult } from "../types";
 import type { MailStore } from "../store.svelte";
 import { groupRefs, isActionable, type Group } from "./rows";
-import { retainSelected, setSelected } from "./selection";
 
 type Undo = () => void;
 
@@ -25,13 +24,13 @@ type Undo = () => void;
  * messages. Resolves true when every requested row is still listed and live; otherwise (a row vanished, or could not be synced) tells the user and nothing is touched.
  */
 export async function syncFirst(s: MailStore, keys: string[]): Promise<boolean> {
-  const listed = () => keys.map((key) => s.find(key)).filter((m): m is ListRow => !!m);
+  const listed = () => keys.map((key) => s.list.find(key)).filter((m): m is ListRow => !!m);
   // Every requested row must still resolve: rows that vanished are never skipped silently.
   const ready = () => listed().length === keys.length && listed().every(isActionable);
   if (ready()) return true;
   if (!listed().every(isActionable)) await s.loadList();
   if (ready()) return true;
-  toasts.error(s.displayOnly
+  toasts.error(s.list.displayOnly
     ? tr("The folder could not be synced, so nothing was changed. Try again when you are online.", "No se pudo sincronizar la carpeta, así que no se cambió nada. Inténtalo de nuevo con conexión.")
     : tr("The list changed before this ran, so nothing was changed.", "La lista cambió antes de ejecutar esto, así que no se cambió nada."));
   return false;
@@ -43,7 +42,7 @@ async function groupsOf(s: MailStore, keys: string[]): Promise<Group[] | null> {
   if (!(await syncFirst(s, unique))) return null;
   const entries: { key: string; ref: MessageRef }[] = [];
   for (const key of unique) {
-    const row = s.find(key);
+    const row = s.list.find(key);
     if (isActionable(row)) entries.push({ key, ref: row.ref });
   }
   return groupRefs(entries);
@@ -69,7 +68,7 @@ async function optimistic<T>(s: MailStore, apply: () => Undo, call: () => Promis
 function patchFlag(s: MailStore, keys: string[], field: "seen" | "flagged", value: boolean): Undo {
   const before = new Map<string, boolean>();
   for (const key of keys) {
-    const m = s.find(key);
+    const m = s.list.find(key);
     if (m) {
       before.set(key, m[field]);
       m[field] = value;
@@ -77,7 +76,7 @@ function patchFlag(s: MailStore, keys: string[], field: "seen" | "flagged", valu
   }
   return () => {
     for (const [key, previous] of before) {
-      const m = s.find(key);
+      const m = s.list.find(key);
       if (m) m[field] = previous;
     }
   };
@@ -91,47 +90,47 @@ function patchFlag(s: MailStore, keys: string[], field: "seen" | "flagged", valu
 function removeRows(s: MailStore, keys: string[]): { undo: Undo; openIndex: number | null } {
   const removed: { message: ListRow; index: number }[] = [];
   const gone = new Set(keys);
-  const revision = s.listRevision;
+  const revision = s.list.listRevision;
   let openIndex: number | null = null;
   for (const key of keys) {
-    const i = s.messages.findIndex((m) => m.id === key);
+    const i = s.list.messages.findIndex((m) => m.id === key);
     if (i < 0) continue;
-    const message = s.messages[i];
-    s.messages.splice(i, 1);
-    s.total = Math.max(0, s.total - 1);
+    const message = s.list.messages[i];
+    s.list.messages.splice(i, 1);
+    s.list.total = Math.max(0, s.list.total - 1);
     removed.push({ message: JSON.parse(JSON.stringify(message)) as ListRow /* plain copy of the state proxy */, index: i });
     if (s.reader.openKey === key) {
       s.closeReader();
       openIndex = i;
     }
-    if (s.cursorKey === key) {
-      const next = s.messages[Math.min(i, s.messages.length - 1)];
-      s.cursorKey = next ? next.id : null;
+    if (s.selection.cursorKey === key) {
+      const next = s.list.messages[Math.min(i, s.list.messages.length - 1)];
+      s.selection.cursorKey = next ? next.id : null;
     }
   }
-  const wasSelected = [...s.selected].filter((key) => gone.has(key));
-  retainSelected(s, (key) => !gone.has(key));
-  if (s.selectionAnchor !== null && gone.has(s.selectionAnchor)) s.selectionAnchor = null;
+  const wasSelected = [...s.selection.selected].filter((key) => gone.has(key));
+  s.selection.retain((key) => !gone.has(key));
+  if (s.selection.selectionAnchor !== null && gone.has(s.selection.selectionAnchor)) s.selection.selectionAnchor = null;
   return {
     openIndex,
     undo: () => {
-      if (revision !== s.listRevision) return;
+      if (revision !== s.list.listRevision) return;
       for (const r of [...removed].reverse()) {
-        if (s.messages.some((m) => m.id === r.message.id)) continue;
-        s.messages.splice(Math.min(r.index, s.messages.length), 0, r.message);
-        s.total += 1;
+        if (s.list.messages.some((m) => m.id === r.message.id)) continue;
+        s.list.messages.splice(Math.min(r.index, s.list.messages.length), 0, r.message);
+        s.list.total += 1;
       }
       // A failed move or delete keeps the user's selection on the rows that came back.
-      setSelected(s, [...s.selected, ...wasSelected.filter((key) => s.find(key))]);
+      s.selection.replace([...s.selection.selected, ...wasSelected.filter((key) => s.list.find(key))]);
     },
   };
 }
 
 /** After the open message leaves the list, open the one that took its place (or the previous one). */
 function openNeighbour(s: MailStore, index: number) {
-  const next = s.messages[Math.min(index, s.messages.length - 1)];
+  const next = s.list.messages[Math.min(index, s.list.messages.length - 1)];
   if (!next) return;
-  s.cursorKey = next.id;
+  s.selection.cursorKey = next.id;
   void s.open(next.id);
 }
 
@@ -159,14 +158,14 @@ export async function setFlag(s: MailStore, keys: string[], field: Extract<FlagN
 
 /** Stars every row unless they all are starred already (then unstars them). */
 export function toggleFlagged(s: MailStore, keys: string[]) {
-  const rows = keys.map((k) => s.find(k)).filter((m): m is ListRow => !!m);
+  const rows = keys.map((k) => s.list.find(k)).filter((m): m is ListRow => !!m);
   if (!rows.length) return Promise.resolve();
   return setFlag(s, keys, "flagged", !rows.every((m) => m.flagged));
 }
 
 /** Marks every row unread when they all are read already, else read: one rule for a row or a selection. */
 export function toggleRead(s: MailStore, keys: string[]) {
-  const rows = keys.map((k) => s.find(k)).filter((m): m is ListRow => !!m);
+  const rows = keys.map((k) => s.list.find(k)).filter((m): m is ListRow => !!m);
   if (!rows.length) return Promise.resolve();
   return setFlag(s, keys, "seen", !rows.every((m) => m.seen));
 }
@@ -182,7 +181,7 @@ export interface PendingDelete {
 
 function askPermanent(s: MailStore, groups: Group[], inTrash: (g: Group) => boolean = () => true) {
   // Only refs still on screen are asked about; a replaced list has already dropped the prompt.
-  const present = groups.filter((g) => g.keys.every((key) => s.find(key)));
+  const present = groups.filter((g) => g.keys.every((key) => s.list.find(key)));
   const moved = present.filter((g) => !inTrash(g)).reduce((n, g) => n + g.keys.length, 0);
   s.ui.pending = present.length ? { groups: present, moved } : null;
 }
@@ -192,7 +191,7 @@ function askPermanent(s: MailStore, groups: Group[], inTrash: (g: Group) => bool
  * the open message), or on the whole selection when none are given. Permanent deletes (inside Trash) ask first.
  */
 export async function requestDelete(s: MailStore, rows: string[] | null = null) {
-  const keys = rows ?? [...s.selected];
+  const keys = rows ?? [...s.selection.selected];
   const groups = await groupsOf(s, keys);
   if (!groups?.length) return;
   // Inside the resolved Trash a delete is permanent: always ask first, even for one message.
@@ -262,7 +261,7 @@ async function deleteGroups(s: MailStore, groups: Group[], allowPermanent: boole
     failed += g.refs.length;
     toasts.error(tr(`Could not delete messages in ${folder} (${accountId}): ${userMessage(e)}`, `No se pudieron eliminar los mensajes en ${folder} (${accountId}): ${userMessage(e)}`));
   }
-  if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.find(wasOpen)) openNeighbour(s, moved.openIndex);
+  if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.list.find(wasOpen)) openNeighbour(s, moved.openIndex);
   if (needConfirm.length) askPermanent(s, needConfirm);
   if (cancelled) toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
   if (deleted) {
@@ -285,12 +284,12 @@ async function deleteGroups(s: MailStore, groups: Group[], allowPermanent: boole
  * backend marks read / sets the keywords only when the server allows it.
  */
 export async function reportSpam(s: MailStore, spam: boolean, keys: string[]) {
-  if (s.batchBusy || s.specialBusy) return;
+  if (s.selection.batchBusy || s.selection.specialBusy) return;
   const wasOpen = s.reader.openKey;
   const all = await groupsOf(s, keys);
   const groups = all?.filter((g) => (s.folderRole(g.folder.accountId, g.folder.folder) === "junk") !== spam);
   if (!groups?.length) return;
-  s.specialBusy = true;
+  s.selection.specialBusy = true;
   const moved = { openIndex: null as number | null };
   let done = 0;
   try {
@@ -317,9 +316,9 @@ export async function reportSpam(s: MailStore, spam: boolean, keys: string[]) {
         toasts.error(tr(`Could not update messages in ${folder} (${accountId}): ${userMessage(result.error)}`, `No se pudieron actualizar los mensajes en ${folder} (${accountId}): ${userMessage(result.error)}`));
       }
     }
-    if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.find(wasOpen)) openNeighbour(s, moved.openIndex);
+    if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.list.find(wasOpen)) openNeighbour(s, moved.openIndex);
   } finally {
-    s.specialBusy = false;
+    s.selection.specialBusy = false;
   }
   if (done) {
     const text = spamToastText(spam, done);
@@ -330,17 +329,17 @@ export async function reportSpam(s: MailStore, spam: boolean, keys: string[]) {
 // ---------- Move / archive ----------
 
 export async function moveToSpecial(s: MailStore, role: "archive" | "junk", keys: string[]) {
-  if (s.batchBusy || s.specialBusy) return;
+  if (s.selection.batchBusy || s.selection.specialBusy) return;
   const groups = await groupsOf(s, keys);
   if (!groups?.length) return;
   const accounts = [...new Set(groups.map((group) => group.folder.accountId))];
-  const epoch = s.viewEpoch;
-  s.specialBusy = true;
+  const epoch = s.list.viewEpoch;
+  s.selection.specialBusy = true;
   try {
     for (const accountId of accounts) {
       if (!s.folders[accountId]) await s.loadFolders(accountId);
       // The user went elsewhere while folders loaded: the move is not theirs any more.
-      if (s.batchBusy || epoch !== s.viewEpoch) return;
+      if (s.selection.batchBusy || epoch !== s.list.viewEpoch) return;
       if (!s.folders[accountId] && s.foldersError[accountId]) {
         toasts.error(tr(`Could not load folders for account ${accountId}: ${inSentence(s.foldersError[accountId])}. Retry loading folders.`, `No se pudieron cargar las carpetas de la cuenta ${accountId}: ${inSentence(s.foldersError[accountId])}. Intenta cargar las carpetas nuevamente.`));
         continue;
@@ -349,7 +348,7 @@ export async function moveToSpecial(s: MailStore, role: "archive" | "junk", keys
       if (!target) {
         // Not detected and not mapped: ask which folder it is, then use it.
         if (!(await s.askForRole(accountId, role))) continue;
-        if (s.batchBusy || epoch !== s.viewEpoch) return;
+        if (s.selection.batchBusy || epoch !== s.list.viewEpoch) return;
         target = s.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);
       }
       if (!target) {
@@ -359,19 +358,19 @@ export async function moveToSpecial(s: MailStore, role: "archive" | "junk", keys
       await moveGroups(s, accountId, target.path, groups.filter((group) => group.folder.accountId === accountId));
     }
   } finally {
-    s.specialBusy = false;
+    s.selection.specialBusy = false;
   }
 }
 
 /** Moves rows to `target`, a folder of `accountId` (any account). */
 export async function moveRows(s: MailStore, accountId: string, target: string, keys: string[]) {
-  if (s.batchBusy) return;
+  if (s.selection.batchBusy) return;
   const groups = await groupsOf(s, keys);
   if (groups) await moveGroups(s, accountId, target, groups);
 }
 
 async function moveGroups(s: MailStore, accountId: string, target: string, groups: Group[]) {
-  if (s.batchBusy) return;
+  if (s.selection.batchBusy) return;
   const targetFolder = s.folders[accountId]?.find((f) => f.path === target && f.selectable);
   if (!groups.length || !targetFolder) {
     toasts.error(tr("Select messages and a valid destination folder.", "Selecciona mensajes y una carpeta de destino válida."));
@@ -390,7 +389,7 @@ async function moveGroups(s: MailStore, accountId: string, target: string, group
   let crossDone = 0;
   let sameMoved = 0;
   let progress: number | null = null;
-  s.batchBusy = true;
+  s.selection.batchBusy = true;
   try {
     for (const g of groups) {
       const source = g.folder;
@@ -437,9 +436,9 @@ async function moveGroups(s: MailStore, accountId: string, target: string, group
       }
     }
     // The open message was moved away: show the one that took its place, like after a delete.
-    if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.find(wasOpen)) openNeighbour(s, moved.openIndex);
+    if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.list.find(wasOpen)) openNeighbour(s, moved.openIndex);
   } finally {
-    s.batchBusy = false;
+    s.selection.batchBusy = false;
     if (progress !== null) toasts.dismiss(progress);
   }
   if (tally.moved + tally.copiedOnly + tally.markedDeleted + tally.removalUnconfirmed + tally.failed) {

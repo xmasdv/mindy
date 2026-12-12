@@ -139,8 +139,8 @@
     if (modified || match.run) event.preventDefault();
     if (!match.run) return;
 
-    const cursor = mail.cursorKey ?? mail.reader.openKey;
-    const rows = keyboardRows(cursor, mail.selected);
+    const cursor = mail.selection.cursorKey ?? mail.reader.openKey;
+    const rows = keyboardRows(cursor, mail.selection.selected);
     switch (match.id) {
       case "newMessage":
         mail.startCompose("new");
@@ -159,7 +159,7 @@
         searchInput?.select();
         break;
       case "refresh":
-        if (mail.current || mail.unified) void mail.refresh();
+        if (mail.list.current || mail.list.unified) void mail.refresh();
         break;
       case "toggleRead":
         if (rows.length) void mail.toggleRead(rows);
@@ -179,7 +179,7 @@
         if (cursor !== null) mail.requestMoveMenu();
         break;
       case "toggleSelect":
-        if (mail.cursorKey !== null) mail.selectRow(mail.cursorKey, true, false);
+        if (mail.selection.cursorKey !== null) mail.selectRow(mail.selection.cursorKey, true, false);
         break;
       case "delete":
         if (rows.length) void mail.requestDelete(rows);
@@ -191,7 +191,7 @@
         mail.moveCursor(-1);
         break;
       case "open":
-        if (mail.cursorKey !== null) void mail.open(mail.cursorKey);
+        if (mail.selection.cursorKey !== null) void mail.open(mail.selection.cursorKey);
         break;
       case "help":
         ui.shortcutsOpen = true;

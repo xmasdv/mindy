@@ -16,8 +16,8 @@ describe("folder controls", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     locale.value = "en";
-    mail.current = { accountId: "a", folder: "Work/Child" };
-    mail.unified = false;
+    mail.list.current = { accountId: "a", folder: "Work/Child" };
+    mail.list.unified = false;
     mail.folders = { a: [folder("Work"), folder("Work/Child")] };
   });
   it("only offers management for ordinary folders without protected descendants", () => {
@@ -46,16 +46,16 @@ describe("folder controls", () => {
     const del = vi.spyOn(api, "deleteFolder").mockResolvedValue(null);
     await mail.renameFolder("a", "Work", "Projects");
     expect(rename).toHaveBeenCalledExactlyOnceWith("a", "Work", "Projects");
-    expect(mail.current).toBeNull();
-    mail.current = { accountId: "b", folder: "Work" };
+    expect(mail.list.current).toBeNull();
+    mail.list.current = { accountId: "b", folder: "Work" };
     await mail.deleteFolder("a", "Work");
     expect(del).toHaveBeenCalledExactlyOnceWith("a", "Work");
-    expect(mail.current).toEqual({ accountId: "b", folder: "Work" });
-    mail.current = { accountId: "a", folder: "Work" };
+    expect(mail.list.current).toEqual({ accountId: "b", folder: "Work" });
+    mail.list.current = { accountId: "a", folder: "Work" };
     del.mockRejectedValueOnce(new Error("offline"));
     await expect(mail.deleteFolder("a", "Work")).rejects.toThrow("offline");
-    expect(mail.current).toEqual({ accountId: "a", folder: "Work" });
+    expect(mail.list.current).toEqual({ accountId: "a", folder: "Work" });
     await mail.deleteFolder("a", "Work");
-    expect(mail.current).toBeNull();
+    expect(mail.list.current).toBeNull();
   });
 });

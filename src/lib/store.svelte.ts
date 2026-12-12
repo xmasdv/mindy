@@ -7,8 +7,6 @@
 // identified by `ref: MessageRef` (see mail/rows.ts); selection, cursor, the open message, the
 // context menu, the drag gesture and the delete prompt all hold row ids derived from refs.
 import { api } from "./api";
-import { SvelteSet } from "svelte/reactivity";
-import { indexMap } from "./selection";
 import { createBadgeSync } from "./taskbar-badge";
 import type { QuickFilter, ReadingSettings } from "./list-actions";
 import type { ComposeDraft } from "./format";
@@ -20,7 +18,6 @@ import type {
   FolderSnapshot,
   FolderStatus,
   ForwardAttachments,
-  ListRow,
   MessageRef,
   OptimizeSummary,
   SavedSignature,
@@ -30,8 +27,6 @@ import type {
   SignatureDefaultKind,
   SpecialFolders,
   SpecialRole,
-  UnifiedCursor,
-  UnifiedFailure,
   DraftRef,
   WatcherStatusEvent,
 } from "./types";
@@ -48,8 +43,10 @@ import { rowAccountId, rowFolderName, type Group } from "./mail/rows";
 import { UiStore, type Location } from "./stores/ui.svelte";
 import { ComposeStore, type UnsentMessage } from "./stores/compose.svelte";
 import { ReaderStore } from "./stores/reader.svelte";
+import { ListStore, type UnifiedView } from "./stores/list.svelte";
+import { SelectionStore } from "./stores/selection.svelte";
 
-export type UnifiedView = "all" | "unseen" | "flagged" | "search";
+export type { UnifiedView };
 
 class MailStore {
   accounts = $state<Account[]>([]);
@@ -61,16 +58,6 @@ class MailStore {
   foldersError = $state<Record<string, string | null>>({});
   expanded = $state<Record<string, boolean>>({});
 
-  current = $state<Location | null>(null);
-
-  /** "All inboxes": the INBOX of every account merged newest first. */
-  unified = $state(false);
-  /** Which unified view is open: all inboxes, unread, or flagged (INBOX of every account). */
-  unifiedView = $state<UnifiedView>("all");
-  unifiedFailures = $state<UnifiedFailure[]>([]);
-  /** The running "search all accounts" (view "search"); kept so Refresh and Retry repeat it. */
-  allSearch = $state<{ query: string; filters: SearchFilters; scope: SearchScope } | null>(null);
-
   /** Unread counts from IMAP STATUS: account id -> folder path -> status. */
   status = $state<Record<string, Record<string, FolderStatus>>>({});
   notificationsEnabled = $state(true);
@@ -81,26 +68,6 @@ class MailStore {
   /** Addresses learned from loaded messages only, scoped to the account and session. */
   recipientMemory = $state<Record<string, Address[]>>({});
 
-  // ---- The list on screen. Rows carry `ref`; ids are row keys (interned refKeys). ----
-  messages = $state<ListRow[]>([]);
-  total = $state(0);
-  page = $state(0);
-  listLoading = $state(false);
-  loadingMore = $state(false);
-  listError = $state<string | null>(null);
-  /** Why the server list could not replace the cached rows on screen (shown with a Retry). */
-  syncError = $state<string | null>(null);
-  searchActive = $state(false);
-  searchQuery = $state("");
-  /** Quick filter over the loaded list only (client-side); reset whenever the folder changes. */
-  quickFilter = $state<QuickFilter>("all");
-
-  /** Selected rows (a Set of row ids, replaced as a whole on every change), the range anchor and the keyboard cursor. */
-  selected = $state<ReadonlySet<string>>(new SvelteSet<string>());
-  selectionAnchor = $state<string | null>(null);
-  cursorKey = $state<string | null>(null);
-  batchBusy = $state(false);
-  specialBusy = $state(false);
   /** Open dialogs, the row menu, the delete prompt and the drag feedback. */
   readonly ui = new UiStore();
 
@@ -112,6 +79,12 @@ class MailStore {
 
   /** The open composer (modal or inline) and the unsent messages waiting for it. */
   readonly composer = new ComposeStore();
+
+  /** The list on screen and where it comes from (see stores/list.svelte.ts). */
+  readonly list = new ListStore();
+
+  /** The selection, cursor and quick filter over the list (see stores/selection.svelte.ts). */
+  readonly selection = new SelectionStore(this.list, this.reader);
 
   /** Saved signatures and the default signature id per account id (settings, not mail). */
   signatures = $state<Signature[]>([]);
@@ -127,45 +100,11 @@ class MailStore {
   taskbarBadge = $state(prefs.loadTaskbarBadge());
   private badgeSync = createBadgeSync((count) => api.setTaskbarBadge(count));
 
-  // ---- Internal (used by the mail modules). ----
-  /** Bumped on every list replacement: an optimistic rollback only runs on the very list it was made on. */
-  listRevision = 0;
-  listToken = 0;
-  /** Bumped when the user navigates (folder, unified view, search-all): work waiting on a prompt or folder discovery then cancels. */
-  viewEpoch = 0;
-  /** UIDVALIDITY of the folder list on screen (a page of another one is never appended). */
-  listValidity: number | null = null;
-  unifiedCursor: UnifiedCursor | null = null;
-  unlistenMail: (() => void) | null = null;
-  refreshTimer: ReturnType<typeof setTimeout> | undefined;
-
   // ---------- Derived ----------
-
-  /** The list is on screen but the server has not confirmed it yet (the refresh icon spins). */
-  get syncing() {
-    return this.listLoading && this.messages.length > 0 && !this.searchActive;
-  }
-
-  /** Rows from the local index that the server list has not replaced yet: display-only. */
-  get displayOnly() {
-    return this.messages.some((m) => m.state === "display" && m.source === "index");
-  }
-
-  get hasMore() {
-    if (this.searchActive) return false;
-    if (!this.unified && this.displayOnly) return false;
-    return this.unified ? this.unifiedCursor !== null : this.messages.length < this.total;
-  }
-
-  /** The list after the quick filter, and the position of every row in it (computed once per change, not per row). */
-  visibleMessages = $derived.by(() => selection.visibleMessages(this));
-  visibleIndex = $derived(indexMap(this.visibleMessages.map((m) => m.id)));
-  /** Position of every loaded row by id. */
-  private rowIndex = $derived(indexMap(this.messages.map((m) => m.id)));
 
   /** The location messages are read from: the open message's, else the open folder. */
   get activeLocation(): Location | null {
-    return this.reader.openRef ?? (this.unified ? null : this.current);
+    return this.reader.openRef ?? (this.list.unified ? null : this.list.current);
   }
 
   get activeAccount(): Account | null {
@@ -173,20 +112,20 @@ class MailStore {
   }
 
   get currentAccount(): Account | null {
-    return this.accounts.find((a) => a.id === this.current?.accountId) ?? null;
+    return this.accounts.find((a) => a.id === this.list.current?.accountId) ?? null;
   }
 
   get currentFolder(): Folder | null {
-    const c = this.current;
+    const c = this.list.current;
     if (!c) return null;
     return this.folders[c.accountId]?.find((f) => f.path === c.folder) ?? null;
   }
 
   /** Heading of the open unified view. */
   get unifiedTitle() {
-    if (this.unifiedView === "unseen") return tr("Unread", "No leídos");
-    if (this.unifiedView === "flagged") return tr("Flagged", "Destacados");
-    if (this.unifiedView === "search") return tr("Search results", "Resultados de búsqueda");
+    if (this.list.unifiedView === "unseen") return tr("Unread", "No leídos");
+    if (this.list.unifiedView === "flagged") return tr("Flagged", "Destacados");
+    if (this.list.unifiedView === "search") return tr("Search results", "Resultados de búsqueda");
     return tr("All inboxes", "Todas las bandejas de entrada");
   }
 
@@ -204,19 +143,13 @@ class MailStore {
     this.badgeSync.update(this.unifiedUnseen, this.taskbarBadge);
   }
 
-  /** Finds a list row by id (its `refKey`). */
-  find(id: string | null): ListRow | undefined {
-    const i = id === null ? undefined : this.rowIndex.get(id);
-    return i === undefined ? undefined : this.messages[i];
-  }
-
   /** The single account all given rows belong to, or null. */
   rowsAccount(keys: string[]): string | null {
     return selection.rowsAccount(this, keys);
   }
 
   get selectionAccount(): string | null {
-    return this.rowsAccount([...this.selected]);
+    return this.rowsAccount([...this.selection.selected]);
   }
 
   /** The resolved role of a loaded folder (null when it has none or is not loaded). */
@@ -226,7 +159,7 @@ class MailStore {
 
   /** The folder role of a list row. */
   roleOfRow(key: string | null): string | null {
-    const row = this.find(key);
+    const row = this.list.find(key);
     return row ? this.folderRole(rowAccountId(row), rowFolderName(row)) : null;
   }
 
@@ -330,9 +263,9 @@ class MailStore {
   requestDelete(rows: string[] | null = null) { return actions.requestDelete(this, rows); }
   confirmDelete() { return actions.confirmDelete(this); }
   deleteRows(keys: string[], allowPermanent = false) { return actions.deleteRows(this, keys, allowPermanent); }
-  reportSpam(spam: boolean, keys: string[] = [...this.selected]) { return actions.reportSpam(this, spam, keys); }
-  moveToSpecial(role: "archive" | "junk", keys: string[] = [...this.selected]) { return actions.moveToSpecial(this, role, keys); }
-  moveSelected(accountId: string, target: string, keys: string[] = [...this.selected]) { return actions.moveRows(this, accountId, target, keys); }
+  reportSpam(spam: boolean, keys: string[] = [...this.selection.selected]) { return actions.reportSpam(this, spam, keys); }
+  moveToSpecial(role: "archive" | "junk", keys: string[] = [...this.selection.selected]) { return actions.moveToSpecial(this, role, keys); }
+  moveSelected(accountId: string, target: string, keys: string[] = [...this.selection.selected]) { return actions.moveRows(this, accountId, target, keys); }
 
   // ---------- Reader ----------
 
