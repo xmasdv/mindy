@@ -13,7 +13,10 @@
 //!   and by opening (the refusal): Mindy's own list (safe, dangerous
 //!   executable/script-like extension, or a deceptive double extension like
 //!   `factura.pdf.exe`, on the received and on the sanitized name) **or**
-//!   Windows' opinion (`AssocIsDangerous` on the effective extension).
+//!   Windows' opinion (`AssocIsDangerous` on the effective extension); on
+//!   non-Windows targets it also enforces Linux/Unix executable and script
+//!   extensions, and [`assess_path`] flags existing files that carry Unix
+//!   execute permission bits.
 //! - [`write_mark_of_the_web`] tags a saved file with the Windows
 //!   `Zone.Identifier` stream (ZoneId=3, Internet) so SmartScreen/Office
 //!   treat it as downloaded.
@@ -109,6 +112,24 @@ const DANGEROUS_EXTENSIONS: &[&str] = &[
     "pyw",
 ];
 
+/// Linux/Unix extensions that can execute code or launch commands when opened.
+/// Enforced alongside [`DANGEROUS_EXTENSIONS`] on non-Windows targets.
+#[cfg(not(windows))]
+const UNIX_DANGEROUS_EXTENSIONS: &[&str] = &[
+    "sh", "bash", "desktop", "run", "appimage", "bin", "jar", "py", "pl",
+];
+
+fn is_dangerous_extension(ext: &str) -> bool {
+    if DANGEROUS_EXTENSIONS.contains(&ext) {
+        return true;
+    }
+    #[cfg(not(windows))]
+    if UNIX_DANGEROUS_EXTENSIONS.contains(&ext) {
+        return true;
+    }
+    false
+}
+
 /// Extensions users expect to be harmless documents/media; when one of these
 /// precedes a dangerous extension the name is deceptive.
 const DOCUMENT_EXTENSIONS: &[&str] = &[
@@ -118,7 +139,7 @@ const DOCUMENT_EXTENSIONS: &[&str] = &[
     "msg",
 ];
 
-/// Risk classification of an attachment name.
+/// Risk classification of an attachment name or on-disk file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Risk {
     Safe,
@@ -132,6 +153,8 @@ pub enum Risk {
         shown: String,
         real: String,
     },
+    /// Existing regular file on Unix carries execute permission bits (`0o111`).
+    Executable,
 }
 
 /// True for Unicode format (Cf) characters and bidi controls.
@@ -234,7 +257,7 @@ fn risk(name: &str) -> Risk {
         return Risk::Safe;
     }
     let real = &parts[parts.len() - 1];
-    if !DANGEROUS_EXTENSIONS.contains(&real.as_str()) {
+    if !is_dangerous_extension(real.as_str()) {
         return Risk::Safe;
     }
     if parts.len() >= 3 {
@@ -277,10 +300,45 @@ pub fn assess(name: &str) -> Risk {
 }
 
 /// The risk of saving or opening an attachment called `name` using Mindy's
-/// built-in risky-extension and double-extension rules.
+/// built-in risky-extension, Linux/Unix-extension, and double-extension rules.
 #[cfg(not(windows))]
 pub fn assess(name: &str) -> Risk {
     assess_with(name, |_| false)
+}
+
+/// True when `path` is an existing regular file on Unix with any execute
+/// permission bit set (`0o111`). Always `false` on Windows, for directories,
+/// or when the file does not exist.
+#[cfg(unix)]
+pub fn has_exec_bit(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && (m.permissions().mode() & 0o111) != 0)
+        .unwrap_or(false)
+}
+
+/// Non-Unix targets have no POSIX execute permission bit.
+#[cfg(not(unix))]
+pub fn has_exec_bit(_path: &Path) -> bool {
+    false
+}
+
+/// Assesses an attachment at `path`: checks its file name via [`assess`] first,
+/// then (on Unix) flags an existing regular file carrying any execute bit as
+/// [`Risk::Executable`].
+pub fn assess_path(path: &Path) -> Risk {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let by_name = assess(&name);
+    if by_name != Risk::Safe {
+        return by_name;
+    }
+    if has_exec_bit(path) {
+        return Risk::Executable;
+    }
+    Risk::Safe
 }
 
 /// [`assess`] with the operating system's answer injected (`ask` receives the
@@ -1068,5 +1126,174 @@ mod tests {
             scan_bytes_amsi("report.pdf", b"%PDF-1.7").unwrap(),
             ScanOutcome::Clean
         );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_risk_table_covers_linux_extensions_case_and_double_extensions() {
+        let cases: &[(&str, Risk)] = &[
+            ("deploy.sh", Risk::Dangerous { ext: "sh".into() }),
+            ("DEPLOY.SH", Risk::Dangerous { ext: "sh".into() }),
+            ("setup.bash", Risk::Dangerous { ext: "bash".into() }),
+            ("Setup.Bash", Risk::Dangerous { ext: "bash".into() }),
+            (
+                "launcher.desktop",
+                Risk::Dangerous {
+                    ext: "desktop".into(),
+                },
+            ),
+            (
+                "Launcher.DESKTOP",
+                Risk::Dangerous {
+                    ext: "desktop".into(),
+                },
+            ),
+            ("installer.run", Risk::Dangerous { ext: "run".into() }),
+            ("INSTALLER.RUN", Risk::Dangerous { ext: "run".into() }),
+            (
+                "Mindy.AppImage",
+                Risk::Dangerous {
+                    ext: "appimage".into(),
+                },
+            ),
+            (
+                "mindy.appimage",
+                Risk::Dangerous {
+                    ext: "appimage".into(),
+                },
+            ),
+            (
+                "MINDY.APPIMAGE",
+                Risk::Dangerous {
+                    ext: "appimage".into(),
+                },
+            ),
+            ("payload.bin", Risk::Dangerous { ext: "bin".into() }),
+            ("PAYLOAD.BIN", Risk::Dangerous { ext: "bin".into() }),
+            ("tool.jar", Risk::Dangerous { ext: "jar".into() }),
+            ("Tool.JAR", Risk::Dangerous { ext: "jar".into() }),
+            ("script.py", Risk::Dangerous { ext: "py".into() }),
+            ("SCRIPT.PY", Risk::Dangerous { ext: "py".into() }),
+            ("script.pl", Risk::Dangerous { ext: "pl".into() }),
+            ("Script.PL", Risk::Dangerous { ext: "pl".into() }),
+            (
+                "invoice.pdf.sh",
+                Risk::DoubleExtension {
+                    shown: "pdf".into(),
+                    real: "sh".into(),
+                },
+            ),
+            (
+                "invoice.pdf.bash",
+                Risk::DoubleExtension {
+                    shown: "pdf".into(),
+                    real: "bash".into(),
+                },
+            ),
+            (
+                "invoice.pdf.desktop",
+                Risk::DoubleExtension {
+                    shown: "pdf".into(),
+                    real: "desktop".into(),
+                },
+            ),
+            (
+                "invoice.pdf.run",
+                Risk::DoubleExtension {
+                    shown: "pdf".into(),
+                    real: "run".into(),
+                },
+            ),
+            (
+                "invoice.pdf.AppImage",
+                Risk::DoubleExtension {
+                    shown: "pdf".into(),
+                    real: "appimage".into(),
+                },
+            ),
+            (
+                "invoice.pdf.bin",
+                Risk::DoubleExtension {
+                    shown: "pdf".into(),
+                    real: "bin".into(),
+                },
+            ),
+            (
+                "invoice.pdf.jar",
+                Risk::DoubleExtension {
+                    shown: "pdf".into(),
+                    real: "jar".into(),
+                },
+            ),
+            (
+                "invoice.pdf.py",
+                Risk::DoubleExtension {
+                    shown: "pdf".into(),
+                    real: "py".into(),
+                },
+            ),
+            (
+                "invoice.pdf.pl",
+                Risk::DoubleExtension {
+                    shown: "pdf".into(),
+                    real: "pl".into(),
+                },
+            ),
+            (
+                "invoice\u{202E}fdp.AppImage",
+                Risk::Dangerous {
+                    ext: "appimage".into(),
+                },
+            ),
+            ("report.pdf", Risk::Safe),
+            ("notes.txt", Risk::Safe),
+            ("photo.png", Risk::Safe),
+            ("archive.tar.gz", Risk::Safe),
+        ];
+
+        for (name, expected) in cases {
+            assert_eq!(assess(name), *expected, "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_exec_bit_flags_executable_files_but_not_plain_files_or_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("mindy-exec-bit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // A directory has +x for traversal and must not be flagged as an executable file.
+        assert!(!has_exec_bit(&dir));
+
+        // Non-existent file with a safe name is Safe.
+        let missing = dir.join("missing.txt");
+        assert!(!has_exec_bit(&missing));
+        assert_eq!(assess_path(&missing), Risk::Safe);
+
+        // Plain regular file without exec bits is Safe.
+        let plain = dir.join("notes.txt");
+        std::fs::write(&plain, b"hello").unwrap();
+        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!has_exec_bit(&plain));
+        assert_eq!(assess_path(&plain), Risk::Safe);
+
+        // Any execute bit (user, group, other) flags a regular file as Risk::Executable.
+        for mode in [0o744, 0o654, 0o645, 0o755] {
+            std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(has_exec_bit(&plain), "mode {mode:#o}");
+            assert_eq!(assess_path(&plain), Risk::Executable, "mode {mode:#o}");
+        }
+
+        // Dangerous extension still takes precedence over Risk::Executable.
+        let script = dir.join("run.sh");
+        std::fs::write(&script, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(has_exec_bit(&script));
+        assert_eq!(assess_path(&script), Risk::Dangerous { ext: "sh".into() });
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
