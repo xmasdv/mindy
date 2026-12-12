@@ -175,6 +175,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `set_keep_in_tray` | Keeps Mindy in the system tray when the window closes; implemented in `shell.rs` |
 | `set_autostart` | Starts Mindy with Windows; implemented in `shell.rs` |
 | `set_tray_unread` | Shows the unread count on the tray icon; implemented in `shell.rs` |
+| `set_window_backdrop` | Enables or clears the Windows 11 Mica backdrop for the Cristal theme; returns whether native translucency is active; implemented in `shell.rs` |
 | `get_message` | `MessageDetail` (its ref flattened into it; marks read per the setting; HTML sanitized; refused above the size cap). Remote images load only when `allowRemoteImages` is true, or the sender is trusted **and** the message is sender-verified, and never in Junk |
 | `get_print_message` | `MessageDetail` with remote content blocked even for trusted senders; does not mark as read |
 | `export_message` | Saves the original RFC 822 bytes to the path chosen in a save dialog, scanned and marked by Windows; `null` if cancelled |

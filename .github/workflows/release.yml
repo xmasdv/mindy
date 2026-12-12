@@ -1,11 +1,11 @@
 name: Release
 
-# Builds the signed Windows installer and attaches it to a draft release when a
-# version tag (for example v1.0.0) is pushed. The job fails, instead of
-# building something weaker, when the tag does not match the version in the
-# repository, when the changelog still has the date placeholder, when the
-# updater key or endpoint are missing, or when the draft lacks an asset the
-# updater needs. See docs/RELEASING.md.
+# Builds the signed Windows installer and Linux packages (AppImage and .deb)
+# and attaches them to a draft release when a version tag (for example v1.0.0)
+# is pushed. The workflow fails, instead of building something weaker, when the
+# tag does not match the version in the repository, when the changelog still
+# has the date placeholder, when the updater key or endpoint are missing, or
+# when the draft lacks an asset the updater needs. See docs/RELEASING.md.
 
 on:
   push:
@@ -126,3 +126,174 @@ jobs:
             if ($names -notcontains $required) { throw "The draft release has no '$required' (assets: $($names -join ', '))." }
           }
           Write-Output "Draft release is complete: $($names -join ', ')"
+
+  # Built on ubuntu-22.04 for a glibc 2.35 baseline so the AppImage runs across older distros.
+  # Runs after windows so the draft release already exists and tauri-action merges linux-x86_64 into latest.json.
+  linux:
+    needs: [windows]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      UPDATE_PUBLIC_KEY: ${{ vars.MINDY_UPDATE_PUBLIC_KEY }}
+      UPDATE_ENDPOINT: ${{ vars.MINDY_UPDATE_ENDPOINT }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config libssl-dev patchelf libfuse2
+
+      - name: Verify the tag matches the versions and the changelog
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          m = re.fullmatch(r"v(\d+\.\d+\.\d+)", tag)
+          if not m:
+              sys.exit(f"Tag '{tag}' is not of the form vMAJOR.MINOR.PATCH.")
+          version = m.group(1)
+
+          pkg_ver = json.loads(Path("package.json").read_text(encoding="utf-8"))["version"]
+          tauri_ver = json.loads(Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"]
+          cargo_match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', Path("src-tauri/Cargo.toml").read_text(encoding="utf-8"))
+          cargo_ver = cargo_match.group(1) if cargo_match else ""
+
+          for path, declared in [
+              ("package.json", pkg_ver),
+              ("src-tauri/tauri.conf.json", tauri_ver),
+              ("src-tauri/Cargo.toml", cargo_ver),
+          ]:
+              if declared != version:
+                  sys.exit(f"{path} declares version '{declared}' but the tag is v{version}.")
+
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          entry = re.search(rf"(?m)^## \[{re.escape(version)}\] - (\S+)\s*$", changelog)
+          if not entry:
+              sys.exit(f"CHANGELOG.md has no '## [{version}] - YYYY-MM-DD' entry.")
+          if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", entry.group(1)):
+              sys.exit(f"CHANGELOG.md still has the '{entry.group(1)}' placeholder for {version}: set the release date before tagging.")
+          PY
+
+      - name: Prepare trusted updater configuration
+        id: updater
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          from urllib.parse import urlparse
+
+          pubkey = os.environ.get("UPDATE_PUBLIC_KEY", "").strip()
+          endpoint = os.environ.get("UPDATE_ENDPOINT", "").strip()
+          if not pubkey or not endpoint:
+              sys.exit("MINDY_UPDATE_PUBLIC_KEY and MINDY_UPDATE_ENDPOINT must be set: a release without updater trust cannot update installed copies.")
+
+          uri = urlparse(endpoint)
+          if uri.scheme != "https" or not uri.hostname or uri.username is not None or uri.password is not None:
+              sys.exit("Updater endpoint must be HTTPS without credentials")
+
+          config = {
+              "bundle": {"createUpdaterArtifacts": True},
+              "plugins": {"updater": {"pubkey": pubkey, "endpoints": [endpoint]}},
+          }
+          out = Path("src-tauri/gen/updater.conf.json")
+          out.parent.mkdir(parents=True, exist_ok=True)
+          out.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write("args=--bundles deb,appimage --config src-tauri/gen/updater.conf.json\n")
+          PY
+
+      # No package cache in this job: it holds the signing key, and a restored cache is input it did not build.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Check Rust formatting
+        run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
+
+      - name: Lint Rust
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run backend tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Linux packages and update draft release
+        id: build
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          # projectPath fixes the action working directory at the repository root.
+          projectPath: .
+          args: ${{ steps.updater.outputs.args }}
+          tagName: ${{ github.ref_name }}
+          releaseName: Mindy ${{ github.ref_name }}
+          releaseBody: Release notes are added before publishing.
+          releaseDraft: true
+          # Not a prerelease: the updater reads releases/latest, which skips prereleases.
+          prerelease: false
+          includeUpdaterJson: true
+
+      - name: Verify the draft release has Windows and Linux assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.build.outputs.releaseId }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          release_id = os.environ.get("RELEASE_ID", "").strip()
+          if not release_id:
+              sys.exit("The build step did not report a release id.")
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          raw = subprocess.check_output(["gh", "api", f"repos/{repo}/releases/{release_id}"], text=True)
+          release = json.loads(raw)
+          if not release.get("draft"):
+              sys.exit("The release is not a draft.")
+
+          assets = release.get("assets", [])
+          names = [a["name"] for a in assets]
+
+          exes = [n for n in names if n.endswith(".exe")]
+          appimages = [n for n in names if n.endswith(".AppImage")]
+          debs = [n for n in names if n.endswith(".deb")]
+
+          if len(exes) != 1:
+              sys.exit(f"Expected exactly one Windows .exe in the draft; found {len(exes)}: {', '.join(names)}")
+          if len(appimages) != 1:
+              sys.exit(f"Expected exactly one Linux .AppImage in the draft; found {len(appimages)}: {', '.join(names)}")
+          if len(debs) != 1:
+              sys.exit(f"Expected exactly one Linux .deb in the draft; found {len(debs)}: {', '.join(names)}")
+
+          for required in [f"{exes[0]}.sig", f"{appimages[0]}.sig", "latest.json"]:
+              if required not in names:
+                  sys.exit(f"The draft release has no '{required}' (assets: {', '.join(names)}).")
+
+          latest_asset = next(a for a in assets if a["name"] == "latest.json")
+          latest_raw = subprocess.check_output(
+              ["gh", "api", "-H", "Accept: application/octet-stream", f"repos/{repo}/releases/assets/{latest_asset['id']}"],
+              text=True,
+          )
+          platforms = json.loads(latest_raw).get("platforms", {})
+          for target in ["windows-x86_64", "linux-x86_64"]:
+              if target not in platforms:
+                  sys.exit(f"latest.json is missing platform '{target}' (found: {', '.join(sorted(platforms))}).")
+
+          print(f"Draft release is complete: {', '.join(names)}")
+          PY

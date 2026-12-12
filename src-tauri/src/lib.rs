@@ -206,6 +206,7 @@ pub fn run() {
             shell::set_keep_in_tray,
             shell::set_autostart,
             shell::set_tray_unread,
+            shell::set_window_backdrop,
             shell::quit_app,
             shell::cancel_quit,
             commands::accounts::list_accounts,

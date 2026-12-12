@@ -1,13 +1,13 @@
 # Releases and updates
 
-Releases are built by [`.github/workflows/release.yml`](../.github/workflows/release.yml) when a version tag such as `v1.0.0` is pushed. The workflow first verifies the tag, then runs the same gates as CI (frontend tests, type-check, `npm run lint`, `cargo fmt --check`, `cargo clippy --locked -- -D warnings`, `cargo test --locked`), builds the signed Windows NSIS installer and attaches it to a **draft release**. It fails, rather than producing a weaker release, when:
+Releases are built by [`.github/workflows/release.yml`](../.github/workflows/release.yml) when a version tag such as `v1.0.0` is pushed. The workflow first runs the `windows` job to verify the tag, run the same gates as CI (frontend tests, type-check, `npm run lint`, `cargo fmt --check`, `cargo clippy --locked -- -D warnings`, `cargo test --locked`), build the signed Windows NSIS installer (`.exe`), and create the **draft release**. After `windows` succeeds, the `linux` job builds the signed Linux `.AppImage` and `.deb` packages on `ubuntu-22.04` (providing a glibc 2.35 baseline for broad AppImage compatibility) and attaches them to the same draft release, merging `linux-x86_64` into `latest.json`. The workflow fails, rather than producing a weaker release, when:
 
 - the tag is not `vMAJOR.MINOR.PATCH` or differs from the version in `package.json`, `src-tauri/Cargo.toml` or `src-tauri/tauri.conf.json`;
 - `CHANGELOG.md` has no entry for that version or its heading still has the `YYYY-MM-DD` placeholder (set the release date before tagging);
 - `MINDY_UPDATE_PUBLIC_KEY` or `MINDY_UPDATE_ENDPOINT` is missing;
-- the finished draft does not contain exactly one installer `.exe`, its `.sig` file and `latest.json`.
+- the finished draft does not contain exactly one Windows `.exe` with its `.sig`, one Linux `.AppImage` with its `.sig`, one Linux `.deb`, and a `latest.json` listing both `windows-x86_64` and `linux-x86_64`.
 
-The maintainer then reviews the draft, adds release notes and publishes it. The signing job uses no package cache and does not persist checkout credentials.
+The maintainer then reviews the draft, adds release notes and publishes it. Both signing jobs use no package cache and do not persist checkout credentials.
 
 The Windows installer is not Authenticode-signed, so Windows SmartScreen may warn before installing. This is separate from update signing, described below.
 
@@ -39,7 +39,7 @@ The private key never enters the repository or build logs. The maintainer keeps 
 1. Make sure CI is green on the commit to release (a tag must never point at a red commit). Bump the version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`, and in `CHANGELOG.md` replace the `YYYY-MM-DD` placeholder of that version with the release date.
 2. Merge to `main` and run the [installer smoke test](INSTALLER-TESTING.md).
 3. Push the tag: `git tag -a v1.0.0 -m "Mindy 1.0.0" && git push origin v1.0.0` (replace `1.0.0` with the version).
-4. Review the draft release: the installer, its `.sig` file and `latest.json` (version, `windows-x86_64` URL and signature).
+4. Review the draft release: the Windows `.exe` and its `.sig`, the Linux `.AppImage` and its `.sig`, the Linux `.deb`, and `latest.json` (version, `windows-x86_64` and `linux-x86_64` URLs and signatures). On the first release built with the Linux job, compare `latest.json`'s `windows-x86_64` entry (`url`, `signature`, and `version`) directly against the Windows assets in that same draft before publishing — the Linux job rewrites `latest.json`, and installed 1.0 clients read it, so a wrong Windows entry would break their updates.
 5. Add release notes from `docs/release-notes/` and publish it as a regular release (not a prerelease).
 6. Only after the new release is published and verified as latest, delete superseded releases if wanted. Publish first, delete after, so `releases/latest` never points at nothing. Keep the git tags.
 

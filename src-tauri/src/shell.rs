@@ -319,6 +319,66 @@ pub fn set_tray_unread(app: AppHandle, count: u32) {
     refresh_tray(&app);
 }
 
+/// Reads `EnableTransparency` from `reg query` output. Defaults to `true` when
+/// absent or malformed so unexpected output does not disable Windows 11 Mica.
+pub fn parse_transparency_reg(stdout: &str) -> bool {
+    let Some(line) = stdout.lines().find(|l| l.contains("EnableTransparency")) else {
+        return true;
+    };
+    !matches!(line.split_whitespace().last(), Some("0x0"))
+}
+
+#[cfg(windows)]
+fn windows_transparency_enabled() -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new("reg")
+        .args([
+            "query",
+            "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            "/v",
+            "EnableTransparency",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .map(|o| parse_transparency_reg(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or(true)
+}
+
+/// Enables or clears the native Windows 11 Mica backdrop on the main window.
+/// Returns `true` only when native translucency is actually active.
+#[tauri::command]
+pub fn set_window_backdrop(app: AppHandle, translucent: bool, dark: bool) -> bool {
+    #[cfg(windows)]
+    {
+        use tauri::window::{Effect, EffectsBuilder};
+        let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+            return false;
+        };
+        if translucent && windows_transparency_enabled() {
+            let effect = if dark {
+                Effect::MicaDark
+            } else {
+                Effect::MicaLight
+            };
+            return window
+                .set_effects(Some(EffectsBuilder::new().effect(effect).build()))
+                .is_ok();
+        }
+        let _ = window.set_effects(None);
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (translucent, dark);
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            let _ = window.set_effects(None);
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,5 +546,16 @@ mod tests {
                 folder: "INBOX".into(),
             })
         );
+    }
+
+    #[test]
+    fn transparency_registry_parser_handles_on_off_and_missing() {
+        let on = "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\r\n    EnableTransparency    REG_DWORD    0x1\r\n\r\n";
+        let off = "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\r\n    EnableTransparency    REG_DWORD    0x0\r\n\r\n";
+        let malformed = "    EnableTransparency    REG_DWORD    nope\r\n";
+        assert!(parse_transparency_reg(on));
+        assert!(!parse_transparency_reg(off));
+        assert!(parse_transparency_reg(""));
+        assert!(parse_transparency_reg(malformed));
     }
 }
