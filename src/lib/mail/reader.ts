@@ -1,67 +1,38 @@
-// The reader: opening a message, the body cache and the reader-side actions. The cache is keyed by
-// `refKey(ref)` and every detail carries its ref, so a body can only ever be shown for the very
-// message (account, folder, generation, UID) it was fetched for; reader actions use `refOf(detail)`.
+// The reader flow: opening a message, loading its body and the reader-side actions. The state and the body
+// cache live in stores/reader.svelte.ts (keyed by `refKey(ref)`; every detail carries its ref, so a body can only
+// be shown for the very message it was fetched for). Reader actions use `refOf(detail)`.
 import { api } from "../api";
 import { errorKind, userMessage } from "../errors";
 import { tr } from "#lib/locale.svelte";
 import { toasts } from "../toast.svelte";
 import { OPEN_PROGRESS_BYTES } from "../attachment-open";
-import { refKey, refOf, sameRef, type MessageDetail, type MessageRef } from "../types";
+import { refKey, refOf, sameRef, type MessageRef } from "../types";
 import type { MailStore } from "../store.svelte";
-import { setFlag } from "./actions";
 import { isActionable } from "./rows";
-
-// ---------- Body cache (in memory only; cleared when the app closes) ----------
-
-export function cacheDetail(s: MailStore, detail: MessageDetail) {
-  s.detailCache.set(refKey(detail), detail);
-}
-
-/** Forgets the cached bodies of these messages. */
-export function dropDetails(s: MailStore, refs: MessageRef[]) {
-  for (const ref of refs) s.detailCache.delete(refKey(ref));
-}
-
-/** Forgets every cached body the predicate selects (a folder gone, an account removed, a role changed). */
-export function dropDetailsWhere(s: MailStore, test: (ref: MessageRef, detail: MessageDetail) => boolean) {
-  for (const [key, detail] of [...s.detailCache]) if (test(refOf(detail), detail)) s.detailCache.delete(key);
-}
 
 /**
  * A body fetched with remote images allowed must not outlive its folder becoming Junk
  * (a changed mapping or a refreshed list): drop it, and refetch it if it is the open one.
  */
 export function dropJunkImageDetails(s: MailStore, accountId: string) {
-  const openedRef = s.detail ? refOf(s.detail) : undefined;
+  const openedRef = s.reader.detail ? refOf(s.reader.detail) : undefined;
   let reopen = false;
-  dropDetailsWhere(s, (ref, detail) => {
+  s.reader.dropDetailsWhere((ref, detail) => {
     const drop = ref.accountId === accountId && detail.remoteImages === "shown" && s.folderRole(ref.accountId, ref.folder) === "junk";
     if (drop && sameRef(ref, openedRef)) reopen = true;
     return drop;
   });
-  if (reopen && s.openKey !== null) {
-    s.detail = null;
-    void open(s, s.openKey);
+  if (reopen && s.reader.openKey !== null) {
+    s.reader.detail = null;
+    void open(s, s.reader.openKey);
   }
-}
-
-// ---------- Opening ----------
-
-export function closeReader(s: MailStore) {
-  clearTimeout(s.readTimer);
-  s.detailToken++;
-  s.openKey = null;
-  s.openRef = null;
-  s.detail = null;
-  s.detailError = null;
-  s.detailLoading = false;
 }
 
 /** Opens a message; `key` is its row id. Display-only rows (no generation, or header-index) are never opened. */
 export async function open(s: MailStore, key: string) {
   if (s.composer.inlineOpen) {
     // An inline reply belongs to the open message: keep it, or save it before moving on.
-    if (key === s.openKey) return;
+    if (key === s.reader.openKey) return;
     if (!(await s.composer.closeInline())) return;
   }
   const summary = s.find(key);
@@ -73,12 +44,12 @@ export async function open(s: MailStore, key: string) {
     return;
   }
   s.cursorKey = key;
-  s.openKey = key;
-  s.openRef = ref;
+  s.reader.openKey = key;
+  s.reader.openRef = ref;
   if (!s.folders[ref.accountId] && !s.foldersLoading[ref.accountId]) void s.loadFolders(ref.accountId);
-  s.detailError = null;
-  const token = ++s.detailToken;
-  clearTimeout(s.readTimer); // another message opened: its pending "mark as read" is cancelled
+  s.reader.detailError = null;
+  const token = ++s.reader.detailToken;
+  clearTimeout(s.reader.readTimer); // another message opened: its pending "mark as read" is cancelled
   const wasUnread = !summary.seen;
   // With "after N seconds" or "manually" the message stays unread for now.
   const defer = wasUnread && s.reading.mode !== "open";
@@ -88,15 +59,15 @@ export async function open(s: MailStore, key: string) {
   };
   if (!defer) setSeenLocal(true); // optimistic: get_message marks read
 
-  let cached = s.detailCache.get(refKey(ref));
+  let cached = s.reader.detailCache.get(refKey(ref));
   // Never serve a body fetched with images allowed for a folder that is Junk now.
   if (cached && cached.remoteImages === "shown" && s.folderRole(ref.accountId, ref.folder) === "junk") {
-    s.detailCache.delete(refKey(ref));
+    s.reader.detailCache.delete(refKey(ref));
     cached = undefined;
   }
   if (cached) {
-    s.detail = cached;
-    s.detailLoading = false;
+    s.reader.detail = cached;
+    s.reader.detailLoading = false;
     // Opening again must still mark it read on the server if it was marked unread meanwhile.
     if (defer) scheduleRead(s, key);
     else if (wasUnread) {
@@ -111,35 +82,35 @@ export async function open(s: MailStore, key: string) {
     return;
   }
 
-  s.detail = null;
-  s.detailLoading = true;
+  s.reader.detail = null;
+  s.reader.detailLoading = true;
   try {
     const detail = await api.getMessage(ref, false);
     // The reader only ever shows the message that was asked for.
     if (!sameRef(refOf(detail), ref)) {
-      if (token === s.detailToken) staleDetail(s);
+      if (token === s.reader.detailToken) staleDetail(s);
       return;
     }
     s.rememberRecipients(ref.accountId, [detail]);
-    cacheDetail(s, detail);
+    s.reader.cacheDetail(detail);
     const listed = s.find(key);
     if (listed) listed.hasAttachments = detail.attachments.length > 0;
     // get_message reads with BODY[] and so marks the message seen on the server: undo that when deferring.
     const reverted = defer ? keepUnread(s, key, ref) : null;
-    if (token !== s.detailToken) return;
-    s.detail = detail;
-    if (reverted) void reverted.then((ok) => { if (ok && s.openKey === key && token === s.detailToken) scheduleRead(s, key); });
+    if (token !== s.reader.detailToken) return;
+    s.reader.detail = detail;
+    if (reverted) void reverted.then((ok) => { if (ok && s.reader.openKey === key && token === s.reader.detailToken) scheduleRead(s, key); });
     else if (wasUnread) void s.refreshStatus(ref.accountId, [ref.folder]);
   } catch (e) {
     if (wasUnread) setSeenLocal(false);
-    if (token !== s.detailToken) return;
+    if (token !== s.reader.detailToken) return;
     if (errorKind(e) === "stale_folder") {
       staleDetail(s);
       return;
     }
-    s.detailError = userMessage(e);
+    s.reader.detailError = userMessage(e);
   } finally {
-    if (token === s.detailToken) s.detailLoading = false;
+    if (token === s.reader.detailToken) s.reader.detailLoading = false;
   }
 }
 
@@ -151,12 +122,12 @@ export async function openRef(s: MailStore, ref: MessageRef): Promise<boolean> {
   const key = refKey(ref);
   if (!isActionable(s.find(key))) return false;
   await open(s, key);
-  return s.openKey === key;
+  return s.reader.openKey === key;
 }
 
 /** The server says the open message's folder changed generation: show nothing of it and refresh the list. */
 function staleDetail(s: MailStore) {
-  closeReader(s);
+  s.reader.close();
   toasts.error(tr("The message changed on the server; the list was refreshed.", "El mensaje cambió en el servidor; la lista se actualizó."));
   void s.refresh();
 }
@@ -177,27 +148,27 @@ async function keepUnread(s: MailStore, key: string, ref: MessageRef): Promise<b
 
 /** In "after N seconds" mode, marks the open message read once it has stayed open. */
 function scheduleRead(s: MailStore, key: string) {
-  clearTimeout(s.readTimer);
+  clearTimeout(s.reader.readTimer);
   if (s.reading.mode !== "delay") return;
-  s.readTimer = setTimeout(() => {
+  s.reader.readTimer = setTimeout(() => {
     const m = s.find(key);
-    if (s.openKey === key && m && !m.seen) void setFlag(s, [key], "seen", true);
+    if (s.reader.openKey === key && m && !m.seen) void s.setSeen([key], true);
   }, s.reading.seconds * 1000);
 }
 
 /** Re-fetches the open message with remote images shown (this message only). */
 export async function showRemoteImages(s: MailStore) {
-  const ref = s.detail ? refOf(s.detail) : undefined;
+  const ref = s.reader.detail ? refOf(s.reader.detail) : undefined;
   if (!ref) return;
-  const token = ++s.detailToken;
+  const token = ++s.reader.detailToken;
   try {
     const detail = await api.getMessage(ref, true);
     // Only the same message may be cached or shown.
     if (!sameRef(refOf(detail), ref)) return;
-    cacheDetail(s, detail);
-    if (token === s.detailToken && sameRef(s.openRef, ref)) s.detail = detail;
+    s.reader.cacheDetail(detail);
+    if (token === s.reader.detailToken && sameRef(s.reader.openRef, ref)) s.reader.detail = detail;
   } catch (e) {
-    if (errorKind(e) === "stale_folder" && token === s.detailToken) {
+    if (errorKind(e) === "stale_folder" && token === s.reader.detailToken) {
       staleDetail(s);
       return;
     }
@@ -209,7 +180,7 @@ export async function showRemoteImages(s: MailStore) {
 
 export async function loadTrustedSenders(s: MailStore) {
   try {
-    s.trustedSenders = await api.listTrustedSenders();
+    s.reader.trustedSenders = await api.listTrustedSenders();
   } catch (e) {
     toasts.error(tr(`Could not load trusted senders: ${userMessage(e)}`, `No se pudieron cargar los remitentes de confianza: ${userMessage(e)}`));
   }
@@ -217,14 +188,14 @@ export async function loadTrustedSenders(s: MailStore) {
 
 /** Always show images from this sender, then reload the open message. */
 export async function trustSender(s: MailStore, email: string) {
-  if (!s.detail) return;
+  if (!s.reader.detail) return;
   try {
     await api.trustSender(email);
   } catch (e) {
     toasts.error(tr(`Could not trust sender: ${userMessage(e)}`, `No se pudo agregar el remitente de confianza: ${userMessage(e)}`));
     return;
   }
-  s.detailCache.clear(); // cached messages from this sender were fetched with images blocked
+  s.reader.clearCache(); // cached messages from this sender were fetched with images blocked
   await loadTrustedSenders(s);
   await showRemoteImages(s);
   toasts.success(tr(`Images from ${email} will be shown`, `Se mostrarán las imágenes de ${email}`));
@@ -239,7 +210,7 @@ export async function untrustSenders(s: MailStore, emails: string[]) {
     toasts.error(tr(`Could not remove the senders: ${userMessage(e)}`, `No se pudieron quitar los remitentes: ${userMessage(e)}`));
     return;
   }
-  s.detailCache.clear();
+  s.reader.clearCache();
   await loadTrustedSenders(s);
 }
 

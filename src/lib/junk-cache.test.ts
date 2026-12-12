@@ -28,7 +28,7 @@ describe("cached bodies and Junk", () => {
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
   });
 
-  const cache = () => mail.detailCache;
+  const cache = () => mail.reader.detailCache;
 
   it("an image-enabled cached body is refetched once the folder resolves to Junk", async () => {
     cache().set(refKey(SPAM), detail("shown", IMG));
@@ -36,8 +36,8 @@ describe("cached bodies and Junk", () => {
     const get = vi.spyOn(api, "getMessage").mockResolvedValue(detail("blocked", "<p>x</p>"));
     await mail.open(key);
     expect(get).toHaveBeenCalledTimes(1);
-    expect(mail.detail?.remoteImages).toBe("blocked");
-    expect(mail.detail?.html).not.toContain("img.example");
+    expect(mail.reader.detail?.remoteImages).toBe("blocked");
+    expect(mail.reader.detail?.html).not.toContain("img.example");
   });
 
   it("a cached body is still served outside Junk", async () => {
@@ -45,7 +45,7 @@ describe("cached bodies and Junk", () => {
     const get = vi.spyOn(api, "getMessage");
     await mail.open(key);
     expect(get).not.toHaveBeenCalled();
-    expect(mail.detail?.html).toContain("img.example");
+    expect(mail.reader.detail?.html).toContain("img.example");
   });
 
   it("a folder list refresh that makes the folder Junk drops the image-enabled body", async () => {

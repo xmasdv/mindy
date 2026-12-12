@@ -66,7 +66,7 @@ export function resetStore(mail: import("./store.svelte").MailStore) {
   mail.listValidity = null;
   mail.unifiedCursor = null;
   mail.unifiedFailures = [];
-  mail.detailCache.clear();
+  mail.reader.detailCache.clear();
   mail.batchBusy = false;
   mail.specialBusy = false;
 }

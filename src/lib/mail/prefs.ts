@@ -43,7 +43,7 @@ export function setReading(s: MailStore, next: Partial<ReadingSettings>) {
   } catch {
     /* storage unavailable */
   }
-  if (s.reading.mode !== "delay") clearTimeout(s.readTimer);
+  if (s.reading.mode !== "delay") clearTimeout(s.reader.readTimer);
 }
 
 export async function setNotificationSound(s: MailStore, enabled: boolean) {

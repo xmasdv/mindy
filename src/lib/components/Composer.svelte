@@ -243,7 +243,7 @@
 
   /** Plain-text excerpt of the original message, for the collapsed view. */
   const original = $derived.by(() => {
-    const detail = mail.detail;
+    const detail = mail.reader.detail;
     if (!inline || !detail) return null;
     let text = detail.text?.trim() ?? "";
     if (!text && detail.html.trim()) text = (new DOMParser().parseFromString(detail.html, "text/html").body.textContent ?? "").trim();

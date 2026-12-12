@@ -38,7 +38,7 @@ describe("the page owns the one permanent-delete confirmation", () => {
     mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     select(mail, mail.messages.slice(0, 2).map(rowKey));
     mail.cursorKey = null;
-    mail.openKey = null;
+    mail.reader.openKey = null;
     await user.keyboard("{Delete}");
     const dialog = await screen.findByRole("alertdialog", { name: "Delete permanently?", hidden: true });
     expect(dialog.textContent).toContain("Permanently delete 2 messages.");

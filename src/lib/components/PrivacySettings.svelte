@@ -48,13 +48,13 @@
   let query = $state("");
   let confirmingAll = $state(false);
 
-  const visible = $derived(filterSenders(mail.trustedSenders, query));
+  const visible = $derived(filterSenders(mail.reader.trustedSenders, query));
 
   async function removeSender(email: string) {
     removing = email;
     await mail.untrustSenders([email]);
     removing = null;
-    if (mail.trustedSenders.includes(email)) return;
+    if (mail.reader.trustedSenders.includes(email)) return;
     toasts.countdown(
       (s) => tr(`Removed ${email} (${s}s)`, `Se quitó ${email} (${s}s)`),
       6,
@@ -73,7 +73,7 @@
   }
 
   async function removeAll() {
-    const all = [...mail.trustedSenders];
+    const all = [...mail.reader.trustedSenders];
     if (!all.length) return;
     busy = true;
     try {
@@ -130,9 +130,9 @@
 
 <Card title={tr("Trusted senders", "Remitentes de confianza")}>
   <Row label={tr("Remote images", "Imágenes remotas")} hint={tr("Remote images are blocked by default. Images from these senders are always shown.", "Las imágenes remotas se bloquean por defecto. Las imágenes de estos remitentes siempre se muestran.")}>
-    <span class="count">{tr(`${mail.trustedSenders.length} ${mail.trustedSenders.length === 1 ? "sender" : "senders"}`, `${mail.trustedSenders.length} ${mail.trustedSenders.length === 1 ? "remitente" : "remitentes"}`)}</span>
+    <span class="count">{tr(`${mail.reader.trustedSenders.length} ${mail.reader.trustedSenders.length === 1 ? "sender" : "senders"}`, `${mail.reader.trustedSenders.length} ${mail.reader.trustedSenders.length === 1 ? "remitente" : "remitentes"}`)}</span>
   </Row>
-  {#if mail.trustedSenders.length}
+  {#if mail.reader.trustedSenders.length}
     <div class="tools">
       <input
         class="input search"
@@ -183,7 +183,7 @@
 {#if confirmingAll}
   <ConfirmDialog
     title={tr("Remove all trusted senders?", "¿Quitar todos los remitentes de confianza?")}
-    message={tr(`Remote images will be blocked again for all ${mail.trustedSenders.length} trusted senders.`, `Las imágenes remotas volverán a bloquearse para los ${mail.trustedSenders.length} remitentes de confianza.`)}
+    message={tr(`Remote images will be blocked again for all ${mail.reader.trustedSenders.length} trusted senders.`, `Las imágenes remotas volverán a bloquearse para los ${mail.reader.trustedSenders.length} remitentes de confianza.`)}
     confirmLabel={tr("Remove all", "Quitar todos")}
     danger
     {busy}

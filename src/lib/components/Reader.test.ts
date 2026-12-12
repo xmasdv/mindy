@@ -39,9 +39,9 @@ function open(uid: number, html: string, text = "Plain text body") {
   mail.current = { accountId: "a", folder: "INBOX" };
   const row = live("a", "INBOX", uid, 1, { seen: true, subject: `Subject ${uid}` });
   mail.messages = [row];
-  mail.openKey = rowKey(row);
-  mail.openRef = refOfRow(row);
-  mail.detail = detailFor(uid, html, text);
+  mail.reader.openKey = rowKey(row);
+  mail.reader.openRef = refOfRow(row);
+  mail.reader.detail = detailFor(uid, html, text);
 }
 
 beforeEach(() => {
