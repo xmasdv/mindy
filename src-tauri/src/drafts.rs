@@ -169,6 +169,146 @@ pub(crate) async fn append_message<S: Stream>(
     }
 }
 
+/// Appends a raw draft to the already resolved Drafts folder and returns the
+/// new [`DraftRef`] when the server provided `APPENDUID`.
+pub async fn append_draft_in<S: Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    account_id: &str,
+    raw: &[u8],
+) -> AppResult<Option<DraftRef>> {
+    Ok(append(session, folder, raw)
+        .await?
+        .map(|(uid_validity, uid)| DraftRef {
+            account_id: account_id.into(),
+            folder: folder.into(),
+            uid,
+            uid_validity,
+        }))
+}
+
+/// Locates a single `\Draft`-flagged message in `folder` by `Message-ID`.
+/// Connection failures propagate as [`AppError::Network`] so callers can drop
+/// the dead session and retry on a fresh one; server refusals (`NO`/`BAD`) or
+/// missing/ambiguous matches return `Ok(None)`.
+pub async fn find_draft_in<S: Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    account_id: &str,
+    message_id: &str,
+) -> AppResult<Option<DraftRef>> {
+    Ok(find_by_message_id(session, folder, message_id)
+        .await?
+        .map(|(uid_validity, uid)| DraftRef {
+            account_id: account_id.into(),
+            folder: folder.into(),
+            uid,
+            uid_validity,
+        }))
+}
+
+pub(crate) type SessionFuture<'a, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = AppResult<T>> + Send + 'a>>;
+
+/// Session runner used by [`replace_draft`] so the non-idempotent `APPEND`
+/// phase runs once (`run_once`) while the idempotent lookup and cleanup phases
+/// can retry on a fresh session (`run_retry`) without replaying `APPEND`.
+pub(crate) trait DraftSession: Sync {
+    type Stream: Stream;
+
+    fn run_once<T, F>(&self, op: F) -> impl std::future::Future<Output = AppResult<T>> + Send
+    where
+        F: for<'s> FnMut(&'s mut Session<Self::Stream>) -> SessionFuture<'s, T> + Send;
+
+    fn run_retry<T, F>(&self, op: F) -> impl std::future::Future<Output = AppResult<T>> + Send
+    where
+        F: for<'s> FnMut(&'s mut Session<Self::Stream>) -> SessionFuture<'s, T> + Send;
+}
+
+/// Inputs for [`replace_draft`].
+pub(crate) struct ReplaceDraft<'a> {
+    pub account_id: &'a str,
+    pub mapping: &'a crate::model::SpecialFolders,
+    pub raw: &'a [u8],
+    pub message_id: &'a str,
+    pub previous: Option<&'a DraftRef>,
+}
+
+/// Replaces a server draft in three phases so a dropped connection after
+/// `APPEND` never discards the new draft or invites a duplicate:
+/// 1. `run_once`: resolve the Drafts folder and `APPEND` (never replayed).
+/// 2. `run_retry` (when the server returned no `APPENDUID`): locate the
+///    appended draft by `Message-ID`.
+/// 3. `run_retry` (when replacing a previous draft of the same account):
+///    remove the previous copy by exact UID and `UIDVALIDITY`.
+pub(crate) async fn replace_draft<R: DraftSession>(
+    runner: &R,
+    req: ReplaceDraft<'_>,
+) -> AppResult<DraftSaved> {
+    let account_id = req.account_id.to_owned();
+    let mapping = req.mapping.clone();
+    let raw = req.raw.to_vec();
+    let (folder, appended) = runner
+        .run_once(|s| {
+            let (account_id, mapping, raw) = (account_id.clone(), mapping.clone(), raw.clone());
+            Box::pin(async move {
+                let folder = drafts_folder_for(s, &mapping).await?;
+                let draft = append_draft_in(s, &folder, &account_id, &raw).await?;
+                Ok((folder, draft))
+            })
+        })
+        .await?;
+
+    let draft = match appended {
+        Some(draft) => Some(draft),
+        None => {
+            let message_id = req.message_id.to_owned();
+            match runner
+                .run_retry(|s| {
+                    let (folder, account_id, message_id) =
+                        (folder.clone(), account_id.clone(), message_id.clone());
+                    Box::pin(
+                        async move { find_draft_in(s, &folder, &account_id, &message_id).await },
+                    )
+                })
+                .await
+            {
+                Ok(found) => found,
+                Err(e) => {
+                    crate::logging::log_error(&account_id, crate::logging::Stage::Send, &e);
+                    None
+                }
+            }
+        }
+    };
+
+    let mut previous_removed = false;
+    if let (Some(old), Some(new)) = (req.previous, &draft)
+        && old.account_id == account_id
+        && old != new
+    {
+        let old = old.clone();
+        previous_removed = match runner
+            .run_retry(|s| {
+                let (folder, account_id, old) = (folder.clone(), account_id.clone(), old.clone());
+                Box::pin(async move { delete_draft_in(s, &folder, &account_id, &old).await })
+            })
+            .await
+        {
+            Ok(removed) => removed,
+            Err(e) => {
+                crate::logging::log_error(&account_id, crate::logging::Stage::Send, &e);
+                false
+            }
+        };
+    }
+
+    Ok(DraftSaved {
+        draft,
+        previous_removed,
+    })
+}
+
 /// Appends the new draft to the already resolved Drafts folder, then removes
 /// the previous one by UID. The previous draft is untouched whenever the APPEND
 /// fails, belongs to another account, or cannot be matched to the new draft's
@@ -181,20 +321,13 @@ pub async fn save_draft_in<S: Stream>(
     message_id: &str,
     previous: Option<&DraftRef>,
 ) -> AppResult<DraftSaved> {
-    let folder = folder.to_owned();
-    let appended = append(session, &folder, raw).await?;
+    let appended = append_draft_in(session, folder, account_id, raw).await?;
     // The message is stored. Without APPENDUID, find it again; if that is not
     // certain, adopt nothing and keep the previous draft rather than lose it.
-    let found = match appended {
-        Some(found) => Some(found),
-        None => find_by_message_id(session, &folder, message_id).await,
+    let draft = match appended {
+        Some(draft) => Some(draft),
+        None => find_draft_in(session, folder, account_id, message_id).await?,
     };
-    let draft = found.map(|(uid_validity, uid)| DraftRef {
-        account_id: account_id.into(),
-        folder: folder.clone(),
-        uid,
-        uid_validity,
-    });
     let mut previous_removed = false;
     if let (Some(old), Some(new)) = (previous, &draft)
         && old.account_id == account_id
@@ -203,7 +336,7 @@ pub async fn save_draft_in<S: Stream>(
         // The new draft is stored either way. A broken connection is the
         // caller's to see (it drops the session); any other refusal is logged
         // and the old draft is reported as kept.
-        previous_removed = match delete_in(session, &folder, old).await {
+        previous_removed = match delete_in(session, folder, old).await {
             Ok(removed) => removed,
             Err(e @ AppError::Network(_)) => return Err(e),
             Err(e) => {
@@ -219,46 +352,88 @@ pub async fn save_draft_in<S: Stream>(
 }
 
 /// Exactly one DRAFT-flagged message with this Message-ID, as `(UIDVALIDITY, UID)`.
+/// Connection failures propagate as [`AppError::Network`]; server refusals or
+/// missing/ambiguous matches return `Ok(None)`.
 async fn find_by_message_id<S: Stream>(
     session: &mut Session<S>,
     folder: &str,
     message_id: &str,
-) -> Option<(u32, u32)> {
+) -> AppResult<Option<(u32, u32)>> {
     use async_imap::imap_proto::{MailboxDatum, Response, Status};
-    let validity = session.select(folder).await.ok()?.uid_validity?;
+    let mailbox = match session.select(folder).await {
+        Ok(mailbox) => mailbox,
+        Err(err) => {
+            let app_err: AppError = err.into();
+            return if crate::state::is_connection_error(&app_err) {
+                Err(app_err)
+            } else {
+                Ok(None)
+            };
+        }
+    };
+    let Some(validity) = mailbox.uid_validity else {
+        return Ok(None);
+    };
     let id = message_id.trim_matches(|c| c == '<' || c == '>');
     // async-imap's search stream ignores the tagged status, so a refused
     // SEARCH could look like a match. Read the completion ourselves.
-    let request = session
+    let request = match session
         .run_command(format!(
             "UID SEARCH DRAFT HEADER Message-ID {}",
             quote(&format!("<{id}>"))
         ))
         .await
-        .ok()?;
+    {
+        Ok(request) => request,
+        Err(err) => {
+            let app_err: AppError = err.into();
+            return if crate::state::is_connection_error(&app_err) {
+                Err(app_err)
+            } else {
+                Ok(None)
+            };
+        }
+    };
     let mut found = Vec::new();
     loop {
-        let response = session.read_response().await.ok()??;
+        let response = match session.read_response().await {
+            Ok(Some(response)) => response,
+            Ok(None) => return Err(AppError::closed()),
+            Err(err) => {
+                let app_err: AppError = err.into();
+                return if crate::state::is_connection_error(&app_err) {
+                    Err(app_err)
+                } else {
+                    Ok(None)
+                };
+            }
+        };
         match response.parsed() {
             Response::MailboxData(MailboxDatum::Search(ids)) => found.extend(ids.iter().copied()),
             Response::Done { tag, status, .. } if tag == &request => {
                 if *status != Status::Ok {
-                    return None;
+                    return Ok(None);
                 }
                 break;
+            }
+            Response::Done { .. } => {
+                return Err(AppError::network(
+                    NetCause::Other,
+                    "unexpected response from the server",
+                ));
             }
             Response::Data {
                 status: Status::Bye,
                 ..
-            } => return None,
+            } => return Err(AppError::closed()),
             _ => {}
         }
     }
     let mut uids = found.into_iter();
-    match (uids.next(), uids.next()) {
+    Ok(match (uids.next(), uids.next()) {
         (Some(uid), None) => Some((validity, uid)),
         _ => None,
-    }
+    })
 }
 
 /// Removes exactly one draft through `imap::remove_exact`, and only when the
@@ -392,6 +567,62 @@ mod tests {
                 before_done: "",
             }
         }
+        fn into_imap(self) -> ImapScript {
+            ImapScript::new()
+                .caps(self.caps)
+                .list(self.list)
+                .validity(self.validity)
+                .drop_on(self.hang_up_on)
+                .on_command_async(move |tag, command, conn| {
+                    let tag = tag.to_owned();
+                    let command = command.to_owned();
+                    Box::pin(async move {
+                        let refused = !self.fail.is_empty() && command.starts_with(self.fail);
+                        if command.starts_with("APPEND ") {
+                            let size: usize = command
+                                .rsplit_once('{')
+                                .unwrap()
+                                .1
+                                .trim_end_matches('}')
+                                .parse()
+                                .unwrap();
+                            if self.bye_before_continue {
+                                conn.write(b"* BYE server going down\r\n").await;
+                                return Action::Drop;
+                            }
+                            if self.refuse_before_continue {
+                                return Action::Reply(format!("{tag} NO [OVERQUOTA] no room\r\n"));
+                            }
+                            conn.write(format!("{}+ go\r\n", self.before_continue).as_bytes())
+                                .await;
+                            let mut literal = vec![0; size + 2];
+                            conn.read_exact(&mut literal).await.unwrap();
+                            conn.commands.push(if literal.ends_with(b"\r\n") {
+                                format!("literal {size}")
+                            } else {
+                                "literal BAD".into()
+                            });
+                            conn.write(self.before_done.as_bytes()).await;
+                            if refused {
+                                Action::Reply(format!("{tag} NO [OVERQUOTA] full\r\n"))
+                            } else if self.appenduid {
+                                Action::Reply(format!("{tag} OK [APPENDUID 1 99] done\r\n"))
+                            } else {
+                                Action::Reply(format!("{tag} OK done\r\n"))
+                            }
+                        } else if command.starts_with("UID SEARCH ") {
+                            Action::Reply(format!(
+                                "{}{tag} {} search\r\n",
+                                self.search, self.search_status
+                            ))
+                        } else if refused {
+                            Action::Reply(format!("{tag} NO refused\r\n"))
+                        } else {
+                            Action::Default
+                        }
+                    })
+                })
+        }
     }
 
     /// Scripted server: records every command and, for APPEND, the literal.
@@ -400,62 +631,94 @@ mod tests {
         F: FnOnce(Session<tokio::io::DuplexStream>) -> Fut,
         Fut: std::future::Future<Output = (T, Session<tokio::io::DuplexStream>)>,
     {
-        ImapScript::new()
-            .caps(script.caps)
-            .list(script.list)
-            .validity(script.validity)
-            .drop_on(script.hang_up_on)
-            .on_command_async(move |tag, command, conn| {
-                let tag = tag.to_owned();
-                let command = command.to_owned();
-                Box::pin(async move {
-                    let refused = !script.fail.is_empty() && command.starts_with(script.fail);
-                    if command.starts_with("APPEND ") {
-                        let size: usize = command
-                            .rsplit_once('{')
-                            .unwrap()
-                            .1
-                            .trim_end_matches('}')
-                            .parse()
-                            .unwrap();
-                        if script.bye_before_continue {
-                            conn.write(b"* BYE server going down\r\n").await;
-                            return Action::Drop;
-                        }
-                        if script.refuse_before_continue {
-                            return Action::Reply(format!("{tag} NO [OVERQUOTA] no room\r\n"));
-                        }
-                        conn.write(format!("{}+ go\r\n", script.before_continue).as_bytes())
-                            .await;
-                        let mut literal = vec![0; size + 2];
-                        conn.read_exact(&mut literal).await.unwrap();
-                        conn.commands.push(if literal.ends_with(b"\r\n") {
-                            format!("literal {size}")
-                        } else {
-                            "literal BAD".into()
-                        });
-                        conn.write(script.before_done.as_bytes()).await;
-                        if refused {
-                            Action::Reply(format!("{tag} NO [OVERQUOTA] full\r\n"))
-                        } else if script.appenduid {
-                            Action::Reply(format!("{tag} OK [APPENDUID 1 99] done\r\n"))
-                        } else {
-                            Action::Reply(format!("{tag} OK done\r\n"))
-                        }
-                    } else if command.starts_with("UID SEARCH ") {
-                        Action::Reply(format!(
-                            "{}{tag} {} search\r\n",
-                            script.search, script.search_status
-                        ))
-                    } else if refused {
-                        Action::Reply(format!("{tag} NO refused\r\n"))
-                    } else {
-                        Action::Default
+        script.into_imap().run(run).await
+    }
+
+    /// Mirrors `state::run_on_session` over scripted `fake_imap` sessions so
+    /// phased draft replacement can be tested end-to-end without Tauri `State`.
+    struct ScriptedRunner {
+        slot: tokio::sync::Mutex<Option<Session<tokio::io::DuplexStream>>>,
+        scripts: tokio::sync::Mutex<std::collections::VecDeque<Script>>,
+        handles: tokio::sync::Mutex<Vec<tokio::task::JoinHandle<Vec<String>>>>,
+    }
+
+    impl ScriptedRunner {
+        fn new(scripts: impl IntoIterator<Item = Script>) -> Self {
+            Self {
+                slot: tokio::sync::Mutex::new(None),
+                scripts: tokio::sync::Mutex::new(scripts.into_iter().collect()),
+                handles: tokio::sync::Mutex::new(Vec::new()),
+            }
+        }
+
+        async fn run<T, F>(&self, mut op: F, allow_retry: bool) -> AppResult<T>
+        where
+            F: for<'s> FnMut(&'s mut Session<tokio::io::DuplexStream>) -> SessionFuture<'s, T>
+                + Send,
+        {
+            let mut slot = self.slot.lock().await;
+            let mut retried = false;
+            loop {
+                let session = match slot.as_mut() {
+                    Some(session) => session,
+                    None => {
+                        let script = self
+                            .scripts
+                            .lock()
+                            .await
+                            .pop_front()
+                            .expect("unexpected extra session");
+                        let (session, handle) = script.into_imap().spawn().await;
+                        self.handles.lock().await.push(handle);
+                        slot.insert(session)
                     }
-                })
-            })
-            .run(run)
-            .await
+                };
+                match op(session).await {
+                    Ok(value) => return Ok(value),
+                    Err(err) if crate::state::is_connection_error(&err) => {
+                        *slot = None;
+                        if retried || !allow_retry {
+                            return Err(err);
+                        }
+                        retried = true;
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+
+        async fn finish(self) -> Vec<Vec<String>> {
+            drop(self.slot.into_inner());
+            let mut transcripts = Vec::new();
+            for handle in self.handles.into_inner() {
+                let mut commands = handle.await.unwrap();
+                assert!(
+                    commands.first().is_some_and(|c| c.starts_with("LOGIN ")),
+                    "expected LOGIN first, got {commands:?}"
+                );
+                commands.remove(0);
+                transcripts.push(commands);
+            }
+            transcripts
+        }
+    }
+
+    impl DraftSession for ScriptedRunner {
+        type Stream = tokio::io::DuplexStream;
+
+        async fn run_once<T, F>(&self, op: F) -> AppResult<T>
+        where
+            F: for<'s> FnMut(&'s mut Session<Self::Stream>) -> SessionFuture<'s, T> + Send,
+        {
+            self.run(op, false).await
+        }
+
+        async fn run_retry<T, F>(&self, op: F) -> AppResult<T>
+        where
+            F: for<'s> FnMut(&'s mut Session<Self::Stream>) -> SessionFuture<'s, T> + Send,
+        {
+            self.run(op, true).await
+        }
     }
 
     const LIST: &str = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Drafts \\HasNoChildren) \"/\" \"Entw\u{fc}rfe\"\r\n";
@@ -1038,5 +1301,144 @@ mod tests {
         assert_eq!(d.bcc[0].email, "hidden@example.com");
         assert_eq!(d.identity_id.as_deref(), Some("alias-1"));
         assert!(d.message.html.contains("Draft text"));
+    }
+
+    fn append_count(sessions: &[Vec<String>]) -> usize {
+        sessions
+            .iter()
+            .flat_map(|s| s.iter())
+            .filter(|c| c.starts_with("APPEND "))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn drop_during_previous_delete_retries_on_fresh_session_without_reappending() {
+        let runner = ScriptedRunner::new([
+            Script {
+                hang_up_on: "UID STORE",
+                ..Script::new("SPECIAL-USE UIDPLUS")
+            },
+            Script::new("SPECIAL-USE UIDPLUS"),
+        ]);
+        let mapping = crate::model::SpecialFolders::default();
+        let previous = old("a", 7);
+        let result = replace_draft(
+            &runner,
+            ReplaceDraft {
+                account_id: "a",
+                mapping: &mapping,
+                raw: BODY,
+                message_id: "abc@mindy",
+                previous: Some(&previous),
+            },
+        )
+        .await
+        .unwrap();
+        let sessions = runner.finish().await;
+        assert_eq!(result.draft, saved("a", 99));
+        assert!(result.previous_removed);
+        assert_eq!(sessions.len(), 2, "{sessions:?}");
+        assert_eq!(append_count(&sessions), 1, "{sessions:?}");
+        assert!(
+            sessions[1].iter().any(|c| c == "UID EXPUNGE 7"),
+            "{sessions:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn repeated_drop_during_previous_delete_still_returns_new_draft_without_reappending() {
+        let runner = ScriptedRunner::new([
+            Script {
+                hang_up_on: "UID STORE",
+                ..Script::new("SPECIAL-USE UIDPLUS")
+            },
+            Script {
+                hang_up_on: "UID STORE",
+                ..Script::new("SPECIAL-USE UIDPLUS")
+            },
+        ]);
+        let mapping = crate::model::SpecialFolders::default();
+        let previous = old("a", 7);
+        let result = replace_draft(
+            &runner,
+            ReplaceDraft {
+                account_id: "a",
+                mapping: &mapping,
+                raw: BODY,
+                message_id: "abc@mindy",
+                previous: Some(&previous),
+            },
+        )
+        .await
+        .unwrap();
+        let sessions = runner.finish().await;
+        assert_eq!(result.draft, saved("a", 99));
+        assert!(!result.previous_removed);
+        assert_eq!(sessions.len(), 2, "{sessions:?}");
+        assert_eq!(append_count(&sessions), 1, "{sessions:?}");
+    }
+
+    #[tokio::test]
+    async fn drop_during_find_without_appenduid_retries_and_removes_previous() {
+        let runner = ScriptedRunner::new([
+            Script {
+                appenduid: false,
+                hang_up_on: "UID SEARCH",
+                ..Script::new("SPECIAL-USE UIDPLUS")
+            },
+            Script {
+                appenduid: false,
+                ..Script::new("SPECIAL-USE UIDPLUS")
+            },
+        ]);
+        let mapping = crate::model::SpecialFolders::default();
+        let previous = old("a", 7);
+        let result = replace_draft(
+            &runner,
+            ReplaceDraft {
+                account_id: "a",
+                mapping: &mapping,
+                raw: BODY,
+                message_id: "abc@mindy",
+                previous: Some(&previous),
+            },
+        )
+        .await
+        .unwrap();
+        let sessions = runner.finish().await;
+        assert_eq!(result.draft, saved("a", 42));
+        assert!(result.previous_removed);
+        assert_eq!(sessions.len(), 2, "{sessions:?}");
+        assert_eq!(append_count(&sessions), 1, "{sessions:?}");
+        assert!(
+            sessions[1].iter().any(|c| c == "UID EXPUNGE 7"),
+            "{sessions:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn drop_during_append_fails_without_replaying_or_touching_previous() {
+        let runner = ScriptedRunner::new([Script {
+            hang_up_on: "APPEND",
+            ..Script::new("SPECIAL-USE UIDPLUS")
+        }]);
+        let mapping = crate::model::SpecialFolders::default();
+        let previous = old("a", 7);
+        let result = replace_draft(
+            &runner,
+            ReplaceDraft {
+                account_id: "a",
+                mapping: &mapping,
+                raw: BODY,
+                message_id: "abc@mindy",
+                previous: Some(&previous),
+            },
+        )
+        .await;
+        let sessions = runner.finish().await;
+        assert!(matches!(result, Err(AppError::Network(_))), "{result:?}");
+        assert_eq!(sessions.len(), 1, "{sessions:?}");
+        assert_eq!(append_count(&sessions), 1, "{sessions:?}");
+        assert!(!has_mutation(&sessions[0]), "{sessions:?}");
     }
 }

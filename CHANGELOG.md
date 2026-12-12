@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A connection drop while removing the previous copy of a saved draft now retries cleanup on a fresh session and always returns the newly saved draft instead of causing a duplicate on retry.
 - Removing an account now immediately clears its in-memory notification targets, rule run locks, and folder cache, and prevents removed-account header-index reads even when deleting the cache file is deferred until the next start.
 - Removing an account while a reply was open inline no longer leaves the inline composer flag set without a draft.
 - The theme swatches in Settings → Appearance are now miniature windows in each theme's own colours, so Light and Brisa no longer look the same.
