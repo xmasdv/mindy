@@ -60,7 +60,7 @@ jobs:
           "args=--config src-tauri/gen/updater.conf.json" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
 
       # No package cache in this job: it holds the signing key, and a restored cache is input it did not build.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
