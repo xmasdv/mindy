@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Clicking a collapsed account in the sidebar opens it and shows its Inbox in one click; clicking an open account collapses it.
+
 ## [1.0.0] - 2026-12-12
 
 First stable release.
