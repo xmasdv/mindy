@@ -2623,7 +2623,7 @@ dependencies = [
  "cssparser",
  "dom_query",
  "futures",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "image",
  "keyring",
  "lettre",
