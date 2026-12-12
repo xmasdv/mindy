@@ -42,7 +42,7 @@ pub use mutations::{
     move_messages_bound, native_move_plan, remove_exact, report_spam, require_native_move,
     set_flag, spam_plan, spam_target,
 };
-pub use search::{search, search_account, search_flag, search_uids};
+pub use search::{CriteriaHits, search, search_account, search_flag, search_uids};
 
 /// Transport stream accepted by every session-taking IMAP helper (real TLS or in-memory test duplex).
 pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug {}

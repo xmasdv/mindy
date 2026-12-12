@@ -90,14 +90,32 @@ async fn uid_search_once<S: Stream>(
     }
 }
 
+/// Outcome of a bounded server-side `UID SEARCH`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SearchOutcome {
+    uids: Vec<u32>,
+    found: u32,
+    scanned: u32,
+    capped: bool,
+}
+
+/// Result of searching a single folder with a complete IMAP SEARCH program.
+pub struct CriteriaHits {
+    pub found: u32,
+    pub uid_validity: Option<u32>,
+    pub messages: Vec<MessageSummary>,
+    pub capped: bool,
+    pub scanned: u32,
+}
+
 /// Runs a streaming, server-bounded `UID SEARCH` over the currently selected or
-/// examined mailbox, returning `(newest_uids_desc, found_count)`.
+/// examined mailbox.
 async fn bounded_uid_search<S: Stream>(
     session: &mut Session<S>,
     exists: u32,
     criteria: &str,
     limit: usize,
-) -> AppResult<(Vec<u32>, u32)> {
+) -> AppResult<SearchOutcome> {
     bounded_uid_search_with(
         session,
         exists,
@@ -116,37 +134,51 @@ async fn bounded_uid_search_with<S: Stream>(
     limit: usize,
     window: u32,
     max_scan: u32,
-) -> AppResult<(Vec<u32>, u32)> {
+) -> AppResult<SearchOutcome> {
     if exists == 0 || limit == 0 {
-        return Ok((Vec::new(), 0));
+        return Ok(SearchOutcome {
+            uids: Vec::new(),
+            found: 0,
+            scanned: 0,
+            capped: false,
+        });
     }
 
     let mut newest = std::collections::BinaryHeap::with_capacity(limit.saturating_add(1).min(1024));
     let mut found: u32 = 0;
+    let scanned: u32;
 
     if exists <= window {
         found = uid_search_once(session, criteria, limit, &mut newest).await?;
+        scanned = exists;
     } else {
         let window = window.max(1);
         let mut high = exists;
-        let mut scanned: u32 = 0;
+        let mut total_scanned: u32 = 0;
 
-        while high > 0 && scanned < max_scan && newest.len() < limit {
-            let remaining = max_scan - scanned;
+        while high > 0 && total_scanned < max_scan && newest.len() < limit {
+            let remaining = max_scan - total_scanned;
             let span = window.min(remaining).min(high);
             let low = high - span + 1;
             let range = format!("{low}:{high}");
             let slice_criteria = scoped_criteria(&range, criteria);
             let slice_found = uid_search_once(session, &slice_criteria, limit, &mut newest).await?;
             found = found.saturating_add(slice_found);
-            scanned = scanned.saturating_add(span);
+            total_scanned = total_scanned.saturating_add(span);
             high = low - 1;
         }
+        scanned = total_scanned;
     }
 
     let mut uids: Vec<u32> = newest.into_iter().map(|Reverse(uid)| uid).collect();
     uids.sort_unstable_by(|a, b| b.cmp(a));
-    Ok((uids, found))
+    let capped = (found as usize) > uids.len() || scanned < exists;
+    Ok(SearchOutcome {
+        uids,
+        found,
+        scanned,
+        capped,
+    })
 }
 
 /// The newest `limit` UIDs in `folder` matching a complete SEARCH program
@@ -159,8 +191,8 @@ pub async fn search_uids<S: Stream>(
     limit: usize,
 ) -> AppResult<(Vec<u32>, Option<u32>)> {
     let mailbox = session.select(folder).await?;
-    let (uids, _found) = bounded_uid_search(session, mailbox.exists, criteria, limit).await?;
-    Ok((uids, mailbox.uid_validity))
+    let outcome = bounded_uid_search(session, mailbox.exists, criteria, limit).await?;
+    Ok((outcome.uids, mailbox.uid_validity))
 }
 
 /// Adds `uid` to a min-heap holding the `limit` largest UIDs seen so far.
@@ -179,32 +211,34 @@ pub(super) fn keep_newest(
 }
 
 /// Server-side search for a fixed flag keyword (`UNSEEN` or `FLAGGED`).
-/// Returns the number of matches and the newest `limit` of them.
+/// Returns the number of matches, the newest `limit` of them, and whether the search was capped.
 pub async fn search_flag<S: Stream>(
     session: &mut Session<S>,
     folder: &str,
     keyword: &str,
     limit: usize,
     judge: &Judge,
-) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
+) -> AppResult<CriteriaHits> {
     let verdict = Verdict::resolve(session, folder, judge).await?;
     search_criteria(session, folder, keyword, limit, &verdict).await
 }
 
 /// Server-side search with a complete SEARCH program (built by `search::build_criteria`).
-/// Returns the number of matches, the folder's UIDVALIDITY and the newest `limit` matches.
+/// Returns the number of matches, the folder's UIDVALIDITY, the newest `limit` matches,
+/// and whether the search hit a result or server-scan cap.
 async fn search_criteria<S: Stream>(
     session: &mut Session<S>,
     folder: &str,
     criteria: &str,
     limit: usize,
     verdict: &Verdict,
-) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
+) -> AppResult<CriteriaHits> {
     let mailbox = session.examine(folder).await?;
-    let (uids, found) = bounded_uid_search(session, mailbox.exists, criteria, limit).await?;
+    let outcome = bounded_uid_search(session, mailbox.exists, criteria, limit).await?;
     let mut messages = Vec::new();
-    if !uids.is_empty() {
-        let set = uids
+    if !outcome.uids.is_empty() {
+        let set = outcome
+            .uids
             .iter()
             .map(u32::to_string)
             .collect::<Vec<_>>()
@@ -217,7 +251,13 @@ async fn search_criteria<S: Stream>(
         messages = verdict.summaries(&fetches);
         messages.sort_by_key(|a| std::cmp::Reverse(a.uid));
     }
-    Ok((found, mailbox.uid_validity, messages))
+    Ok(CriteriaHits {
+        found: outcome.found,
+        uid_validity: mailbox.uid_validity,
+        messages,
+        capped: outcome.capped,
+        scanned: outcome.scanned,
+    })
 }
 
 /// Runs one search over the folders chosen by `scope` in a single account.
@@ -240,12 +280,14 @@ pub async fn search_account<S: Stream>(
     for path in crate::search::folders_to_search(&folders, scope) {
         let verdict = Verdict::within(judge, &folders, &path);
         match search_criteria(session, &path, criteria, limit, &verdict).await {
-            Ok((found, uid_validity, messages)) => hits.push(crate::search::FolderHits {
+            Ok(found_hits) => hits.push(crate::search::FolderHits {
                 account_id: account_id.to_string(),
                 folder: path,
-                uid_validity,
-                found,
-                messages,
+                uid_validity: found_hits.uid_validity,
+                found: found_hits.found,
+                messages: found_hits.messages,
+                capped: found_hits.capped,
+                scanned: found_hits.scanned,
             }),
             Err(e) if path == crate::unified::INBOX || matches!(e, AppError::Network(_)) => {
                 return Err(e);
@@ -267,10 +309,11 @@ pub async fn search<S: Stream>(
     let mailbox = session.examine(folder).await?;
     let verdict = Verdict::resolve(session, folder, judge).await?;
     let criteria = format!("CHARSET UTF-8 TEXT {}", quote(query));
-    let (uids, _found) = bounded_uid_search(session, mailbox.exists, &criteria, limit).await?;
+    let outcome = bounded_uid_search(session, mailbox.exists, &criteria, limit).await?;
     let mut messages = Vec::new();
-    if !uids.is_empty() {
-        let set = uids
+    if !outcome.uids.is_empty() {
+        let set = outcome
+            .uids
             .iter()
             .map(u32::to_string)
             .collect::<Vec<_>>()
@@ -291,6 +334,8 @@ pub async fn search<S: Stream>(
         page_size: limit as u32,
         uid_validity: mailbox.uid_validity,
         messages,
+        capped: outcome.capped.then_some(true),
+        scanned: outcome.capped.then_some(outcome.scanned),
     })
 }
 
@@ -307,7 +352,7 @@ mod tests {
         window: u32,
         max_scan: u32,
         mut respond: F,
-    ) -> (AppResult<(Vec<u32>, u32)>, Vec<String>)
+    ) -> (AppResult<SearchOutcome>, Vec<String>)
     where
         F: FnMut(&str, &str) -> Option<String> + Send + 'static,
     {
@@ -371,8 +416,35 @@ mod tests {
             Some(format!("{tag} OK\r\n"))
         })
         .await;
-        assert_eq!(result.unwrap(), (Vec::new(), 0));
+        assert_eq!(
+            result.unwrap(),
+            SearchOutcome {
+                uids: Vec::new(),
+                found: 0,
+                scanned: 0,
+                capped: false,
+            }
+        );
         assert!(commands.is_empty());
+    }
+
+    #[tokio::test]
+    async fn normal_folder_within_limit_is_not_capped() {
+        let (result, commands) =
+            run_search_transcript(80, "CHARSET UTF-8 TEXT \"hi\"", 10, 100, 500, |tag, _| {
+                Some(format!("* SEARCH 10 50\r\n{tag} OK search completed\r\n"))
+            })
+            .await;
+        assert_eq!(
+            result.unwrap(),
+            SearchOutcome {
+                uids: vec![50, 10],
+                found: 2,
+                scanned: 80,
+                capped: false,
+            }
+        );
+        assert_eq!(commands, ["UID SEARCH CHARSET UTF-8 TEXT \"hi\""]);
     }
 
     #[tokio::test]
@@ -384,9 +456,15 @@ mod tests {
                 ))
             })
             .await;
-        let (uids, found) = result.unwrap();
-        assert_eq!(uids, vec![90, 50, 40]);
-        assert_eq!(found, 5);
+        assert_eq!(
+            result.unwrap(),
+            SearchOutcome {
+                uids: vec![90, 50, 40],
+                found: 5,
+                scanned: 80,
+                capped: true,
+            }
+        );
         assert_eq!(commands, ["UID SEARCH CHARSET UTF-8 TEXT \"hi\""]);
     }
 
@@ -404,9 +482,15 @@ mod tests {
                 Some(format!("* SEARCH {ids}\r\n{tag} OK\r\n"))
             })
             .await;
-        let (uids, found) = result.unwrap();
-        assert_eq!(uids, vec![490, 410, 380]);
-        assert_eq!(found, 4);
+        assert_eq!(
+            result.unwrap(),
+            SearchOutcome {
+                uids: vec![490, 410, 380],
+                found: 4,
+                scanned: 200,
+                capped: true,
+            }
+        );
         assert_eq!(
             commands,
             [
@@ -414,6 +498,29 @@ mod tests {
                 "UID SEARCH CHARSET UTF-8 301:400 TEXT \"hi\"",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn large_folder_stopping_early_at_exact_limit_marks_capped() {
+        let (result, commands) =
+            run_search_transcript(500, "CHARSET UTF-8 TEXT \"hi\"", 2, 100, 500, |tag, cmd| {
+                if cmd.contains("401:500") {
+                    Some(format!("* SEARCH 410 490\r\n{tag} OK\r\n"))
+                } else {
+                    panic!("older slice should not be scanned: {cmd}");
+                }
+            })
+            .await;
+        assert_eq!(
+            result.unwrap(),
+            SearchOutcome {
+                uids: vec![490, 410],
+                found: 2,
+                scanned: 100,
+                capped: true,
+            }
+        );
+        assert_eq!(commands, ["UID SEARCH CHARSET UTF-8 401:500 TEXT \"hi\""]);
     }
 
     #[tokio::test]
@@ -435,9 +542,15 @@ mod tests {
                 Some(format!("{search}{tag} OK\r\n"))
             })
             .await;
-        let (uids, found) = result.unwrap();
-        assert_eq!(uids, vec![950, 770]);
-        assert_eq!(found, 2);
+        assert_eq!(
+            result.unwrap(),
+            SearchOutcome {
+                uids: vec![950, 770],
+                found: 2,
+                scanned: 250,
+                capped: true,
+            }
+        );
         assert_eq!(
             commands,
             [
@@ -446,6 +559,78 @@ mod tests {
                 "UID SEARCH 751:800 UNSEEN",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn search_populates_capped_metadata_only_when_capped() {
+        async fn run_page(exists: u32, matches: &'static str, limit: usize) -> MessagePage {
+            let (client, server) = tokio::io::duplex(4096);
+            let server = tokio::spawn(async move {
+                let (read, mut write) = tokio::io::split(server);
+                let mut read = BufReader::new(read);
+                loop {
+                    let mut line = String::new();
+                    if read.read_line(&mut line).await.unwrap() == 0 {
+                        break;
+                    }
+                    let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                    let reply = if command.starts_with("LOGIN ") {
+                        format!("{tag} OK logged in\r\n")
+                    } else if command.starts_with("EXAMINE ") {
+                        format!(
+                            "* {exists} EXISTS\r\n* OK [UIDVALIDITY 7]\r\n{tag} OK [READ-ONLY]\r\n"
+                        )
+                    } else if command.starts_with("UID SEARCH ") {
+                        format!("* SEARCH {matches}\r\n{tag} OK\r\n")
+                    } else if command.starts_with("UID FETCH ") && command.contains("ENVELOPE") {
+                        let uids: Vec<&str> = command
+                            .strip_prefix("UID FETCH ")
+                            .unwrap()
+                            .split_once(' ')
+                            .unwrap()
+                            .0
+                            .split(',')
+                            .collect();
+                        let mut out = String::new();
+                        for (i, uid) in uids.iter().enumerate() {
+                            out.push_str(&format!(
+                                "* {} FETCH (UID {uid} FLAGS (\\Seen) RFC822.SIZE 42)\r\n",
+                                i + 1
+                            ));
+                        }
+                        out.push_str(&format!("{tag} OK\r\n"));
+                        out
+                    } else {
+                        format!("{tag} OK\r\n")
+                    };
+                    write.write_all(reply.as_bytes()).await.unwrap();
+                }
+            });
+
+            let mut session = Client::new(client).login("user", "pass").await.unwrap();
+            let page = search(&mut session, "INBOX", "hi", limit, &Judge::default())
+                .await
+                .unwrap();
+            drop(session);
+            server.await.unwrap();
+            page
+        }
+
+        let uncapped = run_page(5, "10 20", 10).await;
+        assert_eq!(uncapped.total, 2);
+        assert_eq!(uncapped.capped, None);
+        assert_eq!(uncapped.scanned, None);
+        let uncapped_json = serde_json::to_value(&uncapped).unwrap();
+        assert!(uncapped_json.get("capped").is_none());
+        assert!(uncapped_json.get("scanned").is_none());
+
+        let capped = run_page(5, "10 20 30", 2).await;
+        assert_eq!(capped.total, 2);
+        assert_eq!(capped.capped, Some(true));
+        assert_eq!(capped.scanned, Some(5));
+        let capped_json = serde_json::to_value(&capped).unwrap();
+        assert_eq!(capped_json["capped"], true);
+        assert_eq!(capped_json["scanned"], 5);
     }
 
     #[tokio::test]
