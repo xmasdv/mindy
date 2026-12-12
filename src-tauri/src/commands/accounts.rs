@@ -195,8 +195,8 @@ pub async fn reorder_accounts(
     state.reorder_accounts(&ids).await
 }
 
-#[tauri::command]
 #[allow(clippy::too_many_arguments)]
+#[tauri::command]
 pub async fn remove_account(
     state: State<'_, AppState>,
     signatures: State<'_, SignatureStore>,
