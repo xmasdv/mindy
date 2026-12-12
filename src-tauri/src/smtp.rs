@@ -331,13 +331,19 @@ fn classify_smtp_error(
 
 fn smtp_error(error: lettre::transport::smtp::Error) -> AppError {
     use std::error::Error as _;
+    let is_rustls = std::iter::successors(error.source(), |source| (*source).source()).any(|s| {
+        s.downcast_ref::<rustls::Error>().is_some()
+            || s.downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::get_ref)
+                .is_some_and(|inner| inner.downcast_ref::<rustls::Error>().is_some())
+    });
     let io_kind = std::iter::successors(error.source(), |source| (*source).source())
         .find_map(|source| source.downcast_ref::<std::io::Error>())
         .map(std::io::Error::kind);
     classify_smtp_error(
         error.is_timeout(),
         error.status().map(u16::from),
-        error.is_tls(),
+        error.is_tls() || is_rustls,
         error.is_transport_shutdown(),
         io_kind,
         error.is_response() || error.is_client(),
