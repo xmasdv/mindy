@@ -33,9 +33,9 @@
 </Card>
 
 {#if mail.accounts.length}
-  <Card>
+  <Card title={tr("Check for new mail", "Buscar correo nuevo")}>
     {#each mail.accounts as account (account.id)}
-      <Row label={tr("Check for new mail", "Buscar correo nuevo")} hint={account.email}>
+      <Row label={account.displayName || account.email} hint={account.displayName ? account.email : undefined}>
         <ThemedSelect
           variant="field"
           label={tr(`Check for new mail: ${account.email}`, `Buscar correo nuevo: ${account.email}`)}

@@ -130,7 +130,7 @@
 
 <Card title={tr("Trusted senders", "Remitentes de confianza")}>
   <Row label={tr("Remote images", "Imágenes remotas")} hint={tr("Remote images are blocked by default. Images from these senders are always shown.", "Las imágenes remotas se bloquean por defecto. Las imágenes de estos remitentes siempre se muestran.")}>
-    <span class="count">{mail.trustedSenders.length}</span>
+    <span class="count">{tr(`${mail.trustedSenders.length} ${mail.trustedSenders.length === 1 ? "sender" : "senders"}`, `${mail.trustedSenders.length} ${mail.trustedSenders.length === 1 ? "remitente" : "remitentes"}`)}</span>
   </Row>
   {#if mail.trustedSenders.length}
     <div class="tools">
