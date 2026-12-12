@@ -331,6 +331,7 @@ class MailStore {
   selectRow(key: string, toggle: boolean, range: boolean) { selection.selectRow(this, key, toggle, range); }
   clickRow(key: string, toggle: boolean, range: boolean) { selection.clickRow(this, key, toggle, range); }
   moveCursor(delta: number) { selection.moveCursor(this, delta); }
+  extendSelection(delta: number) { selection.extendSelection(this, delta); }
   openMenu(at: { x: number; y: number } | null, key: string) { selection.openMenu(this, at, key); }
   closeMenu() { selection.closeMenu(this); }
   requestMoveMenu() { selection.requestMoveMenu(this); }

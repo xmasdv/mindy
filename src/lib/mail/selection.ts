@@ -70,6 +70,23 @@ export function moveCursor(s: MailStore, delta: number) {
   if (next >= visible.length - 5) void s.loadMore();
 }
 
+/**
+ * Shift+Up/Down: moves the cursor and selects from the anchor to it, as Shift+click does. The range starts
+ * at the anchor of an earlier click, else at the cursor row, else at the open message.
+ */
+export function extendSelection(s: MailStore, delta: number) {
+  const start = s.cursorKey ?? s.openKey;
+  if (start === null) {
+    moveCursor(s, delta);
+    if (s.cursorKey !== null) selectRow(s, s.cursorKey, false, false);
+    return;
+  }
+  if (s.selectionAnchor === null || !s.visibleIndex.has(s.selectionAnchor)) s.selectionAnchor = start;
+  s.cursorKey = start;
+  moveCursor(s, delta);
+  if (s.cursorKey !== null) selectRow(s, s.cursorKey, false, true);
+}
+
 /** The single account all given rows belong to, or null (a row that is not live belongs to no action). */
 export function rowsAccount(s: MailStore, keys: string[]): string | null {
   const accounts = new Set<string>();
@@ -96,7 +113,6 @@ export function closeMenu(s: MailStore) {
   s.menu = null;
 }
 
-/** Ctrl+Shift+V: the context menu on the cursor row, anchored to that row. */
 /** The keyboard "Move to…": on the selection when there is one (as every keyboard action), else on the cursor row. */
 export function requestMoveMenu(s: MailStore) {
   const cursor = s.cursorKey;
