@@ -91,7 +91,7 @@ jobs:
 
       - name: Build installer and draft release
         id: build
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -106,7 +106,7 @@ jobs:
           releaseDraft: true
           # Not a prerelease: the updater reads releases/latest, which skips prereleases.
           prerelease: false
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
 
       - name: Verify the draft release has what the updater needs
         shell: pwsh
@@ -115,15 +115,32 @@ jobs:
           RELEASE_ID: ${{ steps.build.outputs.releaseId }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:RELEASE_ID)) { throw 'The build step did not report a release id.' }
+          if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Tag '$env:GITHUB_REF_NAME' is not of the form vMAJOR.MINOR.PATCH." }
+          $expectedVersion = $Matches[1]
           $json = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
           if ($LASTEXITCODE -ne 0) { throw 'Could not read the draft release.' }
           $release = $json | ConvertFrom-Json
           if (-not $release.draft) { throw 'The release is not a draft.' }
-          $names = @($release.assets | ForEach-Object { $_.name })
-          $installers = @($names | Where-Object { $_ -like '*.exe' })
+          $assets = @($release.assets)
+          $names = @($assets | ForEach-Object { $_.name })
+          $installers = @($assets | Where-Object { $_.name -like '*.exe' })
           if ($installers.Count -ne 1) { throw "Expected exactly one installer .exe in the draft; found $($installers.Count): $($names -join ', ')" }
-          foreach ($required in @("$($installers[0]).sig", 'latest.json')) {
+          $installer = $installers[0]
+          foreach ($required in @("$($installer.name).sig", 'latest.json')) {
             if ($names -notcontains $required) { throw "The draft release has no '$required' (assets: $($names -join ', '))." }
+          }
+          $latestAsset = $assets | Where-Object { $_.name -eq 'latest.json' } | Select-Object -First 1
+          $latestRaw = gh api -H 'Accept: application/octet-stream' "repos/$env:GITHUB_REPOSITORY/releases/assets/$($latestAsset.id)"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read latest.json from the draft release.' }
+          $latest = ($latestRaw -join "`n") | ConvertFrom-Json
+          if ($latest.version -ne $expectedVersion) { throw "latest.json version '$($latest.version)' does not match expected '$expectedVersion'." }
+          $win = $latest.platforms.'windows-x86_64'
+          if (-not $win) { throw 'latest.json is missing platform windows-x86_64.' }
+          if ([string]::IsNullOrWhiteSpace($win.url)) { throw 'latest.json platform windows-x86_64 has an empty url.' }
+          if ([string]::IsNullOrWhiteSpace($win.signature)) { throw 'latest.json platform windows-x86_64 has an empty signature.' }
+          $allowedUrls = @($installer.url, $installer.browser_download_url) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+          if ($allowedUrls -notcontains $win.url) {
+            throw "latest.json windows-x86_64 url '$($win.url)' does not match draft asset URLs ($($allowedUrls -join ', '))."
           }
           Write-Output "Draft release is complete: $($names -join ', ')"
 
@@ -232,7 +249,7 @@ jobs:
 
       - name: Build Linux packages and update draft release
         id: build
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -247,7 +264,7 @@ jobs:
           releaseDraft: true
           # Not a prerelease: the updater reads releases/latest, which skips prereleases.
           prerelease: false
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
 
       - name: Verify the draft release has Windows and Linux assets
         env:
@@ -255,11 +272,17 @@ jobs:
           RELEASE_ID: ${{ steps.build.outputs.releaseId }}
         run: |
           python3 - <<'PY'
-          import json, os, subprocess, sys
+          import json, os, re, subprocess, sys
 
           release_id = os.environ.get("RELEASE_ID", "").strip()
           if not release_id:
               sys.exit("The build step did not report a release id.")
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          m = re.fullmatch(r"v(\d+\.\d+\.\d+)", tag)
+          if not m:
+              sys.exit(f"Tag '{tag}' is not of the form vMAJOR.MINOR.PATCH.")
+          expected_version = m.group(1)
 
           repo = os.environ["GITHUB_REPOSITORY"]
           raw = subprocess.check_output(["gh", "api", f"repos/{repo}/releases/{release_id}"], text=True)
@@ -270,9 +293,9 @@ jobs:
           assets = release.get("assets", [])
           names = [a["name"] for a in assets]
 
-          exes = [n for n in names if n.endswith(".exe")]
-          appimages = [n for n in names if n.endswith(".AppImage")]
-          debs = [n for n in names if n.endswith(".deb")]
+          exes = [a for a in assets if a["name"].endswith(".exe")]
+          appimages = [a for a in assets if a["name"].endswith(".AppImage")]
+          debs = [a for a in assets if a["name"].endswith(".deb")]
 
           if len(exes) != 1:
               sys.exit(f"Expected exactly one Windows .exe in the draft; found {len(exes)}: {', '.join(names)}")
@@ -281,7 +304,7 @@ jobs:
           if len(debs) != 1:
               sys.exit(f"Expected exactly one Linux .deb in the draft; found {len(debs)}: {', '.join(names)}")
 
-          for required in [f"{exes[0]}.sig", f"{appimages[0]}.sig", "latest.json"]:
+          for required in [f"{exes[0]['name']}.sig", f"{appimages[0]['name']}.sig", "latest.json"]:
               if required not in names:
                   sys.exit(f"The draft release has no '{required}' (assets: {', '.join(names)}).")
 
@@ -290,10 +313,31 @@ jobs:
               ["gh", "api", "-H", "Accept: application/octet-stream", f"repos/{repo}/releases/assets/{latest_asset['id']}"],
               text=True,
           )
-          platforms = json.loads(latest_raw).get("platforms", {})
-          for target in ["windows-x86_64", "linux-x86_64"]:
-              if target not in platforms:
+          latest = json.loads(latest_raw)
+          if latest.get("version") != expected_version:
+              sys.exit(f"latest.json version '{latest.get('version')}' does not match expected '{expected_version}'.")
+
+          platforms = latest.get("platforms", {})
+          expected_assets = {
+              "windows-x86_64": exes[0],
+              "linux-x86_64": appimages[0],
+          }
+          for target, asset in expected_assets.items():
+              entry = platforms.get(target)
+              if not isinstance(entry, dict):
                   sys.exit(f"latest.json is missing platform '{target}' (found: {', '.join(sorted(platforms))}).")
+              url = (entry.get("url") or "").strip()
+              sig = (entry.get("signature") or "").strip()
+              if not url:
+                  sys.exit(f"latest.json platform '{target}' has an empty url.")
+              if not sig:
+                  sys.exit(f"latest.json platform '{target}' has an empty signature.")
+              allowed_urls = {u for u in (asset.get("url"), asset.get("browser_download_url")) if u}
+              if url not in allowed_urls:
+                  sys.exit(
+                      f"latest.json platform '{target}' url '{url}' does not match draft asset URLs "
+                      f"({', '.join(sorted(allowed_urls))})."
+                  )
 
           print(f"Draft release is complete: {', '.join(names)}")
           PY

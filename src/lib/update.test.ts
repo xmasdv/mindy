@@ -23,6 +23,12 @@ describe("release updater overlay", () => {
     expect(written).toBe("src-tauri/gen/updater.conf.json");
     expect(passed).toBe(written);
   });
+
+  it("uses uploadUpdaterJson in both release jobs without stale includeUpdaterJson", () => {
+    const uploadMatches = workflow.match(/uploadUpdaterJson:\s*true/g) ?? [];
+    expect(uploadMatches).toHaveLength(2);
+    expect(workflow).not.toMatch(/includeUpdaterJson/);
+  });
 });
 
 describe("update service", () => {
