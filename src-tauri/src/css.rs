@@ -441,6 +441,12 @@ impl<'i> AtRuleParser<'i> for Rules {
         };
         let feature = feature.trim();
         let value = value.trim();
+        if feature == "prefers-color-scheme" {
+            if !matches!(value, "dark" | "light") {
+                return Err(ParseError::unexpected_token());
+            }
+            return Ok(format!("(prefers-color-scheme: {value})"));
+        }
         let Some(pixels) = value.strip_suffix("px") else {
             return Err(ParseError::unexpected_token());
         };
@@ -477,7 +483,7 @@ impl<'i> AtRuleParser<'i> for Rules {
 
 /// Sanitizes the text of a `<style>` block into rules that are safe to keep in the
 /// message document: simple selectors, allowlisted declarations, no at-rules but
-/// width `@media`.
+/// width and `prefers-color-scheme` `@media`.
 pub fn sanitize_stylesheet(css: &str) -> String {
     let mut parser = Parser::new(css);
     StyleSheetParser::new(
