@@ -15,6 +15,7 @@ export const THEMES = [
   { id: "light", label: { en: "Light", es: "Claro" }, scheme: "light" },
   { id: "dark", label: { en: "Dark", es: "Oscuro" }, scheme: "dark" },
   { id: "brisa", label: { en: "Brisa", es: "Brisa" }, scheme: "light" },
+  { id: "aire", label: { en: "Aire", es: "Aire" }, scheme: "light" },
 ] as const satisfies readonly ThemeDef[];
 
 export const SYSTEM_LABEL = { en: "System", es: "Sistema" };

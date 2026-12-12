@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Aire** light theme with a soft grey canvas, borderless rounded white panes, dotted list separators, blue accents and orange unread indicators.
+
 ### Changed
 
 - IMAP search in very large folders now scans newest-first in bounded server-side sequence windows and streams matching UIDs in bounded memory.

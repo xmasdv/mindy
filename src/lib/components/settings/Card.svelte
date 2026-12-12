@@ -10,7 +10,7 @@
 <style>
   .card {
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-card);
     background: var(--surface-base);
   }
   .card > :global(* + *) {

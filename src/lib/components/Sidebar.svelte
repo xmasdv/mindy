@@ -499,7 +499,7 @@
     padding: 0 6px;
     border-radius: var(--radius-pill);
     background: var(--nav-badge);
-    color: var(--nav-text);
+    color: var(--nav-badge-text);
     font-size: var(--text-xs);
     font-weight: 600;
     text-align: center;
