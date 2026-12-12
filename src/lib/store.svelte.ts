@@ -11,7 +11,7 @@ import { api } from "./api";
 import { createBadgeSync } from "./taskbar-badge";
 import type { QuickFilter, ReadingSettings } from "./list-actions";
 import type { ComposeDraft } from "./format";
-import { tr } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
 import type {
   Account,
   Folder,
@@ -89,10 +89,10 @@ class MailStore {
 
   /** Heading of the open unified view. */
   get unifiedTitle() {
-    if (this.list.unifiedView === "unseen") return tr("Unread", "No leídos");
-    if (this.list.unifiedView === "flagged") return tr("Flagged", "Destacados");
-    if (this.list.unifiedView === "search") return tr("Search results", "Resultados de búsqueda");
-    return tr("All inboxes", "Todas las bandejas de entrada");
+    if (this.list.unifiedView === "unseen") return t("unified.title.unseen");
+    if (this.list.unifiedView === "flagged") return t("unified.title.flagged");
+    if (this.list.unifiedView === "search") return t("unified.title.search");
+    return t("unified.title.all");
   }
 
   /** Pushes the unified unread total to the taskbar badge (debounced; call after counts or the setting change). */

@@ -2,6 +2,8 @@
 // Adding a theme = one entry in THEMES + one `[data-palette="<id>"]` block in app.css. The picker's
 // swatches read that theme's own tokens (a swatch element carries data-theme + data-palette), so no
 // colour is repeated here.
+import { tFor, type MessageKey } from "./i18n";
+
 export type Scheme = "light" | "dark";
 export type ThemeScheme = Scheme | "system";
 export type ThemePref = "system" | (typeof THEMES)[number]["id"];
@@ -12,15 +14,26 @@ export interface ThemeDef {
   scheme: ThemeScheme;
 }
 
+const label = (key: MessageKey) => ({ en: tFor("en", key), es: tFor("es-419", key) });
+
 export const THEMES = [
-  { id: "light", label: { en: "Light", es: "Claro" }, scheme: "light" },
-  { id: "dark", label: { en: "Dark", es: "Oscuro" }, scheme: "dark" },
-  { id: "brisa", label: { en: "Brisa", es: "Brisa" }, scheme: "light" },
-  { id: "aire", label: { en: "Aire", es: "Aire" }, scheme: "light" },
-  { id: "cristal", label: { en: "Cristal", es: "Cristal" }, scheme: "system" },
+  { id: "light", label: label("theme.light"), scheme: "light" },
+  { id: "dark", label: label("theme.dark"), scheme: "dark" },
+  { id: "brisa", label: label("theme.brisa"), scheme: "light" },
+  { id: "aire", label: label("theme.aire"), scheme: "light" },
+  { id: "cristal", label: label("theme.cristal"), scheme: "system" },
 ] as const satisfies readonly ThemeDef[];
 
-export const SYSTEM_LABEL = { en: "System", es: "Sistema" };
+export const THEME_LABEL_KEYS: Record<ThemePref, MessageKey> = {
+  system: "theme.system",
+  light: "theme.light",
+  dark: "theme.dark",
+  brisa: "theme.brisa",
+  aire: "theme.aire",
+  cristal: "theme.cristal",
+};
+
+export const SYSTEM_LABEL = label(THEME_LABEL_KEYS.system);
 export const THEME_KEY = "mindy.ui.theme";
 export const DARK_MESSAGES_KEY = "mindy.ui.darkMessages";
 

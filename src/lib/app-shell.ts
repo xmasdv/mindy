@@ -4,8 +4,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri, onShellEvents } from "./api";
-import { beginClosing, endClosing, isSendBusy, QUIT_WAIT_EN, QUIT_WAIT_ES } from "./pending-send";
-import { tr } from "#lib/locale.svelte";
+import { beginClosing, endClosing, isSendBusy } from "./pending-send";
+import { t } from "#lib/i18n";
 import { toasts } from "./toast.svelte";
 import { userMessage } from "./errors";
 import { refOf, type GeneralSettings, type MessageRef, type OpenMessageTarget } from "./types";
@@ -82,7 +82,7 @@ export async function onToastEvents(handlers: {
 /** Tray Quit refuses while any send is being prepared or delivered; it never schedules a retry. */
 export async function finishAndQuit(): Promise<void> {
   if (isSendBusy()) {
-    toasts.info(tr(QUIT_WAIT_EN, QUIT_WAIT_ES));
+    toasts.info(t("send.quitWait"));
     await invoke("cancel_quit");
     return;
   }

@@ -2,7 +2,7 @@
 // snapshot taken at Send, so closing, replacing or unmounting the composer never cancels it. Only Undo does.
 // If the send fails or is undone while no composer is on screen, the message is reopened from this
 // in-memory snapshot: the text is never dropped, whatever happens to the Drafts copy.
-import { tr } from "#lib/locale.svelte";
+import { t, tFor } from "#lib/i18n";
 import { userMessage } from "./errors";
 import { showUndoSendToast } from "./compose-undo";
 import type { ComposeHandoff } from "./compose-handoff";
@@ -40,8 +40,8 @@ export interface PendingSend {
 /** One ownership set covers preparation, the undo window and delivery. */
 const live = new Set<object>();
 let closing = false;
-export const QUIT_WAIT_EN = "A message is sending. Wait 5 seconds and try quitting again.";
-export const QUIT_WAIT_ES = "Hay un correo saliendo. Aguarda 5 segundos e intenta salir de nuevo.";
+export const QUIT_WAIT_EN = tFor("en", "send.quitWait");
+export const QUIT_WAIT_ES = tFor("es-419", "send.quitWait");
 
 export function isSendBusy(): boolean { return live.size > 0; }
 export function beginClosing(): boolean {
@@ -99,7 +99,7 @@ export function startPendingSend(input: PendingSendInput, onDispatch: () => void
     },
     (e) => {
       if (!detached) return;
-      toasts.error(tr(`Could not send the message: ${userMessage(e)}. It is open again so you can send or save it.`, `No se pudo enviar el mensaje: ${userMessage(e)}. Se abrió de nuevo para que lo envíes o lo guardes.`));
+      toasts.error(t("send.failedReopened", { reason: userMessage(e) }));
       reopen(true);
     },
   );

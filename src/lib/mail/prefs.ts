@@ -2,7 +2,7 @@
 // notification switches and check intervals.
 import { api } from "../api";
 import { userMessage } from "../errors";
-import { tr } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { clampSeconds, type ReadingSettings } from "../list-actions";
 import { BADGE_KEY } from "../taskbar-badge";
@@ -45,7 +45,7 @@ export async function setNotificationSound(s: PrefsContext, enabled: boolean) {
     await api.setNotificationSound(enabled);
   } catch (e) {
     s.prefs.notificationSound = before;
-    toasts.error(tr(`Could not change the notification sound: ${userMessage(e)}`, `No se pudo cambiar el sonido de las notificaciones: ${userMessage(e)}`));
+    toasts.error(t("mail.prefs.soundFailed", { reason: userMessage(e) }));
   }
 }
 
@@ -56,7 +56,7 @@ export async function setNotifications(s: PrefsContext, enabled: boolean) {
     await api.setNotificationsEnabled(enabled);
   } catch (e) {
     s.prefs.notificationsEnabled = before;
-    toasts.error(tr(`Could not change notifications: ${userMessage(e)}`, `No se pudieron cambiar las notificaciones: ${userMessage(e)}`));
+    toasts.error(t("mail.prefs.notificationsFailed", { reason: userMessage(e) }));
   }
 }
 
@@ -70,12 +70,16 @@ export async function setCheckInterval(s: PrefsContext, accountId: string, minut
     await api.setCheckInterval(accountId, minutes);
   } catch (e) {
     account.checkMinutes = before;
-    toasts.error(tr(`Could not change how often mail is checked: ${userMessage(e)}`, `No se pudo cambiar cada cuánto se busca correo: ${userMessage(e)}`));
+    toasts.error(t("mail.prefs.checkIntervalFailed", { reason: userMessage(e) }));
   }
 }
 
 /** A notification button (Reply / Flag / Delete) that could not run: the app's usual error toast. */
 export function reportToastError(action: string, error: unknown) {
-  const [en, es] = action === "delete" ? ["delete the message", "eliminar el mensaje"] : action === "flag" ? ["flag the message", "destacar el mensaje"] : ["reply to the message", "responder al mensaje"];
-  toasts.error(tr(`Could not ${en} from the notification: ${userMessage(error)}`, `No se pudo ${es} desde la notificación: ${userMessage(error)}`));
+  const key = action === "delete"
+    ? "mail.prefs.toastDeleteFailed"
+    : action === "flag"
+      ? "mail.prefs.toastFlagFailed"
+      : "mail.prefs.toastReplyFailed";
+  toasts.error(t(key, { reason: userMessage(error) }));
 }

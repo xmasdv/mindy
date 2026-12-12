@@ -2,9 +2,9 @@
 // message, resuming drafts, and sending.
 import { api } from "../api";
 import { userMessage } from "../errors";
-import { tr } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
-import { isSendPending, SEND_PENDING_EN, SEND_PENDING_ES } from "../pending-registry";
+import { isSendPending } from "../pending-registry";
 import { resumedDraft } from "../drafts";
 import { emptyDraft, forwardDraft, replyDraft, type ComposeDraft } from "../format";
 import { RolePromptCancelled } from "../special-folders";
@@ -73,10 +73,7 @@ function canHostInline(reader: ReaderStore, message: UnsentMessage): boolean {
 /** Reopens an unsent message in its original mode (or modal if the inline host is gone); queues behind an open composer. */
 export function restoreUnsent(s: ComposeContext, message: UnsentMessage) {
   if (s.composer.restoreUnsent(message, (m) => canHostInline(s.reader, m))) return;
-  toasts.info(tr(
-    "A message that was not sent will open when you close this one.",
-    "Un mensaje que no se envió se abrirá cuando cierres este.",
-  ));
+  toasts.info(t("mail.compose.unsentQueued"));
 }
 
 /** Closes whichever composer is open; an unsent message waiting for it opens next. */
@@ -87,11 +84,11 @@ export function closeCompose(s: ComposeContext) {
 /** Opens a server draft in the composer (its recipients, subject, body, identity, attachments). */
 export async function resumeDraft(s: ComposeContext, draft: DraftRef) {
   if (isSendPending(draft)) {
-    toasts.info(tr(SEND_PENDING_EN, SEND_PENDING_ES));
+    toasts.info(t("send.pending"));
     return;
   }
   if (s.composer.draft) {
-    toasts.info(tr("Close the message you are writing before opening a draft.", "Cierra el mensaje que estás redactando antes de abrir un borrador."));
+    toasts.info(t("mail.compose.closeBeforeDraft"));
     return;
   }
   try {
@@ -99,13 +96,13 @@ export async function resumeDraft(s: ComposeContext, draft: DraftRef) {
     const detail = await api.getDraft(draft, false);
     // A send may have claimed the draft while it was being fetched.
     if (isSendPending(draft)) {
-      toasts.info(tr(SEND_PENDING_EN, SEND_PENDING_ES));
+      toasts.info(t("send.pending"));
       return;
     }
     if (s.composer.draft) return;
     s.composer.openModal(resumedDraft(draft.accountId, detail));
   } catch (e) {
-    toasts.error(tr(`Could not open the draft: ${userMessage(e)}`, `No se pudo abrir el borrador: ${userMessage(e)}`));
+    toasts.error(t("mail.compose.openDraftFailed", { reason: userMessage(e) }));
   }
 }
 
@@ -145,13 +142,13 @@ export async function send(
     draft: saved,
     source,
   });
-  toasts.success(tr("Message sent", "Mensaje enviado"));
+  toasts.success(t("mail.compose.sent"));
   if (saved !== null) void s.draftsChanged(draft.accountId);
   // The list shows "replied" only when the server stored the flag, and only on the message that was answered.
   if (source && sent.answered === "stored") {
     const row = s.list.find(refKey(source));
     if (row) row.answered = true;
   } else if (source && sent.answered === "failed") {
-    toasts.info(tr("Sent, but the original message could not be marked as replied.", "Enviado, pero no se pudo marcar el mensaje original como respondido."));
+    toasts.info(t("mail.compose.sentNotAnswered"));
   }
 }

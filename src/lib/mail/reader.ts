@@ -3,7 +3,7 @@
 // be shown for the very message it was fetched for). Reader actions use `refOf(detail)`.
 import { api } from "../api";
 import { errorKind, userMessage } from "../errors";
-import { tr } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { OPEN_PROGRESS_BYTES } from "../attachment-open";
 import { refKey, refOf, sameRef, type DraftRef, type Folder, type MessageRef } from "../types";
@@ -98,7 +98,7 @@ export async function open(s: ReaderContext, key: string) {
         () => void s.refreshStatus(ref.accountId, [ref.folder]),
         (e) => {
           setSeenLocal(false);
-          toasts.error(tr(`Could not mark as read: ${userMessage(e)}`, `No se pudo marcar como leído: ${userMessage(e)}`));
+          toasts.error(t("mail.actions.markReadFailed", { reason: userMessage(e) }));
         },
       );
     }
@@ -151,7 +151,7 @@ export async function openRef(s: ReaderContext, ref: MessageRef): Promise<boolea
 /** The server says the open message's folder changed generation: show nothing of it and refresh the list. */
 function staleDetail(s: ReaderContext) {
   s.reader.close();
-  toasts.error(tr("The message changed on the server; the list was refreshed.", "El mensaje cambió en el servidor; la lista se actualizó."));
+  toasts.error(t("mail.reader.staleDetail"));
   void s.refresh();
 }
 
@@ -164,7 +164,7 @@ async function keepUnread(s: ReaderContext, key: string, ref: MessageRef): Promi
   } catch (e) {
     const m = s.list.find(key);
     if (m) m.seen = true; // the server did mark it read
-    toasts.error(tr(`Could not keep the message unread: ${userMessage(e)}`, `No se pudo mantener el mensaje como no leído: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.keepUnreadFailed", { reason: userMessage(e) }));
     return false;
   }
 }
@@ -195,7 +195,7 @@ export async function showRemoteImages(s: ReaderContext) {
       staleDetail(s);
       return;
     }
-    toasts.error(tr(`Could not load images: ${userMessage(e)}`, `No se pudieron cargar las imágenes: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.loadImagesFailed", { reason: userMessage(e) }));
   }
 }
 
@@ -205,7 +205,7 @@ export async function loadTrustedSenders(s: ReaderContext) {
   try {
     s.reader.trustedSenders = await api.listTrustedSenders();
   } catch (e) {
-    toasts.error(tr(`Could not load trusted senders: ${userMessage(e)}`, `No se pudieron cargar los remitentes de confianza: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.loadTrustedFailed", { reason: userMessage(e) }));
   }
 }
 
@@ -215,13 +215,13 @@ export async function trustSender(s: ReaderContext, email: string) {
   try {
     await api.trustSender(email);
   } catch (e) {
-    toasts.error(tr(`Could not trust sender: ${userMessage(e)}`, `No se pudo agregar el remitente de confianza: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.trustFailed", { reason: userMessage(e) }));
     return;
   }
   s.reader.clearCache(); // cached messages from this sender were fetched with images blocked
   await loadTrustedSenders(s);
   await showRemoteImages(s);
-  toasts.success(tr(`Images from ${email} will be shown`, `Se mostrarán las imágenes de ${email}`));
+  toasts.success(t("mail.reader.trusted", { email }));
 }
 
 /** Removes the senders in ONE backend call (all or none), then forgets the bodies fetched under their trust. */
@@ -230,7 +230,7 @@ export async function untrustSenders(s: ReaderContext, emails: string[]) {
   try {
     await api.untrustSenders(emails);
   } catch (e) {
-    toasts.error(tr(`Could not remove the senders: ${userMessage(e)}`, `No se pudieron quitar los remitentes: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.untrustFailed", { reason: userMessage(e) }));
     return;
   }
   s.reader.clearCache();
@@ -242,19 +242,19 @@ export async function untrustSenders(s: ReaderContext, emails: string[]) {
 export async function saveAttachment(s: ReaderContext, ref: MessageRef, index: number) {
   try {
     const path = await api.saveAttachment(ref, index);
-    if (path) toasts.success(tr(`Saved to ${path}`, `Guardado en ${path}`));
+    if (path) toasts.success(t("mail.reader.attachmentSaved", { path }));
   } catch (e) {
-    toasts.error(tr(`Could not save attachment: ${userMessage(e)}`, `No se pudo guardar el archivo adjunto: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.attachmentSaveFailed", { reason: userMessage(e) }));
   }
 }
 
 /** Opens an attachment with the system default app (via a Mindy temp file). */
 export async function openAttachment(s: ReaderContext, ref: MessageRef, index: number, size = 0) {
-  const progress = size >= OPEN_PROGRESS_BYTES ? toasts.show("info", tr("Preparing attachment…", "Preparando el archivo adjunto…"), 60000) : null;
+  const progress = size >= OPEN_PROGRESS_BYTES ? toasts.show("info", t("mail.reader.attachmentPreparing"), 60000) : null;
   try {
     await api.openAttachment(ref, index);
   } catch (e) {
-    toasts.error(tr(`Could not open attachment: ${userMessage(e)}`, `No se pudo abrir el archivo adjunto: ${userMessage(e)}`));
+    toasts.error(t("mail.reader.attachmentOpenFailed", { reason: userMessage(e) }));
   } finally {
     if (progress !== null) toasts.dismiss(progress);
   }

@@ -10,12 +10,12 @@ import { signatureKindFor } from "#lib/signatures";
 import { emptyDraft, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
 import { mail } from "#lib/store.svelte";
 import { preparePendingSend, startPendingSend, type PendingSend } from "#lib/pending-send";
-import { isSendPending, SEND_PENDING_EN, SEND_PENDING_ES } from "#lib/pending-registry";
+import { isSendPending } from "#lib/pending-registry";
 import { putHandoff, takeHandoff, type ComposeHandoff } from "#lib/compose-handoff";
 import { parseSender, senderOptions, senderValue, showSender } from "#lib/compose-sender";
 import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, saveBeforeClose, validRecipients } from "#lib/drafts";
 import { toasts } from "#lib/toast.svelte";
-import { tr } from "#lib/locale.svelte";
+import { t, tp } from "#lib/i18n";
 import { IdentitySelection, type IdentitySelectionState } from "#lib/identity-selection";
 import { refOf, type AttachmentFile, type DraftRef, type MessageRef, type OutgoingMessage } from "#lib/types";
 
@@ -23,7 +23,7 @@ import { refOf, type AttachmentFile, type DraftRef, type MessageRef, type Outgoi
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 function uncertainWarning(): string {
-  return tr("Delivery may have succeeded. Check Sent before retrying.", "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.");
+  return t("compose.uncertainDelivery");
 }
 
 /**
@@ -96,7 +96,7 @@ export class ComposeController {
   readonly senders = $derived(senderOptions(mail.accounts.items, this.draft.accountId, this.identityState.identities, this.draft.mode === "new"));
   readonly senderShown = $derived(showSender(mail.accounts.items, this.identityState.identities));
   readonly senderKey = $derived(senderValue(this.draft.accountId, this.identityState.selectedId));
-  readonly titles = $derived({ new: tr("New message", "Nuevo mensaje"), reply: tr("Reply", "Responder"), replyAll: tr("Reply all", "Responder a todos"), forward: tr("Forward", "Reenviar") });
+  readonly titles = $derived({ new: t("compose.title.new"), reply: t("compose.title.reply"), replyAll: t("compose.title.replyAll"), forward: t("compose.title.forward") });
   readonly attachmentBytes = $derived(
     this.files.reduce((sum, f) => sum + f.size, 0) + this.forwarded.reduce((sum, f) => sum + f.size, 0),
   );
@@ -319,10 +319,7 @@ export class ComposeController {
   async saveDraft() {
     if (this.done || !this.editor || !this.editorReady) return;
     if (this.imagesBlocked) {
-      const reason = tr(
-        "Remote images in this draft are hidden. Show them or remove them to save.",
-        "Las imágenes remotas de este borrador están ocultas. Muéstralas o quítalas para guardar.",
-      );
+      const reason = t("compose.draft.imagesBlocked");
       this.draftStatus = "error";
       this.draftError = reason;
       throw new Error(reason);
@@ -361,10 +358,7 @@ export class ComposeController {
       this.draftError = "";
       if (previous !== null && saved.draft !== null && !saved.previousRemoved && !this.oldCopyNoted) {
         this.oldCopyNoted = true;
-        toasts.info(tr(
-          "This server does not support UIDPLUS, so earlier copies of the draft are kept in Drafts.",
-          "Este servidor no admite UIDPLUS, así que las copias anteriores del borrador se conservan en Borradores.",
-        ));
+        toasts.info(t("compose.draft.noUidplusKept"));
       }
       void mail.draftsChanged(this.draft.accountId);
       if (hadAttachments && saved.draft !== null) {
@@ -425,14 +419,11 @@ export class ComposeController {
       // Only this account's own draft is ever deleted.
       const outcome = await discardDraft(this.binding, accountId, (saved) => api.deleteDraft(saved));
       if (outcome === "kept") {
-        toasts.info(tr(
-          "The saved draft was kept in Drafts: the server lacks UIDPLUS or the folder changed.",
-          "El borrador guardado se conservó en Borradores: el servidor no admite UIDPLUS o la carpeta cambió.",
-        ));
+        toasts.info(t("compose.draft.discardKept"));
       }
       if (outcome !== "none") void mail.draftsChanged(accountId);
     } catch (e) {
-      this.error = tr(`Could not delete the draft: ${userMessage(e)}`, `No se pudo eliminar el borrador: ${userMessage(e)}`);
+      this.error = t("compose.draft.deleteFailed", { reason: userMessage(e) });
       this.autosave.start();
       return;
     }
@@ -515,7 +506,7 @@ export class ComposeController {
     if (this.sending) return;
     const claimed = this.binding.forAccount(this.draft.accountId);
     if (claimed && isSendPending(claimed)) {
-      this.error = tr(SEND_PENDING_EN, SEND_PENDING_ES);
+      this.error = t("send.pending");
       return;
     }
     if (this.uncertain && !retryConfirmed) {
@@ -527,24 +518,24 @@ export class ComposeController {
     const cc = parseAddressList(this.draft.cc);
     const bcc = parseAddressList(this.draft.bcc);
     if (!to.length && !cc.length && !bcc.length) {
-      this.error = tr("Add at least one recipient.", "Agrega al menos un destinatario.");
+      this.error = t("compose.error.recipientRequired");
       this.toEl?.focus();
       return;
     }
     const invalid = [...invalidRecipients(this.draft.to), ...invalidRecipients(this.draft.cc), ...invalidRecipients(this.draft.bcc)];
     if (invalid.length) {
-      this.error = `${invalid.length === 1 ? tr("Check this address", "Revisa esta dirección") : tr("Check these addresses", "Revisa estas direcciones")}: ${invalid.join(", ")}`;
+      this.error = tp("compose.error.invalidAddresses", invalid.length, { addresses: invalid.join(", ") });
       return;
     }
     if (!to.length) {
-      this.error = tr("Add at least one recipient in To.", "Agrega al menos un destinatario en Para.");
+      this.error = t("compose.error.toRequired");
       this.toEl?.focus();
       return;
     }
     const editor = this.editor;
     if (!editor) return;
     if (this.overLimit) {
-      this.error = tr(`Attachments total ${formatSize(this.attachmentBytes)}; the limit is 25 MB.`, `Los archivos adjuntos suman ${formatSize(this.attachmentBytes)}; el límite es 25 MB.`);
+      this.error = t("compose.error.attachmentsOverLimit", { size: formatSize(this.attachmentBytes) });
       return;
     }
     // Sequential: freeze what was pressed, let the last edits reach Drafts through the normal save path
@@ -576,10 +567,7 @@ export class ComposeController {
     if (this.attachmentsStale) {
       preparation.complete(null);
       this.sending = false;
-      this.error = tr(
-        "Could not read the attachments back from the saved draft. The message was not sent.",
-        "No se pudieron leer los adjuntos del borrador guardado. El mensaje no se envió.",
-      );
+      this.error = t("compose.error.attachmentsReadback");
       toasts.error(this.error);
       this.autosave.start();
       return;
@@ -616,7 +604,7 @@ export class ComposeController {
     if (!handle) {
       this.pending = false;
       this.sending = false;
-      toasts.error(tr(SEND_PENDING_EN, SEND_PENDING_ES));
+      toasts.error(t("send.pending"));
       this.autosave.start();
       return;
     }

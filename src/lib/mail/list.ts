@@ -4,7 +4,7 @@
 import { api, PAGE_SIZE } from "../api";
 import { userMessage } from "../errors";
 import { hasCriteria } from "../search-all";
-import { tr } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { sameFolder, type ListRow, type SearchFilters, type SearchScope, type UnifiedCursor } from "../types";
 import type { AccountsStore } from "../stores/accounts.svelte";
@@ -265,7 +265,7 @@ async function loadMoreUnified(s: ListContext) {
     // Guard against an endless loop if nothing new came back.
     s.list.unifiedCursor = added.length || live.size ? page.cursor : null;
   } catch (e) {
-    if (token === s.list.listToken) toasts.error(tr(`Could not load more messages: ${userMessage(e)}`, `No se pudieron cargar más mensajes: ${userMessage(e)}`));
+    if (token === s.list.listToken) toasts.error(t("mail.list.loadMoreFailed", { reason: userMessage(e) }));
   } finally {
     if (token === s.list.listToken) s.list.loadingMore = false;
   }
@@ -340,7 +340,7 @@ export async function loadMore(s: ListContext) {
       s.list.emptyPage = fresh.length ? null : next;
     }
   } catch (e) {
-    if (token === s.list.listToken) toasts.error(tr(`Could not load more messages: ${userMessage(e)}`, `No se pudieron cargar más mensajes: ${userMessage(e)}`));
+    if (token === s.list.listToken) toasts.error(t("mail.list.loadMoreFailed", { reason: userMessage(e) }));
   } finally {
     if (token === s.list.listToken) s.list.loadingMore = false;
   }

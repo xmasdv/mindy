@@ -1,5 +1,6 @@
 // Pure helpers for the message list: quick filters, context-menu targets,
 // list keys and the "mark as read" setting. Nothing here touches the DOM or the store.
+import { t, tFor } from "./i18n";
 
 export type QuickFilter = "all" | "unread" | "flagged" | "attachments";
 
@@ -42,10 +43,18 @@ export function deleteNeedsConfirm(roles: (string | null | undefined)[]): boolea
   return roles.some((role) => role === "trash");
 }
 
+export function deleteSummaryMessage(deleted: number, failed: number, permanent: boolean): string {
+  const base = t(permanent ? "delete.summary.deleted" : "delete.summary.trashed", { count: deleted });
+  return failed ? t("delete.summary.withFailed", { base, failed }) : base;
+}
+
 export function deleteSummary(deleted: number, failed: number, permanent: boolean): { en: string; es: string } {
-  const en = permanent ? `${deleted} messages deleted permanently` : `${deleted} messages moved to Trash`;
-  const es = permanent ? `${deleted} mensajes eliminados permanentemente` : `${deleted} mensajes movidos a la papelera`;
-  return failed ? { en: `${en}; ${failed} could not be deleted`, es: `${es}; ${failed} no se pudieron eliminar` } : { en, es };
+  const key = permanent ? "delete.summary.deleted" : "delete.summary.trashed";
+  const en = tFor("en", key, { count: deleted });
+  const es = tFor("es-419", key, { count: deleted });
+  return failed
+    ? { en: tFor("en", "delete.summary.withFailed", { base: en, failed }), es: tFor("es-419", "delete.summary.withFailed", { base: es, failed }) }
+    : { en, es };
 }
 
 /** The reader replaces the list only when the reading pane is hidden; then it needs a way back. */
