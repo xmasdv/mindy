@@ -152,7 +152,7 @@ describe("opening from Drafts", () => {
     expect(getMessage).not.toHaveBeenCalled();
     expect(mail.composer.draft?.resume?.draft).toEqual({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });
     expect(mail.composer.draft?.subject).toBe("Plan");
-    expect(mail.detail).toBeNull();
+    expect(mail.reader.detail).toBeNull();
   });
 
   it("does not replace a message being written, and reports a failed open", async () => {

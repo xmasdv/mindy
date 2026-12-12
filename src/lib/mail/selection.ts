@@ -9,7 +9,7 @@ import { isActionable } from "./rows";
 
 /** The loaded messages after the quick filter; the open message stays so it does not vanish when read. */
 export function visibleMessages(s: MailStore): ListRow[] {
-  return filterMessages(s.messages, s.quickFilter, (m) => s.openKey !== null && m.id === s.openKey);
+  return filterMessages(s.messages, s.quickFilter, (m) => s.reader.openKey !== null && m.id === s.reader.openKey);
 }
 
 /** Replaces the selection (always a new set, so readers of `s.selected` react). */
@@ -50,7 +50,7 @@ export function selectRow(s: MailStore, key: string, toggle: boolean, range: boo
 export function clickRow(s: MailStore, key: string, toggle: boolean, range: boolean) {
   if (toggle || range) {
     // Ctrl+click after opening a message selects both, as in desktop mail clients.
-    const opened = s.openKey;
+    const opened = s.reader.openKey;
     if (toggle && !s.selected.size && opened !== null && opened !== key) setSelected(s, [opened]);
     selectRow(s, key, toggle, range);
     return;
@@ -75,7 +75,7 @@ export function moveCursor(s: MailStore, delta: number) {
  * at the anchor of an earlier click, else at the cursor row, else at the open message.
  */
 export function extendSelection(s: MailStore, delta: number) {
-  const start = s.cursorKey ?? s.openKey;
+  const start = s.cursorKey ?? s.reader.openKey;
   if (start === null) {
     moveCursor(s, delta);
     if (s.cursorKey !== null) selectRow(s, s.cursorKey, false, false);

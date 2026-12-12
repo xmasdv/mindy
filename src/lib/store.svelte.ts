@@ -7,7 +7,7 @@
 // identified by `ref: MessageRef` (see mail/rows.ts); selection, cursor, the open message, the
 // context menu, the drag gesture and the delete prompt all hold row ids derived from refs.
 import { api } from "./api";
-import { SvelteMap, SvelteSet } from "svelte/reactivity";
+import { SvelteSet } from "svelte/reactivity";
 import { indexMap } from "./selection";
 import { createBadgeSync } from "./taskbar-badge";
 import type { QuickFilter, ReadingSettings } from "./list-actions";
@@ -21,7 +21,6 @@ import type {
   FolderStatus,
   ForwardAttachments,
   ListRow,
-  MessageDetail,
   MessageRef,
   OptimizeSummary,
   SavedSignature,
@@ -48,6 +47,7 @@ import * as signatures from "./mail/signatures";
 import { rowAccountId, rowFolderName, type Group } from "./mail/rows";
 import { UiStore, type Location } from "./stores/ui.svelte";
 import { ComposeStore, type UnsentMessage } from "./stores/compose.svelte";
+import { ReaderStore } from "./stores/reader.svelte";
 
 export type UnifiedView = "all" | "unseen" | "flagged" | "search";
 
@@ -107,18 +107,8 @@ class MailStore {
   /** The armed pointer gesture (refs). */
   gesture: drag.Gesture | null = null;
 
-  // ---- The reader. ----
-  openKey = $state<string | null>(null);
-  /** The ref of the open message (set when it opens; the detail carries the same ref). */
-  openRef = $state<MessageRef | null>(null);
-  detail = $state<MessageDetail | null>(null);
-  detailLoading = $state(false);
-  detailError = $state<string | null>(null);
-  trustedSenders = $state<string[]>([]);
-  /** In-memory only; keyed by `refKey(ref)`, each detail carries its ref. */
-  detailCache = new SvelteMap<string, MessageDetail>();
-  detailToken = 0;
-  readTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The open message and its body (see stores/reader.svelte.ts). */
+  readonly reader = new ReaderStore();
 
   /** The open composer (modal or inline) and the unsent messages waiting for it. */
   readonly composer = new ComposeStore();
@@ -175,7 +165,7 @@ class MailStore {
 
   /** The location messages are read from: the open message's, else the open folder. */
   get activeLocation(): Location | null {
-    return this.openRef ?? (this.unified ? null : this.current);
+    return this.reader.openRef ?? (this.unified ? null : this.current);
   }
 
   get activeAccount(): Account | null {
@@ -348,7 +338,7 @@ class MailStore {
 
   open(key: string) { return reader.open(this, key); }
   openByRef(ref: MessageRef) { return reader.openRef(this, ref); }
-  closeReader() { reader.closeReader(this); }
+  closeReader() { this.reader.close(); }
   showRemoteImages() { return reader.showRemoteImages(this); }
   loadTrustedSenders() { return reader.loadTrustedSenders(this); }
   trustSender(email: string) { return reader.trustSender(this, email); }

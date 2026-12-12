@@ -26,15 +26,15 @@ export function startCompose(s: MailStore, mode: "new" | "reply" | "replyAll" | 
     return;
   }
   // Replies and forwards answer the message in the reader (its detail carries its ref).
-  const detail = s.detail;
+  const detail = s.reader.detail;
   if (!detail) return;
   s.composer.openInline(mode === "forward" ? forwardDraft(account, detail) : replyDraft(account, detail, mode === "replyAll"));
 }
 
 /** Opens a row if needed, then starts a reply/forward on it (context menu on a row that is not open). */
 export async function composeFor(s: MailStore, key: string, mode: "reply" | "replyAll" | "forward") {
-  if (s.openKey !== key || !s.detail) await s.open(key);
-  if (s.openKey === key && s.detail) startCompose(s, mode);
+  if (s.reader.openKey !== key || !s.reader.detail) await s.open(key);
+  if (s.reader.openKey === key && s.reader.detail) startCompose(s, mode);
 }
 
 /** Moves the open inline composer to the modal one, which starts from `draft` (carrying the work in progress). */

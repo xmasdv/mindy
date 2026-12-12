@@ -52,7 +52,7 @@ describe("the message list is a grid: rows with cells, the star in its own cell"
     await vi.waitFor(() => expect(flag).toHaveBeenCalledOnce());
     expect(flag.mock.calls[0][0]).toEqual([{ accountId: "a", folder: "INBOX", uidValidity: 1, uid: 1 }]);
     expect(mail.selected.size).toBe(0);
-    expect(mail.openKey).toBeNull();
+    expect(mail.reader.openKey).toBeNull();
   });
 
   it("the aria-activedescendant names an id that exists even though the row id holds quotes and spaces", () => {

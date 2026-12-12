@@ -71,9 +71,9 @@ describe("bulk delete", () => {
 
   it("opens the message that took the place of the open one", async () => {
     vi.spyOn(api, "deleteMessages").mockResolvedValue(undefined as never);
-    const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.openKey = row; });
-    mail.openKey = k[0];
-    mail.openRef = refOfRow(mail.messages[0]);
+    const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.reader.openKey = row; });
+    mail.reader.openKey = k[0];
+    mail.reader.openRef = refOfRow(mail.messages[0]);
     await mail.deleteRows([k[0], k[1]]);
     expect(open).toHaveBeenCalledExactlyOnceWith(k[2]);
   });

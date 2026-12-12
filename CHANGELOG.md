@@ -10,30 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - IMAP search in very large folders now scans newest-first in bounded server-side sequence windows and streams matching UIDs in bounded memory.
 - Internal: the open dialogs, row menu, delete prompt and drag feedback live in one UI store, and the composer state in its own store; components no longer write mail state fields directly (first step of #121).
-
-### Fixed
-
-- The theme swatches in Settings → Appearance are now miniature windows in each theme's own colours, so Light and Brisa no longer look the same.
-
-### Fixed
-
-- Desktop notifications showed an empty square next to “Mindy” in their header; they now show the Mindy symbol, with a navy M in the light Windows theme and a white M in the dark one, and switch when the Windows theme changes.
-
-### Changed
-
+- Internal: the open message, its body cache and the trusted senders live in a reader store, and the reader and the mail actions no longer import each other (second step of #121).
 - Consolidated Rust test fake IMAP/HTTP servers and fixture builders into `crate::test_support` and added missing tests for SMTP error mapping, preview network-error propagation vs server refusals, and end-to-end watcher `authserv-id` learning.
 - Generated TypeScript IPC payload types directly from Rust using `ts-rs` and verified them against the backend in `cargo test`.
 - Split the IMAP engine into focused modules, made all session helpers generic over `imap::Stream`, and avoided selecting a folder twice when reporting spam.
 - Settings sections share one heading style with their actions beside it, the Keyboard row includes its “Press ? to see the active list” help, Optimize signatures says what it does, and Accounts, Appearance and About have fitting icons.
 - Opening an attachment now runs an in-memory Windows AMSI content scan before writing the file to disk.
 - Settings no longer repeats itself: checking for updates lives only under Updates (About shows the version), remote images only under Privacy and security (with a labelled count), and the per-account mail check is one titled group named by account. The delay for marking as read appears only with “After a delay”.
-
-### Changed
-
 - Dragging an account or a rule into a new order now shows it live: the row lifts and follows the pointer, the others slide to make room, the new order appears on release without waiting for the save, and the list scrolls when the pointer nears its edge. A grip marks the rows that can be dragged. Escape cancels the drag without closing Settings.
-
-### Changed
-
 - Visual regression checks in CI now guard the main screens and styling details across Light, Dark and Brisa.
 - Adding a Gmail, iCloud, Yahoo or Fastmail account explains in plain words what an app password is, opens the provider's page to create one, and lists the steps there.
 - Adding an Outlook.com, Hotmail or Live address explains that Microsoft accepts only its own sign-in, which Mindy does not offer yet (#141), instead of failing to connect.
@@ -43,6 +27,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Removing an account while a reply was open inline no longer leaves the inline composer flag set without a draft.
+- The theme swatches in Settings → Appearance are now miniature windows in each theme's own colours, so Light and Brisa no longer look the same.
+- Desktop notifications showed an empty square next to “Mindy” in their header; they now show the Mindy symbol, with a navy M in the light Windows theme and a white M in the dark one, and switch when the Windows theme changes.
 - With several messages selected and none open, Delete (and the other keyboard actions: read, star, archive, move) did nothing; they now act on the whole selection.
 - Shift+Up and Shift+Down only moved the cursor; they now extend the selection, as Shift+click does.
 - With no message open, the reader's top edge now works as a title bar (drag, double-click to maximize), and its keyboard hints keep a margin and wrap as whole shortcuts.

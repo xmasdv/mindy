@@ -244,7 +244,7 @@ describe("cached rows are display-only until the server list replaces them", () 
     await mail.setFlagged([k1], true);
     await mail.deleteRows([k1, k2]);
     await mail.moveSelected("a", "Archive", [k1]);
-    expect(mail.openKey).toBeNull();
+    expect(mail.reader.openKey).toBeNull();
     // Every action tried to sync the list first, and told the user it could not (offline): nothing was sent.
     expect(list.mock.calls.length).toBeGreaterThan(1);
     expect(error).toHaveBeenCalledWith("The folder could not be synced, so nothing was changed. Try again when you are online.");
@@ -350,14 +350,14 @@ describe("cached rows never lend their selection, reader or recovery state to li
     await mail.selectUnified("all");
     const bRow = mail.messages.find((m) => rowAccountId(m) === "b")!;
     await mail.open(bRow.id);
-    expect(mail.openKey).toBe(bRow.id);
+    expect(mail.reader.openKey).toBe(bRow.id);
 
     // Account b fails on refresh: its row is cached now, so the reader closes.
     list.mockResolvedValue({ messages: [live(4, "a")], cursor: null, failures: [{ accountId: "b", error: "timeout", kind: "timeout" }], total: 1 });
     await mail.refresh();
     expect(mail.messages.find((m) => rowAccountId(m) === "b")?.state).toBe("display");
-    expect(mail.openKey).toBeNull();
-    expect(mail.detail).toBeNull();
+    expect(mail.reader.openKey).toBeNull();
+    expect(mail.reader.detail).toBeNull();
   });
 
   it("a row that is only cached now closes the reader, so reply, forward and images have nothing to act on", async () => {
@@ -366,13 +366,13 @@ describe("cached rows never lend their selection, reader or recovery state to li
     mail.current = { accountId: "a", folder: "INBOX" };
     replaceRows(mail, [{ ...detailRow(3) }]);
     await mail.open(mail.messages[0].id);
-    expect(mail.detail && refOf(mail.detail)).toEqual(ref("a", "INBOX", 3));
+    expect(mail.reader.detail && refOf(mail.reader.detail)).toEqual(ref("a", "INBOX", 3));
     getMessage.mockClear();
 
     // The same message comes back as a header-index row only: display-only again.
     replaceRows(mail, [cachedRow("a", "INBOX", 3, 1, row(3))]);
-    expect(mail.openKey).toBeNull();
-    expect(mail.detail).toBeNull();
+    expect(mail.reader.openKey).toBeNull();
+    expect(mail.reader.detail).toBeNull();
     for (const mode of ["reply", "replyAll", "forward"] as const) mail.startCompose(mode);
     expect(mail.composer.draft).toBeNull();
     await mail.showRemoteImages();
