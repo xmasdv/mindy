@@ -28,6 +28,17 @@
   --radius-md: 6px;
   --radius-lg: 10px;
   --radius-pill: 999px;
+  --radius-pane: 0px;
+  --radius-card: var(--radius-md);
+  --radius-row: var(--radius-md);
+
+  /* Pane chrome (defaults preserve the flush border-separated layout; themes like Aire float rounded cards) */
+  --pane-inset: 0px;
+  --pane-gap: 0px;
+  --pane-border: var(--border-subtle);
+  --pane-shadow: none;
+  --pane-list-bg: var(--surface-subtle);
+  --row-separator: none;
 
   /* Type */
   --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system,
@@ -131,6 +142,7 @@
   --nav-border: var(--warm-line);
   --nav-focus: #2563eb;
   --nav-badge: rgba(10, 127, 125, 0.16);
+  --nav-badge-text: var(--nav-text);
   --nav-chip: rgba(23, 32, 51, 0.06);
   --nav-scrollbar: rgba(23, 32, 51, 0.22);
   --nav-danger: #b42318;
@@ -317,6 +329,88 @@
   --folder-icon-unread: #e8710a;
   --folder-icon-flagged: #b58100;
   --folder-icon-folder: #7c3aed;
+}
+
+/* Aire (light): soft grey canvas with floating borderless white panes, generous radii, crisp blue accents
+   and orange unread indicators. */
+[data-palette="aire"]:not([data-theme="dark"]) {
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+  --radius-pane: 14px;
+  --radius-card: 12px;
+  --radius-row: 10px;
+
+  --pane-inset: 8px;
+  --pane-gap: 8px;
+  --pane-border: transparent;
+  --pane-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --pane-list-bg: #ffffff;
+  --row-separator: 1px dotted #dfe3e8;
+
+  --canvas-app: #f2f3f5;
+  --canvas-content: #ffffff;
+
+  --surface-base: #ffffff;
+  --surface-subtle: #f5f6f8;
+  --surface-raised: #ffffff;
+  --surface-sunken: #eef0f3;
+  --surface-overlay: #ffffff;
+
+  --text-primary: #181c24;
+  --text-secondary: #525b6a;
+  --text-disabled: #5f6878;
+  --text-placeholder: #5f6878;
+  --text-link: #1d4ed8;
+
+  --border-subtle: #eff1f4;
+  --border-default: #e2e5ea;
+  --border-strong: #b8c0cc;
+  --border-focus: #2563eb;
+
+  --action-primary: #2563eb;
+  --action-primary-hover: #1d4ed8;
+  --action-primary-text: #ffffff;
+  --action-secondary: #ffffff;
+  --action-secondary-hover: #f5f6f8;
+  --action-quiet-hover: rgba(24, 28, 36, 0.05);
+
+  --selection-rest: #eef0f4;
+  --selection-hover: #f5f6f8;
+  --selection-active: rgba(37, 99, 235, 0.14);
+  --selection-edge: #2563eb;
+  --selection-open: #eef0f4;
+  --selection-open-hover: #e5e8ee;
+
+  --data-unread: #ea580c;
+  --data-flagged: #d97706;
+
+  --nav-bg: #f2f3f5;
+  --nav-bg-rail: #ebedf0;
+  --nav-text: #181c24;
+  --nav-text-secondary: #525b6a;
+  --nav-hover: rgba(24, 28, 36, 0.05);
+  --nav-selected: #e4e7ec;
+  --nav-edge: #2563eb;
+  --nav-border: transparent;
+  --nav-focus: #2563eb;
+  --nav-badge: rgba(234, 88, 12, 0.15);
+  --nav-badge-text: #9a3412;
+  --nav-chip: rgba(24, 28, 36, 0.06);
+  --nav-scrollbar: rgba(24, 28, 36, 0.18);
+
+  --selection-strong-bg: #eef0f4;
+  --selection-strong-bg-hover: #e5e8ee;
+  --selection-strong-edge: transparent;
+  --selection-strong-text: var(--text-primary);
+  --selection-strong-muted: var(--text-secondary);
+  --selection-strong-dot: var(--data-unread);
+  --selection-strong-flag: var(--data-flagged);
+  --nav-selected-bg: #e4e7ec;
+  --nav-selected-edge: transparent;
+  --nav-selected-text: #181c24;
+  --nav-selected-icon: #2563eb;
+  --nav-selected-badge: rgba(234, 88, 12, 0.18);
 }
 
 @media (prefers-reduced-motion: reduce) {

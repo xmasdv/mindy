@@ -96,13 +96,13 @@
     flex: 1;
     display: flex;
     min-width: 0;
-    background: var(--canvas-content);
+    background: var(--canvas-app);
   }
   .mini-side {
     flex: none;
     width: 30%;
     background: var(--canvas-app);
-    border-right: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--pane-border);
   }
   .mini-content {
     position: relative;
@@ -111,6 +111,10 @@
     flex-direction: column;
     gap: 3px;
     padding: 6px 5px;
+    background: var(--canvas-content);
+    margin: min(var(--pane-inset), 3px) min(var(--pane-inset), 3px) min(var(--pane-inset), 3px) 0;
+    border-radius: min(var(--radius-pane), 5px);
+    box-shadow: var(--pane-shadow);
   }
   .mini-content b {
     height: 3px;

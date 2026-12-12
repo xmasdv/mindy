@@ -346,6 +346,9 @@
     height: 100%;
     min-width: 0;
     background: var(--canvas-content);
+    border-radius: var(--radius-pane);
+    box-shadow: var(--pane-shadow);
+    overflow: hidden;
   }
   .empty {
     flex: 1;

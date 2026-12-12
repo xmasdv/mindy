@@ -227,7 +227,7 @@
       onpointerdown={(e) => startResize("sidebar", e)}
       onkeydown={(e) => resizeByKey("sidebar", e)}
     ></div>
-    <div class="slot" style:grid-column="3" style:grid-row="1" style:display={showList ? null : "none"}><MessageList bind:searchInput /></div>
+    <div class="slot content-slot" style:grid-column="3" style:grid-row="1" style:display={showList ? null : "none"}><MessageList bind:searchInput /></div>
     {#if view.pane === "right"}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- a focusable window splitter (ARIA separator pattern): arrow keys resize, the pointer drags -->
     <div
@@ -246,7 +246,7 @@
     {/if}
     {#if showReader}
       <div
-        class={["slot", view.pane === "bottom" && "below"]}
+        class={["slot", "content-slot", view.pane === "bottom" && "below"]}
         style:grid-column={view.pane === "right" ? "5" : "3"}
         style:grid-row={view.pane === "bottom" ? "2" : "1"}
       ><Reader /></div>
@@ -317,14 +317,21 @@
     height: 100%;
     overflow: hidden;
   }
+  .content-slot {
+    padding: var(--pane-inset) calc(var(--pane-gap) / 2);
+  }
+  .content-slot:last-child {
+    padding-inline-end: var(--pane-inset);
+  }
   .slot.below {
-    border-top: 1px solid var(--border-subtle);
+    border-top: 1px solid var(--pane-border);
+    padding-top: 0;
   }
   .splitter {
     position: relative;
     z-index: 2;
     width: 0;
-    border-inline-start: 1px solid var(--border-subtle);
+    border-inline-start: 1px solid var(--pane-border);
     outline: none;
   }
   .splitter.off {

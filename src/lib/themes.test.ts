@@ -7,13 +7,14 @@ const mem = (init?: string) => {
 };
 
 describe("theme registry", () => {
-  it("has unique ids, valid schemes, localized labels and Brisa as light", () => {
+  it("has unique ids, valid schemes, localized labels and Brisa and Aire as light", () => {
     expect(new Set(THEMES.map((t) => t.id)).size).toBe(THEMES.length);
     for (const t of THEMES) {
       expect(["light", "dark"]).toContain(t.scheme);
       expect(t.label.en && t.label.es).toBeTruthy();
     }
     expect(getTheme("brisa")?.scheme).toBe("light");
+    expect(getTheme("aire")).toEqual({ id: "aire", label: { en: "Aire", es: "Aire" }, scheme: "light" });
   });
 });
 
@@ -31,6 +32,8 @@ describe("parse / resolve", () => {
   });
   it("explicit themes ignore the system", () => {
     expect(resolveTheme("brisa", true)).toEqual({ scheme: "light", palette: "brisa" });
+    expect(resolveTheme("aire", true)).toEqual({ scheme: "light", palette: "aire" });
+    expect(resolveTheme("aire", false)).toEqual({ scheme: "light", palette: "aire" });
     expect(resolveTheme("dark", false).scheme).toBe("dark");
   });
 });
@@ -41,6 +44,9 @@ describe("persistence", () => {
     saveThemePref(s, "brisa");
     expect(s.m.get(THEME_KEY)).toBe("brisa");
     expect(loadThemePref(s)).toBe("brisa");
+    saveThemePref(s, "aire");
+    expect(s.m.get(THEME_KEY)).toBe("aire");
+    expect(loadThemePref(s)).toBe("aire");
   });
   it("unknown saved value loads as system", () => {
     expect(loadThemePref(mem("removed-theme"))).toBe("system");
