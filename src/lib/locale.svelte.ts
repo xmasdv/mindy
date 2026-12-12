@@ -29,10 +29,6 @@ export function currentLocale(): Locale {
   return locale.value;
 }
 
-export function tr(en: string, es: string): string {
-  return locale.value === "en" ? en : es;
-}
-
 export function setLocale(value: Locale): void {
   revision++;
   locale.value = value;

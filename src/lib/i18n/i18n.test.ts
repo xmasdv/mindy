@@ -113,4 +113,17 @@ describe("i18n formatting and Intl.PluralRules", () => {
     expect(tp("delete.toast.trashed", 1)).toBe("Movido a la papelera");
     expect(tp("delete.toast.trashed", 4)).toBe("4 mensajes movidos a la papelera");
   });
+
+  it("no production file defines or calls the removed tr() helper", () => {
+    const sources = import.meta.glob(
+      ["/src/lib/**/*.ts", "/src/lib/**/*.svelte", "/src/routes/**/*.ts", "/src/routes/**/*.svelte", "!/src/**/*.test.ts"],
+      { query: "?raw", import: "default", eager: true },
+    ) as Record<string, string>;
+    expect(Object.keys(sources).length).toBeGreaterThan(20);
+    const offenders: string[] = [];
+    for (const [path, text] of Object.entries(sources)) {
+      if (/\btr\s*\(/.test(text)) offenders.push(path);
+    }
+    expect(offenders).toEqual([]);
+  });
 });
