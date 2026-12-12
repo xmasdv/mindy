@@ -163,9 +163,13 @@ impl AppState {
         }
     }
 
-    /// Keeps the folder list an account just got from its server.
-    pub fn remember_folders(&self, account_id: &str, folders: &[Folder]) {
-        lock(&self.folders).insert(account_id.to_owned(), Arc::new(folders.to_vec()));
+    /// Keeps the folder list an account just got from its server. Ignores
+    /// accounts that have since been removed.
+    pub async fn remember_folders(&self, account_id: &str, folders: &[Folder]) {
+        let accounts = self.accounts.lock().await;
+        if accounts.iter().any(|a| a.id == account_id) {
+            lock(&self.folders).insert(account_id.to_owned(), Arc::new(folders.to_vec()));
+        }
     }
 
     /// Forgets the account's folder list (a folder was created, renamed or
@@ -192,7 +196,7 @@ impl AppState {
                 Box::pin(async move { imap::list_folders_mapped(s, &mapping).await })
             })
             .await?;
-        self.remember_folders(&account.id, &listed);
+        self.remember_folders(&account.id, &listed).await;
         Ok(Arc::new(listed))
     }
 
@@ -1561,5 +1565,33 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "Account not found");
+    }
+
+    #[tokio::test]
+    async fn remember_folders_ignores_unknown_and_removed_accounts() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let sample = vec![Folder {
+            path: "INBOX".into(),
+            name: "INBOX".into(),
+            delimiter: Some("/".into()),
+            role: Some(crate::model::SpecialRole::Inbox),
+            selectable: true,
+        }];
+
+        state.remember_folders("ghost", &sample).await;
+        assert!(!lock(&state.folders).contains_key("ghost"));
+
+        state
+            .add_account(account("a1", "ana@example.com"), "pw")
+            .await
+            .unwrap();
+        state.remember_folders("a1", &sample).await;
+        assert_eq!(lock(&state.folders).get("a1").map(|f| f.len()), Some(1));
+
+        state.remove_account("a1").await.unwrap();
+        assert!(!lock(&state.folders).contains_key("a1"));
+        state.remember_folders("a1", &sample).await;
+        assert!(!lock(&state.folders).contains_key("a1"));
     }
 }
