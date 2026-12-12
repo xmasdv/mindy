@@ -125,7 +125,7 @@ fn seal(key: &[u8; KEY_LEN], account_id: &str, plain: &[u8]) -> AppResult<Vec<u8
     let nonce_bytes = random_bytes::<NONCE_LEN>()?;
     let sealed = cipher
         .encrypt(
-            Nonce::from_slice(&nonce_bytes),
+            &Nonce::from(nonce_bytes),
             Payload {
                 msg: plain,
                 aad: account_id.as_bytes(),
@@ -146,10 +146,11 @@ fn open(key: &[u8; KEY_LEN], account_id: &str, file: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let (nonce, sealed) = rest.split_at(NONCE_LEN);
+    let nonce = Nonce::try_from(nonce).ok()?;
     let cipher = Aes256Gcm::new_from_slice(key).ok()?;
     cipher
         .decrypt(
-            Nonce::from_slice(nonce),
+            &nonce,
             Payload {
                 msg: sealed,
                 aad: account_id.as_bytes(),
@@ -935,6 +936,21 @@ mod tests {
         let other_key = CacheStore::new(&dir.0, keys(8));
         assert_eq!(other_key.folder("acc-1", "INBOX", 1), None);
         assert!(!path.exists());
+    }
+
+    /// Sealed by an independent AES-256-GCM implementation, so an index written
+    /// by any earlier Mindy build keeps opening after a cipher crate upgrade.
+    #[test]
+    fn a_file_sealed_by_another_aes_gcm_implementation_opens() {
+        let body = base64::engine::general_purpose::STANDARD
+            .decode("AAECAwQFBgcICQoLa+SIHHht+SsS1Iruh3gNn5IR0e11QkcfJ/9/p2+N8buDdBosQATsvbuW")
+            .unwrap();
+        let file = [MAGIC, body.as_slice()].concat();
+        assert_eq!(
+            open(&[7; KEY_LEN], "acc-1", &file).as_deref(),
+            Some(b"sealed before aes-gcm 0.11".as_slice())
+        );
+        assert_eq!(open(&[7; KEY_LEN], "acc-2", &file), None);
     }
 
     #[test]
