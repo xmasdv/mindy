@@ -660,6 +660,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn opacity_overflow_and_visibility_boundaries() {
+        for (style, kept) in [
+            ("opacity:0", true),
+            ("opacity:1", true),
+            ("opacity:1.0", true),
+            ("opacity:1.5", false),
+            ("opacity:-0.1", false),
+            ("opacity:50%", false),
+            ("overflow:scroll", false),
+            ("visibility:collapse", false),
+        ] {
+            let out = sanitize_html(&format!(r#"<p style="{style}">a</p>"#));
+            let declaration = style.replace(':', ": ");
+            assert_eq!(out.contains(&declaration), kept, "{style}: {out}");
+        }
+    }
+
+    #[test]
+    fn a_preview_hidden_by_a_style_rule_stays_hidden() {
+        let out = sanitize_html(
+            r#"<style>.pre { max-width: 0; max-height: 0; overflow: hidden; opacity: 0 }</style><div class="pre">Preview</div>"#,
+        );
+        let lower = out.to_ascii_lowercase();
+        for kept in ["overflow: hidden", "opacity: 0", "max-width: 0"] {
+            assert!(lower.contains(kept), "{kept} missing: {out}");
+        }
+    }
+
+    #[test]
+    fn mail_styles_cannot_target_the_frame_root() {
+        // The frame's html element owns the scrolling; mail may style its body, never the root.
+        let out = sanitize_html(
+            "<style>html { overflow-x: hidden } HTML.x { overflow: hidden } body { color: red }</style><p>t</p>",
+        );
+        let lower = out.to_ascii_lowercase();
+        assert!(!lower.contains("html"), "{out}");
+        assert!(
+            lower.contains("body { color: red }")
+                || lower.contains("body {color: red}")
+                || lower.contains("color: red"),
+            "{out}"
+        );
+    }
+
     const GITHUB: &str = include_str!("../tests/fixtures/github_actions.html");
     const NEWSLETTER: &str = include_str!("../tests/fixtures/newsletter.html");
 

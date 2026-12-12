@@ -281,7 +281,7 @@ pub fn sanitize_inline(input: &str) -> Option<String> {
             "overflow" | "overflow-x" | "overflow-y" => {
                 Kind::Keyword(&["visible", "hidden", "clip", "auto"])
             }
-            "visibility" => Kind::Keyword(&["visible", "hidden", "collapse"]),
+            "visibility" => Kind::Keyword(&["visible", "hidden"]),
             "opacity" => Kind::Fraction,
             "text-align" => Kind::Keyword(&["left", "right", "center", "justify", "start", "end"]),
             "vertical-align" => Kind::Keyword(&["top", "middle", "bottom", "baseline"]),
@@ -341,8 +341,14 @@ fn ident(b: &[u8], i: &mut usize) -> bool {
 fn compound(token: &str) -> bool {
     let b = token.as_bytes();
     let mut i = 0;
-    if !matches!(b.first(), Some(b'.' | b'#')) && !ident(b, &mut i) {
-        return false;
+    if !matches!(b.first(), Some(b'.' | b'#')) {
+        if !ident(b, &mut i) {
+            return false;
+        }
+        // The frame's root owns its scrolling: mail may style its body, never the html element.
+        if token[..i].eq_ignore_ascii_case("html") {
+            return false;
+        }
     }
     while i < b.len() {
         if !matches!(b[i], b'.' | b'#') {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isPainted } from "#lib/painted";
   import { openExternal } from "#lib/api";
   import { tr } from "#lib/locale.svelte";
   import { toasts } from "#lib/toast.svelte";
@@ -21,8 +22,10 @@
   const BASE_STYLE = `
     :root { color-scheme: light; }
     html, body { margin: 0; padding: 0; background: #ffffff; }
-    /* Only horizontal scrolling lives in the frame; the reader pane is the vertical scroller. */
-    html { overflow-x: auto; overflow-y: hidden; }
+    /* Only horizontal scrolling lives in the frame; the reader pane is the vertical scroller.
+       Mindy owns this: mail CSS can name neither :root nor html, and cannot outweigh :root > body. */
+    :root { overflow-x: auto !important; overflow-y: hidden !important; }
+    :root > body { overflow: visible !important; }
     body {
       padding: 4px 2px 16px;
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
@@ -95,12 +98,7 @@
   let earlyRaf = 0;
 
   // Only images that are actually painted contribute alt text (the frame CSS hides src-less images).
-  function imgRendered(img: Element): boolean {
-    const style = img.ownerDocument.defaultView?.getComputedStyle(img);
-    if (style && (style.display === "none" || style.visibility === "hidden")) return false;
-    const r = img.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  }
+  const imgRendered = isPainted;
 
   function installLinkGuards(doc: Document) {
     if (guardedDoc === doc) return;
