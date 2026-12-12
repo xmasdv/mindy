@@ -1,4 +1,5 @@
-import { tr, currentLocale } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
+import { currentLocale } from "#lib/locale.svelte";
 import { refOf, type Account, type Address, type DraftRef, type Folder, type MessageDetail, type MessageRef, type RemoteImages } from "./types";
 
 // ---------- Dates ----------
@@ -19,7 +20,7 @@ export function formatListDate(iso: string | null, now = new Date()): string {
   if (!d) return "";
   const days = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000);
   if (days <= 0) return d.toLocaleTimeString(currentLocale(), { hour: "numeric", minute: "2-digit" });
-  if (days === 1) return tr("Yesterday", "Ayer");
+  if (days === 1) return t("date.yesterday");
   if (d.getFullYear() === now.getFullYear()) {
     return d.toLocaleDateString(currentLocale(), { month: "short", day: "numeric" });
   }
@@ -130,13 +131,13 @@ export function isInbox(f: Folder): boolean {
 
 export function folderLabel(f: Folder): string {
   switch (folderRole(f)) {
-    case "inbox": return tr("Inbox", "Bandeja de entrada");
-    case "drafts": return tr("Drafts", "Borradores");
-    case "sent": return tr("Sent", "Enviados");
-    case "archive": return tr("Archive", "Archivo");
-    case "all": return tr("All mail", "Todos los correos");
-    case "junk": return tr("Spam", "Correo no deseado");
-    case "trash": return tr("Trash", "Papelera");
+    case "inbox": return t("folder.role.inbox");
+    case "drafts": return t("folder.role.drafts");
+    case "sent": return t("folder.role.sent");
+    case "archive": return t("folder.role.archive");
+    case "all": return t("folder.role.all");
+    case "junk": return t("folder.role.spam");
+    case "trash": return t("folder.role.trash");
     default: return f.name || f.path;
   }
 }
@@ -271,9 +272,9 @@ export function replyDraft(account: Account, msg: MessageDetail, all: boolean): 
   }
   // Replying to your own sent message: fall back to its recipients.
   if (!to.length) to = dedupe(msg.to, own);
-  const sender = addressLabel(msg.from[0]) || tr("someone", "alguien");
+  const sender = addressLabel(msg.from[0]) || t("compose.quote.someone");
   const when = formatFullDate(msg.date);
-  const header = when ? tr(`On ${when}, ${sender} wrote:`, `El ${when}, ${sender} escribió:`) : tr(`${sender} wrote:`, `${sender} escribió:`);
+  const header = when ? t("compose.quote.headerWithDate", { when, sender }) : t("compose.quote.header", { sender });
   return {
     mode: all ? "replyAll" : "reply",
     accountId: account.id,
@@ -291,10 +292,10 @@ export function replyDraft(account: Account, msg: MessageDetail, all: boolean): 
 
 export function forwardDraft(account: Account, msg: MessageDetail): ComposeDraft {
   const lines = [
-    `${tr("From", "De")}: ${formatAddressList(msg.from)}`,
-    msg.date ? `${tr("Date", "Fecha")}: ${formatFullDate(msg.date)}` : null,
-    `${tr("Subject", "Asunto")}: ${msg.subject}`,
-    msg.to.length ? `${tr("To", "Para")}: ${formatAddressList(msg.to)}` : null,
+    `${t("compose.forward.from")}: ${formatAddressList(msg.from)}`,
+    msg.date ? `${t("compose.forward.date")}: ${formatFullDate(msg.date)}` : null,
+    `${t("compose.forward.subject")}: ${msg.subject}`,
+    msg.to.length ? `${t("compose.forward.to")}: ${formatAddressList(msg.to)}` : null,
     msg.cc.length ? `Cc: ${formatAddressList(msg.cc)}` : null,
   ].filter((l): l is string => l !== null);
   return {
@@ -305,7 +306,7 @@ export function forwardDraft(account: Account, msg: MessageDetail): ComposeDraft
     bcc: "",
     subject: prefixed(msg.subject, "Fwd"),
     quote:
-      `<p>---------- ${tr("Forwarded message", "Mensaje reenviado")} ----------</p>` +
+      `<p>---------- ${t("compose.forward.banner")} ----------</p>` +
       `<p>${lines.map(escapeHtml).join("<br>")}</p>` +
       `<blockquote>${msg.html}</blockquote>`,
     inReplyTo: null,

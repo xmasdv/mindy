@@ -1,7 +1,7 @@
 // Accounts, folders, unread counts, live mail events and the special-folder questions.
 import { api, onMailEvents } from "../api";
 import { userMessage } from "../errors";
-import { tr } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { inOrder } from "../accounts-settings";
 import { isInbox } from "../format";
@@ -172,7 +172,7 @@ export function folderRole(s: AccountsContext, accountId: string, folder: string
 
 export async function accountAdded(s: AccountsContext, account: Account) {
   if (!s.accounts.items.some((a) => a.id === account.id)) s.accounts.items.push(account);
-  toasts.success(tr(`Added ${account.email}`, `Se agregó ${account.email}`));
+  toasts.success(t("mail.account.added", { email: account.email }));
   await expandAndOpenInbox(s, account.id);
 }
 
@@ -203,10 +203,10 @@ export async function removeAccount(s: AccountsContext, accountId: string) {
     // The account may be gone even though its local index file could not be deleted.
     await loadAccounts(s);
     if (s.accounts.items.some((a) => a.id === accountId)) {
-      toasts.error(tr(`Could not remove account: ${userMessage(e)}`, `No se pudo eliminar la cuenta: ${userMessage(e)}`));
+      toasts.error(t("mail.account.removeFailed", { reason: userMessage(e) }));
       return;
     }
-    toasts.error(tr("The account was removed, but its local header index could not be deleted; it will be retried at startup.", "La cuenta se eliminó, pero no se pudo borrar su índice local de cabeceras; se reintentará al iniciar."));
+    toasts.error(t("mail.account.indexDeleteFailed"));
   }
   s.accounts.remove(accountId);
   s.syncTaskbarBadge();
@@ -229,7 +229,7 @@ export async function removeAccount(s: AccountsContext, accountId: string) {
     const next = s.accounts.items[0];
     if (next) await expandAndOpenInbox(s, next.id);
   }
-  if (account) toasts.success(tr(`Removed ${account.email}`, `Se eliminó ${account.email}`));
+  if (account) toasts.success(t("mail.account.removed", { email: account.email }));
 }
 
 // ---------- Folder management ----------

@@ -5,9 +5,6 @@ import { refKey, type DraftRef } from "./types";
 const claims = new Map<string, string | null>();
 let counter = 0;
 
-export const SEND_PENDING_EN = "This message is being sent.";
-export const SEND_PENDING_ES = "Este mensaje se está enviando.";
-
 /**
  * Claims a send (and the draft it will remove, if any); `release` ends the claim. An atomic check-and-set:
  * null when another send already holds this draft.

@@ -1,18 +1,29 @@
+import { tFor, type MessageKey } from "./i18n";
+
 /** How an account looks for new mail: a live connection or a periodic check. */
 export interface CheckOption {
   /** Select value: "auto" or the number of minutes. */
   value: string;
   minutes: number | null;
+  labelKey: MessageKey;
   en: string;
   es: string;
 }
 
+const option = (value: string, minutes: number | null, labelKey: MessageKey): CheckOption => ({
+  value,
+  minutes,
+  labelKey,
+  en: tFor("en", labelKey),
+  es: tFor("es-419", labelKey),
+});
+
 export const CHECK_OPTIONS: CheckOption[] = [
-  { value: "auto", minutes: null, en: "Automatic (instant)", es: "Automático (instantáneo)" },
-  { value: "1", minutes: 1, en: "Every 1 min", es: "Cada 1 min" },
-  { value: "3", minutes: 3, en: "Every 3 min", es: "Cada 3 min" },
-  { value: "5", minutes: 5, en: "Every 5 min", es: "Cada 5 min" },
-  { value: "10", minutes: 10, en: "Every 10 min", es: "Cada 10 min" },
+  option("auto", null, "checkInterval.auto"),
+  option("1", 1, "checkInterval.1"),
+  option("3", 3, "checkInterval.3"),
+  option("5", 5, "checkInterval.5"),
+  option("10", 10, "checkInterval.10"),
 ];
 
 /** The select value for an account's saved setting; unknown values fall back to automatic. */

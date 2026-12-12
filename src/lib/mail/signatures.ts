@@ -1,7 +1,7 @@
 // Saved signatures and their per-account defaults (settings, not mail).
 import { api } from "../api";
 import { userMessage } from "../errors";
-import { tr } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { SIGNATURE_UNDO_SECONDS } from "../signatures";
 import type { OptimizeSummary, SavedSignature, Signature, SignatureDefaultKind } from "../types";
@@ -26,7 +26,7 @@ export async function loadSignatures(s: SignaturesContext) {
     s.prefs.signatureReplyDefaults = data.replyDefaults ?? data.defaults;
   } catch (e) {
     s.prefs.signaturesLoading = null;
-    toasts.error(tr(`Could not load signatures: ${userMessage(e)}`, `No se pudieron cargar las firmas: ${userMessage(e)}`));
+    toasts.error(t("mail.signatures.loadFailed", { reason: userMessage(e) }));
   }
 }
 
@@ -79,13 +79,13 @@ export function softDeleteSignature(s: SignaturesContext, signature: Signature, 
   const timer = setTimeout(() => {
     deleteSignature(s, id).then(release, (e) => {
       release();
-      toasts.error(tr(`Could not delete signature: ${userMessage(e)}`, `No se pudo eliminar la firma: ${userMessage(e)}`));
+      toasts.error(t("mail.signatures.deleteFailed", { reason: userMessage(e) }));
     });
   }, seconds * 1000);
   toasts.countdown(
-    () => tr(`Deleted “${signature.name}”`, `Se eliminó “${signature.name}”`),
+    () => t("mail.signatures.deleted", { name: signature.name }),
     seconds,
-    { label: tr("Undo", "Deshacer"), run: () => { clearTimeout(timer); release(); } },
+    { label: t("common.undo"), run: () => { clearTimeout(timer); release(); } },
   );
 }
 

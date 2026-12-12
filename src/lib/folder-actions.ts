@@ -1,5 +1,5 @@
 import { isInbox } from "./format";
-import { tr } from "#lib/locale.svelte";
+import { t, tp } from "#lib/i18n";
 import type { Folder } from "./types";
 
 export function canManageFolder(folder: Folder, folders: Folder[]): boolean {
@@ -11,13 +11,8 @@ export function canManageFolder(folder: Folder, folders: Folder[]): boolean {
 }
 
 export function deletionMessage(account: string, folder: string, hasSubfolders = false): string {
-  const base = tr(
-    `Delete folder “${folder}” from ${account}? Its contents may be permanently deleted from the server. This cannot be undone.`,
-    `¿Eliminar la carpeta “${folder}” de ${account}? Su contenido podría eliminarse permanentemente del servidor. Esta acción no se puede deshacer.`,
-  );
-  return hasSubfolders
-    ? base + " " + tr("It also contains subfolders, which will be deleted with it.", "También contiene subcarpetas, que se eliminarán junto con ella.")
-    : base;
+  const base = t("folder.delete.confirm", { folder, account });
+  return hasSubfolders ? `${base} ${t("folder.delete.subfolders")}` : base;
 }
 
 export async function deleteIfConfirmed(confirmed: boolean, account: string, folder: string, remove: (account: string, folder: string) => Promise<void>): Promise<void> {
@@ -51,9 +46,9 @@ export function hasSubfolders(folder: Folder, folders: Folder[]): boolean {
 /** Why a folder name cannot be used, or null when it is fine. */
 export function folderNameError(name: string, delimiter: string | null): string | null {
   const trimmed = name.trim();
-  if (!trimmed) return tr("Enter a name.", "Escribe un nombre.");
-  if (/[\u0000-\u001f\u007f*%]/.test(trimmed)) return tr("The name contains characters that are not allowed.", "El nombre contiene caracteres no permitidos.");
-  if (delimiter && trimmed.includes(delimiter)) return tr(`The name cannot contain “${delimiter}”.`, `El nombre no puede contener «${delimiter}».`);
+  if (!trimmed) return t("folder.name.empty");
+  if (/[\u0000-\u001f\u007f*%]/.test(trimmed)) return t("folder.name.invalidChars");
+  if (delimiter && trimmed.includes(delimiter)) return t("folder.name.containsDelimiter", { delimiter });
   return null;
 }
 
@@ -92,13 +87,10 @@ export function canMoveToRoot(folder: Folder): boolean {
 }
 
 export function emptyMessage(account: string, folder: string, count: number | null): string {
-  const n = count === null
-    ? tr("all the messages", "todos los mensajes")
-    : tr(`${count} message${count === 1 ? "" : "s"}`, `${count} mensaje${count === 1 ? "" : "s"}`);
-  return tr(
-    `Permanently delete ${n} in “${folder}” from ${account}? This cannot be undone.`,
-    `¿Eliminar permanentemente ${n} de «${folder}» en ${account}? Esta acción no se puede deshacer.`,
-  );
+  const target = count === null
+    ? t("folder.empty.allMessages")
+    : tp("folder.empty.messageCount", count);
+  return t("folder.empty.confirm", { target, folder, account });
 }
 
 /**

@@ -1,6 +1,8 @@
 // Pure helpers for moving messages between folders, including folders of other accounts.
 import { folderLabel } from "./format";
 import { userMessage } from "./errors";
+import { t, tFor, tpFor, type LocaleCode } from "./i18n";
+import { currentLocale } from "./locale.svelte";
 import type { Account, Folder, MoveResult } from "./types";
 
 export interface MoveTarget {
@@ -64,36 +66,41 @@ export function tallyResults(results: MoveResult[], into: CrossMoveTally = empty
   return into;
 }
 
-/** Summary toast text for a cross-account move, and how serious it is. Each reason belongs to its own group. */
-export function crossMoveSummary(t: CrossMoveTally, target: string): { en: string; es: string; kind: "success" | "info" | "error" } {
-  const en: string[] = [];
-  const es: string[] = [];
+function crossMoveParts(tally: CrossMoveTally, target: string, locale: LocaleCode): string {
+  const parts: string[] = [];
   const why = (reason?: string) => (reason ? ` (${reason})` : "");
-  if (t.moved) {
-    en.push(t.moved === 1 ? `1 message moved to ${target}` : `${t.moved} messages moved to ${target}`);
-    es.push(t.moved === 1 ? `1 mensaje movido a ${target}` : `${t.moved} mensajes movidos a ${target}`);
-  }
-  if (t.copiedOnly) {
-    en.push(`${t.copiedOnly} copied only, the originals were kept${why(t.reasons.copiedOnly)}`);
-    es.push(`${t.copiedOnly} solo copiados, se conservaron los originales${why(t.reasons.copiedOnly)}`);
-  }
-  if (t.markedDeleted) {
-    en.push(`${t.markedDeleted} copied, but the server did not remove the original (it is marked deleted)`);
-    es.push(`${t.markedDeleted} copiados, pero el servidor no eliminó el original (quedó marcado como eliminado)`);
-  }
-  if (t.removalUnconfirmed) {
-    en.push(`${t.removalUnconfirmed} copied, but removing the original could not be confirmed (check the source folder)`);
-    es.push(`${t.removalUnconfirmed} copiados, pero no se pudo confirmar que el original se eliminó (revisa la carpeta de origen)`);
-  }
-  if (t.failed) {
-    en.push(`${t.failed} failed${why(t.reasons.failed)}`);
-    es.push(`${t.failed} fallaron${why(t.reasons.failed)}`);
-  }
-  const kind = t.failed || t.markedDeleted || t.removalUnconfirmed ? "error" : t.copiedOnly ? "info" : "success";
-  return { en: en.join("; "), es: es.join("; "), kind };
+  if (tally.moved) parts.push(tpFor(locale, "crossMove.moved", tally.moved, { target }));
+  if (tally.copiedOnly) parts.push(tFor(locale, "crossMove.copiedOnly", { count: tally.copiedOnly, why: why(tally.reasons.copiedOnly) }));
+  if (tally.markedDeleted) parts.push(tFor(locale, "crossMove.markedDeleted", { count: tally.markedDeleted }));
+  if (tally.removalUnconfirmed) parts.push(tFor(locale, "crossMove.removalUnconfirmed", { count: tally.removalUnconfirmed }));
+  if (tally.failed) parts.push(tFor(locale, "crossMove.failed", { count: tally.failed, why: why(tally.reasons.failed) }));
+  return parts.join("; ");
+}
+
+function crossMoveKind(tally: CrossMoveTally): "success" | "info" | "error" {
+  return tally.failed || tally.markedDeleted || tally.removalUnconfirmed ? "error" : tally.copiedOnly ? "info" : "success";
+}
+
+/** Summary toast text for a cross-account move in the active locale. */
+export function crossMoveSummaryText(tally: CrossMoveTally, target: string): { text: string; kind: "success" | "info" | "error" } {
+  return { text: crossMoveParts(tally, target, currentLocale()), kind: crossMoveKind(tally) };
+}
+
+/** Summary toast text for a cross-account move, and how serious it is. Each reason belongs to its own group. */
+export function crossMoveSummary(tally: CrossMoveTally, target: string): { en: string; es: string; kind: "success" | "info" | "error" } {
+  return {
+    en: crossMoveParts(tally, target, "en"),
+    es: crossMoveParts(tally, target, "es-419"),
+    kind: crossMoveKind(tally),
+  };
+}
+
+/** Progress text while several messages are moved one by one, in the active locale. */
+export function crossMoveProgressText(done: number, total: number): string {
+  return t("crossMove.progress", { done, total });
 }
 
 /** Progress text while several messages are moved one by one. */
 export function crossMoveProgress(done: number, total: number): { en: string; es: string } {
-  return { en: `Moving message ${done} of ${total}…`, es: `Moviendo mensaje ${done} de ${total}…` };
+  return { en: tFor("en", "crossMove.progress", { done, total }), es: tFor("es-419", "crossMove.progress", { done, total }) };
 }

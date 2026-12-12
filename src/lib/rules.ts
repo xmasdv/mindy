@@ -1,6 +1,6 @@
 // Pure helpers for mail rules: the quick "create rule" dialog, the settings editor and the list.
 import { folderLabel } from "./format";
-import { tr } from "./locale.svelte";
+import { t, tp } from "./i18n";
 import { problemMessage, type ErrorReason } from "./errors";
 import type { Address, ApplyRuleResult, Folder, Rule, RuleAction, RuleCondition, RuleField } from "./types";
 
@@ -133,58 +133,50 @@ export function dropIds(rules: Pick<Rule, "id">[], from: number, to: number): st
 }
 
 const FIELD: Record<RuleField, () => string> = {
-  from: () => tr("sender", "remitente"),
-  to: () => tr("recipient", "destinatario"),
-  subject: () => tr("subject", "asunto"),
-  fromAddress: () => tr("sender address", "dirección del remitente"),
-  toAddress: () => tr("recipient address", "dirección del destinatario"),
+  from: () => t("rules.field.from"),
+  to: () => t("rules.field.to"),
+  subject: () => t("rules.field.subject"),
+  fromAddress: () => t("rules.field.fromAddress"),
+  toAddress: () => t("rules.field.toAddress"),
 };
 
 export const fieldLabel = (field: RuleField) => FIELD[field]();
 
 export function conditionText(c: RuleCondition): string {
-  const op = c.op === "equals" ? tr("is", "es") : tr("contains", "contiene");
+  const op = c.op === "equals" ? t("rules.op.equals") : t("rules.op.contains");
   return `${fieldLabel(c.field)} ${op} “${c.value}”`;
 }
 
 export function actionText(a: RuleAction): string {
   switch (a.type) {
     case "move":
-      return tr(`move to ${a.folder}`, `mover a ${a.folder}`);
+      return t("rules.action.move", { folder: a.folder });
     case "markRead":
-      return tr("mark as read", "marcar como leído");
+      return t("rules.action.markRead");
     case "flag":
-      return tr("flag", "destacar");
+      return t("rules.action.flag");
     case "junk":
-      return tr("mark as junk", "marcar como no deseado");
+      return t("rules.action.junk");
   }
 }
 
 /** One-line summary shown under the rule's name in Settings. */
 export function describeRule(rule: Rule): string {
-  const joiner = rule.match === "all" ? tr(" and ", " y ") : tr(" or ", " o ");
+  const joiner = rule.match === "all" ? t("rules.joiner.all") : t("rules.joiner.any");
   const conditions = rule.conditions.map(conditionText).join(joiner);
   const actions = rule.actions.map(actionText).join(", ");
-  return tr(`If ${conditions}: ${actions}`, `Si ${conditions}: ${actions}`);
+  return t("rules.describe", { conditions, actions });
 }
 
 /** Toast text for the result of "apply to existing mail", including a partial run. */
 export function appliedText(result: Pick<ApplyRuleResult, "matched" | "moved"> & Partial<Pick<ApplyRuleResult, "markedDeleted" | "errors">>): string {
   const { matched, moved } = result;
-  if (!matched) return tr("No existing messages matched this rule.", "Ningún mensaje existente coincide con esta regla.");
-  let text = tr(
-    `Rule applied to ${matched} existing ${matched === 1 ? "message" : "messages"} (${moved} moved).`,
-    `Regla aplicada a ${matched} ${matched === 1 ? "mensaje existente" : "mensajes existentes"} (${moved} movidos).`,
-  );
+  if (!matched) return t("rules.applied.none");
+  let text = tp("rules.applied.summary", matched, { moved });
   const marked = result.markedDeleted ?? 0;
-  if (marked) {
-    text += tr(
-      ` ${marked} copied but still marked as deleted in the Inbox.`,
-      ` ${marked} copiados pero aún marcados como eliminados en la Bandeja de entrada.`,
-    );
-  }
+  if (marked) text += t("rules.applied.markedDeleted", { count: marked });
   const errors = result.errors ?? [];
-  if (errors.length) text += tr(` Some actions failed: ${problemMessage(errors[0])}`, ` Algunas acciones fallaron: ${problemMessage(errors[0])}`);
+  if (errors.length) text += t("rules.applied.errors", { reason: problemMessage(errors[0]) });
   return text;
 }
 

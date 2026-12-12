@@ -2,15 +2,15 @@
 // front, from the rows asked for; row ids are refs, so a list that changes meanwhile can never
 // redirect an action to another message. Single-row and batch calls are the same code path.
 import { errorKind, errorReason, inSentence, userMessage } from "../errors";
-import { tr } from "#lib/locale.svelte";
+import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { api } from "../api";
 import { folderLabel } from "../format";
 import { movePath } from "../drag-move";
-import { deleteToastText, needsPermanentConfirm, resolveOutcome } from "../delete-confirm";
-import { deleteSummary } from "../list-actions";
-import { crossMoveProgress, crossMoveSummary, emptyTally, tallyResults, targetLabel } from "../move-targets";
-import { spamToastText } from "../spam";
+import { deleteToastMessage, needsPermanentConfirm, resolveOutcome } from "../delete-confirm";
+import { deleteSummaryMessage } from "../list-actions";
+import { crossMoveProgressText, crossMoveSummaryText, emptyTally, tallyResults, targetLabel } from "../move-targets";
+import { spamToastMessage } from "../spam";
 import { RolePromptCancelled } from "../special-folders";
 import type { AccountsStore } from "../stores/accounts.svelte";
 import type { ListStore } from "../stores/list.svelte";
@@ -51,9 +51,7 @@ export async function syncFirst(s: ActionsContext, keys: string[]): Promise<bool
   if (ready()) return true;
   if (!listed().every(isActionable)) await s.loadList();
   if (ready()) return true;
-  toasts.error(s.list.displayOnly
-    ? tr("The folder could not be synced, so nothing was changed. Try again when you are online.", "No se pudo sincronizar la carpeta, así que no se cambió nada. Inténtalo de nuevo con conexión.")
-    : tr("The list changed before this ran, so nothing was changed.", "La lista cambió antes de ejecutar esto, así que no se cambió nada."));
+  toasts.error(s.list.displayOnly ? t("mail.actions.syncFailed") : t("mail.actions.listChanged"));
   return false;
 }
 
@@ -164,10 +162,10 @@ export async function setFlag(s: ActionsContext, keys: string[], field: Extract<
   for (const g of groups) {
     const result = await optimistic(s, () => patchFlag(s, g.keys, field, value), () => api.setFlag(g.refs, field, value));
     if (!result.ok) {
-      const text = field === "seen"
-        ? tr(`Could not mark as ${value ? "read" : "unread"}: ${userMessage(result.error)}`, `No se pudo marcar como ${value ? "leído" : "no leído"}: ${userMessage(result.error)}`)
-        : tr(`Could not ${value ? "flag" : "unflag"} messages: ${userMessage(result.error)}`, `No se pudo ${value ? "destacar" : "quitar el destacado de los"} mensajes: ${userMessage(result.error)}`);
-      toasts.error(text);
+      const key = field === "seen"
+        ? (value ? "mail.actions.markReadFailed" : "mail.actions.markUnreadFailed")
+        : (value ? "mail.actions.flagFailed" : "mail.actions.unflagFailed");
+      toasts.error(t(key, { reason: userMessage(result.error) }));
       continue;
     }
     if (field === "seen") {
@@ -280,20 +278,20 @@ async function deleteGroups(s: ActionsContext, groups: Group[], allowPermanent: 
       continue;
     }
     failed += g.refs.length;
-    toasts.error(tr(`Could not delete messages in ${folder} (${accountId}): ${userMessage(e)}`, `No se pudieron eliminar los mensajes en ${folder} (${accountId}): ${userMessage(e)}`));
+    toasts.error(t("mail.actions.deleteFailed", { folder, accountId, reason: userMessage(e) }));
   }
   if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.list.find(wasOpen)) openNeighbour(s, moved.openIndex);
   if (needConfirm.length) askPermanent(s, needConfirm);
-  if (cancelled) toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
+  if (cancelled) toasts.info(t("mail.actions.deleteCancelled"));
   if (deleted) {
     const trashedCount = deleted - permanentCount;
     const text = permanentCount && trashedCount
-      ? { en: `${trashedCount} messages moved to Trash; ${permanentCount} deleted permanently`, es: `${trashedCount} mensajes movidos a la papelera; ${permanentCount} eliminados permanentemente` }
+      ? t("delete.summary.mixed", { trashed: trashedCount, permanent: permanentCount })
       : deleted === 1 && !failed
-        ? deleteToastText(permanentCount ? "deleted" : "trashed", 1)
-        : deleteSummary(deleted, failed, permanentCount > 0);
-    if (failed) toasts.info(tr(text.en, text.es));
-    else toasts.success(tr(text.en, text.es));
+        ? deleteToastMessage(permanentCount ? "deleted" : "trashed", 1)
+        : deleteSummaryMessage(deleted, failed, permanentCount > 0);
+    if (failed) toasts.info(text);
+    else toasts.success(text);
   }
 }
 
@@ -317,7 +315,7 @@ export async function reportSpam(s: ActionsContext, spam: boolean, keys: string[
     for (const g of groups) {
       const { accountId, folder } = g.folder;
       if (spam && !(await s.ensureRole(accountId, "junk", false))) {
-        toasts.info(tr("Nothing was moved: no Junk folder was chosen.", "No se movió nada: no se eligió la carpeta de correo no deseado."));
+        toasts.info(t("mail.actions.spamCancelled"));
         continue;
       }
       const result = await optimistic(
@@ -334,17 +332,14 @@ export async function reportSpam(s: ActionsContext, spam: boolean, keys: string[
         void s.refreshStatus(accountId, [folder, ...(spam ? [] : ["INBOX"])]);
         done += g.refs.length;
       } else if (!(result.error instanceof RolePromptCancelled)) {
-        toasts.error(tr(`Could not update messages in ${folder} (${accountId}): ${userMessage(result.error)}`, `No se pudieron actualizar los mensajes en ${folder} (${accountId}): ${userMessage(result.error)}`));
+        toasts.error(t("mail.actions.updateFailed", { folder, accountId, reason: userMessage(result.error) }));
       }
     }
     if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.list.find(wasOpen)) openNeighbour(s, moved.openIndex);
   } finally {
     s.selection.specialBusy = false;
   }
-  if (done) {
-    const text = spamToastText(spam, done);
-    toasts.success(tr(text.en, text.es));
-  }
+  if (done) toasts.success(spamToastMessage(spam, done));
 }
 
 // ---------- Move / archive ----------
@@ -362,7 +357,7 @@ export async function moveToSpecial(s: ActionsContext, role: "archive" | "junk",
       // The user went elsewhere while folders loaded: the move is not theirs any more.
       if (s.selection.batchBusy || epoch !== s.list.viewEpoch) return;
       if (!s.accounts.folders[accountId] && s.accounts.foldersError[accountId]) {
-        toasts.error(tr(`Could not load folders for account ${accountId}: ${inSentence(s.accounts.foldersError[accountId])}. Retry loading folders.`, `No se pudieron cargar las carpetas de la cuenta ${accountId}: ${inSentence(s.accounts.foldersError[accountId])}. Intenta cargar las carpetas nuevamente.`));
+        toasts.error(t("mail.actions.foldersLoadFailed", { accountId, reason: inSentence(s.accounts.foldersError[accountId]) }));
         continue;
       }
       let target = s.accounts.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);
@@ -373,7 +368,7 @@ export async function moveToSpecial(s: ActionsContext, role: "archive" | "junk",
         target = s.accounts.folders[accountId]?.find((folder) => folder.role === role && folder.selectable);
       }
       if (!target) {
-        toasts.error(tr(`No ${role} folder advertised for account ${accountId}. Configure a ${role} folder on the server and refresh folders.`, `La cuenta ${accountId} no tiene una carpeta de ${role === "archive" ? "archivo" : "correo no deseado"} anunciada. Configúrala en el servidor y actualiza las carpetas.`));
+        toasts.error(t(role === "archive" ? "mail.actions.noArchiveFolder" : "mail.actions.noJunkFolder", { accountId }));
         continue;
       }
       await moveGroups(s, accountId, target.path, groups.filter((group) => group.folder.accountId === accountId));
@@ -394,12 +389,12 @@ async function moveGroups(s: ActionsContext, accountId: string, target: string, 
   if (s.selection.batchBusy) return;
   const targetFolder = s.accounts.folders[accountId]?.find((f) => f.path === target && f.selectable);
   if (!groups.length || !targetFolder) {
-    toasts.error(tr("Select messages and a valid destination folder.", "Selecciona mensajes y una carpeta de destino válida."));
+    toasts.error(t("mail.actions.invalidDestination"));
     return;
   }
   // One source folder listed under two generations: its UIDs cannot all be trusted. Refresh instead of moving.
   if (groups.some((g, i) => groups.findIndex((o) => o.folder.accountId === g.folder.accountId && o.folder.folder === g.folder.folder) !== i)) {
-    toasts.error(tr("The list changed; refresh and try again.", "La lista cambió; actualiza e inténtalo de nuevo."));
+    toasts.error(t("mail.actions.listChangedRefresh"));
     void s.loadList();
     return;
   }
@@ -418,9 +413,9 @@ async function moveGroups(s: ActionsContext, accountId: string, target: string, 
         // Another account's folder: copy then remove, one message at a time.
         for (let i = 0; i < g.refs.length; i++) {
           if (crossTotal > 1) {
-            const text = crossMoveProgress(++crossDone, crossTotal);
-            if (progress === null) progress = toasts.show("info", tr(text.en, text.es), 120_000);
-            else toasts.update(progress, tr(text.en, text.es));
+            const text = crossMoveProgressText(++crossDone, crossTotal);
+            if (progress === null) progress = toasts.show("info", text, 120_000);
+            else toasts.update(progress, text);
           }
           let results: MoveResult[];
           try {
@@ -453,7 +448,7 @@ async function moveGroups(s: ActionsContext, accountId: string, target: string, 
         sameMoved += g.refs.length;
         void s.refreshStatus(source.accountId, [source.folder, target]);
       } else {
-        toasts.error(tr(`Could not move messages in ${source.folder} (${source.accountId}): ${userMessage(result.error)}`, `No se pudieron mover los mensajes en ${source.folder} (${source.accountId}): ${userMessage(result.error)}`));
+        toasts.error(t("mail.actions.moveFailed", { folder: source.folder, accountId: source.accountId, reason: userMessage(result.error) }));
       }
     }
     // The open message was moved away: show the one that took its place, like after a delete.
@@ -464,10 +459,10 @@ async function moveGroups(s: ActionsContext, accountId: string, target: string, 
   }
   if (tally.moved + tally.copiedOnly + tally.markedDeleted + tally.removalUnconfirmed + tally.failed) {
     const email = s.accounts.find(accountId)?.email ?? accountId;
-    const summary = crossMoveSummary(tally, `${targetLabel(targetFolder)} (${email})`);
-    toasts[summary.kind](tr(summary.en, summary.es));
+    const summary = crossMoveSummaryText(tally, `${targetLabel(targetFolder)} (${email})`);
+    toasts[summary.kind](summary.text);
   } else if (sameMoved) {
     const name = s.accounts.folders[accountId]?.find((f) => f.path === target);
-    toasts.success(tr(`Moved to ${name ? folderLabel(name) : target}`, `Movido a ${name ? folderLabel(name) : target}`));
+    toasts.success(t("mail.actions.movedTo", { folder: name ? folderLabel(name) : target }));
   }
 }
