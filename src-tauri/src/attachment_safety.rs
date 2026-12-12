@@ -1,7 +1,8 @@
 //! Attachment safety helpers (S16 item 3).
 //!
-//! Mindy is Windows-only: this module uses the Windows shell and COM APIs
-//! directly, with no stand-ins for other platforms.
+//! On Windows this module uses the shell and COM APIs directly; on other
+//! platforms it enforces Mindy's built-in extension rules with portable
+//! fallbacks for OS scanning and Mark-of-the-Web.
 //! - [`safe_attachment_name`] turns an untrusted attachment file name into one
 //!   that is safe to show and to create on disk: bidi/format characters (used
 //!   for spoofing like `invoice\u{202E}fdp.exe`), control characters and
@@ -259,6 +260,7 @@ fn effective_extension(name: &str) -> Option<String> {
 
 /// Asks Windows whether files with this extension (`.ext`) are dangerous
 /// (`AssocIsDangerous`: the shell's own risk list).
+#[cfg(windows)]
 fn windows_says_dangerous(extension: &str) -> bool {
     use windows::Win32::UI::Shell::AssocIsDangerous;
     use windows::core::HSTRING;
@@ -269,8 +271,16 @@ fn windows_says_dangerous(extension: &str) -> bool {
 /// The risk of saving or opening an attachment called `name`: Mindy's list
 /// first, then Windows' opinion of the effective extension. `Safe` means both
 /// say so.
+#[cfg(windows)]
 pub fn assess(name: &str) -> Risk {
     assess_with(name, windows_says_dangerous)
+}
+
+/// The risk of saving or opening an attachment called `name` using Mindy's
+/// built-in risky-extension and double-extension rules.
+#[cfg(not(windows))]
+pub fn assess(name: &str) -> Risk {
+    assess_with(name, |_| false)
 }
 
 /// [`assess`] with the operating system's answer injected (`ask` receives the
@@ -293,6 +303,7 @@ pub fn assess_with(name: &str, ask: impl Fn(&str) -> bool) -> Risk {
 }
 
 /// Why a file was blocked; the interface words each `code`.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockReason {
     /// The antivirus found a threat or removed the file.
@@ -318,6 +329,7 @@ impl BlockReason {
 }
 
 /// Result of [`scan_and_mark`].
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScanOutcome {
     Clean,
@@ -326,18 +338,23 @@ pub enum ScanOutcome {
 }
 
 /// Client GUID identifying Mindy to the Attachment Manager.
+#[cfg(windows)]
 const MINDY_CLIENT_GUID: windows::core::GUID =
     windows::core::GUID::from_u128(0x6f1d2b4e_3a5c_4c7e_9b8d_4d1e2f3a5b6c);
 
 /// `HRESULT_FROM_WIN32(ERROR_VIRUS_INFECTED)`.
+#[cfg(any(windows, test))]
 const HR_VIRUS_INFECTED: i32 = 0x800700E1u32 as i32;
 /// `HRESULT_FROM_WIN32(ERROR_VIRUS_DELETED)`.
+#[cfg(any(windows, test))]
 const HR_VIRUS_DELETED: i32 = 0x800700E2u32 as i32;
 /// `INET_E_SECURITY_PROBLEM`.
+#[cfg(any(windows, test))]
 const HR_SECURITY_PROBLEM: i32 = 0x800C000Eu32 as i32;
 
 /// Pure mapping from the outcome of `IAttachmentExecute::Save` (`Ok` or a
 /// failure HRESULT code) and whether the file still exists afterwards.
+#[cfg(any(windows, test))]
 fn outcome_from_save(save: Result<(), i32>, file_exists: bool) -> ScanOutcome {
     match save {
         Err(hr) => ScanOutcome::Blocked(match hr {
@@ -351,11 +368,13 @@ fn outcome_from_save(save: Result<(), i32>, file_exists: bool) -> ScanOutcome {
 }
 
 /// Outcome of the COM step.
+#[cfg(windows)]
 enum ComResult {
     Saved(Result<(), i32>),
     Unavailable,
 }
 
+#[cfg(windows)]
 fn com_save(path: &Path, source: &str) -> ComResult {
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -400,6 +419,7 @@ fn com_save(path: &Path, source: &str) -> ComResult {
 /// Mark-of-the-Web, antivirus). `source_hint` describes the origin (default
 /// `"mail"`). Falls back to [`write_mark_of_the_web`] when the service is
 /// unavailable. Does not delete a blocked file; the caller decides.
+#[cfg(windows)]
 pub fn scan_and_mark(path: &Path, source_hint: Option<&str>) -> Result<ScanOutcome, String> {
     let source = source_hint
         .filter(|s| !s.is_empty())
@@ -421,16 +441,30 @@ pub fn scan_and_mark(path: &Path, source_hint: Option<&str>) -> Result<ScanOutco
     }
 }
 
+/// Portable fallback: no OS-level attachment scan is available on this platform.
+#[cfg(not(windows))]
+pub fn scan_and_mark(_path: &Path, _source_hint: Option<&str>) -> Result<ScanOutcome, String> {
+    Ok(ScanOutcome::Clean)
+}
+
 /// Content of the `Zone.Identifier` stream (ZoneId=3 = Internet).
+#[cfg(any(windows, test))]
 fn mark_of_the_web_content() -> &'static str {
     "[ZoneTransfer]\r\nZoneId=3\r\n"
 }
 
 /// Write the Mark-of-the-Web alternate data stream for `path`.
+#[cfg(windows)]
 pub fn write_mark_of_the_web(path: &Path) -> std::io::Result<()> {
     let mut stream = path.as_os_str().to_os_string();
     stream.push(":Zone.Identifier");
     std::fs::write(std::path::PathBuf::from(stream), mark_of_the_web_content())
+}
+
+/// Portable no-op: NTFS alternate data streams do not exist on non-Windows targets.
+#[cfg(not(windows))]
+pub fn write_mark_of_the_web(_path: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]
@@ -849,6 +883,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn client_guid_is_the_published_constant() {
         assert_eq!(
@@ -862,6 +897,7 @@ mod tests {
         assert_eq!(mark_of_the_web_content(), "[ZoneTransfer]\r\nZoneId=3\r\n");
     }
 
+    #[cfg(windows)]
     #[test]
     fn motw_writes_zone_identifier_stream() {
         let mut p = std::env::temp_dir();
@@ -873,5 +909,46 @@ mod tests {
         let got = std::fs::read_to_string(std::path::PathBuf::from(stream)).unwrap();
         let _ = std::fs::remove_file(&p);
         assert_eq!(got, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn portable_fallbacks_enforce_builtin_risk_and_avoid_zone_files() {
+        assert_eq!(assess(""), Risk::Safe);
+        assert_eq!(assess("."), Risk::Safe);
+        assert_eq!(assess("report.pdf"), Risk::Safe);
+        assert_eq!(
+            assess("installer.exe"),
+            Risk::Dangerous { ext: "exe".into() }
+        );
+        assert_eq!(
+            assess("invoice\u{202E}fdp.exe"),
+            Risk::Dangerous { ext: "exe".into() }
+        );
+        assert_eq!(
+            assess("invoice.pdf.exe"),
+            Risk::DoubleExtension {
+                shown: "pdf".into(),
+                real: "exe".into(),
+            }
+        );
+
+        let dir = std::env::temp_dir().join(format!("mindy-motw-portable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["plain.pdf", "with spaces.docx", "año-ñandú.txt"] {
+            let p = dir.join(name);
+            let payload = b"immutable-payload-\x00\xff-end";
+            std::fs::write(&p, payload).unwrap();
+            assert_eq!(scan_and_mark(&p, Some("mail")).unwrap(), ScanOutcome::Clean);
+            assert_eq!(scan_and_mark(&p, None).unwrap(), ScanOutcome::Clean);
+            write_mark_of_the_web(&p).unwrap();
+            assert_eq!(std::fs::read(&p).unwrap(), payload);
+            let mut stream = p.as_os_str().to_os_string();
+            stream.push(":Zone.Identifier");
+            assert!(!std::path::PathBuf::from(stream).exists());
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

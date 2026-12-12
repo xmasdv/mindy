@@ -1,5 +1,5 @@
-//! Notification text and the notification setting. Mindy is Windows-only: the
-//! toast is built and shown through WinRT with no stand-in for other platforms.
+//! Notification text and the notification setting. On Windows the toast is
+//! built and shown through WinRT; other platforms use `tauri-plugin-notification`.
 //!
 //! The only thing stored on disk is the on/off switch, in
 //! `notifications.json` in the app config directory.
@@ -235,6 +235,7 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
 /// (so a failure is returned; the notification plugin drops every error). A
 /// single-message toast carries Reply / Flag / Delete buttons when `target`
 /// names the message.
+#[cfg(windows)]
 pub fn show(
     app: &tauri::AppHandle,
     id: i32,
@@ -295,6 +296,7 @@ pub fn show(
 }
 
 /// The `arguments` of the clicked toast or button; `None` when empty.
+#[cfg(windows)]
 fn activated_arguments(insp: &Option<windows::core::IInspectable>) -> Option<String> {
     use windows::core::Interface;
     let args = insp
@@ -303,6 +305,28 @@ fn activated_arguments(insp: &Option<windows::core::IInspectable>) -> Option<Str
         .ok()?;
     let text = args.Arguments().ok()?.to_string();
     (!text.is_empty()).then_some(text)
+}
+
+/// Shows a desktop notification through `tauri-plugin-notification` on
+/// non-Windows platforms.
+#[cfg(not(windows))]
+pub fn show(
+    app: &tauri::AppHandle,
+    id: i32,
+    notice: &Notice,
+    _target: Option<&ToastTarget>,
+) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    let mut toast = app
+        .notification()
+        .builder()
+        .id(id)
+        .title(notice.title.clone())
+        .body(notice.body.clone());
+    if notice.sound {
+        toast = toast.sound("default");
+    }
+    toast.show().map_err(|e| e.to_string())
 }
 
 /// Splits a notice body into the toast's first line and an optional second line.
@@ -352,6 +376,7 @@ pub fn target_for(account_id: &str, notice: &Notice) -> Option<ToastTarget> {
 /// Registers Mindy's AppUserModelID (the bundle identifier) for the current
 /// user so Windows attributes toasts to "Mindy" and keeps them in the Action
 /// Center even without a Start-menu shortcut carrying the ID.
+#[cfg(windows)]
 pub fn register_app_id(identifier: &str) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -375,6 +400,10 @@ pub fn register_app_id(identifier: &str) {
         }
     }
 }
+
+/// AppUserModelID registration is Windows-specific; no-op elsewhere.
+#[cfg(not(windows))]
+pub fn register_app_id(_identifier: &str) {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -882,6 +911,7 @@ pub fn cached_avatar(dir: &Path, avatar: &Avatar) -> Option<PathBuf> {
 }
 
 /// `%LOCALAPPDATA%\<identifier>\avatars` (the system temp folder without it).
+#[cfg(windows)]
 fn avatar_dir(identifier: &str) -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -1297,6 +1327,7 @@ pub fn parse_uses_light_theme(output: &str) -> Option<bool> {
 }
 
 /// Whether Windows (the taskbar and toasts) uses the light theme; light when unreadable.
+#[cfg(windows)]
 fn windows_uses_light_theme() -> bool {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -1319,6 +1350,7 @@ fn windows_uses_light_theme() -> bool {
 /// A click on a toast. The body opens the message as before. A button runs
 /// its action only if it is one the toast offered for the target it was issued
 /// for; anything else is rejected before any server or cache write.
+#[cfg(windows)]
 fn activated(
     app: &tauri::AppHandle,
     id: i32,
@@ -1372,6 +1404,7 @@ pub fn action_payload(kind: ToastActionKind, target: &ToastTarget) -> serde_json
 /// logged (account id and ok/error only). Success refreshes the folder through
 /// `mail:changed`; failure brings Mindy forward and sends `shell:toast-error`
 /// so the interface shows its usual error toast.
+#[cfg(windows)]
 fn run_in_background(app: &tauri::AppHandle, kind: ToastActionKind, target: ToastTarget) {
     use tauri::Emitter;
     let app = app.clone();

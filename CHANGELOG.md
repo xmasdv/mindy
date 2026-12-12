@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Adding a Gmail, iCloud, Yahoo or Fastmail account explains in plain words what an app password is, opens the provider's page to create one, and lists the steps there.
 - Adding an Outlook.com, Hotmail or Live address explains that Microsoft accepts only its own sign-in, which Mindy does not offer yet (#141), instead of failing to connect.
 - Clicking a collapsed account in the sidebar opens it and shows its Inbox in one click; clicking an open account collapses it.
+- Windows-only backend APIs (attachment scanning, BIMI DNS and WinRT toasts) are gated behind `cfg(windows)` with portable fallbacks, and CI now checks the Rust backend on macOS and Linux.
 
 ### Fixed
 
