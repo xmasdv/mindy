@@ -6,6 +6,7 @@
   import { tr } from "#lib/locale.svelte";
   import { dropIds, reorderedIds } from "#lib/rules";
   import ReorderList from "./ReorderList.svelte";
+  import SectionHeader from "./settings/SectionHeader.svelte";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import type { Account, Security } from "#lib/types";
@@ -189,10 +190,11 @@
     </form>
   {:else}
     {#if error}<div class="alert" role="alert">{error}</div>{/if}
-    <div class="head">
-      <h4>{tr("Your accounts", "Tus cuentas")}</h4>
-      <button class="btn quiet" type="button" onclick={() => (mail.addAccountOpen = true)}>+ {tr("Add account", "Agregar cuenta")}</button>
-    </div>
+    <SectionHeader title={tr("Your accounts", "Tus cuentas")}>
+      {#snippet actions()}
+        <button class="btn quiet" type="button" onclick={() => (mail.addAccountOpen = true)}><Icon name="plus" size={14} /> {tr("Add account", "Agregar cuenta")}</button>
+      {/snippet}
+    </SectionHeader>
     {#if mail.accounts.length}
       {#if mail.accounts.length > 1}
         <p class="hint">{tr("This order is used by the sidebar, the combined views and the account pickers. Drag an account or use its ⋯ menu to change it.", "Este orden lo usan la barra lateral, las vistas combinadas y los selectores de cuenta. Arrastra una cuenta o usa su menú ⋯ para cambiarlo.")}</p>
@@ -243,13 +245,6 @@
   .hint {
     margin: 0;
   }
-  .head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-  }
-  .head h4,
   .editor h4 {
     margin: 0;
     font-size: var(--text-md);
