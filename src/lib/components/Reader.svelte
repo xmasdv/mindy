@@ -271,7 +271,11 @@
 
           {/if}
 
-          <InlineComposer cmdTarget={cmdSlot} />
+          {#if mail.composer.inlineOpen && mail.composer.draft}
+            {#key mail.composer.draft}
+              <InlineComposer draft={mail.composer.draft} cmdTarget={cmdSlot} />
+            {/key}
+          {/if}
 
           {#if !composing}
           {#if detail.attachments.length}
