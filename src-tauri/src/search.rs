@@ -18,6 +18,7 @@ pub const MAX_RESULTS: usize = 200;
 /// Where to search in each account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum SearchScope {
     /// Only the INBOX of every account.
     Inboxes,
@@ -28,6 +29,7 @@ pub enum SearchScope {
 /// Optional filters, combined with AND.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SearchFilters {
     /// Sender contains this text.
     pub from: Option<String>,

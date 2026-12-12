@@ -165,6 +165,8 @@ fn open(key: &[u8; KEY_LEN], account_id: &str, file: &[u8]) -> Option<Vec<u8>> {
 /// (recipients, size, attachments, bodies) is never persisted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "CachedRow"))]
 pub struct StoredRow {
     pub uid: u32,
     pub from: Vec<Address>,
@@ -174,6 +176,7 @@ pub struct StoredRow {
     pub flagged: bool,
     pub answered: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub preview: Option<String>,
     /// The sender verdict settled when the row was listed (see `MessageSummary`).
     #[serde(default)]
@@ -200,6 +203,7 @@ impl StoredRow {
 /// stored under. UIDs mean nothing without it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CachedPage {
     pub uid_validity: u32,
     pub messages: Vec<StoredRow>,

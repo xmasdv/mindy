@@ -37,6 +37,8 @@ const XML_MAX_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "DiscoverSource"))]
 pub enum Source {
     Builtin,
     Autoconfig,
@@ -45,6 +47,8 @@ pub enum Source {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "DiscoveredSettings"))]
 pub struct Discovered {
     pub source: Source,
     pub imap: ServerConfig,

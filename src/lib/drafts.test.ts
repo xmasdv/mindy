@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, resumedDraft, saveBeforeClose, validRecipients } from "./drafts";
 import { mail } from "./store.svelte";
-import type { DraftDetail, DraftRef, Folder, MessageDetail } from "./types";
+import type { DraftDetail, DraftRef, Folder, FolderRole, MessageDetail } from "./types";
 import { live, resetStore, typedError } from "./test-support";
 
 describe("draft autosave", () => {
@@ -128,7 +128,7 @@ describe("draft contents", () => {
 });
 
 describe("opening from Drafts", () => {
-  const folder = (path: string, role: string | null): Folder => ({ path, name: path, delimiter: "/", role, selectable: true });
+  const folder = (path: string, role: FolderRole | null): Folder => ({ path, name: path, delimiter: "/", role, selectable: true });
   beforeEach(() => {
     vi.restoreAllMocks();
     mail.composer.reset();

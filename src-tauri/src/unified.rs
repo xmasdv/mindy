@@ -19,6 +19,8 @@ pub const INBOX: &str = "INBOX";
 /// Which virtual view a unified search builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "UnifiedSearchCriterion"))]
 pub enum Criterion {
     Unseen,
     Flagged,
@@ -40,6 +42,7 @@ pub type Cursor = BTreeMap<String, u32>;
 /// A message in the unified list, tagged with where it lives.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UnifiedMessage {
     pub account_id: String,
     pub folder: String,
@@ -52,12 +55,14 @@ pub struct UnifiedMessage {
 /// An account that could not be read; the rest of the list still loads.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UnifiedFailure {
     pub account_id: String,
     /// English diagnostic for logs; the interface words `kind` and `detail`.
     pub error: String,
     pub kind: crate::error::ErrorKind,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub detail: Option<String>,
 }
 
@@ -75,6 +80,7 @@ impl UnifiedFailure {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UnifiedPage {
     pub messages: Vec<UnifiedMessage>,
     /// Pass back to continue; `None` when every reachable account is exhausted.

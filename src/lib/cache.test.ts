@@ -48,6 +48,7 @@ const serverPage = (messages: ServerRow[], total = messages.length): MessagePage
   total,
   page: 0,
   pageSize: 50,
+  uidValidity: null,
   messages,
 });
 

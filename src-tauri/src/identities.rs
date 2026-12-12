@@ -14,6 +14,7 @@ const FILE_NAME: &str = "identities.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Identity {
     #[serde(default)]
     pub id: String,

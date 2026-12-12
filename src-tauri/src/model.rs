@@ -8,6 +8,7 @@ pub use crate::message_ref::MessageRef;
 /// How a mail server connection is secured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum Security {
     /// TLS from the first byte (IMAP 993, SMTP 465).
     Tls,
@@ -16,6 +17,7 @@ pub enum Security {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ServerConfig {
     pub host: String,
     pub port: u16,
@@ -35,6 +37,7 @@ impl ServerConfig {
 /// How Mindy signs in to an account. Secrets never live here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum AuthMethod {
     /// Password or app password stored in the OS credential store.
     Password,
@@ -45,6 +48,7 @@ pub enum AuthMethod {
 /// An account's settings. This is the only data Mindy persists to disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Account {
     pub id: String,
     pub display_name: String,
@@ -99,6 +103,8 @@ impl Account {
 /// (`inbox`, `sent`, ... on the wire).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "FolderRole"))]
 pub enum SpecialRole {
     Inbox,
     Sent,
@@ -138,6 +144,8 @@ impl SpecialRole {
 /// A system flag a message action may set or clear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "FlagName"))]
 pub enum MessageFlag {
     Seen,
     Flagged,
@@ -167,16 +175,22 @@ impl MessageFlag {
 /// Manual special-folder mapping of one account: full IMAP paths, `None` = automatic.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SpecialFolders {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub trash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub junk: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub drafts: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub sent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub archive: Option<String>,
 }
 
@@ -255,6 +269,7 @@ impl SpecialFolders {
 /// What the interface needs to edit the mapping: the saved choice and what
 /// automatic detection finds (SPECIAL-USE, then names) with no mapping applied.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SpecialFoldersInfo {
     pub mapping: SpecialFolders,
     pub detected: SpecialFolders,
@@ -266,6 +281,7 @@ pub const CHECK_CHOICES: [u32; 4] = [1, 3, 5, 10];
 /// Input for adding a password account.
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct NewPasswordAccount {
     pub display_name: String,
     pub email: String,
@@ -293,6 +309,8 @@ impl std::fmt::Debug for NewPasswordAccount {
 /// the sign-in method never change.
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "AccountUpdateInput"))]
 pub struct AccountUpdate {
     pub id: String,
     pub display_name: String,
@@ -317,6 +335,7 @@ impl std::fmt::Debug for AccountUpdate {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Folder {
     /// Full IMAP mailbox name, used for every operation.
     pub path: String,
@@ -329,6 +348,7 @@ pub struct Folder {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Address {
     pub name: Option<String>,
     pub email: String,
@@ -336,6 +356,7 @@ pub struct Address {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MessageSummary {
     pub uid: u32,
     pub subject: String,
@@ -349,6 +370,7 @@ pub struct MessageSummary {
     pub size: u32,
     /// Plain-text snippet of the body (≤ 200 chars); absent when it could not be fetched.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub preview: Option<String>,
     /// The receiving server vouched for the sender (`dmarc=pass` for the From
     /// organisation, stated by the account's authserv-id) and the folder is not
@@ -360,6 +382,7 @@ pub struct MessageSummary {
 /// Unread and total message counts of a folder, from IMAP STATUS.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FolderStatus {
     pub path: String,
     pub unseen: u32,
@@ -371,6 +394,7 @@ pub struct FolderStatus {
 /// server never reports a folder without UIDVALIDITY here, so both are required.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FolderSnapshot {
     pub count: u32,
     pub uid_validity: u32,
@@ -379,6 +403,7 @@ pub struct FolderSnapshot {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MessagePage {
     pub folder: String,
     pub total: u32,
@@ -391,6 +416,7 @@ pub struct MessagePage {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct AttachmentInfo {
     pub index: usize,
     pub filename: String,
@@ -401,6 +427,7 @@ pub struct AttachmentInfo {
 /// Whether a message had remote images and what happened to them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum RemoteImages {
     /// The message has no remote images.
     None,
@@ -412,6 +439,7 @@ pub enum RemoteImages {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MessageDetail {
     /// The message's identity (`accountId`, `folder`, `uidValidity`, `uid`), flattened
     /// into the object so the interface keeps one ref with the content it read.
@@ -436,10 +464,12 @@ pub struct MessageDetail {
 /// A message to send.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct OutgoingMessage {
     pub account_id: String,
     /// A configured identity belonging to account_id; absent uses the account sender.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub identity_id: Option<String>,
     pub to: Vec<String>,
     #[serde(default)]
@@ -453,28 +483,34 @@ pub struct OutgoingMessage {
     pub body: String,
     /// Rich-text body; the message is sent as multipart/alternative.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub html: Option<String>,
     pub in_reply_to: Option<String>,
     #[serde(default)]
     pub references: Vec<String>,
     /// Files from disk, read at send time.
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<AttachmentRef>>", optional))]
     pub attachments: Vec<AttachmentRef>,
     /// Attachments of the message being forwarded, fetched from the server.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub forward_attachments: Option<ForwardAttachments>,
     /// Server draft to remove after a successful send; ignored unless it belongs to `account_id`.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub draft: Option<DraftRef>,
     /// The message this one answers (a reply or reply-all): after a successful
     /// send it gets \Answered on the server, bound to its folder generation.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub source: Option<MessageRef>,
 }
 
 /// Whether the answered message got its `\Answered` flag after a send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum AnsweredOutcome {
     /// The flag was stored on the server.
     Stored,
@@ -486,6 +522,8 @@ pub enum AnsweredOutcome {
 
 /// What `send_message` returns once the message is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "SendResult"))]
 pub struct SendOutcome {
     pub answered: AnsweredOutcome,
 }
@@ -497,15 +535,18 @@ pub type DraftRef = MessageRef;
 
 /// A file on disk to attach.
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct AttachmentRef {
     pub path: String,
 }
 
 /// A file the user picked to attach.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct AttachmentFile {
     pub path: String,
     pub name: String,
+    #[cfg_attr(test, ts(type = "number"))]
     pub size: u64,
 }
 
@@ -514,6 +555,7 @@ pub struct AttachmentFile {
 /// and the attachment indexes as reported by `get_message`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ForwardAttachments {
     pub message: MessageRef,
     pub indexes: Vec<usize>,

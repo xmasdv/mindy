@@ -6,6 +6,7 @@ import { api } from "./api";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { emptyDraft, type ComposeDraft } from "./format";
+import type { Folder, FolderRole } from "./types";
 import { cachedRow, live, ref, refOfRow, resetStore, select, typedError } from "./test-support";
 
 const locale = vi.hoisted(() => ({ value: "es-419" as "en" | "es-419" }));
@@ -14,7 +15,7 @@ vi.mock("#lib/locale.svelte", () => ({
   currentLocale: () => locale.value,
 }));
 
-const folders = (role: string | null = null) => [
+const folders = (role: FolderRole | null = null): Folder[] => [
   { path: "INBOX", name: "INBOX", delimiter: "/", role: role ?? "inbox", selectable: true },
   { path: "Junk", name: "Junk", delimiter: "/", role: "junk", selectable: true },
   { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true },

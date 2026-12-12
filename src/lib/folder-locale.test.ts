@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Folder } from "./types";
+import type { Folder, FolderRole } from "./types";
 
 const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
 vi.mock("#lib/locale.svelte", () => ({
@@ -9,13 +9,13 @@ vi.mock("#lib/locale.svelte", () => ({
 
 import { buildFolderTree, folderLabel, formatFullDate, formatListDate } from "./format";
 
-const folder = (path: string, role: string | null, name = path): Folder => ({
+const folder = (path: string, role: FolderRole | null, name = path): Folder => ({
   path, name, role, delimiter: "/", selectable: true,
 });
 
 describe("localized folder and date displays", () => {
   it("localizes known roles without changing folder keys or custom names", () => {
-    const roles = [
+    const roles: [FolderRole, string, string][] = [
       ["inbox", "Inbox", "Bandeja de entrada"],
       ["drafts", "Drafts", "Borradores"],
       ["sent", "Sent", "Enviados"],
@@ -36,7 +36,7 @@ describe("localized folder and date displays", () => {
       locale.value = language;
       expect(folderLabel(folder("inbox", null))).toBe(language === "en" ? "Inbox" : "Bandeja de entrada");
       expect(folderLabel(folder("Projects/Sent", null, "Sent"))).toBe("Sent");
-      expect(folderLabel(folder("Projects/Custom", "unknown", "Personal"))).toBe("Personal");
+      expect(folderLabel(folder("Projects/Custom", "unknown" as FolderRole, "Personal"))).toBe("Personal");
       expect(folderLabel(folder("Projects/Custom", null, ""))).toBe("Projects/Custom");
     }
   });

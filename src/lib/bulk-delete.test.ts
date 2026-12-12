@@ -5,12 +5,13 @@ import { toasts } from "./toast.svelte";
 import { actionRows, deleteNeedsConfirm, deleteSummary, showBackToList } from "./list-actions";
 import { select, keysOf, live, ref, refOfRow, resetStore, typedError } from "./test-support";
 import { replaceRows } from "./mail/list";
+import type { Folder, FolderRole } from "./types";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
 
 let k: string[] = [];
-const seed = (folderRole: string | null = null) => {
+const seed = (folderRole: FolderRole | null = null) => {
   vi.restoreAllMocks();
   resetStore(mail);
   mail.unified = true;
@@ -18,8 +19,8 @@ const seed = (folderRole: string | null = null) => {
   mail.messages = [live("a", "INBOX", 1, 5), live("a", "INBOX", 2, 5), live("b", "INBOX", 1, 5), live("a", "INBOX", 3, 5)].map((m) => ({ ...m, seen: true }));
   k = keysOf(mail.messages);
   mail.total = 4;
-  const f = [{ path: "INBOX", name: "INBOX", delimiter: "/", role: folderRole, selectable: true }];
-  const trash = { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true };
+  const f: Folder[] = [{ path: "INBOX", name: "INBOX", delimiter: "/", role: folderRole, selectable: true }];
+  const trash: Folder = { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true };
   mail.folders = { a: [...f, trash], b: [...f, trash] };
   vi.spyOn(mail, "refreshStatus").mockResolvedValue();
   vi.spyOn(toasts, "error").mockImplementation(() => 0);

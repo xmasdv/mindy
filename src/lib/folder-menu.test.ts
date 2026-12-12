@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Folder } from "./types";
+import type { Folder, FolderRole } from "./types";
 
 vi.mock("#lib/locale.svelte", () => ({
   tr: (en: string) => en,
@@ -12,7 +12,7 @@ import {
 } from "./folder-actions";
 import { allowsFrameContextMenu, blocksFrameContextMenu } from "./frame-menu";
 
-const f = (path: string, role: string | null = null, delimiter: string | null = "/"): Folder => ({ path, name: path, role, delimiter, selectable: true });
+const f = (path: string, role: FolderRole | null = null, delimiter: string | null = "/"): Folder => ({ path, name: path, role, delimiter, selectable: true });
 const actions = (folder: Folder, all: Folder[]) => folderMenuEntries(folder, all).map((e) => e.action);
 const enabled = (folder: Folder, all: Folder[]) => Object.fromEntries(folderMenuEntries(folder, all).map((e) => [e.action, e.enabled]));
 

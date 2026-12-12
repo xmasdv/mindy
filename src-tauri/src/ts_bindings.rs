@@ -1,0 +1,158 @@
+//! Generates and verifies `src/lib/ipc-types.generated.ts` from the Rust IPC
+//! payload types using `ts-rs`.
+//!
+//! Run with `MINDY_UPDATE_IPC_TYPES=1 cargo test --manifest-path src-tauri/Cargo.toml ipc_types_are_up_to_date`
+//! whenever an IPC struct or enum changes.
+
+use std::path::PathBuf;
+
+use ts_rs::{Config, TS};
+
+use crate::autodiscover::{Discovered, Source as DiscoverSource};
+use crate::cache::{CachedPage, StoredRow};
+use crate::commands::signatures::SavedSignature;
+use crate::cross_move::{MoveResult, MoveStatus};
+use crate::drafts::{DraftDetail, DraftSaved};
+use crate::error::{Cause, ErrorKind};
+use crate::identities::Identity;
+use crate::imap::DeleteOutcome;
+use crate::message_ref::{FolderRef, MessageRef};
+use crate::model::{
+    Account, AccountUpdate, Address, AnsweredOutcome, AttachmentFile, AttachmentInfo,
+    AttachmentRef, AuthMethod, Folder, FolderSnapshot, FolderStatus, ForwardAttachments,
+    MessageDetail, MessageFlag, MessagePage, MessageSummary, NewPasswordAccount, OutgoingMessage,
+    RemoteImages, Security, SendOutcome, ServerConfig, SpecialFolders, SpecialFoldersInfo,
+    SpecialRole,
+};
+use crate::rules::{
+    Action, ApplyResult, Condition, Field, InvalidRule, MatchMode, Op, Problem, ProblemKind, Rule,
+    RuleList,
+};
+use crate::search::{SearchFilters, SearchScope};
+use crate::shell::{GeneralView, OpenTarget};
+use crate::signature_images::{ImageFailure, ImageFailureKind, ImageReplacement, LocalImage};
+use crate::signatures::{OptimizeSummary, Signature, SignatureImageFailure, Signatures};
+use crate::unified::{Criterion, UnifiedFailure, UnifiedMessage, UnifiedPage};
+use crate::watch::{ChangedEvent, NewMailEvent, StatusEvent, WatcherState};
+
+const HEADER: &str = "\
+// This file is generated from the Rust IPC types by `src-tauri/src/ts_bindings.rs`.
+// Do not edit by hand. Regenerate with:
+//   MINDY_UPDATE_IPC_TYPES=1 cargo test --manifest-path src-tauri/Cargo.toml ipc_types_are_up_to_date
+";
+
+fn export<T: TS>(cfg: &Config) -> String {
+    format!("export {}", T::decl(cfg))
+}
+
+fn render() -> String {
+    let cfg = Config::default();
+    let decls = [
+        // Errors
+        export::<ErrorKind>(&cfg),
+        export::<Cause>(&cfg),
+        // Message and folder identity
+        export::<FolderRef>(&cfg),
+        export::<MessageRef>(&cfg),
+        // Accounts, servers and folders
+        export::<Security>(&cfg),
+        export::<ServerConfig>(&cfg),
+        export::<AuthMethod>(&cfg),
+        export::<SpecialRole>(&cfg),
+        export::<SpecialFolders>(&cfg),
+        export::<SpecialFoldersInfo>(&cfg),
+        export::<Account>(&cfg),
+        export::<NewPasswordAccount>(&cfg),
+        export::<AccountUpdate>(&cfg),
+        export::<Identity>(&cfg),
+        export::<DiscoverSource>(&cfg),
+        export::<Discovered>(&cfg),
+        export::<Folder>(&cfg),
+        export::<FolderSnapshot>(&cfg),
+        export::<FolderStatus>(&cfg),
+        // Messages, cache, unified inbox and search
+        export::<Address>(&cfg),
+        export::<MessageFlag>(&cfg),
+        export::<MessageSummary>(&cfg),
+        export::<MessagePage>(&cfg),
+        export::<StoredRow>(&cfg),
+        export::<CachedPage>(&cfg),
+        export::<Criterion>(&cfg),
+        export::<UnifiedMessage>(&cfg),
+        export::<UnifiedFailure>(&cfg),
+        export::<UnifiedPage>(&cfg),
+        export::<SearchScope>(&cfg),
+        export::<SearchFilters>(&cfg),
+        export::<AttachmentInfo>(&cfg),
+        export::<RemoteImages>(&cfg),
+        export::<MessageDetail>(&cfg),
+        // Outgoing mail, drafts, moves and deletes
+        export::<AttachmentRef>(&cfg),
+        export::<ForwardAttachments>(&cfg),
+        export::<OutgoingMessage>(&cfg),
+        export::<AnsweredOutcome>(&cfg),
+        export::<SendOutcome>(&cfg),
+        export::<MoveStatus>(&cfg),
+        export::<MoveResult>(&cfg),
+        export::<DeleteOutcome>(&cfg),
+        export::<DraftSaved>(&cfg),
+        export::<DraftDetail>(&cfg),
+        export::<AttachmentFile>(&cfg),
+        // Signatures
+        export::<Signature>(&cfg),
+        export::<ImageFailureKind>(&cfg),
+        export::<ImageFailure>(&cfg),
+        export::<ImageReplacement>(&cfg),
+        export::<SavedSignature>(&cfg),
+        export::<LocalImage>(&cfg),
+        export::<SignatureImageFailure>(&cfg),
+        export::<OptimizeSummary>(&cfg),
+        export::<Signatures>(&cfg),
+        // Rules
+        export::<Field>(&cfg),
+        export::<Op>(&cfg),
+        export::<MatchMode>(&cfg),
+        export::<Condition>(&cfg),
+        export::<Action>(&cfg),
+        export::<Rule>(&cfg),
+        export::<ProblemKind>(&cfg),
+        export::<Problem>(&cfg),
+        export::<InvalidRule>(&cfg),
+        export::<RuleList>(&cfg),
+        export::<ApplyResult>(&cfg),
+        // Shell and watcher events
+        export::<GeneralView>(&cfg),
+        export::<OpenTarget>(&cfg),
+        export::<NewMailEvent>(&cfg),
+        export::<ChangedEvent>(&cfg),
+        export::<WatcherState>(&cfg),
+        export::<StatusEvent>(&cfg),
+    ];
+    format!("{HEADER}\n{}\n", decls.join("\n"))
+}
+
+fn target_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("src")
+        .join("lib")
+        .join("ipc-types.generated.ts")
+}
+
+#[test]
+fn ipc_types_are_up_to_date() {
+    let expected = render();
+    let path = target_path();
+    if std::env::var_os("MINDY_UPDATE_IPC_TYPES").is_some() {
+        std::fs::write(&path, &expected).expect("write generated IPC types");
+        return;
+    }
+    let actual = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()))
+        .replace("\r\n", "\n");
+    assert_eq!(
+        actual, expected,
+        "src/lib/ipc-types.generated.ts is out of date with the Rust IPC types. \
+         Regenerate it with: MINDY_UPDATE_IPC_TYPES=1 cargo test --manifest-path src-tauri/Cargo.toml ipc_types_are_up_to_date"
+    );
+}

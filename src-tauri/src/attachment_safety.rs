@@ -467,6 +467,86 @@ pub fn write_mark_of_the_web(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// `AMSI_RESULT_BLOCKED_BY_ADMIN_START` (Windows `amsi.h`).
+#[cfg(any(windows, test))]
+const AMSI_BLOCKED_BY_ADMIN_START: i32 = 16_384;
+/// `AMSI_RESULT_BLOCKED_BY_ADMIN_END` (Windows `amsi.h`).
+#[cfg(any(windows, test))]
+const AMSI_BLOCKED_BY_ADMIN_END: i32 = 20_479;
+/// `AMSI_RESULT_DETECTED` (Windows `amsi.h`): any value at or above this is malware.
+#[cfg(any(windows, test))]
+const AMSI_DETECTED: i32 = 32_768;
+
+/// Pure classification of a raw Windows `AMSI_RESULT` value into [`ScanOutcome`].
+#[cfg(any(windows, test))]
+pub fn amsi_outcome(result: i32) -> ScanOutcome {
+    if result >= AMSI_DETECTED {
+        ScanOutcome::Blocked(BlockReason::Antivirus)
+    } else if (AMSI_BLOCKED_BY_ADMIN_START..=AMSI_BLOCKED_BY_ADMIN_END).contains(&result) {
+        ScanOutcome::Blocked(BlockReason::Policy)
+    } else {
+        ScanOutcome::Clean
+    }
+}
+
+/// Scans in-memory attachment bytes through Windows AMSI before the file is
+/// written to disk or opened, so malware is caught even without an active
+/// on-access file scanner. Returns `Err` when AMSI itself is unavailable so
+/// the caller can fall back to the Attachment Manager scan.
+#[cfg(windows)]
+pub fn scan_bytes_amsi(name: &str, bytes: &[u8]) -> Result<ScanOutcome, String> {
+    use windows::Win32::System::Antimalware::{
+        AmsiCloseSession, AmsiInitialize, AmsiOpenSession, AmsiScanBuffer, AmsiUninitialize,
+        HAMSICONTEXT, HAMSISESSION,
+    };
+    use windows::core::HSTRING;
+
+    if bytes.is_empty() {
+        return Ok(ScanOutcome::Clean);
+    }
+    let len = u32::try_from(bytes.len())
+        .map_err(|_| "attachment exceeds AMSI buffer size limit".to_string())?;
+
+    struct ContextGuard(HAMSICONTEXT);
+    impl Drop for ContextGuard {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` was returned by `AmsiInitialize` and is closed once here.
+            unsafe { AmsiUninitialize(self.0) };
+        }
+    }
+    struct SessionGuard(HAMSICONTEXT, HAMSISESSION);
+    impl Drop for SessionGuard {
+        fn drop(&mut self) {
+            // SAFETY: `self.1` was opened on `self.0` and is closed before `ContextGuard` drops.
+            unsafe { AmsiCloseSession(self.0, self.1) };
+        }
+    }
+
+    let app = HSTRING::from("Mindy");
+    let content_name = HSTRING::from(safe_attachment_name(name));
+    // SAFETY: `app` and `content_name` are NUL-terminated wide strings outliving each call,
+    // `bytes` is valid for `len` bytes, and drop guards close session before context.
+    unsafe {
+        let ctx = ContextGuard(AmsiInitialize(&app).map_err(|e| e.to_string())?);
+        let session = SessionGuard(ctx.0, AmsiOpenSession(ctx.0).map_err(|e| e.to_string())?);
+        let result = AmsiScanBuffer(
+            ctx.0,
+            bytes.as_ptr().cast(),
+            len,
+            &content_name,
+            Some(session.1),
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(amsi_outcome(result.0))
+    }
+}
+
+/// Portable fallback: AMSI is Windows-specific.
+#[cfg(not(windows))]
+pub fn scan_bytes_amsi(_name: &str, _bytes: &[u8]) -> Result<ScanOutcome, String> {
+    Ok(ScanOutcome::Clean)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -950,5 +1030,43 @@ mod tests {
         }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn amsi_outcome_classifies_clean_policy_and_malware() {
+        for clean in [i32::MIN, -32_768, -1, 0, 1, 16_383, 20_480, 32_767] {
+            assert_eq!(amsi_outcome(clean), ScanOutcome::Clean, "{clean}");
+        }
+        for policy in [16_384, 16_385, 18_000, 20_478, 20_479] {
+            assert_eq!(
+                amsi_outcome(policy),
+                ScanOutcome::Blocked(BlockReason::Policy),
+                "{policy}"
+            );
+        }
+        for detected in [32_768, 32_769, 65_535, i32::MAX] {
+            assert_eq!(
+                amsi_outcome(detected),
+                ScanOutcome::Blocked(BlockReason::Antivirus),
+                "{detected}"
+            );
+        }
+    }
+
+    #[test]
+    fn amsi_scan_of_empty_buffer_is_clean() {
+        assert_eq!(
+            scan_bytes_amsi("empty.txt", &[]).unwrap(),
+            ScanOutcome::Clean
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn portable_amsi_scan_is_clean() {
+        assert_eq!(
+            scan_bytes_amsi("report.pdf", b"%PDF-1.7").unwrap(),
+            ScanOutcome::Clean
+        );
     }
 }

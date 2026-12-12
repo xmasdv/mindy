@@ -6,7 +6,7 @@ import { toasts } from "./toast.svelte";
 import { loadList } from "./mail/list";
 import { mailChanged } from "./mail/accounts";
 import { cachedRow, keysOf, live, raw, refOfRow, resetStore, select, unifiedRaw } from "./test-support";
-import { refKey, type ServerRow } from "./types";
+import { refKey, type Folder, type FolderRole, type ServerRow } from "./types";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
@@ -105,7 +105,7 @@ describe("mixed selection delete prompt", () => {
     mail.unified = true;
     mail.current = null;
     mail.messages = [live("a", "INBOX", 1, 1, { seen: true }), live("a", "Trash", 2, 1, { seen: true }), live("a", "Trash", 3, 1, { seen: true })];
-    const f = (path: string, role: string | null) => ({ path, name: path, delimiter: "/", role, selectable: true });
+    const f = (path: string, role: FolderRole | null): Folder => ({ path, name: path, delimiter: "/", role, selectable: true });
     mail.folders = { a: [f("INBOX", null), f("Trash", "trash")] };
   });
 
