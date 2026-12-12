@@ -159,6 +159,18 @@ describe("the context menu is explicit state", () => {
     expect(mail.menu).toEqual({ at: { x: 4, y: 9 }, rows: [mail.messages[0].id] });
   });
 
+  it("the keyboard request opens on the selection, with no cursor or with the cursor on another row", () => {
+    const ids = mail.messages.map((m) => m.id);
+    select(mail, ids.slice(1));
+    mail.cursorKey = null;
+    mail.requestMoveMenu();
+    expect(mail.menu).toEqual({ at: null, rows: ids.slice(1) });
+    mail.closeMenu();
+    mail.cursorKey = ids[0];
+    mail.requestMoveMenu();
+    expect(mail.menu?.rows).toEqual(ids.slice(1));
+  });
+
   it("acts on the selection when the row is part of it, and never opens on a row that is not live", () => {
     select(mail, mail.messages.map((m) => m.id));
     mail.openMenu(null, mail.messages[0].id);

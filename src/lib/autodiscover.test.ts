@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FIELD_DEFAULTS, presetKeptEdits, presetPatch, clearAutoFilled, discoveryPatch, emailDomain, lookupBlocksSubmit, patchFields, type DiscoverField, type DiscoverFormValues, type DiscoveredSettings, type LookupState } from "./autodiscover";
+import { FIELD_DEFAULTS, presetKeptEdits, presetPatch, clearAutoFilled, discoveryPatch, emailDomain, isMicrosoftPersonalDomain, lookupBlocksSubmit, patchFields, type DiscoverField, type DiscoverFormValues, type DiscoveredSettings, type LookupState } from "./autodiscover";
 
 const found: DiscoveredSettings = {
   source: "autoconfig",
@@ -136,5 +136,14 @@ describe("provider preset", () => {
     const patch = presetPatch(preset, new Set());
     expect(patch.imapHost).toBe("imap.gmail.com");
     expect(patch.smtpPort).toBe(465);
+  });
+});
+
+describe("isMicrosoftPersonalDomain", () => {
+  it.each(["outlook.com", "hotmail.com", "live.com", "msn.com", "hotmail.es", "hotmail.com.ar", "outlook.es", "live.com.mx", "hotmail.co.uk", "OUTLOOK.COM"])("%s is a Microsoft personal account", (domain) => {
+    expect(isMicrosoftPersonalDomain(domain)).toBe(true);
+  });
+  it.each(["gmail.com", "example.com", "myhotmail.com", "outlook.example.com", "live.example", "company.onmicrosoft.com", ""])("%s is not", (domain) => {
+    expect(isMicrosoftPersonalDomain(domain)).toBe(false);
   });
 });

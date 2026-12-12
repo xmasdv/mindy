@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionRows, DEFAULT_READING, filterMessages, listKeyAction, parseReading, type FilterableMessage } from "./list-actions";
+import { actionRows, DEFAULT_READING, keyboardRows, filterMessages, listKeyAction, parseReading, type FilterableMessage } from "./list-actions";
 
 const msg = (row: number, p: Partial<FilterableMessage> = {}): FilterableMessage & { row: number } => ({ row, seen: true, flagged: false, ...p });
 const list = [msg(1, { seen: false }), msg(2, { flagged: true }), msg(3, { hasAttachments: true }), msg(4)];
@@ -25,6 +25,13 @@ describe("actionRows", () => {
   it("uses the selection when the clicked row is part of it", () => expect(actionRows("2", new Set(["1", "2", "3"]))).toEqual(["1", "2", "3"]));
   it("uses only the clicked row otherwise", () => expect(actionRows("9", new Set(["1", "2"]))).toEqual(["9"]));
   it("uses the clicked row with no selection", () => expect(actionRows("9", new Set())).toEqual(["9"]));
+});
+
+describe("keyboardRows", () => {
+  it("acts on the whole selection, even with no cursor or open message", () => expect(keyboardRows(null, new Set(["1", "2", "3"]))).toEqual(["1", "2", "3"]));
+  it("acts on the selection even when the cursor is on another row", () => expect(keyboardRows("9", new Set(["1", "2"]))).toEqual(["1", "2"]));
+  it("acts on the cursor row with no selection", () => expect(keyboardRows("9", new Set())).toEqual(["9"]));
+  it("acts on nothing with no selection and no cursor", () => expect(keyboardRows(null, new Set())).toEqual([]));
 });
 
 describe("parseReading", () => {

@@ -284,7 +284,7 @@ class MailStore {
   expandAndOpenInbox(accountId: string) { return accounts.expandAndOpenInbox(this, accountId); }
   loadFolders(accountId: string) { return accounts.loadFolders(this, accountId); }
   loadMissingFolders() { accounts.loadMissingFolders(this); }
-  toggleAccount(accountId: string) { accounts.toggleAccount(this, accountId); }
+  clickAccount(accountId: string) { return accounts.clickAccount(this, accountId); }
   accountAdded(account: Account) { return accounts.accountAdded(this, account); }
   accountUpdated(account: Account) { accounts.accountUpdated(this, account); }
   reorderAccounts(ids: string[]) { return accounts.reorderAccounts(this, ids); }
@@ -331,6 +331,7 @@ class MailStore {
   selectRow(key: string, toggle: boolean, range: boolean) { selection.selectRow(this, key, toggle, range); }
   clickRow(key: string, toggle: boolean, range: boolean) { selection.clickRow(this, key, toggle, range); }
   moveCursor(delta: number) { selection.moveCursor(this, delta); }
+  extendSelection(delta: number) { selection.extendSelection(this, delta); }
   openMenu(at: { x: number; y: number } | null, key: string) { selection.openMenu(this, at, key); }
   closeMenu() { selection.closeMenu(this); }
   requestMoveMenu() { selection.requestMoveMenu(this); }

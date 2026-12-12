@@ -6,8 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Adding a Gmail, iCloud, Yahoo or Fastmail account explains in plain words what an app password is, opens the provider's page to create one, and lists the steps there.
+- Adding an Outlook.com, Hotmail or Live address explains that Microsoft accepts only its own sign-in, which Mindy does not offer yet (#141), instead of failing to connect.
+- Clicking a collapsed account in the sidebar opens it and shows its Inbox in one click; clicking an open account collapses it.
+
 ### Fixed
 
+- With several messages selected and none open, Delete (and the other keyboard actions: read, star, archive, move) did nothing; they now act on the whole selection.
+- Shift+Up and Shift+Down only moved the cursor; they now extend the selection, as Shift+click does.
+- With no message open, the reader's top edge now works as a title bar (drag, double-click to maximize), and its keyboard hints keep a margin and wrap as whole shortcuts.
+- In a narrow window the reader toolbar no longer slides under the window controls: Reply all, Forward and Archive move into More actions.
 - Newsletter preview text hidden with `overflow`, `opacity` or `visibility` (for example in LinkedIn mail) showed down the left edge one letter per line; those properties are now kept, with safe values only.
 
 ## [1.0.0] - 2026-12-12
