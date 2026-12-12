@@ -106,7 +106,7 @@ describe("mixed selection delete prompt", () => {
     mail.list.current = null;
     mail.list.messages = [live("a", "INBOX", 1, 1, { seen: true }), live("a", "Trash", 2, 1, { seen: true }), live("a", "Trash", 3, 1, { seen: true })];
     const f = (path: string, role: FolderRole | null): Folder => ({ path, name: path, delimiter: "/", role, selectable: true });
-    mail.folders = { a: [f("INBOX", null), f("Trash", "trash")] };
+    mail.accounts.folders = { a: [f("INBOX", null), f("Trash", "trash")] };
   });
 
   it("counts only the rows that will be deleted for good and says the rest go to Trash", async () => {

@@ -14,13 +14,13 @@ describe("signature images", () => {
   });
 
   it("optimize action returns the summary and refreshes the saved signatures", async () => {
-    mail.signatures = [];
+    mail.prefs.signatures = [];
     await mail.loadSignatures();
     const list = vi.spyOn(api, "listSignatures");
     const summary = await mail.optimizeSignatures();
     expect(summary).toEqual({ updated: 0, embedded: 0, optimized: 0, failed: [] });
     expect(list).toHaveBeenCalledTimes(1);
-    expect(mail.signatures.length).toBeGreaterThan(0);
+    expect(mail.prefs.signatures.length).toBeGreaterThan(0);
     list.mockRestore();
   });
 

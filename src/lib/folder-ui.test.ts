@@ -18,7 +18,7 @@ describe("folder controls", () => {
     locale.value = "en";
     mail.list.current = { accountId: "a", folder: "Work/Child" };
     mail.list.unified = false;
-    mail.folders = { a: [folder("Work"), folder("Work/Child")] };
+    mail.accounts.folders = { a: [folder("Work"), folder("Work/Child")] };
   });
   it("only offers management for ordinary folders without protected descendants", () => {
     expect(canManageFolder(folder("Work"), [folder("Work")])).toBe(true);

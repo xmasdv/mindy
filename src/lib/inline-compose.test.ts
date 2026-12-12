@@ -18,7 +18,7 @@ const detail = {
 } as unknown as MessageDetail;
 
 function openMessage() {
-  mail.accounts = [account];
+  mail.accounts.items = [account];
   mail.list.current = { accountId: "a", folder: "INBOX" };
   mail.list.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" }), live("a", "INBOX", 9, 1, { seen: true })];
   mail.reader.openKey = rowKey(mail.list.messages[0]);

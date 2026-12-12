@@ -27,15 +27,15 @@ beforeEach(() => {
   vi.restoreAllMocks();
   resetStore(mail);
   mail.composer.setInlineCloser(null);
-  mail.accounts = [account];
+  mail.accounts.items = [account];
   mail.list.current = { accountId: "a", folder: "INBOX" };
   mail.list.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" })];
   mail.reader.openKey = rowKey(mail.list.messages[0]);
   mail.reader.openRef = refOfRow(mail.list.messages[0]);
   mail.reader.detail = detail;
-  mail.signatures = [];
-  mail.signatureDefaults = {};
-  mail.signatureReplyDefaults = {};
+  mail.prefs.signatures = [];
+  mail.prefs.signatureDefaults = {};
+  mail.prefs.signatureReplyDefaults = {};
   vi.spyOn(mail, "ensureSignatures").mockResolvedValue(undefined as never);
   vi.spyOn(api, "listIdentities").mockResolvedValue([]);
   vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: null, previousRemoved: false });
@@ -62,16 +62,16 @@ describe("modal composer", () => {
     await tick();
     expect(screen.queryByText("From")).toBeNull();
     view.unmount();
-    mail.accounts = [account, second];
+    mail.accounts.items = [account, second];
     render(Composer, { draft: emptyDraft("a") });
     await tick();
     expect(screen.getByText("From")).toBeTruthy();
   });
 
   it("starts from the default signature of its mode (new vs reply)", async () => {
-    mail.signatures = [{ id: "n", name: "New sig", html: "<p>SIG-NEW</p>" }, { id: "r", name: "Reply sig", html: "<p>SIG-REPLY</p>" }];
-    mail.signatureDefaults = { a: "n" };
-    mail.signatureReplyDefaults = { a: "r" };
+    mail.prefs.signatures = [{ id: "n", name: "New sig", html: "<p>SIG-NEW</p>" }, { id: "r", name: "Reply sig", html: "<p>SIG-REPLY</p>" }];
+    mail.prefs.signatureDefaults = { a: "n" };
+    mail.prefs.signatureReplyDefaults = { a: "r" };
     const view = render(Composer, { draft: emptyDraft("a") });
     const body = async () => (await screen.findByRole("textbox", { name: "Message body", hidden: true })).textContent;
     expect(await body()).toContain("SIG-NEW");

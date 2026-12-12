@@ -73,7 +73,7 @@
     const key = mail.reader.openKey;
     if (!loc || key === null) return [];
     // Folders of every account, grouped by account (a heading only when there are several).
-    const groups = moveGroups(mail.accounts, mail.folders, { accountId: loc.accountId, folder: loc.folder });
+    const groups = moveGroups(mail.accounts.items, mail.accounts.folders, { accountId: loc.accountId, folder: loc.folder });
     if (!groups.length) return [{ label: tr("Loading folders…", "Cargando carpetas…"), disabled: true, run: () => {} }];
     return groups.flatMap((g): MenuItem[] => [
       ...(groups.length > 1 ? [{ label: g.account, heading: true, run: () => {} }] : []),
@@ -90,7 +90,7 @@
   const folderName = $derived.by(() => {
     const loc = mail.activeLocation;
     if (!loc) return "";
-    const f = (mail.folders[loc.accountId] ?? []).find((x) => x.path === loc.folder);
+    const f = (mail.accounts.folders[loc.accountId] ?? []).find((x) => x.path === loc.folder);
     return f ? folderLabel(f) : loc.folder;
   });
 

@@ -2,10 +2,24 @@
 // (= `refKey`s); `replaceRows` (list.ts) drops whatever no longer exists after any list replacement.
 import { selectRow as selectInList } from "../selection";
 import { actionRows, type QuickFilter } from "../list-actions";
-import type { MailStore } from "../store.svelte";
+import type { ListStore } from "../stores/list.svelte";
+import type { ReaderStore } from "../stores/reader.svelte";
+import type { SelectionStore } from "../stores/selection.svelte";
+import type { UiStore } from "../stores/ui.svelte";
 import { isActionable } from "./rows";
 
-export function setQuickFilter(s: MailStore, filter: QuickFilter) {
+/** What the selection reads and writes: the list, the selection, the menu and the open message, and the flows it hands work to. */
+export interface SelectionContext {
+  readonly list: ListStore;
+  readonly reader: ReaderStore;
+  readonly selection: SelectionStore;
+  readonly ui: UiStore;
+  loadMissingFolders(): void;
+  loadMore(): Promise<void>;
+  open(key: string): Promise<void>;
+}
+
+export function setQuickFilter(s: SelectionContext, filter: QuickFilter) {
   s.selection.quickFilter = filter;
   const visible = new Set(s.selection.visibleMessages.map((m) => m.id));
   s.selection.retain((id) => visible.has(id));
@@ -13,24 +27,24 @@ export function setQuickFilter(s: MailStore, filter: QuickFilter) {
   if (s.selection.cursorKey !== null && !visible.has(s.selection.cursorKey)) s.selection.cursorKey = null;
 }
 
-export function selectAllVisible(s: MailStore) {
+export function selectAllVisible(s: SelectionContext) {
   const ids = s.selection.visibleMessages.map((m) => m.id);
   s.selection.replace(ids);
   s.selection.selectionAnchor = ids[0] ?? null;
 }
 
-export function clearSelection(s: MailStore) {
+export function clearSelection(s: SelectionContext) {
   s.selection.replace([]);
   s.selection.selectionAnchor = null;
 }
 
-export function selectRow(s: MailStore, key: string, toggle: boolean, range: boolean) {
+export function selectRow(s: SelectionContext, key: string, toggle: boolean, range: boolean) {
   const next = selectInList(s.selection.visibleMessages.map((m) => m.id), s.selection.selected, s.selection.selectionAnchor, key, toggle, range, s.selection.visibleIndex);
   s.selection.replace(next.selected);
   s.selection.selectionAnchor = next.anchor;
 }
 
-export function clickRow(s: MailStore, key: string, toggle: boolean, range: boolean) {
+export function clickRow(s: SelectionContext, key: string, toggle: boolean, range: boolean) {
   if (toggle || range) {
     // Ctrl+click after opening a message selects both, as in desktop mail clients.
     const opened = s.reader.openKey;
@@ -44,7 +58,7 @@ export function clickRow(s: MailStore, key: string, toggle: boolean, range: bool
   void s.open(key);
 }
 
-export function moveCursor(s: MailStore, delta: number) {
+export function moveCursor(s: SelectionContext, delta: number) {
   const visible = s.selection.visibleMessages;
   if (!visible.length) return;
   const i = s.selection.cursorKey === null ? -1 : (s.selection.visibleIndex.get(s.selection.cursorKey) ?? -1);
@@ -57,7 +71,7 @@ export function moveCursor(s: MailStore, delta: number) {
  * Shift+Up/Down: moves the cursor and selects from the anchor to it, as Shift+click does. The range starts
  * at the anchor of an earlier click, else at the cursor row, else at the open message.
  */
-export function extendSelection(s: MailStore, delta: number) {
+export function extendSelection(s: SelectionContext, delta: number) {
   const start = s.selection.cursorKey ?? s.reader.openKey;
   if (start === null) {
     moveCursor(s, delta);
@@ -71,7 +85,7 @@ export function extendSelection(s: MailStore, delta: number) {
 }
 
 /** The single account all given rows belong to, or null (a row that is not live belongs to no action). */
-export function rowsAccount(s: MailStore, keys: string[]): string | null {
+export function rowsAccount(s: SelectionContext, keys: string[]): string | null {
   const accounts = new Set<string>();
   for (const key of keys) {
     const row = s.list.find(key);
@@ -85,19 +99,19 @@ export function rowsAccount(s: MailStore, keys: string[]): string | null {
  * Context menu on a row: acts on the selection when the row is part of it, else on that row.
  * `at` is where the pointer was; `null` anchors the menu to the row's element (the keyboard).
  */
-export function openMenu(s: MailStore, at: { x: number; y: number } | null, key: string) {
+export function openMenu(s: SelectionContext, at: { x: number; y: number } | null, key: string) {
   s.selection.cursorKey = key;
   if (!isActionable(s.list.find(key))) return; // display-only until the server list replaces it
   s.loadMissingFolders();
   s.ui.menu = { at, rows: actionRows(key, s.selection.selected) };
 }
 
-export function closeMenu(s: MailStore) {
+export function closeMenu(s: SelectionContext) {
   s.ui.menu = null;
 }
 
 /** The keyboard "Move to…": on the selection when there is one (as every keyboard action), else on the cursor row. */
-export function requestMoveMenu(s: MailStore) {
+export function requestMoveMenu(s: SelectionContext) {
   const cursor = s.selection.cursorKey;
   const anchor = s.selection.selected.size ? (cursor !== null && s.selection.selected.has(cursor) ? cursor : [...s.selection.selected][0]) : cursor;
   if (anchor !== null) openMenu(s, null, anchor);

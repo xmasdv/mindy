@@ -16,10 +16,10 @@ const account = { id: "a", email: "ada@example.com", username: "ada@example.com"
 beforeEach(() => {
   vi.restoreAllMocks();
   resetStore(mail);
-  mail.accounts = [account];
+  mail.accounts.items = [account];
   mail.list.unified = false;
   mail.list.current = { accountId: "a", folder: "INBOX" };
-  mail.folders = { a: [{ path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true }] };
+  mail.accounts.folders = { a: [{ path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true }] };
   mail.list.messages = [live("a", "INBOX", 1, 1, { subject: "Uno", seen: false }), live("a", "INBOX", 2, 1, { subject: "Dos", seen: true })];
   mail.list.total = 2;
 });
@@ -56,7 +56,7 @@ describe("the message list is a grid: rows with cells, the star in its own cell"
   });
 
   it("the aria-activedescendant names an id that exists even though the row id holds quotes and spaces", () => {
-    mail.folders = { a: [{ path: "Sent Items", name: "Sent Items", delimiter: "/", role: null, selectable: true }] };
+    mail.accounts.folders = { a: [{ path: "Sent Items", name: "Sent Items", delimiter: "/", role: null, selectable: true }] };
     mail.list.messages = [live("a", "Sent Items", 1, 1, { subject: "Uno" })];
     mail.selection.cursorKey = mail.list.messages[0].id;
     render(MessageList);

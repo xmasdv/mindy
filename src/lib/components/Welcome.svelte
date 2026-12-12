@@ -20,8 +20,8 @@
     <p>
       {tr("A fast, calm mail client that works directly with your mail server. Nothing is downloaded to this computer — your mail stays online.", "Un cliente de correo rápido y sencillo que se conecta directamente a tu servidor. No se descarga nada a esta computadora: tu correo permanece en línea.")}
     </p>
-    {#if mail.accountsError}
-      <div class="alert" role="alert"><Icon name="alert" /> <span>{mail.accountsError}</span></div>
+    {#if mail.accounts.error}
+      <div class="alert" role="alert"><Icon name="alert" /> <span>{mail.accounts.error}</span></div>
     {/if}
     <button class="btn primary" type="button" onclick={() => mail.ui.openAddAccount()}>
       <Icon name="plus" size={15} /> {tr("Add account", "Agregar cuenta")}

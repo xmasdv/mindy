@@ -13,7 +13,7 @@
   const spam = $derived(spamActions([...mail.selection.selected].map((r) => mail.roleOfRow(r))));
   // Folders of every account, grouped by account (a heading only when there are several).
   const moveItems = $derived.by((): MenuItem[] => {
-    const groups = moveGroups(mail.accounts, mail.folders);
+    const groups = moveGroups(mail.accounts.items, mail.accounts.folders);
     if (!groups.length) return [{ label: tr("Loading folders…", "Cargando carpetas…"), disabled: true, run: () => {} }];
     return groups.flatMap((g): MenuItem[] => [
       ...(groups.length > 1 ? [{ label: g.account, heading: true, run: () => {} }] : []),

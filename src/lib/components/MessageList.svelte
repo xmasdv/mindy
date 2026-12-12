@@ -107,7 +107,7 @@
   }
 
   function onWindowKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && (mail.ui.dragRows.length || mail.pointerArmed)) {
+    if (event.key === "Escape" && (mail.ui.dragRows.length || mail.ui.pointerArmed)) {
       event.preventDefault();
       event.stopPropagation();
       releaseCapture();
@@ -118,12 +118,12 @@
 
   const folder = $derived(mail.currentFolder);
   const accountLabel = (id: string | undefined) => {
-    const a = mail.accounts.find((x) => x.id === id);
+    const a = mail.accounts.find(id);
     return a ? a.email : "";
   };
   const chipLabel = (id: string) => {
-    const a = mail.accounts.find((x) => x.id === id);
-    return a ? accountChipLabel(a, mail.accounts) : "";
+    const a = mail.accounts.find(id);
+    return a ? accountChipLabel(a, mail.accounts.items) : "";
   };
   const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
   const compact = $derived(view.density === "compact");
@@ -140,7 +140,7 @@
     const allFlagged = messages.every((m) => m.flagged);
     const busy = mail.selection.batchBusy || mail.selection.specialBusy;
     // Folders of every account, grouped by account (a heading only when there are several).
-    const groups = moveGroups(mail.accounts, mail.folders);
+    const groups = moveGroups(mail.accounts.items, mail.accounts.folders);
     const targets: MenuItem[] = groups.flatMap((g): MenuItem[] => [
       ...(groups.length > 1 ? [{ label: g.account, heading: true, disabled: true }] : []),
       ...g.targets.map((t) => ({ label: t.label, icon: t.icon, run: () => void mail.moveSelected(t.accountId, t.path, rows) })),

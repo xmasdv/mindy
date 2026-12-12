@@ -21,7 +21,7 @@ const seed = (folderRole: FolderRole | null = null) => {
   mail.list.total = 4;
   const f: Folder[] = [{ path: "INBOX", name: "INBOX", delimiter: "/", role: folderRole, selectable: true }];
   const trash: Folder = { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true };
-  mail.folders = { a: [...f, trash], b: [...f, trash] };
+  mail.accounts.folders = { a: [...f, trash], b: [...f, trash] };
   vi.spyOn(mail, "refreshStatus").mockResolvedValue();
   vi.spyOn(toasts, "error").mockImplementation(() => 0);
   vi.spyOn(toasts, "success").mockImplementation(() => 0);

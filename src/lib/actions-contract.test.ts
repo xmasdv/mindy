@@ -27,7 +27,7 @@ beforeEach(() => {
   resetStore(mail);
   mail.list.unified = false;
   mail.list.current = { accountId: "a", folder: "INBOX" };
-  mail.folders = { a: folders(), b: folders() };
+  mail.accounts.folders = { a: folders(), b: folders() };
   mail.list.messages = [live("a", "INBOX", 1, 5, { seen: true }), live("a", "INBOX", 2, 5, { seen: false })];
   mail.list.total = 2;
   vi.spyOn(mail, "refreshStatus").mockResolvedValue();
@@ -102,7 +102,7 @@ describe("sending a reply stores \\Answered on the source only when the server d
   const send = (draft: ComposeDraft) => mail.send(draft, { to: ["x@y.test"], cc: [], bcc: [] }, { html: "<p>x</p>", text: "x", attachments: [], forward: null });
 
   beforeEach(() => {
-    mail.folders = { a: [...folders(), { path: "Sent", name: "Sent", delimiter: "/", role: "sent", selectable: true }] };
+    mail.accounts.folders = { a: [...folders(), { path: "Sent", name: "Sent", delimiter: "/", role: "sent", selectable: true }] };
   });
 
   it("passes the source ref, then marks the row when the answer is `stored`", async () => {

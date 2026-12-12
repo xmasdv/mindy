@@ -22,7 +22,7 @@ const detail = {
 } as unknown as MessageDetail;
 
 function openMessage() {
-  mail.accounts = [account];
+  mail.accounts.items = [account];
   mail.list.current = { accountId: "a", folder: "INBOX" };
   mail.list.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" })];
   mail.reader.openKey = rowKey(mail.list.messages[0]);
@@ -48,7 +48,7 @@ describe("integrated window chrome", () => {
   });
 
   it("the sidebar brand row, the list toolbar and the reader toolbar are drag regions; reader buttons are not", () => {
-    mail.accounts = [];
+    mail.accounts.items = [];
     const sidebar = render(Sidebar);
     expect(sidebar.container.querySelector(".brand")?.hasAttribute("data-tauri-drag-region")).toBe(true);
     sidebar.unmount();

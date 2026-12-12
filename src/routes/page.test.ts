@@ -19,7 +19,7 @@ describe("the page owns the one permanent-delete confirmation", () => {
     const user = userEvent.setup();
     mail.list.messages = [live("a", "Trash", 1, 1), live("a", "Trash", 2, 1)];
     render(Page);
-    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    mail.accounts.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     select(mail, mail.list.messages.map(rowKey));
     await mail.requestDelete();
     await tick();
@@ -35,7 +35,7 @@ describe("the page owns the one permanent-delete confirmation", () => {
     const user = userEvent.setup();
     mail.list.messages = [live("a", "Trash", 1, 1), live("a", "Trash", 2, 1), live("a", "Trash", 3, 1)];
     render(Page);
-    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    mail.accounts.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     select(mail, mail.list.messages.slice(0, 2).map(rowKey));
     mail.selection.cursorKey = null;
     mail.reader.openKey = null;
@@ -47,9 +47,9 @@ describe("the page owns the one permanent-delete confirmation", () => {
 
   it("keyboard shortcuts stay off while a Modal is open and come back when it closes", async () => {
     const user = userEvent.setup();
-    mail.accounts = [{ id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account];
+    mail.accounts.items = [{ id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account];
     mail.list.messages = [live("a", "Trash", 1, 1)];
-    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    mail.accounts.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     render(Page);
     select(mail, mail.list.messages.map(rowKey));
     await mail.requestDelete();

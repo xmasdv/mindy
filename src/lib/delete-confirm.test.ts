@@ -49,7 +49,7 @@ describe("a single permanent delete asks first", () => {
     mail.list.messages = [seen(live("a", "Trash", 1, 9)), seen(live("a", "Trash", 2, 9))];
     k = keysOf(mail.list.messages);
     mail.list.total = 2;
-    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    mail.accounts.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
     vi.spyOn(toasts, "success").mockImplementation(() => 0);
     vi.spyOn(toasts, "error").mockImplementation(() => 0);
@@ -88,9 +88,9 @@ describe("the backend decides when a delete is permanent", () => {
     k = keysOf(mail.list.messages);
     mail.list.total = 2;
     // No Trash known yet: the user is asked and picks the very folder the messages are in.
-    mail.folders = { a: [{ path: "Work", name: "Work", delimiter: "/", role: null, selectable: true }] };
+    mail.accounts.folders = { a: [{ path: "Work", name: "Work", delimiter: "/", role: null, selectable: true }] };
     vi.spyOn(mail, "ensureRole").mockImplementation(async () => {
-      mail.folders = { a: [{ path: "Work", name: "Work", delimiter: "/", role: "trash", selectable: true }] };
+      mail.accounts.folders = { a: [{ path: "Work", name: "Work", delimiter: "/", role: "trash", selectable: true }] };
       return true;
     });
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
@@ -211,7 +211,7 @@ describe("the ref is fixed before the first await", () => {
     [k4, k5] = keysOf(mail.list.messages);
     mail.list.total = 2;
     mail.list.listValidity = 7;
-    mail.folders = {
+    mail.accounts.folders = {
       a: [
         { path: "INBOX", name: "INBOX", delimiter: "/", role: null, selectable: true },
         { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true },
@@ -349,7 +349,7 @@ describe("unified views with rows of different generations", () => {
     resetStore(mail);
     mail.list.unified = true;
     mail.list.current = null;
-    mail.folders = {
+    mail.accounts.folders = {
       a: [
         { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true },
         { path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true },

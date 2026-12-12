@@ -43,7 +43,7 @@
     ];
   }
 
-  const folders = $derived(targetFolders(mail.folders[accountId]));
+  const folders = $derived(targetFolders(mail.accounts.folders[accountId]));
 
   async function load(id: string) {
     const mine = ++token;
@@ -54,7 +54,7 @@
     error = null;
     if (!id) return;
     loading = true;
-    if (!mail.folders[id]) void mail.loadFolders(id);
+    if (!mail.accounts.folders[id]) void mail.loadFolders(id);
     try {
       const list = await api.listRules(id);
       if (mine === token) {
@@ -69,7 +69,7 @@
   }
 
   onMount(() => {
-    if (mail.accounts[0]) void load(mail.accounts[0].id);
+    if (mail.accounts.items[0]) void load(mail.accounts.items[0].id);
   });
 
   async function guarded(work: () => Promise<void>) {
@@ -185,11 +185,11 @@
 </script>
 
 <div class="rules">
-  {#if mail.accounts.length}
-    {#if mail.accounts.length > 1}
+  {#if mail.accounts.items.length}
+    {#if mail.accounts.items.length > 1}
       <label class="field">
         <span class="field-label">{tr("Account", "Cuenta")}</span>
-        <ThemedSelect variant="field" label={tr("Rules account", "Cuenta de las reglas")} value={accountId} options={mail.accounts.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={(v) => void load(v)} />
+        <ThemedSelect variant="field" label={tr("Rules account", "Cuenta de las reglas")} value={accountId} options={mail.accounts.items.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={(v) => void load(v)} />
       </label>
     {/if}
 

@@ -72,7 +72,7 @@
   async function persist(): Promise<boolean> {
     const trimmed = name.trim();
     if (selectedId === null || !trimmed) return false;
-    const current = selectedId ? mail.signatures.find((s) => s.id === selectedId) : undefined;
+    const current = selectedId ? mail.prefs.signatures.find((s) => s.id === selectedId) : undefined;
     if (current && current.name === trimmed && current.html === html) return false;
     const sent = html;
     const saved = await mail.saveSignature({ id: selectedId, name: trimmed, html: sent }, [...failedImages]);
@@ -167,7 +167,7 @@
 <section class="signatures" aria-label={tr("Signatures", "Firmas")}>
   <SectionHeader title={tr("Signatures", "Firmas")}>
     {#snippet actions()}
-      <button type="button" class="btn quiet" disabled={optimizing || !mail.visibleSignatures.length} aria-describedby="optimize-hint" onclick={optimize}>{optimizing ? tr("Optimizing…", "Optimizando…") : tr("Optimize signatures", "Optimizar firmas")}</button>
+      <button type="button" class="btn quiet" disabled={optimizing || !mail.prefs.visibleSignatures.length} aria-describedby="optimize-hint" onclick={optimize}>{optimizing ? tr("Optimizing…", "Optimizando…") : tr("Optimize signatures", "Optimizar firmas")}</button>
       <button type="button" class="btn quiet" onclick={() => openSheet(null)}><Icon name="plus" size={14} /> {tr("New signature", "Nueva firma")}</button>
     {/snippet}
   </SectionHeader>
@@ -188,9 +188,9 @@
     <div class="alert" role="alert"><Icon name="alert" /> <span>{optimizeError}</span></div>
   {/if}
 
-  {#if mail.visibleSignatures.length}
+  {#if mail.prefs.visibleSignatures.length}
     <ul class="cards" aria-label={tr("Saved signatures", "Firmas guardadas")}>
-      {#each mail.visibleSignatures as s (s.id)}
+      {#each mail.prefs.visibleSignatures as s (s.id)}
         <li class="sig">
           <div class="sig-head">
             <button type="button" class="sig-name" onclick={() => openSheet(s)} title={tr("Edit", "Editar")}>{s.name}</button>
@@ -215,16 +215,16 @@
         <span role="columnheader">{tr("New messages", "Mensajes nuevos")}</span>
         <span role="columnheader">{tr("Replies and forwards", "Respuestas y reenvíos")}</span>
       </div>
-      {#each mail.accounts as account (account.id)}
+      {#each mail.accounts.items as account (account.id)}
         <div class="tr" role="row">
           <span class="who" role="cell" title={account.email}>{account.email}</span>
-          {#each [["new", mail.signatureDefaults, tr("New messages", "Mensajes nuevos")], ["reply", mail.signatureReplyDefaults, tr("Replies and forwards", "Respuestas y reenvíos")]] as const as [kind, map, label] (kind)}
+          {#each [["new", mail.prefs.signatureDefaults, tr("New messages", "Mensajes nuevos")], ["reply", mail.prefs.signatureReplyDefaults, tr("Replies and forwards", "Respuestas y reenvíos")]] as const as [kind, map, label] (kind)}
             <span role="cell">
               <ThemedSelect
                 variant="field"
                 label={`${label}: ${account.email}`}
                 value={map[account.id] ?? ""}
-                options={[{ value: "", label: tr("None", "Ninguna") }, ...mail.visibleSignatures.map((s) => ({ value: s.id, label: s.name }))]}
+                options={[{ value: "", label: tr("None", "Ninguna") }, ...mail.prefs.visibleSignatures.map((s) => ({ value: s.id, label: s.name }))]}
                 onchange={(v) => setDefault(account.id, v, kind)}
               />
             </span>

@@ -7,23 +7,39 @@ import { hasCriteria } from "../search-all";
 import { tr } from "#lib/locale.svelte";
 import { toasts } from "../toast.svelte";
 import { sameFolder, type ListRow, type SearchFilters, type SearchScope } from "../types";
-import type { MailStore, UnifiedView } from "../store.svelte";
+import type { AccountsStore } from "../stores/accounts.svelte";
+import type { ListStore, UnifiedView } from "../stores/list.svelte";
+import type { ReaderStore } from "../stores/reader.svelte";
+import type { SelectionStore } from "../stores/selection.svelte";
+import type { UiStore } from "../stores/ui.svelte";
 import { cancelGesture, checkGesture } from "./drag";
 import { byNewest, folderRows, indexRows, isActionable, reconcile, unifiedRows } from "./rows";
+import type { Addressed } from "./accounts";
+
+/** What the list flow reads and writes: the list, its selection, the open message, and the rows' accounts. */
+export interface ListContext {
+  readonly accounts: AccountsStore;
+  readonly list: ListStore;
+  readonly reader: ReaderStore;
+  readonly selection: SelectionStore;
+  readonly ui: UiStore;
+  refreshStatus(accountId: string, paths?: string[]): Promise<void>;
+  rememberRecipients(accountId: string, messages: Addressed[]): void;
+}
 
 /**
  * Replaces the list on screen. EVERY replacement goes through here: selection, anchor, cursor,
  * the open message, the context menu, the drag gesture and the pending delete prompt survive
  * only when their row (same ref) is still in the new list; anything else is dropped.
  */
-export function replaceRows(s: MailStore, next: ListRow[]) {
+export function replaceRows(s: ListContext, next: ListRow[]) {
   const kept = reconcile(s.list.messages, next);
   s.list.replace(next);
   s.selection.retain((id) => kept.has(id));
   if (s.selection.selectionAnchor !== null && !kept.has(s.selection.selectionAnchor)) s.selection.selectionAnchor = null;
   if (s.selection.cursorKey !== null && !kept.has(s.selection.cursorKey)) s.selection.cursorKey = null;
   // A message that is only a header-index row now (its account failed) must not stay readable.
-  if (s.reader.openKey !== null && !(kept.has(s.reader.openKey) && isActionable(s.list.find(s.reader.openKey)))) s.closeReader();
+  if (s.reader.openKey !== null && !(kept.has(s.reader.openKey) && isActionable(s.list.find(s.reader.openKey)))) s.reader.close();
   s.ui.dropMissingRows(kept);
   checkGesture(s, kept);
 }
@@ -42,11 +58,11 @@ function mergeFirstPage(old: ListRow[], fresh: ListRow[], complete: boolean): { 
   return { rows: [...fresh, ...kept].sort(byNewest), kept: kept.length };
 }
 
-export function resetList(s: MailStore) {
+export function resetList(s: ListContext) {
   s.list.navigate();
   s.selection.quickFilter = "all";
-  s.cancelPointerMove();
-  s.closeReader();
+  cancelGesture(s);
+  s.reader.close();
   replaceRows(s, []);
   s.list.total = 0;
   s.list.page = 0;
@@ -60,7 +76,7 @@ export function resetList(s: MailStore) {
 }
 
 /** Searches every account at once and shows the hits as the virtual "Search results" view. */
-export async function searchAll(s: MailStore, query: string, filters: SearchFilters, scope: SearchScope): Promise<void> {
+export async function searchAll(s: ListContext, query: string, filters: SearchFilters, scope: SearchScope): Promise<void> {
   const q = query.trim();
   if (!hasCriteria(q, filters)) return selectUnified(s, "all");
   s.list.unified = true;
@@ -73,7 +89,7 @@ export async function searchAll(s: MailStore, query: string, filters: SearchFilt
   await loadList(s);
 }
 
-export async function selectUnified(s: MailStore, view: UnifiedView = "all"): Promise<void> {
+export async function selectUnified(s: ListContext, view: UnifiedView = "all"): Promise<void> {
   if (view === "search") {
     const again = s.list.allSearch;
     if (again) return searchAll(s, again.query, again.filters, again.scope);
@@ -86,11 +102,11 @@ export async function selectUnified(s: MailStore, view: UnifiedView = "all"): Pr
   s.list.searchActive = false;
   s.list.searchQuery = "";
   resetList(s);
-  for (const account of s.accounts) void s.refreshStatus(account.id);
+  for (const account of s.accounts.items) void s.refreshStatus(account.id);
   await loadList(s, true);
 }
 
-export async function selectFolder(s: MailStore, accountId: string, folder: string) {
+export async function selectFolder(s: ListContext, accountId: string, folder: string) {
   s.list.unified = false;
   s.list.current = { accountId, folder };
   s.list.searchActive = false;
@@ -100,11 +116,11 @@ export async function selectFolder(s: MailStore, accountId: string, folder: stri
 }
 
 /** Whether cached rows may replace an empty list: the server has not answered, or it failed first. */
-function cacheMayShow(s: MailStore, token: number) {
+function cacheMayShow(s: ListContext, token: number) {
   return token === s.list.listToken && !s.list.messages.length && (s.list.listLoading || s.list.listError !== null);
 }
 
-function adoptCached(s: MailStore, rows: ListRow[]) {
+function adoptCached(s: ListContext, rows: ListRow[]) {
   replaceRows(s, rows);
   s.list.total = rows.length;
   s.list.page = 0;
@@ -116,7 +132,7 @@ function adoptCached(s: MailStore, rows: ListRow[]) {
 }
 
 /** Shows a folder's locally cached headers while the server answers (or after it failed first). */
-async function showCachedFolder(s: MailStore, token: number, accountId: string, folder: string) {
+async function showCachedFolder(s: ListContext, token: number, accountId: string, folder: string) {
   try {
     const rows = indexRows(await api.cachedMessages(accountId, folder), accountId, folder);
     if (!rows.length || !cacheMayShow(s, token)) return;
@@ -143,8 +159,8 @@ async function cachedInboxes(accountIds: string[], view: UnifiedView): Promise<L
   return rows;
 }
 
-async function showCachedUnified(s: MailStore, token: number) {
-  const rows = await cachedInboxes(s.accounts.map((a) => a.id), s.list.unifiedView);
+async function showCachedUnified(s: ListContext, token: number) {
+  const rows = await cachedInboxes(s.accounts.items.map((a) => a.id), s.list.unifiedView);
   if (!rows.length || !cacheMayShow(s, token)) return;
   adoptCached(s, rows.sort(byNewest).slice(0, PAGE_SIZE));
 }
@@ -154,7 +170,7 @@ function mixesGenerations(shown: ListRow[], fresh: ListRow[]): boolean {
   return fresh.some((f) => f.state === "live" && shown.some((m) => m.state === "live" && m.ref.accountId === f.ref.accountId && m.ref.folder === f.ref.folder && !sameFolder(m.ref, f.ref)));
 }
 
-async function loadUnified(s: MailStore, showCached = false, merge = false) {
+async function loadUnified(s: ListContext, showCached = false, merge = false) {
   const token = s.list.startLoad();
   s.list.listLoading = true;
   s.list.loadingMore = false;
@@ -194,12 +210,12 @@ async function loadUnified(s: MailStore, showCached = false, merge = false) {
 }
 
 /** A failed refresh keeps the cached list on screen (offline); otherwise it shows the error state. */
-function reportListError(s: MailStore, e: unknown) {
+function reportListError(s: ListContext, e: unknown) {
   if (s.list.displayOnly) s.list.syncError = userMessage(e);
   else s.list.listError = userMessage(e);
 }
 
-async function loadMoreUnified(s: MailStore) {
+async function loadMoreUnified(s: ListContext) {
   const cursor = s.list.unifiedCursor;
   if (!cursor || s.list.loadingMore || s.list.listLoading) return;
   const token = s.list.listToken;
@@ -232,7 +248,7 @@ async function loadMoreUnified(s: MailStore) {
 }
 
 /** `merge`: a background refresh that keeps the pages loaded after the first (see mergeFirstPage). */
-export async function loadList(s: MailStore, showCached = false, merge = false) {
+export async function loadList(s: ListContext, showCached = false, merge = false) {
   if (s.list.unified) return loadUnified(s, showCached, merge);
   const loc = s.list.current;
   if (!loc) return;
@@ -264,7 +280,7 @@ export async function loadList(s: MailStore, showCached = false, merge = false) 
   }
 }
 
-export async function loadMore(s: MailStore) {
+export async function loadMore(s: ListContext) {
   if (s.list.unified) return loadMoreUnified(s);
   const loc = s.list.current;
   if (!loc || s.list.loadingMore || s.list.listLoading || !s.list.hasMore || s.list.displayOnly) return;
@@ -296,12 +312,12 @@ export async function loadMore(s: MailStore) {
   }
 }
 
-export async function refresh(s: MailStore) {
+export async function refresh(s: ListContext) {
   if (s.list.searchActive && !s.list.unified) await search(s, s.list.searchQuery);
   else await loadList(s);
 }
 
-export async function search(s: MailStore, query: string) {
+export async function search(s: ListContext, query: string) {
   const loc = s.list.current;
   const q = query.trim();
   if (!loc) return;
@@ -330,7 +346,7 @@ export async function search(s: MailStore, query: string) {
   }
 }
 
-export async function clearSearch(s: MailStore) {
+export async function clearSearch(s: ListContext) {
   if (s.list.unified && s.list.unifiedView === "search") return selectUnified(s, "all");
   if (!s.list.searchActive) {
     s.list.searchQuery = "";

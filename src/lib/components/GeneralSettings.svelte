@@ -54,7 +54,7 @@
     <Switch checked={settings?.keepInTray ?? true} disabled={!settings || busy} onchange={(v) => change("keepInTray", v, api.setKeepInTray)} />
   </Row>
   <Row interactive label={tr("Show counter on the taskbar", "Mostrar contador en la barra de tareas")} hint={tr("Shows the total unread count as a badge on Mindy's taskbar icon.", "Muestra el total de no leídos como una insignia en el icono de Mindy en la barra de tareas.")}>
-    <Switch checked={mail.taskbarBadge} onchange={(v) => mail.setTaskbarBadge(v)} />
+    <Switch checked={mail.prefs.taskbarBadge} onchange={(v) => mail.setTaskbarBadge(v)} />
   </Row>
   <Row label={tr("Keyboard", "Teclado")} hint={keyboardHint}>
     <ThemedSelect

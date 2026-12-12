@@ -24,7 +24,7 @@ describe("cached bodies and Junk", () => {
     resetStore(mail);
     mail.list.messages = [live("a", "Spam", 1, 7, { seen: true })];
     key = rowKey(mail.list.messages[0]);
-    mail.folders = { a: folders(null) };
+    mail.accounts.folders = { a: folders(null) };
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
   });
 
@@ -32,7 +32,7 @@ describe("cached bodies and Junk", () => {
 
   it("an image-enabled cached body is refetched once the folder resolves to Junk", async () => {
     cache().set(refKey(SPAM), detail("shown", IMG));
-    mail.folders = { a: folders("junk") };
+    mail.accounts.folders = { a: folders("junk") };
     const get = vi.spyOn(api, "getMessage").mockResolvedValue(detail("blocked", "<p>x</p>"));
     await mail.open(key);
     expect(get).toHaveBeenCalledTimes(1);

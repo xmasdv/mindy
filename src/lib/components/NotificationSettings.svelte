@@ -22,19 +22,19 @@
 
 <Card>
   <Row interactive label={tr("Desktop notifications", "Notificaciones de escritorio")} hint={tr("Show an alert when new mail arrives. Same switch as in the sidebar.", "Muestra un aviso cuando llega correo nuevo. Es el mismo interruptor de la barra lateral.")}>
-    <Switch checked={mail.notificationsEnabled} onchange={(v) => mail.setNotifications(v)} />
+    <Switch checked={mail.prefs.notificationsEnabled} onchange={(v) => mail.setNotifications(v)} />
   </Row>
   <Row interactive label={tr("Play sound", "Reproducir sonido")} hint={tr("Play the default Windows notification sound with each alert. Off shows a silent alert.", "Reproduce el sonido de notificación predeterminado de Windows con cada aviso. Desactivado, el aviso es silencioso.")}>
-    <Switch checked={mail.notificationSound} onchange={(v) => mail.setNotificationSound(v)} />
+    <Switch checked={mail.prefs.notificationSound} onchange={(v) => mail.setNotificationSound(v)} />
   </Row>
   <Row label={tr("Test notification", "Notificación de prueba")} hint={tr("Shows a native Windows test alert to check that notifications work.", "Muestra un aviso de prueba de Windows para comprobar que las notificaciones funcionan.")}>
     <button class="btn" type="button" onclick={testNotification}>{tr("Send test notification", "Enviar notificación de prueba")}</button>
   </Row>
 </Card>
 
-{#if mail.accounts.length}
+{#if mail.accounts.items.length}
   <Card title={tr("Check for new mail", "Buscar correo nuevo")}>
-    {#each mail.accounts as account (account.id)}
+    {#each mail.accounts.items as account (account.id)}
       <Row label={account.displayName || account.email} hint={account.displayName ? account.email : undefined}>
         <ThemedSelect
           variant="field"
