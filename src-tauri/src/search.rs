@@ -132,10 +132,8 @@ pub struct FolderHits {
     /// Matches on the server (more than `messages` when capped).
     pub found: u32,
     pub messages: Vec<MessageSummary>,
-    /// True when the search stopped at the result or server-scan cap.
-    pub capped: bool,
-    /// Number of newest messages scanned in this folder.
-    pub scanned: u32,
+    /// Whether the entire folder was scanned (`false` when stopped at the window or scan cap).
+    pub complete: bool,
 }
 
 /// Merges every folder's hits newest first, keeping at most `limit`.
@@ -213,8 +211,7 @@ mod tests {
             uid_validity: Some(validity),
             found: len,
             messages,
-            capped: false,
-            scanned: len,
+            complete: true,
         }
     }
 
