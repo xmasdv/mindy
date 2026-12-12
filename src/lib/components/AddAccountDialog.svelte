@@ -2,7 +2,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import { tr } from "#lib/locale.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
-  import { api } from "#lib/api";
+  import { api, openExternal } from "#lib/api";
   import { userMessage } from "#lib/errors";
   import { isValidEmail } from "#lib/format";
   import { mail } from "#lib/store.svelte";
@@ -12,13 +12,31 @@
   import Modal from "./Modal.svelte";
 
   type PresetId = "gmail" | "icloud" | "yahoo" | "fastmail" | "custom";
+  /** English, Spanish. */
+  type Text = [string, string];
+  interface HelpStep {
+    text: Text;
+    link?: { label: Text; url: string };
+  }
+  /** How to get an app password: a plain explanation, the provider's page and the steps there. */
+  interface AppPasswordHelp {
+    /** Who issues the password: the company, not the mail service. */
+    site: string;
+    intro: Text;
+    url: string;
+    steps: HelpStep[];
+  }
   interface Preset {
     id: PresetId;
     label: string;
     imap: [string, number, Security];
     smtp: [string, number, Security];
-    appPassword?: string;
+    appPassword?: AppPasswordHelp;
   }
+
+  const PASTE_STEP: HelpStep = {
+    text: ["Copy the password it shows and paste it in Password above.", "Copia la contraseña que aparece y pégala arriba, en Contraseña."],
+  };
 
   const PRESETS: Preset[] = [
     {
@@ -26,28 +44,83 @@
       label: "Gmail",
       imap: ["imap.gmail.com", 993, "tls"],
       smtp: ["smtp.gmail.com", 465, "tls"],
-      appPassword: "Gmail requires an app password (Google Account → Security → App passwords) when 2-Step Verification is on.",
+      appPassword: {
+        intro: [
+          "Gmail does not accept your usual password here: you need an app password, a code Google creates just for Mindy. It requires 2-Step Verification.",
+          "Gmail no acepta aquí tu contraseña habitual: necesitas una contraseña de aplicación, un código que Google crea solo para Mindy. Requiere la verificación en dos pasos.",
+        ],
+        site: "Google",
+        url: "https://myaccount.google.com/apppasswords",
+        steps: [
+          { text: ["Open Google's app passwords page with the button above and sign in.", "Abre la página de contraseñas de aplicación de Google con el botón de arriba e inicia sesión."] },
+          {
+            text: ["If it says the setting is not available, turn on 2-Step Verification first, then come back.", "Si dice que la opción no está disponible, primero activa la verificación en dos pasos y vuelve."],
+            link: { label: ["Turn on 2-Step Verification", "Activar la verificación en dos pasos"], url: "https://myaccount.google.com/signinoptions/twosv" },
+          },
+          { text: ["Type a name such as “Mindy” and click Create.", "Escribe un nombre, por ejemplo «Mindy», y pulsa Crear."] },
+          { text: ["Copy the 16-letter code without the spaces and paste it in Password above.", "Copia el código de 16 letras sin los espacios y pégalo arriba, en Contraseña."] },
+        ],
+      },
     },
     {
       id: "icloud",
       label: "iCloud",
       imap: ["imap.mail.me.com", 993, "tls"],
       smtp: ["smtp.mail.me.com", 587, "starttls"],
-      appPassword: "iCloud requires an app-specific password from account.apple.com.",
+      appPassword: {
+        intro: [
+          "iCloud does not accept your Apple Account password here: you need an app password (Apple calls it an app-specific password).",
+          "iCloud no acepta aquí la contraseña de tu cuenta de Apple: necesitas una contraseña de aplicación (Apple la llama contraseña específica de app).",
+        ],
+        site: "Apple",
+        url: "https://account.apple.com/",
+        steps: [
+          { text: ["Open your Apple Account page with the button above and sign in.", "Abre la página de tu cuenta de Apple con el botón de arriba e inicia sesión."] },
+          { text: ["Go to Sign-In and Security → App-Specific Passwords.", "Ve a Inicio de sesión y seguridad → Contraseñas específicas de app."] },
+          { text: ["Generate a password and name it “Mindy”.", "Genera una contraseña y llámala «Mindy»."] },
+          PASTE_STEP,
+        ],
+      },
     },
     {
       id: "yahoo",
       label: "Yahoo",
       imap: ["imap.mail.yahoo.com", 993, "tls"],
       smtp: ["smtp.mail.yahoo.com", 465, "tls"],
-      appPassword: "Yahoo requires an app password from Account security settings.",
+      appPassword: {
+        intro: [
+          "Yahoo does not accept your usual password here: you need an app password, a code Yahoo creates just for Mindy.",
+          "Yahoo no acepta aquí tu contraseña habitual: necesitas una contraseña de aplicación, un código que Yahoo crea solo para Mindy.",
+        ],
+        site: "Yahoo",
+        url: "https://login.yahoo.com/myaccount/security",
+        steps: [
+          { text: ["Open Yahoo's account security page with the button above and sign in.", "Abre la página de seguridad de tu cuenta de Yahoo con el botón de arriba e inicia sesión."] },
+          { text: ["Choose Generate app password (or App passwords).", "Elige Generar contraseña de aplicación (o Contraseñas de aplicación)."] },
+          { text: ["Name it “Mindy” and click Generate.", "Llámala «Mindy» y pulsa Generar."] },
+          PASTE_STEP,
+        ],
+      },
     },
     {
       id: "fastmail",
       label: "Fastmail",
       imap: ["imap.fastmail.com", 993, "tls"],
       smtp: ["smtp.fastmail.com", 465, "tls"],
-      appPassword: "Fastmail requires an app password from Settings → Privacy & Security.",
+      appPassword: {
+        intro: [
+          "Fastmail does not accept your usual password here: you need an app password with mail access.",
+          "Fastmail no acepta aquí tu contraseña habitual: necesitas una contraseña de aplicación con acceso al correo.",
+        ],
+        site: "Fastmail",
+        url: "https://app.fastmail.com/settings/security",
+        steps: [
+          { text: ["Open Fastmail's Privacy & Security settings with the button above and sign in.", "Abre la configuración de Privacidad y seguridad de Fastmail con el botón de arriba e inicia sesión."] },
+          { text: ["Under App passwords, choose New app password.", "En Contraseñas de aplicación, elige Nueva contraseña de aplicación."] },
+          { text: ["Give it mail access (IMAP and SMTP) and name it “Mindy”.", "Dale acceso al correo (IMAP y SMTP) y llámala «Mindy»."] },
+          PASTE_STEP,
+        ],
+      },
     },
     { id: "custom", label: "Custom", imap: ["", 993, "tls"], smtp: ["", 465, "tls"] },
   ];
@@ -402,12 +475,32 @@
           {#if attempted && errors.password}<span class="field-error"><Icon name="alert" size={14} />{errors.password}</span>{/if}
           <span id="acc-password-hint" class="hint">
             {#if preset.appPassword}
-              {tr(preset.appPassword, ({ gmail: "Gmail requiere una contraseña de aplicación (Cuenta de Google → Seguridad → Contraseñas de aplicaciones) si está activada la verificación en dos pasos.", icloud: "iCloud requiere una contraseña específica de aplicación de account.apple.com.", yahoo: "Yahoo requiere una contraseña de aplicación desde la configuración de seguridad de la cuenta.", fastmail: "Fastmail requiere una contraseña de aplicación desde Configuración → Privacidad y seguridad.", custom: "" })[presetId])}
+              {tr(...preset.appPassword.intro)}
             {:else}
               {tr("Gmail, iCloud and Yahoo need an app password instead of your normal password.", "Gmail, iCloud y Yahoo requieren una contraseña de aplicación en lugar de tu contraseña habitual.")}
             {/if}
             {tr("Stored in your system keychain.", "Se guarda en el llavero del sistema.")}
           </span>
+          {#if preset.appPassword}
+            {@const help = preset.appPassword}
+            <button type="button" class="linklike help-link" onclick={() => void openExternal(help.url)}>
+              {tr(`Create an app password at ${help.site}`, `Crear una contraseña de aplicación en ${help.site}`)}
+            </button>
+            <details class="help">
+              <summary>{tr("How do I get one?", "¿Cómo la obtengo?")}</summary>
+              <ol>
+                {#each help.steps as step, i (i)}
+                  <li>
+                    {tr(...step.text)}
+                    {#if step.link}
+                      {@const link = step.link}
+                      <button type="button" class="linklike" onclick={() => void openExternal(link.url)}>{tr(...link.label)}</button>
+                    {/if}
+                  </li>
+                {/each}
+              </ol>
+            </details>
+          {/if}
         </div>
 
         <details class="advanced" bind:open={advanced}>
@@ -610,6 +703,29 @@
     text-decoration: underline;
     cursor: pointer;
     font: inherit;
+  }
+  .help-link {
+    align-self: flex-start;
+  }
+  .help {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+  }
+  .help summary {
+    padding: var(--space-1) var(--space-3);
+    cursor: default;
+    user-select: none;
+    border-radius: var(--radius-md);
+  }
+  .help summary:hover {
+    background: var(--action-quiet-hover);
+  }
+  .help ol {
+    margin: 0;
+    padding: 0 var(--space-3) var(--space-2) calc(var(--space-3) + 1.2em);
+    display: grid;
+    gap: var(--space-1);
   }
   .lock {
     flex: 1;
