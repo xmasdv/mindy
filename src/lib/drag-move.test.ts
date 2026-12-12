@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { dragBadgeText, dropTargetAt, movePath } from "./drag-move";
+import { currentLocale, setLocale } from "./locale.svelte";
+
+const initialLocale = currentLocale();
+afterEach(() => setLocale(initialLocale));
 
 const fake = (dataset: Record<string, string> | null) => ({
   closest: () => (dataset ? { dataset } : null),
@@ -18,9 +22,11 @@ describe("drag-move helpers", () => {
     expect(movePath("a", "b")).toBe("cross-account");
   });
   it("words the badge in both languages", () => {
-    expect(dragBadgeText(1, false)).toBe("Move 1 email");
-    expect(dragBadgeText(3, false)).toBe("Move 3 emails");
-    expect(dragBadgeText(1, true)).toBe("Mover 1 correo");
-    expect(dragBadgeText(3, true)).toBe("Mover 3 correos");
+    setLocale("en");
+    expect(dragBadgeText(1)).toBe("Move 1 email");
+    expect(dragBadgeText(3)).toBe("Move 3 emails");
+    setLocale("es-419");
+    expect(dragBadgeText(1)).toBe("Mover 1 correo");
+    expect(dragBadgeText(3)).toBe("Mover 3 correos");
   });
 });
