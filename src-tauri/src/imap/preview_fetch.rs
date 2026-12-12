@@ -2,7 +2,6 @@
 
 use async_imap::Session;
 
-use super::bound::uid_fetch_all;
 use super::{Stream, uid_set};
 use crate::error::{AppError, AppResult};
 use crate::model::MessageSummary;
@@ -62,6 +61,48 @@ pub(super) fn part_node(
     }
 }
 
+/// Runs `UID FETCH <set> <query>` and reads until the server's tagged
+/// completion, feeding each untagged `FETCH` attribute list to `on_fetch`.
+/// Unlike `async_imap::Session::uid_fetch`, an unexpected EOF always returns
+/// [`AppError::Network`] and a tagged `NO`/`BAD` returns [`AppError::Imap`].
+async fn uid_fetch_checked<S: Stream>(
+    session: &mut Session<S>,
+    set: &str,
+    query: &str,
+    mut on_fetch: impl FnMut(&[async_imap::imap_proto::AttributeValue<'_>]),
+) -> AppResult<()> {
+    use async_imap::imap_proto::{Response, Status};
+    let tag = session
+        .run_command(&format!("UID FETCH {set} {query}"))
+        .await?;
+    loop {
+        let response = session
+            .read_response()
+            .await?
+            .ok_or_else(AppError::closed)?;
+        match response.parsed() {
+            Response::Fetch(_, attrs) => on_fetch(attrs),
+            Response::Done {
+                tag: done,
+                status,
+                outcome,
+            } if *done == tag => {
+                return match status {
+                    Status::Ok => Ok(()),
+                    _ => Err(AppError::Imap(
+                        outcome
+                            .information
+                            .as_deref()
+                            .unwrap_or("UID FETCH refused")
+                            .to_owned(),
+                    )),
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Fetches `BODY.PEEK[section]<0.limit>` for each `(uid, candidate)`, one
 /// FETCH per distinct section (messages sharing a section are batched).
 /// Returns the slice read for every UID the server answered.
@@ -70,7 +111,7 @@ async fn fetch_part_slices<S: Stream>(
     wanted: &[(u32, &crate::preview::Candidate)],
     limit: u32,
 ) -> AppResult<std::collections::HashMap<u32, Vec<u8>>> {
-    use async_imap::imap_proto::SectionPath;
+    use async_imap::imap_proto::{AttributeValue, SectionPath};
     let mut groups: std::collections::BTreeMap<String, Vec<u32>> =
         std::collections::BTreeMap::new();
     for (uid, c) in wanted {
@@ -84,14 +125,34 @@ async fn fetch_part_slices<S: Stream>(
             None,
         );
         let query = format!("(UID BODY.PEEK[{section}]<0.{limit}>)");
+        let mut section_rows = Vec::new();
         // A refused FETCH leaves this section unknown; a broken connection is an error.
-        let Some(fetches) = unless_refused(uid_fetch_all(session, &set, &query).await)? else {
+        let Some(()) = unless_refused(
+            uid_fetch_checked(session, &set, &query, |attrs| {
+                let mut uid = None;
+                let mut data: Option<Vec<u8>> = None;
+                for attr in attrs {
+                    match attr {
+                        AttributeValue::Uid(u) => uid = Some(*u),
+                        AttributeValue::BodySection {
+                            section: Some(sec),
+                            data: Some(bytes),
+                            ..
+                        } if *sec == path => data = Some(bytes.to_vec()),
+                        _ => {}
+                    }
+                }
+                if let Some(uid) = uid {
+                    section_rows.push((uid, data.unwrap_or_default()));
+                }
+            })
+            .await,
+        )?
+        else {
             continue;
         };
-        for fetch in &fetches {
-            if let Some(uid) = fetch.uid {
-                out.insert(uid, fetch.section(&path).unwrap_or_default().to_vec());
-            }
+        for (uid, bytes) in section_rows {
+            out.insert(uid, bytes);
         }
     }
     Ok(out)
@@ -121,21 +182,35 @@ pub(super) async fn attach_previews<S: Stream>(
     messages: &mut [MessageSummary],
 ) -> AppResult<()> {
     use crate::preview::{Candidate, PART_SLICE_BYTES, PART_SLICE_RETRY_BYTES, preview_from_slice};
+    use async_imap::imap_proto::AttributeValue;
     if messages.is_empty() {
         return Ok(());
     }
     let uids: Vec<u32> = messages.iter().map(|m| m.uid).collect();
     let set = uid_set(&uids)?;
-    let Some(fetches) = unless_refused(uid_fetch_all(session, &set, "(UID BODYSTRUCTURE)").await)?
+    let mut plan: std::collections::HashMap<u32, Vec<Candidate>> = std::collections::HashMap::new();
+    let Some(()) = unless_refused(
+        uid_fetch_checked(session, &set, "(UID BODYSTRUCTURE)", |attrs| {
+            let mut uid = None;
+            let mut candidates = None;
+            for attr in attrs {
+                match attr {
+                    AttributeValue::Uid(u) => uid = Some(*u),
+                    AttributeValue::BodyStructure(bs) => {
+                        candidates = Some(crate::preview::candidates(&part_node(bs)));
+                    }
+                    _ => {}
+                }
+            }
+            if let (Some(uid), Some(candidates)) = (uid, candidates) {
+                plan.insert(uid, candidates);
+            }
+        })
+        .await,
+    )?
     else {
         return Ok(());
     };
-    let mut plan: std::collections::HashMap<u32, Vec<Candidate>> = std::collections::HashMap::new();
-    for fetch in &fetches {
-        if let (Some(uid), Some(bs)) = (fetch.uid, fetch.bodystructure()) {
-            plan.insert(uid, crate::preview::candidates(&part_node(bs)));
-        }
-    }
 
     // Messages with no safe text part are settled now; the others once a slice answers.
     let mut result: std::collections::HashMap<u32, String> = plan

@@ -438,9 +438,10 @@ impl CacheStore {
         self.inner.cap
     }
 
-    /// A sync handle for an account, or `None` while the index is off.
+    /// A sync handle for an account, or `None` while the index is off or the
+    /// account was removed.
     pub fn handle(&self, account_id: &str) -> Option<CacheSync> {
-        self.enabled().then(|| CacheSync {
+        (self.enabled() && !self.is_removed(account_id)).then(|| CacheSync {
             store: self.clone(),
             account_id: account_id.to_string(),
         })
@@ -636,7 +637,7 @@ impl CacheStore {
     /// discards the stale rows (they are rebuilt from the server).
     pub fn folder(&self, account_id: &str, folder: &str, uid_validity: u32) -> Option<FolderIndex> {
         let _guard = self.guard();
-        if !self.active() {
+        if !self.active() || self.is_removed(account_id) {
             return None;
         }
         let mut data = self.read_logged(account_id)?;
@@ -661,7 +662,7 @@ impl CacheStore {
     /// when the index is off or the folder was never cached.
     pub fn snapshot(&self, account_id: &str, folder: &str) -> Option<CachedPage> {
         let _guard = self.guard();
-        if !self.active() {
+        if !self.active() || self.is_removed(account_id) {
             return None;
         }
         let data = self.read_logged(account_id)?;
@@ -1164,6 +1165,40 @@ mod tests {
             .set_flag(&fr("acc-1", 1), &[1], MessageFlag::Seen, true)
             .unwrap();
         assert!(!file(&dir, "acc-1").exists());
+    }
+
+    #[test]
+    fn a_removed_account_is_never_served_even_if_its_file_remains_on_disk() {
+        let dir = TempDir::new();
+        let store = CacheStore::new(&dir.0, keys(7));
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1]))
+            .unwrap();
+        store
+            .store_folder("acc-2", "INBOX", index(1, &[2]))
+            .unwrap();
+        let saved = std::fs::read(file(&dir, "acc-1")).unwrap();
+
+        store.remove_account("acc-1").unwrap();
+        // Simulate a file that could not be deleted (e.g. locked on Windows).
+        std::fs::write(file(&dir, "acc-1"), &saved).unwrap();
+
+        assert!(store.handle("acc-1").is_none());
+        assert_eq!(store.folder("acc-1", "INBOX", 1), None);
+        assert_eq!(store.snapshot("acc-1", "INBOX"), None);
+
+        store
+            .store_folder("acc-1", "INBOX", index(1, &[1, 2]))
+            .unwrap();
+        store
+            .set_flag(&fr("acc-1", 1), &[1], MessageFlag::Seen, true)
+            .unwrap();
+        assert_eq!(std::fs::read(file(&dir, "acc-1")).unwrap(), saved);
+
+        // Other accounts remain readable and writable.
+        assert!(store.handle("acc-2").is_some());
+        assert!(store.folder("acc-2", "INBOX", 1).is_some());
+        assert!(store.snapshot("acc-2", "INBOX").is_some());
     }
 
     #[test]

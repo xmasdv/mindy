@@ -30,7 +30,7 @@ pub async fn list_folders(
         })
         .await?;
     // What reading a message later judges its folder by (Junk or not).
-    state.remember_folders(&account_id, &folders);
+    state.remember_folders(&account_id, &folders).await;
     Ok(folders)
 }
 

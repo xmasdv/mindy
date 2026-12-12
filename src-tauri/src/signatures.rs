@@ -984,34 +984,7 @@ mod tests {
 
     /// One-image HTTP server; returns its address and how many requests it served.
     async fn serve_png(png: Vec<u8>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-        use std::sync::atomic::Ordering;
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        Loopback::allow(listener.local_addr().unwrap().port());
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counter = hits.clone();
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    return;
-                };
-                let (png, counter) = (png.clone(), counter.clone());
-                tokio::spawn(async move {
-                    let mut buf = [0u8; 2048];
-                    let _ = socket.read(&mut buf).await;
-                    counter.fetch_add(1, Ordering::SeqCst);
-                    let head = format!(
-                        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
-                        png.len()
-                    );
-                    let _ = socket.write_all(head.as_bytes()).await;
-                    let _ = socket.write_all(&png).await;
-                    let _ = socket.shutdown().await;
-                });
-            }
-        });
-        (base, hits)
+        crate::test_support::fake_http::serve_any("image/png", png).await
     }
 
     fn tiny_png() -> Vec<u8> {

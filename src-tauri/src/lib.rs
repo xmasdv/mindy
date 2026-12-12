@@ -33,6 +33,8 @@ pub mod smtp;
 pub mod state;
 pub mod store;
 pub mod taskbar_badge;
+#[cfg(test)]
+pub(crate) mod test_support;
 mod tls;
 pub mod trusted;
 #[cfg(test)]
@@ -288,27 +290,6 @@ pub fn run() {
                 attachment_open::clean(&attachment_open::open_root());
             }
         });
-}
-
-/// Shared fixtures for the unit tests (one scratch directory type instead of one per module).
-#[cfg(test)]
-pub(crate) mod test_support {
-    /// A fresh directory under the system temp dir, removed when dropped.
-    pub struct TempDir(pub std::path::PathBuf);
-
-    impl TempDir {
-        pub fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 }
 
 #[cfg(test)]

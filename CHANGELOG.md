@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Internal: the open dialogs, row menu, delete prompt and drag feedback live in one UI store, and the composer state in its own store; components no longer write mail state fields directly (first step of #121).
 - Internal: the open message, its body cache and the trusted senders live in a reader store, and the reader and the mail actions no longer import each other (second step of #121).
 - Internal: the list on screen and its loading state live in a list store, and the selection, cursor and quick filter in a selection store; the redundant list counters are kept apart and documented, with no change to behaviour (third step of #121).
+- Consolidated Rust test fake IMAP/HTTP servers and fixture builders into `crate::test_support` and added missing tests for SMTP error mapping, preview network-error propagation vs server refusals, and end-to-end watcher `authserv-id` learning.
 - Generated TypeScript IPC payload types directly from Rust using `ts-rs` and verified them against the backend in `cargo test`.
 - Split the IMAP engine into focused modules, made all session helpers generic over `imap::Stream`, and avoided selecting a folder twice when reporting spam.
 - Settings sections share one heading style with their actions beside it, the Keyboard row includes its “Press ? to see the active list” help, Optimize signatures says what it does, and Accounts, Appearance and About have fitting icons.
@@ -27,6 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A connection drop while removing the previous copy of a saved draft now retries cleanup on a fresh session and always returns the newly saved draft instead of causing a duplicate on retry.
+- Removing an account now immediately clears its in-memory notification targets, rule run locks, and folder cache, and prevents removed-account header-index reads even when deleting the cache file is deferred until the next start.
 - Removing an account while a reply was open inline no longer leaves the inline composer flag set without a draft.
 - The theme swatches in Settings → Appearance are now miniature windows in each theme's own colours, so Light and Brisa no longer look the same.
 - Desktop notifications showed an empty square next to “Mindy” in their header; they now show the Mindy symbol, with a navy M in the light Windows theme and a white M in the dark one, and switch when the Windows theme changes.
