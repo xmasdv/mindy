@@ -15,6 +15,7 @@
         "title": "Mindy",
         "visible": false,
         "decorations": false,
+        "transparent": true,
         "resizable": true,
         "dragDropEnabled": true,
         "width": 1280,

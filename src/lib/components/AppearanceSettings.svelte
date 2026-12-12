@@ -12,7 +12,14 @@
   interface Swatch { scheme: Scheme; palette: string }
   const options = $derived<{ value: ThemePref; label: string; swatches: Swatch[] }[]>([
     { value: "system", label: tr(SYSTEM_LABEL.en, SYSTEM_LABEL.es), swatches: [{ scheme: "light", palette: "light" }, { scheme: "dark", palette: "dark" }] },
-    ...THEMES.map((t) => ({ value: t.id as ThemePref, label: tr(t.label.en, t.label.es), swatches: [{ scheme: t.scheme, palette: t.id }] })),
+    ...THEMES.map((t) => ({
+      value: t.id as ThemePref,
+      label: tr(t.label.en, t.label.es),
+      swatches:
+        t.scheme === "system"
+          ? ([{ scheme: "light", palette: t.id }, { scheme: "dark", palette: t.id }] as Swatch[])
+          : [{ scheme: t.scheme, palette: t.id }],
+    })),
   ]);
 </script>
 
@@ -23,7 +30,7 @@
         <label class={["card", theme.pref === o.value && "selected"]}>
           <input type="radio" name="theme" value={o.value} checked={theme.pref === o.value} onchange={() => theme.set(o.value)} />
           <span class="sw" aria-hidden="true">
-            {#each o.swatches as s (s.palette)}
+            {#each o.swatches as s (`${s.palette}-${s.scheme}`)}
               <!-- A miniature window in the theme's own tokens: sidebar, content with text lines, primary action. -->
               <span class="half" data-theme={s.scheme} data-palette={s.palette}>
                 <span class="mini-side"></span>

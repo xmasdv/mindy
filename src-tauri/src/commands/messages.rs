@@ -24,8 +24,7 @@ struct Fetched {
     total: u32,
     uid_validity: Option<u32>,
     messages: Vec<MessageSummary>,
-    capped: bool,
-    scanned: u32,
+    complete: bool,
 }
 
 /// What a fan-out over accounts produced: the pages that answered, the
@@ -34,8 +33,7 @@ struct Collected {
     pages: Vec<AccountPage>,
     failures: Vec<UnifiedFailure>,
     total: u32,
-    capped: bool,
-    scanned: u32,
+    complete: bool,
 }
 
 /// The one way every unified view turns per-account outcomes into pages and failures.
@@ -44,15 +42,13 @@ fn collect_pages(results: Vec<(String, AppResult<Fetched>)>) -> Collected {
         pages: Vec::new(),
         failures: Vec::new(),
         total: 0,
-        capped: false,
-        scanned: 0,
+        complete: true,
     };
     for (account_id, fetched) in results {
         match fetched {
             Ok(f) => {
                 out.total = out.total.saturating_add(f.total);
-                out.capped |= f.capped;
-                out.scanned = out.scanned.saturating_add(f.scanned);
+                out.complete &= f.complete;
                 out.pages.push(AccountPage {
                     account_id,
                     offset: f.offset,
@@ -150,8 +146,7 @@ pub async fn list_unified_inbox(
                 total: slice.exists,
                 uid_validity: slice.uid_validity,
                 messages: slice.messages,
-                capped: false,
-                scanned: 0,
+                complete: true,
             })
         }
     })
@@ -165,8 +160,8 @@ pub async fn list_unified_inbox(
         cursor,
         failures: collected.failures,
         total: collected.total,
-        capped: None,
-        scanned: None,
+        matches: None,
+        complete: None,
     })
 }
 
@@ -200,8 +195,7 @@ pub async fn search_unified(
                 total: hits.found,
                 uid_validity: hits.uid_validity,
                 messages: hits.messages,
-                capped: hits.capped,
-                scanned: hits.scanned,
+                complete: hits.complete,
             })
         }
     })
@@ -209,14 +203,13 @@ pub async fn search_unified(
 
     let collected = collect_pages(results);
     let merged = unified::merge(collected.pages, limit);
-    let capped = collected.capped || merged.messages.len() < collected.total as usize;
     Ok(UnifiedPage {
         messages: merged.messages,
         cursor: None,
         failures: collected.failures,
         total: collected.total,
-        capped: capped.then_some(true),
-        scanned: capped.then_some(collected.scanned),
+        matches: Some(collected.total),
+        complete: Some(collected.complete),
     })
 }
 
@@ -253,15 +246,13 @@ pub async fn search_all(
     let mut all_hits = Vec::new();
     let mut failures = Vec::new();
     let mut total = 0u32;
-    let mut any_folder_capped = false;
-    let mut scanned = 0u32;
+    let mut all_folders_complete = true;
     for (account_id, searched) in results {
         match searched {
             Ok((hits, errors)) => {
                 for h in &hits {
                     total = total.saturating_add(h.found);
-                    any_folder_capped |= h.capped;
-                    scanned = scanned.saturating_add(h.scanned);
+                    all_folders_complete &= h.complete;
                 }
                 all_hits.extend(hits);
                 // One failure per account: the first folder's typed error.
@@ -273,14 +264,13 @@ pub async fn search_all(
         }
     }
     let messages = merge_hits(all_hits, MAX_RESULTS);
-    let capped = any_folder_capped || (total as usize) > messages.len();
     Ok(UnifiedPage {
         messages,
         cursor: None,
         failures,
         total,
-        capped: capped.then_some(true),
-        scanned: capped.then_some(scanned),
+        matches: Some(total),
+        complete: Some(all_folders_complete),
     })
 }
 
@@ -660,8 +650,7 @@ mod tests {
             total: 7,
             uid_validity: Some(1),
             messages: Vec::new(),
-            capped: false,
-            scanned: 0,
+            complete: true,
         };
         let collected = collect_pages(vec![
             ("a".to_string(), Ok(answered)),
