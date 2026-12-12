@@ -1,15 +1,35 @@
 <script lang="ts">
   import { shortcutsFor, type Shortcut, type ShortcutGroup, type ShortcutId } from "#lib/shortcuts";
   import { keyboard } from "#lib/keyboard.svelte";
-  import { tr } from "#lib/locale.svelte";
-  const labels: Record<ShortcutId, string> = {
-    newMessage: "Nuevo mensaje", reply: "Responder", replyAll: "Responder a todos", forward: "Reenviar",
-    search: "Buscar", send: "Enviar mensaje", closeDialog: "Cerrar mensaje, redactor o diálogo",
-    toggleRead: "Marcar como leído / no leído", markRead: "Marcar como leído", markUnread: "Marcar como no leído",
-    archive: "Archivar", move: "Mover a…", toggleSelect: "Seleccionar / quitar selección del mensaje", toggleStar: "Destacar / quitar destacado", delete: "Eliminar",
-    refresh: "Recibir mensajes", next: "Mensaje siguiente", previous: "Mensaje anterior", open: "Abrir mensaje", help: "Atajos de teclado",
+  import { t, type MessageKey } from "#lib/i18n";
+  const SHORTCUT_KEYS: Record<ShortcutId, MessageKey> = {
+    newMessage: "compose.title.new",
+    reply: "compose.title.reply",
+    replyAll: "compose.title.replyAll",
+    forward: "compose.title.forward",
+    search: "searchFilters.search",
+    send: "shortcuts.label.send",
+    closeDialog: "shortcuts.label.closeDialog",
+    toggleRead: "shortcuts.label.toggleRead",
+    markRead: "common.markAsRead",
+    markUnread: "common.markAsUnread",
+    archive: "common.archive",
+    move: "common.moveTo",
+    toggleSelect: "shortcuts.label.toggleSelect",
+    toggleStar: "shortcuts.label.toggleStar",
+    delete: "common.delete",
+    refresh: "shortcuts.label.refresh",
+    next: "shortcuts.label.next",
+    previous: "shortcuts.label.previous",
+    open: "shortcuts.label.open",
+    help: "reader.shortcutsLabel",
   };
-  const groups: Record<ShortcutGroup, string> = { Messages: "Mensajes", Navigation: "Navegación", Composer: "Redactor", General: "General" };
+  const GROUP_KEYS: Record<ShortcutGroup, MessageKey> = {
+    Messages: "shortcuts.group.messages",
+    Navigation: "shortcuts.group.navigation",
+    Composer: "shortcuts.group.composer",
+    General: "settings.cat.general",
+  };
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -26,22 +46,22 @@
 <Modal labelledby="{uid}-title" width="560px" onrequestclose={onclose}>
   <div class="dialog">
     <header>
-      <h2 id="{uid}-title">{tr("Keyboard shortcuts", "Atajos de teclado")}</h2>
-      <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={onclose}><Icon name="x" /></button>
+      <h2 id="{uid}-title">{t("reader.shortcutsLabel")}</h2>
+      <button class="icon-btn" type="button" aria-label={t("common.close")} onclick={onclose}><Icon name="x" /></button>
     </header>
     <div class="body">
       <p class="preset">
-        {tr(`Active preset: ${presetName}. Change it in Settings → General → Keyboard.`, `Estilo activo: ${presetName}. Cámbialo en Configuración → General → Teclado.`)}
+        {t("shortcuts.presetInfo", { preset: presetName })}
       </p>
       {#each GROUPS as group (group)}
         <section>
-          <h3>{tr(group, groups[group])}</h3>
+          <h3>{t(GROUP_KEYS[group])}</h3>
           <dl>
             {#each byGroup(group) as s (s.id)}
-              <dt>{tr(s.label, labels[s.id])}</dt>
+              <dt>{t(s.id === "newMessage" && s.label === "Compose" ? "shortcuts.label.composeGmail" : SHORTCUT_KEYS[s.id])}</dt>
               <dd>
                 {#each s.display as keys, i (keys)}
-                  {#if i > 0}<span class="or">{tr("or", "o")}</span>{/if}
+                  {#if i > 0}<span class="or">{t("shortcuts.or")}</span>{/if}
                   <kbd>{keys}</kbd>
                 {/each}
               </dd>
@@ -49,7 +69,7 @@
           </dl>
         </section>
       {/each}
-      <p class="hint">{tr("Single-letter shortcuts are off while you type or while a dialog is open.", "Los atajos de una sola letra se desactivan mientras escribes o cuando hay un diálogo abierto.")}</p>
+      <p class="hint">{t("shortcuts.hint")}</p>
     </div>
   </div>
 </Modal>

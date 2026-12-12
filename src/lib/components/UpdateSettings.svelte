@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { onMount } from "svelte";
   import { userMessage } from "#lib/errors";
   import ConfirmDialog from "./ConfirmDialog.svelte";
@@ -14,30 +14,30 @@
   }
 </script>
 
-<section class="updates" aria-label={tr("Updates", "Actualizaciones")}>
+<section class="updates" aria-label={t("settings.cat.updates")}>
   {#if updateState.status === "unconfigured"}
-    <p>{tr("Updates are unavailable in this build. No trusted update source is configured.", "Las actualizaciones no están disponibles en esta versión. No hay una fuente de actualizaciones confiable configurada.")}</p>
+    <p>{t("updates.unconfigured")}</p>
   {:else if updateState.status === "checking"}
-    <p>{tr("Checking for updates…", "Buscando actualizaciones…")}</p>
+    <p>{t("updates.checking")}</p>
   {:else if updateState.status === "available"}
-    <p>{tr(`Version ${updateState.version} is available.`, `La versión ${updateState.version} está disponible.`)}</p>
-    <button class="btn primary" type="button" onclick={() => (confirming = true)}>{tr("Install update…", "Instalar actualización…")}</button>
+    <p>{t("updates.available", { version: updateState.version })}</p>
+    <button class="btn primary" type="button" onclick={() => (confirming = true)}>{t("updates.installEllipsis")}</button>
   {:else if updateState.status === "current"}
-    <p>{tr("Mindy is up to date.", "Mindy está actualizado.")}</p>
+    <p>{t("updates.current")}</p>
   {:else if updateState.status === "installing"}
-    <p>{tr("Downloading and installing the verified update…", "Descargando e instalando la actualización verificada…")}</p>
+    <p>{t("updates.installing")}</p>
   {:else if updateState.status === "installed"}
-    <p>{tr("Update installed. Restart Mindy if it did not restart automatically.", "Actualización instalada. Reinicia Mindy si no se reinició automáticamente.")}</p>
+    <p>{t("updates.installed")}</p>
   {:else if updateState.status === "error"}
     <p role="alert">{userMessage(updateState.error)}</p>
   {/if}
-  <button class="btn" type="button" onclick={() => void updates.check()} disabled={updateState.status === "unconfigured" || updateState.status === "checking" || updateState.status === "installing"}>{tr("Check for updates", "Buscar actualizaciones")}</button>
+  <button class="btn" type="button" onclick={() => void updates.check()} disabled={updateState.status === "unconfigured" || updateState.status === "checking" || updateState.status === "installing"}>{t("updates.check")}</button>
 </section>
 {#if confirming && updateState.status === "available"}
   <ConfirmDialog
-    title={tr("Install update?", "¿Instalar la actualización?")}
-    message={tr(`Install Mindy ${updateState.version}? The application may close.`, `¿Instalar Mindy ${updateState.version}? La aplicación podría cerrarse.`)}
-    confirmLabel={tr("Install", "Instalar")}
+    title={t("updates.confirmTitle")}
+    message={t("updates.confirmMessage", { version: updateState.version })}
+    confirmLabel={t("updates.install")}
     onconfirm={install}
     oncancel={() => (confirming = false)}
   />

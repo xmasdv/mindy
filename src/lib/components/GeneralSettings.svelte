@@ -3,7 +3,8 @@
   import ThemedSelect from "./ThemedSelect.svelte";
   import { api } from "#lib/api";
   import { applyGeneralSetting } from "#lib/app-shell";
-  import { tr, currentLocale, setLocale } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
+  import { currentLocale, setLocale } from "#lib/locale.svelte";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { keyboard } from "#lib/keyboard.svelte";
@@ -36,30 +37,30 @@
     settings = result.settings;
     busy = false;
     if (result.error) {
-      toasts.error(tr(`Could not change this setting: ${result.error}`, `No se pudo cambiar esta opción: ${result.error}`));
+      toasts.error(t("settings.changeFailed", { reason: result.error }));
     }
   }
 </script>
 
 {#snippet keyboardHint()}
-  {tr("Shortcut style: Mindy, Outlook or Gmail. Single-key shortcuts never fire while you type. Press", "Estilo de atajos: Mindy, Outlook o Gmail. Los atajos de una sola tecla nunca se activan mientras escribes. Presiona")}
-  <kbd>?</kbd> {tr("to see the active list.", "para ver la lista activa.")}
+  {t("general.keyboardHintBefore")}
+  <kbd>?</kbd> {t("general.keyboardHintAfter")}
 {/snippet}
 
 <Card>
-  <Row interactive label={tr("Start with Windows", "Iniciar con Windows")} hint={tr("Mindy starts minimized in the tray when you sign in to Windows.", "Mindy se inicia minimizado en la bandeja cuando inicias sesión en Windows.")}>
+  <Row interactive label={t("general.autostart")} hint={t("general.autostartHint")}>
     <Switch checked={settings?.autostart ?? false} disabled={!settings || busy} onchange={(v) => change("autostart", v, api.setAutostart)} />
   </Row>
-  <Row interactive label={tr("Keep Mindy in the tray when closed", "Mantener Mindy en la bandeja al cerrar")} hint={tr("Closing the window keeps Mindy running in the notification area so you still get new-mail alerts. Use Quit in the tray menu to exit.", "Al cerrar la ventana, Mindy sigue ejecutándose en el área de notificaciones para que sigas recibiendo avisos de correo nuevo. Usa Salir en el menú de la bandeja para cerrarlo.")}>
+  <Row interactive label={t("general.keepInTray")} hint={t("general.keepInTrayHint")}>
     <Switch checked={settings?.keepInTray ?? true} disabled={!settings || busy} onchange={(v) => change("keepInTray", v, api.setKeepInTray)} />
   </Row>
-  <Row interactive label={tr("Show counter on the taskbar", "Mostrar contador en la barra de tareas")} hint={tr("Shows the total unread count as a badge on Mindy's taskbar icon.", "Muestra el total de no leídos como una insignia en el icono de Mindy en la barra de tareas.")}>
+  <Row interactive label={t("general.taskbarBadge")} hint={t("general.taskbarBadgeHint")}>
     <Switch checked={mail.prefs.taskbarBadge} onchange={(v) => mail.setTaskbarBadge(v)} />
   </Row>
-  <Row label={tr("Keyboard", "Teclado")} hint={keyboardHint}>
+  <Row label={t("general.keyboard")} hint={keyboardHint}>
     <ThemedSelect
       variant="field"
-      label={tr("Keyboard shortcuts", "Atajos de teclado")}
+      label={t("reader.shortcutsLabel")}
       value={keyboard.preset}
       options={[
         { value: "mindy", label: "Mindy" },
@@ -69,8 +70,8 @@
       onchange={(v) => keyboard.set(parsePreset(v))}
     />
   </Row>
-  <Row label={tr("Language", "Idioma")} hint={tr("Applies immediately, including notification text.", "Se aplica de inmediato, incluido el texto de las notificaciones.")}>
-    <ThemedSelect variant="field" label={tr("Language", "Idioma")} value={currentLocale()} options={LOCALE_OPTIONS} onchange={(v) => setLocale(v as "en" | "es-419")} />
+  <Row label={t("welcome.language")} hint={t("general.languageHint")}>
+    <ThemedSelect variant="field" label={t("welcome.language")} value={currentLocale()} options={LOCALE_OPTIONS} onchange={(v) => setLocale(v as "en" | "es-419")} />
   </Row>
 </Card>
 
