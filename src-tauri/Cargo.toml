@@ -1,6 +1,6 @@
 [package]
 name = "mindy"
-version = "1.0.0"
+version = "1.1.0"
 description = "Fast, private, always-online open-source desktop email client for people who juggle several accounts."
 repository = "https://github.com/xmasdv/mindy"
 authors = ["Mindy contributors"]

@@ -25,7 +25,7 @@ Download official builds from the [Releases page](https://github.com/xmasdv/mind
 1. On the welcome screen, or from the sidebar, choose **Add account**.
 2. Enter your **name** (shown as the sender), **email address** and **password**. When you leave the email field, Mindy detects the server settings and fills in the username, **IMAP server** and **SMTP server** (host, port, security) for you, showing "Detecting server…" and then "Settings detected for <domain>" or "Could not detect; fill in the details". It checks a built-in list of big providers, then the provider's own published autoconfiguration file (HTTPS only), then common server names (`imap.`, `smtp.` and `mail.` plus your domain) whose certificate is valid; no password is sent while detecting. Fields you already edited by hand are never overwritten. If detection fails, choose **Custom** and enter the **IMAP server**, **SMTP server**, **port** and **security** (TLS, or STARTTLS) for each. Open the advanced section if your login name differs from your email address (**Username**).
 3. **App passwords (Gmail, iCloud, Yahoo, Fastmail):** these providers require an **app password** rather than your normal account password. When you enter an address from one of them, the dialog explains what an app password is, links directly to the provider's app-password page, and lists the steps to create one.
-   **Outlook.com, Hotmail and Live:** Microsoft refuses passwords in third-party mail apps for personal Microsoft accounts and requires signing in with Microsoft. Entering one of these addresses shows a notice explaining that Microsoft sign-in is not available in Mindy yet (tracked in [#141](https://github.com/xmasdv/mindy/issues/141)).
+   **Outlook.com, Hotmail and Live:** Microsoft refuses passwords in third-party mail apps for personal Microsoft accounts and requires signing in with Microsoft. Choose **Sign in with Microsoft** in Add account (available when configured in the build); in builds without a Microsoft OAuth client ID, entering one of these addresses explains that Microsoft sign-in is required.
 4. Select **Add account**. Mindy logs in to the IMAP server before saving anything; if the login fails, nothing is stored and you see the server's error.
 
 The password is saved in the system credential store (Windows Credential Manager, macOS Keychain, or the Linux Secret Service), never in a file.
@@ -33,6 +33,10 @@ The password is saved in the system credential store (Windows Credential Manager
 ### Add a Gmail account with Google sign-in
 
 Available only in builds that include a Google OAuth client (see the [README](../README.md#enabling-google-sign-in-in-your-own-build)). Choose **Sign in with Google**; Mindy opens your default browser, and you return to the app when finished. A refresh token is stored in the credential store. While the app is in Google's testing mode only registered test users can sign in, and the sign-in expires after seven days.
+
+### Add an Outlook.com, Hotmail or Live account with Microsoft sign-in
+
+Available in builds configured with a Microsoft OAuth client ID (`MINDY_MICROSOFT_CLIENT_ID`). Choose **Sign in with Microsoft** in Add account; Mindy opens your default browser for OAuth 2.0 + PKCE sign-in, stores the refresh token in the system credential store, and connects over IMAP/SMTP with XOAUTH2.
 
 ### Manage accounts (Settings → Accounts)
 
@@ -131,7 +135,7 @@ Open **Settings → Composing**.
 - When you save a signature, any image it points to on the web (a logo pasted from a website or an imported HTML signature) is downloaded **once**, optimized and stored in the signature. Sending never downloads anything again. If an image cannot be downloaded, it stays as a link and the rest of the signature saves normally.
 - The **image** button in the signature editor opens a file picker (PNG, JPEG, GIF or WebP). The image is checked, shrunk when it is wider than 600 px or larger than 150 KB, and inserted at the cursor.
 - **Optimize signatures** (next to **New signature**) does the same for the signatures you already have and shows a summary: how many images were embedded, how many were optimized and which failed, with the reason.
-- When you send, each image is attached to the message as an inline image (shown in place by Gmail, Outlook, Apple Mail and Thunderbird; some clients also list it as an attachment). Links and layout are unchanged.
+- When you send, each image is attached to the message as an inline image (shown in place by Gmail, Outlook, Apple Mail and other desktop clients; some clients also list it as an attachment). Links and layout are unchanged.
 
 Signatures are sanitized when saved and stored locally as settings. Deleting a signature clears any defaults pointing to it; messages already sent keep it.
 
@@ -318,6 +322,5 @@ For bugs, [open an issue](https://github.com/xmasdv/mindy/issues/new/choose) and
 These are on the [roadmap](ROADMAP.md) but **not implemented**:
 
 - Google Calendar and Google Contacts, including contact photos.
-- Microsoft OAuth (Outlook, Microsoft 365 — tracked in [#141](https://github.com/xmasdv/mindy/issues/141)).
 - Signed Windows installers and a published automatic update channel.
 - Offline reading of message bodies or attachments (only the encrypted header index is stored locally, by design).
