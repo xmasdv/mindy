@@ -7,7 +7,7 @@ import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { UNDO_SEND_MS } from "./undo-send";
 import type { DraftRef } from "./types";
-import { resetStore } from "./test-support";
+import { detailOf, resetStore } from "./test-support";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
@@ -225,5 +225,45 @@ describe("a draft whose send is pending", () => {
     await mail.resumeDraft(draftRef(5));
     other.cancel();
     expect(getDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it("Undo after an inline composer closed reopens inline while the reader still shows that message, and falls back to modal when the host is gone", async () => {
+    const source = { accountId: "a", folder: "INBOX", uidValidity: 1, uid: 3 };
+    // Reader is showing the replied-to message: Undo reopens inline.
+    mail.reader.openKey = JSON.stringify(["a", "INBOX", 1, 3]);
+    mail.reader.openRef = source;
+    mail.reader.detail = detailOf(source, { subject: "Plan" });
+    const inlineSend = begin(input({ inline: true }));
+    inlineSend.detach();
+    inlineSend.cancel();
+    await inlineSend.result;
+    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
+    expect(mail.composer.inline).toBe(true);
+    expect(takeHandoff()).toMatchObject({ html: "<p>ok</p>" });
+
+    // Reader switched to a different message: Undo falls back to modal.
+    mail.composer.reset();
+    const other = { accountId: "a", folder: "INBOX", uidValidity: 1, uid: 99 };
+    mail.reader.openKey = JSON.stringify(["a", "INBOX", 1, 99]);
+    mail.reader.openRef = other;
+    mail.reader.detail = detailOf(other, { subject: "Other" });
+    const switchedSend = begin(input({ inline: true }));
+    switchedSend.detach();
+    switchedSend.cancel();
+    await switchedSend.result;
+    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
+    expect(mail.composer.inline).toBe(false);
+    expect(takeHandoff()).toMatchObject({ html: "<p>ok</p>" });
+
+    // Reader closed: Undo falls back to modal.
+    mail.composer.reset();
+    mail.closeReader();
+    const closedSend = begin(input({ inline: true }));
+    closedSend.detach();
+    closedSend.cancel();
+    await closedSend.result;
+    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
+    expect(mail.composer.inline).toBe(false);
+    expect(takeHandoff()).toMatchObject({ html: "<p>ok</p>" });
   });
 });

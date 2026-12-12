@@ -17,7 +17,7 @@ import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, sa
 import { toasts } from "#lib/toast.svelte";
 import { tr } from "#lib/locale.svelte";
 import { IdentitySelection, type IdentitySelectionState } from "#lib/identity-selection";
-import { refOf, type AttachmentFile, type DraftRef, type OutgoingMessage } from "#lib/types";
+import { refOf, type AttachmentFile, type DraftRef, type MessageRef, type OutgoingMessage } from "#lib/types";
 
 /** Same limit the backend enforces on the attachments of one message. */
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -35,8 +35,10 @@ export class ComposeController {
   readonly inline: boolean;
   readonly active: boolean;
   private readonly start: ComposeDraft;
-  /** A reply moved out of the inline composer arrives with its work in progress. */
+  /** A reply moved out of the inline composer (or an undone send) arrives with its work in progress. */
   private readonly handoff: ComposeHandoff | null;
+  /** The reader message hosting this inline composer, captured while it is on screen. */
+  private readonly hostRef: MessageRef | null;
 
   // Placeholders: the constructor seeds every field from the draft.
   draft = $state<ComposeDraft>(emptyDraft(""));
@@ -103,7 +105,8 @@ export class ComposeController {
   constructor(initial: ComposeDraft, inline: boolean) {
     this.inline = inline;
     this.active = untrack(() => inline || !mail.composer.inline);
-    this.handoff = untrack(() => (this.active && !inline ? takeHandoff() : null));
+    this.handoff = untrack(() => (this.active ? takeHandoff() : null));
+    this.hostRef = untrack(() => (inline && mail.reader.detail ? refOf(mail.reader.detail) : null));
     const handoff = this.handoff;
     // Local editable copy; the initial snapshot decides "dirty".
     const start = untrack(() => $state.snapshot(initial)) as ComposeDraft;
@@ -606,6 +609,8 @@ export class ComposeController {
         signatureTouched: this.signatureTouched,
         showCcBcc: this.showCcBcc || this.showCc || this.showBcc,
       },
+      inline: this.inline,
+      hostRef: this.hostRef,
     }, () => { if (!this.gone) this.pending = false; }, true);
     preparation.complete(handle);
     if (!handle) {

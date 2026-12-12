@@ -61,6 +61,8 @@ export function resetStore(mail: import("./store.svelte").MailStore) {
   mail.selection.quickFilter = "all";
   mail.list.searchActive = false;
   mail.list.searchQuery = "";
+  mail.list.searchMatches = null;
+  mail.list.searchComplete = null;
   mail.list.listError = null;
   mail.list.syncError = null;
   mail.list.listValidity = null;

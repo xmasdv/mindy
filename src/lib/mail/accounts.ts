@@ -139,19 +139,22 @@ export async function clickAccount(s: AccountsContext, accountId: string) {
 }
 
 export async function loadFolders(s: AccountsContext, accountId: string): Promise<Folder[]> {
+  const token = s.accounts.startFolderLoad(accountId);
   s.accounts.foldersLoading[accountId] = true;
   s.accounts.foldersError[accountId] = null;
   try {
     const list = await api.listFolders(accountId);
+    if (!s.accounts.isCurrentFolderLoad(accountId, token)) return [];
     s.accounts.folders[accountId] = list;
     s.dropJunkImageDetails(accountId);
     void s.refreshStatus(accountId, list.filter((f) => f.selectable).map((f) => f.path).slice(0, 60));
     return list;
   } catch (e) {
+    if (!s.accounts.isCurrentFolderLoad(accountId, token)) return [];
     s.accounts.foldersError[accountId] = userMessage(e);
     return [];
   } finally {
-    s.accounts.foldersLoading[accountId] = false;
+    if (s.accounts.isCurrentFolderLoad(accountId, token)) s.accounts.foldersLoading[accountId] = false;
   }
 }
 

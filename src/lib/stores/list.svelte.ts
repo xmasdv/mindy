@@ -39,6 +39,10 @@ export class ListStore {
   syncError = $state<string | null>(null);
   searchActive = $state(false);
   searchQuery = $state("");
+  /** Server match count for the active search (a lower bound when `searchComplete` is false). */
+  searchMatches = $state<number | null>(null);
+  /** Whether the active search scanned the full scope (`false` when stopped at the window or scan cap). */
+  searchComplete = $state<boolean | null>(null);
 
   /** UIDVALIDITY of the folder list on screen (a page of another one is never appended). Not reactive: only the flow reads it. */
   listValidity: number | null = null;

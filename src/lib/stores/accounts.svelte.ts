@@ -21,6 +21,20 @@ export class AccountsStore {
   watcherErrors = $state<Record<string, string>>({});
   /** Addresses learned from loaded messages only, scoped to the account and session. */
   recipientMemory = $state<Record<string, Address[]>>({});
+  /** Per-account generation bumped on each folder load and on removal; stale loads are discarded. */
+  private folderTokens: Record<string, number> = {};
+
+  /** Starts a folder load for `accountId` and returns its token. */
+  startFolderLoad(accountId: string): number {
+    const token = (this.folderTokens[accountId] ?? 0) + 1;
+    this.folderTokens[accountId] = token;
+    return token;
+  }
+
+  /** True while `token` is still the latest folder load for `accountId` and the account was not removed since. */
+  isCurrentFolderLoad(accountId: string, token: number): boolean {
+    return this.folderTokens[accountId] === token;
+  }
 
   /** Unread messages across every account's INBOX. */
   get unifiedUnseen() {
@@ -45,6 +59,8 @@ export class AccountsStore {
   /** Removes an account from the list and clears every per-account entry the store keeps for it. */
   remove(accountId: string) {
     this.items = this.items.filter((a) => a.id !== accountId);
+    // Invalidate any in-flight loadFolders for this account (even if the same id is ever re-added).
+    this.folderTokens[accountId] = (this.folderTokens[accountId] ?? 0) + 1;
     delete this.folders[accountId];
     delete this.foldersLoading[accountId];
     delete this.foldersError[accountId];

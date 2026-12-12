@@ -8,7 +8,7 @@ import { isSendPending, SEND_PENDING_EN, SEND_PENDING_ES } from "../pending-regi
 import { resumedDraft } from "../drafts";
 import { emptyDraft, forwardDraft, replyDraft, type ComposeDraft } from "../format";
 import { RolePromptCancelled } from "../special-folders";
-import { refKey, type Account, type DraftRef, type ForwardAttachments, type SpecialRole } from "../types";
+import { refKey, refOf, sameRef, type Account, type DraftRef, type ForwardAttachments, type SpecialRole } from "../types";
 import type { AccountsStore } from "../stores/accounts.svelte";
 import type { ComposeStore, UnsentMessage } from "../stores/compose.svelte";
 import type { ListStore } from "../stores/list.svelte";
@@ -62,9 +62,17 @@ export function popOutCompose(s: ComposeContext, draft: ComposeDraft) {
   s.composer.openModal(draft);
 }
 
-/** Reopens an unsent message in the modal composer; if another composer is open it opens when that one closes. */
+/** Whether the reader is currently hosting the message an inline composer belongs to. */
+function canHostInline(reader: ReaderStore, message: UnsentMessage): boolean {
+  if (!message.inline) return false;
+  if (reader.openKey === null || reader.detailLoading || reader.detailError !== null || !reader.detail) return false;
+  const host = message.hostRef ?? message.draft.source ?? message.draft.forward?.ref ?? null;
+  return host ? sameRef(refOf(reader.detail), host) : true;
+}
+
+/** Reopens an unsent message in its original mode (or modal if the inline host is gone); queues behind an open composer. */
 export function restoreUnsent(s: ComposeContext, message: UnsentMessage) {
-  if (s.composer.restoreUnsent(message)) return;
+  if (s.composer.restoreUnsent(message, (m) => canHostInline(s.reader, m))) return;
   toasts.info(tr(
     "A message that was not sent will open when you close this one.",
     "Un mensaje que no se envió se abrirá cuando cierres este.",
@@ -73,7 +81,7 @@ export function restoreUnsent(s: ComposeContext, message: UnsentMessage) {
 
 /** Closes whichever composer is open; an unsent message waiting for it opens next. */
 export function closeCompose(s: ComposeContext) {
-  s.composer.close();
+  s.composer.close((m) => canHostInline(s.reader, m));
 }
 
 /** Opens a server draft in the composer (its recipients, subject, body, identity, attachments). */

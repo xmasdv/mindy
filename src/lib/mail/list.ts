@@ -6,7 +6,7 @@ import { userMessage } from "../errors";
 import { hasCriteria } from "../search-all";
 import { tr } from "#lib/locale.svelte";
 import { toasts } from "../toast.svelte";
-import { sameFolder, type ListRow, type SearchFilters, type SearchScope } from "../types";
+import { sameFolder, type ListRow, type SearchFilters, type SearchScope, type UnifiedCursor } from "../types";
 import type { AccountsStore } from "../stores/accounts.svelte";
 import type { ListStore, UnifiedView } from "../stores/list.svelte";
 import type { ReaderStore } from "../stores/reader.svelte";
@@ -55,7 +55,27 @@ function mergeFirstPage(old: ListRow[], fresh: ListRow[], complete: boolean): { 
   const ids = new Set(fresh.map((m) => m.id));
   // Rows inside page 1's range that the page no longer has are gone from the server: reconcile drops them.
   const kept = complete || !oldest ? [] : old.filter((m) => !ids.has(m.id) && byNewest(m, oldest) > 0);
+  // If the fresh first page shares no row with the old list, an unknown number of messages may sit between them.
+  if (kept.length > 0 && !old.some((m) => ids.has(m.id))) return null;
   return { rows: [...fresh, ...kept].sort(byNewest), kept: kept.length };
+}
+
+/** Recomputes each account's offset after a merged unified refresh so Load more neither skips nor duplicates rows. */
+function mergedUnifiedCursor(
+  prev: UnifiedCursor | null,
+  fresh: UnifiedCursor | null,
+  rows: ListRow[],
+): UnifiedCursor | null {
+  if (prev === null || typeof prev !== "object") return prev;
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const id = row.state === "live" ? row.ref.accountId : row.accountId;
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  const next: UnifiedCursor = {};
+  const ids = new Set([...Object.keys(prev), ...(fresh && typeof fresh === "object" ? Object.keys(fresh) : [])]);
+  for (const id of ids) next[id] = counts.get(id) ?? 0;
+  return next;
 }
 
 export function resetList(s: ListContext) {
@@ -73,6 +93,8 @@ export function resetList(s: ListContext) {
   s.list.listValidity = null;
   s.list.unifiedCursor = null;
   s.list.unifiedFailures = [];
+  s.list.searchMatches = null;
+  s.list.searchComplete = null;
 }
 
 /** Searches every account at once and shows the hits as the virtual "Search results" view. */
@@ -199,8 +221,10 @@ async function loadUnified(s: ListContext, showCached = false, merge = false) {
     s.list.syncError = null;
     s.list.total = page.total;
     s.list.page = 0;
-    s.list.unifiedCursor = merged?.kept ? s.list.unifiedCursor : page.cursor;
+    s.list.unifiedCursor = merged?.kept ? mergedUnifiedCursor(s.list.unifiedCursor, page.cursor, merged.rows) : page.cursor;
     s.list.unifiedFailures = page.failures;
+    s.list.searchMatches = page.matches ?? null;
+    s.list.searchComplete = page.complete ?? null;
   } catch (e) {
     if (token !== s.list.listToken) return;
     reportListError(s, e);
@@ -272,6 +296,8 @@ export async function loadList(s: ListContext, showCached = false, merge = false
     s.list.total = page.total;
     s.list.page = merged?.kept ? s.list.page : 0;
     s.list.searchActive = false;
+    s.list.searchMatches = null;
+    s.list.searchComplete = null;
   } catch (e) {
     if (token !== s.list.listToken) return;
     reportListError(s, e);
@@ -285,7 +311,8 @@ export async function loadMore(s: ListContext) {
   const loc = s.list.current;
   if (!loc || s.list.loadingMore || s.list.listLoading || !s.list.hasMore || s.list.displayOnly) return;
   const token = s.list.listToken;
-  const next = s.list.page + 1;
+  // Derive the next page from the rows currently loaded so merged arrivals or deletions never gap or stall paging.
+  const next = Math.floor(s.list.messages.length / PAGE_SIZE);
   s.list.loadingMore = true;
   try {
     const page = await api.listMessages(loc.accountId, loc.folder, next, PAGE_SIZE);
@@ -337,9 +364,13 @@ export async function search(s: ListContext, query: string) {
     s.rememberRecipients(loc.accountId, page.messages);
     replaceRows(s, folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.list.listValidity }).sort(byNewest));
     s.list.total = page.total;
+    s.list.searchMatches = page.matches ?? null;
+    s.list.searchComplete = page.complete ?? null;
   } catch (e) {
     if (token !== s.list.listToken) return;
     s.list.listError = userMessage(e);
+    s.list.searchMatches = null;
+    s.list.searchComplete = null;
     replaceRows(s, []);
   } finally {
     if (token === s.list.listToken) s.list.listLoading = false;
@@ -350,9 +381,13 @@ export async function clearSearch(s: ListContext) {
   if (s.list.unified && s.list.unifiedView === "search") return selectUnified(s, "all");
   if (!s.list.searchActive) {
     s.list.searchQuery = "";
+    s.list.searchMatches = null;
+    s.list.searchComplete = null;
     return;
   }
   s.list.searchActive = false;
   s.list.searchQuery = "";
+  s.list.searchMatches = null;
+  s.list.searchComplete = null;
   await loadList(s);
 }
