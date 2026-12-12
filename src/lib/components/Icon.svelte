@@ -26,6 +26,8 @@
     chevronRight: "m9 6 6 6-6 6",
     chevronDown: "m6 9 6 6 6-6",
     more: "M6 12h.01M12 12h.01M18 12h.01",
+    /** Six dots: a row that can be dragged. */
+    grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
     paperclip: "m20 11.5-8.2 8.2a5 5 0 0 1-7-7L13 4.5a3.3 3.3 0 0 1 4.7 4.7l-8.3 8.3a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6",
     download: "M12 4v11M7 10l5 5 5-5M5 20h14",
     compose: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",

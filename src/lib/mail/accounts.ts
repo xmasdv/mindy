@@ -156,9 +156,17 @@ export function accountUpdated(s: MailStore, account: Account) {
 }
 
 /** Saves a new account order; the sidebar, unified lists and pickers follow `s.accounts`. */
+/** Shows the new order at once (a drag drops the row where it was released); a failed save puts the old order back. */
 export async function reorderAccounts(s: MailStore, ids: string[]) {
-  const saved = await api.reorderAccounts(ids);
-  s.accounts = inOrder(s.accounts, saved.map((a) => a.id));
+  const before = s.accounts.map((a) => a.id);
+  s.accounts = inOrder(s.accounts, ids);
+  try {
+    const saved = await api.reorderAccounts(ids);
+    s.accounts = inOrder(s.accounts, saved.map((a) => a.id));
+  } catch (error) {
+    s.accounts = inOrder(s.accounts, before);
+    throw error;
+  }
 }
 
 export async function removeAccount(s: MailStore, accountId: string) {
