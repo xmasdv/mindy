@@ -748,7 +748,8 @@ mod special_folder_tests {
         assert!(both.set(crate::model::SpecialRole::Drafts, Some("Work".into())));
         for mutation in [Mutation::Rename("Work", "Other"), Mutation::Delete("Work")] {
             let (result, commands) =
-                super::tests::folder_transcript_with("SPECIAL-USE", "OK", mutation, &both).await;
+                super::core_tests::folder_transcript_with("SPECIAL-USE", "OK", mutation, &both)
+                    .await;
             assert!(result.is_err());
             assert!(
                 !commands
@@ -1441,7 +1442,8 @@ mod special_folder_tests {
             Mutation::Rename("Work", "Projects"),
         ] {
             let (result, commands) =
-                super::tests::folder_transcript_with("SPECIAL-USE", "OK", mutation, &mapped).await;
+                super::core_tests::folder_transcript_with("SPECIAL-USE", "OK", mutation, &mapped)
+                    .await;
             assert!(result.is_err());
             assert!(
                 !commands
@@ -1451,7 +1453,7 @@ mod special_folder_tests {
             );
         }
         // The unflagged "Work/Notes" is an ordinary folder when nothing is mapped.
-        let (result, commands) = super::tests::folder_transcript_with(
+        let (result, commands) = super::core_tests::folder_transcript_with(
             "SPECIAL-USE",
             "OK",
             Mutation::Rename("Work/Notes", "Work/Ideas"),
