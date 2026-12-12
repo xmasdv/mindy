@@ -19,6 +19,7 @@ export const THEMES = [
 
 export const SYSTEM_LABEL = { en: "System", es: "Sistema" };
 export const THEME_KEY = "mindy.ui.theme";
+export const DARK_MESSAGES_KEY = "mindy.ui.darkMessages";
 
 export type Resolved = { scheme: Scheme; palette: string };
 
@@ -51,6 +52,27 @@ export function loadThemePref(storage: Store | null | undefined): ThemePref {
 export function saveThemePref(storage: Store | null | undefined, pref: ThemePref): void {
   try {
     storage?.setItem(THEME_KEY, pref);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** Defaults to true; only an explicit saved `"false"` turns dark-mode message rendering off. */
+export function parseDarkMessages(value: unknown): boolean {
+  return value !== "false";
+}
+
+export function loadDarkMessages(storage: Store | null | undefined): boolean {
+  try {
+    return parseDarkMessages(storage?.getItem(DARK_MESSAGES_KEY));
+  } catch {
+    return true;
+  }
+}
+
+export function saveDarkMessages(storage: Store | null | undefined, enabled: boolean): void {
+  try {
+    storage?.setItem(DARK_MESSAGES_KEY, enabled ? "true" : "false");
   } catch {
     /* storage unavailable */
   }

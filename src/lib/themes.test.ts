@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { THEMES, THEME_KEY, getTheme, loadThemePref, parseTheme, resolveTheme, saveThemePref } from "./themes";
+import { DARK_MESSAGES_KEY, THEMES, THEME_KEY, getTheme, loadDarkMessages, loadThemePref, parseDarkMessages, parseTheme, resolveTheme, saveDarkMessages, saveThemePref } from "./themes";
 
 const mem = (init?: string) => {
   const m = new Map<string, string>(init ? [[THEME_KEY, init]] : []);
@@ -51,5 +51,30 @@ describe("persistence", () => {
     expect(loadThemePref(bad)).toBe("system");
     expect(() => saveThemePref(bad, "dark")).not.toThrow();
     expect(loadThemePref(null)).toBe("system");
+  });
+});
+
+describe("dark messages preference", () => {
+  it("defaults to true for missing or non-false values", () => {
+    expect(parseDarkMessages(null)).toBe(true);
+    expect(parseDarkMessages(undefined)).toBe(true);
+    expect(parseDarkMessages("true")).toBe(true);
+    expect(parseDarkMessages("garbage")).toBe(true);
+    expect(parseDarkMessages("false")).toBe(false);
+  });
+
+  it("round-trips through storage and survives unavailable storage", () => {
+    const s = mem();
+    expect(loadDarkMessages(s)).toBe(true);
+    saveDarkMessages(s, false);
+    expect(s.m.get(DARK_MESSAGES_KEY)).toBe("false");
+    expect(loadDarkMessages(s)).toBe(false);
+    saveDarkMessages(s, true);
+    expect(loadDarkMessages(s)).toBe(true);
+
+    const bad = { getItem: () => { throw new Error("x"); }, setItem: () => { throw new Error("x"); } };
+    expect(loadDarkMessages(bad)).toBe(true);
+    expect(() => saveDarkMessages(bad, false)).not.toThrow();
+    expect(loadDarkMessages(null)).toBe(true);
   });
 });

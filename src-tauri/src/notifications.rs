@@ -1,5 +1,5 @@
-//! Notification text and the notification setting. Mindy is Windows-only: the
-//! toast is built and shown through WinRT with no stand-in for other platforms.
+//! Notification text and the notification setting. On Windows the toast is
+//! built and shown through WinRT; other platforms use `tauri-plugin-notification`.
 //!
 //! The only thing stored on disk is the on/off switch, in
 //! `notifications.json` in the app config directory.
@@ -235,6 +235,7 @@ fn grouped(account_label: &str, messages: &[NewMessage], locale: Locale, sound: 
 /// (so a failure is returned; the notification plugin drops every error). A
 /// single-message toast carries Reply / Flag / Delete buttons when `target`
 /// names the message.
+#[cfg(windows)]
 pub fn show(
     app: &tauri::AppHandle,
     id: i32,
@@ -248,6 +249,9 @@ pub fn show(
 
     use tauri::Manager;
     let identifier = app.config().identifier.clone();
+    // Toasts follow the Windows (system) theme: the header symbol and the button icons match it.
+    let light_theme = windows_uses_light_theme();
+    refresh_app_id(&identifier, light_theme);
     // A cached raster brand logo (never fetched here) replaces the initials.
     let logo = matches!(notice.avatar, Avatar::Single(_))
         .then(|| {
@@ -262,7 +266,7 @@ pub fn show(
         icon_uris: target
             .filter(|_| notice.labels.is_some())
             .and_then(|_| toast_icons_dir(std::env::var_os("LOCALAPPDATA"), &identifier))
-            .and_then(|dir| ensure_button_icons(&dir, windows_uses_light_theme()))
+            .and_then(|dir| ensure_button_icons(&dir, light_theme))
             .map(|paths| {
                 [
                     file_uri(&paths[0]),
@@ -295,6 +299,7 @@ pub fn show(
 }
 
 /// The `arguments` of the clicked toast or button; `None` when empty.
+#[cfg(windows)]
 fn activated_arguments(insp: &Option<windows::core::IInspectable>) -> Option<String> {
     use windows::core::Interface;
     let args = insp
@@ -303,6 +308,28 @@ fn activated_arguments(insp: &Option<windows::core::IInspectable>) -> Option<Str
         .ok()?;
     let text = args.Arguments().ok()?.to_string();
     (!text.is_empty()).then_some(text)
+}
+
+/// Shows a desktop notification through `tauri-plugin-notification` on
+/// non-Windows platforms.
+#[cfg(not(windows))]
+pub fn show(
+    app: &tauri::AppHandle,
+    id: i32,
+    notice: &Notice,
+    _target: Option<&ToastTarget>,
+) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    let mut toast = app
+        .notification()
+        .builder()
+        .id(id)
+        .title(notice.title.clone())
+        .body(notice.body.clone());
+    if notice.sound {
+        toast = toast.sound("default");
+    }
+    toast.show().map_err(|e| e.to_string())
 }
 
 /// Splits a notice body into the toast's first line and an optional second line.
@@ -349,23 +376,42 @@ pub fn target_for(account_id: &str, notice: &Notice) -> Option<ToastTarget> {
     })
 }
 
+#[cfg(windows)]
+/// The Windows theme the AppUserModelID icon was last registered for.
+static REGISTERED_THEME: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+
 /// Registers Mindy's AppUserModelID (the bundle identifier) for the current
-/// user so Windows attributes toasts to "Mindy" and keeps them in the Action
-/// Center even without a Start-menu shortcut carrying the ID.
+/// user so Windows attributes toasts to "Mindy", draws the brand symbol for the
+/// current Windows theme in their header, and keeps them in the Action Center
+/// even without a Start-menu shortcut carrying the ID.
+#[cfg(windows)]
 pub fn register_app_id(identifier: &str) {
+    register_app_id_for(identifier, windows_uses_light_theme());
+}
+
+#[cfg(windows)]
+/// Registers again when the Windows theme changed since the last registration,
+/// so the header symbol keeps its contrast (called before each toast).
+fn refresh_app_id(identifier: &str, light_theme: bool) {
+    let registered = *REGISTERED_THEME.lock().unwrap_or_else(|e| e.into_inner());
+    if needs_registration(registered, light_theme) {
+        register_app_id_for(identifier, light_theme);
+    }
+}
+
+#[cfg(windows)]
+fn register_app_id_for(identifier: &str, light_theme: bool) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let key = format!("HKCU\\Software\\Classes\\AppUserModelId\\{identifier}");
-    let mut values = vec![("DisplayName", "Mindy".to_string())];
-    if let Ok(exe) = std::env::current_exe() {
-        values.push(("IconUri", exe.display().to_string()));
-    }
-    for (name, value) in values {
+    let icon = toast_icons_dir(std::env::var_os("LOCALAPPDATA"), identifier)
+        .and_then(|dir| ensure_app_icon(&dir, light_theme));
+    for (name, value) in app_id_values(icon.as_deref()) {
         let result = std::process::Command::new("reg")
             .args(["add", &key, "/v", name, "/t", "REG_SZ", "/d", &value, "/f"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
-        if result.is_err() {
+        if !result.is_ok_and(|o| o.status.success()) {
             log_note(
                 "-",
                 Stage::Notification,
@@ -374,7 +420,12 @@ pub fn register_app_id(identifier: &str) {
             return;
         }
     }
+    *REGISTERED_THEME.lock().unwrap_or_else(|e| e.into_inner()) = Some(light_theme);
 }
+
+/// AppUserModelID registration is Windows-specific; no-op elsewhere.
+#[cfg(not(windows))]
+pub fn register_app_id(_identifier: &str) {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -882,6 +933,7 @@ pub fn cached_avatar(dir: &Path, avatar: &Avatar) -> Option<PathBuf> {
 }
 
 /// `%LOCALAPPDATA%\<identifier>\avatars` (the system temp folder without it).
+#[cfg(windows)]
 fn avatar_dir(identifier: &str) -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -1273,6 +1325,54 @@ pub fn ensure_button_icons(dir: &Path, light_theme: bool) -> Option<[PathBuf; 3]
     paths.try_into().ok()
 }
 
+/// Mindy's symbol for the toast header, one per Windows theme: the brand
+/// variants `symbol-on-light` and `symbol-on-dark` (assets/brand-production),
+/// cropped to the symbol at 96 px.
+const APP_ICON_LIGHT: &[u8] = include_bytes!("../icons/notification-light.png");
+const APP_ICON_DARK: &[u8] = include_bytes!("../icons/notification-dark.png");
+
+/// The app icon for a Windows theme; the dark one has a white M.
+pub fn app_icon_png(light_theme: bool) -> &'static [u8] {
+    if light_theme {
+        APP_ICON_LIGHT
+    } else {
+        APP_ICON_DARK
+    }
+}
+
+/// Writes the app icon for a theme into `dir` unless the same bytes are already
+/// there (a newer build replaces an older icon); returns its path.
+pub fn ensure_app_icon(dir: &Path, light_theme: bool) -> Option<PathBuf> {
+    let png = app_icon_png(light_theme);
+    let path = dir.join(if light_theme {
+        "mindy-light.png"
+    } else {
+        "mindy-dark.png"
+    });
+    if std::fs::read(&path).ok().as_deref() != Some(png) {
+        std::fs::create_dir_all(dir).ok()?;
+        crate::store::write_atomic(&path, png).ok()?;
+    }
+    Some(path)
+}
+
+/// The registry values of Mindy's AppUserModelID: its name and, when the file
+/// exists, the image Windows draws next to it in the toast header. `IconUri`
+/// must be an image: pointed at the program, the header shows no icon.
+pub fn app_id_values(icon: Option<&Path>) -> Vec<(&'static str, String)> {
+    let mut values = vec![("DisplayName", "Mindy".to_string())];
+    if let Some(icon) = icon {
+        values.push(("IconUri", icon.display().to_string()));
+    }
+    values
+}
+
+/// Whether the AppUserModelID must be written again: never written in this run,
+/// or written for the other Windows theme.
+pub fn needs_registration(registered: Option<bool>, light_theme: bool) -> bool {
+    registered != Some(light_theme)
+}
+
 /// `%LOCALAPPDATA%\<identifier>\toast-icons`; `None` without a (non-empty)
 /// `LOCALAPPDATA`: no temp-folder fallback, the toast then has no button icons.
 pub fn toast_icons_dir(
@@ -1297,6 +1397,7 @@ pub fn parse_uses_light_theme(output: &str) -> Option<bool> {
 }
 
 /// Whether Windows (the taskbar and toasts) uses the light theme; light when unreadable.
+#[cfg(windows)]
 fn windows_uses_light_theme() -> bool {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -1319,6 +1420,7 @@ fn windows_uses_light_theme() -> bool {
 /// A click on a toast. The body opens the message as before. A button runs
 /// its action only if it is one the toast offered for the target it was issued
 /// for; anything else is rejected before any server or cache write.
+#[cfg(windows)]
 fn activated(
     app: &tauri::AppHandle,
     id: i32,
@@ -1372,6 +1474,7 @@ pub fn action_payload(kind: ToastActionKind, target: &ToastTarget) -> serde_json
 /// logged (account id and ok/error only). Success refreshes the folder through
 /// `mail:changed`; failure brings Mindy forward and sends `shell:toast-error`
 /// so the interface shows its usual error toast.
+#[cfg(windows)]
 fn run_in_background(app: &tauri::AppHandle, kind: ToastActionKind, target: ToastTarget) {
     use tauri::Emitter;
     let app = app.clone();
@@ -2097,6 +2200,47 @@ mod toast_tests {
             rasterize_icon(ButtonIcon::Reply, 32, [0; 3]),
             rasterize_icon(ButtonIcon::Delete, 32, [0; 3])
         );
+    }
+
+    #[test]
+    fn the_app_icon_is_the_brand_symbol_for_the_windows_theme() {
+        let dir = TempDir::new();
+        let icons = dir.0.join("toast-icons");
+        let light = ensure_app_icon(&icons, true).unwrap();
+        let dark = ensure_app_icon(&icons, false).unwrap();
+        assert_ne!(light, dark);
+        assert_eq!(std::fs::read(&light).unwrap(), app_icon_png(true));
+        assert_eq!(std::fs::read(&dark).unwrap(), app_icon_png(false));
+        assert_ne!(app_icon_png(true), app_icon_png(false));
+        for png in [app_icon_png(true), app_icon_png(false)] {
+            assert_eq!(&png[1..4], b"PNG");
+        }
+        // An older or damaged copy is replaced by the icon this build ships.
+        std::fs::write(&light, b"old").unwrap();
+        assert_eq!(ensure_app_icon(&icons, true).unwrap(), light);
+        assert_eq!(std::fs::read(&light).unwrap(), app_icon_png(true));
+    }
+
+    #[test]
+    fn the_app_id_names_mindy_and_points_its_icon_at_an_image_never_the_program() {
+        let icon =
+            Path::new(r"C:\Users\a\AppData\Local\app.mindy.mail\toast-icons\mindy-light.png");
+        let values = app_id_values(Some(icon));
+        assert_eq!(values[0], ("DisplayName", "Mindy".to_string()));
+        assert_eq!(values[1], ("IconUri", icon.display().to_string()));
+        assert!(values.iter().all(|(_, v)| !v.ends_with(".exe")));
+        // Without an icon file Windows shows its default rather than a blank square.
+        assert_eq!(
+            app_id_values(None),
+            vec![("DisplayName", "Mindy".to_string())]
+        );
+    }
+
+    #[test]
+    fn the_app_id_is_registered_again_only_when_the_windows_theme_changed() {
+        assert!(needs_registration(None, true));
+        assert!(needs_registration(Some(true), false));
+        assert!(!needs_registration(Some(false), false));
     }
 
     #[test]

@@ -29,7 +29,8 @@
 //! what an address may be (https only, no user info, every hop resolved and
 //! vetted as a public address, pinned, redirects re-checked and kept inside the
 //! domain, no proxy, no cookies or credentials); nothing here re-checks that.
-//! Mindy is Windows-only, so the BIMI TXT lookup is the Windows DNS API.
+//! On Windows the BIMI TXT lookup uses the Windows DNS API; other platforms
+//! skip BIMI DNS until a portable resolver is wired and fall back to the site icon.
 //! Lookups run at most four at a time and concurrent requests for one domain
 //! share a single lookup.
 //!
@@ -628,6 +629,7 @@ async fn dns_txt(name: &str) -> Vec<String> {
 }
 
 /// The BIMI TXT lookup through the Windows DNS API.
+#[cfg(windows)]
 mod dns {
     use windows::Win32::NetworkManagement::Dns::{
         DNS_QUERY_STANDARD, DNS_RECORDA, DNS_RECORDW, DNS_TYPE_TEXT, DnsFree, DnsFreeRecordList,
@@ -687,6 +689,14 @@ mod dns {
             DnsFree(Some(list.cast_const().cast()), DnsFreeRecordList);
         }
         records
+    }
+}
+
+/// Portable BIMI TXT fallback: returns no records so [`NetSource`] falls back to the site icon.
+#[cfg(not(windows))]
+mod dns {
+    pub fn txt(_name: &str) -> Vec<String> {
+        Vec::new()
     }
 }
 
@@ -1885,5 +1895,11 @@ mod tests {
         assert!(logos.logo("nobody", &source).await.is_none());
         assert!(logos.logo("me@localhost", &source).await.is_none());
         assert_eq!(source.calls(), 0);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn portable_dns_txt_returns_empty() {
+        assert!(dns::txt("default._bimi.example.com").is_empty());
     }
 }
