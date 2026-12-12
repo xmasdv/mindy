@@ -100,10 +100,21 @@
     ];
   });
 
+  /** The toolbar's width; below it the secondary actions move into "More actions" so nothing slides under the window controls. */
+  // Every action as an icon, plus the space kept for the window controls.
+  const NARROW_BAR = 520;
+  let barWidth = $state(0);
+  const narrowBar = $derived(barWidth > 0 && barWidth < NARROW_BAR);
+  const foldedItems = $derived.by((): MenuItem[] => narrowBar ? [
+    { label: tr("Reply all", "Responder a todos"), icon: "replyAll", disabled: !detail, run: () => mail.startCompose("replyAll") },
+    { label: tr("Forward", "Reenviar"), icon: "forward", disabled: !detail, run: () => mail.startCompose("forward") },
+    { label: tr("Archive", "Archivar"), icon: "archive", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.openKey !== null && void mail.moveToSpecial("archive", [mail.openKey]) },
+  ] : []);
   const moreItems = $derived.by((): MenuItem[] => [
+    ...foldedItems,
     ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.openKey !== null && void mail.reportSpam(true, [mail.openKey]) }] : []),
     ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.openKey !== null && void mail.reportSpam(false, [mail.openKey]) }] : []),
-    { label: tr("Print / Save PDF", "Imprimir / Guardar PDF"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("print") },
+    { label: tr("Print / Save PDF", "Imprimir / Guardar PDF"), icon: "download", disabled: !detail || actionBusy, separator: foldedItems.length > 0, run: () => void messageAction("print") },
     { label: tr("Export .eml", "Exportar .eml"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("export") },
     { label: showOriginal ? tr("Show formatted", "Mostrar con formato") : tr("Show original", "Mostrar original"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
   ]);
@@ -162,26 +173,38 @@
 
 <section class="reader" aria-label={tr("Message", "Mensaje")}>
   {#if mail.openKey === null}
+    <!-- No toolbar without a message: this strip keeps the top edge a title bar (drag, double-click maximize). -->
+    <div class="drag-strip" data-tauri-drag-region></div>
     <div class="empty">
       <Icon name="mail" size={28} />
       <p>{tr("Select a message to read it.", "Selecciona un mensaje para leerlo.")}</p>
-      <p class="keys"><kbd>J</kbd> <kbd>K</kbd> {tr("move", "mover") } · <kbd>Enter</kbd> {tr("open", "abrir")} · <kbd>Ctrl</kbd>+<kbd>N</kbd> {tr("compose", "redactar")} · <kbd>Ctrl</kbd>+<kbd>K</kbd> {tr("search", "buscar")} · <kbd>?</kbd> {tr("all shortcuts", "todos los atajos")}</p>
+      <ul class="keys" aria-label={tr("Keyboard shortcuts", "Atajos de teclado")}>
+        <li><kbd>J</kbd> <kbd>K</kbd> {tr("move", "mover")}</li>
+        <li><kbd>Enter</kbd> {tr("open", "abrir")}</li>
+        <li><kbd>Ctrl</kbd>+<kbd>N</kbd> {tr("compose", "redactar")}</li>
+        <li><kbd>Ctrl</kbd>+<kbd>K</kbd> {tr("search", "buscar")}</li>
+        <li><kbd>?</kbd> {tr("all shortcuts", "todos los atajos")}</li>
+      </ul>
     </div>
   {:else}
     {#if composing}
       <div class="toolbar cmd-slot" bind:this={cmdSlot} data-tauri-drag-region></div>
     {/if}
-    <div class="toolbar" hidden={composing} role="toolbar" aria-label={tr("Message actions", "Acciones del mensaje")} data-tauri-drag-region>
+    <div class="toolbar" hidden={composing} role="toolbar" aria-label={tr("Message actions", "Acciones del mensaje")} data-tauri-drag-region bind:clientWidth={barWidth}>
       {#if showBackToList(view.pane)}
         <button class="tb back" type="button" title={tr("Back to list (Esc)", "Volver a la lista (Esc)")} onclick={() => mail.closeReader()}><span aria-hidden="true">←</span><span>{tr("Back", "Volver")}</span></button>
         <span class="sep" aria-hidden="true"></span>
       {/if}
       <button class="tb" type="button" title={tr("Reply (Ctrl+R)", "Responder (Ctrl+R)")} disabled={!detail} onclick={() => mail.startCompose("reply")}><Icon name="reply" size={17} /><span class="lbl">{tr("Reply", "Responder")}</span></button>
+      {#if !narrowBar}
       <button class="tb" type="button" title={tr("Reply all (Ctrl+Shift+R)", "Responder a todos (Ctrl+Shift+R)")} disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" size={17} /><span class="lbl">{tr("Reply all", "Responder a todos")}</span></button>
       <button class="tb" type="button" title={tr("Forward (Ctrl+L)", "Reenviar (Ctrl+L)")} disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" size={17} /><span class="lbl">{tr("Forward", "Reenviar")}</span></button>
+      {/if}
       <span class="sep" aria-hidden="true"></span>
       <button type="button" title={tr("Mark", "Marcar")} class={["tb", summary?.flagged && "active"]} aria-haspopup="menu" disabled={!summary} onclick={(e) => openMenu(e, tr("Mark", "Marcar"), markItems)}><Icon name="star" size={17} filled={!!summary?.flagged} /><span class="lbl">{tr("Mark", "Marcar")}</span></button>
+      {#if !narrowBar}
       <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openKey !== null && mail.moveToSpecial("archive", [mail.openKey])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
+      {/if}
       <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
       <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openKey !== null && mail.requestDelete([mail.openKey])}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
       <button class="tb" type="button" title={tr("More actions", "Más acciones")} aria-label={tr("More actions", "Más acciones")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, tr("More actions", "Más acciones"), moreItems)}><Icon name="more" size={17} /></button>
@@ -324,10 +347,28 @@
   }
   .empty p {
     margin: 0;
+    text-align: center;
+  }
+  .empty {
+    padding: var(--space-4) var(--space-6);
+  }
+  .drag-strip {
+    flex: none;
+    height: 52px;
   }
   .keys {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-1) var(--space-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
     font-size: var(--text-sm);
     color: var(--text-disabled);
+  }
+  .keys li {
+    white-space: nowrap;
   }
   .toolbar {
     display: flex;
