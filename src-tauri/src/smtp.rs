@@ -1023,7 +1023,7 @@ mod tests {
             "expected Network(Reset|Refused) on TCP RST, got {rst_err:?}"
         );
 
-        // Closed port -> AppError::Network(Refused).
+        // Closed port -> AppError::Network(Refused). Windows retries loopback SYN for ~2s before WSAECONNREFUSED.
         let closed_port = {
             let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
             l.local_addr().unwrap().port()
@@ -1031,7 +1031,7 @@ mod tests {
         let refused_err = smtp_error(
             AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
                 .port(closed_port)
-                .timeout(Some(Duration::from_secs(2)))
+                .timeout(Some(Duration::from_secs(10)))
                 .build::<Tokio1Executor>()
                 .test_connection()
                 .await
