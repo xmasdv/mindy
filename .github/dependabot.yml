@@ -24,6 +24,13 @@ updates:
       prefix: "build(deps)"
     labels:
       - dependencies
+    # The `windows` crate must stay on the release Tauri uses: a newer one alone
+    # duplicates the whole windows-* family. It moves with Tauri upgrades.
+    ignore:
+      - dependency-name: windows
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
     groups:
       cargo-minor-and-patch:
         update-types:
