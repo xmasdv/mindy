@@ -7,7 +7,7 @@
   import { isValidEmail } from "#lib/format";
   import { mail } from "#lib/store.svelte";
   import type { Account, Security } from "#lib/types";
-  import { SERVER_FIELDS, clearAutoFilled, discoveryPatch, emailDomain, lookupBlocksSubmit, patchFields, presetKeptEdits, presetPatch, type DiscoverField, type DiscoverFormValues, type LookupState } from "#lib/autodiscover";
+  import { SERVER_FIELDS, clearAutoFilled, discoveryPatch, emailDomain, isMicrosoftPersonalDomain, lookupBlocksSubmit, patchFields, presetKeptEdits, presetPatch, type DiscoverField, type DiscoverFormValues, type LookupState } from "#lib/autodiscover";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -231,6 +231,8 @@
   let discoverTimer: ReturnType<typeof setTimeout> | undefined;
   let lastDiscovered = "";
   const lookupPending = $derived(lookupBlocksSubmit(discoverState));
+  /** Microsoft refuses passwords for these accounts: adding one would always fail. */
+  const microsoftAccount = $derived(isMicrosoftPersonalDomain(emailDomain(email)));
 
   function fillFrom(patch: Partial<DiscoverFormValues>) {
     if (patch.username !== undefined) username = patch.username;
@@ -319,7 +321,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (lookupPending) return;
+    if (lookupPending || microsoftAccount) return;
     attempted = true;
     submitError = null;
     if (Object.keys(errors).length) {
@@ -458,6 +460,15 @@
             {:else if discoverState === "found"}{tr(`Settings detected for ${discoverDomain}`, `Configuración detectada para ${discoverDomain}`)}
             {:else if discoverState === "failed"}{tr("Could not detect; fill in the details", "No se pudo detectar; completa los datos")}{/if}
           </span>
+          {#if microsoftAccount}
+            <div class="alert" role="status">
+              <Icon name="alert" />
+              <span>{tr(
+                "Microsoft does not allow passwords in other mail apps for Outlook.com, Hotmail and Live accounts; it requires signing in with Microsoft, which Mindy does not offer yet. Until then, use Outlook on the web.",
+                "Microsoft no permite contraseñas en otras aplicaciones de correo para cuentas de Outlook.com, Hotmail y Live; exige iniciar sesión con Microsoft, algo que Mindy todavía no ofrece. Mientras tanto, usa Outlook en la web.",
+              )}</span>
+            </div>
+          {/if}
         </div>
 
         <div class="field">
@@ -554,7 +565,7 @@
         <footer>
           <span class="hint lock"><Icon name="lock" size={14} /> {tr("Mail stays on the server; nothing is downloaded.", "El correo permanece en el servidor; no se descarga nada.")}</span>
           <button class="btn" type="button" onclick={requestClose} disabled={submitting}>{tr("Cancel", "Cancelar")}</button>
-          <button class="btn primary" type="submit" disabled={busy || lookupPending}>
+          <button class="btn primary" type="submit" disabled={busy || lookupPending || microsoftAccount}>
             {#if submitting}<span class="spinner"></span> {tr("Connecting…", "Conectando…")}{:else}{tr("Add account", "Agregar cuenta")}{/if}
           </button>
         </footer>

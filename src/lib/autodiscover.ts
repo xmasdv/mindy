@@ -41,6 +41,14 @@ export function emailDomain(email: string): string {
   return email.split("@").pop()?.trim().toLowerCase() ?? "";
 }
 
+/**
+ * Microsoft personal mail (Outlook.com, Hotmail, Live, MSN and their country
+ * domains). Microsoft accepts only its own sign-in for these, never a password.
+ */
+export function isMicrosoftPersonalDomain(domain: string): boolean {
+  return /^(outlook|hotmail|live|msn)\.(com|[a-z]{2}|com?\.[a-z]{2})$/.test(domain.trim().toLowerCase());
+}
+
 /** What each field holds before anything is detected. */
 export const FIELD_DEFAULTS: DiscoverFormValues = {
   username: "",

@@ -24,6 +24,27 @@ async function choose(label: string) {
   return user;
 }
 
+describe("add account: Microsoft personal accounts", () => {
+  it("explains that Hotmail and Outlook.com cannot be added yet and does not submit", async () => {
+    const user = userEvent.setup();
+    render(AddAccountDialog, { onclose: vi.fn() });
+    await tick();
+    await user.type(screen.getByLabelText("Email"), "ana@hotmail.com");
+    const notice = screen.getByText(/Microsoft does not allow passwords/);
+    expect(notice).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add account", hidden: true }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("other addresses can still be submitted", async () => {
+    const user = userEvent.setup();
+    render(AddAccountDialog, { onclose: vi.fn() });
+    await tick();
+    await user.type(screen.getByLabelText("Email"), "ana@example.com");
+    expect(screen.queryByText(/Microsoft does not allow passwords/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Add account", hidden: true }).hasAttribute("disabled")).toBe(false);
+  });
+});
+
 describe("add account: app password help", () => {
   beforeEach(() => openExternal.mockClear());
 
