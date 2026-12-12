@@ -628,6 +628,83 @@ mod tests {
         );
     }
 
+    #[test]
+    fn hidden_preview_text_stays_hidden() {
+        // The usual preheader of newsletters: hidden by size, overflow and opacity, no `display: none`.
+        let out = sanitize_html(
+            r#"<div style="max-height:0;max-width:0;overflow:hidden;opacity:0;visibility:hidden;mso-hide:all">Preview text</div><p>Body</p>"#,
+        );
+        for kept in [
+            "max-height: 0",
+            "max-width: 0",
+            "overflow: hidden",
+            "opacity: 0",
+            "visibility: hidden",
+        ] {
+            assert!(out.contains(kept), "{kept} missing: {out}");
+        }
+        assert!(!out.contains("mso-hide"), "{out}");
+    }
+
+    #[test]
+    fn overflow_opacity_and_visibility_accept_only_safe_values() {
+        let out = sanitize_html(
+            r#"<p style="opacity:2;overflow:url(x);visibility:inherit expression(alert(1))">a</p><p style="opacity:0.5;overflow-x:clip;overflow-y:auto">b</p>"#,
+        );
+        assert!(
+            !out.contains("opacity: 2") && !out.contains("url(") && !out.contains("expression"),
+            "{out}"
+        );
+        for kept in ["opacity: 0.5", "overflow-x: clip", "overflow-y: auto"] {
+            assert!(out.contains(kept), "{kept} missing: {out}");
+        }
+    }
+
+    #[test]
+    fn opacity_overflow_and_visibility_boundaries() {
+        for (style, kept) in [
+            ("opacity:0", true),
+            ("opacity:1", true),
+            ("opacity:1.0", true),
+            ("opacity:1.5", false),
+            ("opacity:-0.1", false),
+            ("opacity:50%", false),
+            ("overflow:scroll", false),
+            ("visibility:collapse", false),
+        ] {
+            let out = sanitize_html(&format!(r#"<p style="{style}">a</p>"#));
+            let declaration = style.replace(':', ": ");
+            assert_eq!(out.contains(&declaration), kept, "{style}: {out}");
+        }
+    }
+
+    #[test]
+    fn a_preview_hidden_by_a_style_rule_stays_hidden() {
+        let out = sanitize_html(
+            r#"<style>.pre { max-width: 0; max-height: 0; overflow: hidden; opacity: 0 }</style><div class="pre">Preview</div>"#,
+        );
+        let lower = out.to_ascii_lowercase();
+        for kept in ["overflow: hidden", "opacity: 0", "max-width: 0"] {
+            assert!(lower.contains(kept), "{kept} missing: {out}");
+        }
+    }
+
+    #[test]
+    fn mail_styles_cannot_target_the_frame_root() {
+        // The frame's html element owns the scrolling; mail may style its body, never the root.
+        let out = sanitize_html(
+            "<style>html { overflow-x: hidden } HTML.x { overflow: hidden } body { color: red }</style><p>t</p>",
+        );
+        let lower = out.to_ascii_lowercase();
+        assert!(!lower.contains("html"), "{out}");
+        assert!(
+            lower.contains("body { color: red }")
+                || lower.contains("body {color: red}")
+                || lower.contains("color: red"),
+            "{out}"
+        );
+    }
+
     const GITHUB: &str = include_str!("../tests/fixtures/github_actions.html");
     const NEWSLETTER: &str = include_str!("../tests/fixtures/newsletter.html");
 

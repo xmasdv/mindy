@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Shift+Up and Shift+Down only moved the cursor; they now extend the selection, as Shift+click does.
 - With no message open, the reader's top edge now works as a title bar (drag, double-click to maximize), and its keyboard hints keep a margin and wrap as whole shortcuts.
 - In a narrow window the reader toolbar no longer slides under the window controls: Reply all, Forward and Archive move into More actions.
+- Newsletter preview text hidden with `overflow`, `opacity` or `visibility` (for example in LinkedIn mail) showed down the left edge one letter per line; those properties are now kept, with safe values only.
 
 ## [1.0.0] - 2026-12-12
 
