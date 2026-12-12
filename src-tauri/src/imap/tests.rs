@@ -7,35 +7,11 @@ use super::*;
 use crate::error::{AppError, AppResult, Capability, invalid};
 use crate::message_ref::{FolderRef, MessageRef};
 use crate::model::{Folder, MessageFlag, MessageSummary, Security, SpecialFolders, SpecialRole};
-use async_imap::{Client, Session};
+use async_imap::Session;
 use std::cmp::Reverse;
 
-#[cfg(test)]
-mod test_support {
-    use super::*;
-
-    pub(super) fn fref(folder: &str, validity: u32) -> FolderRef {
-        FolderRef {
-            account_id: "a".into(),
-            folder: folder.into(),
-            uid_validity: validity,
-        }
-    }
-
-    pub(super) fn folder(path: &str, role: Option<SpecialRole>) -> Folder {
-        Folder {
-            path: path.into(),
-            name: path.rsplit('/').next().unwrap().into(),
-            delimiter: Some("/".into()),
-            role,
-            selectable: true,
-        }
-    }
-
-    pub(super) fn at_in(folder: &str, uid: u32) -> MessageRef {
-        fref(folder, 1).message(uid)
-    }
-}
+use crate::test_support::fake_imap::{Action, Script as ImapScript};
+use crate::test_support::fixtures as test_support;
 
 #[cfg(test)]
 mod core_tests {
@@ -199,40 +175,15 @@ mod core_tests {
         mutation: crate::folder_management::Mutation<'_>,
         mapping: &crate::model::SpecialFolders,
     ) -> (AppResult<()>, Vec<String>) {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        let (client, server) = tokio::io::duplex(4096);
-        let caps = caps.to_owned();
-        let list_status = list_status.to_owned();
-        let server = tokio::spawn(async move {
-            let (read, mut write) = tokio::io::split(server);
-            let mut read = BufReader::new(read);
-            let mut commands = Vec::new();
-            loop {
-                let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 {
-                    break;
-                }
-                let (tag, command) = line.trim_end().split_once(' ').unwrap();
-                commands.push(command.to_owned());
-                let response = if command == "CAPABILITY" {
-                    format!("* CAPABILITY IMAP4rev1 {caps}\r\n{tag} OK capability\r\n")
-                } else if command.starts_with("LIST ") {
-                    format!(
-                        "* LIST (\\HasChildren) \"/\" \"Work\"\r\n* LIST (\\HasNoChildren) \"/\" \"Work/Notes\"\r\n* LIST (\\Sent \\HasNoChildren) \"/\" \"Special\"\r\n{tag} {list_status} list\r\n"
-                    )
-                } else {
-                    format!("{tag} OK done\r\n")
-                };
-                write.write_all(response.as_bytes()).await.unwrap();
-            }
-            commands
-        });
-        let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = mutate_folder(&mut session, mutation, mapping).await;
-        drop(session);
-        let mut commands = server.await.unwrap();
-        assert!(commands.remove(0).starts_with("LOGIN "));
-        (result, commands)
+        ImapScript::new()
+            .caps(caps)
+            .list("* LIST (\\HasChildren) \"/\" \"Work\"\r\n* LIST (\\HasNoChildren) \"/\" \"Work/Notes\"\r\n* LIST (\\Sent \\HasNoChildren) \"/\" \"Special\"\r\n")
+            .list_status(list_status)
+            .run(|mut session| async move {
+                let result = mutate_folder(&mut session, mutation, mapping).await;
+                (result, session)
+            })
+            .await
     }
 
     #[tokio::test]
@@ -272,49 +223,24 @@ mod core_tests {
 
     // The server records every command until the client closes the duplex stream.
     async fn move_transcript(capabilities: &str, fail_store: bool) -> (AppResult<()>, Vec<String>) {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        let (client, server) = tokio::io::duplex(4096);
-        let capabilities = capabilities.to_owned();
-        let server = tokio::spawn(async move {
-            let (read, mut write) = tokio::io::split(server);
-            let mut read = BufReader::new(read);
-            let mut commands = Vec::new();
-            loop {
-                let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 {
-                    break;
-                }
-                let (tag, command) = line.trim_end().split_once(' ').unwrap();
-                commands.push(command.to_owned());
-                let response = if command == "CAPABILITY" {
-                    format!("* CAPABILITY IMAP4rev1 {capabilities}\r\n{tag} OK capability\r\n")
-                } else if command.starts_with("SELECT ") {
-                    format!(
-                        "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] done\r\n"
-                    )
-                } else if fail_store && command.starts_with("UID STORE ") {
-                    format!("{tag} NO store failed\r\n")
-                } else {
-                    format!("{tag} OK done\r\n")
-                };
-                write.write_all(response.as_bytes()).await.unwrap();
-            }
-            commands
-        });
-        let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = move_messages(
-            &mut session,
-            &fref("INBOX", 7),
-            &[7, 9],
-            "Archive",
-            MovePolicy::Any,
-        )
-        .await
-        .map_err(AppError::from);
-        drop(session);
-        let mut commands = server.await.unwrap();
-        assert!(commands.remove(0).starts_with("LOGIN "));
-        (result, commands)
+        ImapScript::new()
+            .caps(capabilities)
+            .exists(3)
+            .validity(7)
+            .refuse(if fail_store { "UID STORE " } else { "" })
+            .run(|mut session| async move {
+                let result = move_messages(
+                    &mut session,
+                    &fref("INBOX", 7),
+                    &[7, 9],
+                    "Archive",
+                    MovePolicy::Any,
+                )
+                .await
+                .map_err(AppError::from);
+                (result, session)
+            })
+            .await
     }
 
     #[tokio::test]
@@ -373,46 +299,23 @@ mod core_tests {
 
     // A server whose SELECT reports `validity`; records every command.
     async fn checked_move_transcript(validity: u32, expected: u32) -> (AppResult<()>, Vec<String>) {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        let (client, server) = tokio::io::duplex(4096);
-        let server = tokio::spawn(async move {
-            let (read, mut write) = tokio::io::split(server);
-            let mut read = BufReader::new(read);
-            let mut commands = Vec::new();
-            loop {
-                let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 {
-                    break;
-                }
-                let (tag, command) = line.trim_end().split_once(' ').unwrap();
-                commands.push(command.to_owned());
-                let response = if command == "CAPABILITY" {
-                    format!("* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n{tag} OK capability\r\n")
-                } else if command.starts_with("SELECT ") {
-                    format!(
-                        "* 3 EXISTS\r\n* OK [UIDVALIDITY {validity}] ok\r\n{tag} OK [READ-WRITE] done\r\n"
-                    )
-                } else {
-                    format!("{tag} OK done\r\n")
-                };
-                write.write_all(response.as_bytes()).await.unwrap();
-            }
-            commands
-        });
-        let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = move_messages(
-            &mut session,
-            &fref("INBOX", expected),
-            &[7],
-            "Archive",
-            MovePolicy::Any,
-        )
-        .await
-        .map_err(AppError::from);
-        drop(session);
-        let mut commands = server.await.unwrap();
-        assert!(commands.remove(0).starts_with("LOGIN "));
-        (result, commands)
+        ImapScript::new()
+            .caps("MOVE UIDPLUS")
+            .exists(3)
+            .validity(validity)
+            .run(|mut session| async move {
+                let result = move_messages(
+                    &mut session,
+                    &fref("INBOX", expected),
+                    &[7],
+                    "Archive",
+                    MovePolicy::Any,
+                )
+                .await
+                .map_err(AppError::from);
+                (result, session)
+            })
+            .await
     }
 
     #[tokio::test]
@@ -854,49 +757,24 @@ mod special_folder_tests {
         allow_permanent: bool,
         validity: u32,
     ) -> (AppResult<()>, Vec<String>) {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        let (client, server) = tokio::io::duplex(4096);
-        let (caps, list) = (caps.to_owned(), list.to_owned());
-        let server = tokio::spawn(async move {
-            let (read, mut write) = tokio::io::split(server);
-            let mut read = BufReader::new(read);
-            let mut commands = Vec::new();
-            loop {
-                let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 {
-                    break;
-                }
-                let (tag, command) = line.trim_end().split_once(' ').unwrap();
-                commands.push(command.to_owned());
-                let response = if command == "CAPABILITY" {
-                    format!("* CAPABILITY IMAP4rev1 {caps}\r\n{tag} OK capability\r\n")
-                } else if command.starts_with("LIST ") {
-                    format!("{list}{tag} OK list\r\n")
-                } else if command.starts_with("SELECT ") {
-                    format!(
-                        "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] select\r\n"
-                    )
-                } else {
-                    format!("{tag} OK done\r\n")
-                };
-                write.write_all(response.as_bytes()).await.unwrap();
-            }
-            commands
-        });
-        let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = delete_messages(
-            &mut session,
-            &fref(folder, validity),
-            &[4, 5],
-            mapping,
-            allow_permanent,
-        )
-        .await
-        .map(|_| ());
-        drop(session);
-        let mut commands = server.await.unwrap();
-        assert!(commands.remove(0).starts_with("LOGIN "));
-        (result, commands)
+        ImapScript::new()
+            .caps(caps)
+            .list(list)
+            .exists(3)
+            .validity(7)
+            .run(|mut session| async move {
+                let result = delete_messages(
+                    &mut session,
+                    &fref(folder, validity),
+                    &[4, 5],
+                    mapping,
+                    allow_permanent,
+                )
+                .await
+                .map(|_| ());
+                (result, session)
+            })
+            .await
     }
 
     const NO_TRASH: &str = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren) \"/\" \"Basura vieja\"\r\n";
@@ -1143,46 +1021,26 @@ mod special_folder_tests {
         assert!(!commands.iter().any(|c| c == "EXPUNGE"));
     }
 
-    /// A scripted server: LIST returns `list`, SELECT/EXAMINE report `validity`, UID SEARCH finds UIDs 1 and 2.
-    /// With `refuse_return` the extended LIST form is answered NO. Returns the commands it saw.
-    fn script_server(
-        io: tokio::io::DuplexStream,
+    fn script_for(
         caps: &'static str,
         list: &'static str,
         validity: u32,
         refuse_return: bool,
-    ) -> tokio::task::JoinHandle<Vec<String>> {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        tokio::spawn(async move {
-            let (read, mut write) = tokio::io::split(io);
-            let mut read = BufReader::new(read);
-            let mut commands = Vec::new();
-            loop {
-                let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 {
-                    break;
-                }
-                let (tag, command) = line.trim_end().split_once(' ').unwrap();
-                commands.push(command.to_owned());
-                let response = if command == "CAPABILITY" {
-                    format!("* CAPABILITY IMAP4rev1 {caps}\r\n{tag} OK capability\r\n")
-                } else if command.starts_with("LIST ") {
-                    if refuse_return && command.contains("RETURN") {
-                        format!("{tag} NO unsupported\r\n")
-                    } else {
-                        format!("{list}{tag} OK list\r\n")
-                    }
-                } else if command.starts_with("SELECT ") || command.starts_with("EXAMINE ") {
-                    format!("* 2 EXISTS\r\n* OK [UIDVALIDITY {validity}] ok\r\n{tag} OK done\r\n")
+    ) -> ImapScript {
+        ImapScript::new()
+            .caps(caps)
+            .list(list)
+            .exists(2)
+            .validity(validity)
+            .on_command(move |tag, command| {
+                if command.starts_with("LIST ") && refuse_return && command.contains("RETURN") {
+                    Action::Reply(format!("{tag} NO unsupported\r\n"))
                 } else if command.starts_with("UID SEARCH ") {
-                    format!("* SEARCH 1 2\r\n{tag} OK search\r\n")
+                    Action::Reply(format!("* SEARCH 1 2\r\n{tag} OK search\r\n"))
                 } else {
-                    format!("{tag} OK done\r\n")
-                };
-                write.write_all(response.as_bytes()).await.unwrap();
-            }
-            commands
-        })
+                    Action::Default
+                }
+            })
     }
 
     const TRASH_AND_WORK: &str = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Trash) \"/\" \"Trash\"\r\n* LIST (\\HasNoChildren) \"/\" \"Work\"\r\n";
@@ -1203,14 +1061,13 @@ mod special_folder_tests {
         max_uid: u32,
         mapping: &SpecialFolders,
     ) -> (AppResult<u32>, Vec<String>) {
-        let (client, io) = tokio::io::duplex(4096);
-        let server = script_server(io, caps, TRASH_AND_WORK, 5, false);
-        let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let result = empty_folder(&mut session, &fref(folder, expected), max_uid, mapping).await;
-        drop(session);
-        let mut commands = server.await.unwrap();
-        assert!(commands.remove(0).starts_with("LOGIN "));
-        (result, commands)
+        script_for(caps, TRASH_AND_WORK, 5, false)
+            .run(|mut session| async move {
+                let result =
+                    empty_folder(&mut session, &fref(folder, expected), max_uid, mapping).await;
+                (result, session)
+            })
+            .await
     }
 
     #[tokio::test]
@@ -1469,16 +1326,14 @@ mod special_folder_tests {
         list: &'static str,
         refuse_return: bool,
     ) -> (Vec<Folder>, Vec<String>) {
-        let (client, io) = tokio::io::duplex(4096);
-        let server = script_server(io, caps, list, 1, refuse_return);
-        let mut session = Client::new(client).login("user", "password").await.unwrap();
-        let folders = list_folders_mapped(&mut session, &SpecialFolders::default())
+        script_for(caps, list, 1, refuse_return)
+            .run(|mut session| async move {
+                let folders = list_folders_mapped(&mut session, &SpecialFolders::default())
+                    .await
+                    .unwrap();
+                (folders, session)
+            })
             .await
-            .unwrap();
-        drop(session);
-        let mut commands = server.await.unwrap();
-        commands.remove(0);
-        (folders, commands)
     }
 
     #[tokio::test]
@@ -1647,45 +1502,29 @@ mod special_folder_tests {
         spam: bool,
         validity: u32,
     ) -> (AppResult<()>, Vec<String>) {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        let (client, server) = tokio::io::duplex(4096);
         let select_extra = select_extra.to_owned();
-        let server = tokio::spawn(async move {
-            let (read, mut write) = tokio::io::split(server);
-            let mut read = BufReader::new(read);
-            let mut commands = Vec::new();
-            loop {
-                let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 {
-                    break;
-                }
-                let (tag, command) = line.trim_end().split_once(" ").unwrap();
-                commands.push(command.to_owned());
-                let response = if command == "CAPABILITY" {
-                    format!("* CAPABILITY IMAP4rev1 MOVE\r\n{tag} OK capability\r\n")
-                } else if command.starts_with("SELECT ") {
-                    format!(
-                        "* 3 EXISTS\r\n{select_extra}* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] select\r\n"
-                    )
-                } else {
-                    format!("{tag} OK done\r\n")
-                };
-                write.write_all(response.as_bytes()).await.unwrap();
-            }
-            commands
-        });
-        let mut session = Client::new(client).login("user", "password").await.unwrap();
         let (folder, target) = if spam {
             ("INBOX", "Junk")
         } else {
             ("Junk", "INBOX")
         };
-        let result =
-            report_spam(&mut session, &fref(folder, validity), &[4, 5], target, spam).await;
-        drop(session);
-        let mut commands = server.await.unwrap();
-        assert!(commands.remove(0).starts_with("LOGIN "));
-        (result, commands)
+        ImapScript::new()
+            .caps("MOVE")
+            .on_command(move |tag, command| {
+                if command.starts_with("SELECT ") {
+                    Action::Reply(format!(
+                        "* 3 EXISTS\r\n{select_extra}* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] select\r\n"
+                    ))
+                } else {
+                    Action::Default
+                }
+            })
+            .run(|mut session| async move {
+                let result =
+                    report_spam(&mut session, &fref(folder, validity), &[4, 5], target, spam).await;
+                (result, session)
+            })
+            .await
     }
 
     #[tokio::test]
@@ -1821,56 +1660,32 @@ mod bound_tests {
         F: FnOnce(Session<DuplexStream>) -> Fut,
         Fut: std::future::Future<Output = (T, Session<DuplexStream>)>,
     {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        let (client, io) = tokio::io::duplex(8192);
-        let server = tokio::spawn(async move {
-            let (read, mut write) = tokio::io::split(io);
-            let mut read = BufReader::new(read);
-            let mut commands = Vec::new();
-            loop {
-                let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 {
-                    break;
-                }
-                let (tag, command) = line.trim_end().split_once(' ').unwrap();
-                commands.push(command.to_owned());
-                let response = if !refuse.is_empty() && command.starts_with(refuse) {
-                    format!("{tag} NO refused\r\n")
-                } else if command == "CAPABILITY" {
-                    format!("* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n{tag} OK capability\r\n")
-                } else if command.starts_with("SELECT ") || command.starts_with("EXAMINE ") {
-                    format!(
-                        "* 3 EXISTS\r\n* OK [UIDVALIDITY {validity}] ok\r\n{tag} OK [READ-WRITE] done\r\n"
-                    )
+        ImapScript::new()
+            .caps("MOVE UIDPLUS")
+            .exists(3)
+            .validity(validity)
+            .list("* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren \\Trash) \"/\" \"Trash\"\r\n* LIST (\\HasNoChildren \\Junk) \"/\" \"Spam\"\r\n")
+            .refuse(refuse)
+            .on_command(move |tag, command| {
+                if !refuse.is_empty() && command.starts_with(refuse) {
+                    Action::Default
                 } else if command.starts_with("UID FETCH ") && command.contains("RFC822.SIZE") {
-                    format!("* 1 FETCH (UID 5 RFC822.SIZE {size})\r\n{tag} OK fetch\r\n")
+                    Action::Reply(format!(
+                        "* 1 FETCH (UID 5 RFC822.SIZE {size})\r\n{tag} OK fetch\r\n"
+                    ))
                 } else if command.starts_with("UID FETCH ") {
-                    format!(
+                    Action::Reply(format!(
                         "* 1 FETCH (UID 5 BODY[] {{{}}}\r\n{BODY})\r\n{tag} OK fetch\r\n",
                         BODY.len()
-                    )
-                } else if command.starts_with("LIST ") {
-                    format!(
-                        "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasNoChildren \\Trash) \"/\" \"Trash\"\r\n* LIST (\\HasNoChildren \\Junk) \"/\" \"Spam\"\r\n{tag} OK list\r\n"
-                    )
+                    ))
                 } else if command.starts_with("UID SEARCH ") {
-                    format!("* SEARCH 5\r\n{tag} OK search\r\n")
+                    Action::Reply(format!("* SEARCH 5\r\n{tag} OK search\r\n"))
                 } else {
-                    format!("{tag} OK done\r\n")
-                };
-                write.write_all(response.as_bytes()).await.unwrap();
-            }
-            commands
-        });
-        let session = async_imap::Client::new(client)
-            .login("user", "password")
+                    Action::Default
+                }
+            })
+            .run(run)
             .await
-            .unwrap();
-        let (result, session) = run(session).await;
-        drop(session);
-        let mut commands = server.await.unwrap();
-        assert!(commands.remove(0).starts_with("LOGIN "));
-        (result, commands)
     }
 
     fn touches_messages(commands: &[String]) -> bool {
@@ -2393,5 +2208,120 @@ mod sender_verdict_tests {
         let j = judge(Some(AUTHSERV));
         assert!(Verdict::within(&j, &folders, "Spam").in_junk);
         assert!(!Verdict::within(&j, &folders, "INBOX").in_junk);
+    }
+
+    #[tokio::test]
+    async fn attach_previews_skips_server_refusal_and_propagates_network_errors() {
+        use super::super::preview_fetch::attach_previews;
+        use super::super::test_support::summary;
+        use super::super::{Action, ImapScript};
+
+        let bs_reply = |tag: &str| {
+            format!(
+                "* 1 FETCH (UID 10 BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 13 1))\r\n{tag} OK fetch\r\n"
+            )
+        };
+        let slice_reply = |tag: &str| {
+            format!("* 1 FETCH (UID 10 BODY[1]<0> {{13}}\r\nHello preview)\r\n{tag} OK fetch\r\n")
+        };
+
+        // 1. Happy path: BODYSTRUCTURE + bounded slice populates preview.
+        let (res, _) = ImapScript::new()
+            .on_command(move |tag, cmd| {
+                if cmd.contains("BODYSTRUCTURE") {
+                    Action::Reply(bs_reply(tag))
+                } else if cmd.contains("BODY.PEEK[1]") {
+                    Action::Reply(slice_reply(tag))
+                } else {
+                    Action::Default
+                }
+            })
+            .run(|mut s| async move {
+                let mut msgs = vec![summary(10, "Hi")];
+                let r = attach_previews(&mut s, &mut msgs).await.map(|()| msgs);
+                (r, s)
+            })
+            .await;
+        assert_eq!(res.unwrap()[0].preview.as_deref(), Some("Hello preview"));
+
+        // 2. Server NO/BAD on BODYSTRUCTURE is skipped cleanly (Ok, preview stays None).
+        for status in ["NO", "BAD"] {
+            let (res, _) = ImapScript::new()
+                .on_command(move |tag, cmd| {
+                    if cmd.contains("BODYSTRUCTURE") {
+                        Action::Reply(format!("{tag} {status} unsupported\r\n"))
+                    } else {
+                        Action::Default
+                    }
+                })
+                .run(|mut s| async move {
+                    let mut msgs = vec![summary(10, "Hi")];
+                    let r = attach_previews(&mut s, &mut msgs).await.map(|()| msgs);
+                    (r, s)
+                })
+                .await;
+            assert_eq!(res.unwrap()[0].preview, None, "{status} on BODYSTRUCTURE");
+        }
+
+        // 3. Server NO on the part slice fetch is skipped cleanly (Ok, preview stays None).
+        let (res, _) = ImapScript::new()
+            .on_command(move |tag, cmd| {
+                if cmd.contains("BODYSTRUCTURE") {
+                    Action::Reply(bs_reply(tag))
+                } else if cmd.contains("BODY.PEEK[1]") {
+                    Action::Reply(format!("{tag} NO cannot fetch section\r\n"))
+                } else {
+                    Action::Default
+                }
+            })
+            .run(|mut s| async move {
+                let mut msgs = vec![summary(10, "Hi")];
+                let r = attach_previews(&mut s, &mut msgs).await.map(|()| msgs);
+                (r, s)
+            })
+            .await;
+        assert_eq!(res.unwrap()[0].preview, None);
+
+        // 4. Dropped connection on BODYSTRUCTURE propagates a Network error.
+        let (res, _) = ImapScript::new()
+            .on_command(|_tag, cmd| {
+                if cmd.contains("BODYSTRUCTURE") {
+                    Action::Drop
+                } else {
+                    Action::Default
+                }
+            })
+            .run(|mut s| async move {
+                let mut msgs = vec![summary(10, "Hi")];
+                let r = attach_previews(&mut s, &mut msgs).await;
+                (r, s)
+            })
+            .await;
+        assert!(
+            matches!(res, Err(AppError::Network(_))),
+            "expected Network error on BODYSTRUCTURE drop, got {res:?}"
+        );
+
+        // 5. Dropped connection on the part slice fetch propagates a Network error.
+        let (res, _) = ImapScript::new()
+            .on_command(move |tag, cmd| {
+                if cmd.contains("BODYSTRUCTURE") {
+                    Action::Reply(bs_reply(tag))
+                } else if cmd.contains("BODY.PEEK[1]") {
+                    Action::Drop
+                } else {
+                    Action::Default
+                }
+            })
+            .run(|mut s| async move {
+                let mut msgs = vec![summary(10, "Hi")];
+                let r = attach_previews(&mut s, &mut msgs).await;
+                (r, s)
+            })
+            .await;
+        assert!(
+            matches!(res, Err(AppError::Network(_))),
+            "expected Network error on slice drop, got {res:?}"
+        );
     }
 }

@@ -2244,4 +2244,155 @@ mod tests {
         assert_eq!(new_uids(10, &[7]), Vec::<u32>::new());
         assert_eq!(new_uids(0, &[]), Vec::<u32>::new());
     }
+
+    #[tokio::test]
+    async fn watcher_learns_authserv_id_across_checks_and_verifies_subsequent_mail() {
+        use crate::test_support::fake_imap::{Action, Script as ImapScript};
+
+        struct LearningTriage {
+            learner: Mutex<crate::trusted::AuthservLearner>,
+            authserv: Mutex<Option<String>>,
+        }
+
+        impl Triage for LearningTriage {
+            async fn triage<S: Stream>(
+                &self,
+                _session: &mut Session<S>,
+                _validity: Option<u32>,
+                fresh: Vec<NewMessage>,
+                _progress: &Progress,
+            ) -> Vec<NewMessage> {
+                fresh
+            }
+
+            async fn authserv(&self) -> Option<String> {
+                self.authserv.lock().unwrap().clone()
+            }
+
+            async fn learn(&self, fresh: &[NewMessage]) {
+                if self.authserv().await.is_some() {
+                    return;
+                }
+                let learned = self.learner.lock().unwrap().observe_mail(
+                    fresh
+                        .iter()
+                        .map(|m| (m.uid_validity, m.uid, m.check.authserv_sample())),
+                );
+                if let Some(id) = learned {
+                    *self.authserv.lock().unwrap() = Some(id);
+                }
+            }
+        }
+
+        fn fetch_item(uid: u32, user: &str, domain: &str, authserv: &str) -> String {
+            let hdrs = format!(
+                "From: {user}@{domain}\r\nAuthentication-Results: {authserv}; dmarc=pass header.from={domain}\r\n\r\n"
+            );
+            format!(
+                "* {uid} FETCH (UID {uid} FLAGS () ENVELOPE (\"Mon, 1 Jan 2024 00:00:00 +0000\" \"Hi\" ((NIL NIL \"{user}\" \"{domain}\")) NIL NIL NIL NIL NIL NIL NIL) BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION FROM AUTHENTICATION-RESULTS)] {{{}}}\r\n{hdrs} BODY[TEXT]<0> {{2}}\r\nhi)\r\n",
+                hdrs.len()
+            )
+        }
+
+        async fn run_check(
+            triage: &LearningTriage,
+            last_seen: &mut Option<u32>,
+            validity: &mut Option<u32>,
+            uidnext: u32,
+            items: Vec<String>,
+        ) -> Vec<NewMessage> {
+            let payload = items.concat();
+            let (session, handle) = ImapScript::new()
+                .caps("IDLE")
+                .on_command(move |tag, cmd| {
+                    if cmd.starts_with("EXAMINE ") || cmd.starts_with("SELECT ") {
+                        Action::Reply(format!(
+                            "* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* OK [UIDNEXT {uidnext}] next\r\n{tag} OK [READ-ONLY] done\r\n"
+                        ))
+                    } else if cmd.starts_with("UID FETCH ") {
+                        Action::Reply(format!("{payload}{tag} OK fetch\r\n"))
+                    } else {
+                        Action::Default
+                    }
+                })
+                .spawn()
+                .await;
+            let mut announced = Vec::new();
+            let mut on_new = |m: Vec<NewMessage>| announced.extend(m);
+            check_once(
+                session,
+                last_seen,
+                validity,
+                FAST,
+                triage,
+                &mut 0,
+                &mut on_new,
+            )
+            .await
+            .unwrap();
+            let _ = handle.await.unwrap();
+            announced
+        }
+
+        let triage = LearningTriage {
+            learner: Mutex::new(crate::trusted::AuthservLearner::default()),
+            authserv: Mutex::new(None),
+        };
+        let (mut last_seen, mut validity) = (Some(10), Some(1));
+
+        // Check 1: 2 messages from 2 domains (below quorum of 5 messages / 3 domains).
+        let batch1 = run_check(
+            &triage,
+            &mut last_seen,
+            &mut validity,
+            13,
+            vec![
+                fetch_item(11, "a", "alpha.example", "mx.receiver.test"),
+                fetch_item(12, "b", "beta.example", "mx.receiver.test"),
+            ],
+        )
+        .await;
+        assert_eq!(batch1.len(), 2);
+        assert_eq!(triage.authserv().await, None);
+        assert!(batch1.iter().all(|m| !m.check.verified()));
+
+        // Check 2: 3 more messages covering a 3rd domain -> reaches quorum and learns authserv-id.
+        let batch2 = run_check(
+            &triage,
+            &mut last_seen,
+            &mut validity,
+            16,
+            vec![
+                fetch_item(13, "c", "gamma.example", "mx.receiver.test"),
+                fetch_item(14, "d", "alpha.example", "mx.receiver.test"),
+                fetch_item(15, "e", "beta.example", "mx.receiver.test"),
+            ],
+        )
+        .await;
+        assert_eq!(batch2.len(), 3);
+        assert_eq!(triage.authserv().await.as_deref(), Some("mx.receiver.test"));
+
+        // Check 3: subsequent mail matching the learned authserv-id is verified end-to-end;
+        // mail carrying a foreign authserv-id is not.
+        let batch3 = run_check(
+            &triage,
+            &mut last_seen,
+            &mut validity,
+            18,
+            vec![
+                fetch_item(16, "alice", "delta.example", "mx.receiver.test"),
+                fetch_item(17, "mallory", "epsilon.example", "mx.foreign.test"),
+            ],
+        )
+        .await;
+        assert_eq!(batch3.len(), 2);
+        assert!(
+            batch3[0].check.verified(),
+            "matching authserv-id must verify"
+        );
+        assert!(
+            !batch3[1].check.verified(),
+            "foreign authserv-id must not verify"
+        );
+    }
 }

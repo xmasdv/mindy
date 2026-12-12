@@ -345,7 +345,6 @@ pub async fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{AuthMethod, Security, ServerConfig};
     use mail_parser::MimeHeaders;
 
     fn build_message(
@@ -357,27 +356,9 @@ mod tests {
     }
 
     fn account() -> Account {
-        Account {
-            id: "a1".into(),
-            display_name: "Ana Pérez".into(),
-            email: "ana@example.com".into(),
-            username: "ana@example.com".into(),
-            imap: ServerConfig {
-                host: "imap.example.com".into(),
-                port: 993,
-                security: Security::Tls,
-            },
-            smtp: ServerConfig {
-                host: "smtp.example.com".into(),
-                port: 465,
-                security: Security::Tls,
-            },
-            auth: AuthMethod::Password,
-            check_minutes: None,
-            special_folders: Default::default(),
-            credential_version: 0,
-            authserv_id: None,
-        }
+        let mut a = crate::test_support::fixtures::account("a1", "ana@example.com");
+        a.display_name = "Ana Pérez".into();
+        a
     }
 
     fn outgoing() -> OutgoingMessage {
@@ -890,6 +871,155 @@ mod tests {
         assert!(
             at(&raw, "multipart/alternative") < at(&raw, "text/plain"),
             "{raw}"
+        );
+    }
+
+    #[tokio::test]
+    async fn smtp_error_maps_auth_refusals_timeout_eof_refused_and_tls() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::TcpListener;
+
+        async fn run_against(greeting: &'static str, auth_reply: Option<&'static str>) -> AppError {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                let Ok((socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let (r, mut w) = socket.into_split();
+                let mut r = BufReader::new(r);
+                let _ = w.write_all(greeting.as_bytes()).await;
+                if let Some(reply) = auth_reply {
+                    let mut line = String::new();
+                    while r.read_line(&mut line).await.unwrap_or(0) > 0 {
+                        let cmd = line.trim().to_ascii_uppercase();
+                        if cmd.starts_with("EHLO") || cmd.starts_with("HELO") {
+                            let _ = w.write_all(b"250-localhost\r\n250 AUTH PLAIN\r\n").await;
+                        } else if cmd.starts_with("AUTH") {
+                            let _ = w.write_all(reply.as_bytes()).await;
+                            break;
+                        }
+                        line.clear();
+                    }
+                }
+            });
+            let transport = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
+                .port(port)
+                .credentials(Credentials::new("ana".into(), "pw".into()))
+                .authentication(vec![Mechanism::Plain])
+                .timeout(Some(Duration::from_secs(2)))
+                .build();
+            smtp_error(transport.test_connection().await.unwrap_err())
+        }
+
+        // Auth-related SMTP status codes map to AppError::Auth.
+        for reply in [
+            "454 4.7.0 Temporary auth failure\r\n",
+            "530 5.7.0 Authentication required\r\n",
+            "534 5.7.9 Mechanism too weak\r\n",
+            "535 5.7.8 Bad credentials\r\n",
+            "538 5.7.11 Encryption required\r\n",
+        ] {
+            let err = run_against("220 localhost ESMTP\r\n", Some(reply)).await;
+            assert!(
+                matches!(err, AppError::Auth(_)),
+                "expected Auth for {reply:?}, got {err:?}"
+            );
+        }
+
+        // Non-auth SMTP status codes map to AppError::Smtp.
+        for greeting in [
+            "421 4.7.0 Service unavailable\r\n",
+            "550 5.1.1 Access denied\r\n",
+        ] {
+            let err = run_against(greeting, None).await;
+            assert!(
+                matches!(err, AppError::Smtp(_)),
+                "expected Smtp for {greeting:?}, got {err:?}"
+            );
+        }
+
+        // Silent server hits timeout -> AppError::Timeout.
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let silent_port = silent.local_addr().unwrap().port();
+        let _hold = tokio::spawn(async move {
+            let _accepted = silent.accept().await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let timeout_err = smtp_error(
+            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
+                .port(silent_port)
+                .timeout(Some(Duration::from_millis(80)))
+                .build()
+                .test_connection()
+                .await
+                .unwrap_err(),
+        );
+        assert!(
+            matches!(timeout_err, AppError::Timeout),
+            "expected Timeout, got {timeout_err:?}"
+        );
+
+        // Abrupt EOF on accept -> AppError::Network(Reset).
+        let eof_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let eof_port = eof_listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = eof_listener.accept().await;
+        });
+        let eof_err = smtp_error(
+            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
+                .port(eof_port)
+                .timeout(Some(Duration::from_secs(2)))
+                .build()
+                .test_connection()
+                .await
+                .unwrap_err(),
+        );
+        assert!(
+            matches!(eof_err, AppError::Network(ref n) if n.cause == NetCause::Reset),
+            "expected Network(Reset) on EOF, got {eof_err:?}"
+        );
+
+        // Closed port -> AppError::Network(Refused).
+        let closed_port = {
+            let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let refused_err = smtp_error(
+            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
+                .port(closed_port)
+                .timeout(Some(Duration::from_secs(2)))
+                .build()
+                .test_connection()
+                .await
+                .unwrap_err(),
+        );
+        assert!(
+            matches!(refused_err, AppError::Network(ref n) if n.cause == NetCause::Refused),
+            "expected Network(Refused), got {refused_err:?}"
+        );
+
+        // Plaintext bytes sent to a TLS relay -> AppError::Network(Tls).
+        let bad_tls = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bad_tls_port = bad_tls.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut s, _)) = bad_tls.accept().await {
+                let _ = s.write_all(b"220 not-tls-plaintext\r\n").await;
+            }
+        });
+        let tls_err = smtp_error(
+            AsyncSmtpTransport::<Tokio1Executor>::relay("127.0.0.1")
+                .unwrap()
+                .port(bad_tls_port)
+                .timeout(Some(Duration::from_secs(2)))
+                .build()
+                .test_connection()
+                .await
+                .unwrap_err(),
+        );
+        assert!(
+            matches!(tls_err, AppError::Network(ref n) if n.cause == NetCause::Tls),
+            "expected Network(Tls), got {tls_err:?}"
         );
     }
 }

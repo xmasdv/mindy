@@ -33,6 +33,8 @@ pub mod smtp;
 pub mod state;
 pub mod store;
 pub mod taskbar_badge;
+#[cfg(test)]
+pub mod test_support;
 mod tls;
 pub mod trusted;
 pub mod unified;

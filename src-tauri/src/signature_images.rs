@@ -595,77 +595,17 @@ mod tests {
     use crate::safe_http::test_destinations::Loopback;
     use image::ImageFormat;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use std::sync::atomic::Ordering;
 
     /// [`embed_images`] with the loopback servers of the current test reachable.
     async fn embed(html: &str, skip: &[String]) -> ImageReport {
         embed_images(html, skip, &Loopback::rule()).await
     }
 
-    #[derive(Clone)]
-    struct Reply {
-        status: &'static str,
-        headers: Vec<(&'static str, String)>,
-        body: Vec<u8>,
-        /// Close-delimited body: no Content-Length, so the limit must be enforced while streaming.
-        stream: bool,
-    }
+    use crate::test_support::fake_http::{Reply, counting_listener, serve};
 
     fn reply(content_type: &str, body: Vec<u8>) -> Reply {
-        Reply {
-            status: "200 OK",
-            headers: vec![("Content-Type", content_type.into())],
-            body,
-            stream: false,
-        }
-    }
-
-    /// A local HTTP server; returns its base address and the number of requests served.
-    async fn serve(routes: Vec<(&'static str, Reply)>) -> (String, Arc<AtomicUsize>) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        Loopback::allow(listener.local_addr().unwrap().port());
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let hits = Arc::new(AtomicUsize::new(0));
-        let counter = hits.clone();
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    return;
-                };
-                let routes = routes.clone();
-                let counter = counter.clone();
-                tokio::spawn(async move {
-                    let mut buf = vec![0u8; 4096];
-                    let n = socket.read(&mut buf).await.unwrap_or(0);
-                    let request = String::from_utf8_lossy(&buf[..n]).to_string();
-                    let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
-                    counter.fetch_add(1, Ordering::SeqCst);
-                    let found = routes
-                        .iter()
-                        .find(|(p, _)| *p == path)
-                        .map(|(_, r)| r.clone());
-                    let r = found.unwrap_or(Reply {
-                        status: "404 Not Found",
-                        headers: vec![],
-                        body: vec![],
-                        stream: false,
-                    });
-                    let mut head = format!("HTTP/1.1 {}\r\nConnection: close\r\n", r.status);
-                    for (k, v) in &r.headers {
-                        head.push_str(&format!("{k}: {v}\r\n"));
-                    }
-                    if !r.stream {
-                        head.push_str(&format!("Content-Length: {}\r\n", r.body.len()));
-                    }
-                    head.push_str("\r\n");
-                    let _ = socket.write_all(head.as_bytes()).await;
-                    let _ = socket.write_all(&r.body).await;
-                    let _ = socket.shutdown().await;
-                });
-            }
-        });
-        (base, hits)
+        Reply::ok(content_type, body)
     }
 
     fn encode_as(w: u32, h: u32, format: ImageFormat) -> Vec<u8> {
@@ -999,20 +939,6 @@ mod tests {
             Some(invalid::IMAGE_UNREADABLE)
         );
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A listener that only counts connections (never answers).
-    async fn counting_listener() -> (u16, Arc<AtomicUsize>) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let hits = Arc::new(AtomicUsize::new(0));
-        let counter = hits.clone();
-        tokio::spawn(async move {
-            while listener.accept().await.is_ok() {
-                counter.fetch_add(1, Ordering::SeqCst);
-            }
-        });
-        (port, hits)
     }
 
     fn noisy_jpeg(w: u32, h: u32) -> Vec<u8> {

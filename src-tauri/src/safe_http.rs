@@ -557,95 +557,15 @@ pub(crate) mod test_destinations {
 mod tests {
     use super::test_destinations::Loopback;
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    #[derive(Clone)]
-    struct Reply {
-        status: &'static str,
-        headers: Vec<(&'static str, String)>,
-        body: Vec<u8>,
-        /// Close-delimited body: no Content-Length, so the cap must be enforced while streaming.
-        stream: bool,
-    }
+    use crate::test_support::fake_http::{Reply, counting_listener, serve};
+    use std::sync::atomic::Ordering;
 
     fn ok(body: &[u8]) -> Reply {
-        Reply {
-            status: "200 OK",
-            headers: vec![("Content-Type", "text/plain; charset=utf-8".into())],
-            body: body.to_vec(),
-            stream: false,
-        }
+        Reply::text(body)
     }
 
     fn redirect(location: impl Into<String>) -> Reply {
-        Reply {
-            status: "302 Found",
-            headers: vec![("Location", location.into())],
-            body: vec![],
-            stream: false,
-        }
-    }
-
-    /// A local HTTP server (allowed for this test only); returns its base address and the hit counter.
-    async fn serve(routes: Vec<(&'static str, Reply)>) -> (String, Arc<AtomicUsize>) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        Loopback::allow(listener.local_addr().unwrap().port());
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let hits = Arc::new(AtomicUsize::new(0));
-        let counter = hits.clone();
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    return;
-                };
-                let routes = routes.clone();
-                let counter = counter.clone();
-                tokio::spawn(async move {
-                    let mut buf = vec![0u8; 4096];
-                    let n = socket.read(&mut buf).await.unwrap_or(0);
-                    let request = String::from_utf8_lossy(&buf[..n]).to_string();
-                    let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
-                    counter.fetch_add(1, Ordering::SeqCst);
-                    let found = routes
-                        .iter()
-                        .find(|(p, _)| *p == path)
-                        .map(|(_, r)| r.clone());
-                    let r = found.unwrap_or(Reply {
-                        status: "404 Not Found",
-                        headers: vec![],
-                        body: vec![],
-                        stream: false,
-                    });
-                    let mut head = format!("HTTP/1.1 {}\r\nConnection: close\r\n", r.status);
-                    for (k, v) in &r.headers {
-                        head.push_str(&format!("{k}: {v}\r\n"));
-                    }
-                    if !r.stream {
-                        head.push_str(&format!("Content-Length: {}\r\n", r.body.len()));
-                    }
-                    head.push_str("\r\n");
-                    let _ = socket.write_all(head.as_bytes()).await;
-                    let _ = socket.write_all(&r.body).await;
-                    let _ = socket.shutdown().await;
-                });
-            }
-        });
-        (base, hits)
-    }
-
-    /// A listener that only counts connections (never answers); its port is NOT allowed.
-    async fn counting_listener() -> (u16, Arc<AtomicUsize>) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let hits = Arc::new(AtomicUsize::new(0));
-        let counter = hits.clone();
-        tokio::spawn(async move {
-            while listener.accept().await.is_ok() {
-                counter.fetch_add(1, Ordering::SeqCst);
-            }
-        });
-        (port, hits)
+        Reply::redirect(location)
     }
 
     /// The production policy with tests' loopback servers (and only those) reachable.
