@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Settings no longer repeats itself: checking for updates lives only under Updates (About shows the version), remote images only under Privacy and security (with a labelled count), and the per-account mail check is one titled group named by account. The delay for marking as read appears only with “After a delay”.
+
+### Changed
+
 - Dragging an account or a rule into a new order now shows it live: the row lifts and follows the pointer, the others slide to make room, the new order appears on release without waiting for the save, and the list scrolls when the pointer nears its edge. A grip marks the rows that can be dragged. Escape cancels the drag without closing Settings.
 
 ### Changed

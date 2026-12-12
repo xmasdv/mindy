@@ -3,19 +3,15 @@
   import { onMount } from "svelte";
   import { isTauri, openExternal } from "#lib/api";
   import { GUIDE_URL, ISSUES_URL, LICENSE_URL, REPO_URL, releaseNotesUrl, resolveVersion, supportInfo } from "#lib/about";
-  import { updates, subscribeUpdates } from "#lib/update-client";
-  import type { UpdateState } from "#lib/update";
   import { toasts } from "#lib/toast.svelte";
   import Logo from "./Logo.svelte";
   import Card from "./settings/Card.svelte";
   import Row from "./settings/Row.svelte";
 
   let version = $state("…");
-  let upd: UpdateState = $state({ status: "unconfigured" });
 
   onMount(() => {
     void resolveVersion(isTauri, async () => (await import("@tauri-apps/api/app")).getVersion()).then((v) => (version = v));
-    return subscribeUpdates((s) => { upd = s; });
   });
 
   async function copy() {
@@ -32,9 +28,6 @@
   <Card>
     <div class="brand"><Logo size={40} /><strong>Mindy</strong></div>
     <Row label={tr("Version", "Versión")}><span>{version}</span></Row>
-    <Row label={tr("Updates", "Actualizaciones")} hint={upd.status === "current" ? tr("Mindy is up to date.", "Mindy está actualizado.") : upd.status === "available" ? tr(`Version ${upd.version} is available.`, `La versión ${upd.version} está disponible.`) : undefined}>
-      <button class="btn" type="button" onclick={() => void updates.check()} disabled={upd.status === "unconfigured" || upd.status === "checking" || upd.status === "installing"}>{tr("Check for updates", "Buscar actualizaciones")}</button>
-    </Row>
     <Row label={tr("License", "Licencia")}>
       <span>MIT</span>
       <button class="btn" type="button" onclick={() => void openExternal(LICENSE_URL)}>{tr("View license", "Ver licencia")}</button>
