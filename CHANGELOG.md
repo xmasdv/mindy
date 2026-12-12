@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Internal: the open dialogs, row menu, delete prompt and drag feedback live in one UI store, and the composer state in its own store; components no longer write mail state fields directly (first step of #121).
+- Internal: the open message, its body cache and the trusted senders live in a reader store, and the reader and the mail actions no longer import each other (second step of #121).
 
 ### Fixed
 

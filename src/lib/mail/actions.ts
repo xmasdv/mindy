@@ -15,7 +15,6 @@ import { RolePromptCancelled } from "../special-folders";
 import type { FlagName, ListRow, MessageRef, MoveResult } from "../types";
 import type { MailStore } from "../store.svelte";
 import { groupRefs, isActionable, type Group } from "./rows";
-import { dropDetails } from "./reader";
 import { retainSelected, setSelected } from "./selection";
 
 type Undo = () => void;
@@ -101,7 +100,7 @@ function removeRows(s: MailStore, keys: string[]): { undo: Undo; openIndex: numb
     s.messages.splice(i, 1);
     s.total = Math.max(0, s.total - 1);
     removed.push({ message: JSON.parse(JSON.stringify(message)) as ListRow /* plain copy of the state proxy */, index: i });
-    if (s.openKey === key) {
+    if (s.reader.openKey === key) {
       s.closeReader();
       openIndex = i;
     }
@@ -153,7 +152,7 @@ export async function setFlag(s: MailStore, keys: string[], field: Extract<FlagN
     }
     if (field === "seen") {
       void s.refreshStatus(g.folder.accountId, [g.folder.folder]);
-      if (!value && s.openKey !== null && g.keys.includes(s.openKey)) s.closeReader();
+      if (!value && s.reader.openKey !== null && g.keys.includes(s.reader.openKey)) s.closeReader();
     }
   }
 }
@@ -218,7 +217,7 @@ export async function deleteRows(s: MailStore, keys: string[], allowPermanent = 
 }
 
 async function deleteGroups(s: MailStore, groups: Group[], allowPermanent: boolean) {
-  const wasOpen = s.openKey;
+  const wasOpen = s.reader.openKey;
   const needConfirm: Group[] = [];
   const moved = { openIndex: null as number | null };
   let deleted = 0;
@@ -243,7 +242,7 @@ async function deleteGroups(s: MailStore, groups: Group[], allowPermanent: boole
       () => s.withRole(accountId, () => api.deleteMessages(g.refs, allowPermanent)),
     );
     if (result.ok) {
-      dropDetails(s, g.refs);
+      s.reader.dropDetails(g.refs);
       void s.refreshStatus(accountId, [folder]);
       deleted += g.refs.length;
       // What the server really did decides the message, not where we thought the folder was.
@@ -263,7 +262,7 @@ async function deleteGroups(s: MailStore, groups: Group[], allowPermanent: boole
     failed += g.refs.length;
     toasts.error(tr(`Could not delete messages in ${folder} (${accountId}): ${userMessage(e)}`, `No se pudieron eliminar los mensajes en ${folder} (${accountId}): ${userMessage(e)}`));
   }
-  if (moved.openIndex !== null && wasOpen !== null && s.openKey === null && !s.find(wasOpen)) openNeighbour(s, moved.openIndex);
+  if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.find(wasOpen)) openNeighbour(s, moved.openIndex);
   if (needConfirm.length) askPermanent(s, needConfirm);
   if (cancelled) toasts.info(tr("Nothing was deleted: no Trash folder was chosen.", "No se eliminó nada: no se eligió la Papelera."));
   if (deleted) {
@@ -287,7 +286,7 @@ async function deleteGroups(s: MailStore, groups: Group[], allowPermanent: boole
  */
 export async function reportSpam(s: MailStore, spam: boolean, keys: string[]) {
   if (s.batchBusy || s.specialBusy) return;
-  const wasOpen = s.openKey;
+  const wasOpen = s.reader.openKey;
   const all = await groupsOf(s, keys);
   const groups = all?.filter((g) => (s.folderRole(g.folder.accountId, g.folder.folder) === "junk") !== spam);
   if (!groups?.length) return;
@@ -311,14 +310,14 @@ export async function reportSpam(s: MailStore, spam: boolean, keys: string[]) {
         () => s.withRole(accountId, () => api.reportSpam(g.refs, spam)),
       );
       if (result.ok) {
-        dropDetails(s, g.refs);
+        s.reader.dropDetails(g.refs);
         void s.refreshStatus(accountId, [folder, ...(spam ? [] : ["INBOX"])]);
         done += g.refs.length;
       } else if (!(result.error instanceof RolePromptCancelled)) {
         toasts.error(tr(`Could not update messages in ${folder} (${accountId}): ${userMessage(result.error)}`, `No se pudieron actualizar los mensajes en ${folder} (${accountId}): ${userMessage(result.error)}`));
       }
     }
-    if (moved.openIndex !== null && wasOpen !== null && s.openKey === null && !s.find(wasOpen)) openNeighbour(s, moved.openIndex);
+    if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.find(wasOpen)) openNeighbour(s, moved.openIndex);
   } finally {
     s.specialBusy = false;
   }
@@ -384,7 +383,7 @@ async function moveGroups(s: MailStore, accountId: string, target: string, group
     void s.loadList();
     return;
   }
-  const wasOpen = s.openKey;
+  const wasOpen = s.reader.openKey;
   const moved = { openIndex: null as number | null };
   const tally = emptyTally();
   const crossTotal = groups.filter((g) => g.folder.accountId !== accountId).reduce((n, g) => n + g.refs.length, 0);
@@ -411,7 +410,7 @@ async function moveGroups(s: MailStore, accountId: string, target: string, group
           }
           tallyResults(results, tally);
           if (results[0]?.status !== "moved") continue;
-          dropDetails(s, [g.refs[i]]);
+          s.reader.dropDetails([g.refs[i]]);
           const removed = removeRows(s, [g.keys[i]]);
           moved.openIndex = removed.openIndex ?? moved.openIndex;
         }
@@ -430,7 +429,7 @@ async function moveGroups(s: MailStore, accountId: string, target: string, group
         () => api.moveMessages(g.refs, target),
       );
       if (result.ok) {
-        dropDetails(s, g.refs);
+        s.reader.dropDetails(g.refs);
         sameMoved += g.refs.length;
         void s.refreshStatus(source.accountId, [source.folder, target]);
       } else {
@@ -438,7 +437,7 @@ async function moveGroups(s: MailStore, accountId: string, target: string, group
       }
     }
     // The open message was moved away: show the one that took its place, like after a delete.
-    if (moved.openIndex !== null && wasOpen !== null && s.openKey === null && !s.find(wasOpen)) openNeighbour(s, moved.openIndex);
+    if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.find(wasOpen)) openNeighbour(s, moved.openIndex);
   } finally {
     s.batchBusy = false;
     if (progress !== null) toasts.dismiss(progress);

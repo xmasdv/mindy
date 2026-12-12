@@ -417,7 +417,7 @@
           role="row"
           tabindex="-1"
           aria-selected={chosen}
-          class={["row", compact && "compact", !m.seen && "unread", mail.cursorKey === row && "cursor", (mail.openKey === row || chosen) && "open"]}
+          class={["row", compact && "compact", !m.seen && "unread", mail.cursorKey === row && "cursor", (mail.reader.openKey === row || chosen) && "open"]}
           onpointerdown={(event) => {
             if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
             suppressClick = false;
