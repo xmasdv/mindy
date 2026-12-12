@@ -20,6 +20,8 @@ use crate::state::AppState;
 type Scanner = fn(&std::path::Path, Option<&str>) -> Result<ScanOutcome, String>;
 /// Mark-of-the-Web writer (`write_mark_of_the_web` in production).
 type Marker = fn(&std::path::Path) -> std::io::Result<()>;
+/// In-memory AMSI scanner signature (`scan_bytes_amsi` in production, a mock in tests).
+type AmsiScanner = fn(&str, &[u8]) -> Result<ScanOutcome, String>;
 
 /// Title, body and button labels (save anyway, cancel) of the confirmation
 /// shown before writing a risky file. `None` for a safe name.
@@ -210,8 +212,48 @@ pub async fn save_attachment(
     Ok(saved.then(|| path.to_string_lossy().into_owned()))
 }
 
-/// Opens an attachment with the default app. The bytes go to a fresh file in
-/// Mindy's own temp folder (never a user location); executables are refused.
+/// Checks attachment risk, runs an in-memory AMSI content scan before writing
+/// anything to disk, stages the file into a fresh temp directory, and runs the
+/// Attachment Manager scan + Mark-of-the-Web.
+fn stage_and_scan_for_open(
+    root: &std::path::Path,
+    name: &str,
+    bytes: &[u8],
+    amsi: AmsiScanner,
+    scan: Scanner,
+    mark: Marker,
+) -> AppResult<std::path::PathBuf> {
+    if attachment_safety::assess(name) != Risk::Safe {
+        return Err(AppError::BlockedAttachment(
+            crate::attachment_open::DANGEROUS_TYPE.into(),
+        ));
+    }
+    match amsi(name, bytes) {
+        Ok(ScanOutcome::Clean) => {}
+        Ok(ScanOutcome::Blocked(reason)) => {
+            log_note(
+                "-",
+                Stage::AttachmentScan,
+                "attachment blocked by AMSI before opening",
+            );
+            return Err(AppError::BlockedAttachment(reason.code().into()));
+        }
+        Err(_) => {
+            log_note(
+                "-",
+                Stage::AttachmentScan,
+                "AMSI scan unavailable; falling back to Attachment Manager",
+            );
+        }
+    }
+    let path = crate::attachment_open::stage(root, name, bytes)?;
+    enforce_scan(&path, "mail", scan, mark)?;
+    Ok(path)
+}
+
+/// Opens an attachment with the default app. The bytes are scanned with AMSI
+/// in memory before writing to Mindy's own temp folder; executables and
+/// threats are refused.
 #[tauri::command]
 pub async fn open_attachment(
     app: AppHandle,
@@ -221,15 +263,14 @@ pub async fn open_attachment(
 ) -> AppResult<()> {
     let (name, bytes) = fetch_attachment(&state, &message, index).await?;
     let path = tokio::task::spawn_blocking(move || {
-        let path =
-            crate::attachment_open::stage(&crate::attachment_open::open_root(), &name, &bytes)?;
-        enforce_scan(
-            &path,
-            "mail",
+        stage_and_scan_for_open(
+            &crate::attachment_open::open_root(),
+            &name,
+            &bytes,
+            attachment_safety::scan_bytes_amsi,
             attachment_safety::scan_and_mark,
             attachment_safety::write_mark_of_the_web,
-        )?;
-        Ok::<_, AppError>(path)
+        )
     })
     .await
     .map_err(|e| AppError::Storage(e.to_string()))??;
@@ -583,5 +624,123 @@ mod tests {
         assert!(body.contains(".scr"));
         assert_eq!((ok.as_str(), cancel.as_str()), ("Save anyway", "Cancel"));
         assert!(risk_prompt(&Risk::Safe, Locale::En).is_none());
+    }
+
+    #[test]
+    fn open_refuses_amsi_threat_without_writing_to_disk() {
+        let dir = scratch("amsi-blocked");
+        let root = dir.join("open");
+        let amsi_malware: AmsiScanner = |_, _| Ok(ScanOutcome::Blocked(BlockReason::Antivirus));
+        let err = stage_and_scan_for_open(
+            &root,
+            "invoice.pdf",
+            b"%PDF-threat",
+            amsi_malware,
+            scan_clean,
+            mark_ok,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::BlockedAttachment);
+        assert_eq!(err.detail().as_deref(), Some("antivirus"));
+        assert!(!root.exists(), "blocked content must never touch disk");
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn open_refuses_amsi_admin_policy_without_writing_to_disk() {
+        let dir = scratch("amsi-policy");
+        let root = dir.join("open");
+        let amsi_policy: AmsiScanner = |_, _| Ok(ScanOutcome::Blocked(BlockReason::Policy));
+        let err = stage_and_scan_for_open(
+            &root,
+            "invoice.pdf",
+            b"%PDF-policy",
+            amsi_policy,
+            scan_clean,
+            mark_ok,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::BlockedAttachment);
+        assert_eq!(err.detail().as_deref(), Some("policy"));
+        assert!(!root.exists());
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn open_refuses_dangerous_type_before_running_amsi() {
+        let dir = scratch("amsi-dangerous");
+        let root = dir.join("open");
+        let amsi_panics: AmsiScanner = |_, _| panic!("AMSI should not run for refused file types");
+        for bad in [
+            "setup.exe",
+            "invoice.pdf.exe",
+            "invoice\u{202E}fdp.exe",
+            "script.ps1. ",
+        ] {
+            let err = stage_and_scan_for_open(&root, bad, b"MZ", amsi_panics, scan_clean, mark_ok)
+                .unwrap_err();
+            assert_eq!(err.kind(), crate::error::ErrorKind::BlockedAttachment);
+            assert_eq!(
+                err.detail().as_deref(),
+                Some(crate::attachment_open::DANGEROUS_TYPE)
+            );
+            assert!(!root.exists(), "{bad} must not create open root");
+        }
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn open_fallback_still_deletes_file_when_attachment_manager_blocks_or_cannot_verify() {
+        let dir = scratch("amsi-fallback-enforce");
+        let amsi_err: AmsiScanner = |_, _| Err("no AMSI provider".into());
+
+        let root_av = dir.join("av");
+        let err = stage_and_scan_for_open(
+            &root_av,
+            "report.pdf",
+            b"%PDF-threat",
+            amsi_err,
+            scan_blocked,
+            mark_ok,
+        )
+        .unwrap_err();
+        assert_eq!(err.detail().as_deref(), Some("antivirus"));
+        for entry in std::fs::read_dir(&root_av).unwrap() {
+            assert_eq!(std::fs::read_dir(entry.unwrap().path()).unwrap().count(), 0);
+        }
+
+        let root_unverified = dir.join("unverified");
+        let err = stage_and_scan_for_open(
+            &root_unverified,
+            "report.pdf",
+            b"%PDF-unknown",
+            amsi_err,
+            scan_fails,
+            mark_fails,
+        )
+        .unwrap_err();
+        assert_eq!(err.detail().as_deref(), Some("unverified"));
+        for entry in std::fs::read_dir(&root_unverified).unwrap() {
+            assert_eq!(std::fs::read_dir(entry.unwrap().path()).unwrap().count(), 0);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_falls_back_to_attachment_manager_when_amsi_is_unavailable() {
+        let dir = scratch("amsi-fallback");
+        let amsi_err: AmsiScanner = |_, _| Err("no AMSI provider".into());
+        let path = stage_and_scan_for_open(
+            &dir,
+            "report.pdf",
+            b"%PDF-1.7",
+            amsi_err,
+            scan_clean,
+            mark_ok,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
