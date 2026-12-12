@@ -239,7 +239,7 @@
             type="button"
             class="account-toggle"
             aria-expanded={open}
-            onclick={() => mail.toggleAccount(account.id)}
+            onclick={() => void mail.clickAccount(account.id)}
             title={account.email}
           >
             <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />

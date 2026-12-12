@@ -241,12 +241,12 @@
       return;
     }
     // Arrow keys/Enter when the list itself has focus (global j/k are handled by the page).
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      mail.moveCursor(1);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      mail.moveCursor(-1);
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      // Shift extends the selection from its anchor, as Shift+click does.
+      if (event.shiftKey && !typing) mail.extendSelection(delta);
+      else mail.moveCursor(delta);
     } else if (event.key === "Enter" && mail.cursorKey !== null) {
       event.preventDefault();
       void mail.open(mail.cursorKey);
