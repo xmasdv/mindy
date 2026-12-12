@@ -285,11 +285,11 @@ fn parse_id_token_user(id_token: &str) -> AppResult<UserInfo> {
         .map_err(|_| AppError::Auth("Microsoft sent an unreadable identity token".into()))?;
     let claims: IdTokenClaims = serde_json::from_slice(&bytes)
         .map_err(|_| AppError::Auth("Microsoft sent an unreadable identity token".into()))?;
-    let email = claims
-        .email
-        .or(claims.preferred_username)
+    let email = [claims.email, claims.preferred_username]
+        .into_iter()
+        .flatten()
         .map(|e| e.trim().to_string())
-        .filter(|e| {
+        .find(|e| {
             !e.is_empty()
                 && e.contains('@')
                 && !e.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -359,6 +359,18 @@ pub struct MicrosoftSignIn {
 pub struct RefreshedToken {
     pub access: AccessToken,
     pub refresh_token: Option<String>,
+}
+
+impl std::fmt::Debug for RefreshedToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RefreshedToken")
+            .field("access", &self.access)
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| Redacted),
+            )
+            .finish()
+    }
 }
 
 /// What every client for Google's endpoints shares: bounded connect and total
