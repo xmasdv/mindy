@@ -5,7 +5,7 @@ import svelte from "eslint-plugin-svelte";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: [".svelte-kit/**", "build/**", "node_modules/**", "src-tauri/**", "static/**", "scripts/**", "design/**"] },
+  { ignores: [".svelte-kit/**", "build/**", "node_modules/**", "src-tauri/**", "static/**", "scripts/**", "design/**", "playwright-report/**", "test-results/**"] },
   ...tseslint.configs.recommended,
   ...svelte.configs["flat/recommended"],
   {

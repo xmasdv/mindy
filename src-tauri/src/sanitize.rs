@@ -852,6 +852,22 @@ mod tests {
     }
 
     #[test]
+    fn prefers_color_scheme_media_rules_are_kept_and_invalid_values_dropped() {
+        let out = rules(
+            "@media (prefers-color-scheme: dark) { .card { background-color: #111; color: #eee } } @media only screen and (prefers-color-scheme: light) { .card { color: #222 } } @media (prefers-color-scheme: custom) { .bad { color: red } }",
+        );
+        assert!(
+            out.contains("@media (prefers-color-scheme: dark) { .card { background-color: #111; color: #eee } }"),
+            "{out}"
+        );
+        assert!(
+            out.contains("@media (prefers-color-scheme: light) { .card { color: #222 } }"),
+            "{out}"
+        );
+        assert!(!out.contains(".bad") && !out.contains("custom"), "{out}");
+    }
+
+    #[test]
     fn at_rules_other_than_width_media_are_dropped() {
         let out = rules(
             "@import 'a.css'; @font-face { font-family: F } @keyframes k { from { color: red } } @page { margin: 0 } @media print { .a { color: red } } @media (max-width: 1px) { .b { color: blue } } @supports (display: grid) { .c { color: red } }",

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop notifications showed an empty square next to “Mindy” in their header; they now show the Mindy symbol, with a navy M in the light Windows theme and a white M in the dark one, and switch when the Windows theme changes.
+
+### Changed
+
+- Settings sections share one heading style with their actions beside it, the Keyboard row includes its “Press ? to see the active list” help, Optimize signatures says what it does, and Accounts, Appearance and About have fitting icons.
+
 ### Changed
 
 - Opening an attachment now runs an in-memory Windows AMSI content scan before writing the file to disk.
@@ -17,9 +25,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Visual regression checks in CI now guard the main screens and styling details across Light, Dark and Brisa.
 - Adding a Gmail, iCloud, Yahoo or Fastmail account explains in plain words what an app password is, opens the provider's page to create one, and lists the steps there.
 - Adding an Outlook.com, Hotmail or Live address explains that Microsoft accepts only its own sign-in, which Mindy does not offer yet (#141), instead of failing to connect.
 - Clicking a collapsed account in the sidebar opens it and shows its Inbox in one click; clicking an open account collapses it.
+- In dark themes, messages now render on a dark background with light text (adapting light-designed HTML while leaving images untouched), with a per-message "Show original colours" toggle in the reader toolbar and an Appearance setting.
 - Windows-only backend APIs (attachment scanning, BIMI DNS and WinRT toasts) are gated behind `cfg(windows)` with portable fallbacks, and CI now checks the Rust backend on macOS and Linux.
 
 ### Fixed
