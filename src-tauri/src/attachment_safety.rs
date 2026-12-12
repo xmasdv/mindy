@@ -120,14 +120,14 @@ const UNIX_DANGEROUS_EXTENSIONS: &[&str] = &[
 ];
 
 fn is_dangerous_extension(ext: &str) -> bool {
-    if DANGEROUS_EXTENSIONS.contains(&ext) {
-        return true;
-    }
     #[cfg(not(windows))]
-    if UNIX_DANGEROUS_EXTENSIONS.contains(&ext) {
-        return true;
+    {
+        DANGEROUS_EXTENSIONS.contains(&ext) || UNIX_DANGEROUS_EXTENSIONS.contains(&ext)
     }
-    false
+    #[cfg(windows)]
+    {
+        DANGEROUS_EXTENSIONS.contains(&ext)
+    }
 }
 
 /// Extensions users expect to be harmless documents/media; when one of these
