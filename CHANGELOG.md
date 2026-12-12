@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Opening an attachment now runs an in-memory Windows AMSI content scan before writing the file to disk.
 - Settings no longer repeats itself: checking for updates lives only under Updates (About shows the version), remote images only under Privacy and security (with a labelled count), and the per-account mail check is one titled group named by account. The delay for marking as read appears only with “After a delay”.
 
 ### Changed
