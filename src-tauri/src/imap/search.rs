@@ -13,44 +13,69 @@ use super::{Stream, quote};
 use crate::error::{AppError, AppResult};
 use crate::model::{MessagePage, MessageSummary};
 
-/// The newest `limit` UIDs in `folder` matching a complete SEARCH program
-/// (newest first), with the UIDVALIDITY of the selection they were found in.
-/// Only `limit` UIDs are kept and sorted, however many the server reports.
-pub async fn search_uids<S: Stream>(
+/// Maximum message sequence range per server-side `UID SEARCH` command.
+const SEARCH_WINDOW: u32 = 10_000;
+/// Maximum newest messages scanned in a very large folder so one search never
+/// scans hundreds of thousands of messages unboundedly on the server.
+const MAX_SEARCH_SCAN: u32 = 50_000;
+
+/// Inserts an RFC 3501 sequence-set `range` into `criteria`, immediately after
+/// any leading `CHARSET <charset>` prefix (RFC 3501 Section 6.4.4 requires
+/// `CHARSET` before all search keys) or at the start otherwise.
+fn scoped_criteria(range: &str, criteria: &str) -> String {
+    let trimmed = criteria.trim_start();
+    if let Some(after_kw) = trimmed
+        .get(..8)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("CHARSET "))
+        .and_then(|_| trimmed.get(8..))
+    {
+        let after_kw = after_kw.trim_start();
+        if let Some((charset, rest)) = after_kw.split_once(' ') {
+            let rest = rest.trim_start();
+            if !rest.is_empty() {
+                return format!("CHARSET {charset} {range} {rest}");
+            }
+        }
+    }
+    format!("{range} {trimmed}")
+}
+
+/// Runs one `UID SEARCH` command, streaming `* SEARCH` responses into `newest`
+/// via `keep_newest` so memory stays bounded regardless of match count.
+async fn uid_search_once<S: Stream>(
     session: &mut Session<S>,
-    folder: &str,
     criteria: &str,
     limit: usize,
-) -> AppResult<(Vec<u32>, Option<u32>)> {
-    let mailbox = session.select(folder).await?;
-    // Read the answer response by response, keeping only the newest `limit`.
+    newest: &mut std::collections::BinaryHeap<Reverse<u32>>,
+) -> AppResult<u32> {
     let tag = session
         .run_command(format!("UID SEARCH {criteria}"))
         .await?;
-    let mut newest = std::collections::BinaryHeap::with_capacity(limit.saturating_add(1).min(1024));
+    let mut found: u32 = 0;
     loop {
         let response = session
             .read_response()
             .await
             .map_err(async_imap::error::Error::Io)?
-            .ok_or(async_imap::error::Error::ConnectionLost)?;
+            .ok_or_else(AppError::closed)?;
         match response.parsed() {
             Response::MailboxData(MailboxDatum::Search(ids)) => {
-                ids.iter()
-                    .for_each(|id| keep_newest(&mut newest, limit, *id));
+                found = found.saturating_add(u32::try_from(ids.len()).unwrap_or(u32::MAX));
+                for &id in ids {
+                    keep_newest(newest, limit, id);
+                }
             }
+            Response::Data {
+                status: Status::Bye,
+                ..
+            } => return Err(AppError::closed()),
             Response::Done {
                 tag: done,
                 status,
                 outcome,
             } if *done == tag => {
                 return match status {
-                    Status::Ok => {
-                        let mut uids: Vec<u32> =
-                            newest.into_iter().map(|Reverse(uid)| uid).collect();
-                        uids.sort_unstable_by(|a, b| b.cmp(a));
-                        Ok((uids, mailbox.uid_validity))
-                    }
+                    Status::Ok => Ok(found),
                     _ => Err(AppError::Imap(
                         outcome
                             .information
@@ -63,6 +88,79 @@ pub async fn search_uids<S: Stream>(
             _ => {}
         }
     }
+}
+
+/// Runs a streaming, server-bounded `UID SEARCH` over the currently selected or
+/// examined mailbox, returning `(newest_uids_desc, found_count)`.
+async fn bounded_uid_search<S: Stream>(
+    session: &mut Session<S>,
+    exists: u32,
+    criteria: &str,
+    limit: usize,
+) -> AppResult<(Vec<u32>, u32)> {
+    bounded_uid_search_with(
+        session,
+        exists,
+        criteria,
+        limit,
+        SEARCH_WINDOW,
+        MAX_SEARCH_SCAN,
+    )
+    .await
+}
+
+async fn bounded_uid_search_with<S: Stream>(
+    session: &mut Session<S>,
+    exists: u32,
+    criteria: &str,
+    limit: usize,
+    window: u32,
+    max_scan: u32,
+) -> AppResult<(Vec<u32>, u32)> {
+    if exists == 0 || limit == 0 {
+        return Ok((Vec::new(), 0));
+    }
+
+    let mut newest = std::collections::BinaryHeap::with_capacity(limit.saturating_add(1).min(1024));
+    let mut found: u32 = 0;
+
+    if exists <= window {
+        found = uid_search_once(session, criteria, limit, &mut newest).await?;
+    } else {
+        let window = window.max(1);
+        let mut high = exists;
+        let mut scanned: u32 = 0;
+
+        while high > 0 && scanned < max_scan && newest.len() < limit {
+            let remaining = max_scan - scanned;
+            let span = window.min(remaining).min(high);
+            let low = high - span + 1;
+            let range = format!("{low}:{high}");
+            let slice_criteria = scoped_criteria(&range, criteria);
+            let slice_found = uid_search_once(session, &slice_criteria, limit, &mut newest).await?;
+            found = found.saturating_add(slice_found);
+            scanned = scanned.saturating_add(span);
+            high = low - 1;
+        }
+    }
+
+    let mut uids: Vec<u32> = newest.into_iter().map(|Reverse(uid)| uid).collect();
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    Ok((uids, found))
+}
+
+/// The newest `limit` UIDs in `folder` matching a complete SEARCH program
+/// (newest first), with the UIDVALIDITY of the selection they were found in.
+/// Only `limit` UIDs are kept and sorted, however many the server reports.
+pub async fn search_uids<S: Stream>(
+    session: &mut Session<S>,
+    folder: &str,
+    criteria: &str,
+    limit: usize,
+) -> AppResult<(Vec<u32>, Option<u32>)> {
+    let mailbox = session.select(folder).await?;
+    let (uids, _found) = bounded_uid_search(session, mailbox.exists, criteria, limit).await?;
+    Ok((uids, mailbox.uid_validity))
 }
 
 /// Adds `uid` to a min-heap holding the `limit` largest UIDs seen so far.
@@ -103,10 +201,7 @@ async fn search_criteria<S: Stream>(
     verdict: &Verdict,
 ) -> AppResult<(u32, Option<u32>, Vec<MessageSummary>)> {
     let mailbox = session.examine(folder).await?;
-    let mut uids: Vec<u32> = session.uid_search(criteria).await?.into_iter().collect();
-    let found = uids.len() as u32;
-    uids.sort_unstable_by(|a, b| b.cmp(a));
-    uids.truncate(limit);
+    let (uids, found) = bounded_uid_search(session, mailbox.exists, criteria, limit).await?;
     let mut messages = Vec::new();
     if !uids.is_empty() {
         let set = uids
@@ -171,13 +266,8 @@ pub async fn search<S: Stream>(
 ) -> AppResult<MessagePage> {
     let mailbox = session.examine(folder).await?;
     let verdict = Verdict::resolve(session, folder, judge).await?;
-    let mut uids: Vec<u32> = session
-        .uid_search(format!("CHARSET UTF-8 TEXT {}", quote(query)))
-        .await?
-        .into_iter()
-        .collect();
-    uids.sort_unstable_by(|a, b| b.cmp(a));
-    uids.truncate(limit);
+    let criteria = format!("CHARSET UTF-8 TEXT {}", quote(query));
+    let (uids, _found) = bounded_uid_search(session, mailbox.exists, &criteria, limit).await?;
     let mut messages = Vec::new();
     if !uids.is_empty() {
         let set = uids
@@ -202,4 +292,171 @@ pub async fn search<S: Stream>(
         uid_validity: mailbox.uid_validity,
         messages,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_imap::Client;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    async fn run_search_transcript<F>(
+        exists: u32,
+        criteria: &str,
+        limit: usize,
+        window: u32,
+        max_scan: u32,
+        mut respond: F,
+    ) -> (AppResult<(Vec<u32>, u32)>, Vec<String>)
+    where
+        F: FnMut(&str, &str) -> Option<String> + Send + 'static,
+    {
+        let (client, server) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut read = BufReader::new(read);
+            let mut commands = Vec::new();
+            loop {
+                let mut line = String::new();
+                if read.read_line(&mut line).await.unwrap() == 0 {
+                    break;
+                }
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                commands.push(command.to_owned());
+                if command.starts_with("LOGIN ") {
+                    write
+                        .write_all(format!("{tag} OK logged in\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                } else if let Some(reply) = respond(tag, command) {
+                    write.write_all(reply.as_bytes()).await.unwrap();
+                } else {
+                    break;
+                }
+            }
+            commands
+        });
+
+        let mut session = Client::new(client).login("user", "pass").await.unwrap();
+        let result =
+            bounded_uid_search_with(&mut session, exists, criteria, limit, window, max_scan).await;
+        drop(session);
+        let mut commands = server.await.unwrap();
+        assert!(commands.remove(0).starts_with("LOGIN "));
+        (result, commands)
+    }
+
+    #[test]
+    fn scoped_criteria_places_sequence_range_after_charset() {
+        assert_eq!(
+            scoped_criteria("40001:50000", "CHARSET UTF-8 TEXT \"foo\""),
+            "CHARSET UTF-8 40001:50000 TEXT \"foo\""
+        );
+        assert_eq!(
+            scoped_criteria("40001:50000", "UNSEEN"),
+            "40001:50000 UNSEEN"
+        );
+        assert_eq!(
+            scoped_criteria(
+                "40001:50000",
+                "CHARSET UTF-8 UNDELETED OR (FROM \"a\") (TO \"b\")"
+            ),
+            "CHARSET UTF-8 40001:50000 UNDELETED OR (FROM \"a\") (TO \"b\")"
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_folder_sends_no_search_command() {
+        let (result, commands) = run_search_transcript(0, "UNSEEN", 50, 100, 500, |tag, _| {
+            Some(format!("{tag} OK\r\n"))
+        })
+        .await;
+        assert_eq!(result.unwrap(), (Vec::new(), 0));
+        assert!(commands.is_empty());
+    }
+
+    #[tokio::test]
+    async fn normal_folder_runs_single_unbounded_search_and_keeps_newest() {
+        let (result, commands) =
+            run_search_transcript(80, "CHARSET UTF-8 TEXT \"hi\"", 3, 100, 500, |tag, _| {
+                Some(format!(
+                    "* SEARCH 10 50 20 90 40\r\n{tag} OK search completed\r\n"
+                ))
+            })
+            .await;
+        let (uids, found) = result.unwrap();
+        assert_eq!(uids, vec![90, 50, 40]);
+        assert_eq!(found, 5);
+        assert_eq!(commands, ["UID SEARCH CHARSET UTF-8 TEXT \"hi\""]);
+    }
+
+    #[tokio::test]
+    async fn large_folder_walks_newest_first_and_stops_once_limit_reached() {
+        let (result, commands) =
+            run_search_transcript(500, "CHARSET UTF-8 TEXT \"hi\"", 3, 100, 500, |tag, cmd| {
+                let ids = if cmd.contains("401:500") {
+                    "410 490"
+                } else if cmd.contains("301:400") {
+                    "320 380"
+                } else {
+                    panic!("older slice should not be scanned: {cmd}");
+                };
+                Some(format!("* SEARCH {ids}\r\n{tag} OK\r\n"))
+            })
+            .await;
+        let (uids, found) = result.unwrap();
+        assert_eq!(uids, vec![490, 410, 380]);
+        assert_eq!(found, 4);
+        assert_eq!(
+            commands,
+            [
+                "UID SEARCH CHARSET UTF-8 401:500 TEXT \"hi\"",
+                "UID SEARCH CHARSET UTF-8 301:400 TEXT \"hi\"",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn large_folder_stops_at_max_scan_cap() {
+        let (result, commands) =
+            run_search_transcript(1_000, "UNSEEN", 10, 100, 250, |tag, cmd| {
+                let ids = if cmd.contains("901:1000") {
+                    "950"
+                } else if cmd.contains("751:800") {
+                    "770"
+                } else {
+                    ""
+                };
+                let search = if ids.is_empty() {
+                    "* SEARCH\r\n".to_string()
+                } else {
+                    format!("* SEARCH {ids}\r\n")
+                };
+                Some(format!("{search}{tag} OK\r\n"))
+            })
+            .await;
+        let (uids, found) = result.unwrap();
+        assert_eq!(uids, vec![950, 770]);
+        assert_eq!(found, 2);
+        assert_eq!(
+            commands,
+            [
+                "UID SEARCH 901:1000 UNSEEN",
+                "UID SEARCH 801:900 UNSEEN",
+                "UID SEARCH 751:800 UNSEEN",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn server_refusal_and_unexpected_eof_map_to_typed_errors() {
+        let (refused, _) = run_search_transcript(50, "UNSEEN", 10, 100, 500, |tag, _| {
+            Some(format!("{tag} NO search disabled\r\n"))
+        })
+        .await;
+        assert!(matches!(refused, Err(AppError::Imap(_))));
+
+        let (eof, _) = run_search_transcript(50, "UNSEEN", 10, 100, 500, |_, _| None).await;
+        assert!(matches!(eof, Err(AppError::Network(_))));
+    }
 }
