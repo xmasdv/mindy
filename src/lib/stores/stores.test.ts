@@ -4,10 +4,12 @@ import { UiStore } from "./ui.svelte";
 import { ReaderStore } from "./reader.svelte";
 import { ListStore } from "./list.svelte";
 import { SelectionStore } from "./selection.svelte";
+import { AccountsStore } from "./accounts.svelte";
+import { PrefsStore } from "./prefs.svelte";
 import { cachedRow, live } from "../test-support";
 import { emptyDraft } from "../format";
 import { takeHandoff, type ComposeHandoff } from "../compose-handoff";
-import { refKey, type MessageDetail, type MessageRef } from "../types";
+import { refKey, type Account, type MessageDetail, type MessageRef } from "../types";
 
 const draft = (accountId: string, subject = "") => ({ ...emptyDraft(accountId), subject });
 
@@ -230,5 +232,59 @@ describe("SelectionStore", () => {
     reader.openKey = read.id;
     expect(s.visibleMessages.map((m) => m.id)).toEqual([unread.id, read.id]);
     expect(s.visibleIndex.get(read.id)).toBe(1);
+  });
+});
+
+describe("AccountsStore", () => {
+  const account = (id: string) => ({ id, email: `${id}@example.test` }) as unknown as Account;
+
+  it("removes an account and clears all seven per-account maps, leaving the other account's entries", () => {
+    const accounts = new AccountsStore();
+    accounts.items = [account("a"), account("b")];
+    for (const id of ["a", "b"]) {
+      accounts.folders[id] = [];
+      accounts.foldersLoading[id] = true;
+      accounts.foldersError[id] = "could not load";
+      accounts.expanded[id] = true;
+      accounts.status[id] = { INBOX: { unseen: 2 } } as never;
+      accounts.watcherErrors[id] = "watcher failed";
+      accounts.recipientMemory[id] = [];
+    }
+
+    accounts.remove("a");
+
+    expect(accounts.items.map((a) => a.id)).toEqual(["b"]);
+    expect(Object.keys(accounts.folders)).toEqual(["b"]);
+    expect(Object.keys(accounts.foldersLoading)).toEqual(["b"]);
+    expect(Object.keys(accounts.foldersError)).toEqual(["b"]);
+    expect(Object.keys(accounts.expanded)).toEqual(["b"]);
+    expect(Object.keys(accounts.status)).toEqual(["b"]);
+    expect(Object.keys(accounts.watcherErrors)).toEqual(["b"]);
+    expect(Object.keys(accounts.recipientMemory)).toEqual(["b"]);
+  });
+
+  it("finds an account by id and reads a folder of a loaded account, null for anything missing", () => {
+    const accounts = new AccountsStore();
+    accounts.items = [account("a")];
+    accounts.folders.a = [{ path: "INBOX" } as never];
+    accounts.status.a = { INBOX: { unseen: 3 } } as never;
+    expect(accounts.find("a")?.id).toBe("a");
+    expect(accounts.find("missing")).toBeNull();
+    expect(accounts.find(undefined)).toBeNull();
+    expect(accounts.folder("a", "INBOX")?.path).toBe("INBOX");
+    expect(accounts.folder("a", "Sent")).toBeNull();
+    expect(accounts.unifiedUnseen).toBe(3);
+    expect(accounts.unseenOf("a", "Sent")).toBe(0);
+  });
+});
+
+describe("PrefsStore", () => {
+  it("discards only the removed account's signature defaults", () => {
+    const prefs = new PrefsStore();
+    prefs.signatureDefaults = { a: "s1", b: "s2" };
+    prefs.signatureReplyDefaults = { a: "s1", b: "s3" };
+    prefs.discardAccount("a");
+    expect(prefs.signatureDefaults).toEqual({ b: "s2" });
+    expect(prefs.signatureReplyDefaults).toEqual({ b: "s3" });
   });
 });

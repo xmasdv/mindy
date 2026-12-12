@@ -20,7 +20,7 @@
   const uid = $props.id();
   let { accountId, focus = null, asking = false, onclose }: Props = $props();
 
-  const account = $derived(mail.accounts.find((a) => a.id === accountId));
+  const account = $derived(mail.accounts.find(accountId));
   let info = $state<SpecialFoldersInfo | null>(null);
   let folders = $state<Folder[]>([]);
   let draft = $state<SpecialFolders>({});

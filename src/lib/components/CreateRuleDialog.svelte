@@ -15,8 +15,8 @@
 
   // svelte-ignore state_referenced_locally -- the seed is fixed while the dialog is open
   const accountId = seed.accountId;
-  const account = $derived(mail.accounts.find((a) => a.id === accountId));
-  const folders = $derived(targetFolders(mail.folders[accountId]));
+  const account = $derived(mail.accounts.find(accountId));
+  const folders = $derived(targetFolders(mail.accounts.folders[accountId]));
   // svelte-ignore state_referenced_locally -- the seed is fixed while the dialog is open
   let field = $state<QuickField>(defaultQuickField(seed));
   const address = $derived(quickAddress(seed, field));
@@ -30,7 +30,7 @@
   let error = $state<string | null>(null);
 
   onMount(() => {
-    if (!mail.folders[accountId]) void mail.loadFolders(accountId);
+    if (!mail.accounts.folders[accountId]) void mail.loadFolders(accountId);
   });
 
   async function save() {
@@ -76,7 +76,7 @@
         label={tr("Move to", "Mover a")}
         value={folder}
         options={folders.map((f) => ({ value: f.path, label: ruleFolderLabel(f) }))}
-        placeholder={folders.length || !mail.foldersLoading[accountId] ? tr("Choose a folder…", "Elige una carpeta…") : tr("Loading folders…", "Cargando carpetas…")}
+        placeholder={folders.length || !mail.accounts.foldersLoading[accountId] ? tr("Choose a folder…", "Elige una carpeta…") : tr("Loading folders…", "Cargando carpetas…")}
         disabled={busy}
         onchange={(v) => (folder = v)}
       />

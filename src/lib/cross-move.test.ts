@@ -81,9 +81,9 @@ describe("store routing of moves", () => {
     locale.value = "en";
     mail.list.unified = true;
     mail.list.current = null;
-    mail.accounts = [{ id: "a", email: "a@x" }, { id: "b", email: "b@x" }] as typeof mail.accounts;
+    mail.accounts.items = [{ id: "a", email: "a@x" }, { id: "b", email: "b@x" }] as typeof mail.accounts.items;
     seed();
-    mail.folders = { a: [folder("Target")], b: [folder("Dest"), folder("Locked", false)] };
+    mail.accounts.folders = { a: [folder("Target")], b: [folder("Dest"), folder("Locked", false)] };
     vi.spyOn(mail, "refreshStatus").mockResolvedValue();
     vi.spyOn(toasts, "error").mockImplementation(() => 0);
     vi.spyOn(toasts, "success").mockImplementation(() => 0);
@@ -135,8 +135,8 @@ describe("store routing of moves", () => {
     const across = vi.spyOn(api, "moveAcrossAccounts").mockImplementation(async (refs) => [result(refs[0].uid, "moved")]);
     seed([row("a", 1, 11), row("b", 1, 22)]);
     select(mail, [...k]);
-    mail.folders = { ...mail.folders, c: [folder("Dest")] };
-    mail.accounts = [...mail.accounts, { id: "c", email: "c@x" }] as typeof mail.accounts;
+    mail.accounts.folders = { ...mail.accounts.folders, c: [folder("Dest")] };
+    mail.accounts.items = [...mail.accounts.items, { id: "c", email: "c@x" }] as typeof mail.accounts.items;
     await mail.moveSelected("c", "Dest");
     expect(across.mock.calls.map((c) => [c[0][0].accountId, c[0][0].uidValidity])).toEqual([["a", 11], ["b", 22]]);
   });

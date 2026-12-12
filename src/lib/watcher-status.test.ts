@@ -13,8 +13,8 @@ describe("watcher status", () => {
 
   it("is exposed by the store for the sidebar badge", () => {
     mail.watcherStatus({ accountId: "x", state: "error", error: "boom" });
-    expect(mail.watcherErrors.x).toBe("boom");
+    expect(mail.accounts.watcherErrors.x).toBe("boom");
     mail.watcherStatus({ accountId: "x", state: "idle" });
-    expect(mail.watcherErrors.x).toBeUndefined();
+    expect(mail.accounts.watcherErrors.x).toBeUndefined();
   });
 });

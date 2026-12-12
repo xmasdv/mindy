@@ -29,16 +29,16 @@ describe("each setting lives in one tab only", () => {
   });
 
   it("the delay in seconds appears only when marking as read after a delay", async () => {
-    mail.reading = { mode: "open", seconds: 2 };
+    mail.prefs.reading = { mode: "open", seconds: 2 };
     render(ReadingSettings);
     expect(screen.queryByRole("spinbutton")).toBeNull();
-    mail.reading = { mode: "delay", seconds: 2 };
+    mail.prefs.reading = { mode: "delay", seconds: 2 };
     await tick();
     expect((screen.getByRole("spinbutton", { name: /^Seconds before marking as read/ }) as HTMLInputElement).value).toBe("2");
   });
 
   it("checking for new mail is one titled group with one row per account, named by the account", () => {
-    mail.accounts = [
+    mail.accounts.items = [
       { id: "a", email: "ada@example.com", displayName: "Ada" },
       { id: "b", email: "grace@example.test", displayName: "Grace" },
     ] as Account[];

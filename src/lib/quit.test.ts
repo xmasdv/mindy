@@ -103,7 +103,7 @@ describe("quit with pending sends", () => {
   it("the shell event runs the quit flow", async () => {
     let handlers: { quitRequested?: () => void } | undefined;
     const quit = vi.fn(async () => {});
-    const shell = { accounts: [] } as unknown as ShellMail;
+    const shell = { accounts: { items: [] } } as unknown as ShellMail;
     await connectShell(shell, async (h) => { handlers = h; return () => {}; }, async () => () => {}, quit);
     handlers!.quitRequested!();
     expect(quit).toHaveBeenCalledOnce();

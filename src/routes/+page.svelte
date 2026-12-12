@@ -62,7 +62,7 @@
 
   // The tray tooltip shows the unread total across inboxes.
   $effect(() => {
-    void api.setTrayUnread(mail.unifiedUnseen).catch(() => {});
+    void api.setTrayUnread(mail.accounts.unifiedUnseen).catch(() => {});
   });
 
   function clamp(v: number, min: number, max: number) {
@@ -205,9 +205,9 @@
 
 <svelte:window {onkeydown} bind:innerWidth={windowWidth} />
 
-{#if !mail.accountsLoaded}
+{#if !mail.accounts.loaded}
   <div class="boot" aria-busy="true" aria-label={tr("Loading Mindy", "Cargando Mindy")}></div>
-{:else if !mail.accounts.length}
+{:else if !mail.accounts.items.length}
   <Welcome />
 {:else}
   <div class="shell" style:grid-template-columns={gridColumns} style:grid-template-rows={gridRows}>

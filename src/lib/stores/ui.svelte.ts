@@ -2,6 +2,7 @@
 // source of truth for whether its surface is shown; components read it and call the methods here or
 // in the mail modules to change it.
 import type { PendingDelete } from "../mail/actions";
+import type { Gesture } from "../mail/drag";
 import type { SpecialRole } from "../types";
 
 export interface Location {
@@ -33,6 +34,13 @@ export class UiStore {
   /** Pointer drag: the rows being dragged (keys) and the folder under the cursor. */
   dragRows = $state<string[]>([]);
   dragHover = $state<Location | null>(null);
+  /** The armed or active pointer gesture (refs). Read by key handlers, not by the template, so it is not reactive. */
+  gesture: Gesture | null = null;
+
+  /** A pointer is down on a row (armed or already dragging). */
+  get pointerArmed() {
+    return this.gesture !== null;
+  }
 
   openAddAccount() {
     this.addAccountOpen = true;

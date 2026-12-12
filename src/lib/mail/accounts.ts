@@ -7,32 +7,55 @@ import { inOrder } from "../accounts-settings";
 import { isInbox } from "../format";
 import { applyWatcherStatus, type Account, type Address, type Folder, type FolderSnapshot, type SpecialFolders, type SpecialRole, type WatcherStatusEvent } from "../types";
 import { folderForRole, withRolePrompt } from "../special-folders";
-import type { MailStore } from "../store.svelte";
-import { dropJunkImageDetails } from "./reader";
-import { loadList, resetList, selectFolder, selectUnified } from "./list";
+import type { AccountsStore } from "../stores/accounts.svelte";
+import type { ComposeStore } from "../stores/compose.svelte";
+import type { ListStore, UnifiedView } from "../stores/list.svelte";
+import type { PrefsStore } from "../stores/prefs.svelte";
+import type { ReaderStore } from "../stores/reader.svelte";
+import type { UiStore } from "../stores/ui.svelte";
 
-export async function init(s: MailStore) {
+/** What the accounts and folders flow reads and writes: its stores, and the flows it hands work to. */
+export interface AccountsContext {
+  readonly accounts: AccountsStore;
+  readonly list: ListStore;
+  readonly reader: ReaderStore;
+  readonly composer: ComposeStore;
+  readonly prefs: PrefsStore;
+  readonly ui: UiStore;
+  ensureSignatures(): Promise<void>;
+  dropJunkImageDetails(accountId: string): void;
+  loadList(showCached?: boolean, merge?: boolean): Promise<void>;
+  resetList(): void;
+  selectFolder(accountId: string, folder: string): Promise<void>;
+  selectUnified(view?: UnifiedView): Promise<void>;
+  refreshStatus(accountId: string, paths?: string[]): Promise<void>;
+  syncTaskbarBadge(): void;
+  askForRole(accountId: string, role: SpecialRole): Promise<boolean>;
+  watcherStatus(event: WatcherStatusEvent): void;
+}
+
+export async function init(s: AccountsContext) {
   await loadAccounts(s);
   void s.ensureSignatures();
   void startMailEvents(s);
-  void api.getNotificationsEnabled().then((enabled) => (s.notificationsEnabled = enabled), () => {});
-  void api.getNotificationSound().then((enabled) => (s.notificationSound = enabled), () => {});
-  for (const account of s.accounts) void refreshStatus(s, account.id);
-  const first = s.accounts[0];
+  void api.getNotificationsEnabled().then((enabled) => (s.prefs.notificationsEnabled = enabled), () => {});
+  void api.getNotificationSound().then((enabled) => (s.prefs.notificationSound = enabled), () => {});
+  for (const account of s.accounts.items) void refreshStatus(s, account.id);
+  const first = s.accounts.items[0];
   if (first) await expandAndOpenInbox(s, first.id);
 }
 
 /** Addresses learned from loaded messages only, scoped to the account and session. */
 /** Anything with addresses: a list row, a server row or an opened message. */
-interface Addressed {
+export interface Addressed {
   from: Address[];
   to: Address[];
   cc?: Address[];
   replyTo?: Address[];
 }
 
-export function rememberRecipients(s: MailStore, accountId: string, messages: Addressed[]) {
-  const addresses = s.recipientMemory[accountId] ?? [];
+export function rememberRecipients(s: AccountsContext, accountId: string, messages: Addressed[]) {
+  const addresses = s.accounts.recipientMemory[accountId] ?? [];
   const known = new Set(addresses.map((a) => a.email.trim().toLowerCase()));
   for (const message of messages) {
     const all: Address[] = [...message.from, ...message.to, ...(message.cc ?? []), ...(message.replyTo ?? [])];
@@ -44,17 +67,17 @@ export function rememberRecipients(s: MailStore, accountId: string, messages: Ad
       }
     }
   }
-  s.recipientMemory[accountId] = addresses;
+  s.accounts.recipientMemory[accountId] = addresses;
 }
 
 // ---------- Unread counts, notifications, live updates ----------
 
 /** Reads unread counts for folders; badges are best effort, errors are ignored. */
-export async function refreshStatus(s: MailStore, accountId: string, paths: string[] = ["INBOX"]) {
+export async function refreshStatus(s: AccountsContext, accountId: string, paths: string[] = ["INBOX"]) {
   try {
     const results = await api.folderStatus(accountId, paths);
-    if (!s.accounts.some((a) => a.id === accountId)) return;
-    const known = (s.status[accountId] ??= {});
+    if (!s.accounts.items.some((a) => a.id === accountId)) return;
+    const known = (s.accounts.status[accountId] ??= {});
     for (const r of results) known[r.path] = r;
     s.syncTaskbarBadge();
   } catch {
@@ -62,7 +85,7 @@ export async function refreshStatus(s: MailStore, accountId: string, paths: stri
   }
 }
 
-async function startMailEvents(s: MailStore) {
+async function startMailEvents(s: AccountsContext) {
   if (s.list.unlistenMail) return;
   s.list.unlistenMail = await onMailEvents({
     changed: (e) => mailChanged(s, e.accountId, e.folder),
@@ -72,140 +95,135 @@ async function startMailEvents(s: MailStore) {
 }
 
 /** A watcher connected or failed; failures show as a warning on the account. */
-export function watcherStatus(s: MailStore, event: WatcherStatusEvent) {
-  s.watcherErrors = applyWatcherStatus(s.watcherErrors, event);
+export function watcherStatus(s: AccountsContext, event: WatcherStatusEvent) {
+  s.accounts.watcherErrors = applyWatcherStatus(s.accounts.watcherErrors, event);
 }
 
 /** A watcher saw a change: update badges and, when it is on screen, the list. */
-export function mailChanged(s: MailStore, accountId: string, folder: string) {
+export function mailChanged(s: AccountsContext, accountId: string, folder: string) {
   void s.refreshStatus(accountId, [folder]);
   const visible = s.list.unified ? folder.toUpperCase() === "INBOX" : s.list.current?.accountId === accountId && s.list.current.folder === folder;
   if (!visible || s.list.searchActive) return;
   clearTimeout(s.list.refreshTimer);
   // Several events often arrive together (EXISTS, then flags).
-  s.list.refreshTimer = setTimeout(() => void loadList(s, false, true), 300);
+  s.list.refreshTimer = setTimeout(() => void s.loadList(false, true), 300);
 }
 
 // ---------- Accounts ----------
 
-export async function loadAccounts(s: MailStore) {
-  s.accountsError = null;
+export async function loadAccounts(s: AccountsContext) {
+  s.accounts.error = null;
   try {
-    s.accounts = await api.listAccounts();
+    s.accounts.items = await api.listAccounts();
   } catch (e) {
-    s.accountsError = userMessage(e);
+    s.accounts.error = userMessage(e);
   } finally {
-    s.accountsLoaded = true;
+    s.accounts.loaded = true;
   }
 }
 
-export async function expandAndOpenInbox(s: MailStore, accountId: string) {
-  s.expanded[accountId] = true;
+export async function expandAndOpenInbox(s: AccountsContext, accountId: string) {
+  s.accounts.expanded[accountId] = true;
   const folders = await loadFolders(s, accountId);
   const inbox = folders.find(isInbox) ?? folders.find((f) => f.selectable);
   if (inbox) await s.selectFolder(accountId, inbox.path);
 }
 
 /** The account row in the sidebar: a collapsed account opens and shows its Inbox; an open one collapses. */
-export async function clickAccount(s: MailStore, accountId: string) {
-  if (s.expanded[accountId]) {
-    s.expanded[accountId] = false;
+export async function clickAccount(s: AccountsContext, accountId: string) {
+  if (s.accounts.expanded[accountId]) {
+    s.accounts.expanded[accountId] = false;
     return;
   }
   await expandAndOpenInbox(s, accountId);
 }
 
-export async function loadFolders(s: MailStore, accountId: string): Promise<Folder[]> {
-  s.foldersLoading[accountId] = true;
-  s.foldersError[accountId] = null;
+export async function loadFolders(s: AccountsContext, accountId: string): Promise<Folder[]> {
+  s.accounts.foldersLoading[accountId] = true;
+  s.accounts.foldersError[accountId] = null;
   try {
     const list = await api.listFolders(accountId);
-    s.folders[accountId] = list;
-    dropJunkImageDetails(s, accountId);
+    s.accounts.folders[accountId] = list;
+    s.dropJunkImageDetails(accountId);
     void s.refreshStatus(accountId, list.filter((f) => f.selectable).map((f) => f.path).slice(0, 60));
     return list;
   } catch (e) {
-    s.foldersError[accountId] = userMessage(e);
+    s.accounts.foldersError[accountId] = userMessage(e);
     return [];
   } finally {
-    s.foldersLoading[accountId] = false;
+    s.accounts.foldersLoading[accountId] = false;
   }
 }
 
 /** Loads the folders of every account that has none yet (the Move menus list all accounts). */
-export function loadMissingFolders(s: MailStore) {
-  for (const account of s.accounts) {
-    if (!s.folders[account.id] && !s.foldersLoading[account.id]) void loadFolders(s, account.id);
+export function loadMissingFolders(s: AccountsContext) {
+  for (const account of s.accounts.items) {
+    if (!s.accounts.folders[account.id] && !s.accounts.foldersLoading[account.id]) void loadFolders(s, account.id);
   }
 }
 
 /** The resolved role of a loaded folder (null when it has none or is not loaded). */
-export function folderRole(s: MailStore, accountId: string, folder: string): string | null {
-  return s.folders[accountId]?.find((f) => f.path === folder)?.role ?? null;
+export function folderRole(s: AccountsContext, accountId: string, folder: string): string | null {
+  return s.accounts.folder(accountId, folder)?.role ?? null;
 }
 
-export async function accountAdded(s: MailStore, account: Account) {
-  if (!s.accounts.some((a) => a.id === account.id)) s.accounts.push(account);
+export async function accountAdded(s: AccountsContext, account: Account) {
+  if (!s.accounts.items.some((a) => a.id === account.id)) s.accounts.items.push(account);
   toasts.success(tr(`Added ${account.email}`, `Se agregó ${account.email}`));
   await expandAndOpenInbox(s, account.id);
 }
 
 /** Replaces the accounts with a saved edit (name, servers) without touching the order. */
-export function accountUpdated(s: MailStore, account: Account) {
-  s.accounts = s.accounts.map((a) => (a.id === account.id ? account : a));
+export function accountUpdated(s: AccountsContext, account: Account) {
+  s.accounts.items = s.accounts.items.map((a) => (a.id === account.id ? account : a));
 }
 
-/** Saves a new account order; the sidebar, unified lists and pickers follow `s.accounts`. */
+/** Saves a new account order; the sidebar, unified lists and pickers follow `s.accounts.items`. */
 /** Shows the new order at once (a drag drops the row where it was released); a failed save puts the old order back. */
-export async function reorderAccounts(s: MailStore, ids: string[]) {
-  const before = s.accounts.map((a) => a.id);
-  s.accounts = inOrder(s.accounts, ids);
+export async function reorderAccounts(s: AccountsContext, ids: string[]) {
+  const before = s.accounts.items.map((a) => a.id);
+  s.accounts.items = inOrder(s.accounts.items, ids);
   try {
     const saved = await api.reorderAccounts(ids);
-    s.accounts = inOrder(s.accounts, saved.map((a) => a.id));
+    s.accounts.items = inOrder(s.accounts.items, saved.map((a) => a.id));
   } catch (error) {
-    s.accounts = inOrder(s.accounts, before);
+    s.accounts.items = inOrder(s.accounts.items, before);
     throw error;
   }
 }
 
-export async function removeAccount(s: MailStore, accountId: string) {
-  const account = s.accounts.find((a) => a.id === accountId);
+export async function removeAccount(s: AccountsContext, accountId: string) {
+  const account = s.accounts.find(accountId);
   try {
     await api.removeAccount(accountId);
   } catch (e) {
     // The account may be gone even though its local index file could not be deleted.
     await loadAccounts(s);
-    if (s.accounts.some((a) => a.id === accountId)) {
+    if (s.accounts.items.some((a) => a.id === accountId)) {
       toasts.error(tr(`Could not remove account: ${userMessage(e)}`, `No se pudo eliminar la cuenta: ${userMessage(e)}`));
       return;
     }
     toasts.error(tr("The account was removed, but its local header index could not be deleted; it will be retried at startup.", "La cuenta se eliminó, pero no se pudo borrar su índice local de cabeceras; se reintentará al iniciar."));
   }
-  s.accounts = s.accounts.filter((a) => a.id !== accountId);
-  delete s.folders[accountId];
-  delete s.recipientMemory[accountId];
-  delete s.status[accountId];
+  s.accounts.remove(accountId);
   s.syncTaskbarBadge();
-  delete s.expanded[accountId];
   s.reader.dropDetailsWhere((ref) => ref.accountId === accountId);
   s.composer.discardFor(accountId);
-  delete s.signatureDefaults[accountId];
-  delete s.signatureReplyDefaults[accountId];
+  s.prefs.discardAccount(accountId);
   if (s.list.unified) {
-    if (s.accounts.length >= 2) await selectUnified(s, s.list.unifiedView);
+    if (s.accounts.items.length >= 2) await s.selectUnified(s.list.unifiedView);
     else {
-      const next = s.accounts[0];
+      const next = s.accounts.items[0];
       if (next) await expandAndOpenInbox(s, next.id);
       else {
         s.list.unified = false;
-        resetList(s);
+        s.resetList();
       }
     }
   } else if (s.list.current?.accountId === accountId) {
     s.list.current = null;
-    resetList(s);
-    const next = s.accounts[0];
+    s.resetList();
+    const next = s.accounts.items[0];
     if (next) await expandAndOpenInbox(s, next.id);
   }
   if (account) toasts.success(tr(`Removed ${account.email}`, `Se eliminó ${account.email}`));
@@ -213,42 +231,42 @@ export async function removeAccount(s: MailStore, accountId: string) {
 
 // ---------- Folder management ----------
 
-export async function createFolder(s: MailStore, accountId: string, name: string) {
+export async function createFolder(s: AccountsContext, accountId: string, name: string) {
   await api.createFolder(accountId, name);
   await loadFolders(s, accountId);
 }
 
 /** A folder (and its subfolders) changed or went away: forget its bodies and leave it when it was open. */
-function clearChangedFolder(s: MailStore, accountId: string, folder: string, delimiter: string | null) {
+function clearChangedFolder(s: AccountsContext, accountId: string, folder: string, delimiter: string | null) {
   const inTree = (path: string) => path === folder || (!!delimiter && path.startsWith(folder + delimiter));
   s.reader.dropDetailsWhere((ref) => ref.accountId === accountId && inTree(ref.folder));
   if (!s.list.unified && s.list.current?.accountId === accountId && inTree(s.list.current.folder)) {
     s.list.current = null;
     s.list.searchActive = false;
     s.list.searchQuery = "";
-    resetList(s);
+    s.resetList();
   }
 }
 
-function delimiterOf(s: MailStore, accountId: string, folder: string) {
-  return s.folders[accountId]?.find((f) => f.path === folder)?.delimiter ?? null;
+function delimiterOf(s: AccountsContext, accountId: string, folder: string) {
+  return s.accounts.folders[accountId]?.find((f) => f.path === folder)?.delimiter ?? null;
 }
 
-export async function renameFolder(s: MailStore, accountId: string, folder: string, name: string) {
+export async function renameFolder(s: AccountsContext, accountId: string, folder: string, name: string) {
   const delimiter = delimiterOf(s, accountId, folder);
   await api.renameFolder(accountId, folder, name);
   clearChangedFolder(s, accountId, folder, delimiter);
   await loadFolders(s, accountId);
 }
 
-export async function deleteFolder(s: MailStore, accountId: string, folder: string) {
+export async function deleteFolder(s: AccountsContext, accountId: string, folder: string) {
   const delimiter = delimiterOf(s, accountId, folder);
   await api.deleteFolder(accountId, folder);
   clearChangedFolder(s, accountId, folder, delimiter);
   await loadFolders(s, accountId);
 }
 
-export async function moveFolder(s: MailStore, accountId: string, folder: string, parent: string | null) {
+export async function moveFolder(s: AccountsContext, accountId: string, folder: string, parent: string | null) {
   const delimiter = delimiterOf(s, accountId, folder);
   await api.moveFolder(accountId, folder, parent);
   clearChangedFolder(s, accountId, folder, delimiter);
@@ -256,49 +274,49 @@ export async function moveFolder(s: MailStore, accountId: string, folder: string
 }
 
 /** Empties a Trash/Junk folder; `snapshot` is what the user confirmed: its generation and highest UID bound the deletion. */
-export async function emptyFolder(s: MailStore, accountId: string, folder: string, snapshot: FolderSnapshot): Promise<number> {
+export async function emptyFolder(s: AccountsContext, accountId: string, folder: string, snapshot: FolderSnapshot): Promise<number> {
   const count = await api.emptyFolder({ accountId, folder, uidValidity: snapshot.uidValidity }, snapshot.maxUid);
   s.reader.dropDetailsWhere((ref) => ref.accountId === accountId && ref.folder === folder);
   await s.refreshStatus(accountId, [folder]);
-  if (!s.list.unified && s.list.current?.accountId === accountId && s.list.current.folder === folder) await selectFolder(s, accountId, folder);
+  if (!s.list.unified && s.list.current?.accountId === accountId && s.list.current.folder === folder) await s.selectFolder(accountId, folder);
   return count;
 }
 
-export async function markFolderRead(s: MailStore, accountId: string, folder: string): Promise<number> {
+export async function markFolderRead(s: AccountsContext, accountId: string, folder: string): Promise<number> {
   // Not destructive, so it names no generation: the server marks what is in the folder now.
   const count = await api.markFolderRead(accountId, folder);
   await s.refreshStatus(accountId, [folder]);
-  if (!s.list.unified && s.list.current?.accountId === accountId && s.list.current.folder === folder) await selectFolder(s, accountId, folder);
+  if (!s.list.unified && s.list.current?.accountId === accountId && s.list.current.folder === folder) await s.selectFolder(accountId, folder);
   return count;
 }
 
 // ---------- Special folders ----------
 
-export function openSpecialFolders(s: MailStore, accountId: string, focus: SpecialRole | null = null) {
+export function openSpecialFolders(s: AccountsContext, accountId: string, focus: SpecialRole | null = null) {
   s.ui.openSpecialDialog({ accountId, focus, asking: false, resolve: null });
 }
 
 /** Asks which folder is `role`; true once the user saved a choice, false when cancelled. */
-export function askForRole(s: MailStore, accountId: string, role: SpecialRole): Promise<boolean> {
+export function askForRole(s: AccountsContext, accountId: string, role: SpecialRole): Promise<boolean> {
   return new Promise((resolve) => {
     s.ui.openSpecialDialog({ accountId, focus: role, asking: true, resolve });
   });
 }
 
-export function closeSpecialFolders(s: MailStore, saved: boolean) {
+export function closeSpecialFolders(s: AccountsContext, saved: boolean) {
   s.ui.closeSpecialDialog(saved);
 }
 
 /** Saves an account's manual special-folder mapping and refreshes its folders (their roles change). */
-export async function saveSpecialFolders(s: MailStore, accountId: string, mapping: SpecialFolders) {
+export async function saveSpecialFolders(s: AccountsContext, accountId: string, mapping: SpecialFolders) {
   await api.setSpecialFolders(accountId, mapping);
-  const account = s.accounts.find((a) => a.id === accountId);
+  const account = s.accounts.find(accountId);
   if (account) account.specialFolders = { ...mapping };
   await loadFolders(s, accountId);
 }
 
 /** Runs an account action; if a special folder is unresolved, asks the user and retries once. */
-export function withRole<T>(s: MailStore, accountId: string, run: () => Promise<T>): Promise<T> {
+export function withRole<T>(s: AccountsContext, accountId: string, run: () => Promise<T>): Promise<T> {
   return withRolePrompt(run, (role) => s.askForRole(accountId, role));
 }
 
@@ -307,9 +325,9 @@ export function withRole<T>(s: MailStore, accountId: string, run: () => Promise<
  * it; false when they cancelled. Folders that cannot be loaded (or, with `load` false, are not
  * loaded yet) do not block: the action itself then reports the unresolved role and the user is asked then.
  */
-export async function ensureRole(s: MailStore, accountId: string, role: SpecialRole, load = true): Promise<boolean> {
-  if (load && !s.folders[accountId]) await loadFolders(s, accountId);
-  const folders = s.folders[accountId];
+export async function ensureRole(s: AccountsContext, accountId: string, role: SpecialRole, load = true): Promise<boolean> {
+  if (load && !s.accounts.folders[accountId]) await loadFolders(s, accountId);
+  const folders = s.accounts.folders[accountId];
   if (!folders || folderForRole(folders, role)) return true;
   return s.askForRole(accountId, role);
 }

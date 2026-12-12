@@ -20,15 +20,15 @@ describe("clicking an account in the sidebar", () => {
   it("a collapsed account expands and shows its Inbox in one click", async () => {
     const select = vi.spyOn(mail, "selectFolder").mockResolvedValue();
     await mail.clickAccount("a");
-    expect(mail.expanded.a).toBe(true);
+    expect(mail.accounts.expanded.a).toBe(true);
     expect(select).toHaveBeenCalledExactlyOnceWith("a", "INBOX");
   });
 
   it("an expanded account collapses and keeps the folder that is shown", async () => {
-    mail.expanded.a = true;
+    mail.accounts.expanded.a = true;
     const select = vi.spyOn(mail, "selectFolder").mockResolvedValue();
     await mail.clickAccount("a");
-    expect(mail.expanded.a).toBe(false);
+    expect(mail.accounts.expanded.a).toBe(false);
     expect(select).not.toHaveBeenCalled();
   });
 });
@@ -39,22 +39,22 @@ describe("reordering accounts", () => {
   beforeEach(() => {
     resetStore(mail);
     vi.restoreAllMocks();
-    mail.accounts = [account("a"), account("b"), account("c")];
+    mail.accounts.items = [account("a"), account("b"), account("c")];
   });
 
   it("shows the new order at once, before the save answers", async () => {
     let answer!: (v: Account[]) => void;
     vi.spyOn(api, "reorderAccounts").mockReturnValue(new Promise((r) => (answer = r)));
     const saving = mail.reorderAccounts(["c", "a", "b"]);
-    expect(mail.accounts.map((a) => a.id)).toEqual(["c", "a", "b"]);
+    expect(mail.accounts.items.map((a) => a.id)).toEqual(["c", "a", "b"]);
     answer([account("c"), account("a"), account("b")]);
     await saving;
-    expect(mail.accounts.map((a) => a.id)).toEqual(["c", "a", "b"]);
+    expect(mail.accounts.items.map((a) => a.id)).toEqual(["c", "a", "b"]);
   });
 
   it("puts the old order back when the save fails, and reports it", async () => {
     vi.spyOn(api, "reorderAccounts").mockRejectedValue(new Error("disk full"));
     await expect(mail.reorderAccounts(["c", "a", "b"])).rejects.toThrow("disk full");
-    expect(mail.accounts.map((a) => a.id)).toEqual(["a", "b", "c"]);
+    expect(mail.accounts.items.map((a) => a.id)).toEqual(["a", "b", "c"]);
   });
 });

@@ -35,7 +35,7 @@ function detailFor(uid: number, html: string, text = "Plain text body"): Message
 }
 
 function open(uid: number, html: string, text = "Plain text body") {
-  mail.accounts = [account];
+  mail.accounts.items = [account];
   mail.list.current = { accountId: "a", folder: "INBOX" };
   const row = live("a", "INBOX", uid, 1, { seen: true, subject: `Subject ${uid}` });
   mail.list.messages = [row];

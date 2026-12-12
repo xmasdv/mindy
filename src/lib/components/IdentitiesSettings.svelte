@@ -66,22 +66,22 @@
       ],
     };
   }
-  onMount(() => { if (mail.accounts[0]) switchAccount(mail.accounts[0].id); });
+  onMount(() => { if (mail.accounts.items[0]) switchAccount(mail.accounts.items[0].id); });
 </script>
 
 <section class="identities" aria-label={tr("Sender identities", "Identidades de remitente")}>
   <SectionHeader title={tr("Sender identities", "Identidades de remitente")}>
     {#snippet actions()}
-      {#if mail.accounts.length}
+      {#if mail.accounts.items.length}
         <button type="button" class="btn quiet" disabled={busy || view.loading} onclick={openNew}><Icon name="plus" size={14} /> {tr("New identity", "Nueva identidad")}</button>
       {/if}
     {/snippet}
   </SectionHeader>
-  {#if mail.accounts.length}
+  {#if mail.accounts.items.length}
     <Card>
       <div class="account">
         <label for="identity-account">{tr("Account", "Cuenta")}</label>
-        <ThemedSelect id="identity-account" variant="field" label={tr("Identity account", "Cuenta de la identidad")} value={view.accountId} options={mail.accounts.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={switchAccount} />
+        <ThemedSelect id="identity-account" variant="field" label={tr("Identity account", "Cuenta de la identidad")} value={view.accountId} options={mail.accounts.items.map((a) => ({ value: a.id, label: a.email }))} disabled={busy} onchange={switchAccount} />
       </div>
       {#if view.loading}<p class="note">{tr("Loading identities…", "Cargando identidades…")}</p>{/if}
       {#if view.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {view.error}</div>{/if}

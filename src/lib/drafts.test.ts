@@ -132,10 +132,10 @@ describe("opening from Drafts", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     mail.composer.reset();
-    mail.folders = { acc: [folder("INBOX", "inbox"), folder("Entwürfe", "drafts")] };
+    mail.accounts.folders = { acc: [folder("INBOX", "inbox"), folder("Entwürfe", "drafts")] };
     mail.list.current = { accountId: "acc", folder: "Entwürfe" };
     resetStore(mail);
-    mail.folders = { acc: [folder("INBOX", "inbox"), folder("Entwürfe", "drafts")] };
+    mail.accounts.folders = { acc: [folder("INBOX", "inbox"), folder("Entwürfe", "drafts")] };
     mail.list.current = { accountId: "acc", folder: "Entwürfe" };
     mail.list.messages = [live("acc", "Entwürfe", 9, 3, { subject: "Plan", seen: true, size: 1 })];
   });

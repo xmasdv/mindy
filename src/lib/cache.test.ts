@@ -163,7 +163,7 @@ describe("cached unified inbox", () => {
     vi.restoreAllMocks();
     resetStore(mail);
     vi.spyOn(api, "folderStatus").mockResolvedValue([]);
-    mail.accounts = [account("a"), account("b")];
+    mail.accounts.items = [account("a"), account("b")];
   });
 
   it("merges the cached inboxes newest first, then shows the server result", async () => {
@@ -212,7 +212,7 @@ describe("cached rows are display-only until the server list replaces them", () 
     resetStore(mail);
     vi.spyOn(api, "folderStatus").mockResolvedValue([]);
     mail.list.unified = false;
-    mail.folders = { a: [] };
+    mail.accounts.folders = { a: [] };
   });
 
   async function showCachedOnly() {
@@ -272,7 +272,7 @@ describe("cached rows are display-only until the server list replaces them", () 
   });
 
   it("keeps cached rows of accounts that failed in the unified list, display-only", async () => {
-    mail.accounts = [account("a"), account("b")];
+    mail.accounts.items = [account("a"), account("b")];
     vi.spyOn(api, "cachedMessages").mockImplementation(async (id) =>
       id === "b" ? cachedPage([row(3, { subject: "b-cached" })]) : null,
     );
@@ -300,7 +300,7 @@ describe("cached rows never lend their selection, reader or recovery state to li
     resetStore(mail);
     vi.spyOn(api, "folderStatus").mockResolvedValue([]);
     mail.list.unified = false;
-    mail.folders = { a: [], b: [] };
+    mail.accounts.folders = { a: [], b: [] };
     mail.composer.reset();
   });
 
@@ -342,7 +342,7 @@ describe("cached rows never lend their selection, reader or recovery state to li
   });
 
   it("closes the reader and refuses reader actions when the open row is only cached", async () => {
-    mail.accounts = [account("a"), account("b")];
+    mail.accounts.items = [account("a"), account("b")];
     const live = (uid: number, id: string) => ({ ...row(uid), accountId: id, folder: "INBOX", uidValidity: 1 });
     vi.spyOn(api, "cachedMessages").mockImplementation(async (id) => (id === "b" ? cachedPage([row(3)]) : null));
     const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({ messages: [live(4, "a"), live(3, "b")], cursor: null, failures: [], total: 2 });
@@ -382,7 +382,7 @@ describe("cached rows never lend their selection, reader or recovery state to li
   });
 
   it("replaces a failed account's cached row when it recovers on load more", async () => {
-    mail.accounts = [account("a"), account("b")];
+    mail.accounts.items = [account("a"), account("b")];
     const live = (uid: number, id: string) => ({ ...row(uid), accountId: id, folder: "INBOX", uidValidity: 1 });
     vi.spyOn(api, "cachedMessages").mockImplementation(async (id) => (id === "b" ? cachedPage([row(3, { subject: "b-cached" })]) : null));
     const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({
@@ -414,21 +414,21 @@ describe("cached rows never lend their selection, reader or recovery state to li
 
 describe("removing an account whose local index could not be deleted", () => {
   it("drops the account and reports the leftover file", async () => {
-    mail.accounts = [account("a"), account("b")];
+    mail.accounts.items = [account("a"), account("b")];
     vi.spyOn(api, "removeAccount").mockRejectedValue(new Error("The account was removed, but the local header index could not be deleted"));
     vi.spyOn(api, "listAccounts").mockResolvedValue([account("b")]);
     vi.spyOn(api, "folderStatus").mockResolvedValue([]);
     vi.spyOn(api, "listFolders").mockResolvedValue([]);
     await mail.removeAccount("a");
-    expect(mail.accounts.map((a) => a.id)).toEqual(["b"]);
+    expect(mail.accounts.items.map((a) => a.id)).toEqual(["b"]);
   });
 
   it("keeps the account when it is really still there", async () => {
-    mail.accounts = [account("a")];
+    mail.accounts.items = [account("a")];
     vi.spyOn(api, "removeAccount").mockRejectedValue(new Error("Credential store error: locked"));
     vi.spyOn(api, "listAccounts").mockResolvedValue([account("a")]);
     await mail.removeAccount("a");
-    expect(mail.accounts.map((a) => a.id)).toEqual(["a"]);
+    expect(mail.accounts.items.map((a) => a.id)).toEqual(["a"]);
   });
 });
 

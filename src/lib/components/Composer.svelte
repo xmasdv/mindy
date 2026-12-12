@@ -103,8 +103,8 @@
   /** Set once the message was sent: nothing may recreate its draft. */
   let done = false;
 
-  const senders = $derived(senderOptions(mail.accounts, draft.accountId, identityState.identities, draft.mode === "new"));
-  const senderShown = $derived(showSender(mail.accounts, identityState.identities));
+  const senders = $derived(senderOptions(mail.accounts.items, draft.accountId, identityState.identities, draft.mode === "new"));
+  const senderShown = $derived(showSender(mail.accounts.items, identityState.identities));
 
   function chooseSender(value: string) {
     const next = parseSender(value);
@@ -230,7 +230,7 @@
 
   function signatureItems(): MenuItem[] {
     const none: MenuItem = { label: tr("No signature", "Sin firma"), icon: signatureId === "" ? "check" : undefined, run: () => chooseSignature("") };
-    return [none, ...mail.signatures.map((s): MenuItem => ({ label: s.name, icon: signatureId === s.id ? "check" : undefined, run: () => chooseSignature(s.id) }))];
+    return [none, ...mail.prefs.signatures.map((s): MenuItem => ({ label: s.name, icon: signatureId === s.id ? "check" : undefined, run: () => chooseSignature(s.id) }))];
   }
 
   function moreItems(): MenuItem[] {
@@ -453,7 +453,7 @@
   function chooseSignature(id: string) {
     signatureId = id;
     signatureTouched = true;
-    if (editor) applySignature(editor, mail.signatures.find((s) => s.id === id) ?? null);
+    if (editor) applySignature(editor, mail.prefs.signatures.find((s) => s.id === id) ?? null);
   }
 
   function chooseAccount(accountId: string) {
@@ -723,7 +723,7 @@
       {#if identityState.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {identityState.error}</div>{/if}
       <div class="row">
         <span>{tr("To", "Para")}</span>
-        <RecipientInput label={tr("To", "Para")} id="to" bind:input={toEl} bind:value={draft.to} memory={mail.recipientMemory} accountId={draft.accountId} placeholder="name@example.com, …" disabled={sending} />
+        <RecipientInput label={tr("To", "Para")} id="to" bind:input={toEl} bind:value={draft.to} memory={mail.accounts.recipientMemory} accountId={draft.accountId} placeholder="name@example.com, …" disabled={sending} />
         {#if !showCcBcc}
           <button class="cc-toggle" type="button" onclick={() => (showCcBcc = true)}>{tr("Cc Bcc", "Cc Cco")}</button>
         {/if}
@@ -731,21 +731,21 @@
       {#if showCcBcc}
         <div class="row">
           <span>Cc</span>
-          <RecipientInput label="Cc" id="cc" bind:value={draft.cc} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
+          <RecipientInput label="Cc" id="cc" bind:value={draft.cc} memory={mail.accounts.recipientMemory} accountId={draft.accountId} disabled={sending} />
         </div>
         <div class="row">
           <span>{tr("Bcc", "Cco")}</span>
-          <RecipientInput label={tr("Bcc", "Cco")} id="bcc" bind:value={draft.bcc} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
+          <RecipientInput label={tr("Bcc", "Cco")} id="bcc" bind:value={draft.bcc} memory={mail.accounts.recipientMemory} accountId={draft.accountId} disabled={sending} />
         </div>
       {/if}
       <label class="row">
         <span>{tr("Subject", "Asunto")}</span>
         <input class="bare subject" bind:value={draft.subject} disabled={sending} />
       </label>
-      {#if mail.signatures.length}
+      {#if mail.prefs.signatures.length}
         <div class="row">
           <span>{tr("Signature", "Firma")}</span>
-          <ThemedSelect label={tr("Signature", "Firma")} value={signatureId} options={[{ value: "", label: tr("No signature", "Sin firma") }, ...mail.signatures.map((s) => ({ value: s.id, label: s.name }))]} disabled={sending || !editorReady} onchange={chooseSignature} />
+          <ThemedSelect label={tr("Signature", "Firma")} value={signatureId} options={[{ value: "", label: tr("No signature", "Sin firma") }, ...mail.prefs.signatures.map((s) => ({ value: s.id, label: s.name }))]} disabled={sending || !editorReady} onchange={chooseSignature} />
         </div>
       {/if}
     </div>
@@ -824,19 +824,19 @@
       {#if identityState.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {identityState.error}</div>{/if}
       <div class="rl">
         <span class="lbl-f">{tr("To", "Para")}</span>
-        <RecipientChips label={tr("To", "Para")} id="to" bind:input={toEl} bind:value={draft.to} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
+        <RecipientChips label={tr("To", "Para")} id="to" bind:input={toEl} bind:value={draft.to} memory={mail.accounts.recipientMemory} accountId={draft.accountId} disabled={sending} />
         <button class="lnk" type="button" aria-pressed={showBcc} onclick={toggleBcc}>{tr("Bcc", "Cco")}</button>
       </div>
       {#if showCc}
         <div class="rl">
           <span class="lbl-f">Cc</span>
-          <RecipientChips label="Cc" id="cc" bind:value={draft.cc} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
+          <RecipientChips label="Cc" id="cc" bind:value={draft.cc} memory={mail.accounts.recipientMemory} accountId={draft.accountId} disabled={sending} />
         </div>
       {/if}
       {#if showBcc}
         <div class="rl">
           <span class="lbl-f">{tr("Bcc", "Cco")}</span>
-          <RecipientChips label={tr("Bcc", "Cco")} id="bcc" bind:value={draft.bcc} memory={mail.recipientMemory} accountId={draft.accountId} disabled={sending} />
+          <RecipientChips label={tr("Bcc", "Cco")} id="bcc" bind:value={draft.bcc} memory={mail.accounts.recipientMemory} accountId={draft.accountId} disabled={sending} />
         </div>
       {/if}
 

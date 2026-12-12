@@ -2,10 +2,11 @@
 // encrypted header index (sender, subject, date, flags, preview), shown first
 // while the server answers; it can be switched off and erased in Settings.
 //
-// This file is the reactive state and a thin facade: the logic lives in focused modules under
-// ./mail (accounts, list, selection, drag, actions, reader, compose, signatures, prefs). Rows are
-// identified by `ref: MessageRef` (see mail/rows.ts); selection, cursor, the open message, the
-// context menu, the drag gesture and the delete prompt all hold row ids derived from refs.
+// This file is the composition root and a thin facade: the state lives in the domain stores (./stores),
+// and the logic in focused modules under ./mail, each of which receives only the narrow context it uses
+// (see the `*Context` interfaces there). Rows are identified by `ref: MessageRef` (see mail/rows.ts);
+// selection, cursor, the open message, the context menu, the drag gesture and the delete prompt all hold
+// row ids derived from refs.
 import { api } from "./api";
 import { createBadgeSync } from "./taskbar-badge";
 import type { QuickFilter, ReadingSettings } from "./list-actions";
@@ -13,10 +14,8 @@ import type { ComposeDraft } from "./format";
 import { tr } from "#lib/locale.svelte";
 import type {
   Account,
-  Address,
   Folder,
   FolderSnapshot,
-  FolderStatus,
   ForwardAttachments,
   MessageRef,
   OptimizeSummary,
@@ -45,59 +44,27 @@ import { ComposeStore, type UnsentMessage } from "./stores/compose.svelte";
 import { ReaderStore } from "./stores/reader.svelte";
 import { ListStore, type UnifiedView } from "./stores/list.svelte";
 import { SelectionStore } from "./stores/selection.svelte";
+import { AccountsStore } from "./stores/accounts.svelte";
+import { PrefsStore } from "./stores/prefs.svelte";
 
 export type { UnifiedView };
 
 class MailStore {
-  accounts = $state<Account[]>([]);
-  accountsLoaded = $state(false);
-  accountsError = $state<string | null>(null);
-
-  folders = $state<Record<string, Folder[]>>({});
-  foldersLoading = $state<Record<string, boolean>>({});
-  foldersError = $state<Record<string, string | null>>({});
-  expanded = $state<Record<string, boolean>>({});
-
-  /** Unread counts from IMAP STATUS: account id -> folder path -> status. */
-  status = $state<Record<string, Record<string, FolderStatus>>>({});
-  notificationsEnabled = $state(true);
-  notificationSound = $state(true);
-  /** Accounts whose background mail watcher is failing, with the error. */
-  watcherErrors = $state<Record<string, string>>({});
-
-  /** Addresses learned from loaded messages only, scoped to the account and session. */
-  recipientMemory = $state<Record<string, Address[]>>({});
-
-  /** Open dialogs, the row menu, the delete prompt and the drag feedback. */
+  /** Accounts, folders, unread counts and the per-account sidebar state (see stores/accounts.svelte.ts). */
+  readonly accounts = new AccountsStore();
+  /** Notification, reading and badge preferences, and the signature settings (see stores/prefs.svelte.ts). */
+  readonly prefs = new PrefsStore();
+  /** Open dialogs, the row menu, the delete prompt, the drag feedback and the pointer gesture (see stores/ui.svelte.ts). */
   readonly ui = new UiStore();
-
-  /** The armed pointer gesture (refs). */
-  gesture: drag.Gesture | null = null;
-
   /** The open message and its body (see stores/reader.svelte.ts). */
   readonly reader = new ReaderStore();
-
   /** The open composer (modal or inline) and the unsent messages waiting for it. */
   readonly composer = new ComposeStore();
-
   /** The list on screen and where it comes from (see stores/list.svelte.ts). */
   readonly list = new ListStore();
-
   /** The selection, cursor and quick filter over the list (see stores/selection.svelte.ts). */
   readonly selection = new SelectionStore(this.list, this.reader);
 
-  /** Saved signatures and the default signature id per account id (settings, not mail). */
-  signatures = $state<Signature[]>([]);
-  signatureDefaults = $state<Record<string, string>>({});
-  /** Default signature id per account id for replies and forwards. */
-  signatureReplyDefaults = $state<Record<string, string>>({});
-  pendingSignatureDeletes = $state<string[]>([]);
-  signaturesLoading: Promise<void> | null = null;
-
-  /** "Mark as read" preference (a UI setting, kept in localStorage like the theme). */
-  reading = $state<ReadingSettings>(prefs.loadReading());
-  /** Show the unread total on the taskbar icon (a UI setting kept in localStorage). */
-  taskbarBadge = $state(prefs.loadTaskbarBadge());
   private badgeSync = createBadgeSync((count) => api.setTaskbarBadge(count));
 
   // ---------- Derived ----------
@@ -108,17 +75,16 @@ class MailStore {
   }
 
   get activeAccount(): Account | null {
-    return this.accounts.find((a) => a.id === this.activeLocation?.accountId) ?? null;
+    return this.accounts.find(this.activeLocation?.accountId);
   }
 
   get currentAccount(): Account | null {
-    return this.accounts.find((a) => a.id === this.list.current?.accountId) ?? null;
+    return this.accounts.find(this.list.current?.accountId);
   }
 
   get currentFolder(): Folder | null {
     const c = this.list.current;
-    if (!c) return null;
-    return this.folders[c.accountId]?.find((f) => f.path === c.folder) ?? null;
+    return c ? this.accounts.folder(c.accountId, c.folder) : null;
   }
 
   /** Heading of the open unified view. */
@@ -129,18 +95,9 @@ class MailStore {
     return tr("All inboxes", "Todas las bandejas de entrada");
   }
 
-  /** Unread messages across every account's INBOX. */
-  get unifiedUnseen() {
-    return this.accounts.reduce((n, a) => n + this.unseenOf(a.id, "INBOX"), 0);
-  }
-
-  unseenOf(accountId: string, path: string) {
-    return this.status[accountId]?.[path]?.unseen ?? 0;
-  }
-
   /** Pushes the unified unread total to the taskbar badge (debounced; call after counts or the setting change). */
   syncTaskbarBadge() {
-    this.badgeSync.update(this.unifiedUnseen, this.taskbarBadge);
+    this.badgeSync.update(this.accounts.unifiedUnseen, this.prefs.taskbarBadge);
   }
 
   /** The single account all given rows belong to, or null. */
@@ -220,7 +177,8 @@ class MailStore {
 
   // ---------- The list ----------
 
-  loadList(showCached = false) { return list.loadList(this, showCached); }
+  loadList(showCached = false, merge = false) { return list.loadList(this, showCached, merge); }
+  resetList() { list.resetList(this); }
   loadMore() { return list.loadMore(this); }
   refresh() { return list.refresh(this); }
   search(query: string) { return list.search(this, query); }
@@ -249,10 +207,6 @@ class MailStore {
   cancelPointerMove(pointerId?: number) { drag.cancelGesture(this, pointerId); }
   updateDragHover(target: Location | null) { drag.updateDragHover(this, target); }
   endPointerMove(pointerId: number, target: Location | null) { return drag.endPointerMove(this, pointerId, target); }
-  /** A pointer is down on a row (armed or already dragging). */
-  get pointerArmed() {
-    return this.gesture !== null;
-  }
 
   // ---------- Actions (one batch implementation each; a single row is a batch of one) ----------
 
@@ -272,6 +226,7 @@ class MailStore {
   open(key: string) { return reader.open(this, key); }
   openByRef(ref: MessageRef) { return reader.openRef(this, ref); }
   closeReader() { this.reader.close(); }
+  dropJunkImageDetails(accountId: string) { reader.dropJunkImageDetails(this, accountId); }
   showRemoteImages() { return reader.showRemoteImages(this); }
   loadTrustedSenders() { return reader.loadTrustedSenders(this); }
   trustSender(email: string) { return reader.trustSender(this, email); }
@@ -308,10 +263,6 @@ class MailStore {
   deleteSignature(id: string) { return signatures.deleteSignature(this, id); }
   softDeleteSignature(signature: Signature, seconds?: number) { signatures.softDeleteSignature(this, signature, seconds); }
   setDefaultSignature(accountId: string, signatureId: string | null, kind: SignatureDefaultKind) { return signatures.setDefaultSignature(this, accountId, signatureId, kind); }
-  /** Saved signatures without those waiting to be deleted. */
-  get visibleSignatures(): Signature[] {
-    return this.signatures.filter((s) => !this.pendingSignatureDeletes.includes(s.id));
-  }
 }
 
 export type { MailStore };

@@ -8,15 +8,35 @@ import { isSendPending, SEND_PENDING_EN, SEND_PENDING_ES } from "../pending-regi
 import { resumedDraft } from "../drafts";
 import { emptyDraft, forwardDraft, replyDraft, type ComposeDraft } from "../format";
 import { RolePromptCancelled } from "../special-folders";
-import { refKey, type DraftRef, type ForwardAttachments } from "../types";
-import type { MailStore } from "../store.svelte";
-import type { UnsentMessage } from "../stores/compose.svelte";
+import { refKey, type Account, type DraftRef, type ForwardAttachments, type SpecialRole } from "../types";
+import type { AccountsStore } from "../stores/accounts.svelte";
+import type { ComposeStore, UnsentMessage } from "../stores/compose.svelte";
+import type { ListStore } from "../stores/list.svelte";
+import type { ReaderStore } from "../stores/reader.svelte";
+import type { UiStore } from "../stores/ui.svelte";
+
+/** What the compose flow reads and writes: the composers, the open message, and the account and list flows it uses. */
+export interface ComposeContext {
+  readonly accounts: AccountsStore;
+  readonly composer: ComposeStore;
+  readonly list: ListStore;
+  readonly reader: ReaderStore;
+  readonly ui: UiStore;
+  readonly activeAccount: Account | null;
+  readonly currentAccount: Account | null;
+  ensureRole(accountId: string, role: SpecialRole, load?: boolean): Promise<boolean>;
+  open(key: string): Promise<void>;
+  refresh(): Promise<void>;
+  refreshStatus(accountId: string, paths?: string[]): Promise<void>;
+  draftsChanged(accountId: string): Promise<void>;
+  resumeDraft(draft: DraftRef): Promise<void>;
+}
 
 export type { UnsentMessage };
 
-export function startCompose(s: MailStore, mode: "new" | "reply" | "replyAll" | "forward") {
+export function startCompose(s: ComposeContext, mode: "new" | "reply" | "replyAll" | "forward") {
   if (s.composer.draft) return;
-  const account = s.activeAccount ?? s.currentAccount ?? s.accounts[0];
+  const account = s.activeAccount ?? s.currentAccount ?? s.accounts.items[0];
   if (!account) {
     s.ui.openAddAccount();
     return;
@@ -32,18 +52,18 @@ export function startCompose(s: MailStore, mode: "new" | "reply" | "replyAll" | 
 }
 
 /** Opens a row if needed, then starts a reply/forward on it (context menu on a row that is not open). */
-export async function composeFor(s: MailStore, key: string, mode: "reply" | "replyAll" | "forward") {
+export async function composeFor(s: ComposeContext, key: string, mode: "reply" | "replyAll" | "forward") {
   if (s.reader.openKey !== key || !s.reader.detail) await s.open(key);
   if (s.reader.openKey === key && s.reader.detail) startCompose(s, mode);
 }
 
 /** Moves the open inline composer to the modal one, which starts from `draft` (carrying the work in progress). */
-export function popOutCompose(s: MailStore, draft: ComposeDraft) {
+export function popOutCompose(s: ComposeContext, draft: ComposeDraft) {
   s.composer.openModal(draft);
 }
 
 /** Reopens an unsent message in the modal composer; if another composer is open it opens when that one closes. */
-export function restoreUnsent(s: MailStore, message: UnsentMessage) {
+export function restoreUnsent(s: ComposeContext, message: UnsentMessage) {
   if (s.composer.restoreUnsent(message)) return;
   toasts.info(tr(
     "A message that was not sent will open when you close this one.",
@@ -52,12 +72,12 @@ export function restoreUnsent(s: MailStore, message: UnsentMessage) {
 }
 
 /** Closes whichever composer is open; an unsent message waiting for it opens next. */
-export function closeCompose(s: MailStore) {
+export function closeCompose(s: ComposeContext) {
   s.composer.close();
 }
 
 /** Opens a server draft in the composer (its recipients, subject, body, identity, attachments). */
-export async function resumeDraft(s: MailStore, draft: DraftRef) {
+export async function resumeDraft(s: ComposeContext, draft: DraftRef) {
   if (isSendPending(draft)) {
     toasts.info(tr(SEND_PENDING_EN, SEND_PENDING_ES));
     return;
@@ -82,15 +102,15 @@ export async function resumeDraft(s: MailStore, draft: DraftRef) {
 }
 
 /** The Drafts folder changed on the server; refresh what is on screen. */
-export async function draftsChanged(s: MailStore, accountId: string) {
-  const drafts = s.folders[accountId]?.find((f) => f.role === "drafts");
+export async function draftsChanged(s: ComposeContext, accountId: string) {
+  const drafts = s.accounts.folders[accountId]?.find((f) => f.role === "drafts");
   if (!drafts) return;
   void s.refreshStatus(accountId, [drafts.path]);
   if (s.list.current?.accountId === accountId && s.list.current.folder === drafts.path) await s.refresh();
 }
 
 export async function send(
-  s: MailStore,
+  s: ComposeContext,
   draft: ComposeDraft,
   recipients: { to: string[]; cc: string[]; bcc: string[] },
   content: { html: string; text: string; attachments: { path: string }[]; forward: ForwardAttachments | null },

@@ -41,11 +41,11 @@
   }
 
   function menuItems(account: Account, index: number): MenuItem[] {
-    const last = mail.accounts.length - 1;
+    const last = mail.accounts.items.length - 1;
     return [
       { label: tr("Edit", "Editar"), icon: "compose", run: () => startEdit(account) },
-      { label: tr("Move up", "Subir"), disabled: index === 0, run: () => void reorder(reorderedIds(mail.accounts, index, -1)) },
-      { label: tr("Move down", "Bajar"), disabled: index === last, run: () => void reorder(reorderedIds(mail.accounts, index, 1)) },
+      { label: tr("Move up", "Subir"), disabled: index === 0, run: () => void reorder(reorderedIds(mail.accounts.items, index, -1)) },
+      { label: tr("Move down", "Bajar"), disabled: index === last, run: () => void reorder(reorderedIds(mail.accounts.items, index, 1)) },
       { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, run: () => (deleting = account) },
     ];
   }
@@ -195,12 +195,12 @@
         <button class="btn quiet" type="button" onclick={() => mail.ui.openAddAccount()}><Icon name="plus" size={14} /> {tr("Add account", "Agregar cuenta")}</button>
       {/snippet}
     </SectionHeader>
-    {#if mail.accounts.length}
-      {#if mail.accounts.length > 1}
+    {#if mail.accounts.items.length}
+      {#if mail.accounts.items.length > 1}
         <p class="hint">{tr("This order is used by the sidebar, the combined views and the account pickers. Drag an account or use its ⋯ menu to change it.", "Este orden lo usan la barra lateral, las vistas combinadas y los selectores de cuenta. Arrastra una cuenta o usa su menú ⋯ para cambiarlo.")}</p>
       {/if}
       <Card>
-       <ReorderList items={mail.accounts} key={(a) => a.id} enabled={!busy} onmove={(from, to) => void reorder(dropIds(mail.accounts, from, to))}>
+       <ReorderList items={mail.accounts.items} key={(a) => a.id} enabled={!busy} onmove={(from, to) => void reorder(dropIds(mail.accounts.items, from, to))}>
         {#snippet row(account, index)}
           <div class="item">
             <span class="swatch" style:background={accountColor(account.id)} aria-hidden="true"></span>
