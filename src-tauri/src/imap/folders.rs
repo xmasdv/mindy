@@ -2,12 +2,13 @@
 
 use async_imap::Session;
 use async_imap::imap_proto::{MailboxDatum, Response, Status};
-use async_imap::types::{Mailbox, NameAttribute};
+use async_imap::types::NameAttribute;
 
-use super::Stream;
 use super::bound::bind_for_removal;
+use super::listing::highest_uid;
 use super::mutations::expunge_exact;
-use crate::error::{AppError, AppResult, invalid};
+use super::{Stream, uid_ranges};
+use crate::error::{AppError, AppResult, Capability, invalid};
 use crate::message_ref::FolderRef;
 use crate::model::{Folder, FolderSnapshot, SpecialFolders, SpecialRole, same_mailbox};
 

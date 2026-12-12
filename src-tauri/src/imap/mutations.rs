@@ -4,7 +4,10 @@ use async_imap::Session;
 use async_imap::types::Flag;
 
 use super::bound::{Bound, bind, bind_for_removal, select_bound};
-use super::folders::{DeletePlan, delete_plan, is_junk, list_folders_mapped, require_role};
+use super::folders::{
+    DeletePlan, delete_plan, ensure_source_not_contested, is_junk, list_folders_mapped,
+    require_role,
+};
 use super::{Stream, uid_ranges, uid_set};
 use crate::error::{AppError, AppResult, Capability};
 use crate::message_ref::FolderRef;

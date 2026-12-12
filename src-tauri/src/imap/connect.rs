@@ -5,7 +5,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 
 use super::{Credential, ImapSession};
-use crate::error::{AppError, AppResult, NetCause};
+use crate::error::{AppError, AppResult, NetCause, invalid};
 use crate::model::{Account, Security};
 
 struct XOAuth2(String);

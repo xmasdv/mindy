@@ -12,7 +12,7 @@ use super::{Stream, decode_header_value, uid_set};
 use crate::cache::{
     CacheSync, Delta, FlagUpdate, FolderIndex, MAX_NEW_FETCH, Presence, newest_new_uids,
 };
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::model::{
     Account, Address, Folder, FolderStatus, MessagePage, MessageSummary, SpecialFolders,
 };
@@ -70,8 +70,8 @@ impl Judge {
 /// authserv-id in force and whether the folder is Junk. A listing never learns
 /// the authserv-id: only the watcher does, from newly delivered mail.
 pub(super) struct Verdict {
-    authserv: Option<String>,
-    in_junk: bool,
+    pub(super) authserv: Option<String>,
+    pub(super) in_junk: bool,
 }
 
 impl Verdict {
@@ -126,7 +126,7 @@ impl Verdict {
     }
 }
 
-fn summary(fetch: &Fetch, sender_verified: bool) -> Option<MessageSummary> {
+pub(super) fn summary(fetch: &Fetch, sender_verified: bool) -> Option<MessageSummary> {
     let uid = fetch.uid?;
     let envelope = fetch.envelope();
     let flags: Vec<Flag<'_>> = fetch.flags().collect();

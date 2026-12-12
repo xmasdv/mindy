@@ -4,12 +4,9 @@ use super::preview_fetch::{attach_previews, part_node, unless_refused};
 use super::search::keep_newest;
 use super::*;
 
-use crate::error::{AppError, AppResult, Capability};
+use crate::error::{AppError, AppResult, Capability, invalid};
 use crate::message_ref::{FolderRef, MessageRef};
-use crate::model::{
-    Folder, MessageFlag, MessageSummary, RemoteImages, Security, SpecialFolders, SpecialRole,
-};
-use async_imap::types::{Flag, NameAttribute};
+use crate::model::{Folder, MessageFlag, MessageSummary, Security, SpecialFolders, SpecialRole};
 use async_imap::{Client, Session};
 use std::cmp::Reverse;
 
@@ -2388,8 +2385,8 @@ mod sender_verdict_tests {
     #[test]
     fn a_folder_listed_as_junk_is_judged_as_junk() {
         let folders = vec![
-            crate::imap::test_support::folder("INBOX", Some(SpecialRole::Inbox)),
-            crate::imap::test_support::folder("Spam", Some(SpecialRole::Junk)),
+            super::test_support::folder("INBOX", Some(SpecialRole::Inbox)),
+            super::test_support::folder("Spam", Some(SpecialRole::Junk)),
         ];
         let j = judge(Some(AUTHSERV));
         assert!(Verdict::within(&j, &folders, "Spam").in_junk);
