@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Removing an account now immediately clears its in-memory notification targets, rule run locks, and folder cache, and prevents removed-account header-index reads even when deleting the cache file is deferred until the next start.
 - The theme swatches in Settings → Appearance are now miniature windows in each theme's own colours, so Light and Brisa no longer look the same.
 
 ### Fixed

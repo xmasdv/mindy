@@ -160,6 +160,16 @@ impl NotificationTargets {
     pub fn take(&self, id: i32) -> Option<OpenTarget> {
         crate::state::lock(&self.inner).1.remove(&id)
     }
+
+    /// Drops every remembered notification target belonging to an account.
+    pub fn forget_account(&self, account_id: &str) {
+        crate::state::lock(&self.inner)
+            .1
+            .retain(|_, target| match target {
+                OpenTarget::Message(m) => m.account_id != account_id,
+                OpenTarget::Folder { account_id: id, .. } => id != account_id,
+            });
+    }
 }
 
 /// Tray Quit asks the interface to check its send ownership. There is no forced exit or retry.
@@ -448,5 +458,33 @@ mod tests {
             targets.register("acc", at(uid));
         }
         assert_eq!(targets.take(first), None);
+    }
+
+    #[test]
+    fn forgetting_an_account_drops_its_message_and_folder_targets_only() {
+        let targets = NotificationTargets::default();
+        let msg = |account: &str, uid: u32| MessageRef {
+            account_id: account.into(),
+            folder: "INBOX".into(),
+            uid_validity: 7,
+            uid,
+        };
+        let a_msg = targets.register("a1", Some(msg("a1", 1)));
+        let a_folder = targets.register("a1", None);
+        let b_msg = targets.register("a2", Some(msg("a2", 2)));
+        let b_folder = targets.register("a2", None);
+
+        targets.forget_account("a1");
+
+        assert_eq!(targets.take(a_msg), None);
+        assert_eq!(targets.take(a_folder), None);
+        assert_eq!(targets.take(b_msg), Some(OpenTarget::Message(msg("a2", 2))));
+        assert_eq!(
+            targets.take(b_folder),
+            Some(OpenTarget::Folder {
+                account_id: "a2".into(),
+                folder: "INBOX".into(),
+            })
+        );
     }
 }

@@ -14,6 +14,7 @@ use crate::model::{
 };
 use crate::oauth::{self, GoogleClient};
 use crate::rules::RuleStore;
+use crate::shell::NotificationTargets;
 use crate::signatures::SignatureStore;
 use crate::state::AppState;
 use crate::watch::Watchers;
@@ -201,11 +202,13 @@ pub async fn remove_account(
     identities: State<'_, IdentityStore>,
     rules: State<'_, RuleStore>,
     watchers: State<'_, Watchers>,
+    targets: State<'_, NotificationTargets>,
     cache: State<'_, CacheStore>,
     account_id: String,
 ) -> AppResult<()> {
     state.remove_account(&account_id).await?;
     watchers.stop(&account_id);
+    targets.forget_account(&account_id);
     if let Err(e) = rules.forget_account(&account_id) {
         crate::logging::log_error(&account_id, Stage::RemoveAccount, &e);
     }

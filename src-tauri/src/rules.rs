@@ -686,6 +686,7 @@ impl RuleStore {
 
     pub fn forget_account(&self, account_id: &str) -> AppResult<()> {
         let _guard = self.guard();
+        crate::state::lock(&self.runs).remove(account_id);
         let mut entries = self.read()?;
         let before = entries.len();
         entries.retain(|e| e.account() != account_id);
@@ -2286,6 +2287,22 @@ mod tests {
         assert_eq!(rules.len(), 7);
         assert_eq!(rules[1]["conditions"][0]["value"], "  ");
         assert_eq!(rules[2]["conditions"][0]["field"], "cc");
+    }
+
+    #[test]
+    fn forgetting_an_account_drops_its_in_memory_run_lock_only() {
+        let dir = TempDir::new();
+        let store = RuleStore::new(&dir.0);
+        let _a = store.account_lock("a1");
+        let _b = store.account_lock("a2");
+        assert!(crate::state::lock(&store.runs).contains_key("a1"));
+        assert!(crate::state::lock(&store.runs).contains_key("a2"));
+
+        store.forget_account("a1").unwrap();
+
+        let runs = crate::state::lock(&store.runs);
+        assert!(!runs.contains_key("a1"));
+        assert!(runs.contains_key("a2"));
     }
 }
 
