@@ -126,7 +126,7 @@ impl Verdict {
     }
 }
 
-pub(super) fn summary(fetch: &Fetch, sender_verified: bool) -> Option<MessageSummary> {
+fn summary(fetch: &Fetch, sender_verified: bool) -> Option<MessageSummary> {
     let uid = fetch.uid?;
     let envelope = fetch.envelope();
     let flags: Vec<Flag<'_>> = fetch.flags().collect();

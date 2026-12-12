@@ -1,5 +1,5 @@
 use super::connect::greeting_follows_handshake;
-use super::listing::{Verdict, summary};
+use super::listing::Verdict;
 use super::preview_fetch::{attach_previews, part_node, unless_refused};
 use super::search::keep_newest;
 use super::*;
@@ -38,7 +38,7 @@ mod test_support {
 }
 
 #[cfg(test)]
-mod tests {
+mod core_tests {
     use async_imap::imap_proto::{
         BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentDisposition,
         ContentEncoding, ContentType,
