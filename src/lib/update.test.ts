@@ -23,6 +23,15 @@ describe("release updater overlay", () => {
     expect(written).toBe("src-tauri/gen/updater.conf.json");
     expect(passed).toBe(written);
   });
+
+  it("passes optional OAuth client IDs from repository variables to both release build steps", () => {
+    const [windowsJob, linuxJob] = workflow.split(/\n  linux:\n/);
+    for (const job of [windowsJob, linuxJob]) {
+      expect(job).toContain("MINDY_GOOGLE_CLIENT_ID: ${{ vars.MINDY_GOOGLE_CLIENT_ID }}");
+      expect(job).toContain("MINDY_GOOGLE_CLIENT_SECRET: ${{ secrets.MINDY_GOOGLE_CLIENT_SECRET }}");
+      expect(job).toContain("MINDY_MICROSOFT_CLIENT_ID: ${{ vars.MINDY_MICROSOFT_CLIENT_ID }}");
+    }
+  });
 });
 
 describe("update service", () => {
