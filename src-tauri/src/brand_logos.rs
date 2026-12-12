@@ -964,7 +964,7 @@ fn seal_index(secret: &[u8; KEY_LEN], plain: &[u8]) -> AppResult<Vec<u8>> {
     getrandom::fill(&mut nonce).map_err(|e| AppError::Secret(format!("no random numbers: {e}")))?;
     let sealed = cipher
         .encrypt(
-            Nonce::from_slice(&nonce),
+            &Nonce::from(nonce),
             Payload {
                 msg: plain,
                 aad: INDEX_AAD,
@@ -985,10 +985,11 @@ fn open_index(secret: &[u8; KEY_LEN], file: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let (nonce, sealed) = rest.split_at(NONCE_LEN);
+    let nonce = Nonce::try_from(nonce).ok()?;
     Aes256Gcm::new_from_slice(secret)
         .ok()?
         .decrypt(
-            Nonce::from_slice(nonce),
+            &nonce,
             Payload {
                 msg: sealed,
                 aad: INDEX_AAD,
@@ -1257,6 +1258,21 @@ mod tests {
     use super::*;
     use crate::test_support::TempDir;
     use std::sync::atomic::AtomicUsize;
+
+    /// Sealed by an independent AES-256-GCM implementation, so an index written
+    /// by any earlier Mindy build keeps opening after a cipher crate upgrade.
+    #[test]
+    fn an_index_sealed_by_another_aes_gcm_implementation_opens() {
+        let body = base64::engine::general_purpose::STANDARD
+            .decode("AAECAwQFBgcICQoLmTT6rlkrCof6MEPtteOkUaBY6MHwMAyKTj8E5jOLqrHYYur4wPHrff6S")
+            .unwrap();
+        let file = [INDEX_MAGIC, body.as_slice()].concat();
+        assert_eq!(
+            open_index(&[9; KEY_LEN], &file).as_deref(),
+            Some(b"sealed before aes-gcm 0.11".as_slice())
+        );
+        assert_eq!(open_index(&[8; KEY_LEN], &file), None);
+    }
 
     fn png(w: u32, h: u32) -> Vec<u8> {
         encode_png(&DynamicImage::ImageRgba8(RgbaImage::from_pixel(
