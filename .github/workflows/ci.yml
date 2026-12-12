@@ -53,6 +53,33 @@ jobs:
       - name: Run backend tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
+  # Visual regression screenshots across Light, Dark and Brisa in a pinned Chromium/Ubuntu container.
+  visual:
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.0-noble
+      options: --ipc=host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run visual regression checks
+        run: npm run test:visual
+
+      - name: Upload visual diff artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-regression-diffs
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7
+
   # Advisories, licenses, duplicate versions and sources, from src-tauri/deny.toml.
   deny:
     runs-on: ubuntu-latest

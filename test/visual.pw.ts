@@ -1,0 +1,168 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const THEMES = ["light", "dark", "brisa"] as const;
+type ThemeId = (typeof THEMES)[number];
+
+/** Fixed clock so mock message timestamps and date groups stay identical across runs. */
+const FIXED_NOW = new Date("2026-06-15T14:00:00Z");
+
+/**
+ * Boot Mindy in deterministic browser mode with a minimal Tauri IPC shim backed by `/src/lib/mock.ts`
+ * so native window controls render enabled (allowing real close-button `:hover` verification) with
+ * zero changes to production code.
+ */
+async function bootMindy(page: Page, theme: ThemeId): Promise<void> {
+  await page.clock.setFixedTime(FIXED_NOW);
+  await page.addInitScript((selectedTheme: ThemeId) => {
+    localStorage.clear();
+    localStorage.setItem("mindy.ui.theme", selectedTheme);
+    localStorage.setItem("mindy.ui.locale", "en");
+
+    const mockPath = "/src/lib/mock.ts";
+    const mockPromise = import(mockPath) as Promise<{ mockInvoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown> }>;
+    let callbackId = 1;
+
+    const internals = {
+      metadata: {
+        currentWindow: { label: "main" },
+        currentWebview: { windowLabel: "main", label: "main" },
+      },
+      transformCallback: () => callbackId++,
+      unregisterCallback: () => {},
+      convertFileSrc: (path: string) => path,
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+        switch (cmd) {
+          case "plugin:window|is_maximized":
+            return false;
+          case "plugin:window|minimize":
+          case "plugin:window|toggle_maximize":
+          case "plugin:window|close":
+          case "plugin:window|start_dragging":
+            return null;
+          case "plugin:event|listen":
+            return callbackId++;
+          case "plugin:event|unlisten":
+            return null;
+          case "plugin:app|version":
+            return "1.0.0";
+          case "updater_configured":
+            return false;
+          case "read_language":
+            return "en";
+          default: {
+            const { mockInvoke } = await mockPromise;
+            return await mockInvoke(cmd, args);
+          }
+        }
+      },
+    };
+
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      value: internals,
+      configurable: true,
+    });
+    Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", {
+      value: { unregisterListener: () => {} },
+      configurable: true,
+    });
+  }, theme);
+
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-palette", theme);
+  await expect(page.getByText("Quarterly planning notes").first()).toBeVisible();
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+}
+
+async function openSampleMessage(page: Page): Promise<void> {
+  await page.getByText("Quarterly planning notes").first().click();
+  await expect(page.locator(".reader h2.subject")).toHaveText("Quarterly planning notes");
+  const frame = page.locator(".reader iframe");
+  await expect(frame).toBeVisible();
+  await page.waitForFunction(() => {
+    const el = document.querySelector(".reader iframe") as HTMLIFrameElement | null;
+    return !!el && !!el.contentDocument?.body?.textContent?.trim() && el.getBoundingClientRect().height > 60;
+  });
+}
+
+for (const theme of THEMES) {
+  test.describe(`theme: ${theme}`, () => {
+    test(`inbox and reader layout (${theme})`, async ({ page }) => {
+      await bootMindy(page, theme);
+      await openSampleMessage(page);
+
+      // Transparent title bar: controls overlay keeps transparent background over the top edge.
+      const controlsBg = await page
+        .getByRole("toolbar", { name: "Window controls" })
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(controlsBg).toBe("rgba(0, 0, 0, 0)");
+
+      // Reader toolbar leaves 146px end padding so actions stay clear of the window controls.
+      const toolbarPad = await page
+        .locator(".reader > .toolbar:not([hidden])")
+        .evaluate((el) => getComputedStyle(el).paddingInlineEnd);
+      expect(toolbarPad).toBe("146px");
+
+      await expect(page).toHaveScreenshot(`inbox-reader-${theme}.png`);
+    });
+
+    test(`flush inline composer and 3-line original clamp (${theme})`, async ({ page }) => {
+      await bootMindy(page, theme);
+      await openSampleMessage(page);
+
+      await page.locator('.reader > .toolbar button[title^="Reply ("]').click();
+      await expect(page.locator(".reader > .toolbar.cmd-slot")).toBeVisible();
+      await expect(page.locator(".orig .clamp")).toBeVisible();
+
+      // Portaled command bar preserves window-control clearance so Discard never slides under Close.
+      const cmdSlotPad = await page
+        .locator(".reader > .toolbar.cmd-slot")
+        .evaluate((el) => getComputedStyle(el).paddingInlineEnd);
+      expect(cmdSlotPad).toBe("146px");
+
+      // Collapsed original quote enforces a real 3-line clamp.
+      const clampMetrics = await page.locator(".orig .clamp").evaluate((el) => {
+        const s = getComputedStyle(el);
+        return {
+          lineClamp: s.webkitLineClamp || s.getPropertyValue("line-clamp"),
+          overflows: el.scrollHeight > el.clientHeight,
+        };
+      });
+      expect(clampMetrics.lineClamp).toBe("3");
+      expect(clampMetrics.overflows).toBe(true);
+
+      // Remove blinking caret from the focused editor for deterministic screenshots.
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await expect(page).toHaveScreenshot(`inline-reply-${theme}.png`);
+    });
+
+    test(`window close button red hover (${theme})`, async ({ page }) => {
+      await bootMindy(page, theme);
+
+      const controls = page.getByRole("toolbar", { name: "Window controls" });
+      const closeBtn = controls.getByRole("button", { name: "Close" });
+      await expect(closeBtn).toBeEnabled();
+      await closeBtn.hover();
+
+      const hovered = await closeBtn.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { bg: s.backgroundColor, color: s.color };
+      });
+      expect(hovered.bg).toBe("rgb(232, 17, 35)");
+      expect(hovered.color).toBe("rgb(255, 255, 255)");
+
+      await expect(controls).toHaveScreenshot(`window-controls-close-hover-${theme}.png`);
+    });
+
+    test(`settings appearance screen (${theme})`, async ({ page }) => {
+      await bootMindy(page, theme);
+
+      await page.getByRole("button", { name: "Settings" }).click();
+      await page.locator("#settings-tab-appearance").click();
+      await expect(page.getByRole("radiogroup", { name: "Theme" })).toBeVisible();
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+      await expect(page).toHaveScreenshot(`settings-appearance-${theme}.png`);
+    });
+  });
+}
