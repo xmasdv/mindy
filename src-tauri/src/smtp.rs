@@ -908,7 +908,7 @@ mod tests {
                 .credentials(Credentials::new("ana".into(), "pw".into()))
                 .authentication(vec![Mechanism::Plain])
                 .timeout(Some(Duration::from_secs(2)))
-                .build();
+                .build::<Tokio1Executor>();
             smtp_error(transport.test_connection().await.unwrap_err())
         }
 
@@ -950,7 +950,7 @@ mod tests {
             AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
                 .port(silent_port)
                 .timeout(Some(Duration::from_millis(80)))
-                .build()
+                .build::<Tokio1Executor>()
                 .test_connection()
                 .await
                 .unwrap_err(),
@@ -970,7 +970,7 @@ mod tests {
             AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
                 .port(eof_port)
                 .timeout(Some(Duration::from_secs(2)))
-                .build()
+                .build::<Tokio1Executor>()
                 .test_connection()
                 .await
                 .unwrap_err(),
@@ -989,7 +989,7 @@ mod tests {
             AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
                 .port(closed_port)
                 .timeout(Some(Duration::from_secs(2)))
-                .build()
+                .build::<Tokio1Executor>()
                 .test_connection()
                 .await
                 .unwrap_err(),
@@ -1012,7 +1012,7 @@ mod tests {
                 .unwrap()
                 .port(bad_tls_port)
                 .timeout(Some(Duration::from_secs(2)))
-                .build()
+                .build::<Tokio1Executor>()
                 .test_connection()
                 .await
                 .unwrap_err(),
