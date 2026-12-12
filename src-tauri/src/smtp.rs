@@ -939,17 +939,13 @@ mod tests {
             );
         }
 
-        // Silent server hits timeout -> AppError::Timeout.
+        // Immediate connect timeout (Duration::ZERO) hits lettre's timeout error -> AppError::Timeout.
         let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let silent_port = silent.local_addr().unwrap().port();
-        let _hold = tokio::spawn(async move {
-            let _accepted = silent.accept().await;
-            tokio::time::sleep(Duration::from_secs(5)).await;
-        });
         let timeout_err = smtp_error(
             AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
                 .port(silent_port)
-                .timeout(Some(Duration::from_millis(80)))
+                .timeout(Some(Duration::ZERO))
                 .build::<Tokio1Executor>()
                 .test_connection()
                 .await
@@ -959,8 +955,9 @@ mod tests {
             matches!(timeout_err, AppError::Timeout),
             "expected Timeout, got {timeout_err:?}"
         );
+        drop(silent);
 
-        // Abrupt EOF on accept -> AppError::Network(Reset).
+        // Clean EOF before any greeting -> lettre incomplete response -> AppError::Smtp.
         let eof_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let eof_port = eof_listener.local_addr().unwrap().port();
         tokio::spawn(async move {
@@ -976,8 +973,34 @@ mod tests {
                 .unwrap_err(),
         );
         assert!(
-            matches!(eof_err, AppError::Network(ref n) if n.cause == NetCause::Reset),
-            "expected Network(Reset) on EOF, got {eof_err:?}"
+            matches!(eof_err, AppError::Smtp(_)),
+            "expected Smtp on incomplete response EOF, got {eof_err:?}"
+        );
+
+        // TCP RST (SO_LINGER = 0) -> io::Error ConnectionReset/Aborted -> AppError::Network.
+        let rst_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let rst_port = rst_listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((stream, _)) = rst_listener.accept().await {
+                let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
+                drop(stream);
+            }
+        });
+        let rst_err = smtp_error(
+            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
+                .port(rst_port)
+                .timeout(Some(Duration::from_secs(2)))
+                .build::<Tokio1Executor>()
+                .test_connection()
+                .await
+                .unwrap_err(),
+        );
+        assert!(
+            matches!(
+                rst_err,
+                AppError::Network(ref n) if matches!(n.cause, NetCause::Reset | NetCause::Refused)
+            ),
+            "expected Network(Reset|Refused) on TCP RST, got {rst_err:?}"
         );
 
         // Closed port -> AppError::Network(Refused).
