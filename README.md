@@ -8,7 +8,7 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 
 [![CI](https://github.com/xmasdv/mindy/actions/workflows/ci.yml/badge.svg)](https://github.com/xmasdv/mindy/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version: 1.0](https://img.shields.io/badge/version-1.0-green.svg)](CHANGELOG.md)
+[![Version: 1.1](https://img.shields.io/badge/version-1.1-green.svg)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-stable-b7410e.svg?logo=rust)](https://www.rust-lang.org)
 [![Tauri 2](https://img.shields.io/badge/tauri-2-24c8db.svg?logo=tauri)](https://tauri.app)
 [![Svelte 5](https://img.shields.io/badge/svelte-5-ff3e00.svg?logo=svelte)](https://svelte.dev)
@@ -18,7 +18,7 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 
 </div>
 
-> **Status: 1.0, first stable release.** Official builds include Windows installers (not yet code-signed) and Linux `.deb` / `.AppImage` packages; macOS can be built from source. Please [report problems](https://github.com/xmasdv/mindy/issues/new/choose).
+> **Status: 1.1, stable release.** Official builds include Windows installers (not yet code-signed) and Linux `.deb` / `.AppImage` packages; macOS can be built from source. Please [report problems](https://github.com/xmasdv/mindy/issues/new/choose).
 
 ## Why Mindy
 
@@ -38,7 +38,7 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 
 | Area | What you get |
 |---|---|
-| Accounts | Any IMAP/SMTP provider with password or app password (with built-in app-password steps and provider links for Gmail, iCloud, Yahoo and Fastmail, and a clear notice for Outlook.com / Hotmail / Live while Microsoft sign-in is tracked in [#141](https://github.com/xmasdv/mindy/issues/141)), plus Gmail through Google sign-in (OAuth 2.0 with PKCE, XOAUTH2). Server autodiscovery when adding an account; edit, delete and drag-to-reorder accounts with live preview in Settings → Accounts. |
+| Accounts | Any IMAP/SMTP provider with password or app password (with built-in app-password steps and provider links for Gmail, iCloud, Yahoo and Fastmail), plus **Sign in with Google** for Gmail and **Sign in with Microsoft** for Outlook.com, Hotmail and Live personal accounts (OAuth 2.0 with PKCE, XOAUTH2, shown when configured in the build). Server autodiscovery when adding an account; edit, delete and drag-to-reorder accounts with live preview in Settings → Accounts. |
 | Navigation | Folder tree per account (clicking a collapsed account expands it and opens its Inbox in one click; clicking an open account collapses it), unread counts from the server, and unified views (All inboxes, Unread, Flagged, search across accounts) with an account chip on each message. |
 | Folders | Create, rename, move, delete and empty folders from the right-click menu. Trash, Junk, Drafts, Sent and Archive are recognized in many languages, can be mapped per account, and Mindy asks when it cannot tell. |
 | Notifications | Windows toasts for new INBOX mail via IMAP IDLE, with sender avatar, grouping and Reply, Flag and Delete buttons. |
@@ -47,7 +47,7 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Remote images | Blocked by default, and never loaded in Junk. Show them for one message or always for a trusted sender (Settings → Privacy and security). |
 | Link safety | Warns before opening a link whose visible address differs from its real destination, naming the real host. |
 | Writing | Rich-text composer sent as HTML plus a plain-text alternative. Reply, reply all, forward (forwards carry original attachments). Server-saved drafts. |
-| Attachments | Attach files with a picker or drag and drop, up to 25 MB per message. Opening or saving cleans unsafe filenames and checks dangerous extensions; on Windows, opening runs an in-memory **AMSI** content scan before writing to disk and marks files with Mark-of-the-Web. |
+| Attachments | Attach files with a picker or drag and drop, up to 25 MB per message. Opening or saving cleans unsafe filenames and checks dangerous extensions across all platforms (including Linux and macOS); on Windows, opening runs an in-memory **AMSI** content scan before writing to disk and marks files with Mark-of-the-Web. |
 | Signatures and identities | Several named HTML signatures with inline images, a default per account, and sender aliases with optional Reply-To. |
 | Undo send | Sending waits five seconds before SMTP is contacted; undo or close the composer to cancel. |
 | Recipient suggestions | To, Cc and Bcc suggest addresses from messages loaded this session (memory only). |
@@ -60,7 +60,7 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Shortcuts | Several keyboard presets. Press <kbd>?</kbd> in the app. |
 | Updates | Signed updater: official releases check for new versions and install only after you confirm. Builds without a trusted public key and HTTPS endpoint have no update source. |
 
-Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), Microsoft OAuth ([#141](https://github.com/xmasdv/mindy/issues/141)), code-signed (Authenticode) installers. See the [roadmap](docs/ROADMAP.md).
+Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), code-signed (Authenticode) installers. See the [roadmap](docs/ROADMAP.md).
 
 ## Server drafts
 
@@ -172,7 +172,7 @@ To open folders without waiting for the server, Mindy keeps an index of **header
 - **Control:** Settings → Privacy and security has a switch (**Keep an encrypted local index of headers**, on by default) and **Erase local index**. Turning it off deletes every file and stops all writing: the setting is persisted and re-checked under a lock before every write, so nothing is written after it returns, even by a second running instance. Removing an account deletes its file; if that fails, Mindy tells you, records the file and retries (and logs failures) at the next start.
 - **Limits:** the index protects against casual reading of files, not against malware running as your user that can also read your credential store. Use full-disk encryption for stronger protection of a lost device.
 
-Mindy sends no telemetry. Besides your own mail servers it contacts only the hosts in the canonical list of [network destinations](docs/SECURITY.md#network-destinations) (Google sign-in, account autodiscovery, brand-logo and BIMI lookups, signature images, approved remote images and the updater), each with its guard. The full threat model is in [docs/SECURITY.md](docs/SECURITY.md); to report a vulnerability privately, read [SECURITY.md](SECURITY.md).
+Mindy sends no telemetry. Besides your own mail servers it contacts only the hosts in the canonical list of [network destinations](docs/SECURITY.md#network-destinations) (Google and Microsoft sign-in, account autodiscovery, brand-logo and BIMI lookups, signature images, approved remote images and the updater), each with its guard. The full threat model is in [docs/SECURITY.md](docs/SECURITY.md); to report a vulnerability privately, read [SECURITY.md](SECURITY.md).
 
 ## Documentation
 

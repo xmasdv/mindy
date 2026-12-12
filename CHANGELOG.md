@@ -6,58 +6,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-12
+
 ### Added
 
-- **Sign in with Microsoft** (OAuth 2.0 + PKCE) for Outlook.com, Hotmail, and Live personal accounts, shown in Add account when configured (#141).
-- **Cristal** theme with a translucent Windows 11 Mica backdrop that follows the system light/dark mode and falls back cleanly to solid frosted surfaces when transparency is off or on other platforms. Needs an owner check on Windows 11 before the next release.
-- **Aire** light theme with a soft grey canvas, borderless rounded white panes, dotted list separators, blue accents and orange unread indicators.
+- **Sign in with Microsoft** (OAuth 2.0 + PKCE) for Outlook.com, Hotmail, and Live personal accounts in Add account when configured (#141).
+- **Aire** light theme with a soft grey canvas, borderless rounded white panes, dotted list separators, blue accents, and orange unread indicators.
+- **Cristal** theme with a translucent Windows 11 Mica backdrop that follows system light/dark mode and falls back cleanly to solid frosted surfaces when transparency is off or on other platforms.
+- **Linux installers:** official releases now include signed `.AppImage` (with updater support) and `.deb` packages built on Ubuntu 22.04 alongside the Windows installer (#136).
+- **Dark-mode message rendering:** messages in dark themes now render on a dark background with light text while leaving images untouched, with a per-message **Show original colours** toggle in the reader toolbar and a setting in **Settings → Appearance**.
 
 ### Changed
 
-- Internal: added a typed keyed i18n message catalogue (`src/lib/i18n/`) with `Intl.PluralRules` support and key/placeholder parity tests, and migrated all non-component TypeScript modules off inline `tr()` calls while normalizing remaining Spanish voseo strings to tú-neutral `es-419` (first step of #124).
-- Search IPC responses (`MessagePage` and `UnifiedPage`) now expose optional `matches` and `complete` metadata indicating the server match count and whether the entire folder was scanned, without affecting normal folder pagination.
-- IMAP search in very large folders now scans newest-first in bounded server-side sequence windows and streams matching UIDs in bounded memory.
-- Internal: the open dialogs, row menu, delete prompt and drag feedback live in one UI store, and the composer state in its own store; components no longer write mail state fields directly (first step of #121).
-- Internal: the message list is split into a search/filter bar, a row component and the list body, `FolderTree` takes the drag hover as a prop and `Menu` takes its submenu empty label from the caller (first step of #123).
-- Internal: the composer is split into one shared compose controller (recipients, attachments, send and undo, server drafts) and two thin shells, the modal and the inline reply, which share the notices, dialogs and drop overlay (completes #123).
-- Internal: the open message, its body cache and the trusted senders live in a reader store, and the reader and the mail actions no longer import each other (second step of #121).
-- Internal: the list on screen and its loading state live in a list store, and the selection, cursor and quick filter in a selection store; the redundant list counters are kept apart and documented, with no change to behaviour (third step of #121).
-- Internal: the accounts, folders and preferences live in their own stores, the mail modules receive only the narrow state they use, and the main store is now a thin composition root (completes #121).
-- Consolidated Rust test fake IMAP/HTTP servers and fixture builders into `crate::test_support` and added missing tests for SMTP error mapping, preview network-error propagation vs server refusals, and end-to-end watcher `authserv-id` learning.
-- Generated TypeScript IPC payload types directly from Rust using `ts-rs` and verified them against the backend in `cargo test`.
-- Split the IMAP engine into focused modules, made all session helpers generic over `imap::Stream`, and avoided selecting a folder twice when reporting spam.
-- Settings sections share one heading style with their actions beside it, the Keyboard row includes its “Press ? to see the active list” help, Optimize signatures says what it does, and Accounts, Appearance and About have fitting icons.
-- Opening an attachment now runs an in-memory Windows AMSI content scan before writing the file to disk.
-- Settings no longer repeats itself: checking for updates lives only under Updates (About shows the version), remote images only under Privacy and security (with a labelled count), and the per-account mail check is one titled group named by account. The delay for marking as read appears only with “After a delay”.
-- Dragging an account or a rule into a new order now shows it live: the row lifts and follows the pointer, the others slide to make room, the new order appears on release without waiting for the save, and the list scrolls when the pointer nears its edge. A grip marks the rows that can be dragged. Escape cancels the drag without closing Settings.
-- Visual regression checks in CI now guard the main screens and styling details across Light, Dark and Brisa.
-- Adding a Gmail, iCloud, Yahoo or Fastmail account explains in plain words what an app password is, opens the provider's page to create one, and lists the steps there.
-- Adding an Outlook.com, Hotmail or Live address explains that Microsoft accepts only its own sign-in, which Mindy does not offer yet (#141), instead of failing to connect.
-- Clicking a collapsed account in the sidebar opens it and shows its Inbox in one click; clicking an open account collapses it.
-- In dark themes, messages now render on a dark background with light text (adapting light-designed HTML while leaving images untouched), with a per-message "Show original colours" toggle in the reader toolbar and an Appearance setting.
-- Windows-only backend APIs (attachment scanning, BIMI DNS and WinRT toasts) are gated behind `cfg(windows)` with portable fallbacks, and CI now checks the Rust backend on macOS and Linux.
-- The release workflow now also builds Linux `.AppImage` (signed for the updater) and `.deb` packages on Ubuntu 22.04 and attaches them alongside the Windows installer in the same draft release (Part of #136).
-- The message list is now virtualised: only the rows near the viewport are in the DOM, so very large folders no longer grow it without bound (#122).
-- Internal: `MessageList`, `MessageRow` and `MessageListBar` now use the keyed message catalogue (`src/lib/i18n/`), and the legacy `tr()` helper has been removed and guarded against regression (completes #124).
+- **Virtualized message list:** only rows near the viewport stay in the DOM, keeping very large folders responsive (#122).
+- **Bounded server-side search:** IMAP searches in very large folders now scan newest-first in bounded windows, stream matching UIDs in bounded memory, and show a header notice with loaded and minimum match counts when results are capped.
+- **Live drag-to-reorder in Settings:** dragging an account or rule now lifts and follows the pointer with animated reordering, grip handles, edge auto-scrolling, and `Esc` to cancel without closing Settings.
+- **Streamlined Settings:** unified section headings and icons, removed duplicate controls across Updates, About, and Privacy & security, grouped per-account mail check intervals, and hid the mark-as-read delay unless "After a delay" is selected.
+- **Guided app-password setup:** adding a Gmail, iCloud, Yahoo, or Fastmail account explains app passwords in plain language, lists the steps, and opens the provider's app-password page.
+- **One-click account expansion:** clicking a collapsed account in the sidebar expands it and opens its Inbox in one click; clicking an open account collapses it.
+- Internal architecture, localization, and test infrastructure improvements (modular frontend stores and components, typed keyed i18n catalogue, `ts-rs` IPC type generation, cross-platform Rust CI, and visual regression checks).
 
 ### Fixed
 
-- Undoing a pending send after its composer closed now reopens the composer in its original mode (inline when the reader still shows that message, falling back to the modal when the inline host is gone).
+- Undoing a pending send after closing the composer now reopens it in its original mode (inline when the original message is still open, or modal otherwise).
 - Loading more messages after a merged background refresh now continues from the updated page boundary in both single-folder and unified views without skipping or duplicating messages.
-- An in-flight folder load that settles after an account is removed no longer writes stale folder, loading, or error state back for the removed account.
-- Capped server searches (`complete: false`) now show a notice in the message list header reporting the loaded and minimum matched counts and prompting the user to narrow the search.
-- A connection drop while removing the previous copy of a saved draft now retries cleanup on a fresh session and always returns the newly saved draft instead of causing a duplicate on retry.
-- Removing an account now immediately clears its in-memory notification targets, rule run locks, and folder cache, and prevents removed-account header-index reads even when deleting the cache file is deferred until the next start.
-- Removing an account while a reply was open inline no longer leaves the inline composer flag set without a draft.
-- The theme swatches in Settings → Appearance are now miniature windows in each theme's own colours, so Light and Brisa no longer look the same.
-- Desktop notifications showed an empty square next to “Mindy” in their header; they now show the Mindy symbol, with a navy M in the light Windows theme and a white M in the dark one, and switch when the Windows theme changes.
-- With several messages selected and none open, Delete (and the other keyboard actions: read, star, archive, move) did nothing; they now act on the whole selection.
-- Shift+Up and Shift+Down only moved the cursor; they now extend the selection, as Shift+click does.
-- With no message open, the reader's top edge now works as a title bar (drag, double-click to maximize), and its keyboard hints keep a margin and wrap as whole shortcuts.
-- In a narrow window the reader toolbar no longer slides under the window controls: Reply all, Forward and Archive move into More actions.
-- Newsletter preview text hidden with `overflow`, `opacity` or `visibility` (for example in LinkedIn mail) showed down the left edge one letter per line; those properties are now kept, with safe values only.
-- Removing an account now also clears its watcher errors and its folder loading and error state, so a removed account no longer leaves a stale warning or spinner state behind.
-- The virtual message list drops its measured row heights when the theme, density or list width changes, so the scroll height stays correct; the keyboard and global Move to menus anchor to their row even when it is scrolled out of view (the list reveals it first); and a drag keeps its pointer capture on the list while rows scroll in and out of the window.
+- Removing an account now immediately clears all in-memory state (notification targets, rule locks, folder cache, watcher and folder errors, loading flags, and active inline reply state) and ignores late in-flight folder loads.
+- A connection drop while removing the previous copy of a saved draft now retries cleanup on a fresh session and returns the newly saved draft instead of creating a duplicate.
+- Theme swatches in **Settings → Appearance** now render miniature windows in each theme's own colours so Light and Brisa are visually distinct.
+- Desktop notifications now display the Mindy symbol (adapting to the Windows light or dark theme) instead of an empty square.
+- Keyboard actions (`Delete`, read, star, archive, move) now act on the full selection even when no message is open, and `Shift+Up` / `Shift+Down` extend the selection like `Shift+click`.
+- With no message open, the reader's top edge now works as a draggable title bar, and keyboard hints wrap cleanly as whole shortcuts.
+- Narrow windows no longer slide the reader toolbar under the window controls; Reply all, Forward, and Archive collapse into **More actions**.
+- Newsletter preview text hidden with `overflow`, `opacity`, or `visibility` no longer renders vertically along the left edge.
+- The virtualized message list now resets measured row heights on theme, density, or width changes, scrolls off-screen target rows into view before anchoring Move menus, and keeps pointer capture during drag scrolling.
+
+### Security
+
+- Opening an attachment on Windows now runs an in-memory **Windows AMSI** content scan before writing the temporary file to disk, alongside filename sanitization and dangerous-extension checks on all platforms (including Linux and macOS).
 
 ## [1.0.0] - 2026-12-12
 
@@ -278,7 +263,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/xmasdv/mindy/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/xmasdv/mindy/releases/tag/v1.0.0
 [0.1.5]: https://github.com/xmasdv/mindy/releases/tag/v0.1.5
 [0.1.4]: https://github.com/xmasdv/mindy/releases/tag/v0.1.4
