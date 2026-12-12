@@ -25,16 +25,16 @@
   let current = $state<SettingsCategory>(setLastCategory(initial ?? getLastCategory()));
 
   const META: Record<SettingsCategory, { icon: string; title: () => string; desc: () => string }> = {
-    accounts: { icon: "globe", title: () => tr("Accounts", "Cuentas"), desc: () => tr("Edit, reorder, add or remove your mail accounts.", "Edita, ordena, agrega o elimina tus cuentas de correo.") },
+    accounts: { icon: "user", title: () => tr("Accounts", "Cuentas"), desc: () => tr("Edit, reorder, add or remove your mail accounts.", "Edita, ordena, agrega o elimina tus cuentas de correo.") },
     general: { icon: "settings", title: () => tr("General", "General"), desc: () => tr("Startup, tray, keyboard and language.", "Inicio, bandeja, teclado e idioma.") },
-    appearance: { icon: "all", title: () => tr("Appearance", "Apariencia"), desc: () => tr("Theme, list density and reading pane.", "Tema, densidad de la lista y panel de lectura.") },
+    appearance: { icon: "palette", title: () => tr("Appearance", "Apariencia"), desc: () => tr("Theme, list density and reading pane.", "Tema, densidad de la lista y panel de lectura.") },
     reading: { icon: "mail", title: () => tr("Reading", "Lectura"), desc: () => tr("When messages are marked as read.", "Cuándo se marcan como leídos los mensajes.") },
     notifications: { icon: "bell", title: () => tr("Notifications", "Notificaciones"), desc: () => tr("Desktop alerts for new mail.", "Avisos de escritorio para correo nuevo.") },
     composing: { icon: "compose", title: () => tr("Composing", "Redacción"), desc: () => tr("Signatures and sender identities.", "Firmas e identidades de remitente.") },
     rules: { icon: "move", title: () => tr("Rules", "Reglas"), desc: () => tr("Sort incoming mail automatically. Rules only run while Mindy is open.", "Ordena el correo entrante automáticamente. Las reglas solo se ejecutan mientras Mindy está abierto.") },
     privacy: { icon: "lock", title: () => tr("Privacy and security", "Privacidad y seguridad"), desc: () => tr("Trusted senders and the encrypted local index.", "Remitentes de confianza e índice local cifrado.") },
     updates: { icon: "download", title: () => tr("Updates", "Actualizaciones"), desc: () => tr("Check for and install new versions.", "Busca e instala versiones nuevas.") },
-    about: { icon: "alert", title: () => tr("About", "Acerca de"), desc: () => tr("Version, license and support.", "Versión, licencia y soporte.") },
+    about: { icon: "info", title: () => tr("About", "Acerca de"), desc: () => tr("Version, license and support.", "Versión, licencia y soporte.") },
   };
 
   function select(next: SettingsCategory) {

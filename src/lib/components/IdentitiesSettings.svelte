@@ -9,6 +9,7 @@
   import type { Identity } from "#lib/types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
+  import SectionHeader from "./settings/SectionHeader.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import Modal from "./Modal.svelte";
   import Card from "./settings/Card.svelte";
@@ -69,12 +70,13 @@
 </script>
 
 <section class="identities" aria-label={tr("Sender identities", "Identidades de remitente")}>
-  <div class="head">
-    <h4>{tr("Sender identities", "Identidades de remitente")}</h4>
-    {#if mail.accounts.length}
-      <button type="button" class="btn quiet" disabled={busy || view.loading} onclick={openNew}><Icon name="plus" size={14} /> {tr("New identity", "Nueva identidad")}</button>
-    {/if}
-  </div>
+  <SectionHeader title={tr("Sender identities", "Identidades de remitente")}>
+    {#snippet actions()}
+      {#if mail.accounts.length}
+        <button type="button" class="btn quiet" disabled={busy || view.loading} onclick={openNew}><Icon name="plus" size={14} /> {tr("New identity", "Nueva identidad")}</button>
+      {/if}
+    {/snippet}
+  </SectionHeader>
   {#if mail.accounts.length}
     <Card>
       <div class="account">
@@ -133,8 +135,6 @@
 {/if}
 
 <style>
-  .head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 var(--space-2); }
-  h4 { margin: 0; font-size: var(--text-sm); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); }
   .account, .item { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-4); }
   .account :global(.themed-select) { width: 260px; max-width: 60%; }
   .note { margin: 0; padding: var(--space-3) var(--space-4); color: var(--text-secondary); }
