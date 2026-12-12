@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { avatarColor, initials } from "#lib/avatar";
   import { extractEmail, isValidEmail, parseAddressList } from "#lib/format";
   import type { Address } from "#lib/types";
@@ -68,7 +68,7 @@
     <span class={["chip", !isValidEmail(p.email) && "bad"]} title={p.email}>
       <span class="av" aria-hidden="true" style:background={avatarColor(p.email)}>{initials({ name: p.name === p.email ? "" : p.name, email: p.email })}</span>
       <span class="name">{p.name}</span>
-      <button type="button" class="x" {disabled} aria-label={`${tr("Remove", "Quitar")} ${p.name}`} onclick={() => remove(i)}><Icon name="x" size={12} /></button>
+      <button type="button" class="x" {disabled} aria-label={t("common.removeItem", { name: p.name })} onclick={() => remove(i)}><Icon name="x" size={12} /></button>
     </span>
   {/each}
   <RecipientInput {label} {id} bind:input bind:value={pending} {memory} {accountId} {disabled} {placeholder} oncommit={() => commit()} />
