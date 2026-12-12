@@ -938,3 +938,38 @@ describe("drag from cached rows and across accounts", () => {
     });
   });
 });
+
+describe("Shift+arrow extends the selection", () => {
+  beforeEach(() => {
+    resetStore(mail);
+    mail.messages = [live("a", "INBOX", 4, 1), live("a", "INBOX", 3, 1), live("a", "INBOX", 2, 1), live("a", "INBOX", 1, 1)];
+  });
+
+  it("grows from the cursor row and shrinks back, moving the cursor", () => {
+    const k = mail.messages.map(rowKey);
+    mail.cursorKey = k[1];
+    mail.extendSelection(1);
+    mail.extendSelection(1);
+    expect([...mail.selected]).toEqual([k[1], k[2], k[3]]);
+    expect(mail.cursorKey).toBe(k[3]);
+    mail.extendSelection(-1);
+    expect([...mail.selected]).toEqual([k[1], k[2]]);
+    expect(mail.cursorKey).toBe(k[2]);
+  });
+
+  it("starts at the open message when there is no cursor, and goes upwards too", () => {
+    const k = mail.messages.map(rowKey);
+    mail.openKey = k[2];
+    mail.extendSelection(-1);
+    expect([...mail.selected].sort()).toEqual([k[1], k[2]].sort());
+    expect(mail.cursorKey).toBe(k[1]);
+  });
+
+  it("keeps the anchor of an earlier click", () => {
+    const k = mail.messages.map(rowKey);
+    mail.selectionAnchor = k[0];
+    mail.cursorKey = k[0];
+    mail.extendSelection(1);
+    expect([...mail.selected].sort()).toEqual([k[0], k[1]].sort());
+  });
+});
