@@ -227,7 +227,6 @@ pub fn after_removal(uid: u32, removal: AppResult<Removal>) -> MoveResult {
 mod tests {
     use super::*;
     use crate::error::NetCause;
-    use async_imap::Client;
     use tokio::task::JoinHandle;
 
     #[derive(Clone)]
@@ -252,15 +251,10 @@ mod tests {
         drop_on: &'static str,
     }
 
-    const BODY: &[u8] = b"Subject: x\r\n\r\nbody";
+    use crate::test_support::fake_imap::{self, Action, Script as ImapScript};
+    use crate::test_support::fixtures::fref;
 
-    fn fref(folder: &str, validity: u32) -> FolderRef {
-        FolderRef {
-            account_id: "a".into(),
-            folder: folder.into(),
-            uid_validity: validity,
-        }
-    }
+    const BODY: &[u8] = b"Subject: x\r\n\r\nbody";
 
     impl Script {
         fn new(caps: &'static str) -> Self {
@@ -280,87 +274,65 @@ mod tests {
     }
 
     async fn spawn(script: Script) -> (Session<tokio::io::DuplexStream>, JoinHandle<Vec<String>>) {
-        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-        let (client, server) = tokio::io::duplex(65536);
-        let handle = tokio::spawn(async move {
-            let (read, mut write) = tokio::io::split(server);
-            let mut read = BufReader::new(read);
-            let mut commands = Vec::new();
-            loop {
-                let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 {
-                    break;
-                }
-                let (tag, command) = line.trim_end().split_once(' ').unwrap();
-                commands.push(command.to_owned());
-                if !script.drop_on.is_empty() && command.starts_with(script.drop_on) {
-                    break;
-                }
-                let response = if !script.refuse.is_empty() && command.starts_with(script.refuse) {
-                    format!("{tag} NO [CANNOT] refused\r\n")
-                } else if command == "CAPABILITY" {
-                    format!(
-                        "* CAPABILITY IMAP4rev1 {}\r\n{tag} OK capability\r\n",
-                        script.caps
-                    )
-                } else if command.starts_with("APPEND ") {
-                    let size: usize = command
-                        .rsplit_once('{')
-                        .unwrap()
-                        .1
-                        .trim_end_matches('}')
-                        .parse()
-                        .unwrap();
-                    write.write_all(b"+ go\r\n").await.unwrap();
-                    let mut literal = vec![0; size + 2];
-                    read.read_exact(&mut literal).await.unwrap();
-                    commands.push(format!("literal {size}"));
-                    if script.refuse_append {
-                        format!("{tag} NO [OVERQUOTA] full\r\n")
+        ImapScript::new()
+            .caps(script.caps)
+            .validity(script.validity)
+            .refuse(script.refuse)
+            .drop_on(script.drop_on)
+            .on_command_async(move |tag, command, conn| {
+                let tag = tag.to_owned();
+                let command = command.to_owned();
+                Box::pin(async move {
+                    if !script.refuse.is_empty() && command.starts_with(script.refuse) {
+                        Action::Default
+                    } else if command.starts_with("APPEND ") {
+                        let size: usize = command
+                            .rsplit_once('{')
+                            .unwrap()
+                            .1
+                            .trim_end_matches('}')
+                            .parse()
+                            .unwrap();
+                        conn.write(b"+ go\r\n").await;
+                        let mut literal = vec![0; size + 2];
+                        conn.read_exact(&mut literal).await.unwrap();
+                        conn.commands.push(format!("literal {size}"));
+                        if script.refuse_append {
+                            Action::Reply(format!("{tag} NO [OVERQUOTA] full\r\n"))
+                        } else {
+                            Action::Reply(format!("{tag} OK [APPENDUID 1 99] done\r\n"))
+                        }
+                    } else if command.starts_with("UID FETCH ") && command.contains("RFC822.SIZE") {
+                        let size = if script.omit_size {
+                            String::new()
+                        } else {
+                            format!(" RFC822.SIZE {}", script.size)
+                        };
+                        Action::Reply(format!(
+                            "{}* 1 FETCH (UID {} FLAGS (\\Seen \\Flagged \\Deleted \\Recent) INTERNALDATE \"17-Jul-2024 02:44:25 +0200\"{size})\r\n{tag} OK fetch\r\n",
+                            script.unsolicited, script.meta_uid
+                        ))
+                    } else if command.starts_with("UID FETCH ") {
+                        Action::Reply(format!(
+                            "* 1 FETCH (UID {} BODY[] {{{}}}\r\n{})\r\n{tag} OK fetch\r\n",
+                            script.body_uid,
+                            BODY.len(),
+                            String::from_utf8_lossy(BODY)
+                        ))
                     } else {
-                        format!("{tag} OK [APPENDUID 1 99] done\r\n")
+                        Action::Default
                     }
-                } else if command.starts_with("UID FETCH ") && command.contains("RFC822.SIZE") {
-                    let size = if script.omit_size {
-                        String::new()
-                    } else {
-                        format!(" RFC822.SIZE {}", script.size)
-                    };
-                    format!(
-                        "{}* 1 FETCH (UID {} FLAGS (\\Seen \\Flagged \\Deleted \\Recent) INTERNALDATE \"17-Jul-2024 02:44:25 +0200\"{size})\r\n{tag} OK fetch\r\n",
-                        script.unsolicited, script.meta_uid
-                    )
-                } else if command.starts_with("UID FETCH ") {
-                    format!(
-                        "* 1 FETCH (UID {} BODY[] {{{}}}\r\n{})\r\n{tag} OK fetch\r\n",
-                        script.body_uid,
-                        BODY.len(),
-                        String::from_utf8_lossy(BODY)
-                    )
-                } else if command.starts_with("SELECT ") || command.starts_with("EXAMINE ") {
-                    format!(
-                        "* 1 EXISTS\r\n* OK [UIDVALIDITY {}] ok\r\n{tag} OK [READ-WRITE] selected\r\n",
-                        script.validity
-                    )
-                } else {
-                    format!("{tag} OK done\r\n")
-                };
-                write.write_all(response.as_bytes()).await.unwrap();
-            }
-            commands
-        });
-        let session = Client::new(client).login("user", "password").await.unwrap();
-        (session, handle)
+                })
+            })
+            .spawn()
+            .await
     }
 
     async fn finish(
         session: Session<tokio::io::DuplexStream>,
         handle: JoinHandle<Vec<String>>,
     ) -> Vec<String> {
-        drop(session);
-        let mut commands = handle.await.unwrap();
-        assert!(commands.remove(0).starts_with("LOGIN "));
-        commands
+        fake_imap::finish(session, handle).await
     }
 
     /// The same three steps the command runs for each message.

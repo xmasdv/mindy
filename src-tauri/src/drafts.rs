@@ -348,7 +348,7 @@ pub fn parse_draft(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use async_imap::Client;
+    use crate::test_support::fake_imap::{Action, Script as ImapScript};
 
     /// What the scripted server does.
     #[derive(Clone)]
@@ -400,96 +400,62 @@ mod tests {
         F: FnOnce(Session<tokio::io::DuplexStream>) -> Fut,
         Fut: std::future::Future<Output = (T, Session<tokio::io::DuplexStream>)>,
     {
-        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-        let (client, server) = tokio::io::duplex(65536);
-        let server = tokio::spawn(async move {
-            let (read, mut write) = tokio::io::split(server);
-            let mut read = BufReader::new(read);
-            let mut commands = Vec::new();
-            loop {
-                let mut line = String::new();
-                if read.read_line(&mut line).await.unwrap() == 0 {
-                    break;
-                }
-                let (tag, command) = line.trim_end().split_once(' ').unwrap();
-                commands.push(command.to_owned());
-                let refused = !script.fail.is_empty() && command.starts_with(script.fail);
-                if !script.hang_up_on.is_empty() && command.starts_with(script.hang_up_on) {
-                    break;
-                }
-                let response = if command == "CAPABILITY" {
-                    format!(
-                        "* CAPABILITY IMAP4rev1 {}\r\n{tag} OK capability\r\n",
-                        script.caps
-                    )
-                } else if command.starts_with("LIST ") {
-                    format!("{}{tag} OK list\r\n", script.list)
-                } else if command.starts_with("APPEND ") {
-                    let size: usize = command
-                        .rsplit_once('{')
-                        .unwrap()
-                        .1
-                        .trim_end_matches('}')
-                        .parse()
-                        .unwrap();
-                    if script.bye_before_continue {
-                        write
-                            .write_all(b"* BYE server going down\r\n")
-                            .await
+        ImapScript::new()
+            .caps(script.caps)
+            .list(script.list)
+            .validity(script.validity)
+            .drop_on(script.hang_up_on)
+            .on_command_async(move |tag, command, conn| {
+                let tag = tag.to_owned();
+                let command = command.to_owned();
+                Box::pin(async move {
+                    let refused = !script.fail.is_empty() && command.starts_with(script.fail);
+                    if command.starts_with("APPEND ") {
+                        let size: usize = command
+                            .rsplit_once('{')
+                            .unwrap()
+                            .1
+                            .trim_end_matches('}')
+                            .parse()
                             .unwrap();
-                        break;
-                    }
-                    if script.refuse_before_continue {
-                        write
-                            .write_all(format!("{tag} NO [OVERQUOTA] no room\r\n").as_bytes())
-                            .await
-                            .unwrap();
-                        continue;
-                    }
-                    write
-                        .write_all(format!("{}+ go\r\n", script.before_continue).as_bytes())
-                        .await
-                        .unwrap();
-                    let mut literal = vec![0; size + 2];
-                    read.read_exact(&mut literal).await.unwrap();
-                    commands.push(if literal.ends_with(b"\r\n") {
-                        format!("literal {size}")
+                        if script.bye_before_continue {
+                            conn.write(b"* BYE server going down\r\n").await;
+                            return Action::Drop;
+                        }
+                        if script.refuse_before_continue {
+                            return Action::Reply(format!("{tag} NO [OVERQUOTA] no room\r\n"));
+                        }
+                        conn.write(format!("{}+ go\r\n", script.before_continue).as_bytes())
+                            .await;
+                        let mut literal = vec![0; size + 2];
+                        conn.read_exact(&mut literal).await.unwrap();
+                        conn.commands.push(if literal.ends_with(b"\r\n") {
+                            format!("literal {size}")
+                        } else {
+                            "literal BAD".into()
+                        });
+                        conn.write(script.before_done.as_bytes()).await;
+                        if refused {
+                            Action::Reply(format!("{tag} NO [OVERQUOTA] full\r\n"))
+                        } else if script.appenduid {
+                            Action::Reply(format!("{tag} OK [APPENDUID 1 99] done\r\n"))
+                        } else {
+                            Action::Reply(format!("{tag} OK done\r\n"))
+                        }
+                    } else if command.starts_with("UID SEARCH ") {
+                        Action::Reply(format!(
+                            "{}{tag} {} search\r\n",
+                            script.search, script.search_status
+                        ))
+                    } else if refused {
+                        Action::Reply(format!("{tag} NO refused\r\n"))
                     } else {
-                        "literal BAD".into()
-                    });
-                    write
-                        .write_all(script.before_done.as_bytes())
-                        .await
-                        .unwrap();
-                    if refused {
-                        format!("{tag} NO [OVERQUOTA] full\r\n")
-                    } else if script.appenduid {
-                        format!("{tag} OK [APPENDUID 1 99] done\r\n")
-                    } else {
-                        format!("{tag} OK done\r\n")
+                        Action::Default
                     }
-                } else if command.starts_with("UID SEARCH ") {
-                    format!("{}{tag} {} search\r\n", script.search, script.search_status)
-                } else if refused {
-                    format!("{tag} NO refused\r\n")
-                } else if command.starts_with("SELECT ") || command.starts_with("EXAMINE ") {
-                    format!(
-                        "* 1 EXISTS\r\n* OK [UIDVALIDITY {}] ok\r\n{tag} OK [READ-WRITE] selected\r\n",
-                        script.validity
-                    )
-                } else {
-                    format!("{tag} OK done\r\n")
-                };
-                write.write_all(response.as_bytes()).await.unwrap();
-            }
-            commands
-        });
-        let session = Client::new(client).login("user", "password").await.unwrap();
-        let (result, session) = run(session).await;
-        drop(session);
-        let mut commands = server.await.unwrap();
-        assert!(commands.remove(0).starts_with("LOGIN "));
-        (result, commands)
+                })
+            })
+            .run(run)
+            .await
     }
 
     const LIST: &str = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Drafts \\HasNoChildren) \"/\" \"Entw\u{fc}rfe\"\r\n";
