@@ -101,6 +101,15 @@ describe("Menu (the one menu primitive)", () => {
     expect(screen.getByText("No accounts yet")).toBeTruthy();
   });
 
+  it("renders no empty row for an empty submenu when the caller gives no empty label", async () => {
+    const user = userEvent.setup();
+    const { container } = render(Menu, { x: 10, y: 10, items: [{ label: "Move to…", submenu: [] }], label: "Actions", onclose: vi.fn() });
+    await tick();
+    await user.click(screen.getByRole("menuitem", { name: "Move to…" }));
+    expect(screen.getByRole("menu", { name: "Move to…" })).toBeTruthy();
+    expect(container.querySelector(".empty")).toBeNull();
+  });
+
   it("opens submenus with ArrowRight and leaves them with ArrowLeft; headings and separators are not items", async () => {
     const user = userEvent.setup();
     const choose = vi.fn();

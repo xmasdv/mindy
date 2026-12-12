@@ -56,6 +56,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In a narrow window the reader toolbar no longer slides under the window controls: Reply all, Forward and Archive move into More actions.
 - Newsletter preview text hidden with `overflow`, `opacity` or `visibility` (for example in LinkedIn mail) showed down the left edge one letter per line; those properties are now kept, with safe values only.
 - Removing an account now also clears its watcher errors and its folder loading and error state, so a removed account no longer leaves a stale warning or spinner state behind.
+- The virtual message list drops its measured row heights when the theme, density or list width changes, so the scroll height stays correct; the keyboard and global Move to menus anchor to their row even when it is scrolled out of view (the list reveals it first); and a drag keeps its pointer capture on the list while rows scroll in and out of the window.
 
 ## [1.0.0] - 2026-12-12
 

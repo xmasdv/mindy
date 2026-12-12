@@ -24,7 +24,7 @@
     /** The account chip; set only in unified views. */
     account: { id: string; label: string; email: string } | null;
     /** A primary-button press that starts a pointer gesture (not on a button or input). */
-    onpress: (event: PointerEvent, row: HTMLDivElement) => void;
+    onpress: (event: PointerEvent) => void;
     /** A click that is not on the star. */
     onchoose: (event: MouseEvent) => void;
     oncontext: (event: MouseEvent) => void;
@@ -50,7 +50,7 @@
   class={["row", compact && "compact", !m.seen && "unread", cursor && "cursor", open && "open"]}
   onpointerdown={(event) => {
     if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
-    onpress(event, event.currentTarget);
+    onpress(event);
   }}
   ondragstart={(event) => event.preventDefault()}
   oncontextmenu={(event) => {
