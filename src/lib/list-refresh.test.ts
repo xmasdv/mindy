@@ -233,4 +233,27 @@ describe("background refresh of the unified list", () => {
     await loadMore(mail);
     expect(unifiedSpy).toHaveBeenLastCalledWith({ a: 5, b: 2 });
   });
+
+  it("loadMore advances past an overlapping page when unrefreshed arrivals shift the server window", async () => {
+    // 1 page loaded (uids 100..51), then 50 new messages arrive on the server without a refresh.
+    const serverUids = Array.from({ length: 3 * PAGE_SIZE }, (_, i) => 150 - i);
+    seedFolder(Array.from({ length: PAGE_SIZE }, (_, i) => 100 - i));
+    mail.list.total = serverUids.length;
+    mail.list.page = 0;
+    const listMock = vi.spyOn(api, "listMessages").mockImplementation(async (_acc, _folder, page, pageSize = PAGE_SIZE) => {
+      const start = page * pageSize;
+      const slice = serverUids.slice(start, start + pageSize).map((u) => row(u));
+      return { folder: "INBOX", total: serverUids.length, page, pageSize, uidValidity: 1, messages: slice };
+    });
+
+    // First loadMore hits page 1 (uids 100..51 — all already known).
+    await loadMore(mail);
+    expect(listMock).toHaveBeenLastCalledWith("a", "INBOX", 1, PAGE_SIZE);
+    expect(mail.list.messages).toHaveLength(PAGE_SIZE);
+
+    // Second loadMore must advance to page 2 (uids 50..1) instead of looping on page 1.
+    await loadMore(mail);
+    expect(listMock).toHaveBeenLastCalledWith("a", "INBOX", 2, PAGE_SIZE);
+    expect(mail.list.messages).toHaveLength(2 * PAGE_SIZE);
+  });
 });

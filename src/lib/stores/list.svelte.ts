@@ -48,6 +48,8 @@ export class ListStore {
   listValidity: number | null = null;
   /** Cursor of the next unified page (null when there is none). Not reactive: only the flow reads it. */
   unifiedCursor: UnifiedCursor | null = null;
+  /** Last single-folder page that returned only already-loaded rows, so the next Load more advances past it. */
+  emptyPage: number | null = null;
   /** Unsubscribes the mail-event listener (set once, on init). */
   unlistenMail: (() => void) | null = null;
   /** The pending debounced background refresh. */
@@ -117,5 +119,6 @@ export class ListStore {
   navigate() {
     this.listToken++;
     this.viewEpoch++;
+    this.emptyPage = null;
   }
 }

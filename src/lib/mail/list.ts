@@ -295,6 +295,7 @@ export async function loadList(s: ListContext, showCached = false, merge = false
     replaceRows(s, merged ? merged.rows : fresh);
     s.list.total = page.total;
     s.list.page = merged?.kept ? s.list.page : 0;
+    s.list.emptyPage = null;
     s.list.searchActive = false;
     s.list.searchMatches = null;
     s.list.searchComplete = null;
@@ -311,8 +312,9 @@ export async function loadMore(s: ListContext) {
   const loc = s.list.current;
   if (!loc || s.list.loadingMore || s.list.listLoading || !s.list.hasMore || s.list.displayOnly) return;
   const token = s.list.listToken;
-  // Derive the next page from the rows currently loaded so merged arrivals or deletions never gap or stall paging.
-  const next = Math.floor(s.list.messages.length / PAGE_SIZE);
+  // Derive the next page from loaded rows so merged arrivals/deletions never gap, advancing past all-overlap pages.
+  const base = Math.floor(s.list.messages.length / PAGE_SIZE);
+  const next = s.list.emptyPage !== null ? Math.max(base, s.list.emptyPage + 1) : base;
   s.list.loadingMore = true;
   try {
     const page = await api.listMessages(loc.accountId, loc.folder, next, PAGE_SIZE);
@@ -331,7 +333,12 @@ export async function loadMore(s: ListContext) {
     s.list.total = page.total;
     s.list.page = next;
     // Guard against an endless loop if the server returns nothing new.
-    if (!page.messages.length) s.list.total = s.list.messages.length;
+    if (!page.messages.length) {
+      s.list.total = s.list.messages.length;
+      s.list.emptyPage = null;
+    } else {
+      s.list.emptyPage = fresh.length ? null : next;
+    }
   } catch (e) {
     if (token === s.list.listToken) toasts.error(tr(`Could not load more messages: ${userMessage(e)}`, `No se pudieron cargar más mensajes: ${userMessage(e)}`));
   } finally {
