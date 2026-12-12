@@ -11,9 +11,8 @@ describe("locale preference", () => {
     vi.stubGlobal("document", undefined);
     const locale = await import("./locale.svelte");
     expect(locale.currentLocale()).toBe("es-419");
-    expect(locale.tr("Hello", "Hola")).toBe("Hola");
     expect(() => locale.setLocale("en")).not.toThrow();
-    expect(locale.tr("Hello", "Hola")).toBe("Hello");
+    expect(locale.currentLocale()).toBe("en");
   });
 
   it("loads, switches, persists and applies the language", async () => {
@@ -25,7 +24,7 @@ describe("locale preference", () => {
     expect(locale.currentLocale()).toBe("en");
     expect(document.documentElement.lang).toBe("en");
     locale.setLocale("es-419");
-    expect(locale.tr("Hello", "Hola")).toBe("Hola");
+    expect(locale.currentLocale()).toBe("es-419");
     expect(values.get("mindy.ui.locale")).toBe("es-419");
     expect(document.documentElement.lang).toBe("es-419");
     vi.resetModules();

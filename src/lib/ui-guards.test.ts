@@ -136,7 +136,7 @@ function literalStrings(path: string, text: string): string[] {
 }
 
 describe("i18n", () => {
-  it("no component renders a literal user-visible string outside tr()", () => {
+  it("no component renders a literal user-visible string outside the keyed catalogue", () => {
     const bad = files.filter(([p]) => p.endsWith(".svelte")).flatMap(([path, text]) => literalStrings(path, text));
     expect(bad).toEqual([]);
   });

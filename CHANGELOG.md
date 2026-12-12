@@ -38,7 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Windows-only backend APIs (attachment scanning, BIMI DNS and WinRT toasts) are gated behind `cfg(windows)` with portable fallbacks, and CI now checks the Rust backend on macOS and Linux.
 - The release workflow now also builds Linux `.AppImage` (signed for the updater) and `.deb` packages on Ubuntu 22.04 and attaches them alongside the Windows installer in the same draft release (Part of #136).
 - The message list is now virtualised: only the rows near the viewport are in the DOM, so very large folders no longer grow it without bound (#122).
-- Internal: `MessageList`, `MessageRow` and `MessageListBar` now use the keyed message catalogue (`src/lib/i18n/`) instead of inline `tr()` calls (Part of #124).
+- Internal: `MessageList`, `MessageRow` and `MessageListBar` now use the keyed message catalogue (`src/lib/i18n/`), and the legacy `tr()` helper has been removed and guarded against regression (completes #124).
 
 ### Fixed
 
