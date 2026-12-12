@@ -9,6 +9,7 @@ import type {
   DraftSaved,
   Folder,
   FolderRef,
+  FolderRole,
   Identity,
   MessageDetail,
   MessagePage,
@@ -109,7 +110,7 @@ function ruleMatches(rule: Rule, m: ServerRow): boolean {
 }
 
 function foldersFor(): Folder[] {
-  const f = (path: string, role: string | null = null, selectable = true): Folder => ({
+  const f = (path: string, role: FolderRole | null = null, selectable = true): Folder => ({
     path,
     name: path.split("/").pop() ?? path,
     delimiter: "/",
@@ -905,12 +906,12 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       if (!input.id) {
         const created = { ...input, id: `sig-${Date.now()}`, name: input.name.trim() };
         signatureData.signatures.push(created);
-        return created;
+        return { ...created, imageFailures: [], replacements: [] };
       }
       const existing = signatureData.signatures.find((s) => s.id === input.id);
       if (!existing) throw appError("invalid", "Signature not found", "signature_not_found");
       Object.assign(existing, { name: input.name.trim(), html: input.html });
-      return { ...existing };
+      return { ...existing, imageFailures: [], replacements: [] };
     }
     case "pick_signature_image":
       return { src: "data:image/png;base64,iVBORw0KGgo=", width: 120, height: 40, name: "logo.png" };

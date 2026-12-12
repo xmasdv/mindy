@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { mail } from "./store.svelte";
 import { canManageFolder, deletionMessage, deleteIfConfirmed } from "./folder-actions";
-import type { Folder } from "./types";
+import type { Folder, FolderRole } from "./types";
 
 const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
 vi.mock("#lib/locale.svelte", () => ({
@@ -10,7 +10,7 @@ vi.mock("#lib/locale.svelte", () => ({
   currentLocale: () => locale.value,
 }));
 
-const folder = (path: string, role: string | null = null): Folder => ({ path, name: path, role, delimiter: "/", selectable: true });
+const folder = (path: string, role: FolderRole | null = null): Folder => ({ path, name: path, role, delimiter: "/", selectable: true });
 
 describe("folder controls", () => {
   beforeEach(() => {

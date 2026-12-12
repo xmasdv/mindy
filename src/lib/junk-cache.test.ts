@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { mail } from "./store.svelte";
-import { refKey, type MessageDetail } from "./types";
+import { refKey, type Folder, type FolderRole, type MessageDetail } from "./types";
 import { live, ref, resetStore, rowKey } from "./test-support";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
@@ -12,7 +12,7 @@ const detail = (remoteImages: "shown" | "blocked", html: string, r = SPAM) =>
 
 const OTHER = ref("a", "Other", 2, 7);
 const IMG = '<img src="https://img.example/p.png">';
-const folders = (role: string | null) => [{ path: "Spam", name: "Spam", delimiter: "/", role, selectable: true }];
+const folders = (role: FolderRole | null): Folder[] => [{ path: "Spam", name: "Spam", delimiter: "/", role, selectable: true }];
 
 let key = "";
 

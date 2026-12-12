@@ -66,6 +66,7 @@ windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Noti
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["full", "test-util"] }
+ts-rs = "12.0.1"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

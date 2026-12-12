@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Generated TypeScript IPC payload types directly from Rust using `ts-rs` and verified them against the backend in `cargo test`.
 - Split the IMAP engine into focused modules, made all session helpers generic over `imap::Stream`, and avoided selecting a folder twice when reporting spam.
 - Settings sections share one heading style with their actions beside it, the Keyboard row includes its “Press ? to see the active list” help, Optimize signatures says what it does, and Accounts, Appearance and About have fitting icons.
 - Opening an attachment now runs an in-memory Windows AMSI content scan before writing the file to disk.

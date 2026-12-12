@@ -113,6 +113,8 @@ impl GeneralSettings {
 /// notice: nothing is read by UID, so no generation is involved).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "OpenMessageTarget"))]
 pub enum OpenTarget {
     Message(MessageRef),
     #[serde(rename_all = "camelCase")]
@@ -268,6 +270,8 @@ pub fn refresh_tray(app: &AppHandle) {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "GeneralSettings"))]
 pub struct GeneralView {
     pub keep_in_tray: bool,
     pub autostart: bool,

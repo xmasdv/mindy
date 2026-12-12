@@ -31,6 +31,7 @@ pub fn not_attempted(cause: &AppError) -> Cause {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum MoveStatus {
     Moved,
     /** Copied; the original was kept (or could not be removed) and is untouched. */
@@ -45,11 +46,14 @@ pub enum MoveStatus {
 /// Outcome for one message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "BackendMoveResult"))]
 pub struct MoveResult {
     pub uid: u32,
     pub status: MoveStatus,
     /// Why it did not complete, as typed data (`None` when it moved).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub reason: Option<Cause>,
 }
 

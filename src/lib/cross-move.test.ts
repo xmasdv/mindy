@@ -3,7 +3,7 @@ import { api } from "./api";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { crossMoveProgress, crossMoveSummary, isCrossAccount, moveGroups, tallyResults } from "./move-targets";
-import type { Folder, MoveResult } from "./types";
+import type { Folder, FolderRole, MoveResult } from "./types";
 import type { ErrorReason } from "./errors";
 import { select, keysOf, live, ref, resetStore, typedError } from "./test-support";
 
@@ -13,7 +13,7 @@ vi.mock("#lib/locale.svelte", () => ({
   currentLocale: () => locale.value,
 }));
 
-const folder = (path: string, selectable = true, role: string | null = null): Folder => ({ path, name: path, delimiter: "/", role, selectable });
+const folder = (path: string, selectable = true, role: FolderRole | null = null): Folder => ({ path, name: path, delimiter: "/", role, selectable });
 const row = (accountId: string, uid: number, validity: number | null = 5) => live(accountId, "INBOX", uid, validity);
 const result = (uid: number, status: MoveResult["status"], reason?: ErrorReason): MoveResult => ({ uid, status, ...(reason ? { reason } : {}) });
 

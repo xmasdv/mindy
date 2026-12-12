@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildFolderTree } from "#lib/format";
-import type { Folder } from "#lib/types";
+import type { Folder, FolderRole } from "#lib/types";
 import FolderTree from "./FolderTree.svelte";
 
 const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
@@ -13,7 +13,7 @@ vi.mock("#lib/locale.svelte", () => ({
   tr: (en: string, es: string) => (locale.value === "en" ? en : es),
 }));
 
-const folder = (path: string, role: string | null = null, selectable = true): Folder => ({ path, name: path.split("/").pop()!, role, delimiter: "/", selectable });
+const folder = (path: string, role: FolderRole | null = null, selectable = true): Folder => ({ path, name: path.split("/").pop()!, role, delimiter: "/", selectable });
 const FOLDERS = [folder("INBOX", "inbox"), folder("Sent", "sent"), folder("Projects", null, false), folder("Projects/Alpha"), folder("Projects/Beta"), folder("Zeta")];
 
 function setup(extra: { selectedPath?: string | null } = {}) {

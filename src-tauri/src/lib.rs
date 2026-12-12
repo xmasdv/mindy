@@ -35,6 +35,8 @@ pub mod store;
 pub mod taskbar_badge;
 mod tls;
 pub mod trusted;
+#[cfg(test)]
+mod ts_bindings;
 pub mod unified;
 pub mod watch;
 
