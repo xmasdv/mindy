@@ -11,6 +11,18 @@ describe("release updater overlay", () => {
     expect(written).toBe("src-tauri/gen/updater.conf.json");
     expect(passed).toBe(written);
   });
+
+  it("builds Linux deb and AppImage packages after Windows with the same overlay path", () => {
+    const linuxJob = workflow.split(/\n  linux:\n/)[1];
+    expect(linuxJob).toBeDefined();
+    expect(linuxJob).toMatch(/needs: \[windows\]/);
+    expect(linuxJob).toMatch(/runs-on: ubuntu-22\.04/);
+    expect(linuxJob).toMatch(/projectPath: \./);
+    const written = linuxJob.match(/out = Path\("([^"]+)"\)/)?.[1];
+    const passed = linuxJob.match(/args=--bundles deb,appimage --config ([^\s\\"]+)/)?.[1];
+    expect(written).toBe("src-tauri/gen/updater.conf.json");
+    expect(passed).toBe(written);
+  });
 });
 
 describe("update service", () => {
