@@ -172,7 +172,7 @@ export function describeRule(rule: Rule): string {
 export function appliedText(result: Pick<ApplyRuleResult, "matched" | "moved"> & Partial<Pick<ApplyRuleResult, "markedDeleted" | "errors">>): string {
   const { matched, moved } = result;
   if (!matched) return t("rules.applied.none");
-  let text = tp("rules.applied.summary", matched, { moved });
+  let text = tp("rules.applied.summary", matched, { moved: tp("rules.applied.moved", moved) });
   const marked = result.markedDeleted ?? 0;
   if (marked) text += t("rules.applied.markedDeleted", { count: marked });
   const errors = result.errors ?? [];

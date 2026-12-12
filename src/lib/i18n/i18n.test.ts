@@ -96,10 +96,12 @@ describe("i18n formatting and Intl.PluralRules", () => {
   });
 
   it("combines count and named parameters in pluralized messages", () => {
-    expect(tpFor("en", "rules.applied.summary", 1, { moved: 1 })).toBe("Rule applied to 1 existing message (1 moved).");
-    expect(tpFor("en", "rules.applied.summary", 3, { moved: 2 })).toBe("Rule applied to 3 existing messages (2 moved).");
-    expect(tpFor("es-419", "rules.applied.summary", 1, { moved: 1 })).toBe("Regla aplicada a 1 mensaje existente (1 movidos).");
-    expect(tpFor("es-419", "rules.applied.summary", 3, { moved: 2 })).toBe("Regla aplicada a 3 mensajes existentes (2 movidos).");
+    expect(tpFor("en", "rules.applied.summary", 1, { moved: tpFor("en", "rules.applied.moved", 1) })).toBe("Rule applied to 1 existing message (1 moved).");
+    expect(tpFor("en", "rules.applied.summary", 3, { moved: tpFor("en", "rules.applied.moved", 1) })).toBe("Rule applied to 3 existing messages (1 moved).");
+    expect(tpFor("en", "rules.applied.summary", 3, { moved: tpFor("en", "rules.applied.moved", 2) })).toBe("Rule applied to 3 existing messages (2 moved).");
+    expect(tpFor("es-419", "rules.applied.summary", 1, { moved: tpFor("es-419", "rules.applied.moved", 1) })).toBe("Regla aplicada a 1 mensaje existente (1 movido).");
+    expect(tpFor("es-419", "rules.applied.summary", 3, { moved: tpFor("es-419", "rules.applied.moved", 1) })).toBe("Regla aplicada a 3 mensajes existentes (1 movido).");
+    expect(tpFor("es-419", "rules.applied.summary", 3, { moved: tpFor("es-419", "rules.applied.moved", 2) })).toBe("Regla aplicada a 3 mensajes existentes (2 movidos).");
   });
 
   it("reads the active locale from locale.svelte", () => {

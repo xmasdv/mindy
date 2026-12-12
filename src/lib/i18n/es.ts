@@ -430,9 +430,13 @@ export const es = {
   "rules.joiner.any": " o ",
   "rules.describe": "Si {conditions}: {actions}",
   "rules.applied.none": "Ningún mensaje existente coincide con esta regla.",
+  "rules.applied.moved": {
+    one: "{count} movido",
+    other: "{count} movidos",
+  },
   "rules.applied.summary": {
-    one: "Regla aplicada a {count} mensaje existente ({moved} movidos).",
-    other: "Regla aplicada a {count} mensajes existentes ({moved} movidos).",
+    one: "Regla aplicada a {count} mensaje existente ({moved}).",
+    other: "Regla aplicada a {count} mensajes existentes ({moved}).",
   },
   "rules.applied.markedDeleted": " {count} copiados pero aún marcados como eliminados en la Bandeja de entrada.",
   "rules.applied.errors": " Algunas acciones fallaron: {reason}",
