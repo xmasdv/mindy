@@ -33,17 +33,17 @@ describe("background refresh of the open folder", () => {
     const all = Array.from({ length: 50 }, (_, i) => 100 - i);
     seedFolder(all);
     const oldKeys = keysOf(mail.messages);
-    mail.openKey = oldKeys[40];
-    mail.openRef = refOfRow(mail.messages[40]);
-    mail.detail = { subject: "open" } as never;
+    mail.reader.openKey = oldKeys[40];
+    mail.reader.openRef = refOfRow(mail.messages[40]);
+    mail.reader.detail = { subject: "open" } as never;
     select(mail, [oldKeys[45]]);
     const page = [101, ...all.slice(0, PAGE_SIZE - 1)].map((u) => row(u)); // one new message pushes the oldest of page 1 out
     vi.spyOn(api, "listMessages").mockResolvedValue({ messages: page, total: 51, uidValidity: 1 } as never);
     await loadList(mail, false, true);
     expect(mail.messages).toHaveLength(51);
     expect(mail.messages[0].id).toBe(liveRow(101).id);
-    expect(mail.openKey).toBe(oldKeys[40]);
-    expect(mail.detail).not.toBeNull();
+    expect(mail.reader.openKey).toBe(oldKeys[40]);
+    expect(mail.reader.detail).not.toBeNull();
     expect([...mail.selected]).toEqual([oldKeys[45]]);
     expect(mail.page).toBe(1);
     expect(mail.total).toBe(51);

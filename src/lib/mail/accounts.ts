@@ -8,7 +8,7 @@ import { isInbox } from "../format";
 import { applyWatcherStatus, type Account, type Address, type Folder, type FolderSnapshot, type SpecialFolders, type SpecialRole, type WatcherStatusEvent } from "../types";
 import { folderForRole, withRolePrompt } from "../special-folders";
 import type { MailStore } from "../store.svelte";
-import { dropDetailsWhere, dropJunkImageDetails } from "./reader";
+import { dropJunkImageDetails } from "./reader";
 import { loadList, resetList, selectFolder, selectUnified } from "./list";
 
 export async function init(s: MailStore) {
@@ -188,7 +188,7 @@ export async function removeAccount(s: MailStore, accountId: string) {
   delete s.status[accountId];
   s.syncTaskbarBadge();
   delete s.expanded[accountId];
-  dropDetailsWhere(s, (ref) => ref.accountId === accountId);
+  s.reader.dropDetailsWhere((ref) => ref.accountId === accountId);
   s.composer.discardFor(accountId);
   delete s.signatureDefaults[accountId];
   delete s.signatureReplyDefaults[accountId];
@@ -221,7 +221,7 @@ export async function createFolder(s: MailStore, accountId: string, name: string
 /** A folder (and its subfolders) changed or went away: forget its bodies and leave it when it was open. */
 function clearChangedFolder(s: MailStore, accountId: string, folder: string, delimiter: string | null) {
   const inTree = (path: string) => path === folder || (!!delimiter && path.startsWith(folder + delimiter));
-  dropDetailsWhere(s, (ref) => ref.accountId === accountId && inTree(ref.folder));
+  s.reader.dropDetailsWhere((ref) => ref.accountId === accountId && inTree(ref.folder));
   if (!s.unified && s.current?.accountId === accountId && inTree(s.current.folder)) {
     s.current = null;
     s.searchActive = false;
@@ -258,7 +258,7 @@ export async function moveFolder(s: MailStore, accountId: string, folder: string
 /** Empties a Trash/Junk folder; `snapshot` is what the user confirmed: its generation and highest UID bound the deletion. */
 export async function emptyFolder(s: MailStore, accountId: string, folder: string, snapshot: FolderSnapshot): Promise<number> {
   const count = await api.emptyFolder({ accountId, folder, uidValidity: snapshot.uidValidity }, snapshot.maxUid);
-  dropDetailsWhere(s, (ref) => ref.accountId === accountId && ref.folder === folder);
+  s.reader.dropDetailsWhere((ref) => ref.accountId === accountId && ref.folder === folder);
   await s.refreshStatus(accountId, [folder]);
   if (!s.unified && s.current?.accountId === accountId && s.current.folder === folder) await selectFolder(s, accountId, folder);
   return count;

@@ -21,9 +21,9 @@ function openMessage() {
   mail.accounts = [account];
   mail.current = { accountId: "a", folder: "INBOX" };
   mail.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" }), live("a", "INBOX", 9, 1, { seen: true })];
-  mail.openKey = rowKey(mail.messages[0]);
-  mail.openRef = refOfRow(mail.messages[0]);
-  mail.detail = detail;
+  mail.reader.openKey = rowKey(mail.messages[0]);
+  mail.reader.openRef = refOfRow(mail.messages[0]);
+  mail.reader.detail = detail;
 }
 
 beforeEach(() => {
@@ -79,7 +79,7 @@ describe("inline reply", () => {
     expect(closer).not.toHaveBeenCalled();
     await mail.open(rowKey(mail.messages[1]));
     expect(closer).toHaveBeenCalledTimes(1);
-    expect(mail.openKey).toBe(rowKey(mail.messages[0]));
+    expect(mail.reader.openKey).toBe(rowKey(mail.messages[0]));
     expect(mail.composer.draft).not.toBeNull();
   });
 

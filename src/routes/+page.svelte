@@ -31,8 +31,8 @@
   let searchInput = $state<HTMLInputElement>();
 
   // Hidden reading pane: the reader replaces the list while a message is open.
-  const showList = $derived(view.pane !== "hidden" || mail.openKey === null);
-  const showReader = $derived(view.pane !== "hidden" || mail.openKey !== null);
+  const showList = $derived(view.pane !== "hidden" || mail.reader.openKey === null);
+  const showReader = $derived(view.pane !== "hidden" || mail.reader.openKey !== null);
   // Below this window width the sidebar becomes an icon rail (expandable).
   const NARROW_BELOW = 1150;
   const RAIL_WIDTH = 48;
@@ -139,7 +139,7 @@
     if (modified || match.run) event.preventDefault();
     if (!match.run) return;
 
-    const cursor = mail.cursorKey ?? mail.openKey;
+    const cursor = mail.cursorKey ?? mail.reader.openKey;
     const rows = keyboardRows(cursor, mail.selected);
     switch (match.id) {
       case "newMessage":
@@ -197,7 +197,7 @@
         ui.shortcutsOpen = true;
         break;
       case "closeDialog":
-        if (mail.openKey !== null) mail.closeReader();
+        if (mail.reader.openKey !== null) mail.closeReader();
         break;
     }
   }

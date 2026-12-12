@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { ComposeStore } from "./compose.svelte";
 import { UiStore } from "./ui.svelte";
+import { ReaderStore } from "./reader.svelte";
 import { emptyDraft } from "../format";
 import { takeHandoff, type ComposeHandoff } from "../compose-handoff";
+import { refKey, type MessageDetail, type MessageRef } from "../types";
 
 const draft = (accountId: string, subject = "") => ({ ...emptyDraft(accountId), subject });
 
@@ -73,5 +75,57 @@ describe("UiStore", () => {
     expect(ui.specialDialog?.asking).toBe(false);
     ui.closeSpecialDialog(true);
     expect(ui.specialDialog).toBeNull();
+  });
+});
+
+describe("ReaderStore", () => {
+  const ref = (uid: number, folder = "INBOX", accountId = "a"): MessageRef => ({ accountId, folder, uidValidity: 1, uid });
+  const detail = (r: MessageRef) => ({ ...r, subject: `m${r.uid}` }) as unknown as MessageDetail;
+
+  it("close cancels a pending read, supersedes loads in flight and clears what is shown", () => {
+    vi.useFakeTimers();
+    try {
+      const r = new ReaderStore();
+      const read = vi.fn();
+      r.openKey = "row";
+      r.openRef = ref(1);
+      r.detail = detail(ref(1));
+      r.detailError = "boom";
+      r.detailLoading = true;
+      r.readTimer = setTimeout(read, 1000) as unknown as typeof r.readTimer;
+      const token = r.detailToken;
+      r.close();
+      expect(r.openKey).toBeNull();
+      expect(r.openRef).toBeNull();
+      expect(r.detail).toBeNull();
+      expect(r.detailError).toBeNull();
+      expect(r.detailLoading).toBe(false);
+      expect(r.detailToken).toBe(token + 1);
+      vi.advanceTimersByTime(2000);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("caches a body under its own ref and forgets only the refs it is asked to", () => {
+    const r = new ReaderStore();
+    r.cacheDetail(detail(ref(1)));
+    r.cacheDetail(detail(ref(2)));
+    r.cacheDetail(detail(ref(3, "Archive")));
+    expect(r.detailCache.get(refKey(ref(1)))?.subject).toBe("m1");
+    r.dropDetails([ref(1)]);
+    expect([...r.detailCache.keys()].sort()).toEqual([refKey(ref(2)), refKey(ref(3, "Archive"))].sort());
+  });
+
+  it("drops the cached bodies a predicate selects and clears them all on request", () => {
+    const r = new ReaderStore();
+    r.cacheDetail(detail(ref(1)));
+    r.cacheDetail(detail(ref(2, "Archive")));
+    r.cacheDetail(detail(ref(3, "INBOX", "b")));
+    r.dropDetailsWhere((m) => m.folder === "INBOX" && m.accountId === "a");
+    expect([...r.detailCache.keys()]).toEqual([refKey(ref(2, "Archive")), refKey(ref(3, "INBOX", "b"))]);
+    r.clearCache();
+    expect(r.detailCache.size).toBe(0);
   });
 });

@@ -22,8 +22,8 @@
   import { avatarHue, initials } from "#lib/reader-avatar";
   import SenderAvatar from "./SenderAvatar.svelte";
 
-  const detail = $derived(mail.detail);
-  const summary = $derived(mail.find(mail.openKey));
+  const detail = $derived(mail.reader.detail);
+  const summary = $derived(mail.find(mail.reader.openKey));
   const imagesBlocked = $derived(detail?.remoteImages === "blocked");
   const openRole = $derived.by(() => {
     const loc = mail.activeLocation;
@@ -56,7 +56,7 @@
   let saving = $state<number | null>(null);
 
   $effect(() => {
-    void mail.openKey;
+    void mail.reader.openKey;
     showAllRecipients = false;
     menu = null;
     showOriginal = false;
@@ -70,7 +70,7 @@
 
   const moveTargets = $derived.by((): MenuItem[] => {
     const loc = mail.activeLocation;
-    const key = mail.openKey;
+    const key = mail.reader.openKey;
     if (!loc || key === null) return [];
     // Folders of every account, grouped by account (a heading only when there are several).
     const groups = moveGroups(mail.accounts, mail.folders, { accountId: loc.accountId, folder: loc.folder });
@@ -100,7 +100,7 @@
   }
 
   const markItems = $derived.by((): MenuItem[] => {
-    const key = mail.openKey;
+    const key = mail.reader.openKey;
     if (key === null) return [];
     return [
       { label: tr("Mark as unread", "Marcar como no leído"), icon: "mail", run: () => void mail.setSeen([key], false) },
@@ -116,12 +116,12 @@
   const foldedItems = $derived.by((): MenuItem[] => narrowBar ? [
     { label: tr("Reply all", "Responder a todos"), icon: "replyAll", disabled: !detail, run: () => mail.startCompose("replyAll") },
     { label: tr("Forward", "Reenviar"), icon: "forward", disabled: !detail, run: () => mail.startCompose("forward") },
-    { label: tr("Archive", "Archivar"), icon: "archive", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.openKey !== null && void mail.moveToSpecial("archive", [mail.openKey]) },
+    { label: tr("Archive", "Archivar"), icon: "archive", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.reader.openKey !== null && void mail.moveToSpecial("archive", [mail.reader.openKey]) },
   ] : []);
   const moreItems = $derived.by((): MenuItem[] => [
     ...foldedItems,
-    ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.openKey !== null && void mail.reportSpam(true, [mail.openKey]) }] : []),
-    ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.openKey !== null && void mail.reportSpam(false, [mail.openKey]) }] : []),
+    ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.reader.openKey !== null && void mail.reportSpam(true, [mail.reader.openKey]) }] : []),
+    ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: !summary || mail.batchBusy || mail.specialBusy, run: () => mail.reader.openKey !== null && void mail.reportSpam(false, [mail.reader.openKey]) }] : []),
     { label: tr("Print / Save PDF", "Imprimir / Guardar PDF"), icon: "download", disabled: !detail || actionBusy, separator: foldedItems.length > 0, run: () => void messageAction("print") },
     { label: tr("Export .eml", "Exportar .eml"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("export") },
     { label: showOriginal ? tr("Show formatted", "Mostrar con formato") : tr("Show original", "Mostrar original"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
@@ -180,7 +180,7 @@
 </script>
 
 <section class="reader" aria-label={tr("Message", "Mensaje")}>
-  {#if mail.openKey === null}
+  {#if mail.reader.openKey === null}
     <!-- No toolbar without a message: this strip keeps the top edge a title bar (drag, double-click maximize). -->
     <div class="drag-strip" data-tauri-drag-region></div>
     <div class="empty">
@@ -211,10 +211,10 @@
       <span class="sep" aria-hidden="true"></span>
       <button type="button" title={tr("Mark", "Marcar")} class={["tb", summary?.flagged && "active"]} aria-haspopup="menu" disabled={!summary} onclick={(e) => openMenu(e, tr("Mark", "Marcar"), markItems)}><Icon name="star" size={17} filled={!!summary?.flagged} /><span class="lbl">{tr("Mark", "Marcar")}</span></button>
       {#if !narrowBar}
-      <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.openKey !== null && mail.moveToSpecial("archive", [mail.openKey])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
+      <button class="tb" type="button" title={tr("Archive", "Archivar")} disabled={!summary || mail.batchBusy || mail.specialBusy} onclick={() => mail.reader.openKey !== null && mail.moveToSpecial("archive", [mail.reader.openKey])}><Icon name="archive" size={17} /><span class="lbl">{tr("Archive", "Archivar")}</span></button>
       {/if}
       <button class="tb" type="button" title={tr("Move to folder", "Mover a carpeta")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{tr("Move", "Mover")}</span></button>
-      <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.openKey !== null && mail.requestDelete([mail.openKey])}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
+      <button class="tb danger" type="button" title={tr("Delete (Del)", "Eliminar (Del)")} disabled={!summary} onclick={() => mail.reader.openKey !== null && mail.requestDelete([mail.reader.openKey])}><Icon name="trash" size={17} /><span class="lbl">{tr("Delete", "Eliminar")}</span></button>
       {#if showDarkMailToggle}
         <button class={["tb", showOriginalColours && "active"]} type="button" title={tr("Show original colours", "Mostrar colores originales")} aria-label={tr("Show original colours", "Mostrar colores originales")} aria-pressed={showOriginalColours} onclick={() => (showOriginalColours = !showOriginalColours)}><Icon name="sun" size={17} /></button>
       {/if}
@@ -223,7 +223,7 @@
     </div>
 
     <div class="scroll">
-      {#if mail.detailLoading}
+      {#if mail.reader.detailLoading}
         <div class="loading" aria-busy="true" aria-label={tr("Loading message", "Cargando mensaje")}>
           <span class="skeleton" style:width="60%" style:height="20px"></span>
           <span class="skeleton" style:width="35%"></span>
@@ -231,12 +231,12 @@
           <div class="gap"></div>
           {#each [92, 85, 96, 70, 40] as w, i (i)}<span class="skeleton" style:width="{w}%"></span>{/each}
         </div>
-      {:else if mail.detailError}
+      {:else if mail.reader.detailError}
         <div class="error" role="alert">
           <Icon name="alert" size={22} />
           <p class="title">{tr("Couldn’t open this message", "No se pudo abrir este mensaje")}</p>
-          <p class="detail">{mail.detailError}</p>
-          <button class="btn" type="button" onclick={() => mail.openKey !== null && mail.open(mail.openKey)}>{tr("Try again", "Intentar de nuevo")}</button>
+          <p class="detail">{mail.reader.detailError}</p>
+          <button class="btn" type="button" onclick={() => mail.reader.openKey !== null && mail.open(mail.reader.openKey)}>{tr("Try again", "Intentar de nuevo")}</button>
         </div>
       {:else if detail}
         <article>
