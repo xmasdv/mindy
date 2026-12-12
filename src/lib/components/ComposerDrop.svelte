@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import type { ComposeController } from "#lib/compose-controller.svelte";
   import Icon from "./Icon.svelte";
 
@@ -8,7 +8,7 @@
 </script>
 
 {#if c.dragging}
-  <div class="drop" aria-hidden="true"><Icon name="paperclip" size={20} /> {tr("Drop files to attach", "Suelta archivos para adjuntarlos")}</div>
+  <div class="drop" aria-hidden="true"><Icon name="paperclip" size={20} /> {t("compose.dropFiles")}</div>
 {/if}
 
 <style>

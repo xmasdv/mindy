@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { mail } from "#lib/store.svelte";
   import { addressLabel, formatFullDate, type ComposeDraft } from "#lib/format";
   import { ComposeController } from "#lib/compose-controller.svelte";
@@ -35,15 +35,15 @@
   }
 
   function signatureItems(): MenuItem[] {
-    const none: MenuItem = { label: tr("No signature", "Sin firma"), icon: c.signatureId === "" ? "check" : undefined, run: () => c.chooseSignature("") };
+    const none: MenuItem = { label: t("compose.noSignature"), icon: c.signatureId === "" ? "check" : undefined, run: () => c.chooseSignature("") };
     return [none, ...mail.prefs.signatures.map((s): MenuItem => ({ label: s.name, icon: c.signatureId === s.id ? "check" : undefined, run: () => c.chooseSignature(s.id) }))];
   }
 
   function moreItems(): MenuItem[] {
     return [
-      { label: tr("Open in window", "Abrir en ventana"), icon: "compose", run: () => void c.popOut() },
-      { label: c.showCc ? tr("Hide Cc", "Ocultar Cc") : tr("Show Cc", "Mostrar Cc"), run: () => c.toggleCc() },
-      { label: c.showBcc ? tr("Hide Bcc", "Ocultar Cco") : tr("Show Bcc", "Mostrar Cco"), run: () => c.toggleBcc() },
+      { label: t("compose.inline.openInWindow"), icon: "compose", run: () => void c.popOut() },
+      { label: c.showCc ? t("compose.inline.hideCc") : t("compose.inline.showCc"), run: () => c.toggleCc() },
+      { label: c.showBcc ? t("compose.inline.hideBcc") : t("compose.inline.showBcc"), run: () => c.toggleBcc() },
     ];
   }
 
@@ -54,7 +54,7 @@
     let text = detail.text?.trim() ?? "";
     if (!text && detail.html.trim()) text = (new DOMParser().parseFromString(detail.html, "text/html").body.textContent ?? "").trim();
     return {
-      sender: addressLabel(detail.from[0]) || tr("(unknown sender)", "(remitente desconocido)"),
+      sender: addressLabel(detail.from[0]) || t("common.unknownSender"),
       date: formatFullDate(detail.date),
       subject: detail.subject,
       html: detail.html.trim() ? detail.html : "",
@@ -66,39 +66,39 @@
 <div class="inline-composer" role="region" aria-label={c.titles[c.draft.mode]}>
   {#if cmdTarget}
     <!-- svelte-ignore a11y_interactive_supports_focus, a11y_no_noninteractive_element_interactions -- the toolbar only forwards the composer's shortcut keys (onkeydown) and is itself a labelled toolbar -->
-    <div class="cmdbar" role="toolbar" aria-label={tr("Compose commands", "Comandos de redacción")} use:portal={cmdTarget} onkeydown={(e) => c.handleKeydown(e)}>
+    <div class="cmdbar" role="toolbar" aria-label={t("compose.inline.commands")} use:portal={cmdTarget} onkeydown={(e) => c.handleKeydown(e)}>
       <button class="cmd primary" type="button" onclick={() => void c.send()} disabled={c.sending || !c.editorReady || c.overLimit}>
-        {#if c.preparing}<span class="spinner"></span> {tr("Saving draft…", "Guardando borrador…")}{:else if c.pending}{tr("Waiting…", "Esperando…")}{:else if c.sending}<span class="spinner"></span> {tr("Sending…", "Enviando…")}{:else}<Icon name="sent" size={16} /> {tr("Send", "Enviar")}{/if}
+        {#if c.preparing}<span class="spinner"></span> {t("compose.savingDraft")}{:else if c.pending}{t("compose.waiting")}{:else if c.sending}<span class="spinner"></span> {t("compose.sending")}{:else}<Icon name="sent" size={16} /> {t("compose.send")}{/if}
       </button>
       <span class="sep" aria-hidden="true"></span>
-      <button class="cmd" type="button" onclick={() => c.attach()} disabled={c.sending} title={tr("Attach files", "Adjuntar archivos")}><Icon name="paperclip" size={16} /> <span class="lbl">{tr("Attach", "Adjuntar")}</span></button>
-      <button class="cmd" type="button" aria-haspopup="menu" onclick={(e) => openMenu(e, tr("Signature", "Firma"), signatureItems())} disabled={c.sending || !c.editorReady} title={tr("Signature", "Firma")}><Icon name="compose" size={16} /> <span class="lbl">{tr("Signature", "Firma")}</span> <Icon name="chevronDown" size={12} /></button>
-      <button class={["cmd", showFormat && "on"]} type="button" aria-pressed={showFormat} onclick={() => (showFormat = !showFormat)} disabled={c.sending} title={tr("Formatting", "Formato")}><span class="aa" aria-hidden="true">Aa</span> <span class="lbl">{tr("Format", "Formato")}</span></button>
-      <button class="cmd icon" type="button" aria-haspopup="menu" aria-label={tr("More actions", "Más acciones")} title={tr("More actions", "Más acciones")} onclick={(e) => openMenu(e, tr("More actions", "Más acciones"), moreItems())} disabled={c.sending || c.closing}><Icon name="more" size={16} /></button>
+      <button class="cmd" type="button" onclick={() => c.attach()} disabled={c.sending} title={t("compose.attachTitle")}><Icon name="paperclip" size={16} /> <span class="lbl">{t("compose.attach")}</span></button>
+      <button class="cmd" type="button" aria-haspopup="menu" onclick={(e) => openMenu(e, t("compose.signature"), signatureItems())} disabled={c.sending || !c.editorReady} title={t("compose.signature")}><Icon name="compose" size={16} /> <span class="lbl">{t("compose.signature")}</span> <Icon name="chevronDown" size={12} /></button>
+      <button class={["cmd", showFormat && "on"]} type="button" aria-pressed={showFormat} onclick={() => (showFormat = !showFormat)} disabled={c.sending} title={t("editor.formatting")}><span class="aa" aria-hidden="true">Aa</span> <span class="lbl">{t("compose.inline.format")}</span></button>
+      <button class="cmd icon" type="button" aria-haspopup="menu" aria-label={t("common.moreActions")} title={t("common.moreActions")} onclick={(e) => openMenu(e, t("common.moreActions"), moreItems())} disabled={c.sending || c.closing}><Icon name="more" size={16} /></button>
       <span class="grow"></span>
       <span class="draft-status" role="status" aria-live="polite">
-        {#if c.draftStatus === "saving"}{tr("Saving draft…", "Guardando borrador…")}
-        {:else if c.draftStatus === "saved"}{tr("Draft saved", "Borrador guardado")}
-        {:else if c.draftStatus === "error"}<span class="warn">{tr("Draft not saved:", "No se guardó el borrador:")} {c.draftError}</span>{/if}
+        {#if c.draftStatus === "saving"}{t("compose.savingDraft")}
+        {:else if c.draftStatus === "saved"}{t("compose.draftSaved")}
+        {:else if c.draftStatus === "error"}<span class="warn">{t("compose.draftNotSaved")} {c.draftError}</span>{/if}
       </span>
-      <button class="cmd danger" type="button" onclick={() => (c.confirm = "discard")} disabled={c.sending || c.closing}><Icon name="trash" size={16} /> <span class="lbl">{tr("Discard", "Descartar")}</span></button>
+      <button class="cmd danger" type="button" onclick={() => (c.confirm = "discard")} disabled={c.sending || c.closing}><Icon name="trash" size={16} /> <span class="lbl">{t("common.discard")}</span></button>
     </div>
   {/if}
 
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the panel form only catches the composer's shortcut keys that bubble up from its fields -->
   <form class="panel" onsubmit={(e) => { e.preventDefault(); void c.send(); }} onkeydown={(e) => c.handleKeydown(e)}>
-    <input class="subject-line" bind:value={c.draft.subject} disabled={c.sending} aria-label={tr("Subject", "Asunto")} />
+    <input class="subject-line" bind:value={c.draft.subject} disabled={c.sending} aria-label={t("compose.forward.subject")} />
     {#if c.senderShown}
       <div class="rl from">
-        <span class="lbl-f">{tr("From", "De")}:</span>
-        <ThemedSelect label={tr("From", "De")} value={c.senderKey} options={c.senders} disabled={c.sending || c.identityState.loading} onchange={(v) => c.chooseSender(v)} />
+        <span class="lbl-f">{t("compose.forward.from")}:</span>
+        <ThemedSelect label={t("compose.forward.from")} value={c.senderKey} options={c.senders} disabled={c.sending || c.identityState.loading} onchange={(v) => c.chooseSender(v)} />
       </div>
     {/if}
-    {#if c.identityState.error}<div class="alert" role="alert">{tr("Could not load identities:", "No se pudieron cargar las identidades:")} {c.identityState.error}</div>{/if}
+    {#if c.identityState.error}<div class="alert" role="alert">{t("compose.identitiesError")} {c.identityState.error}</div>{/if}
     <div class="rl">
-      <span class="lbl-f">{tr("To", "Para")}</span>
-      <RecipientChips label={tr("To", "Para")} id="to" bind:input={c.toEl} bind:value={c.draft.to} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} disabled={c.sending} />
-      <button class="lnk" type="button" aria-pressed={c.showBcc} onclick={() => c.toggleBcc()}>{tr("Bcc", "Cco")}</button>
+      <span class="lbl-f">{t("compose.forward.to")}</span>
+      <RecipientChips label={t("compose.forward.to")} id="to" bind:input={c.toEl} bind:value={c.draft.to} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} disabled={c.sending} />
+      <button class="lnk" type="button" aria-pressed={c.showBcc} onclick={() => c.toggleBcc()}>{t("compose.bcc")}</button>
     </div>
     {#if c.showCc}
       <div class="rl">
@@ -108,13 +108,13 @@
     {/if}
     {#if c.showBcc}
       <div class="rl">
-        <span class="lbl-f">{tr("Bcc", "Cco")}</span>
-        <RecipientChips label={tr("Bcc", "Cco")} id="bcc" bind:value={c.draft.bcc} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} disabled={c.sending} />
+        <span class="lbl-f">{t("compose.bcc")}</span>
+        <RecipientChips label={t("compose.bcc")} id="bcc" bind:value={c.draft.bcc} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} disabled={c.sending} />
       </div>
     {/if}
 
     {#if c.editorReady}
-      <RichTextEditor flush hideQuote showToolbar={showFormat} content={c.initialContent} label={tr("Message body", "Cuerpo del mensaje")} disabled={c.sending} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)} />
+      <RichTextEditor flush hideQuote showToolbar={showFormat} content={c.initialContent} label={t("compose.bodyLabel")} disabled={c.sending} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)} />
     {:else}
       <div class="body-loading" aria-busy="true"></div>
     {/if}
@@ -122,13 +122,13 @@
     <ComposerNotices {c} inline />
 
     {#if original}
-      <section class="orig" aria-label={tr("Original message", "Mensaje original")}>
-        <div class="divider"><span>{tr(`Original message from ${original.sender}`, `Mensaje original de ${original.sender}`)}</span></div>
+      <section class="orig" aria-label={t("compose.inline.originalRegion")}>
+        <div class="divider"><span>{t("compose.inline.originalFrom", { sender: original.sender })}</span></div>
         <div class="orig-meta">{original.date}{original.subject ? ` · ${original.subject}` : ""}</div>
         {#if showOriginal}
           <div class="orig-full">
             {#if original.html}
-              <MessageFrame html={original.html} title={tr(`Original message: ${original.subject}`, `Mensaje original: ${original.subject}`)} />
+              <MessageFrame html={original.html} title={t("compose.inline.originalTitle", { subject: original.subject })} />
             {:else}
               <pre class="orig-text">{original.text}</pre>
             {/if}
@@ -136,7 +136,7 @@
         {:else}
           <div class="clamp">{original.text}</div>
         {/if}
-        <button class="lnk" type="button" aria-expanded={showOriginal} onclick={() => (showOriginal = !showOriginal)}>{showOriginal ? tr("Show less", "Mostrar menos") : tr("Show all", "Mostrar todo")}</button>
+        <button class="lnk" type="button" aria-expanded={showOriginal} onclick={() => (showOriginal = !showOriginal)}>{showOriginal ? t("common.showLess") : t("compose.inline.showAll")}</button>
       </section>
     {/if}
 

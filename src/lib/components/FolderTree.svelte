@@ -1,6 +1,6 @@
 <script lang="ts">
   import { folderLabel, folderRole, type FolderNode } from "#lib/format";
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { createTypeahead, isTypeaheadKey } from "#lib/popup";
   import type { Folder } from "#lib/types";
   import type { Location } from "../stores/ui.svelte";
@@ -147,7 +147,7 @@
               type="button"
               class="twisty"
               tabindex="-1"
-              aria-label={isOpen ? tr(`Collapse ${label}`, `Contraer ${label}`) : tr(`Expand ${label}`, `Expandir ${label}`)}
+              aria-label={isOpen ? t("folderTree.collapse", { label }) : t("folderTree.expand", { label })}
               onclick={() => toggle(node, !isOpen)}
             >
               <Icon name={isOpen ? "chevronDown" : "chevronRight"} size={12} />
@@ -169,7 +169,7 @@
             <Icon name={(role && ROLE_ICONS[role]) || "folder"} size={15} />
             <span class="name" title={node.folder?.path ?? node.key}>{label}</span>
             {#if node.folder && unseen?.(node.folder.path)}
-              <span class="badge num" aria-label={tr(`${unseen(node.folder.path)} unread`, `${unseen(node.folder.path)} sin leer`)}>{unseen(node.folder.path)}</span>
+              <span class="badge num" aria-label={t("common.unreadCount", { count: unseen(node.folder.path) })}>{unseen(node.folder.path)}</span>
             {/if}
           </button>
           {#if node.folder && onoptions}
@@ -177,7 +177,7 @@
               type="button"
               class="options"
               tabindex="-1"
-              aria-label={tr(`Folder options for ${label}`, `Opciones de la carpeta ${label}`)}
+              aria-label={t("folderTree.optionsFor", { label })}
               aria-haspopup="menu"
               onclick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
@@ -195,7 +195,7 @@
     {/each}
 {/snippet}
 
-<ul bind:this={root} role="tree" class="tree" aria-label={tr("Folders", "Carpetas")} {onfocusin} {onkeydown}>
+<ul bind:this={root} role="tree" class="tree" aria-label={t("folderTree.folders")} {onfocusin} {onkeydown}>
   {@render level(nodes, 0)}
 </ul>
 
