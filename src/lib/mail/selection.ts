@@ -106,11 +106,11 @@ export function openMenu(s: MailStore, at: { x: number; y: number } | null, key:
   s.cursorKey = key;
   if (!isActionable(s.find(key))) return; // display-only until the server list replaces it
   s.loadMissingFolders();
-  s.menu = { at, rows: actionRows(key, s.selected) };
+  s.ui.menu = { at, rows: actionRows(key, s.selected) };
 }
 
 export function closeMenu(s: MailStore) {
-  s.menu = null;
+  s.ui.menu = null;
 }
 
 /** The keyboard "Move to…": on the selection when there is one (as every keyboard action), else on the cursor row. */

@@ -189,7 +189,7 @@ export async function removeAccount(s: MailStore, accountId: string) {
   s.syncTaskbarBadge();
   delete s.expanded[accountId];
   dropDetailsWhere(s, (ref) => ref.accountId === accountId);
-  if (s.compose?.accountId === accountId) s.compose = null;
+  s.composer.discardFor(accountId);
   delete s.signatureDefaults[accountId];
   delete s.signatureReplyDefaults[accountId];
   if (s.unified) {
@@ -275,22 +275,18 @@ export async function markFolderRead(s: MailStore, accountId: string, folder: st
 // ---------- Special folders ----------
 
 export function openSpecialFolders(s: MailStore, accountId: string, focus: SpecialRole | null = null) {
-  closeSpecialFolders(s, false);
-  s.specialDialog = { accountId, focus, asking: false, resolve: null };
+  s.ui.openSpecialDialog({ accountId, focus, asking: false, resolve: null });
 }
 
 /** Asks which folder is `role`; true once the user saved a choice, false when cancelled. */
 export function askForRole(s: MailStore, accountId: string, role: SpecialRole): Promise<boolean> {
-  closeSpecialFolders(s, false);
   return new Promise((resolve) => {
-    s.specialDialog = { accountId, focus: role, asking: true, resolve };
+    s.ui.openSpecialDialog({ accountId, focus: role, asking: true, resolve });
   });
 }
 
 export function closeSpecialFolders(s: MailStore, saved: boolean) {
-  const dialog = s.specialDialog;
-  s.specialDialog = null;
-  dialog?.resolve?.(saved);
+  s.ui.closeSpecialDialog(saved);
 }
 
 /** Saves an account's manual special-folder mapping and refreshes its folders (their roles change). */

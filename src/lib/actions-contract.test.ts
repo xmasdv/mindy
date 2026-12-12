@@ -153,10 +153,10 @@ describe("the context menu is explicit state", () => {
   it("the keyboard request opens it anchored to the cursor row (no coordinates), the pointer with its position", () => {
     mail.cursorKey = mail.messages[1].id;
     mail.requestMoveMenu();
-    expect(mail.menu).toEqual({ at: null, rows: [mail.messages[1].id] });
+    expect(mail.ui.menu).toEqual({ at: null, rows: [mail.messages[1].id] });
     mail.closeMenu();
     mail.openMenu({ x: 4, y: 9 }, mail.messages[0].id);
-    expect(mail.menu).toEqual({ at: { x: 4, y: 9 }, rows: [mail.messages[0].id] });
+    expect(mail.ui.menu).toEqual({ at: { x: 4, y: 9 }, rows: [mail.messages[0].id] });
   });
 
   it("the keyboard request opens on the selection, with no cursor or with the cursor on another row", () => {
@@ -164,20 +164,20 @@ describe("the context menu is explicit state", () => {
     select(mail, ids.slice(1));
     mail.cursorKey = null;
     mail.requestMoveMenu();
-    expect(mail.menu).toEqual({ at: null, rows: ids.slice(1) });
+    expect(mail.ui.menu).toEqual({ at: null, rows: ids.slice(1) });
     mail.closeMenu();
     mail.cursorKey = ids[0];
     mail.requestMoveMenu();
-    expect(mail.menu?.rows).toEqual(ids.slice(1));
+    expect(mail.ui.menu?.rows).toEqual(ids.slice(1));
   });
 
   it("acts on the selection when the row is part of it, and never opens on a row that is not live", () => {
     select(mail, mail.messages.map((m) => m.id));
     mail.openMenu(null, mail.messages[0].id);
-    expect(mail.menu?.rows).toEqual(mail.messages.map((m) => m.id));
+    expect(mail.ui.menu?.rows).toEqual(mail.messages.map((m) => m.id));
     mail.closeMenu();
     mail.messages = [cachedRow("a", "INBOX", 1, 5)];
     mail.openMenu(null, mail.messages[0].id);
-    expect(mail.menu).toBeNull();
+    expect(mail.ui.menu).toBeNull();
   });
 });

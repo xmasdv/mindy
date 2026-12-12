@@ -192,7 +192,7 @@
     {#if error}<div class="alert" role="alert">{error}</div>{/if}
     <SectionHeader title={tr("Your accounts", "Tus cuentas")}>
       {#snippet actions()}
-        <button class="btn quiet" type="button" onclick={() => (mail.addAccountOpen = true)}><Icon name="plus" size={14} /> {tr("Add account", "Agregar cuenta")}</button>
+        <button class="btn quiet" type="button" onclick={() => mail.ui.openAddAccount()}><Icon name="plus" size={14} /> {tr("Add account", "Agregar cuenta")}</button>
       {/snippet}
     </SectionHeader>
     {#if mail.accounts.length}

@@ -59,10 +59,10 @@ export function closeReader(s: MailStore) {
 
 /** Opens a message; `key` is its row id. Display-only rows (no generation, or header-index) are never opened. */
 export async function open(s: MailStore, key: string) {
-  if (s.compose && s.composeInline) {
+  if (s.composer.inlineOpen) {
     // An inline reply belongs to the open message: keep it, or save it before moving on.
     if (key === s.openKey) return;
-    if (s.inlineCloser && !(await s.inlineCloser())) return;
+    if (!(await s.composer.closeInline())) return;
   }
   const summary = s.find(key);
   if (!isActionable(summary)) return;

@@ -35,8 +35,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   core.invoke.mockClear();
   resetStore(mail);
-  mail.unsent = [];
-  mail.compose = null;
+  mail.composer.reset();
   takeHandoff();
   toasts.items.splice(0);
   send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
@@ -91,7 +90,7 @@ describe("quit with pending sends", () => {
     await finishAndQuit();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await pending.result.catch(() => {});
-    expect(mail.compose).toMatchObject({ subject: "Hi" });
+    expect(mail.composer.draft).toMatchObject({ subject: "Hi" });
     expect(takeHandoff()).toMatchObject({ uncertain: true });
     expect(core.invoke).not.toHaveBeenCalledWith("quit_app");
   });

@@ -300,7 +300,7 @@ describe("cached rows never lend their selection, reader or recovery state to li
     vi.spyOn(api, "folderStatus").mockResolvedValue([]);
     mail.unified = false;
     mail.folders = { a: [], b: [] };
-    mail.compose = null;
+    mail.composer.reset();
   });
 
   it("does not transfer a cached selection across UIDVALIDITY", async () => {
@@ -322,7 +322,7 @@ describe("cached rows never lend their selection, reader or recovery state to li
     expect([...mail.selected]).toEqual([]);
     expect(mail.selectionAnchor).toBeNull();
     expect(mail.cursorKey).toBeNull();
-    expect(mail.dragRows).toEqual([]);
+    expect(mail.ui.dragRows).toEqual([]);
 
     // Nothing selected, so a batch action reaches no message.
     const del = vi.spyOn(api, "deleteMessages").mockResolvedValue(null);
@@ -373,7 +373,7 @@ describe("cached rows never lend their selection, reader or recovery state to li
     expect(mail.openKey).toBeNull();
     expect(mail.detail).toBeNull();
     for (const mode of ["reply", "replyAll", "forward"] as const) mail.startCompose(mode);
-    expect(mail.compose).toBeNull();
+    expect(mail.composer.draft).toBeNull();
     await mail.showRemoteImages();
     await mail.trustSender("ana@example.com");
     expect(getMessage).not.toHaveBeenCalled();

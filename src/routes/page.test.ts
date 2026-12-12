@@ -55,12 +55,12 @@ describe("the page owns the one permanent-delete confirmation", () => {
     await mail.requestDelete();
     const dialog = await screen.findByRole("alertdialog", { name: "Delete permanently?", hidden: true });
     await user.keyboard("{Control>}n{/Control}");
-    expect(mail.compose).toBeNull();
-    expect(mail.addAccountOpen).toBe(false);
+    expect(mail.composer.draft).toBeNull();
+    expect(mail.ui.addAccountOpen).toBe(false);
     await user.click(within(dialog).getByRole("button", { name: "Cancel", hidden: true }));
     await tick();
     expect(modals.open).toBe(false);
     await user.keyboard("{Control>}n{/Control}");
-    expect(mail.compose?.mode).toBe("new");
+    expect(mail.composer.draft?.mode).toBe("new");
   });
 });

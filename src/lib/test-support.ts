@@ -50,14 +50,14 @@ export function typedError(kind: AppErrorKind, message = "", detail?: string): E
 export function resetStore(mail: import("./store.svelte").MailStore) {
   mail.cancelPointerMove();
   mail.closeReader();
-  mail.closeCompose();
+  mail.composer.reset();
   mail.messages = [];
   mail.total = 0;
   mail.selected = new SvelteSet<string>();
   mail.selectionAnchor = null;
   mail.cursorKey = null;
-  mail.menu = null;
-  mail.pending = null;
+  mail.ui.menu = null;
+  mail.ui.pending = null;
   mail.quickFilter = "all";
   mail.searchActive = false;
   mail.searchQuery = "";

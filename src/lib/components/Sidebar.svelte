@@ -298,7 +298,7 @@
   </div>
 
   <div class="foot">
-    <button type="button" class="add" onclick={() => (mail.addAccountOpen = true)}>
+    <button type="button" class="add" onclick={() => mail.ui.openAddAccount()}>
       <Icon name="plus" size={15} /> {tr("Add account", "Agregar cuenta")}
     </button>
     <button

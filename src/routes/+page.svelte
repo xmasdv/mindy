@@ -117,7 +117,7 @@
   function onkeydown(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
     // Every dialog is a Modal, which owns the open-modal state; an inline reply is not one but still owns the keyboard.
-    const modalOpen = modals.open || !!mail.compose;
+    const modalOpen = modals.open || !!mail.composer.draft;
     const target = event.target as HTMLElement | null;
     const typing = isEditable(target);
     const match = matchShortcut(event, { typing, modalOpen }, keyboard.preset);
@@ -254,8 +254,8 @@
   </div>
 {/if}
 
-{#if mail.addAccountOpen}
-  <AddAccountDialog onclose={() => (mail.addAccountOpen = false)} />
+{#if mail.ui.addAccountOpen}
+  <AddAccountDialog onclose={() => mail.ui.closeAddAccount()} />
 {/if}
 
 {#if ui.settingsOpen}
@@ -272,15 +272,15 @@
   <ShortcutsDialog onclose={() => (ui.shortcutsOpen = false)} />
 {/if}
 
-{#if mail.compose}
-  {#key mail.compose}
-    <Composer draft={mail.compose} />
+{#if mail.composer.draft}
+  {#key mail.composer.draft}
+    <Composer draft={mail.composer.draft} />
   {/key}
 {/if}
 
-{#if mail.specialDialog}
-  {#key mail.specialDialog}
-    <SpecialFoldersDialog accountId={mail.specialDialog.accountId} focus={mail.specialDialog.focus} asking={mail.specialDialog.asking} onclose={(saved) => mail.closeSpecialFolders(saved)} />
+{#if mail.ui.specialDialog}
+  {#key mail.ui.specialDialog}
+    <SpecialFoldersDialog accountId={mail.ui.specialDialog.accountId} focus={mail.ui.specialDialog.focus} asking={mail.ui.specialDialog.asking} onclose={(saved) => mail.closeSpecialFolders(saved)} />
   {/key}
 {/if}
 
