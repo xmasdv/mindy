@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- With several messages selected and none open, Delete (and the other keyboard actions: read, star, archive, move) did nothing; they now act on the whole selection.
+
 ## [1.0.0] - 2026-12-12
 
 First stable release.

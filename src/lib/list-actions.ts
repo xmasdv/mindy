@@ -28,6 +28,15 @@ export function actionRows(clicked: string, selected: ReadonlySet<string>): stri
   return selected.has(clicked) ? [...selected] : [clicked];
 }
 
+/**
+ * The rows a keyboard shortcut acts on: the whole selection when there is one (wherever the cursor is,
+ * or with no cursor at all), otherwise the cursor row.
+ */
+export function keyboardRows(cursor: string | null, selected: ReadonlySet<string>): string[] {
+  if (selected.size) return [...selected];
+  return cursor === null ? [] : [cursor];
+}
+
 /** Whether deleting these folders' messages is permanent (the Trash itself). */
 export function deleteNeedsConfirm(roles: (string | null | undefined)[]): boolean {
   return roles.some((role) => role === "trash");

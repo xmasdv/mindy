@@ -97,6 +97,9 @@ export function closeMenu(s: MailStore) {
 }
 
 /** Ctrl+Shift+V: the context menu on the cursor row, anchored to that row. */
+/** The keyboard "Move to…": on the selection when there is one (as every keyboard action), else on the cursor row. */
 export function requestMoveMenu(s: MailStore) {
-  if (s.cursorKey !== null) openMenu(s, null, s.cursorKey);
+  const cursor = s.cursorKey;
+  const anchor = s.selected.size ? (cursor !== null && s.selected.has(cursor) ? cursor : [...s.selected][0]) : cursor;
+  if (anchor !== null) openMenu(s, null, anchor);
 }
