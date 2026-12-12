@@ -24,7 +24,11 @@
           <input type="radio" name="theme" value={o.value} checked={theme.pref === o.value} onchange={() => theme.set(o.value)} />
           <span class="sw" aria-hidden="true">
             {#each o.swatches as s (s.palette)}
-              <span class="half" data-theme={s.scheme} data-palette={s.palette}><i></i></span>
+              <!-- A miniature window in the theme's own tokens: sidebar, content with text lines, primary action. -->
+              <span class="half" data-theme={s.scheme} data-palette={s.palette}>
+                <span class="mini-side"></span>
+                <span class="mini-content"><b></b><b class="short"></b><i></i></span>
+              </span>
             {/each}
           </span>
           <span class="name">{o.label}</span>
@@ -90,15 +94,39 @@
   }
   .half {
     flex: 1;
-    position: relative;
-    background: var(--surface-base);
+    display: flex;
+    min-width: 0;
+    background: var(--canvas-content);
   }
-  .half i {
+  .mini-side {
+    flex: none;
+    width: 30%;
+    background: var(--canvas-app);
+    border-right: 1px solid var(--border-subtle);
+  }
+  .mini-content {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 6px 5px;
+  }
+  .mini-content b {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--text-secondary);
+    opacity: 0.55;
+  }
+  .mini-content b.short {
+    width: 60%;
+  }
+  .mini-content i {
     position: absolute;
-    right: 6px;
-    bottom: 6px;
-    width: 16px;
-    height: 8px;
+    right: 5px;
+    bottom: 5px;
+    width: 14px;
+    height: 7px;
     border-radius: 2px;
     background: var(--action-primary);
   }

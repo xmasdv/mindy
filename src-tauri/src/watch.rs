@@ -12,9 +12,9 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::drafts::Stream;
 use crate::error::{AppError, AppResult, NetCause};
 use crate::imap;
+use crate::imap::Stream;
 use crate::logging::Stage;
 use crate::model::Account;
 use crate::notifications::{self, NewMessage, NotificationSettings};

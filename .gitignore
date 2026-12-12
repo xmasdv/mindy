@@ -43,3 +43,5 @@ Desktop.ini
 /.backup/
 /.engram/
 /build-env.cmd
+/playwright-report/
+/blob-report/
