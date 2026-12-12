@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- With no message open, the reader's top edge now works as a title bar (drag, double-click to maximize), and its keyboard hints keep a margin and wrap as whole shortcuts.
+- In a narrow window the reader toolbar no longer slides under the window controls: Reply all, Forward and Archive move into More actions.
+
 ## [1.0.0] - 2026-12-12
 
 First stable release.
