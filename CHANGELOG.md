@@ -16,10 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Split the IMAP engine into focused modules, made all session helpers generic over `imap::Stream`, and avoided selecting a folder twice when reporting spam.
 - Settings sections share one heading style with their actions beside it, the Keyboard row includes its “Press ? to see the active list” help, Optimize signatures says what it does, and Accounts, Appearance and About have fitting icons.
-
-### Changed
-
 - Settings no longer repeats itself: checking for updates lives only under Updates (About shows the version), remote images only under Privacy and security (with a labelled count), and the per-account mail check is one titled group named by account. The delay for marking as read appears only with “After a delay”.
 
 ### Changed
