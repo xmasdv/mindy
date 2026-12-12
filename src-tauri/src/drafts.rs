@@ -4,10 +4,9 @@
 
 use async_imap::Session;
 use serde::Serialize;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::error::{AppError, AppResult, Capability, NetCause, invalid};
-use crate::imap::{self, MoveError, quote};
+use crate::imap::{self, MoveError, Stream, quote};
 use crate::model::{Address, DraftRef, MessageDetail, SpecialRole, same_mailbox};
 use crate::smtp::IDENTITY_HEADER;
 
@@ -31,9 +30,6 @@ pub struct DraftDetail {
     pub in_reply_to: Option<String>,
     pub identity_id: Option<String>,
 }
-
-pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug {}
-impl<T: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug> Stream for T {}
 
 /// The Drafts folder, from the one shared resolver (manual mapping >
 /// SPECIAL-USE > name such as "Borradores"). A folder the user mapped to

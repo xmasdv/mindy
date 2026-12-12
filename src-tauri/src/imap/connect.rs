@@ -1,0 +1,106 @@
+//! IMAP connection setup, TLS wrapping, keepalive and authentication.
+
+use async_imap::{Authenticator, Client};
+use tokio::net::TcpStream;
+use tokio_rustls::client::TlsStream;
+
+use super::{Credential, ImapSession};
+use crate::error::{AppError, AppResult, NetCause};
+use crate::model::{Account, Security};
+
+struct XOAuth2(String);
+
+impl Authenticator for XOAuth2 {
+    type Response = String;
+    fn process(&mut self, _challenge: &[u8]) -> String {
+        self.0.clone()
+    }
+}
+
+async fn tls_wrap(host: &str, tcp: TcpStream) -> AppResult<TlsStream<TcpStream>> {
+    let name = rustls::pki_types::ServerName::try_from(host.to_owned()).map_err(|_| {
+        AppError::rejected(
+            invalid::SERVER_NAME_INVALID,
+            format!("Invalid server name: {host}"),
+        )
+    })?;
+    crate::tls::connector()
+        .connect(name, tcp)
+        .await
+        .map_err(|e| {
+            // A handshake that fails for want of a network keeps that cause; anything else is TLS.
+            let cause = match NetCause::of_io(e.kind()) {
+                NetCause::Other => NetCause::Tls,
+                network => network,
+            };
+            AppError::network(cause, format!("TLS with {host} failed: {e}"))
+        })
+}
+
+/// Asks the OS to probe idle connections so a silently dropped link (sleep,
+/// NAT timeout) is noticed instead of waiting forever. Best effort.
+fn enable_keepalive(tcp: &TcpStream) {
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(std::time::Duration::from_secs(60))
+        .with_interval(std::time::Duration::from_secs(30));
+    let _ = socket2::SockRef::from(tcp).set_tcp_keepalive(&keepalive);
+}
+
+/// Opens an authenticated IMAP session for an account.
+pub async fn connect(account: &Account, credential: &Credential) -> AppResult<ImapSession> {
+    let host = account.imap.host.as_str();
+    let tcp = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        TcpStream::connect((host, account.imap.port)),
+    )
+    .await
+    .map_err(|_| AppError::network(NetCause::NoAnswer, format!("{host} did not answer")))??;
+    enable_keepalive(&tcp);
+
+    let stream = match account.imap.security {
+        Security::Tls => tls_wrap(host, tcp).await?,
+        Security::StartTls => {
+            let mut plain = Client::new(tcp);
+            plain.read_response().await?.ok_or_else(AppError::closed)?;
+            plain.run_command_and_check_ok("STARTTLS", None).await?;
+            tls_wrap(host, plain.into_inner()).await?
+        }
+    };
+
+    let mut client = Client::new(stream);
+    // The greeting arrives once per connection: right after the TLS handshake
+    // for implicit TLS, but before STARTTLS (already read above) otherwise. A
+    // server never sends a second one after the upgrade, so waiting for it
+    // would hang until the connect limit.
+    if greeting_follows_handshake(&account.imap.security) {
+        client.read_response().await?.ok_or_else(AppError::closed)?;
+    }
+
+    let session = match credential {
+        Credential::Password(password) => client
+            .login(&account.username, password)
+            .await
+            .map_err(|(e, _)| AppError::Auth(error_text(e)))?,
+        Credential::Bearer(token) => client
+            .authenticate(
+                "XOAUTH2",
+                XOAuth2(crate::oauth::xoauth2_response(&account.username, token)),
+            )
+            .await
+            .map_err(|(e, _)| AppError::Auth(error_text(e)))?,
+    };
+    Ok(session)
+}
+
+/// Whether the server's greeting is still unread once TLS is up: yes for
+/// implicit TLS, no after STARTTLS (the greeting came before the upgrade).
+pub(super) fn greeting_follows_handshake(security: &Security) -> bool {
+    matches!(security, Security::Tls)
+}
+
+fn error_text(err: async_imap::error::Error) -> String {
+    match err {
+        async_imap::error::Error::No(m) | async_imap::error::Error::Bad(m) => m,
+        other => other.to_string(),
+    }
+}

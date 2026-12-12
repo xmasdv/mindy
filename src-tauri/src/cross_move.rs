@@ -14,9 +14,9 @@ use async_imap::types::Flag;
 use futures::TryStreamExt;
 use serde::Serialize;
 
-use crate::drafts::{Stream, append_message};
+use crate::drafts::append_message;
 use crate::error::{AppError, AppResult, Cause, ErrorKind, detail, not_found};
-use crate::imap::{MoveError, remove_exact, select_bound};
+use crate::imap::{MoveError, Stream, remove_exact, select_bound};
 use crate::message_ref::FolderRef;
 
 /// Largest message copied between accounts (it is held in memory).

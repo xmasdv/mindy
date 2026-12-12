@@ -13,10 +13,10 @@ use std::sync::{Arc, Mutex};
 use async_imap::Session;
 use serde::{Deserialize, Serialize};
 
-use crate::drafts::Stream;
 use crate::error::invalid as invalid_code;
 use crate::error::{AppError, AppResult, Cause};
 use crate::imap;
+use crate::imap::Stream;
 use crate::message_ref::FolderRef;
 use crate::model::{Address, MessageFlag, SpecialRole};
 use crate::notifications::NewMessage;
