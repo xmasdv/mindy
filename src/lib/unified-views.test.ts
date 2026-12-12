@@ -45,7 +45,7 @@ describe("unified views", () => {
 
   it("leaves the unified views when a folder is selected", async () => {
     vi.spyOn(api, "searchUnified").mockResolvedValue(page());
-    vi.spyOn(api, "listMessages").mockResolvedValue({ folder: "INBOX", total: 0, page: 0, pageSize: 50, messages: [] });
+    vi.spyOn(api, "listMessages").mockResolvedValue({ folder: "INBOX", total: 0, page: 0, pageSize: 50, uidValidity: null, messages: [] });
     await mail.selectUnified("unseen");
     await mail.selectFolder("a", "INBOX");
     expect(mail.unified).toBe(false);

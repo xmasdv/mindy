@@ -18,7 +18,7 @@ import {
   seedFromMessage,
   targetFolders,
 } from "./rules";
-import type { ApplyRuleResult, Folder, MessagePage, Rule, RuleList } from "./types";
+import type { ApplyRuleResult, Folder, FolderRole, MessagePage, Rule, RuleList } from "./types";
 
 const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
 vi.mock("#lib/locale.svelte", () => ({
@@ -26,7 +26,7 @@ vi.mock("#lib/locale.svelte", () => ({
   currentLocale: () => locale.value,
 }));
 
-const folder = (path: string, role: string | null = null, selectable = true): Folder => ({ path, name: path, role, delimiter: "/", selectable });
+const folder = (path: string, role: FolderRole | null = null, selectable = true): Folder => ({ path, name: path, role, delimiter: "/", selectable });
 
 describe("create rule dialog prefill", () => {
   beforeEach(() => (locale.value = "en"));

@@ -312,20 +312,32 @@ enum WatchState {
     Error(String),
 }
 
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) enum WatcherState {
+    Connected,
+    Idle,
+    Error,
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct StatusEvent {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "WatcherStatusEvent"))]
+pub(crate) struct StatusEvent {
     account_id: String,
-    state: &'static str,
+    state: WatcherState,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     error: Option<String>,
 }
 
 fn emit_status(app: &AppHandle, account_id: &str, state: WatchState) {
     let (state, error) = match state {
-        WatchState::Connected => ("connected", None),
-        WatchState::Idle => ("idle", None),
-        WatchState::Error(e) => ("error", Some(e)),
+        WatchState::Connected => (WatcherState::Connected, None),
+        WatchState::Idle => (WatcherState::Idle, None),
+        WatchState::Error(e) => (WatcherState::Error, Some(e)),
     };
     let status = StatusEvent {
         account_id: account_id.to_string(),
@@ -339,13 +351,16 @@ fn emit_status(app: &AppHandle, account_id: &str, state: WatchState) {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct NewMailEvent {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct NewMailEvent {
     account_id: String,
 }
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct ChangedEvent {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "MailChangedEvent"))]
+pub(crate) struct ChangedEvent {
     account_id: String,
     folder: String,
 }

@@ -75,6 +75,7 @@ impl Prepared {
 /// Why an image could not be used: the interface words each `kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum ImageFailureKind {
     /// Not a PNG, JPEG, GIF or WebP image (`detail`: the declared media type, when that was the problem).
     NotSupported,
@@ -217,6 +218,8 @@ fn encode(image: &DynamicImage, source: Kind) -> image::ImageResult<(Kind, Vec<u
 /// An image picked from disk, as a `data:` URI the editor can insert.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "SignatureImage"))]
 pub struct LocalImage {
     pub src: String,
     pub width: u32,
@@ -265,10 +268,12 @@ pub fn local_image(path: &Path) -> AppResult<LocalImage> {
 /// An image that could not be embedded. `url` never has credentials, query or
 /// fragment; `kind` and `detail` are codes the interface words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ImageFailure {
     pub url: String,
     pub kind: ImageFailureKind,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub detail: Option<String>,
 }
 
@@ -317,6 +322,7 @@ pub struct ImageReport {
 
 /// An image whose `src` the backend changed (remote embedded, or re-encoded).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ImageReplacement {
     pub src: String,
     pub replacement: String,

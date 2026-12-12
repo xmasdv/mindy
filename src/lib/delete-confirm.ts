@@ -2,8 +2,10 @@
 // backend actually did. Nothing here touches the DOM or the store. (The backend
 // refusing to delete for good, or a stale folder, are typed errors: see `errorKind`.)
 
+import type { DeleteOutcome } from "./types";
+
 /** What the backend did: moved to Trash, or removed for good. */
-export type DeleteOutcome = "trashed" | "deleted";
+export type { DeleteOutcome };
 
 /** Deleting inside the (resolved) Trash is permanent; Shift+Delete elsewhere is not supported. */
 export function needsPermanentConfirm(roles: (string | null | undefined)[]): boolean {

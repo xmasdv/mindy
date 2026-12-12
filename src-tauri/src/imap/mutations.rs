@@ -226,6 +226,7 @@ pub async fn remove_exact<S: Stream>(
 /// What a delete really did, so the interface can say so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum DeleteOutcome {
     /// Moved to the Trash folder.
     Trashed,

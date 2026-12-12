@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 /// A folder at one UIDVALIDITY generation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FolderRef {
     pub account_id: String,
     pub folder: String,
@@ -22,6 +23,7 @@ pub struct FolderRef {
 /// One message: a UID inside a folder generation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MessageRef {
     pub account_id: String,
     pub folder: String,

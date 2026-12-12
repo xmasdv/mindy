@@ -35,6 +35,8 @@ pub const APPLY_NOW_LIMIT: usize = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "RuleField"))]
 pub enum Field {
     From,
     To,
@@ -48,6 +50,8 @@ pub enum Field {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "RuleOp"))]
 pub enum Op {
     Contains,
     Equals,
@@ -55,12 +59,16 @@ pub enum Op {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "RuleMatch"))]
 pub enum MatchMode {
     All,
     Any,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "RuleCondition"))]
 pub struct Condition {
     pub field: Field,
     pub op: Op,
@@ -69,6 +77,8 @@ pub struct Condition {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "RuleAction"))]
 pub enum Action {
     Move { folder: String },
     MarkRead,
@@ -82,6 +92,7 @@ fn enabled_by_default() -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Rule {
     #[serde(default)]
     pub id: String,
@@ -260,6 +271,8 @@ pub fn validate(rule: &Rule) -> AppResult<Rule> {
 /// What went wrong in a rule run or with a rule in the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "RuleProblemKind"))]
 pub enum ProblemKind {
     /// A flag could not be set (`detail` = the flag).
     SetFlag,
@@ -289,11 +302,15 @@ pub enum ProblemKind {
 /// server or network failure caused it, that failure's kind and code. The
 /// interface words it (`src/lib/errors.ts`); no sentence travels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "RuleProblem"))]
 pub struct Problem {
     pub kind: ProblemKind,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub cause: Option<Cause>,
 }
 
@@ -343,6 +360,7 @@ impl std::fmt::Display for Problem {
 /// It stays in the file untouched (until the user deletes or fixes it).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct InvalidRule {
     pub id: String,
     pub account_id: String,
@@ -353,6 +371,7 @@ pub struct InvalidRule {
 /// An account's rules as listed to the user: the usable ones in running order
 /// and the ones that are skipped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct RuleList {
     pub rules: Vec<Rule>,
     pub invalid: Vec<InvalidRule>,
@@ -936,6 +955,8 @@ pub async fn apply_new<S: Stream>(
 /// The result of running one rule on the current INBOX.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ApplyRuleResult"))]
 pub struct ApplyResult {
     /// Messages that matched the rule.
     pub matched: u32,

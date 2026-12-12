@@ -28,6 +28,7 @@ const MAX_IMAGE_TAG_BYTES: usize = 4 * 1024 * 1024;
 
 /// A named HTML signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Signature {
     /// Empty when creating; the store assigns one.
     #[serde(default)]
@@ -39,6 +40,8 @@ pub struct Signature {
 /// Everything in `signatures.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "SignaturesData"))]
 pub struct Signatures {
     pub signatures: Vec<Signature>,
     /// Default signature id by account id.
@@ -88,6 +91,7 @@ struct RawSignatures {
 /// Result of optimizing every saved signature.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct OptimizeSummary {
     /// Signatures whose HTML changed.
     pub updated: usize,
@@ -100,11 +104,13 @@ pub struct OptimizeSummary {
 
 /// An image of a saved signature that could not be embedded, by signature name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SignatureImageFailure {
     pub signature: String,
     pub url: String,
     pub kind: ImageFailureKind,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub detail: Option<String>,
 }
 

@@ -14,6 +14,8 @@ use crate::model::SpecialRole;
 /// Stable error codes shared with `AppErrorKind` in `src/lib/errors.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "BackendErrorKind"))]
 pub enum ErrorKind {
     /// The folder's UIDVALIDITY no longer matches the ref; nothing changed.
     StaleFolder,
@@ -209,9 +211,12 @@ impl Capability {
 /// A failure carried as data inside a result (one move of a batch, one step of
 /// a rule run): the error kind and an optional code, never a sentence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "BackendErrorReason"))]
 pub struct Cause {
     pub kind: ErrorKind,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub detail: Option<String>,
 }
 

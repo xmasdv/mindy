@@ -64,7 +64,7 @@ describe("signature sheet", () => {
     vi.spyOn(api, "pickSignatureImage").mockResolvedValue(IMAGE);
     const remote = "https://cdn.example/logo.png";
     const save = vi.spyOn(api, "saveSignature")
-      .mockResolvedValueOnce({ ...sig, html: `<p>Ana</p><img src="${remote}">`, imageFailures: [{ url: remote, kind: "unreadable" }] })
+      .mockResolvedValueOnce({ ...sig, html: `<p>Ana</p><img src="${remote}">`, imageFailures: [{ url: remote, kind: "unreadable" }], replacements: [] })
       .mockImplementation(async (s) => ({ ...s }) as SavedSignature);
     const { user, dialog } = await openSheet();
     await user.click(within(dialog).getByRole("button", { name: "Insert image", hidden: true }));
