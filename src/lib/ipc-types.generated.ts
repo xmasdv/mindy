@@ -12,50 +12,237 @@ export type AuthMethod = "password" | "google-oauth";
 export type FolderRole = "inbox" | "sent" | "drafts" | "trash" | "junk" | "archive" | "all" | "flagged";
 export type SpecialFolders = { trash?: string, junk?: string, drafts?: string, sent?: string, archive?: string, };
 export type SpecialFoldersInfo = { mapping: SpecialFolders, detected: SpecialFolders, };
-export type Account = { id: string, displayName: string, email: string, username: string, imap: ServerConfig, smtp: ServerConfig, auth: AuthMethod, checkMinutes?: number | null, specialFolders?: SpecialFolders, credentialVersion?: number, authservId?: string | null, };
+export type Account = { id: string, displayName: string, email: string, 
+/**
+ * Login name for IMAP and SMTP; usually the email address.
+ */
+username: string, imap: ServerConfig, smtp: ServerConfig, auth: AuthMethod, 
+/**
+ * Minutes between new-mail checks (one of [`CHECK_CHOICES`]). `None` is
+ * the automatic mode: a live IDLE connection. User-entered setting.
+ */
+checkMinutes?: number | null, 
+/**
+ * Folders the user picked by hand for the special roles. Absent roles are
+ * detected automatically. Older `accounts.json` files have no such field.
+ */
+specialFolders?: SpecialFolders, 
+/**
+ * Which keychain entry holds the account's secret: 0 is the legacy entry
+ * named by the account id; n > 0 is `<id>#v<n>`. A password change
+ * writes the next version before the settings point at it.
+ */
+credentialVersion?: number, 
+/**
+ * The authserv-id under which this account's mail server writes its
+ * `Authentication-Results` header. Learned from new INBOX mail the watcher sees, never guessed per
+ * message (see `trusted::AuthservLearner`); until it is known no sender counts
+ * as verified. Reset when the servers change.
+ */
+authservId?: string | null, };
 export type NewPasswordAccount = { displayName: string, email: string, username: string | null, password: string, imap: ServerConfig, smtp: ServerConfig, };
 export type AccountUpdateInput = { id: string, displayName: string, username: string, password: string | null, imap: ServerConfig, smtp: ServerConfig, };
 export type Identity = { id: string, displayName: string, email: string, replyTo: string | null, };
 export type DiscoverSource = "builtin" | "autoconfig" | "guess";
 export type DiscoveredSettings = { source: DiscoverSource, imap: ServerConfig, smtp: ServerConfig, username: string, };
-export type Folder = { path: string, name: string, delimiter: string | null, role: FolderRole | null, selectable: boolean, };
+export type Folder = { 
+/**
+ * Full IMAP mailbox name, used for every operation.
+ */
+path: string, 
+/**
+ * Last path segment, for display.
+ */
+name: string, delimiter: string | null, 
+/**
+ * Special-use role, when the folder has one.
+ */
+role: FolderRole | null, selectable: boolean, };
 export type FolderSnapshot = { count: number, uidValidity: number, maxUid: number, };
 export type FolderStatus = { path: string, unseen: number, total: number, };
 export type Address = { name: string | null, email: string, };
 export type FlagName = "seen" | "flagged" | "answered";
-export type MessageSummary = { uid: number, subject: string, from: Array<Address>, to: Array<Address>, date: string | null, seen: boolean, flagged: boolean, answered: boolean, size: number, preview?: string, senderVerified: boolean, };
-export type MessagePage = { folder: string, total: number, page: number, pageSize: number, uidValidity: number | null, messages: Array<MessageSummary>, };
-export type CachedRow = { uid: number, from: Array<Address>, subject: string, date: string | null, seen: boolean, flagged: boolean, answered: boolean, preview?: string, senderVerified: boolean, };
+export type MessageSummary = { uid: number, subject: string, from: Array<Address>, to: Array<Address>, 
+/**
+ * RFC 3339 date, when the server reported one.
+ */
+date: string | null, seen: boolean, flagged: boolean, answered: boolean, size: number, 
+/**
+ * Plain-text snippet of the body (≤ 200 chars); absent when it could not be fetched.
+ */
+preview?: string, 
+/**
+ * The receiving server vouched for the sender (`dmarc=pass` for the From
+ * organisation, stated by the account's authserv-id) and the folder is not
+ * Junk. Settled once, when the listing is fetched, by `SenderCheck`.
+ */
+senderVerified: boolean, };
+export type MessagePage = { folder: string, total: number, page: number, pageSize: number, 
+/**
+ * UIDVALIDITY of the folder the UIDs belong to, when the server reported it.
+ */
+uidValidity: number | null, messages: Array<MessageSummary>, };
+export type CachedRow = { uid: number, from: Array<Address>, subject: string, date: string | null, seen: boolean, flagged: boolean, answered: boolean, preview?: string, 
+/**
+ * The sender verdict settled when the row was listed (see `MessageSummary`).
+ */
+senderVerified: boolean, };
 export type CachedPage = { uidValidity: number, messages: Array<CachedRow>, };
 export type UnifiedSearchCriterion = "unseen" | "flagged";
-export type UnifiedMessage = { accountId: string, folder: string, uidValidity: number | null, uid: number, subject: string, from: Array<Address>, to: Array<Address>, date: string | null, seen: boolean, flagged: boolean, answered: boolean, size: number, preview?: string, senderVerified: boolean, };
-export type UnifiedFailure = { accountId: string, error: string, kind: BackendErrorKind, detail?: string, };
-export type UnifiedPage = { messages: Array<UnifiedMessage>, cursor: { [key in string]: number } | null, failures: Array<UnifiedFailure>, total: number, };
+export type UnifiedMessage = { accountId: string, folder: string, 
+/**
+ * UIDVALIDITY of the folder the list was read from; moves are bound to it.
+ */
+uidValidity: number | null, uid: number, subject: string, from: Array<Address>, to: Array<Address>, 
+/**
+ * RFC 3339 date, when the server reported one.
+ */
+date: string | null, seen: boolean, flagged: boolean, answered: boolean, size: number, 
+/**
+ * Plain-text snippet of the body (≤ 200 chars); absent when it could not be fetched.
+ */
+preview?: string, 
+/**
+ * The receiving server vouched for the sender (`dmarc=pass` for the From
+ * organisation, stated by the account's authserv-id) and the folder is not
+ * Junk. Settled once, when the listing is fetched, by `SenderCheck`.
+ */
+senderVerified: boolean, };
+export type UnifiedFailure = { accountId: string, 
+/**
+ * English diagnostic for logs; the interface words `kind` and `detail`.
+ */
+error: string, kind: BackendErrorKind, detail?: string, };
+export type UnifiedPage = { messages: Array<UnifiedMessage>, 
+/**
+ * Pass back to continue; `None` when every reachable account is exhausted.
+ */
+cursor: { [key in string]: number } | null, failures: Array<UnifiedFailure>, 
+/**
+ * INBOX messages across the accounts that answered.
+ */
+total: number, };
 export type SearchScope = "inboxes" | "all";
-export type SearchFilters = { from: string | null, since: string | null, hasAttachments: boolean, unread: boolean, };
+export type SearchFilters = { 
+/**
+ * Sender contains this text.
+ */
+from: string | null, 
+/**
+ * Only messages received on or after this day, `YYYY-MM-DD`.
+ */
+since: string | null, 
+/**
+ * Approximation: the top-level Content-Type is multipart/mixed.
+ */
+hasAttachments: boolean, unread: boolean, };
 export type AttachmentInfo = { index: number, filename: string, contentType: string, size: number, };
 export type RemoteImages = "none" | "blocked" | "shown";
-export type MessageDetail = { subject: string, from: Array<Address>, to: Array<Address>, cc: Array<Address>, replyTo: Array<Address>, date: string | null, messageId: string | null, references: Array<string>, html: string, text: string, attachments: Array<AttachmentInfo>, remoteImages: RemoteImages, accountId: string, folder: string, uidValidity: number, uid: number, };
+export type MessageDetail = { subject: string, from: Array<Address>, to: Array<Address>, cc: Array<Address>, replyTo: Array<Address>, date: string | null, messageId: string | null, references: Array<string>, 
+/**
+ * Sanitized HTML, safe to render in the sandboxed reader frame.
+ */
+html: string, 
+/**
+ * Plain-text body, used for quoting replies.
+ */
+text: string, attachments: Array<AttachmentInfo>, remoteImages: RemoteImages, accountId: string, folder: string, uidValidity: number, uid: number, };
 export type AttachmentRef = { path: string, };
 export type ForwardAttachments = { message: MessageRef, indexes: Array<number>, };
-export type OutgoingMessage = { accountId: string, identityId?: string | null, to: Array<string>, cc: Array<string>, bcc: Array<string>, subject: string, body: string, html?: string, inReplyTo: string | null, references: Array<string>, attachments?: Array<AttachmentRef>, forwardAttachments?: ForwardAttachments, draft?: MessageRef | null, source?: MessageRef | null, };
+export type OutgoingMessage = { accountId: string, 
+/**
+ * A configured identity belonging to account_id; absent uses the account sender.
+ */
+identityId?: string | null, to: Array<string>, cc: Array<string>, bcc: Array<string>, subject: string, 
+/**
+ * Plain-text body. Ignored when `html` is set (the text alternative is
+ * derived from the HTML).
+ */
+body: string, 
+/**
+ * Rich-text body; the message is sent as multipart/alternative.
+ */
+html?: string, inReplyTo: string | null, references: Array<string>, 
+/**
+ * Files from disk, read at send time.
+ */
+attachments?: Array<AttachmentRef>, 
+/**
+ * Attachments of the message being forwarded, fetched from the server.
+ */
+forwardAttachments?: ForwardAttachments, 
+/**
+ * Server draft to remove after a successful send; ignored unless it belongs to `account_id`.
+ */
+draft?: MessageRef | null, 
+/**
+ * The message this one answers (a reply or reply-all): after a successful
+ * send it gets \Answered on the server, bound to its folder generation.
+ */
+source?: MessageRef | null, };
 export type AnsweredOutcome = "stored" | "failed" | "none";
 export type SendResult = { answered: AnsweredOutcome, };
 export type MoveStatus = "moved" | "copiedOnly" | "markedDeleted" | "removalUnconfirmed" | "failed";
-export type BackendMoveResult = { uid: number, status: MoveStatus, reason?: BackendErrorReason, };
+export type BackendMoveResult = { uid: number, status: MoveStatus, 
+/**
+ * Why it did not complete, as typed data (`None` when it moved).
+ */
+reason?: BackendErrorReason, };
 export type DeleteOutcome = "trashed" | "deleted";
-export type DraftSaved = { draft: MessageRef | null, previousRemoved: boolean, };
+export type DraftSaved = { 
+/**
+ * The new draft; absent when the server did not let us identify it with certainty.
+ */
+draft: MessageRef | null, 
+/**
+ * Whether the previous draft was removed (false when none, or kept for safety).
+ */
+previousRemoved: boolean, };
 export type DraftDetail = { draft: MessageRef, message: MessageDetail, bcc: Array<Address>, inReplyTo: string | null, identityId: string | null, };
 export type AttachmentFile = { path: string, name: string, size: number, };
-export type Signature = { id: string, name: string, html: string, };
+export type Signature = { 
+/**
+ * Empty when creating; the store assigns one.
+ */
+id: string, name: string, html: string, };
 export type ImageFailureKind = "not_supported" | "content_mismatch" | "unreadable" | "dimensions" | "optimize_failed" | "malformed" | "timeout" | "network" | "refused" | "too_large" | "size_limit" | "tag_too_large" | "too_many_images";
 export type ImageFailure = { url: string, kind: ImageFailureKind, detail?: string, };
 export type ImageReplacement = { src: string, replacement: string, };
-export type SavedSignature = { imageFailures: Array<ImageFailure>, replacements: Array<ImageReplacement>, id: string, name: string, html: string, };
+export type SavedSignature = { imageFailures: Array<ImageFailure>, 
+/**
+ * Exact `src` changes the save made, to apply to the editor's current document.
+ */
+replacements: Array<ImageReplacement>, 
+/**
+ * Empty when creating; the store assigns one.
+ */
+id: string, name: string, html: string, };
 export type SignatureImage = { src: string, width: number, height: number, name: string, };
 export type SignatureImageFailure = { signature: string, url: string, kind: ImageFailureKind, detail?: string, };
-export type OptimizeSummary = { updated: number, embedded: number, optimized: number, failed: Array<SignatureImageFailure>, };
-export type SignaturesData = { signatures: Array<Signature>, defaults: { [key in string]: string }, replyDefaults: { [key in string]: string }, };
+export type OptimizeSummary = { 
+/**
+ * Signatures whose HTML changed.
+ */
+updated: number, 
+/**
+ * Remote images downloaded and embedded.
+ */
+embedded: number, 
+/**
+ * Images re-encoded or downscaled.
+ */
+optimized: number, failed: Array<SignatureImageFailure>, };
+export type SignaturesData = { signatures: Array<Signature>, 
+/**
+ * Default signature id by account id.
+ */
+defaults: { [key in string]: string }, 
+/**
+ * Default signature id by account id for replies and forwards. Files
+ * written before this existed have none; their single default applies to
+ * replies too (see `read`).
+ */
+replyDefaults: { [key in string]: string }, };
 export type RuleField = "from" | "to" | "subject" | "fromAddress" | "toAddress";
 export type RuleOp = "contains" | "equals";
 export type RuleMatch = "all" | "any";
@@ -66,7 +253,23 @@ export type RuleProblemKind = "set_flag" | "no_junk_folder" | "find_junk_folder"
 export type RuleProblem = { kind: RuleProblemKind, detail?: string, cause?: BackendErrorReason, };
 export type InvalidRule = { id: string, accountId: string, name: string, reason: RuleProblem, };
 export type RuleList = { rules: Array<Rule>, invalid: Array<InvalidRule>, };
-export type ApplyRuleResult = { matched: number, moved: number, markedDeleted: number, errors: Array<RuleProblem>, };
+export type ApplyRuleResult = { 
+/**
+ * Messages that matched the rule.
+ */
+matched: number, 
+/**
+ * Matched messages that were moved out of the INBOX.
+ */
+moved: number, 
+/**
+ * Matched messages copied elsewhere but only marked deleted in the INBOX.
+ */
+markedDeleted: number, 
+/**
+ * What went wrong for the rest (the run is partial when this is not empty).
+ */
+errors: Array<RuleProblem>, };
 export type GeneralSettings = { keepInTray: boolean, autostart: boolean, };
 export type OpenMessageTarget = { "kind": "message" } & MessageRef | { "kind": "folder", accountId: string, folder: string, };
 export type NewMailEvent = { accountId: string, };
