@@ -602,6 +602,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     case "set_tray_unread":
       return null;
+    case "set_window_backdrop":
+      return false;
     case "search_messages": {
       const q = str(args, "query").toLowerCase();
       const list = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).filter(

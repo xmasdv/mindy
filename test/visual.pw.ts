@@ -1,7 +1,21 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const THEMES = ["light", "dark", "brisa", "aire"] as const;
-type ThemeId = (typeof THEMES)[number];
+interface ThemeCase {
+  name: string;
+  pref: "light" | "dark" | "brisa" | "aire" | "cristal";
+  palette: "light" | "dark" | "brisa" | "aire" | "cristal";
+  scheme: "light" | "dark";
+  colorScheme?: "light" | "dark";
+}
+
+const THEMES: readonly ThemeCase[] = [
+  { name: "light", pref: "light", palette: "light", scheme: "light" },
+  { name: "dark", pref: "dark", palette: "dark", scheme: "dark" },
+  { name: "brisa", pref: "brisa", palette: "brisa", scheme: "light" },
+  { name: "aire", pref: "aire", palette: "aire", scheme: "light" },
+  { name: "cristal-light", pref: "cristal", palette: "cristal", scheme: "light", colorScheme: "light" },
+  { name: "cristal-dark", pref: "cristal", palette: "cristal", scheme: "dark", colorScheme: "dark" },
+];
 
 /** Fixed clock so mock message timestamps and date groups stay identical across runs. */
 const FIXED_NOW = new Date("2026-06-15T14:00:00Z");
@@ -11,9 +25,12 @@ const FIXED_NOW = new Date("2026-06-15T14:00:00Z");
  * so native window controls render enabled (allowing real close-button `:hover` verification) with
  * zero changes to production code.
  */
-async function bootMindy(page: Page, theme: ThemeId): Promise<void> {
+async function bootMindy(page: Page, theme: ThemeCase): Promise<void> {
   await page.clock.setFixedTime(FIXED_NOW);
-  await page.addInitScript((selectedTheme: ThemeId) => {
+  if (theme.colorScheme) {
+    await page.emulateMedia({ colorScheme: theme.colorScheme });
+  }
+  await page.addInitScript((selectedTheme: ThemeCase["pref"]) => {
     localStorage.clear();
     localStorage.setItem("mindy.ui.theme", selectedTheme);
     localStorage.setItem("mindy.ui.locale", "en");
@@ -65,10 +82,11 @@ async function bootMindy(page: Page, theme: ThemeId): Promise<void> {
       value: { unregisterListener: () => {} },
       configurable: true,
     });
-  }, theme);
+  }, theme.pref);
 
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-palette", theme);
+  await expect(page.locator("html")).toHaveAttribute("data-palette", theme.palette);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme.scheme);
   await expect(page.getByText("Quarterly planning notes").first()).toBeVisible();
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
@@ -86,8 +104,8 @@ async function openSampleMessage(page: Page): Promise<void> {
 }
 
 for (const theme of THEMES) {
-  test.describe(`theme: ${theme}`, () => {
-    test(`inbox and reader layout (${theme})`, async ({ page }) => {
+  test.describe(`theme: ${theme.name}`, () => {
+    test(`inbox and reader layout (${theme.name})`, async ({ page }) => {
       await bootMindy(page, theme);
       await openSampleMessage(page);
 
@@ -103,10 +121,10 @@ for (const theme of THEMES) {
         .evaluate((el) => getComputedStyle(el).paddingInlineEnd);
       expect(toolbarPad).toBe("146px");
 
-      await expect(page).toHaveScreenshot(`inbox-reader-${theme}.png`);
+      await expect(page).toHaveScreenshot(`inbox-reader-${theme.name}.png`);
     });
 
-    test(`flush inline composer and 3-line original clamp (${theme})`, async ({ page }) => {
+    test(`flush inline composer and 3-line original clamp (${theme.name})`, async ({ page }) => {
       await bootMindy(page, theme);
       await openSampleMessage(page);
 
@@ -131,7 +149,7 @@ for (const theme of THEMES) {
       expect(clampMetrics.lineClamp).toBe("3");
       expect(clampMetrics.overflows).toBe(true);
 
-      await expect(page.locator("html")).toHaveAttribute("data-theme", theme === "dark" ? "dark" : "light");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme.scheme);
       const flushStyles = await page.locator(".inline-composer").evaluate((el) => {
         const st = getComputedStyle(el);
         return { borderWidth: st.borderTopWidth, radius: st.borderTopLeftRadius, overflowY: st.overflowY };
@@ -140,10 +158,10 @@ for (const theme of THEMES) {
 
       // Remove blinking caret from the focused editor for deterministic screenshots.
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-      await expect(page).toHaveScreenshot(`inline-reply-${theme}.png`);
+      await expect(page).toHaveScreenshot(`inline-reply-${theme.name}.png`);
     });
 
-    test(`window close button red hover (${theme})`, async ({ page }) => {
+    test(`window close button red hover (${theme.name})`, async ({ page }) => {
       await bootMindy(page, theme);
 
       const controls = page.getByRole("toolbar", { name: "Window controls" });
@@ -158,10 +176,10 @@ for (const theme of THEMES) {
       expect(hovered.bg).toBe("rgb(232, 17, 35)");
       expect(hovered.color).toBe("rgb(255, 255, 255)");
 
-      await expect(controls).toHaveScreenshot(`window-controls-close-hover-${theme}.png`);
+      await expect(controls).toHaveScreenshot(`window-controls-close-hover-${theme.name}.png`);
     });
 
-    test(`settings appearance screen (${theme})`, async ({ page }) => {
+    test(`settings appearance screen (${theme.name})`, async ({ page }) => {
       await bootMindy(page, theme);
 
       await page.getByRole("button", { name: "Settings" }).click();
@@ -169,7 +187,7 @@ for (const theme of THEMES) {
       await expect(page.getByRole("radiogroup", { name: "Theme" })).toBeVisible();
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
-      await expect(page).toHaveScreenshot(`settings-appearance-${theme}.png`);
+      await expect(page).toHaveScreenshot(`settings-appearance-${theme.name}.png`);
     });
   });
 }

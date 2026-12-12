@@ -163,6 +163,7 @@ export const api = {
   setKeepInTray: (enabled: boolean) => call<null>("set_keep_in_tray", { enabled }),
   setAutostart: (enabled: boolean) => call<null>("set_autostart", { enabled }),
   setTrayUnread: (count: number) => call<null>("set_tray_unread", { count }),
+  setWindowBackdrop: (translucent: boolean, dark: boolean) => call<boolean>("set_window_backdrop", { translucent, dark }),
   searchMessages: (accountId: string, folder: string, query: string) =>
     call<MessagePage>("search_messages", { accountId, folder, query }),
   /** Every message command takes a `MessageRef`: the server refuses a stale `uidValidity` with `stale_folder`. */

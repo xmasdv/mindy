@@ -47,6 +47,7 @@ export const API_COMMANDS = [
   "set_keep_in_tray",
   "set_autostart",
   "set_tray_unread",
+  "set_window_backdrop",
   "get_message",
   "get_print_message",
   "export_message",
