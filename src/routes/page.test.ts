@@ -31,6 +31,20 @@ describe("the page owns the one permanent-delete confirmation", () => {
     expect(mail.messages).toHaveLength(2);
   });
 
+  it("the Delete key acts on the whole selection when no message is open and there is no cursor", async () => {
+    const user = userEvent.setup();
+    mail.messages = [live("a", "Trash", 1, 1), live("a", "Trash", 2, 1), live("a", "Trash", 3, 1)];
+    render(Page);
+    mail.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
+    select(mail, mail.messages.slice(0, 2).map(rowKey));
+    mail.cursorKey = null;
+    mail.openKey = null;
+    await user.keyboard("{Delete}");
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete permanently?", hidden: true });
+    expect(dialog.textContent).toContain("Permanently delete 2 messages.");
+    expect(mail.pendingDelete).toEqual(mail.messages.slice(0, 2).map(rowKey));
+  });
+
   it("keyboard shortcuts stay off while a Modal is open and come back when it closes", async () => {
     const user = userEvent.setup();
     mail.accounts = [{ id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account];

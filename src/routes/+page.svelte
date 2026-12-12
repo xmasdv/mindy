@@ -14,7 +14,7 @@
   import ShortcutsDialog from "#lib/components/ShortcutsDialog.svelte";
   import { blocksWebViewDefault, matchShortcut } from "#lib/shortcuts";
   import { keyboard } from "#lib/keyboard.svelte";
-  import { actionRows } from "#lib/list-actions";
+  import { keyboardRows } from "#lib/list-actions";
   import { permanentDeleteText } from "#lib/delete-confirm";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
   import { mail } from "#lib/store.svelte";
@@ -140,6 +140,7 @@
     if (!match.run) return;
 
     const cursor = mail.cursorKey ?? mail.openKey;
+    const rows = keyboardRows(cursor, mail.selected);
     switch (match.id) {
       case "newMessage":
         mail.startCompose("new");
@@ -161,17 +162,17 @@
         if (mail.current || mail.unified) void mail.refresh();
         break;
       case "toggleRead":
-        if (cursor !== null) void mail.toggleRead(actionRows(cursor, mail.selected));
+        if (rows.length) void mail.toggleRead(rows);
         break;
       case "markRead":
       case "markUnread":
-        if (cursor !== null) void mail.setSeen(actionRows(cursor, mail.selected), match.id === "markRead");
+        if (rows.length) void mail.setSeen(rows, match.id === "markRead");
         break;
       case "toggleStar":
-        if (cursor !== null) void mail.toggleFlagged(actionRows(cursor, mail.selected));
+        if (rows.length) void mail.toggleFlagged(rows);
         break;
       case "archive":
-        if (cursor !== null) void mail.moveToSpecial("archive", actionRows(cursor, mail.selected));
+        if (rows.length) void mail.moveToSpecial("archive", rows);
         break;
       case "move":
         // The message list opens its "Move to…" menu on the cursor row.
@@ -181,7 +182,7 @@
         if (mail.cursorKey !== null) mail.selectRow(mail.cursorKey, true, false);
         break;
       case "delete":
-        if (cursor !== null) void mail.requestDelete(actionRows(cursor, mail.selected));
+        if (rows.length) void mail.requestDelete(rows);
         break;
       case "next":
         mail.moveCursor(1);
