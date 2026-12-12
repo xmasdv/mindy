@@ -5,6 +5,7 @@
   import { tr } from "#lib/locale.svelte";
     import { appliedPartially, appliedText, describeRule, dropIds, emptyRule, MAX_RULE_ITEMS, reorderedIds, ruleFolderLabel, ruleProblem, targetFolders } from "#lib/rules";
   import ReorderList from "./ReorderList.svelte";
+  import SectionHeader from "./settings/SectionHeader.svelte";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import type { InvalidRule, Rule, RuleAction } from "#lib/types";
@@ -194,12 +195,13 @@
 
     {#if error}<div class="alert" role="alert">{error}</div>{/if}
 
-    <div class="head">
-      <h4>{tr("Rules", "Reglas")}</h4>
-      {#if !editing}
-        <button class="btn quiet" type="button" disabled={busy || loading || !accountId} onclick={startNew}>+ {tr("New rule", "Nueva regla")}</button>
-      {/if}
-    </div>
+    <SectionHeader title={tr("Rules", "Reglas")}>
+      {#snippet actions()}
+        {#if !editing}
+          <button class="btn quiet" type="button" disabled={busy || loading || !accountId} onclick={startNew}><Icon name="plus" size={14} /> {tr("New rule", "Nueva regla")}</button>
+        {/if}
+      {/snippet}
+    </SectionHeader>
 
     {#if loading}
       <p class="hint">{tr("Loading rules…", "Cargando reglas…")}</p>
@@ -388,16 +390,6 @@
   }
   .hint {
     margin: 0;
-  }
-  .head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-  }
-  .head h4 {
-    margin: 0;
-    font-size: var(--text-md);
   }
   .rrow {
     display: flex;

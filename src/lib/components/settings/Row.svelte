@@ -2,17 +2,21 @@
   import type { Snippet } from "svelte";
   // One settings row: label + help on the left, control on the right. Pass `for` to make the
   // whole row activate a control (switch) via a wrapping label.
-  let { label, hint, interactive = false, children }: { label: string; hint?: string; interactive?: boolean; children: Snippet } = $props();
+  let { label, hint, interactive = false, children }: { label: string; hint?: string | Snippet; interactive?: boolean; children: Snippet } = $props();
 </script>
+
+{#snippet help()}
+  {#if typeof hint === "string"}<span class="shint">{hint}</span>{:else if hint}<span class="shint">{@render hint()}</span>{/if}
+{/snippet}
 
 {#if interactive}
   <label class="srow click">
-    <span class="stext"><span class="slabel">{label}</span>{#if hint}<span class="shint">{hint}</span>{/if}</span>
+    <span class="stext"><span class="slabel">{label}</span>{@render help()}</span>
     <span class="scontrol">{@render children()}</span>
   </label>
 {:else}
   <div class="srow">
-    <span class="stext"><span class="slabel">{label}</span>{#if hint}<span class="shint">{hint}</span>{/if}</span>
+    <span class="stext"><span class="slabel">{label}</span>{@render help()}</span>
     <span class="scontrol">{@render children()}</span>
   </div>
 {/if}
