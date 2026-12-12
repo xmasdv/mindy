@@ -1043,11 +1043,15 @@ mod tests {
         );
 
         // Plaintext bytes sent to a TLS relay -> AppError::Network(Tls).
+        // Read the ClientHello first so Windows does not send TCP RST on drop with unread bytes.
         let bad_tls = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let bad_tls_port = bad_tls.local_addr().unwrap().port();
         tokio::spawn(async move {
             if let Ok((mut s, _)) = bad_tls.accept().await {
+                let mut buf = [0u8; 512];
+                let _ = tokio::io::AsyncReadExt::read(&mut s, &mut buf).await;
                 let _ = s.write_all(b"220 not-tls-plaintext\r\n").await;
+                let _ = s.shutdown().await;
             }
         });
         let tls_err = smtp_error(
