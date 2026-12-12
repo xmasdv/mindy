@@ -175,7 +175,7 @@
                 </button>
               {/if}
             {:else}
-              <div class="empty">{emptyLabel}</div>
+              {#if emptyLabel}<div class="empty">{emptyLabel}</div>{/if}
             {/each}
           </div>
         {/if}

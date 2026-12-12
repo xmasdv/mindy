@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { untrack } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { accountChipLabel } from "#lib/account-chip";
   import { moveGroups } from "#lib/move-targets";
   import { mail } from "#lib/store.svelte";
+  import { theme } from "#lib/theme.svelte";
   import { tr, currentLocale } from "#lib/locale.svelte";
   import { isActionable, rowAccountId } from "#lib/mail/rows";
   import type { ListRow, SearchScope } from "#lib/types";
@@ -59,16 +61,29 @@
     searchInput?.focus();
   }
 
-  /** Where the open menu goes: the pointer's place, or (opened from the keyboard) the bottom of its row. */
+  /** The row a keyboard or global menu anchors to: the cursor when the menu acts on it, else the menu's first row. */
+  function anchorRow(rows: string[]): string {
+    const cursor = mail.selection.cursorKey;
+    return cursor !== null && rows.includes(cursor) ? cursor : rows[0];
+  }
+
+  /** Just below a row, from the virtual layout and the list's place on screen: the same whether or not the row is rendered. Kept inside the list. */
+  function anchorOf(id: string): { x: number; y: number } {
+    const rect = listEl?.getBoundingClientRect();
+    const index = items.findIndex((item) => item.kind === "row" && item.row.id === id);
+    if (!rect || index < 0) return { x: rect?.left ?? 0, y: rect?.top ?? 0 };
+    const bottom = rect.top + offsets[index + 1] - scrollTop;
+    return { x: rect.left + 24, y: Math.min(Math.max(bottom - 4, rect.top), rect.bottom) };
+  }
+
+  /** Where the open menu goes: the pointer's place, or (opened without one) just below its anchor row. */
   function menuPlace(menu: { at: { x: number; y: number } | null; rows: string[] }) {
-    if (menu.at) return menu.at;
-    const rect = rowElement(menu.rows[0])?.getBoundingClientRect();
-    return { x: (rect?.left ?? 0) + 24, y: (rect?.bottom ?? 0) - 4 };
+    return menu.at ?? anchorOf(anchorRow(menu.rows));
   }
   const rowElement = (id: string) => listEl?.querySelector(`[id="${domId(id)}"]`) ?? null;
 
   // ---- Pointer gestures: a press on a row, then a drag that moves the selection to a folder ----
-  // The row keeps pointer capture during a drag, so the folder under the cursor comes from coordinates.
+  // The list keeps pointer capture during a drag (it stays mounted while rows scroll in and out of the window), so the folder under the cursor comes from coordinates.
   let captured: { el: Element; id: number } | null = null;
   let badge = $state<{ x: number; y: number } | null>(null);
 
@@ -79,13 +94,19 @@
     }
   }
 
-  function press(event: PointerEvent, row: HTMLDivElement, id: string) {
+  function press(event: PointerEvent, id: string) {
     suppressClick = false;
     mail.beginPointerMove(id, event.pointerId, event.clientX, event.clientY);
     releaseCapture();
+  }
+
+  // Once a drag starts, the list (not the row) takes the capture: it stays mounted while rows scroll in and out of the window.
+  // A plain click keeps the row as its target, so nothing is captured on press.
+  function captureDrag(pointerId: number) {
+    if (captured || !listEl) return;
     try {
-      row.setPointerCapture(event.pointerId);
-      captured = { el: row, id: event.pointerId };
+      listEl.setPointerCapture(pointerId);
+      captured = { el: listEl, id: pointerId };
     } catch { /* capture is best-effort */ }
   }
 
@@ -97,6 +118,7 @@
   function pointerMove(event: PointerEvent) {
     if (mail.updatePointerMove(event.pointerId, event.clientX, event.clientY)) {
       suppressClick = true;
+      captureDrag(event.pointerId);
       badge = { x: event.clientX, y: event.clientY };
       mail.updateDragHover(dropTargetAt(event.clientX, event.clientY));
     }
@@ -138,18 +160,21 @@
 
   // ---- Virtualisation: only the rows near the viewport are in the DOM; spacers stand in for the rest ----
   // Heights are the rendered ones once measured (below); the rest take the mean of the measured ones of their kind.
-  // Kept per density, since the compact row is shorter. Plain on purpose: layout reads them and measurements write them, so a reactive map would loop.
+  // A measured height holds for one layout only: the density, the theme and the list width (layoutKey). When any of them
+  // changes, every measured height is dropped at once (off-screen ones too), and the rendered rows are measured again.
   const ROW_HEIGHT = { comfortable: 88, compact: 32 };
   const GROUP_HEIGHT = 28;
-  const measured: Record<"comfortable" | "compact", Map<string, number>> = { comfortable: new Map(), compact: new Map() };
+  const NO_HEIGHTS: ReadonlyMap<string, number> = new Map();
   let viewportHeight = $state(0);
+  let listWidth = $state(0);
   let scrollTop = $state(0);
-  let measuredVersion = $state(0);
-  let remeasure = $state(0);
+  const layoutKey = $derived(`${view.density}:${theme.resolved.palette}:${Math.round(listWidth)}`);
+  // Replaced as a whole, never patched: the offsets read it, so a new cache recomputes the layout.
+  let measured = $state.raw<{ key: string; heights: ReadonlyMap<string, number> }>({ key: "", heights: NO_HEIGHTS });
   const items = $derived(flattenGroups(groups));
   const offsets = $derived.by(() => {
-    void measuredVersion;
-    return layoutOffsets(items, measured[view.density], { row: ROW_HEIGHT[view.density], group: GROUP_HEIGHT });
+    const heights = measured.key === layoutKey ? measured.heights : NO_HEIGHTS;
+    return layoutOffsets(items, heights, { row: ROW_HEIGHT[view.density], group: GROUP_HEIGHT });
   });
   const range = $derived(visibleRange(offsets, scrollTop, viewportHeight, OVERSCAN_ITEMS));
   const windowed = $derived(windowSections(items, offsets, range.start, range.end));
@@ -227,6 +252,13 @@
     untrack(() => reveal(id));
   });
 
+  // A menu without a pointer anchors to its row, so the list reveals that row first (the cursor's, or a global menu's first row).
+  $effect(() => {
+    const menu = mail.ui.menu;
+    if (!menu || menu.at) return;
+    untrack(() => reveal(anchorRow(menu.rows)));
+  });
+
   function reveal(id: string) {
     const el = listEl;
     const index = items.findIndex((item) => item.kind === "row" && item.row.id === id);
@@ -247,29 +279,26 @@
   // Measure what is on screen after each render. A height that differs moves every item below it (the spacers adjust).
   $effect(() => {
     void windowed;
-    void remeasure;
+    const key = layoutKey;
     if (!listEl) return;
-    const heights = measured[view.density];
-    let changed = false;
-    const record = (key: string, el: Element | null | undefined) => {
+    const stored = untrack(() => measured);
+    const current = stored.key === key ? stored.heights : NO_HEIGHTS;
+    const found = new SvelteMap<string, number>();
+    const record = (itemKey: string, el: Element | null | undefined) => {
       const height = el?.getBoundingClientRect().height ?? 0;
-      if (height > 0 && heights.get(key) !== height) {
-        heights.set(key, height);
-        changed = true;
-      }
+      if (height > 0 && current.get(itemKey) !== height) found.set(itemKey, height);
     };
     const heads = listEl.querySelectorAll<HTMLElement>(".group-head");
     windowed.sections.forEach((section, i) => {
       record(section.group.key, heads[i]);
       for (const item of section.rows) record(item.key, rowElement(item.row.id));
     });
-    if (changed) untrack(() => measuredVersion++);
+    if (stored.key !== key || found.size) measured = { key, heights: new SvelteMap([...current, ...found]) };
   });
 
   // A row that renders outside the viewport is revealed once it has its real height.
   $effect(() => {
     void windowed;
-    void measuredVersion;
     if (pendingReveal === null) return;
     const el = rowElement(pendingReveal);
     if (!el) return;
@@ -277,22 +306,16 @@
     el.scrollIntoView({ block: "nearest" });
   });
 
-  // Row heights change with the width (a preview may wrap), so the rendered rows are measured again.
+  // Rows wrap at the list's width, so a width change is a new layout (layoutKey).
   $effect(() => {
-    if (!listEl || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => remeasure++);
-    observer.observe(listEl);
+    const el = listEl;
+    if (!el) return;
+    listWidth = el.clientWidth;
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => { listWidth = el.clientWidth; });
+    observer.observe(el);
     return () => observer.disconnect();
   });
-
-  /** Opens the menu of the cursor row; a row outside the rendered window is revealed first, so the menu can anchor to it. */
-  async function openKeyboardMenu(id: string) {
-    if (!rowElement(id)) {
-      reveal(id);
-      await tick();
-    }
-    mail.openMenu(null, id);
-  }
 
   function onListKey(event: KeyboardEvent) {
     const typing = !!(event.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]");
@@ -305,7 +328,7 @@
     }
     if (!typing && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mail.selection.cursorKey !== null) {
       event.preventDefault();
-      void openKeyboardMenu(mail.selection.cursorKey);
+      mail.openMenu(null, mail.selection.cursorKey);
       return;
     }
     // Arrow keys/Enter when the list itself has focus (global j/k are handled by the page).
@@ -405,7 +428,7 @@
             cursor={mail.selection.cursorKey === m.id}
             open={mail.reader.openKey === m.id || mail.selection.selected.has(m.id)}
             account={chipOf(m)}
-            onpress={(event, row) => press(event, row, m.id)}
+            onpress={(event) => press(event, m.id)}
             onchoose={(event) => choose(event, m.id)}
             oncontext={(event) => mail.openMenu({ x: event.clientX, y: event.clientY }, m.id)}
             ontoggleflag={() => void mail.toggleFlagged([m.id])}
