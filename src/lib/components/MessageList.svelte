@@ -107,7 +107,7 @@
   }
 
   function onWindowKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && (mail.dragRows.length || mail.pointerArmed)) {
+    if (event.key === "Escape" && (mail.ui.dragRows.length || mail.pointerArmed)) {
       event.preventDefault();
       event.stopPropagation();
       releaseCapture();
@@ -256,8 +256,8 @@
 
 <svelte:window onpointerdown={onWindowPointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerCancel} onblur={() => { releaseCapture(); badge = null; mail.cancelPointerMove(); }} onkeydowncapture={onWindowKeydown} />
 
-{#if badge && mail.dragRows.length}
-  <div class="drag-badge" style:left="{badge.x + 14}px" style:top="{badge.y + 14}px" aria-hidden="true">{dragBadgeText(mail.dragRows.length, currentLocale() !== "en")}</div>
+{#if badge && mail.ui.dragRows.length}
+  <div class="drag-badge" style:left="{badge.x + 14}px" style:top="{badge.y + 14}px" aria-hidden="true">{dragBadgeText(mail.ui.dragRows.length, currentLocale() !== "en")}</div>
 {/if}
 
 <section class="pane" aria-label={tr("Messages", "Mensajes")}>
@@ -488,9 +488,9 @@
   </div>
 </section>
 
-{#if mail.menu}
-  {@const place = menuPlace(mail.menu)}
-  <Menu x={place.x} y={place.y} items={menuItems(mail.menu.rows)} label={tr("Message actions", "Acciones del mensaje")} onclose={() => mail.closeMenu()} />
+{#if mail.ui.menu}
+  {@const place = menuPlace(mail.ui.menu)}
+  <Menu x={place.x} y={place.y} items={menuItems(mail.ui.menu.rows)} label={tr("Message actions", "Acciones del mensaje")} onclose={() => mail.closeMenu()} />
 {/if}
 
 <style>

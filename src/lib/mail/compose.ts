@@ -4,31 +4,31 @@ import { api } from "../api";
 import { userMessage } from "../errors";
 import { tr } from "#lib/locale.svelte";
 import { toasts } from "../toast.svelte";
-import { putHandoff, type ComposeHandoff } from "../compose-handoff";
 import { isSendPending, SEND_PENDING_EN, SEND_PENDING_ES } from "../pending-registry";
 import { resumedDraft } from "../drafts";
 import { emptyDraft, forwardDraft, replyDraft, type ComposeDraft } from "../format";
 import { RolePromptCancelled } from "../special-folders";
 import { refKey, type DraftRef, type ForwardAttachments } from "../types";
 import type { MailStore } from "../store.svelte";
+import type { UnsentMessage } from "../stores/compose.svelte";
+
+export type { UnsentMessage };
 
 export function startCompose(s: MailStore, mode: "new" | "reply" | "replyAll" | "forward") {
-  if (s.compose) return;
+  if (s.composer.draft) return;
   const account = s.activeAccount ?? s.currentAccount ?? s.accounts[0];
   if (!account) {
-    s.addAccountOpen = true;
+    s.ui.openAddAccount();
     return;
   }
   if (mode === "new") {
-    s.composeInline = false;
-    s.compose = emptyDraft(account.id);
+    s.composer.openModal(emptyDraft(account.id));
     return;
   }
   // Replies and forwards answer the message in the reader (its detail carries its ref).
   const detail = s.detail;
   if (!detail) return;
-  s.composeInline = true;
-  s.compose = mode === "forward" ? forwardDraft(account, detail) : replyDraft(account, detail, mode === "replyAll");
+  s.composer.openInline(mode === "forward" ? forwardDraft(account, detail) : replyDraft(account, detail, mode === "replyAll"));
 }
 
 /** Opens a row if needed, then starts a reply/forward on it (context menu on a row that is not open). */
@@ -39,41 +39,21 @@ export async function composeFor(s: MailStore, key: string, mode: "reply" | "rep
 
 /** Moves the open inline composer to the modal one, which starts from `draft` (carrying the work in progress). */
 export function popOutCompose(s: MailStore, draft: ComposeDraft) {
-  s.composeInline = false;
-  s.compose = draft;
-}
-
-/** A message whose send was undone or failed after its composer was gone: it comes back as it was written. */
-export interface UnsentMessage {
-  draft: ComposeDraft;
-  handoff: ComposeHandoff;
-}
-
-function openUnsent(s: MailStore, message: UnsentMessage) {
-  putHandoff(message.handoff);
-  s.composeInline = false;
-  s.compose = message.draft;
+  s.composer.openModal(draft);
 }
 
 /** Reopens an unsent message in the modal composer; if another composer is open it opens when that one closes. */
 export function restoreUnsent(s: MailStore, message: UnsentMessage) {
-  if (s.compose) {
-    s.unsent.push(message);
-    toasts.info(tr(
-      "A message that was not sent will open when you close this one.",
-      "Un mensaje que no se envió se abrirá cuando cierres este.",
-    ));
-    return;
-  }
-  openUnsent(s, message);
+  if (s.composer.restoreUnsent(message)) return;
+  toasts.info(tr(
+    "A message that was not sent will open when you close this one.",
+    "Un mensaje que no se envió se abrirá cuando cierres este.",
+  ));
 }
 
 /** Closes whichever composer is open; an unsent message waiting for it opens next. */
 export function closeCompose(s: MailStore) {
-  s.compose = null;
-  s.composeInline = false;
-  const next = s.unsent.shift();
-  if (next) openUnsent(s, next);
+  s.composer.close();
 }
 
 /** Opens a server draft in the composer (its recipients, subject, body, identity, attachments). */
@@ -82,7 +62,7 @@ export async function resumeDraft(s: MailStore, draft: DraftRef) {
     toasts.info(tr(SEND_PENDING_EN, SEND_PENDING_ES));
     return;
   }
-  if (s.compose) {
+  if (s.composer.draft) {
     toasts.info(tr("Close the message you are writing before opening a draft.", "Cierra el mensaje que estás redactando antes de abrir un borrador."));
     return;
   }
@@ -94,9 +74,8 @@ export async function resumeDraft(s: MailStore, draft: DraftRef) {
       toasts.info(tr(SEND_PENDING_EN, SEND_PENDING_ES));
       return;
     }
-    if (s.compose) return;
-    s.composeInline = false;
-    s.compose = resumedDraft(draft.accountId, detail);
+    if (s.composer.draft) return;
+    s.composer.openModal(resumedDraft(draft.accountId, detail));
   } catch (e) {
     toasts.error(tr(`Could not open the draft: ${userMessage(e)}`, `No se pudo abrir el borrador: ${userMessage(e)}`));
   }

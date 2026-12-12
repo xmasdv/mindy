@@ -29,8 +29,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.restoreAllMocks();
   resetStore(mail);
-  mail.unsent = [];
-  mail.compose = null;
+  mail.composer.reset();
   takeHandoff();
   toasts.items.splice(0);
   send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
@@ -49,7 +48,7 @@ describe("a send waiting out its undo window", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(await pending.result).toBe("sent");
     expect(toasts.items.some((t) => t.action?.label === "Undo")).toBe(false);
-    expect(mail.compose).toBeNull();
+    expect(mail.composer.draft).toBeNull();
   });
 
   it("Undo with no composer reopens the message from memory, whatever happens to Drafts", async () => {
@@ -60,7 +59,7 @@ describe("a send waiting out its undo window", () => {
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     expect(send).not.toHaveBeenCalled();
     expect(api.saveDraft).not.toHaveBeenCalled();
-    expect(mail.compose).toMatchObject({ mode: "reply", to: "x@y.z", cc: "c@y.z", bcc: "b@y.z", subject: "Re: Plan", resume: null, source: { uid: 3 } });
+    expect(mail.composer.draft).toMatchObject({ mode: "reply", to: "x@y.z", cc: "c@y.z", bcc: "b@y.z", subject: "Re: Plan", resume: null, source: { uid: 3 } });
     expect(takeHandoff()).toMatchObject({
       html: "<p>ok</p>", identityId: "id-1", signatureId: "sig", signatureTouched: true, showCcBcc: true, savedKey: null,
       files: [{ path: "C:/f.txt", name: "f.txt", size: 4 }],
@@ -75,23 +74,23 @@ describe("a send waiting out its undo window", () => {
     await expect(pending.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
     expect(toasts.items.some((t) => t.kind === "error" && t.message.includes("Could not send the message") && t.message.includes("open again"))).toBe(true);
-    expect(mail.compose).toMatchObject({ subject: "Re: Plan" });
+    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
     expect(takeHandoff()).toMatchObject({ html: "<p>ok</p>", saved: draftRef(4) });
   });
 
   it("with another composer open the message waits for it, then opens; it is never dropped", async () => {
-    mail.compose = { ...emptyDraft("a"), subject: "Other" };
+    mail.composer.openModal({ ...emptyDraft("a"), subject: "Other" });
     const pending = begin(input());
     pending.detach();
     pending.cancel();
     await pending.result;
     await vi.advanceTimersByTimeAsync(0);
-    expect(mail.compose?.subject).toBe("Other");
-    expect(mail.unsent).toHaveLength(1);
+    expect(mail.composer.draft?.subject).toBe("Other");
+    expect(mail.composer.queue).toHaveLength(1);
     expect(toasts.items.some((t) => t.message.includes("will open when you close this one"))).toBe(true);
     mail.closeCompose();
-    expect(mail.compose?.subject).toBe("Re: Plan");
-    expect(mail.unsent).toHaveLength(0);
+    expect(mail.composer.draft?.subject).toBe("Re: Plan");
+    expect(mail.composer.queue).toHaveLength(0);
   });
 
   it("while the composer is still there, Undo and failures are left to it", async () => {
@@ -103,7 +102,7 @@ describe("a send waiting out its undo window", () => {
     const failed = expect(second.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await failed;
-    expect(mail.compose).toBeNull();
+    expect(mail.composer.draft).toBeNull();
   });
 
   it("two sends in flight do not interfere", async () => {
@@ -139,7 +138,7 @@ describe("a send waiting out its undo window", () => {
     pending.detach();
     pending.cancel();
     await pending.result;
-    expect(mail.compose).toMatchObject({ subject: "Re: Plan" });
+    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
     expect(takeHandoff()).toMatchObject({ saved: draftRef(4), html: "<p>ok</p>" });
     expect(imap.every((m) => m.mock.calls.length === 0)).toBe(true);
   });
@@ -152,7 +151,7 @@ describe("a send waiting out its undo window", () => {
     await expect(failed.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
     expect(takeHandoff()).toMatchObject({ uncertain: true, saved: draftRef(4) });
-    mail.compose = null;
+    mail.composer.reset();
     const undone = begin(input());
     undone.detach();
     undone.cancel();
@@ -162,14 +161,14 @@ describe("a send waiting out its undo window", () => {
 
   it("an uncertain failure with another composer open is queued with its warning", async () => {
     send.mockRejectedValue(new Error("boom"));
-    mail.compose = { ...emptyDraft("a"), subject: "Other" };
+    mail.composer.openModal({ ...emptyDraft("a"), subject: "Other" });
     const pending = begin(input());
     pending.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await expect(pending.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
-    expect(mail.unsent).toHaveLength(1);
-    expect(mail.unsent[0].handoff.uncertain).toBe(true);
+    expect(mail.composer.queue).toHaveLength(1);
+    expect(mail.composer.queue[0].handoff.uncertain).toBe(true);
   });
 });
 
@@ -179,7 +178,7 @@ describe("a draft whose send is pending", () => {
     const pending = begin(input({ saved: draftRef(4) }));
     await mail.resumeDraft(draftRef(4));
     expect(getDraft).not.toHaveBeenCalled();
-    expect(mail.compose).toBeNull();
+    expect(mail.composer.draft).toBeNull();
     expect(toasts.items.some((t) => t.message === "This message is being sent.")).toBe(true);
     // The draft the flush left is held too.
     pending.cancel();
@@ -214,7 +213,7 @@ describe("a draft whose send is pending", () => {
     finish({ message: { to: [], cc: [], references: [], attachments: [], html: "", subject: "" }, bcc: [], inReplyTo: null } as never);
     await opening;
     expect(getDraft).toHaveBeenCalledTimes(1);
-    expect(mail.compose).toBeNull();
+    expect(mail.composer.draft).toBeNull();
     expect(toasts.items.some((t) => t.message === "This message is being sent.")).toBe(true);
     pending.cancel();
   });

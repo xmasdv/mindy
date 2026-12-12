@@ -34,7 +34,7 @@
 
   // The page mounts one composer for every draft; while the reply is inline in the
   // reader, that one stays idle and the reader's own (inline) composer does the work.
-  const active = untrack(() => inline || !mail.composeInline);
+  const active = untrack(() => inline || !mail.composer.inline);
   // A reply moved out of the inline composer arrives with its work in progress.
   const handoff = untrack(() => (active && !inline ? takeHandoff() : null));
 
@@ -140,10 +140,10 @@
   onMount(() => {
     if (!active) return;
     let alive = true;
-    if (inline) mail.inlineCloser = async () => {
+    if (inline) mail.composer.setInlineCloser(async () => {
       await requestClose();
       return finished;
-    };
+    });
     void identities.switchAccount(start.accountId).then(() => {
       const wanted = handoff ? handoff.identityId : start.resume?.identityId;
       if (!alive || !wanted) return;
@@ -182,7 +182,7 @@
     return () => {
       alive = false;
       if (inline) {
-        mail.inlineCloser = null;
+        mail.composer.setInlineCloser(null);
         // The reader went away (message deleted, folder changed): keep the work in the server draft.
         if (!finished && !done && !sending) void autosave.flush().catch(() => {});
       }

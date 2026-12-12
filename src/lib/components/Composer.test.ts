@@ -26,7 +26,7 @@ const detail = {
 beforeEach(() => {
   vi.restoreAllMocks();
   resetStore(mail);
-  mail.inlineCloser = null;
+  mail.composer.setInlineCloser(null);
   mail.accounts = [account];
   mail.current = { accountId: "a", folder: "INBOX" };
   mail.messages = [live("a", "INBOX", 3, 1, { seen: true, subject: "Plan" })];
@@ -158,15 +158,15 @@ describe("inline reply in the reader", () => {
     await user.click(await screen.findByRole("button", { name: "More actions" }));
     await user.click(await screen.findByRole("menuitem", { name: "Open in window" }));
     await vi.waitFor(() => expect(pop).toHaveBeenCalledOnce());
-    expect(mail.composeInline).toBe(false);
-    expect(mail.compose?.inReplyTo).toBe("<m@x>");
+    expect(mail.composer.inline).toBe(false);
+    expect(mail.composer.draft?.inReplyTo).toBe("<m@x>");
   });
 
   it("Escape closes an untouched inline reply", async () => {
     const { user, region } = await reply();
     await user.click(within(region).getByRole("textbox", { name: "Subject" }));
     await user.keyboard("{Escape}");
-    await vi.waitFor(() => expect(mail.compose).toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(mail.composer.draft).toBeNull(), { timeout: 3000 });
   });
 });
 
@@ -401,13 +401,13 @@ describe("Send with edits not yet saved", () => {
     sendButton.click();
     await vi.advanceTimersByTimeAsync(100);
     view.unmount();
-    mail.compose = null;
+    mail.composer.reset();
     const get = vi.spyOn(api, "getDraft").mockReturnValue(new Promise(() => {}));
     const save = vi.spyOn(api, "saveDraft").mockReturnValue(new Promise(() => {}));
     save.mockClear();
     undoToast()!.action!.run();
     await vi.advanceTimersByTimeAsync(0);
-    expect(mail.compose).toMatchObject({ subject: "Hi again" });
+    expect(mail.composer.draft).toMatchObject({ subject: "Hi again" });
     expect(takeHandoff()).toMatchObject({ saved: ref(7) });
     expect(get).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
@@ -419,11 +419,11 @@ describe("Send with edits not yet saved", () => {
     sendButton.click();
     await vi.advanceTimersByTimeAsync(100);
     view.unmount();
-    mail.compose = null;
+    mail.composer.reset();
     await vi.advanceTimersByTimeAsync(5500);
-    expect(mail.compose).not.toBeNull();
+    expect(mail.composer.draft).not.toBeNull();
     vi.useRealTimers();
-    render(Composer, { draft: mail.compose! });
+    render(Composer, { draft: mail.composer.draft! });
     expect(await screen.findByText(/Delivery may have succeeded/)).toBeTruthy();
     const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
     const retry = await vi.waitFor(() => {
@@ -528,7 +528,7 @@ describe("Open in window after a failed send", () => {
     const item = await screen.findByRole("menuitem", { name: "Open in window" });
     item.click();
     await vi.advanceTimersByTimeAsync(50);
-    expect(mail.composeInline).toBe(false);
+    expect(mail.composer.inline).toBe(false);
     expect(takeHandoff()).toMatchObject({ uncertain: true });
   });
 });

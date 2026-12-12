@@ -131,7 +131,7 @@ describe("opening from Drafts", () => {
   const folder = (path: string, role: FolderRole | null): Folder => ({ path, name: path, delimiter: "/", role, selectable: true });
   beforeEach(() => {
     vi.restoreAllMocks();
-    mail.compose = null;
+    mail.composer.reset();
     mail.folders = { acc: [folder("INBOX", "inbox"), folder("Entwürfe", "drafts")] };
     mail.current = { accountId: "acc", folder: "Entwürfe" };
     resetStore(mail);
@@ -150,20 +150,20 @@ describe("opening from Drafts", () => {
     await mail.open(mail.messages[0].id);
     expect(getDraft).toHaveBeenCalledExactlyOnceWith({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 }, false);
     expect(getMessage).not.toHaveBeenCalled();
-    expect(mail.compose?.resume?.draft).toEqual({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });
-    expect(mail.compose?.subject).toBe("Plan");
+    expect(mail.composer.draft?.resume?.draft).toEqual({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });
+    expect(mail.composer.draft?.subject).toBe("Plan");
     expect(mail.detail).toBeNull();
   });
 
   it("does not replace a message being written, and reports a failed open", async () => {
     const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(typedError("not_found"));
     await mail.resumeDraft({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });
-    expect(mail.compose).toBeNull();
-    mail.compose = { mode: "new", accountId: "acc", to: "", cc: "", bcc: "", subject: "mine", quote: "", inReplyTo: null, references: [], forward: null };
+    expect(mail.composer.draft).toBeNull();
+    mail.composer.openModal({ mode: "new", accountId: "acc", to: "", cc: "", bcc: "", subject: "mine", quote: "", inReplyTo: null, references: [], forward: null });
     getDraft.mockClear();
     await mail.resumeDraft({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });
     expect(getDraft).not.toHaveBeenCalled();
-    expect(mail.compose.subject).toBe("mine");
+    expect(mail.composer.draft?.subject).toBe("mine");
   });
 
   it("passes the draft UID to send so the backend removes it after delivery", async () => {

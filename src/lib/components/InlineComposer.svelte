@@ -7,8 +7,8 @@
 </script>
 
 <!-- The reply, reply-all or forward being written, shown inside the reader below the message header. -->
-{#if mail.compose && mail.composeInline}
-  {#key mail.compose}
-    <Composer draft={mail.compose} inline {cmdTarget} />
+{#if mail.composer.inlineOpen && mail.composer.draft}
+  {#key mail.composer.draft}
+    <Composer draft={mail.composer.draft} inline {cmdTarget} />
   {/key}
 {/if}

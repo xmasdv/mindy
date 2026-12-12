@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- IMAP search in very large folders now scans newest-first in bounded server-side sequence windows and streams matching UIDs in bounded memory.
+- Internal: the open dialogs, row menu, delete prompt and drag feedback live in one UI store, and the composer state in its own store; components no longer write mail state fields directly (first step of #121).
+
 ### Fixed
 
 - The theme swatches in Settings → Appearance are now miniature windows in each theme's own colours, so Light and Brisa no longer look the same.

@@ -26,8 +26,7 @@ export function replaceRows(s: MailStore, next: ListRow[]) {
   if (s.cursorKey !== null && !kept.has(s.cursorKey)) s.cursorKey = null;
   // A message that is only a header-index row now (its account failed) must not stay readable.
   if (s.openKey !== null && !(kept.has(s.openKey) && isActionable(s.find(s.openKey)))) s.closeReader();
-  if (s.menu && !s.menu.rows.every((key) => kept.has(key))) s.menu = null;
-  if (s.pending && !s.pending.groups.every((g) => g.keys.every((key) => kept.has(key)))) s.pending = null;
+  s.ui.dropMissingRows(kept);
   checkGesture(s, kept);
 }
 

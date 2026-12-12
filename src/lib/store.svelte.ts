@@ -46,13 +46,10 @@ import * as reader from "./mail/reader";
 import * as selection from "./mail/selection";
 import * as signatures from "./mail/signatures";
 import { rowAccountId, rowFolderName, type Group } from "./mail/rows";
+import { UiStore, type Location } from "./stores/ui.svelte";
+import { ComposeStore, type UnsentMessage } from "./stores/compose.svelte";
 
 export type UnifiedView = "all" | "unseen" | "flagged" | "search";
-
-interface Location {
-  accountId: string;
-  folder: string;
-}
 
 class MailStore {
   accounts = $state<Account[]>([]);
@@ -104,20 +101,10 @@ class MailStore {
   cursorKey = $state<string | null>(null);
   batchBusy = $state(false);
   specialBusy = $state(false);
-  /**
-   * The context menu: where it opened (`at`; null anchors it to its first row, as the keyboard does) and the
-   * rows it acts on. Closed when any of them leaves the list.
-   */
-  menu = $state<{ at: { x: number; y: number } | null; rows: string[] } | null>(null);
-  /** The "delete permanently" prompt: the exact refs (grouped by folder generation). Dropped when any leaves the list. */
-  pending = $state<actions.PendingDelete | null>(null);
+  /** Open dialogs, the row menu, the delete prompt and the drag feedback. */
+  readonly ui = new UiStore();
 
-  /** The "Carpetas especiales" dialog: opened by the user, or to ask for a role an action needs. */
-  specialDialog = $state<{ accountId: string; focus: SpecialRole | null; asking: boolean; resolve: ((saved: boolean) => void) | null } | null>(null);
-
-  /** Pointer drag: the rows being dragged (keys), the folder under the cursor, and the armed gesture (refs). */
-  dragRows = $state<string[]>([]);
-  dragHover = $state<Location | null>(null);
+  /** The armed pointer gesture (refs). */
   gesture: drag.Gesture | null = null;
 
   // ---- The reader. ----
@@ -133,14 +120,8 @@ class MailStore {
   detailToken = 0;
   readTimer: ReturnType<typeof setTimeout> | undefined;
 
-  compose = $state<ComposeDraft | null>(null);
-  /** Unsent messages (undone or failed sends) waiting for the open composer to close (see mail/compose.ts). */
-  unsent: compose.UnsentMessage[] = [];
-  /** The open composer is the inline one in the reader (replies and forwards) rather than the modal. */
-  composeInline = $state(false);
-  /** Registered by the inline composer: saves its draft and closes it; false when it must stay open. */
-  inlineCloser: (() => Promise<boolean>) | null = null;
-  addAccountOpen = $state(false);
+  /** The open composer (modal or inline) and the unsent messages waiting for it. */
+  readonly composer = new ComposeStore();
 
   /** Saved signatures and the default signature id per account id (settings, not mail). */
   signatures = $state<Signature[]>([]);
@@ -261,17 +242,19 @@ class MailStore {
 
   /** Rows waiting for the delete confirmation. */
   get pendingDelete(): string[] | null {
-    return this.pending ? this.pending.groups.flatMap((g: Group) => g.keys) : null;
+    const pending = this.ui.pending;
+    return pending ? pending.groups.flatMap((g: Group) => g.keys) : null;
   }
 
   /** What the confirmation covers: rows deleted for good, and rows that are only moved to Trash. */
   get pendingDeleteCounts(): { permanent: number; moved: number } | null {
     const keys = this.pendingDelete;
-    return keys && this.pending ? { permanent: keys.length - this.pending.moved, moved: this.pending.moved } : null;
+    const pending = this.ui.pending;
+    return keys && pending ? { permanent: keys.length - pending.moved, moved: pending.moved } : null;
   }
 
   cancelDelete() {
-    this.pending = null;
+    this.ui.pending = null;
   }
 
   // ---------- Accounts and folders ----------
@@ -379,7 +362,7 @@ class MailStore {
   composeFor(key: string, mode: "reply" | "replyAll" | "forward") { return compose.composeFor(this, key, mode); }
   popOutCompose(draft: ComposeDraft) { compose.popOutCompose(this, draft); }
   closeCompose() { compose.closeCompose(this); }
-  restoreUnsent(message: compose.UnsentMessage) { compose.restoreUnsent(this, message); }
+  restoreUnsent(message: UnsentMessage) { compose.restoreUnsent(this, message); }
   resumeDraft(draft: DraftRef) { return compose.resumeDraft(this, draft); }
   draftsChanged(accountId: string) { return compose.draftsChanged(this, accountId); }
   send(

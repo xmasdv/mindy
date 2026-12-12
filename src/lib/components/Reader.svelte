@@ -48,7 +48,7 @@
 
   let cmdSlot = $state<HTMLElement | null>(null);
   /** While replying or forwarding inline, the reply's command bar replaces the message toolbar. */
-  const composing = $derived(!!detail && !!mail.compose && mail.composeInline);
+  const composing = $derived(!!detail && mail.composer.inlineOpen);
   let showAllRecipients = $state(false);
   let menu = $state<{ x: number; y: number; label: string; items: MenuItem[]; live?: boolean } | null>(null);
   let showOriginal = $state(false);
