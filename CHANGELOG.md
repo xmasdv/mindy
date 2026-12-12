@@ -30,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Clicking a collapsed account in the sidebar opens it and shows its Inbox in one click; clicking an open account collapses it.
 - In dark themes, messages now render on a dark background with light text (adapting light-designed HTML while leaving images untouched), with a per-message "Show original colours" toggle in the reader toolbar and an Appearance setting.
 - Windows-only backend APIs (attachment scanning, BIMI DNS and WinRT toasts) are gated behind `cfg(windows)` with portable fallbacks, and CI now checks the Rust backend on macOS and Linux.
+- The release workflow now also builds Linux `.AppImage` (signed for the updater) and `.deb` packages on Ubuntu 22.04 and attaches them alongside the Windows installer in the same draft release (Part of #136).
 
 ### Fixed
 
