@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick, untrack } from "svelte";
   import { accountChipLabel } from "#lib/account-chip";
   import { moveGroups } from "#lib/move-targets";
   import { mail } from "#lib/store.svelte";
@@ -14,6 +15,7 @@
   import MessageRow, { domId } from "./MessageRow.svelte";
   import { groupByDate } from "#lib/date-groups";
   import { view } from "#lib/view.svelte";
+  import { flattenGroups, layoutOffsets, scrollTopToReveal, visibleRange, windowSections, OVERSCAN_ITEMS } from "#lib/virtual-list";
   import { ui } from "#lib/ui.svelte";
   import { seedFromMessage } from "#lib/rules";
   import { defaultOptions, hasCriteria, loadScope, saveScope, toFilters, type SearchOptions } from "#lib/search-all";
@@ -132,6 +134,31 @@
   const showRecipients = $derived(folder?.role === "sent" || folder?.role === "drafts");
   const compact = $derived(view.density === "compact");
   const groups = $derived(groupByDate(mail.selection.visibleMessages));
+  const rowCount = $derived(mail.selection.visibleMessages.length);
+
+  // ---- Virtualisation: only the rows near the viewport are in the DOM; spacers stand in for the rest ----
+  // Heights are the rendered ones once measured (below); the rest take the mean of the measured ones of their kind.
+  // Kept per density, since the compact row is shorter. Plain on purpose: layout reads them and measurements write them, so a reactive map would loop.
+  const ROW_HEIGHT = { comfortable: 88, compact: 32 };
+  const GROUP_HEIGHT = 28;
+  const measured: Record<"comfortable" | "compact", Map<string, number>> = { comfortable: new Map(), compact: new Map() };
+  let viewportHeight = $state(0);
+  let scrollTop = $state(0);
+  let measuredVersion = $state(0);
+  let remeasure = $state(0);
+  const items = $derived(flattenGroups(groups));
+  const offsets = $derived.by(() => {
+    void measuredVersion;
+    return layoutOffsets(items, measured[view.density], { row: ROW_HEIGHT[view.density], group: GROUP_HEIGHT });
+  });
+  const range = $derived(visibleRange(offsets, scrollTop, viewportHeight, OVERSCAN_ITEMS));
+  const windowed = $derived(windowSections(items, offsets, range.start, range.end));
+  const activeRowId = $derived.by(() => {
+    const id = mail.selection.cursorKey;
+    return id !== null && windowed.sections.some((s) => s.rows.some((r) => r.row.id === id)) ? id : null;
+  });
+  // A row that is not rendered has no element to reveal: the list scrolls to its place first, then reveals it once it is rendered.
+  let pendingReveal: string | null = null;
 
   // ---- Context menu: acts on the selection when the clicked row is in it, else on that row ----
   // The menu target lives in the store (refs, closed when its rows leave the list).
@@ -192,12 +219,80 @@
     return () => observer.disconnect();
   });
 
-  // Keep the keyboard cursor row visible.
+  // Keep the keyboard cursor row visible, even when it is outside the rendered rows. Only a cursor change reveals:
+  // reading the scroll position here would pull the list back on every wheel tick.
   $effect(() => {
     const id = mail.selection.cursorKey;
-    if (id === null || !listEl) return;
-    rowElement(id)?.scrollIntoView({ block: "nearest" });
+    if (id === null) return;
+    untrack(() => reveal(id));
   });
+
+  function reveal(id: string) {
+    const el = listEl;
+    const index = items.findIndex((item) => item.kind === "row" && item.row.id === id);
+    if (!el || index < 0) return;
+    const rendered = rowElement(id);
+    if (rendered) {
+      rendered.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const top = scrollTopToReveal(offsets, index, el.scrollTop, el.clientHeight);
+    pendingReveal = id;
+    if (top !== el.scrollTop) {
+      el.scrollTop = top;
+      scrollTop = el.scrollTop;
+    }
+  }
+
+  // Measure what is on screen after each render. A height that differs moves every item below it (the spacers adjust).
+  $effect(() => {
+    void windowed;
+    void remeasure;
+    if (!listEl) return;
+    const heights = measured[view.density];
+    let changed = false;
+    const record = (key: string, el: Element | null | undefined) => {
+      const height = el?.getBoundingClientRect().height ?? 0;
+      if (height > 0 && heights.get(key) !== height) {
+        heights.set(key, height);
+        changed = true;
+      }
+    };
+    const heads = listEl.querySelectorAll<HTMLElement>(".group-head");
+    windowed.sections.forEach((section, i) => {
+      record(section.group.key, heads[i]);
+      for (const item of section.rows) record(item.key, rowElement(item.row.id));
+    });
+    if (changed) untrack(() => measuredVersion++);
+  });
+
+  // A row that renders outside the viewport is revealed once it has its real height.
+  $effect(() => {
+    void windowed;
+    void measuredVersion;
+    if (pendingReveal === null) return;
+    const el = rowElement(pendingReveal);
+    if (!el) return;
+    pendingReveal = null;
+    el.scrollIntoView({ block: "nearest" });
+  });
+
+  // Row heights change with the width (a preview may wrap), so the rendered rows are measured again.
+  $effect(() => {
+    if (!listEl || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => remeasure++);
+    observer.observe(listEl);
+    return () => observer.disconnect();
+  });
+
+  /** Opens the menu of the cursor row; a row outside the rendered window is revealed first, so the menu can anchor to it. */
+  async function openKeyboardMenu(id: string) {
+    if (!rowElement(id)) {
+      reveal(id);
+      await tick();
+    }
+    mail.openMenu(null, id);
+  }
 
   function onListKey(event: KeyboardEvent) {
     const typing = !!(event.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]");
@@ -210,7 +305,7 @@
     }
     if (!typing && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mail.selection.cursorKey !== null) {
       event.preventDefault();
-      mail.openMenu(null, mail.selection.cursorKey);
+      void openKeyboardMenu(mail.selection.cursorKey);
       return;
     }
     // Arrow keys/Enter when the list itself has focus (global j/k are handled by the page).
@@ -249,13 +344,16 @@
   <div
     class="list"
     bind:this={listEl}
+    bind:clientHeight={viewportHeight}
     role="grid"
     aria-label={tr("Message list", "Lista de mensajes")}
     aria-multiselectable="true"
+    aria-rowcount={rowCount}
     tabindex="0"
-    aria-activedescendant={mail.selection.cursorKey !== null ? domId(mail.selection.cursorKey) : undefined}
+    aria-activedescendant={activeRowId !== null ? domId(activeRowId) : undefined}
     aria-busy={mail.list.listLoading}
     onkeydown={onListKey}
+    onscroll={(event) => { scrollTop = event.currentTarget.scrollTop; }}
   >
     {#if mail.list.listLoading && !mail.list.messages.length}
       {#each Array.from({ length: 9 }, (_, i) => i) as i (i)}
@@ -291,12 +389,16 @@
         <button class="btn quiet" type="button" onclick={() => mail.setQuickFilter("all")}>{tr("Show all", "Mostrar todos")}</button>
       </div>
     {:else}
-      {#each groups as group (group.key)}
-      <div role="rowgroup" aria-label={group.label}>
-        <div class="group-head" aria-hidden="true">{group.label}</div>
-        {#each group.items as m (m.id)}
+      {#if windowed.leading > 0}<div class="spacer" style:height="{windowed.leading}px" aria-hidden="true"></div>{/if}
+      {#each windowed.sections as section (section.group.key)}
+      <div role="rowgroup" aria-label={section.group.label}>
+        <div class="group-head" aria-hidden="true">{section.group.label}</div>
+        {#if section.padBefore > 0}<div class="spacer" style:height="{section.padBefore}px" aria-hidden="true"></div>{/if}
+        {#each section.rows as item (item.key)}
+          {@const m = item.row}
           <MessageRow
             message={m}
+            rowIndex={item.rowIndex}
             {compact}
             {showRecipients}
             selected={mail.selection.selected.has(m.id)}
@@ -309,8 +411,10 @@
             ontoggleflag={() => void mail.toggleFlagged([m.id])}
           />
         {/each}
+        {#if section.padAfter > 0}<div class="spacer" style:height="{section.padAfter}px" aria-hidden="true"></div>{/if}
       </div>
       {/each}
+      {#if windowed.trailing > 0}<div class="spacer" style:height="{windowed.trailing}px" aria-hidden="true"></div>{/if}
       <div bind:this={sentinel} class="sentinel"></div>
       {#if mail.list.hasMore}
         <div class="more">

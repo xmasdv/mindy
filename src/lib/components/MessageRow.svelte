@@ -13,6 +13,8 @@
 
   interface Props {
     message: ListRow;
+    /** 1-based position among the message rows of the list (the grid's aria-rowindex). */
+    rowIndex: number;
     compact: boolean;
     /** Sent and Drafts show the recipients instead of the sender. */
     showRecipients: boolean;
@@ -28,7 +30,7 @@
     oncontext: (event: MouseEvent) => void;
     ontoggleflag: () => void;
   }
-  let { message: m, compact, showRecipients, selected: chosen, cursor, open, account, onpress, onchoose, oncontext, ontoggleflag }: Props = $props();
+  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, onpress, onchoose, oncontext, ontoggleflag }: Props = $props();
 
   const person = $derived(showRecipients ? m.to[0] : m.from[0]);
 
@@ -43,6 +45,7 @@
   id={domId(m.id)}
   role="row"
   tabindex="-1"
+  aria-rowindex={rowIndex}
   aria-selected={chosen}
   class={["row", compact && "compact", !m.seen && "unread", cursor && "cursor", open && "open"]}
   onpointerdown={(event) => {
