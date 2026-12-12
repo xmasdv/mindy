@@ -2212,9 +2212,8 @@ mod sender_verdict_tests {
 
     #[tokio::test]
     async fn attach_previews_skips_server_refusal_and_propagates_network_errors() {
-        use super::super::preview_fetch::attach_previews;
-        use super::super::test_support::summary;
-        use super::super::{Action, ImapScript};
+        use super::test_support::summary;
+        use super::{Action, ImapScript, attach_previews};
 
         let bs_reply = |tag: &str| {
             format!(

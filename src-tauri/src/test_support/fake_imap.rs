@@ -47,7 +47,11 @@ impl Conn {
 }
 
 type Handler = Box<
-    dyn FnMut(&str, &str, &mut Conn) -> std::pin::Pin<Box<dyn Future<Output = Action> + Send + '_>>
+    dyn for<'a> FnMut(
+            &'a str,
+            &'a str,
+            &'a mut Conn,
+        ) -> std::pin::Pin<Box<dyn Future<Output = Action> + Send + 'a>>
         + Send,
 >;
 

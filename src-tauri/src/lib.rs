@@ -290,27 +290,6 @@ pub fn run() {
         });
 }
 
-/// Shared fixtures for the unit tests (one scratch directory type instead of one per module).
-#[cfg(test)]
-pub(crate) mod test_support {
-    /// A fresh directory under the system temp dir, removed when dropped.
-    pub struct TempDir(pub std::path::PathBuf);
-
-    impl TempDir {
-        pub fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mindy-test-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
 #[cfg(test)]
 mod single_instance_tests {
     use super::second_launch_shows_window;
