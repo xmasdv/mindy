@@ -317,6 +317,8 @@ impl Slice {
             page_size,
             uid_validity: self.uid_validity,
             messages: self.messages,
+            matches: None,
+            complete: None,
         }
     }
 }

@@ -81,7 +81,15 @@ export type MessagePage = { folder: string, total: number, page: number, pageSiz
 /**
  * UIDVALIDITY of the folder the UIDs belong to, when the server reported it.
  */
-uidValidity: number | null, messages: Array<MessageSummary>, };
+uidValidity: number | null, messages: Array<MessageSummary>, 
+/**
+ * Server match count for a search (a lower bound when `complete` is false).
+ */
+matches?: number, 
+/**
+ * Whether a search scanned the entire folder (`false` when stopped at the window or scan cap).
+ */
+complete?: boolean, };
 export type CachedRow = { uid: number, from: Array<Address>, subject: string, date: string | null, seen: boolean, flagged: boolean, answered: boolean, preview?: string, 
 /**
  * The sender verdict settled when the row was listed (see `MessageSummary`).
@@ -121,7 +129,15 @@ cursor: { [key in string]: number } | null, failures: Array<UnifiedFailure>,
 /**
  * INBOX messages across the accounts that answered.
  */
-total: number, };
+total: number, 
+/**
+ * Server match count for a search (a lower bound when `complete` is false).
+ */
+matches?: number, 
+/**
+ * Whether a search scanned the entire folder (`false` when stopped at the window or scan cap).
+ */
+complete?: boolean, };
 export type SearchScope = "inboxes" | "all";
 export type SearchFilters = { 
 /**

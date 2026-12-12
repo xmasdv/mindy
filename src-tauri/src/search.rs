@@ -132,6 +132,8 @@ pub struct FolderHits {
     /// Matches on the server (more than `messages` when capped).
     pub found: u32,
     pub messages: Vec<MessageSummary>,
+    /// Whether the entire folder was scanned (`false` when stopped at the window or scan cap).
+    pub complete: bool,
 }
 
 /// Merges every folder's hits newest first, keeping at most `limit`.
@@ -202,12 +204,14 @@ mod tests {
         validity: u32,
         messages: Vec<MessageSummary>,
     ) -> FolderHits {
+        let len = messages.len() as u32;
         FolderHits {
             account_id: account.into(),
             folder: folder.into(),
             uid_validity: Some(validity),
-            found: messages.len() as u32,
+            found: len,
             messages,
+            complete: true,
         }
     }
 

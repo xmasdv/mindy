@@ -24,6 +24,7 @@ struct Fetched {
     total: u32,
     uid_validity: Option<u32>,
     messages: Vec<MessageSummary>,
+    complete: bool,
 }
 
 /// What a fan-out over accounts produced: the pages that answered, the
@@ -32,6 +33,7 @@ struct Collected {
     pages: Vec<AccountPage>,
     failures: Vec<UnifiedFailure>,
     total: u32,
+    complete: bool,
 }
 
 /// The one way every unified view turns per-account outcomes into pages and failures.
@@ -40,11 +42,13 @@ fn collect_pages(results: Vec<(String, AppResult<Fetched>)>) -> Collected {
         pages: Vec::new(),
         failures: Vec::new(),
         total: 0,
+        complete: true,
     };
     for (account_id, fetched) in results {
         match fetched {
             Ok(f) => {
                 out.total = out.total.saturating_add(f.total);
+                out.complete &= f.complete;
                 out.pages.push(AccountPage {
                     account_id,
                     offset: f.offset,
@@ -142,6 +146,7 @@ pub async fn list_unified_inbox(
                 total: slice.exists,
                 uid_validity: slice.uid_validity,
                 messages: slice.messages,
+                complete: true,
             })
         }
     })
@@ -155,6 +160,8 @@ pub async fn list_unified_inbox(
         cursor,
         failures: collected.failures,
         total: collected.total,
+        matches: None,
+        complete: None,
     })
 }
 
@@ -174,7 +181,7 @@ pub async fn search_unified(
         let id = account.id.clone();
         let judge = state.judge(account);
         async move {
-            let (found, uid_validity, messages) = state
+            let hits = state
                 .with_session_for(&id, per_account, |s| {
                     let judge = judge.clone();
                     Box::pin(async move {
@@ -185,9 +192,10 @@ pub async fn search_unified(
                 .await?;
             Ok(Fetched {
                 offset: 0,
-                total: found,
-                uid_validity,
-                messages,
+                total: hits.found,
+                uid_validity: hits.uid_validity,
+                messages: hits.messages,
+                complete: hits.complete,
             })
         }
     })
@@ -200,6 +208,8 @@ pub async fn search_unified(
         cursor: None,
         failures: collected.failures,
         total: collected.total,
+        matches: Some(collected.total),
+        complete: Some(collected.complete),
     })
 }
 
@@ -236,10 +246,14 @@ pub async fn search_all(
     let mut all_hits = Vec::new();
     let mut failures = Vec::new();
     let mut total = 0u32;
+    let mut all_folders_complete = true;
     for (account_id, searched) in results {
         match searched {
             Ok((hits, errors)) => {
-                total = hits.iter().fold(total, |t, h| t.saturating_add(h.found));
+                for h in &hits {
+                    total = total.saturating_add(h.found);
+                    all_folders_complete &= h.complete;
+                }
                 all_hits.extend(hits);
                 // One failure per account: the first folder's typed error.
                 if let Some(first) = errors.first() {
@@ -255,6 +269,8 @@ pub async fn search_all(
         cursor: None,
         failures,
         total,
+        matches: Some(total),
+        complete: Some(all_folders_complete),
     })
 }
 
@@ -634,6 +650,7 @@ mod tests {
             total: 7,
             uid_validity: Some(1),
             messages: Vec::new(),
+            complete: true,
         };
         let collected = collect_pages(vec![
             ("a".to_string(), Ok(answered)),
