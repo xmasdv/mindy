@@ -187,6 +187,7 @@ Mindy sends no telemetry. Besides your own mail servers it contacts only the hos
 | [Releasing](docs/RELEASING.md) | Release workflow and updater trust |
 | [Installer testing](docs/INSTALLER-TESTING.md) | Windows installer smoke check |
 | [Design](DESIGN.md) | Visual identity and accessibility |
+| [Brand manual](docs/brand/brand-manual.pdf) | Logo variants, colours and their use ([gallery](docs/brand/brand-gallery.html)) |
 | [Changelog](CHANGELOG.md) | Notable changes |
 
 ## Contributing

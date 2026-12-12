@@ -25,29 +25,24 @@
   >
     <Segmented {options} name="read-mode" label={tr("Mark as read", "Marcar como leído")} value={mail.reading.mode} onchange={(mode) => mail.setReading({ mode })} />
   </Row>
-  <Row interactive label={tr("Seconds before marking as read", "Segundos antes de marcar como leído")} hint={tr("Only used with a delay.", "Solo se usa con retraso.")}>
-    <input
-      class="input secs"
-      type="number"
-      min={MIN_READ_SECONDS}
-      max={MAX_READ_SECONDS}
-      step="1"
-      disabled={mail.reading.mode !== "delay"}
-      value={mail.reading.seconds}
-      onchange={(event) => mail.setReading({ seconds: event.currentTarget.valueAsNumber })}
-    />
-  </Row>
-  <Row label={tr("Remote images", "Imágenes remotas")} hint={tr("Always blocked unless the sender is trusted. Manage trusted senders in Privacy and security.", "Siempre bloqueadas salvo que el remitente sea de confianza. Administra los remitentes de confianza en Privacidad y seguridad.")}>
-    <span class="status">{tr("Blocked by default", "Bloqueadas por defecto")}</span>
-  </Row>
+  <!-- The delay belongs to "After a delay" only: it appears with it instead of sitting disabled. -->
+  {#if mail.reading.mode === "delay"}
+    <Row interactive label={tr("Seconds before marking as read", "Segundos antes de marcar como leído")} hint={tr(`From ${MIN_READ_SECONDS} to ${MAX_READ_SECONDS} seconds.`, `De ${MIN_READ_SECONDS} a ${MAX_READ_SECONDS} segundos.`)}>
+      <input
+        class="input secs"
+        type="number"
+        min={MIN_READ_SECONDS}
+        max={MAX_READ_SECONDS}
+        step="1"
+        value={mail.reading.seconds}
+        onchange={(event) => mail.setReading({ seconds: event.currentTarget.valueAsNumber })}
+      />
+    </Row>
+  {/if}
 </Card>
 
 <style>
   .secs {
     width: 72px;
-  }
-  .status {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
   }
 </style>

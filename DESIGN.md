@@ -53,14 +53,16 @@ Mindy is a Tauri 2 desktop email client whose interface is a Svelte 5 web UI. It
 
 The approved direction combines a deep structural shell, warm content surfaces, restrained teal interaction, and rare electric-blue energy. The interface is calm at rest, keyboard-first, direct about trust boundaries, and expressive only when an event deserves attention. Familiar three-pane concepts may remain, but their hierarchy, components, spacing, states, and adaptive behavior are Mindy-owned Svelte components.
 
-The provisional identity remains **logo option 01**, represented for production use by [`assets/brand-production/mindy-mark.svg`](assets/brand-production/mindy-mark.svg). The mark may be refined or replaced without invalidating the wider system.
+The identity is the M-shaped envelope with two separate arcs, defined in the [brand manual](docs/brand/brand-manual.pdf) (December 2026). The [brand gallery](docs/brand/brand-gallery.html) shows every variant and size; [`assets/brand-production/mindy-mark.svg`](assets/brand-production/mindy-mark.svg) is the vector source.
 
 ### Authority
 
 | Authority | Role |
 |---|---|
 | [`assets/design-concepts/mindy-inbox-mockup-v2-navy-teal.png`](assets/design-concepts/mindy-inbox-mockup-v2-navy-teal.png) | Approved visual direction for hierarchy, density, shell character, and palette balance |
-| [`assets/brand-production/mindy-mark.svg`](assets/brand-production/mindy-mark.svg) | Production rendition of provisional logo option 01 |
+| [`docs/brand/brand-manual.pdf`](docs/brand/brand-manual.pdf) | Brand manual: symbol, variants, colour palettes, composition, typography, sizes and checks before publishing |
+| [`docs/brand/brand-gallery.html`](docs/brand/brand-gallery.html) | Brand gallery: every variant and size in one self-contained page |
+| [`assets/brand-production/mindy-mark.svg`](assets/brand-production/mindy-mark.svg) | Vector source of the symbol |
 | This document | Normative visual roles and component principles |
 
 The UI lives in `src/` (Svelte components in `src/lib/components/`). Tokens are implemented as CSS custom properties; this document wins over any local value.
@@ -73,6 +75,19 @@ The UI lives in `src/` (Svelte components in `src/lib/components/`). Tokens are 
 - Crisp pane relationships instead of floating-card sprawl.
 - Shared Svelte components over per-screen styling.
 - Honest native and provider boundaries.
+
+### Brand Variants
+
+Pick the file by the background it sits on; the badges are for photos and irregular backgrounds. Corners of the badges and the margin around the symbol are transparent.
+
+| File | Use |
+|---|---|
+| [`symbol-on-light.png`](assets/brand-production/symbol-on-light.png) | Light backgrounds: navy M (`#051B40`), arcs `#0EA5A4` and `#2563EB` |
+| [`symbol-on-dark.png`](assets/brand-production/symbol-on-dark.png) | Dark backgrounds: white M, brighter arcs `#35D3C9` and `#78A4FF` (the M is white, so it is invisible on a white page) |
+| [`badge-white.png`](assets/brand-production/badge-white.png) | White disc with the light-background symbol |
+| [`badge-black.png`](assets/brand-production/badge-black.png) | Black disc with the dark-background symbol |
+
+Anything that can appear in the light and the dark theme (window chrome, notifications, the About page) uses `symbol-on-light` in light themes and `symbol-on-dark` in dark ones. Keep both axes in proportion and the arcs separate; never add shadows or outlines.
 
 ## Colors
 

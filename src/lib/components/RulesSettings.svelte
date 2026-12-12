@@ -4,7 +4,7 @@
   import { problemMessage, userMessage } from "#lib/errors";
   import { tr } from "#lib/locale.svelte";
     import { appliedPartially, appliedText, describeRule, dropIds, emptyRule, MAX_RULE_ITEMS, reorderedIds, ruleFolderLabel, ruleProblem, targetFolders } from "#lib/rules";
-  import { reorderItem } from "#lib/reorder";
+  import ReorderList from "./ReorderList.svelte";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
   import type { InvalidRule, Rule, RuleAction } from "#lib/types";
@@ -24,9 +24,6 @@
   let applyExisting = $state(false);
   let editorError = $state<string | null>(null);
   let deleting = $state<Rule | null>(null);
-  let dragFrom = $state<number | null>(null);
-  let dragOver = $state<number | null>(null);
-  let listEl = $state<HTMLDivElement>();
   let menu = $state<{ rule: Rule; index: number; x: number; y: number } | null>(null);
   let token = 0;
 
@@ -93,10 +90,19 @@
       rules = rules.map((r) => (r.id === saved.id ? saved : r));
     });
 
+  /** Shows the new order at once (a drag drops the row where it was released); a failed save puts the old order back. */
   const reorder = (ids: string[] | null) =>
     ids &&
     guarded(async () => {
-      rules = await api.reorderRules(accountId, ids);
+      const before = rules;
+      const byId = new Map(rules.map((r) => [r.id, r]));
+      rules = ids.flatMap((id) => byId.get(id) ?? []);
+      try {
+        rules = await api.reorderRules(accountId, ids);
+      } catch (e) {
+        rules = before;
+        throw e;
+      }
     });
 
   const runNow = (rule: Rule) =>
@@ -200,25 +206,15 @@
     {:else if rules.length}
       <p class="hint">{tr("Rules run from top to bottom on each new message in the Inbox. Drag a rule or use its ⋯ menu to change the order.", "Las reglas se ejecutan de arriba abajo en cada mensaje nuevo de la bandeja de entrada. Arrastra una regla o usa su menú ⋯ para cambiar el orden.")}</p>
       <Card>
-       <div class="reorder" bind:this={listEl}>
-        {#each rules as rule, index (rule.id)}
-          <div
-            data-reorder-item
-            class={["item", rules.length > 1 && "draggable", dragFrom === index && "dragging", dragOver === index && dragFrom !== index && "over"]}
-            {@attach reorderItem(index, () => listEl, {
-              enabled: () => !busy && rules.length > 1,
-              onover: (to) => { dragOver = to; dragFrom = to === null ? null : index; },
-              onmove: (from, to) => void reorder(dropIds(rules, from, to)),
-            })}
-          >
-            <div class="rrow">
-              <Switch checked={rule.enabled} disabled={busy} label={tr(`Enable rule ${rule.name}`, `Activar la regla ${rule.name}`)} onchange={(v) => setEnabled(rule, v)} />
-              <span class="rtext"><span class="rname">{rule.name}</span><span class="rdesc">{describeRule(rule)}</span></span>
-              <button class="btn quiet icon" type="button" aria-label={tr(`Options for ${rule.name}`, `Opciones de ${rule.name}`)} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, rule, index)}><Icon name="more" size={16} /></button>
-            </div>
+       <ReorderList items={rules} key={(r) => r.id} enabled={!busy} onmove={(from, to) => reorder(dropIds(rules, from, to))}>
+        {#snippet row(rule, index)}
+          <div class="rrow">
+            <Switch checked={rule.enabled} disabled={busy} label={tr(`Enable rule ${rule.name}`, `Activar la regla ${rule.name}`)} onchange={(v) => setEnabled(rule, v)} />
+            <span class="rtext"><span class="rname">{rule.name}</span><span class="rdesc">{describeRule(rule)}</span></span>
+            <button class="btn quiet icon" type="button" aria-label={tr(`Options for ${rule.name}`, `Opciones de ${rule.name}`)} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, rule, index)}><Icon name="more" size={16} /></button>
           </div>
-        {/each}
-       </div>
+        {/snippet}
+       </ReorderList>
       </Card>
     {:else}
       <p class="hint empty">{tr("No rules for this account yet. Right-click a message and choose “Create rule…”, or add one here.", "Aún no hay reglas para esta cuenta. Haz clic derecho en un mensaje y elige “Crear regla…”, o agrega una aquí.")}</p>
@@ -392,19 +388,6 @@
   }
   .hint {
     margin: 0;
-  }
-  .reorder > :global(* + *) {
-    border-top: 1px solid var(--border-subtle);
-  }
-  .item.over {
-    background: var(--selection-hover);
-  }
-  .item.draggable {
-    touch-action: none;
-    cursor: grab;
-  }
-  .item.dragging {
-    opacity: 0.5;
   }
   .head {
     display: flex;
