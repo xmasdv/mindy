@@ -11,6 +11,7 @@
   import { onDestroy, onMount } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import Icon from "./Icon.svelte";
+  import SectionHeader from "./settings/SectionHeader.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import Modal from "./Modal.svelte";
   import RichTextEditor from "./RichTextEditor.svelte";
@@ -164,13 +165,13 @@
 </script>
 
 <section class="signatures" aria-label={tr("Signatures", "Firmas")}>
-  <div class="head">
-    <h4>{tr("Signatures", "Firmas")}</h4>
-    <span class="head-actions">
-      <button type="button" class="btn quiet" disabled={optimizing || !mail.visibleSignatures.length} title={tr("Embed remote images and shrink large ones in all signatures", "Incrusta las imágenes remotas y reduce las grandes en todas las firmas")} onclick={optimize}>{optimizing ? tr("Optimizing…", "Optimizando…") : tr("Optimize signatures", "Optimizar firmas")}</button>
+  <SectionHeader title={tr("Signatures", "Firmas")}>
+    {#snippet actions()}
+      <button type="button" class="btn quiet" disabled={optimizing || !mail.visibleSignatures.length} aria-describedby="optimize-hint" onclick={optimize}>{optimizing ? tr("Optimizing…", "Optimizando…") : tr("Optimize signatures", "Optimizar firmas")}</button>
       <button type="button" class="btn quiet" onclick={() => openSheet(null)}><Icon name="plus" size={14} /> {tr("New signature", "Nueva firma")}</button>
-    </span>
-  </div>
+    {/snippet}
+  </SectionHeader>
+  <p id="optimize-hint" class="hint">{tr("Optimize signatures embeds the images signatures load from the internet and shrinks large ones, so every recipient sees them without downloading anything.", "Optimizar firmas incrusta las imágenes que las firmas cargan desde internet y reduce las grandes, para que todos los destinatarios las vean sin descargar nada.")}</p>
   {#if optimizeSummary}
     <div class="summary" role="status">
       <span>{tr(`${optimizeSummary.embedded} images embedded, ${optimizeSummary.optimized} optimized, ${optimizeSummary.failed.length} failed.`, `${optimizeSummary.embedded} imágenes incrustadas, ${optimizeSummary.optimized} optimizadas, ${optimizeSummary.failed.length} con error.`)}</span>
@@ -206,9 +207,7 @@
     <p class="empty">{tr("No signatures yet. Create one to add it to your messages.", "Aún no hay firmas. Crea una para agregarla a tus mensajes.")}</p>
   {/if}
 
-  <div class="head spaced">
-    <h4>{tr("Default signature", "Firma predeterminada")}</h4>
-  </div>
+  <SectionHeader title={tr("Default signature", "Firma predeterminada")} />
   <Card>
     <div class="table" role="table" aria-label={tr("Default signature per account", "Firma predeterminada por cuenta")}>
       <div class="tr th" role="row">
@@ -282,15 +281,10 @@
     display: flex;
     flex-direction: column;
   }
-  .head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin: 0 0 var(--space-2);
-  }
-  .head-actions {
-    display: flex;
-    gap: var(--space-2);
+  .hint {
+    margin: 0 0 var(--space-3);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
   }
   .summary {
     margin: 0 0 var(--space-3);
@@ -303,17 +297,6 @@
   .summary ul {
     margin: var(--space-1) 0 0;
     padding-inline-start: var(--space-4);
-  }
-  .head.spaced {
-    margin-top: var(--space-5);
-  }
-  h4 {
-    margin: 0;
-    font-size: var(--text-sm);
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--text-secondary);
   }
   .empty {
     margin: 0;
