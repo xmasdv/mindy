@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Applying a rule to existing messages now pluralises the moved count properly in Spanish ("1 movido" instead of "1 movidos").
 - Undoing a pending send after closing the composer now reopens it in its original mode (inline when the original message is still open, or modal otherwise).
 - Loading more messages after a merged background refresh now continues from the updated page boundary in both single-folder and unified views without skipping or duplicating messages.
 - Removing an account now immediately clears all in-memory state (notification targets, rule locks, folder cache, watcher and folder errors, loading flags, and active inline reply state) and ignores late in-flight folder loads.

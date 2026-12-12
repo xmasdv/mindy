@@ -1,5 +1,5 @@
 /** Pure helpers for dragging messages onto sidebar folders (pointer-driven, not native DnD). */
-import { tp, tpFor } from "./i18n";
+import { tp } from "./i18n";
 
 export interface DropTarget {
   accountId: string;
@@ -24,6 +24,6 @@ export function movePath(sourceAccountId: string, targetAccountId: string): "sam
 }
 
 /** The badge text that follows the cursor. */
-export function dragBadgeText(count: number, es?: boolean): string {
-  return es === undefined ? tp("drag.badge", count) : tpFor(es ? "es-419" : "en", "drag.badge", count);
+export function dragBadgeText(count: number): string {
+  return tp("drag.badge", count);
 }

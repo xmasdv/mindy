@@ -433,9 +433,13 @@ export const en = {
   "rules.joiner.any": " or ",
   "rules.describe": "If {conditions}: {actions}",
   "rules.applied.none": "No existing messages matched this rule.",
+  "rules.applied.moved": {
+    one: "{count} moved",
+    other: "{count} moved",
+  },
   "rules.applied.summary": {
-    one: "Rule applied to {count} existing message ({moved} moved).",
-    other: "Rule applied to {count} existing messages ({moved} moved).",
+    one: "Rule applied to {count} existing message ({moved}).",
+    other: "Rule applied to {count} existing messages ({moved}).",
   },
   "rules.applied.markedDeleted": " {count} copied but still marked as deleted in the Inbox.",
   "rules.applied.errors": " Some actions failed: {reason}",

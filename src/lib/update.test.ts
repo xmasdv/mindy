@@ -24,6 +24,12 @@ describe("release updater overlay", () => {
     expect(passed).toBe(written);
   });
 
+  it("uses uploadUpdaterJson in both release jobs without stale includeUpdaterJson", () => {
+    const uploadMatches = workflow.match(/uploadUpdaterJson:\s*true/g) ?? [];
+    expect(uploadMatches).toHaveLength(2);
+    expect(workflow).not.toMatch(/includeUpdaterJson/);
+  });
+
   it("passes optional OAuth client IDs from repository variables to both release build steps", () => {
     const [windowsJob, linuxJob] = workflow.split(/\n  linux:\n/);
     for (const job of [windowsJob, linuxJob]) {
