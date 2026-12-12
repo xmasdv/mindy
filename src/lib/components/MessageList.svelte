@@ -5,7 +5,7 @@
   import { moveGroups } from "#lib/move-targets";
   import { mail } from "#lib/store.svelte";
   import { theme } from "#lib/theme.svelte";
-  import { tr, currentLocale } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { isActionable, rowAccountId } from "#lib/mail/rows";
   import type { ListRow, SearchScope } from "#lib/types";
   import { listKeyAction } from "#lib/list-actions";
@@ -205,24 +205,24 @@
     // The seed's account is the row's own (the open folder is null in unified views).
     const ruleSeed = one && messages[0] ? seedFromMessage(messages[0], messages[0].ref.accountId) : null;
     return [
-      { label: tr("Reply", "Responder"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "reply") },
-      { label: tr("Reply all", "Responder a todos"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "replyAll") },
-      { label: tr("Forward", "Reenviar"), icon: "forward", disabled: !one, run: () => void mail.composeFor(row, "forward") },
+      { label: t("compose.title.reply"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "reply") },
+      { label: t("compose.title.replyAll"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "replyAll") },
+      { label: t("compose.title.forward"), icon: "forward", disabled: !one, run: () => void mail.composeFor(row, "forward") },
       allSeen
-        ? { label: tr("Mark as unread", "Marcar como no leído"), icon: "mail", separator: true, disabled: busy, run: () => void mail.setSeen(rows, false) }
-        : { label: tr("Mark as read", "Marcar como leído"), icon: "check", separator: true, disabled: busy, run: () => void mail.setSeen(rows, true) },
-      { label: allFlagged ? tr("Remove flag", "Quitar destacado") : tr("Flag", "Destacar"), icon: "star", run: () => void mail.setFlagged(rows, !allFlagged) },
-      { label: tr("Archive", "Archivar"), icon: "archive", separator: true, disabled: busy, run: () => void mail.moveToSpecial("archive", rows) },
-      ...(spam.spam ? [{ label: tr("Report spam", "Es spam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(true, rows) }] : []),
-      ...(spam.notSpam ? [{ label: tr("Not spam", "No es spam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(false, rows) }] : []),
+        ? { label: t("messageList.menu.markUnread"), icon: "mail", separator: true, disabled: busy, run: () => void mail.setSeen(rows, false) }
+        : { label: t("messageList.menu.markRead"), icon: "check", separator: true, disabled: busy, run: () => void mail.setSeen(rows, true) },
+      { label: allFlagged ? t("messageList.menu.removeFlag") : t("messageList.menu.flag"), icon: "star", run: () => void mail.setFlagged(rows, !allFlagged) },
+      { label: t("messageList.menu.archive"), icon: "archive", separator: true, disabled: busy, run: () => void mail.moveToSpecial("archive", rows) },
+      ...(spam.spam ? [{ label: t("messageList.menu.reportSpam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(true, rows) }] : []),
+      ...(spam.notSpam ? [{ label: t("messageList.menu.notSpam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(false, rows) }] : []),
       {
-        label: tr("Move to…", "Mover a…"),
+        label: t("messageList.menu.moveTo"),
         icon: "move",
         disabled: busy,
         submenu: targets,
       },
-      { label: tr("Create rule…", "Crear regla…"), icon: "settings", disabled: !ruleSeed, run: () => { if (ruleSeed) ui.ruleSeed = ruleSeed; } },
-      { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, separator: true, run: () => void mail.requestDelete(rows) },
+      { label: t("messageList.menu.createRule"), icon: "settings", disabled: !ruleSeed, run: () => { if (ruleSeed) ui.ruleSeed = ruleSeed; } },
+      { label: t("messageList.menu.delete"), icon: "trash", danger: true, separator: true, run: () => void mail.requestDelete(rows) },
     ];
   }
 
@@ -348,10 +348,10 @@
 <svelte:window onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerCancel} onblur={() => { releaseCapture(); badge = null; mail.cancelPointerMove(); }} onkeydowncapture={onWindowKeydown} />
 
 {#if badge && mail.ui.dragRows.length}
-  <div class="drag-badge" style:left="{badge.x + 14}px" style:top="{badge.y + 14}px" aria-hidden="true">{dragBadgeText(mail.ui.dragRows.length, currentLocale() !== "en")}</div>
+  <div class="drag-badge" style:left="{badge.x + 14}px" style:top="{badge.y + 14}px" aria-hidden="true">{dragBadgeText(mail.ui.dragRows.length)}</div>
 {/if}
 
-<section class="pane" aria-label={tr("Messages", "Mensajes")}>
+<section class="pane" aria-label={t("messageList.paneLabel")}>
   <MessageListBar
     bind:searchInput
     bind:query
@@ -369,7 +369,7 @@
     bind:this={listEl}
     bind:clientHeight={viewportHeight}
     role="grid"
-    aria-label={tr("Message list", "Lista de mensajes")}
+    aria-label={t("messageList.gridLabel")}
     aria-multiselectable="true"
     aria-rowcount={rowCount}
     tabindex="0"
@@ -388,28 +388,28 @@
     {:else if mail.list.listError}
       <div class="state error" role="alert">
         <Icon name="alert" size={22} />
-        <p class="state-title">{tr("Couldn’t load messages", "No se pudieron cargar los mensajes")}</p>
+        <p class="state-title">{t("messageList.error.title")}</p>
         <p class="state-detail">{mail.list.listError}</p>
-        <button class="btn" type="button" onclick={() => mail.refresh()}>{tr("Try again", "Intentar de nuevo")}</button>
+        <button class="btn" type="button" onclick={() => mail.refresh()}>{t("messageList.error.retry")}</button>
       </div>
     {:else if !mail.list.current && !mail.list.unified}
-      <div class="state"><p class="state-detail">{tr("Select a folder.", "Selecciona una carpeta.")}</p></div>
+      <div class="state"><p class="state-detail">{t("messageList.state.selectFolder")}</p></div>
     {:else if !mail.list.messages.length}
       <div class="state">
         <Icon name={mail.list.searchActive ? "search" : "inbox"} size={22} />
-        <p class="state-title">{mail.list.searchActive ? tr("No matches", "Sin resultados") : tr("This folder is empty", "Esta carpeta está vacía")}</p>
+        <p class="state-title">{mail.list.searchActive ? t("messageList.state.noMatches") : t("messageList.state.folderEmpty")}</p>
         {#if mail.list.searchActive}
-          <button class="btn" type="button" onclick={clear}>{tr("Clear search", "Borrar búsqueda")}</button>
+          <button class="btn" type="button" onclick={clear}>{t("messageList.clearSearch")}</button>
         {/if}
       </div>
     {:else if !mail.selection.visibleMessages.length}
       <div class="state">
         <Icon name="search" size={22} />
-        <p class="state-title">{tr("No loaded messages match this filter", "Ningún mensaje cargado coincide con este filtro")}</p>
+        <p class="state-title">{t("messageList.state.noLoadedMatch")}</p>
         {#if mail.list.hasMore}
-          <button class="btn" type="button" disabled={mail.list.loadingMore} onclick={() => mail.loadMore()}>{tr("Load more", "Cargar más")}</button>
+          <button class="btn" type="button" disabled={mail.list.loadingMore} onclick={() => mail.loadMore()}>{t("messageList.loadMore")}</button>
         {/if}
-        <button class="btn quiet" type="button" onclick={() => mail.setQuickFilter("all")}>{tr("Show all", "Mostrar todos")}</button>
+        <button class="btn quiet" type="button" onclick={() => mail.setQuickFilter("all")}>{t("messageList.state.showAll")}</button>
       </div>
     {:else}
       {#if windowed.leading > 0}<div class="spacer" style:height="{windowed.leading}px" aria-hidden="true"></div>{/if}
@@ -442,7 +442,7 @@
       {#if mail.list.hasMore}
         <div class="more">
           <button class="btn quiet" type="button" disabled={mail.list.loadingMore} onclick={() => mail.loadMore()}>
-            {#if mail.list.loadingMore}<span class="spinner"></span> {tr("Loading…", "Cargando…")}{:else}{tr("Load more", "Cargar más")}{/if}
+            {#if mail.list.loadingMore}<span class="spinner"></span> {t("messageList.loading")}{:else}{t("messageList.loadMore")}{/if}
           </button>
         </div>
       {/if}
@@ -452,7 +452,7 @@
 
 {#if mail.ui.menu}
   {@const place = menuPlace(mail.ui.menu)}
-  <Menu x={place.x} y={place.y} items={menuItems(mail.ui.menu.rows)} label={tr("Message actions", "Acciones del mensaje")} emptyLabel={tr("No folders", "Sin carpetas")} onclose={() => mail.closeMenu()} />
+  <Menu x={place.x} y={place.y} items={menuItems(mail.ui.menu.rows)} label={t("messageList.menuLabel")} emptyLabel={t("messageList.noFolders")} onclose={() => mail.closeMenu()} />
 {/if}
 
 <style>

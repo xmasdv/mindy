@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { addressListLabel, senderLabel, formatFullDate, formatListDate } from "#lib/format";
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { accountColor, avatarColor, initials } from "#lib/avatar";
   import type { ListRow } from "#lib/types";
   import Icon from "./Icon.svelte";
@@ -35,8 +35,8 @@
   const person = $derived(showRecipients ? m.to[0] : m.from[0]);
 
   function sender() {
-    if (showRecipients) return m.to.length ? tr(`To: ${addressListLabel(m.to)}`, `Para: ${addressListLabel(m.to)}`) : tr("(no recipients)", "(sin destinatarios)");
-    return senderLabel(m.from) || tr("(No sender)", "(Sin remitente)");
+    if (showRecipients) return m.to.length ? t("messageList.row.toRecipients", { addresses: addressListLabel(m.to) }) : t("messageList.row.noRecipients");
+    return senderLabel(m.from) || t("messageList.row.noSender");
   }
 </script>
 
@@ -71,16 +71,16 @@
   <div class="content">
   <div class="line1">
     <span class="from">{sender()}</span>
-    {#if m.answered}<span class="answered" title={tr("Replied", "Respondido")}><Icon name="reply" size={12} label={tr("Replied", "Respondido")} /></span>{/if}
+    {#if m.answered}<span class="answered" title={t("messageList.row.replied")}><Icon name="reply" size={12} label={t("messageList.row.replied")} /></span>{/if}
     {#if account}<span class="acct" title={account.email} style:--chip={accountColor(account.id)}><span class="acct-text" aria-hidden="true">{account.label}</span><span class="sr-only">{account.email}</span></span>{/if}
     <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
   </div>
   <div class="line2">
-    <span class="subject">{m.subject || tr("(no subject)", "(sin asunto)")}</span>
+    <span class="subject">{m.subject || t("message.noSubject")}</span>
   </div>
   {#if !compact && m.preview}<div class="preview">{m.preview}</div>{/if}
   </div>
-  {#if !m.seen}<span class="sr-only">{tr("Unread", "No leído")}</span>{/if}
+  {#if !m.seen}<span class="sr-only">{t("messageList.row.unread")}</span>{/if}
   </div>
   <!-- The star is its own cell: a button never sits inside the cell that selects the row. -->
   <div role="gridcell" class="cell flag">
@@ -88,7 +88,7 @@
       type="button"
       tabindex="-1"
       class={["star", m.flagged && "on"]}
-      aria-label={m.flagged ? tr("Unflag", "Quitar destacado") : tr("Flag", "Destacar")}
+      aria-label={m.flagged ? t("messageList.row.unflag") : t("messageList.row.flag")}
       aria-pressed={m.flagged}
       onclick={ontoggleflag}
     >
