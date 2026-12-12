@@ -27,6 +27,8 @@ const TS_COLOUR_ALLOWLIST: Record<string, string> = {
   "/src/lib/providers.ts": "generated brand hue per provider, not a theme colour",
   "/src/lib/mock.ts": "sample message HTML of the browser preview (mail content, not interface)",
   "/src/lib/message-actions.ts": "the print document is its own page: it has no access to the app tokens",
+  "/src/lib/dark-mail.ts": "dark-mode email colour adaptation for the sandboxed mail iframe, which has no access to app tokens",
+  "/src/lib/dark-mail.fixtures.ts": "sanitized test corpus email HTML fixtures (mail content, not interface)",
 };
 const COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?(?!\(\{)|hwb|lab|lch|oklab|oklch)\(/;
 

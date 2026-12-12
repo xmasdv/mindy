@@ -8,10 +8,12 @@
   import { createLinkGate, labelOf } from "#lib/link-safety";
   import LinkWarningDialog from "./LinkWarningDialog.svelte";
   import { createHeightGuard, createMeasureScheduler, frameHeight } from "#lib/frame-size";
+  import { theme } from "#lib/theme.svelte";
+  import { adaptDarkMailHtml, adaptLightMailHtml, DARK_MAIL_PALETTE } from "#lib/dark-mail";
 
   // Renders backend-sanitized HTML in a sandboxed frame: no scripts (no allow-scripts),
   // same origin only so the parent can size it and intercept link clicks.
-  let { html, title }: { html: string; title: string } = $props();
+  let { html, title, originalColours = false }: { html: string; title: string; originalColours?: boolean } = $props();
 
   let frame: HTMLIFrameElement;
   const INITIAL_HEIGHT = 120;
@@ -46,10 +48,43 @@
     hr { border: 0; border-top: 1px solid #eceff3; }
   `;
 
+  const DARK_BASE_STYLE = `
+    :root { color-scheme: dark; }
+    html, body { margin: 0; padding: 0; background: ${DARK_MAIL_PALETTE.canvas}; }
+    /* Only horizontal scrolling lives in the frame; the reader pane is the vertical scroller.
+       Mindy owns this: mail CSS can name neither :root nor html, and cannot outweigh :root > body. */
+    :root { overflow-x: auto !important; overflow-y: hidden !important; }
+    :root > body { overflow: visible !important; }
+    body {
+      padding: 4px 2px 16px;
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+      font-size: 14px; line-height: 1.55; color: ${DARK_MAIL_PALETTE.textPrimary};
+      overflow-wrap: break-word; word-break: normal;
+    }
+    img, video { max-width: 100%; height: auto; }
+    /* Blocked remote images lose their src in the sanitizer; hide the empty box and alt text. */
+    img:not([src]), img[src=""] { display: none; }
+    /* break-word (unlike anywhere/break-all) does not shrink min-content, so table columns never collapse to one letter per line; wide tables scroll horizontally. */
+    table { max-width: 100%; }
+    th, td { overflow-wrap: normal; word-break: normal; }
+    td a, th a { overflow-wrap: anywhere; }
+    pre, code { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; font-size: 13px; white-space: pre-wrap; }
+    blockquote { margin: 8px 0; padding: 0 0 0 12px; border-left: 3px solid ${DARK_MAIL_PALETTE.borderDefault}; color: ${DARK_MAIL_PALETTE.textSecondary}; }
+    a { color: ${DARK_MAIL_PALETTE.link}; }
+    a:hover { text-decoration-thickness: 2px; }
+    hr { border: 0; border-top: 1px solid ${DARK_MAIL_PALETTE.borderSubtle}; }
+  `;
+
+  const dark = $derived(!originalColours && theme.resolved.scheme === "dark" && theme.darkMessages);
+
   const srcdoc = $derived(
-    `<!doctype html><html><head><meta charset="utf-8">` +
-      `<meta name="color-scheme" content="light"><base target="_blank"><style>${BASE_STYLE}</style></head>` +
-      `<body>${html}</body></html>`,
+    dark
+      ? `<!doctype html><html><head><meta charset="utf-8">` +
+          `<meta name="color-scheme" content="dark"><base target="_blank"><style>${DARK_BASE_STYLE}</style></head>` +
+          `<body>${adaptDarkMailHtml(html)}</body></html>`
+      : `<!doctype html><html><head><meta charset="utf-8">` +
+          `<meta name="color-scheme" content="light"><base target="_blank"><style>${BASE_STYLE}</style></head>` +
+          `<body>${adaptLightMailHtml(html)}</body></html>`,
   );
 
   function measure() {
@@ -252,6 +287,7 @@
 <div class="wrap">
 <iframe
   bind:this={frame}
+  class:dark
   {title}
   sandbox="allow-same-origin"
   referrerpolicy="no-referrer"
@@ -295,5 +331,8 @@
     width: 100%;
     border: 0;
     background: var(--mail-sheet-bg);
+  }
+  iframe.dark {
+    background: var(--canvas-content);
   }
 </style>
