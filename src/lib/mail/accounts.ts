@@ -103,7 +103,16 @@ export async function expandAndOpenInbox(s: MailStore, accountId: string) {
   s.expanded[accountId] = true;
   const folders = await loadFolders(s, accountId);
   const inbox = folders.find(isInbox) ?? folders.find((f) => f.selectable);
-  if (inbox) await selectFolder(s, accountId, inbox.path);
+  if (inbox) await s.selectFolder(accountId, inbox.path);
+}
+
+/** The account row in the sidebar: a collapsed account opens and shows its Inbox; an open one collapses. */
+export async function clickAccount(s: MailStore, accountId: string) {
+  if (s.expanded[accountId]) {
+    s.expanded[accountId] = false;
+    return;
+  }
+  await expandAndOpenInbox(s, accountId);
 }
 
 export async function loadFolders(s: MailStore, accountId: string): Promise<Folder[]> {
@@ -133,12 +142,6 @@ export function loadMissingFolders(s: MailStore) {
 /** The resolved role of a loaded folder (null when it has none or is not loaded). */
 export function folderRole(s: MailStore, accountId: string, folder: string): string | null {
   return s.folders[accountId]?.find((f) => f.path === folder)?.role ?? null;
-}
-
-export function toggleAccount(s: MailStore, accountId: string) {
-  const open = !s.expanded[accountId];
-  s.expanded[accountId] = open;
-  if (open && !s.folders[accountId] && !s.foldersLoading[accountId]) void loadFolders(s, accountId);
 }
 
 export async function accountAdded(s: MailStore, account: Account) {
