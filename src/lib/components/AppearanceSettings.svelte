@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { theme } from "#lib/theme.svelte";
-  import { SYSTEM_LABEL, THEMES, type Scheme, type ThemePref } from "#lib/themes";
+  import { THEME_LABEL_KEYS, THEMES, type Scheme, type ThemePref } from "#lib/themes";
   import Card from "./settings/Card.svelte";
   import Row from "./settings/Row.svelte";
   import Switch from "./settings/Switch.svelte";
@@ -11,21 +11,21 @@
   // A swatch scopes its theme to its own element (data-theme + data-palette) and reads that theme's tokens.
   interface Swatch { scheme: Scheme; palette: string }
   const options = $derived<{ value: ThemePref; label: string; swatches: Swatch[] }[]>([
-    { value: "system", label: tr(SYSTEM_LABEL.en, SYSTEM_LABEL.es), swatches: [{ scheme: "light", palette: "light" }, { scheme: "dark", palette: "dark" }] },
-    ...THEMES.map((t) => ({
-      value: t.id as ThemePref,
-      label: tr(t.label.en, t.label.es),
+    { value: "system", label: t(THEME_LABEL_KEYS.system), swatches: [{ scheme: "light", palette: "light" }, { scheme: "dark", palette: "dark" }] },
+    ...THEMES.map((entry) => ({
+      value: entry.id as ThemePref,
+      label: t(THEME_LABEL_KEYS[entry.id]),
       swatches:
-        t.scheme === "system"
-          ? ([{ scheme: "light", palette: t.id }, { scheme: "dark", palette: t.id }] as Swatch[])
-          : [{ scheme: t.scheme, palette: t.id }],
+        entry.scheme === "system"
+          ? ([{ scheme: "light", palette: entry.id }, { scheme: "dark", palette: entry.id }] as Swatch[])
+          : [{ scheme: entry.scheme, palette: entry.id }],
     })),
   ]);
 </script>
 
 <Card>
-  <Row label={tr("Theme", "Tema")} hint={tr("System follows Windows between Light and Dark.", "Sistema sigue a Windows entre Claro y Oscuro.")}>
-    <div class="themes" role="radiogroup" aria-label={tr("Theme", "Tema")}>
+  <Row label={t("appearance.theme")} hint={t("appearance.themeHint")}>
+    <div class="themes" role="radiogroup" aria-label={t("appearance.theme")}>
       {#each options as o (o.value)}
         <label class={["card", theme.pref === o.value && "selected"]}>
           <input type="radio" name="theme" value={o.value} checked={theme.pref === o.value} onchange={() => theme.set(o.value)} />
@@ -45,8 +45,8 @@
   </Row>
   <Row
     interactive
-    label={tr("Show messages in dark mode when the theme is dark", "Mostrar mensajes en modo oscuro cuando el tema es oscuro")}
-    hint={tr("Adapts light emails to match dark themes while keeping images unchanged.", "Adapta los correos claros a los temas oscuros sin modificar las imágenes.")}
+    label={t("appearance.darkMessages")}
+    hint={t("appearance.darkMessagesHint")}
   >
     <Switch checked={theme.darkMessages} onchange={(v) => theme.setDarkMessages(v)} />
   </Row>

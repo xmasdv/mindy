@@ -1,6 +1,6 @@
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
-  import { tr } from "#lib/locale.svelte";
+  import { t, type MessageKey } from "#lib/i18n";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { api, openExternal } from "#lib/api";
   import { userMessage } from "#lib/errors";
@@ -12,17 +12,15 @@
   import Modal from "./Modal.svelte";
 
   type PresetId = "gmail" | "icloud" | "yahoo" | "fastmail" | "custom";
-  /** English, Spanish. */
-  type Text = [string, string];
   interface HelpStep {
-    text: Text;
-    link?: { label: Text; url: string };
+    textKey: MessageKey;
+    link?: { labelKey: MessageKey; url: string };
   }
   /** How to get an app password: a plain explanation, the provider's page and the steps there. */
   interface AppPasswordHelp {
     /** Who issues the password: the company, not the mail service. */
     site: string;
-    intro: Text;
+    introKey: MessageKey;
     url: string;
     steps: HelpStep[];
   }
@@ -35,7 +33,7 @@
   }
 
   const PASTE_STEP: HelpStep = {
-    text: ["Copy the password it shows and paste it in Password above.", "Copia la contraseña que aparece y pégala arriba, en Contraseña."],
+    textKey: "addAccount.appPassword.pasteStep",
   };
 
   const PRESETS: Preset[] = [
@@ -45,20 +43,17 @@
       imap: ["imap.gmail.com", 993, "tls"],
       smtp: ["smtp.gmail.com", 465, "tls"],
       appPassword: {
-        intro: [
-          "Gmail does not accept your usual password here: you need an app password, a code Google creates just for Mindy. It requires 2-Step Verification.",
-          "Gmail no acepta aquí tu contraseña habitual: necesitas una contraseña de aplicación, un código que Google crea solo para Mindy. Requiere la verificación en dos pasos.",
-        ],
+        introKey: "addAccount.appPassword.gmail.intro",
         site: "Google",
         url: "https://myaccount.google.com/apppasswords",
         steps: [
-          { text: ["Open Google's app passwords page with the button above and sign in.", "Abre la página de contraseñas de aplicación de Google con el botón de arriba e inicia sesión."] },
+          { textKey: "addAccount.appPassword.gmail.step1" },
           {
-            text: ["If it says the setting is not available, turn on 2-Step Verification first, then come back.", "Si dice que la opción no está disponible, primero activa la verificación en dos pasos y vuelve."],
-            link: { label: ["Turn on 2-Step Verification", "Activar la verificación en dos pasos"], url: "https://myaccount.google.com/signinoptions/twosv" },
+            textKey: "addAccount.appPassword.gmail.step2",
+            link: { labelKey: "addAccount.appPassword.gmail.step2Link", url: "https://myaccount.google.com/signinoptions/twosv" },
           },
-          { text: ["Type a name such as “Mindy” and click Create.", "Escribe un nombre, por ejemplo «Mindy», y pulsa Crear."] },
-          { text: ["Copy the 16-letter code without the spaces and paste it in Password above.", "Copia el código de 16 letras sin los espacios y pégalo arriba, en Contraseña."] },
+          { textKey: "addAccount.appPassword.gmail.step3" },
+          { textKey: "addAccount.appPassword.gmail.step4" },
         ],
       },
     },
@@ -68,16 +63,13 @@
       imap: ["imap.mail.me.com", 993, "tls"],
       smtp: ["smtp.mail.me.com", 587, "starttls"],
       appPassword: {
-        intro: [
-          "iCloud does not accept your Apple Account password here: you need an app password (Apple calls it an app-specific password).",
-          "iCloud no acepta aquí la contraseña de tu cuenta de Apple: necesitas una contraseña de aplicación (Apple la llama contraseña específica de app).",
-        ],
+        introKey: "addAccount.appPassword.icloud.intro",
         site: "Apple",
         url: "https://account.apple.com/",
         steps: [
-          { text: ["Open your Apple Account page with the button above and sign in.", "Abre la página de tu cuenta de Apple con el botón de arriba e inicia sesión."] },
-          { text: ["Go to Sign-In and Security → App-Specific Passwords.", "Ve a Inicio de sesión y seguridad → Contraseñas específicas de app."] },
-          { text: ["Generate a password and name it “Mindy”.", "Genera una contraseña y llámala «Mindy»."] },
+          { textKey: "addAccount.appPassword.icloud.step1" },
+          { textKey: "addAccount.appPassword.icloud.step2" },
+          { textKey: "addAccount.appPassword.icloud.step3" },
           PASTE_STEP,
         ],
       },
@@ -88,16 +80,13 @@
       imap: ["imap.mail.yahoo.com", 993, "tls"],
       smtp: ["smtp.mail.yahoo.com", 465, "tls"],
       appPassword: {
-        intro: [
-          "Yahoo does not accept your usual password here: you need an app password, a code Yahoo creates just for Mindy.",
-          "Yahoo no acepta aquí tu contraseña habitual: necesitas una contraseña de aplicación, un código que Yahoo crea solo para Mindy.",
-        ],
+        introKey: "addAccount.appPassword.yahoo.intro",
         site: "Yahoo",
         url: "https://login.yahoo.com/myaccount/security",
         steps: [
-          { text: ["Open Yahoo's account security page with the button above and sign in.", "Abre la página de seguridad de tu cuenta de Yahoo con el botón de arriba e inicia sesión."] },
-          { text: ["Choose Generate app password (or App passwords).", "Elige Generar contraseña de aplicación (o Contraseñas de aplicación)."] },
-          { text: ["Name it “Mindy” and click Generate.", "Llámala «Mindy» y pulsa Generar."] },
+          { textKey: "addAccount.appPassword.yahoo.step1" },
+          { textKey: "addAccount.appPassword.yahoo.step2" },
+          { textKey: "addAccount.appPassword.yahoo.step3" },
           PASTE_STEP,
         ],
       },
@@ -108,16 +97,13 @@
       imap: ["imap.fastmail.com", 993, "tls"],
       smtp: ["smtp.fastmail.com", 465, "tls"],
       appPassword: {
-        intro: [
-          "Fastmail does not accept your usual password here: you need an app password with mail access.",
-          "Fastmail no acepta aquí tu contraseña habitual: necesitas una contraseña de aplicación con acceso al correo.",
-        ],
+        introKey: "addAccount.appPassword.fastmail.intro",
         site: "Fastmail",
         url: "https://app.fastmail.com/settings/security",
         steps: [
-          { text: ["Open Fastmail's Privacy & Security settings with the button above and sign in.", "Abre la configuración de Privacidad y seguridad de Fastmail con el botón de arriba e inicia sesión."] },
-          { text: ["Under App passwords, choose New app password.", "En Contraseñas de aplicación, elige Nueva contraseña de aplicación."] },
-          { text: ["Give it mail access (IMAP and SMTP) and name it “Mindy”.", "Dale acceso al correo (IMAP y SMTP) y llámala «Mindy»."] },
+          { textKey: "addAccount.appPassword.fastmail.step1" },
+          { textKey: "addAccount.appPassword.fastmail.step2" },
+          { textKey: "addAccount.appPassword.fastmail.step3" },
           PASTE_STEP,
         ],
       },
@@ -314,13 +300,13 @@
 
   const errors = $derived.by(() => {
     const e: Record<string, string> = {};
-    if (!email.trim()) e.email = tr("Enter your email address.", "Ingresa tu dirección de correo.");
-    else if (!isValidEmail(email)) e.email = tr("Enter a valid email address.", "Ingresa una dirección de correo válida.");
-    if (!password) e.password = tr("Enter your password.", "Ingresa tu contraseña.");
-    if (!imapHost.trim()) e.imapHost = tr("Enter the IMAP server.", "Ingresa el servidor IMAP.");
-    if (!smtpHost.trim()) e.smtpHost = tr("Enter the SMTP server.", "Ingresa el servidor SMTP.");
-    if (!Number.isInteger(imapPort) || imapPort < 1 || imapPort > 65535) e.imapPort = tr("Port must be 1–65535.", "El puerto debe estar entre 1 y 65535.");
-    if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) e.smtpPort = tr("Port must be 1–65535.", "El puerto debe estar entre 1 y 65535.");
+    if (!email.trim()) e.email = t("addAccount.error.emailRequired");
+    else if (!isValidEmail(email)) e.email = t("addAccount.error.emailInvalid");
+    if (!password) e.password = t("addAccount.error.passwordRequired");
+    if (!imapHost.trim()) e.imapHost = t("account.error.imapHost");
+    if (!smtpHost.trim()) e.smtpHost = t("account.error.smtpHost");
+    if (!Number.isInteger(imapPort) || imapPort < 1 || imapPort > 65535) e.imapPort = t("account.error.port");
+    if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) e.smtpPort = t("account.error.port");
     return e;
   });
 
@@ -384,8 +370,8 @@
 <Modal labelledby="{uid}-title" width="520px" onrequestclose={requestClose}>
   <div class="dialog">
     <header>
-      <h2 id="{uid}-title">{tr("Add account", "Agregar cuenta")}</h2>
-      <button class="icon-btn" type="button" aria-label={tr("Close", "Cerrar")} onclick={requestClose} disabled={submitting}>
+      <h2 id="{uid}-title">{t("common.addAccount")}</h2>
+      <button class="icon-btn" type="button" aria-label={t("common.close")} onclick={requestClose} disabled={submitting}>
         <Icon name="x" />
       </button>
     </header>
@@ -397,12 +383,12 @@
             <div class="waiting">
               <span class="spinner"></span>
               <div>
-                <strong>{tr("Complete sign-in in your browser…", "Completa el inicio de sesión en tu navegador…")}</strong>
+                <strong>{t("addAccount.oauth.waitingTitle")}</strong>
                 <p class="hint">
                   {#if oauthWaiting === "microsoft"}
-                    {tr("Mindy opened Microsoft sign-in in your default browser. Return here when you are done.", "Mindy abrió el inicio de sesión de Microsoft en tu navegador. Vuelve aquí cuando termines.")}
+                    {t("addAccount.oauth.waitingMicrosoft")}
                   {:else}
-                    {tr("Mindy opened Google sign-in in your default browser. Return here when you are done.", "Mindy abrió el inicio de sesión de Google en tu navegador. Vuelve aquí cuando termines.")}
+                    {t("addAccount.oauth.waitingGoogle")}
                   {/if}
                 </p>
               </div>
@@ -416,7 +402,7 @@
                   <path fill="#FBBC05" d="M5.7 14c-.2-.7-.4-1.3-.4-2s.1-1.4.4-2V7.1H2A11 11 0 0 0 1 12c0 1.8.4 3.4 1.2 4.9z" />
                   <path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0 0 2 7.1L5.7 10c.9-2.6 3.4-4.6 6.3-4.6z" />
                 </svg>
-                {tr("Sign in with Google", "Iniciar sesión con Google")}
+                {t("addAccount.oauth.google")}
               </button>
             {/if}
             {#if microsoftAvailable}
@@ -427,7 +413,7 @@
                   <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
                   <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
                 </svg>
-                {tr("Sign in with Microsoft", "Iniciar sesión con Microsoft")}
+                {t("addAccount.oauth.microsoft")}
               </button>
             {/if}
           {/if}
@@ -435,11 +421,11 @@
             <div class="alert" role="alert"><Icon name="alert" /> <span>{oauthError}</span></div>
           {/if}
         </section>
-        <div class="divider"><span>{tr("or use IMAP with a password", "o usa IMAP con contraseña")}</span></div>
+        <div class="divider"><span>{t("addAccount.oauth.divider")}</span></div>
       {/if}
 
       <form novalidate onsubmit={submit}>
-        <div class="presets" role="radiogroup" aria-label={tr("Provider", "Proveedor")}>
+        <div class="presets" role="radiogroup" aria-label={t("addAccount.provider")}>
           {#each PRESETS as p (p.id)}
             <button
               type="button"
@@ -447,7 +433,7 @@
               aria-checked={presetId === p.id}
               class={["chip", presetId === p.id && "on"]}
               disabled={busy}
-              onclick={() => choosePreset(p.id)}>{p.id === "custom" ? tr("Custom", "Personalizado") : p.label}</button
+              onclick={() => choosePreset(p.id)}>{p.id === "custom" ? t("addAccount.custom") : p.label}</button
             >
           {/each}
         </div>
@@ -455,17 +441,17 @@
         {#if keptPreset}
           {@const keptLabel = PRESETS.find((x) => x.id === keptPreset)?.label ?? ""}
           <p class="hint kept">
-            {tr("We kept what you typed.", "Conservamos los datos que escribiste")}
-            <button class="linklike" type="button" onclick={replaceWithPreset} disabled={busy}>{tr(`Use ${keptLabel}'s`, `Usar los de ${keptLabel}`)}</button>
+            {t("addAccount.keptEdits")}
+            <button class="linklike" type="button" onclick={replaceWithPreset} disabled={busy}>{t("addAccount.usePreset", { provider: keptLabel })}</button>
           </p>
         {/if}
         <div class="field">
-          <label for="acc-name">{tr("Display name", "Nombre visible")}</label>
+          <label for="acc-name">{t("common.displayName")}</label>
           <input id="acc-name" class="input" bind:value={displayName} placeholder="Ada Lovelace" autocomplete="name" disabled={busy} />
         </div>
 
         <div class="field">
-          <label for="acc-email">{tr("Email", "Correo electrónico")}</label>
+          <label for="acc-email">{t("addAccount.email")}</label>
           <input
             id="acc-email"
             class="input"
@@ -482,38 +468,32 @@
           />
           {#if attempted && errors.email}<span id="acc-email-err" class="field-error"><Icon name="alert" size={14} />{errors.email}</span>{/if}
           <span class="hint" role="status" aria-live="polite">
-            {#if discoverState === "detecting"}<span class="spinner"></span> {tr("Detecting server…", "Detectando servidor…")}
-            {:else if discoverState === "found"}{tr(`Settings detected for ${discoverDomain}`, `Configuración detectada para ${discoverDomain}`)}
-            {:else if discoverState === "failed"}{tr("Could not detect; fill in the details", "No se pudo detectar; completa los datos")}{/if}
+            {#if discoverState === "detecting"}<span class="spinner"></span> {t("addAccount.detecting")}
+            {:else if discoverState === "found"}{t("addAccount.detected", { domain: discoverDomain })}
+            {:else if discoverState === "failed"}{t("addAccount.detectFailed")}{/if}
           </span>
           {#if microsoftAccount}
             {#if microsoftAvailable}
               <div class="alert ms-action" role="status">
                 <Icon name="alert" />
                 <div>
-                  <span>{tr(
-                    "Microsoft requires signing in with Microsoft for Outlook.com, Hotmail and Live accounts.",
-                    "Microsoft exige iniciar sesión con Microsoft para cuentas de Outlook.com, Hotmail y Live.",
-                  )}</span>
+                  <span>{t("addAccount.microsoftRequiresOAuth")}</span>
                   <button class="linklike" type="button" onclick={() => void signInWithOAuth("microsoft")} disabled={busy}>
-                    {tr("Sign in with Microsoft", "Iniciar sesión con Microsoft")}
+                    {t("addAccount.oauth.microsoft")}
                   </button>
                 </div>
               </div>
             {:else}
               <div class="alert" role="status">
                 <Icon name="alert" />
-                <span>{tr(
-                  "Microsoft does not allow passwords in other mail apps for Outlook.com, Hotmail and Live accounts; it requires signing in with Microsoft, which Mindy does not offer yet. Until then, use Outlook on the web.",
-                  "Microsoft no permite contraseñas en otras aplicaciones de correo para cuentas de Outlook.com, Hotmail y Live; exige iniciar sesión con Microsoft, algo que Mindy todavía no ofrece. Mientras tanto, usa Outlook en la web.",
-                )}</span>
+                <span>{t("addAccount.microsoftUnavailable")}</span>
               </div>
             {/if}
           {/if}
         </div>
 
         <div class="field">
-          <label for="acc-password">{tr("Password", "Contraseña")}</label>
+          <label for="acc-password">{t("common.password")}</label>
           <input
             id="acc-password"
             class="input"
@@ -527,26 +507,26 @@
           {#if attempted && errors.password}<span class="field-error"><Icon name="alert" size={14} />{errors.password}</span>{/if}
           <span id="acc-password-hint" class="hint">
             {#if preset.appPassword}
-              {tr(...preset.appPassword.intro)}
+              {t(preset.appPassword.introKey)}
             {:else}
-              {tr("Gmail, iCloud and Yahoo need an app password instead of your normal password.", "Gmail, iCloud y Yahoo requieren una contraseña de aplicación en lugar de tu contraseña habitual.")}
+              {t("addAccount.passwordDefaultHint")}
             {/if}
-            {tr("Stored in your system keychain.", "Se guarda en el llavero del sistema.")}
+            {t("addAccount.passwordKeychainHint")}
           </span>
           {#if preset.appPassword}
             {@const help = preset.appPassword}
             <button type="button" class="linklike help-link" onclick={() => void openExternal(help.url)}>
-              {tr(`Create an app password at ${help.site}`, `Crear una contraseña de aplicación en ${help.site}`)}
+              {t("addAccount.appPasswordLink", { site: help.site })}
             </button>
             <details class="help">
-              <summary>{tr("How do I get one?", "¿Cómo la obtengo?")}</summary>
+              <summary>{t("addAccount.appPasswordHow")}</summary>
               <ol>
                 {#each help.steps as step, i (i)}
                   <li>
-                    {tr(...step.text)}
+                    {t(step.textKey)}
                     {#if step.link}
                       {@const link = step.link}
-                      <button type="button" class="linklike" onclick={() => void openExternal(link.url)}>{tr(...link.label)}</button>
+                      <button type="button" class="linklike" onclick={() => void openExternal(link.url)}>{t(link.labelKey)}</button>
                     {/if}
                   </li>
                 {/each}
@@ -556,43 +536,43 @@
         </div>
 
         <details class="advanced" bind:open={advanced}>
-          <summary>{tr("Server settings", "Configuración del servidor")}</summary>
+          <summary>{t("addAccount.serverSettings")}</summary>
           <div class="grid">
             <div class="field span2">
-              <label for="acc-user">{tr("Username", "Nombre de usuario")}</label>
-              <input id="acc-user" class="input" bind:value={username} oninput={() => touch("username")} placeholder={tr("Same as email", "Igual que el correo")} spellcheck="false" disabled={busy} />
+              <label for="acc-user">{t("addAccount.username")}</label>
+              <input id="acc-user" class="input" bind:value={username} oninput={() => touch("username")} placeholder={t("addAccount.usernamePlaceholder")} spellcheck="false" disabled={busy} />
             </div>
 
             <div class="field">
-              <label for="imap-host">{tr("IMAP server", "Servidor IMAP")}</label>
+              <label for="imap-host">{t("addAccount.imapServer")}</label>
               <input id="imap-host" class="input" bind:value={imapHost} oninput={() => touch("imapHost")} placeholder="imap.example.com" spellcheck="false" aria-invalid={attempted && !!errors.imapHost} disabled={busy} />
               {#if attempted && errors.imapHost}<span class="field-error">{errors.imapHost}</span>{/if}
             </div>
             <div class="pair">
               <div class="field">
-                <label for="imap-port">{tr("Port", "Puerto")}</label>
+                <label for="imap-port">{t("common.port")}</label>
                 <input id="imap-port" class="input num" type="number" min="1" max="65535" bind:value={imapPort} oninput={() => touch("imapPort")} aria-invalid={attempted && !!errors.imapPort} disabled={busy} />
               </div>
               <div class="field">
-                <label for="imap-sec">{tr("Security", "Seguridad")}</label>
-                <ThemedSelect id="imap-sec" variant="field" label={tr("Security", "Seguridad")} value={imapSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => { touch("imapSecurity"); imapSecurity = v as Security; }} />
+                <label for="imap-sec">{t("common.security")}</label>
+                <ThemedSelect id="imap-sec" variant="field" label={t("common.security")} value={imapSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => { touch("imapSecurity"); imapSecurity = v as Security; }} />
               </div>
             </div>
             {#if attempted && errors.imapPort}<span class="field-error span2">{errors.imapPort}</span>{/if}
 
             <div class="field">
-              <label for="smtp-host">{tr("SMTP server", "Servidor SMTP")}</label>
+              <label for="smtp-host">{t("addAccount.smtpServer")}</label>
               <input id="smtp-host" class="input" bind:value={smtpHost} oninput={() => touch("smtpHost")} placeholder="smtp.example.com" spellcheck="false" aria-invalid={attempted && !!errors.smtpHost} disabled={busy} />
               {#if attempted && errors.smtpHost}<span class="field-error">{errors.smtpHost}</span>{/if}
             </div>
             <div class="pair">
               <div class="field">
-                <label for="smtp-port">{tr("Port", "Puerto")}</label>
+                <label for="smtp-port">{t("common.port")}</label>
                 <input id="smtp-port" class="input num" type="number" min="1" max="65535" bind:value={smtpPort} oninput={() => touch("smtpPort")} aria-invalid={attempted && !!errors.smtpPort} disabled={busy} />
               </div>
               <div class="field">
-                <label for="smtp-sec">{tr("Security", "Seguridad")}</label>
-                <ThemedSelect id="smtp-sec" variant="field" label={tr("Security", "Seguridad")} value={smtpSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => { touch("smtpSecurity"); smtpSecurity = v as Security; }} />
+                <label for="smtp-sec">{t("common.security")}</label>
+                <ThemedSelect id="smtp-sec" variant="field" label={t("common.security")} value={smtpSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => { touch("smtpSecurity"); smtpSecurity = v as Security; }} />
               </div>
             </div>
             {#if attempted && errors.smtpPort}<span class="field-error span2">{errors.smtpPort}</span>{/if}
@@ -604,10 +584,10 @@
         {/if}
 
         <footer>
-          <span class="hint lock"><Icon name="lock" size={14} /> {tr("Mail stays on the server; nothing is downloaded.", "El correo permanece en el servidor; no se descarga nada.")}</span>
-          <button class="btn" type="button" onclick={requestClose} disabled={submitting}>{tr("Cancel", "Cancelar")}</button>
+          <span class="hint lock"><Icon name="lock" size={14} /> {t("addAccount.footerNote")}</span>
+          <button class="btn" type="button" onclick={requestClose} disabled={submitting}>{t("common.cancel")}</button>
           <button class="btn primary" type="submit" disabled={busy || lookupPending || microsoftAccount}>
-            {#if submitting}<span class="spinner"></span> {tr("Connecting…", "Conectando…")}{:else}{tr("Add account", "Agregar cuenta")}{/if}
+            {#if submitting}<span class="spinner"></span> {t("addAccount.connecting")}{:else}{t("common.addAccount")}{/if}
           </button>
         </footer>
       </form>

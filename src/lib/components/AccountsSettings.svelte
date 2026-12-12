@@ -3,7 +3,7 @@
   import { userMessage } from "#lib/errors";
   import { editErrors, formFromAccount, isOAuth, needsConnectionTest, passwordRequired, providerLine, toUpdate, type AccountEditForm } from "#lib/accounts-settings";
   import { accountColor } from "#lib/avatar";
-  import { tr } from "#lib/locale.svelte";
+  import { t } from "#lib/i18n";
   import { dropIds, reorderedIds } from "#lib/rules";
   import ReorderList from "./ReorderList.svelte";
   import SectionHeader from "./settings/SectionHeader.svelte";
@@ -43,10 +43,10 @@
   function menuItems(account: Account, index: number): MenuItem[] {
     const last = mail.accounts.items.length - 1;
     return [
-      { label: tr("Edit", "Editar"), icon: "compose", run: () => startEdit(account) },
-      { label: tr("Move up", "Subir"), disabled: index === 0, run: () => void reorder(reorderedIds(mail.accounts.items, index, -1)) },
-      { label: tr("Move down", "Bajar"), disabled: index === last, run: () => void reorder(reorderedIds(mail.accounts.items, index, 1)) },
-      { label: tr("Delete", "Eliminar"), icon: "trash", danger: true, run: () => (deleting = account) },
+      { label: t("common.edit"), icon: "compose", run: () => startEdit(account) },
+      { label: t("common.moveUp"), disabled: index === 0, run: () => void reorder(reorderedIds(mail.accounts.items, index, -1)) },
+      { label: t("common.moveDown"), disabled: index === last, run: () => void reorder(reorderedIds(mail.accounts.items, index, 1)) },
+      { label: t("common.delete"), icon: "trash", danger: true, run: () => (deleting = account) },
     ];
   }
 
@@ -97,7 +97,7 @@
     try {
       const saved = await api.updateAccount(toUpdate(form));
       mail.accountUpdated(saved);
-      toasts.success(tr("Account saved", "Cuenta guardada"));
+      toasts.success(t("accounts.saved"));
       stopEdit();
     } catch (e) {
       // Nothing was changed: the stored settings and password are untouched.
@@ -111,20 +111,20 @@
 
 <div class="accounts">
   {#if editing && form}
-    <form class="editor" novalidate onsubmit={save} aria-label={tr("Edit account", "Editar cuenta")}>
-      <h4>{tr("Edit account", "Editar cuenta")} · {editing.email}</h4>
+    <form class="editor" novalidate onsubmit={save} aria-label={t("accounts.editTitle")}>
+      <h4>{t("accounts.editTitle")} · {editing.email}</h4>
       <div class="field">
-        <label for="acc-edit-name">{tr("Display name", "Nombre visible")}</label>
+        <label for="acc-edit-name">{t("common.displayName")}</label>
         <input id="acc-edit-name" class="input" bind:value={form.displayName} disabled={busy} maxlength="100" aria-invalid={attempted && !!errors.displayName} />
         {#if attempted && errors.displayName}<span class="field-error">{errors.displayName}</span>{/if}
-        <span class="hint">{tr("Also used as the sender name of this account's messages.", "También es el nombre del remitente de los mensajes de esta cuenta.")}</span>
+        <span class="hint">{t("accounts.displayNameHint")}</span>
       </div>
 
       {#if oauth}
-        <p class="hint">{tr("This account signs in with Google, so only its name can be edited.", "Esta cuenta inicia sesión con Google, por lo que solo se puede editar su nombre.")}</p>
+        <p class="hint">{t("accounts.googleOnlyName")}</p>
       {:else}
         <div class="field">
-          <label for="acc-edit-user">{tr("Username (IMAP and SMTP)", "Usuario (IMAP y SMTP)")}</label>
+          <label for="acc-edit-user">{t("accounts.usernameLabel")}</label>
           <input id="acc-edit-user" class="input" bind:value={form.username} disabled={busy} spellcheck="false" aria-invalid={attempted && !!errors.username} />
           {#if attempted && errors.username}<span class="field-error">{errors.username}</span>{/if}
         </div>
@@ -133,18 +133,18 @@
           <legend>IMAP</legend>
           <div class="grid">
             <div class="field">
-              <label for="acc-imap-host">{tr("Server", "Servidor")}</label>
+              <label for="acc-imap-host">{t("accounts.server")}</label>
               <input id="acc-imap-host" class="input" bind:value={form.imapHost} disabled={busy} spellcheck="false" aria-invalid={attempted && !!errors.imapHost} />
               {#if attempted && errors.imapHost}<span class="field-error">{errors.imapHost}</span>{/if}
             </div>
             <div class="field">
-              <label for="acc-imap-port">{tr("Port", "Puerto")}</label>
+              <label for="acc-imap-port">{t("common.port")}</label>
               <input id="acc-imap-port" class="input" type="number" min="1" max="65535" bind:value={form.imapPort} disabled={busy} aria-invalid={attempted && !!errors.imapPort} />
               {#if attempted && errors.imapPort}<span class="field-error">{errors.imapPort}</span>{/if}
             </div>
             <div class="field">
-              <label for="acc-imap-sec">{tr("Security", "Seguridad")}</label>
-              <ThemedSelect id="acc-imap-sec" variant="field" label={tr("IMAP security", "Seguridad IMAP")} value={form.imapSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => form && (form.imapSecurity = v as Security)} />
+              <label for="acc-imap-sec">{t("common.security")}</label>
+              <ThemedSelect id="acc-imap-sec" variant="field" label={t("accounts.imapSecurity")} value={form.imapSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => form && (form.imapSecurity = v as Security)} />
             </div>
           </div>
         </fieldset>
@@ -153,51 +153,51 @@
           <legend>SMTP</legend>
           <div class="grid">
             <div class="field">
-              <label for="acc-smtp-host">{tr("Server", "Servidor")}</label>
+              <label for="acc-smtp-host">{t("accounts.server")}</label>
               <input id="acc-smtp-host" class="input" bind:value={form.smtpHost} disabled={busy} spellcheck="false" aria-invalid={attempted && !!errors.smtpHost} />
               {#if attempted && errors.smtpHost}<span class="field-error">{errors.smtpHost}</span>{/if}
             </div>
             <div class="field">
-              <label for="acc-smtp-port">{tr("Port", "Puerto")}</label>
+              <label for="acc-smtp-port">{t("common.port")}</label>
               <input id="acc-smtp-port" class="input" type="number" min="1" max="65535" bind:value={form.smtpPort} disabled={busy} aria-invalid={attempted && !!errors.smtpPort} />
               {#if attempted && errors.smtpPort}<span class="field-error">{errors.smtpPort}</span>{/if}
             </div>
             <div class="field">
-              <label for="acc-smtp-sec">{tr("Security", "Seguridad")}</label>
-              <ThemedSelect id="acc-smtp-sec" variant="field" label={tr("SMTP security", "Seguridad SMTP")} value={form.smtpSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => form && (form.smtpSecurity = v as Security)} />
+              <label for="acc-smtp-sec">{t("common.security")}</label>
+              <ThemedSelect id="acc-smtp-sec" variant="field" label={t("accounts.smtpSecurity")} value={form.smtpSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => form && (form.smtpSecurity = v as Security)} />
             </div>
           </div>
         </fieldset>
 
         <div class="field">
-          <label for="acc-edit-pass">{tr("Password", "Contraseña")}{#if needsPassword} *{/if}</label>
-          <input id="acc-edit-pass" class="input" type="password" bind:value={form.password} disabled={busy} required={needsPassword} aria-required={needsPassword} aria-invalid={attempted && !!errors.password} autocomplete="new-password" placeholder={needsPassword ? tr("Required to use a different server", "Obligatoria para usar otro servidor") : tr("Leave blank to keep the current one", "Déjala en blanco para conservar la actual")} />
+          <label for="acc-edit-pass">{t("common.password")}{#if needsPassword} *{/if}</label>
+          <input id="acc-edit-pass" class="input" type="password" bind:value={form.password} disabled={busy} required={needsPassword} aria-required={needsPassword} aria-invalid={attempted && !!errors.password} autocomplete="new-password" placeholder={needsPassword ? t("accounts.passwordRequiredPlaceholder") : t("accounts.passwordKeepPlaceholder")} />
           {#if attempted && errors.password}<span class="field-error">{errors.password}</span>{/if}
-          <span class="hint">{needsPassword ? tr("The saved password is not sent to a different server; type it again.", "La contraseña guardada no se envía a otro servidor; escríbela de nuevo.") : tr("Stored in your system keychain; the saved password is never shown.", "Se guarda en el llavero del sistema; la contraseña guardada nunca se muestra.")}</span>
+          <span class="hint">{needsPassword ? t("accounts.passwordRequiredHint") : t("accounts.passwordKeychainHint")}</span>
         </div>
       {/if}
 
       {#if testing}
-        <p class="hint">{tr("Mindy will test the connection before saving. If it fails, nothing changes.", "Mindy probará la conexión antes de guardar. Si falla, no se cambia nada.")}</p>
+        <p class="hint">{t("accounts.testBeforeSaveHint")}</p>
       {/if}
       {#if editError}<div class="alert" role="alert"><Icon name="alert" /> <span>{editError}</span></div>{/if}
       <div class="actions">
         <button class="btn primary" type="submit" disabled={busy}>
-          {#if busy && testing}<span class="spinner"></span> {tr("Testing connection…", "Probando conexión…")}{:else}{tr("Save", "Guardar")}{/if}
+          {#if busy && testing}<span class="spinner"></span> {t("accounts.testingConnection")}{:else}{t("common.save")}{/if}
         </button>
-        <button class="btn" type="button" disabled={busy} onclick={stopEdit}>{tr("Cancel", "Cancelar")}</button>
+        <button class="btn" type="button" disabled={busy} onclick={stopEdit}>{t("common.cancel")}</button>
       </div>
     </form>
   {:else}
     {#if error}<div class="alert" role="alert">{error}</div>{/if}
-    <SectionHeader title={tr("Your accounts", "Tus cuentas")}>
+    <SectionHeader title={t("accounts.yourAccounts")}>
       {#snippet actions()}
-        <button class="btn quiet" type="button" onclick={() => mail.ui.openAddAccount()}><Icon name="plus" size={14} /> {tr("Add account", "Agregar cuenta")}</button>
+        <button class="btn quiet" type="button" onclick={() => mail.ui.openAddAccount()}><Icon name="plus" size={14} /> {t("common.addAccount")}</button>
       {/snippet}
     </SectionHeader>
     {#if mail.accounts.items.length}
       {#if mail.accounts.items.length > 1}
-        <p class="hint">{tr("This order is used by the sidebar, the combined views and the account pickers. Drag an account or use its ⋯ menu to change it.", "Este orden lo usan la barra lateral, las vistas combinadas y los selectores de cuenta. Arrastra una cuenta o usa su menú ⋯ para cambiarlo.")}</p>
+        <p class="hint">{t("accounts.reorderHint")}</p>
       {/if}
       <Card>
        <ReorderList items={mail.accounts.items} key={(a) => a.id} enabled={!busy} onmove={(from, to) => void reorder(dropIds(mail.accounts.items, from, to))}>
@@ -209,26 +209,26 @@
               <span class="sub">{account.email}</span>
               <span class="sub">{providerLine(account)}</span>
             </span>
-            <button class="btn quiet icon" type="button" aria-label={tr(`Options for ${account.email}`, `Opciones de ${account.email}`)} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, account, index)}><Icon name="more" size={16} /></button>
+            <button class="btn quiet icon" type="button" aria-label={t("common.optionsFor", { name: account.email })} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, account, index)}><Icon name="more" size={16} /></button>
           </div>
         {/snippet}
        </ReorderList>
       </Card>
     {:else}
-      <p class="hint">{tr("No accounts yet.", "Aún no hay cuentas.")}</p>
+      <p class="hint">{t("accounts.empty")}</p>
     {/if}
   {/if}
 </div>
 
 {#if menu}
-  <Menu x={menu.x} y={menu.y} label={tr("Account options", "Opciones de la cuenta")} items={menuItems(menu.account, menu.index)} onclose={() => (menu = null)} />
+  <Menu x={menu.x} y={menu.y} label={t("sidebar.accountOptions")} items={menuItems(menu.account, menu.index)} onclose={() => (menu = null)} />
 {/if}
 
 {#if deleting}
   <ConfirmDialog
-    title={tr("Delete account?", "¿Eliminar la cuenta?")}
-    message={tr(`${deleting.email} will be removed from Mindy, with its saved password, rules and local index. Your mail stays on the server.`, `${deleting.email} se quitará de Mindy, junto con su contraseña guardada, sus reglas y su índice local. Tu correo permanece en el servidor.`)}
-    confirmLabel={tr("Delete", "Eliminar")}
+    title={t("accounts.deleteTitle")}
+    message={t("accounts.deleteMessage", { email: deleting.email })}
+    confirmLabel={t("common.delete")}
     danger
     {busy}
     onconfirm={confirmDelete}
