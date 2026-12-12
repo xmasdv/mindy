@@ -296,33 +296,53 @@ pub async fn test_connection(account: &Account, credential: &Credential) -> AppR
 /// text: a timeout is `Timeout`, a rejected login `Auth`, a connection that
 /// failed or broke `Network` with its cause (so the host guard backs off), and
 /// any other server answer `Smtp` (a refusal).
-fn smtp_error(error: lettre::transport::smtp::Error) -> AppError {
-    use std::error::Error as _;
-    if error.is_timeout() {
+fn classify_smtp_error(
+    is_timeout: bool,
+    status: Option<u16>,
+    is_tls: bool,
+    is_transport_shutdown: bool,
+    io_kind: Option<std::io::ErrorKind>,
+    is_response_or_client: bool,
+    message: String,
+) -> AppError {
+    if is_timeout {
         return AppError::Timeout;
     }
-    if let Some(code) = error.status() {
+    if let Some(code) = status {
         // 454 temporary auth failure, 530 auth required, 534 mechanism too weak, 535 bad credentials, 538 encryption required.
-        return if matches!(u16::from(code), 454 | 530 | 534 | 535 | 538) {
-            AppError::Auth(error.to_string())
+        return if matches!(code, 454 | 530 | 534 | 535 | 538) {
+            AppError::Auth(message)
         } else {
-            AppError::Smtp(error.to_string())
+            AppError::Smtp(message)
         };
     }
-    if error.is_tls() {
-        return AppError::network(NetCause::Tls, error.to_string());
+    if is_tls {
+        return AppError::network(NetCause::Tls, message);
     }
-    if error.is_transport_shutdown() {
-        return AppError::network(NetCause::Reset, error.to_string());
+    if is_transport_shutdown {
+        return AppError::network(NetCause::Reset, message);
     }
+    match io_kind {
+        Some(kind) => AppError::network(NetCause::of_io(kind), message),
+        None if is_response_or_client => AppError::Smtp(message),
+        None => AppError::network(NetCause::Other, message),
+    }
+}
+
+fn smtp_error(error: lettre::transport::smtp::Error) -> AppError {
+    use std::error::Error as _;
     let io_kind = std::iter::successors(error.source(), |source| (*source).source())
         .find_map(|source| source.downcast_ref::<std::io::Error>())
         .map(std::io::Error::kind);
-    match io_kind {
-        Some(kind) => AppError::network(NetCause::of_io(kind), error.to_string()),
-        None if error.is_response() || error.is_client() => AppError::Smtp(error.to_string()),
-        None => AppError::network(NetCause::Other, error.to_string()),
-    }
+    classify_smtp_error(
+        error.is_timeout(),
+        error.status().map(u16::from),
+        error.is_tls(),
+        error.is_transport_shutdown(),
+        io_kind,
+        error.is_response() || error.is_client(),
+        error.to_string(),
+    )
 }
 
 /// Sends a message and returns its formatted bytes, so the caller can store
@@ -939,23 +959,17 @@ mod tests {
             );
         }
 
-        // Immediate connect timeout (Duration::ZERO) hits lettre's timeout error -> AppError::Timeout.
-        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let silent_port = silent.local_addr().unwrap().port();
-        let timeout_err = smtp_error(
-            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
-                .port(silent_port)
-                .timeout(Some(Duration::ZERO))
-                .build::<Tokio1Executor>()
-                .test_connection()
-                .await
-                .unwrap_err(),
-        );
-        assert!(
-            matches!(timeout_err, AppError::Timeout),
-            "expected Timeout, got {timeout_err:?}"
-        );
-        drop(silent);
+        // Timeout and transport-shutdown flags map deterministically to Timeout and Network(Reset)
+        // (lettre's async transport only applies `.timeout()` to TCP connect, which completes
+        // synchronously on loopback, so these two branches are verified directly on the classifier).
+        assert!(matches!(
+            classify_smtp_error(true, None, false, false, None, false, "timed out".into()),
+            AppError::Timeout
+        ));
+        assert!(matches!(
+            classify_smtp_error(false, None, false, true, None, false, "shutdown".into()),
+            AppError::Network(ref n) if n.cause == NetCause::Reset
+        ));
 
         // Clean EOF before any greeting -> lettre incomplete response -> AppError::Smtp.
         let eof_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
