@@ -145,6 +145,8 @@ describe("rule editor and list helpers", () => {
     locale.value = "es-419";
     expect(describeRule({ ...rule, match: "all" })).toBe("Si remitente es “bob@ex.com” y asunto contiene “invoice”: marcar como leído, mover a Receipts");
     expect(appliedText({ matched: 2, moved: 2 })).toBe("Regla aplicada a 2 mensajes existentes (2 movidos).");
+    expect(appliedText({ matched: 1, moved: 1 })).toBe("Regla aplicada a 1 mensaje existente (1 movido).");
+    expect(appliedText({ matched: 3, moved: 1 })).toBe("Regla aplicada a 3 mensajes existentes (1 movido).");
     expect(appliedText({ matched: 0, moved: 0 })).toBe("Ningún mensaje existente coincide con esta regla.");
     locale.value = "en";
     expect(appliedText({ matched: 1, moved: 1 })).toBe("Rule applied to 1 existing message (1 moved).");
