@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Unified views now show an error state with a Retry button instead of "This folder is empty" when no messages loaded because accounts failed to respond.
+- Background mail-change events during initial loading no longer cancel an in-flight cached list load, and navigating away while expanding an account's folders no longer jumps back to that account's Inbox.
+- Resetting a corrupt or unreadable local header-index file now records a diagnostics log note.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added
