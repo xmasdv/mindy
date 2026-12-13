@@ -106,12 +106,24 @@ describe("add account: app password help", () => {
     expect(openExternal).toHaveBeenCalledWith(url);
   });
 
-  it("Gmail lists the steps, with a link to turn on 2-Step Verification", async () => {
+  it("Gmail shows the 2-Step Verification prerequisite and link outside the collapsed steps", async () => {
     const user = await choose("Gmail");
     const details = screen.getByText("How do I get one?", { selector: "summary" }).closest("details")!;
+    expect(details.open).toBe(false);
     expect(details.querySelectorAll("ol > li").length).toBeGreaterThanOrEqual(3);
-    await user.click(screen.getByRole("button", { name: "Turn on 2-Step Verification", hidden: true }));
+
+    const twoSvButton = screen.getByRole("button", { name: "Turn on 2-Step Verification", hidden: true });
+    expect(details.contains(twoSvButton)).toBe(false);
+    expect(twoSvButton.closest(".field")?.textContent).toMatch(/2-Step Verification/i);
+    expect(twoSvButton.closest(".field")?.textContent).toMatch(/not available|unavailable/i);
+
+    await user.click(twoSvButton);
     expect(openExternal).toHaveBeenCalledWith("https://myaccount.google.com/signinoptions/twosv");
+  });
+
+  it("non-Gmail providers do not show the Gmail 2-Step Verification link", async () => {
+    await choose("iCloud");
+    expect(screen.queryByRole("button", { name: "Turn on 2-Step Verification", hidden: true })).toBeNull();
   });
 
   it("a custom server shows no provider link or steps", async () => {
