@@ -3,7 +3,7 @@
 //! Everything here lives in memory. Only account settings are written to
 //! disk, through [`AccountStore`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,6 +51,15 @@ pub struct AppState {
     /// what judging a message's folder (Junk or not) reads instead of asking the
     /// server again. Dropped whenever the folders or the mapping may change.
     folders: std::sync::Mutex<HashMap<String, Arc<Vec<Folder>>>>,
+    /// Accounts whose credentials were rejected (IMAP or SMTP). Background
+    /// connects (watchers, folder status) fail fast with `AppError::Auth`
+    /// without touching the network until an interactive attempt succeeds or
+    /// the account is updated/removed.
+    auth_paused: std::sync::Mutex<HashSet<String>>,
+}
+
+fn auth_paused_error() -> AppError {
+    AppError::Auth("Authentication paused after rejected credentials".into())
 }
 
 /// Errors after which a cached session is broken. Server refusals (NO/BAD)
@@ -163,7 +172,20 @@ impl AppState {
             refreshing: Default::default(),
             guard: HostGuard::default(),
             folders: Default::default(),
+            auth_paused: Default::default(),
         }
+    }
+
+    pub fn is_auth_paused(&self, account_id: &str) -> bool {
+        lock(&self.auth_paused).contains(account_id)
+    }
+
+    pub fn mark_auth_paused(&self, account_id: &str) {
+        lock(&self.auth_paused).insert(account_id.to_owned());
+    }
+
+    pub fn clear_auth_paused(&self, account_id: &str) {
+        lock(&self.auth_paused).remove(account_id);
     }
 
     /// Keeps the folder list an account just got from its server. Ignores
@@ -403,6 +425,7 @@ impl AppState {
                 crate::logging::log_error(&saved.id, crate::logging::Stage::Credentials, &e);
             }
         }
+        self.clear_auth_paused(&saved.id);
         self.drop_connections(&saved.id).await;
         Ok(saved)
     }
@@ -428,6 +451,19 @@ impl AppState {
         {
             let _ = session.logout().await;
         }
+    }
+
+    /// Drains every cached IMAP session and sends `LOGOUT` concurrently so a
+    /// clean app exit does not leave open sessions hanging on the server.
+    pub async fn logout_all_sessions(&self) {
+        let slots: Vec<SessionSlot> = lock(&self.sessions).drain().map(|(_, s)| s).collect();
+        futures::future::join_all(slots.into_iter().map(|slot| async move {
+            let mut guard = slot.lock().await;
+            if let Some(mut session) = guard.take() {
+                let _ = session.logout().await;
+            }
+        }))
+        .await;
     }
 
     /// Removes an account's credential, settings, token, and session. The
@@ -462,6 +498,7 @@ impl AppState {
                 let _ = self.secret_store.delete(&account.secret_key_at(0));
             }
         }
+        self.clear_auth_paused(account_id);
         self.drop_connections(account_id).await;
         Ok(())
     }
@@ -592,8 +629,25 @@ impl AppState {
         self.connect_for(account, Priority::Background).await
     }
 
+    /// Opens a new, independent IMAP session with interactive priority, used
+    /// for a single manual retry probe when an account is auth-paused.
+    pub async fn connect_interactive(&self, account: &Account) -> AppResult<ImapSession> {
+        self.connect_for(account, Priority::Interactive).await
+    }
+
     async fn connect_for(&self, account: &Account, priority: Priority) -> AppResult<ImapSession> {
-        let credential = self.credential(account).await?;
+        if priority == Priority::Background && self.is_auth_paused(&account.id) {
+            return Err(auth_paused_error());
+        }
+        let credential = match self.credential(account).await {
+            Ok(c) => c,
+            Err(e) => {
+                if matches!(e, AppError::Auth(_)) {
+                    self.mark_auth_paused(&account.id);
+                }
+                return Err(e);
+            }
+        };
         self.connect_with_priority(account, &credential, priority)
             .await
     }
@@ -627,7 +681,13 @@ impl AppState {
     ) -> AppResult<T> {
         let host = account.smtp.host.trim();
         let key = format!("smtp:{}", Self::host_key(host, account.smtp.port).await);
-        self.guard.run(&key, host, attempt).await
+        let result = self.guard.run(&key, host, attempt).await;
+        match &result {
+            Ok(_) => self.clear_auth_paused(&account.id),
+            Err(AppError::Auth(_)) => self.mark_auth_paused(&account.id),
+            Err(_) => {}
+        }
+        result
     }
 
     /// Every new IMAP connection goes through here: it is counted against
@@ -649,6 +709,9 @@ impl AppState {
         credential: &Credential,
         priority: Priority,
     ) -> AppResult<ImapSession> {
+        if priority == Priority::Background && self.is_auth_paused(&account.id) {
+            return Err(auth_paused_error());
+        }
         let key = Self::host_key(&account.imap.host, account.imap.port).await;
         let attempt = async {
             tokio::time::timeout(CONNECT_LIMIT, imap::connect(account, credential))
@@ -664,9 +727,14 @@ impl AppState {
             .guard
             .run_with_priority(&key, &account.imap.host, priority, attempt)
             .await;
-        if matches!(result, Err(AppError::Auth(_))) {
-            // A rejected access token must not be reused.
-            self.tokens.lock().await.remove(&account.id);
+        match &result {
+            Ok(_) => self.clear_auth_paused(&account.id),
+            Err(AppError::Auth(_)) => {
+                // A rejected access token must not be reused.
+                self.tokens.lock().await.remove(&account.id);
+                self.mark_auth_paused(&account.id);
+            }
+            Err(_) => {}
         }
         result
     }
@@ -769,6 +837,9 @@ impl AppState {
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
         let account = self.account(account_id).await?;
+        if priority == Priority::Background && self.is_auth_paused(&account.id) {
+            return Err(auth_paused_error());
+        }
         let slot = self.slot(account_id);
         run_bounded(
             &*slot,
@@ -1730,5 +1801,86 @@ mod tests {
         assert!(!lock(&state.folders).contains_key("a1"));
         state.remember_folders("a1", &sample).await;
         assert!(!lock(&state.folders).contains_key("a1"));
+    }
+
+    #[tokio::test]
+    async fn auth_pause_halts_background_connects_until_cleared_or_updated() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let accepted_bg = Arc::clone(&accepted);
+        let accept_task = tokio::spawn(async move {
+            while let Ok((_stream, _)) = listener.accept().await {
+                accepted_bg.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        let mut acc = account("a1", "ana@example.com");
+        acc.imap.host = "127.0.0.1".into();
+        acc.imap.port = port;
+        acc.smtp.host = "127.0.0.1".into();
+        acc.smtp.port = port;
+        state.add_account(acc.clone(), "secret").await.unwrap();
+
+        // SMTP auth rejection pauses the account across IMAP background work too.
+        let smtp_err = state
+            .smtp_attempt(&acc, async {
+                Err::<(), _>(AppError::Auth("bad password".into()))
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(smtp_err, AppError::Auth(_)));
+        assert!(state.is_auth_paused("a1"));
+
+        // Watcher connect and background folder_status fail fast without any network attempt.
+        assert!(matches!(state.connect(&acc).await, Err(AppError::Auth(_))));
+        assert!(matches!(
+            state
+                .with_background_session("a1", |_| Box::pin(async { Ok(()) }))
+                .await,
+            Err(AppError::Auth(_))
+        ));
+        tokio::task::yield_now().await;
+        assert_eq!(
+            accepted.load(Ordering::SeqCst),
+            0,
+            "background work must not open a TCP connection while auth-paused"
+        );
+        assert_eq!(state.guard.wait("127.0.0.1"), None);
+
+        // Clearing auth_paused (or updating the account) allows background work again.
+        state.clear_auth_paused("a1");
+        assert!(!state.is_auth_paused("a1"));
+
+        // Updating the account also clears an active auth pause.
+        state.mark_auth_paused("a1");
+        assert!(state.is_auth_paused("a1"));
+        let update = AccountUpdate {
+            id: "a1".into(),
+            display_name: "Ana Updated".into(),
+            username: acc.username.clone(),
+            password: None,
+            imap: acc.imap.clone(),
+            smtp: acc.smtp.clone(),
+        };
+        state
+            .update_account(update, |_, _, _| async { Ok(()) })
+            .await
+            .unwrap();
+        assert!(!state.is_auth_paused("a1"));
+
+        // A successful SMTP attempt also clears auth_paused.
+        state.mark_auth_paused("a1");
+        state.smtp_attempt(&acc, async { Ok(()) }).await.unwrap();
+        assert!(!state.is_auth_paused("a1"));
+
+        // Removing the account clears auth_paused too.
+        state.mark_auth_paused("a1");
+        state.remove_account("a1").await.unwrap();
+        assert!(!state.is_auth_paused("a1"));
+
+        accept_task.abort();
     }
 }

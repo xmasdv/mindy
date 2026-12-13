@@ -120,7 +120,7 @@ export type UnifiedFailure = { accountId: string,
 /**
  * English diagnostic for logs; the interface words `kind` and `detail`.
  */
-error: string, kind: BackendErrorKind, detail?: string, };
+error: string, kind: BackendErrorKind, detail?: string, retryAfter?: number, };
 export type UnifiedPage = { messages: Array<UnifiedMessage>, 
 /**
  * Pass back to continue; `None` when every reachable account is exhausted.

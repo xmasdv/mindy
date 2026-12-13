@@ -382,13 +382,34 @@ impl HostGuard {
         priority: Priority,
         connect: impl std::future::Future<Output = AppResult<T>>,
     ) -> AppResult<T> {
+        struct AttemptGuard<'a> {
+            guard: &'a HostGuard,
+            key: &'a str,
+            label: &'a str,
+            armed: bool,
+        }
+        impl Drop for AttemptGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    self.guard.report(self.key, self.label, Outcome::NoAnswer);
+                }
+            }
+        }
+
         let gate = self.gate(key);
         let _permit = gate.acquire(priority).await;
         if let Some(pace) = self.pace_delay(key, label)? {
             tokio::time::sleep(pace).await;
         }
         self.acquire(key, label)?;
+        let mut attempt = AttemptGuard {
+            guard: self,
+            key,
+            label,
+            armed: true,
+        };
         let result = connect.await;
+        attempt.armed = false;
         self.report(key, label, classify(&result));
         result.map_err(|e| self.explain(key, e))
     }
@@ -832,5 +853,21 @@ mod tests {
         assert_eq!(net(NetCause::Reset, "connection refused"), Outcome::Reached);
         assert_eq!(net(NetCause::Tls, "refused"), Outcome::Reached);
         assert_eq!(classify::<()>(&Err(AppError::Timeout)), Outcome::NoAnswer);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_a_connect_mid_flight_reports_no_answer_and_pauses_the_host() {
+        let guard = HostGuard::default();
+        let timed_out = tokio::time::timeout(
+            Duration::from_secs(30),
+            guard.run("h", "mail.example.com", async {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                Ok(())
+            }),
+        )
+        .await;
+        assert!(timed_out.is_err(), "outer timeout should cancel connect");
+        assert_eq!(guard.wait("h"), Some(BACKOFF[0]));
+        assert_eq!(crate::state::lock(&guard.hosts)["h"].timeouts, 1);
     }
 }

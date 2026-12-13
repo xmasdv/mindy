@@ -3,9 +3,11 @@
   import { t, tp } from "#lib/i18n";
   import { userMessage } from "#lib/errors";
   import { QUICK_FILTERS, type QuickFilter } from "#lib/list-actions";
+  import { setLastCategory } from "#lib/settings-nav";
   import { mail } from "#lib/store.svelte";
   import { activeFilterCount, MAX_SEARCH_RESULTS, type SearchOptions } from "#lib/search-all";
   import type { SearchScope } from "#lib/types";
+  import { ui } from "#lib/ui.svelte";
   import Icon from "./Icon.svelte";
   import QuickFilters from "./QuickFilters.svelte";
   import SearchFilters from "./SearchFilters.svelte";
@@ -43,6 +45,17 @@
     const a = mail.accounts.find(id);
     return a ? a.email : "";
   };
+  const primaryFailure = $derived(mail.list.unifiedFailures[0]);
+  const retryMinutes = $derived(
+    primaryFailure && primaryFailure.kind !== "auth" && primaryFailure.retryAfter && primaryFailure.retryAfter > 0
+      ? Math.max(1, Math.ceil(primaryFailure.retryAfter / 60))
+      : null,
+  );
+
+  function editAccounts() {
+    setLastCategory("accounts");
+    ui.settingsOpen = true;
+  }
 
   function onWindowPointerDown(event: PointerEvent) {
     if (filtersOpen && !searchBox?.contains(event.target as Node)) filtersOpen = false;
@@ -126,12 +139,15 @@
 
 <QuickFilters />
 
-{#if mail.list.unified && mail.list.unifiedFailures.length}
+{#if mail.list.unified && primaryFailure}
   <div class="banner warn" role="alert">
     {t("messageList.bar.unifiedFailed")} {mail.list.unifiedFailures
       .map((f) => accountLabel(f.accountId) || f.accountId)
-      .join(", ")}: {userMessage(mail.list.unifiedFailures[0])}
-    <button class="link" type="button" onclick={() => mail.refresh()}>{t("messageList.bar.retry")}</button>
+      .join(", ")}: {#if primaryFailure.kind === "auth"}{t("messageList.bar.checkPassword")}
+      <button class="link" type="button" onclick={editAccounts}>{t("common.edit")}</button>
+    {:else}{userMessage(primaryFailure)}{#if retryMinutes !== null} · {t("messageList.bar.nextAttemptIn", { minutes: retryMinutes })}{/if}
+      <button class="link" type="button" onclick={() => mail.refresh()}>{t("messageList.bar.retry")}</button>
+    {/if}
   </div>
 {/if}
 

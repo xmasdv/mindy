@@ -64,6 +64,9 @@ pub struct UnifiedFailure {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub retry_after: Option<u32>,
 }
 
 impl UnifiedFailure {
@@ -74,6 +77,9 @@ impl UnifiedFailure {
             error: error.to_string(),
             kind: error.kind(),
             detail: error.detail(),
+            retry_after: error
+                .retry_after()
+                .map(|d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX)),
         }
     }
 }

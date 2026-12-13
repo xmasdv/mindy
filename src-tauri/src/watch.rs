@@ -414,6 +414,17 @@ impl Watchers {
         }
     }
 
+    /// Stops every running watcher; each cancels its wait and logs out.
+    pub fn stop_all(&self) {
+        let stops: Vec<_> = crate::state::lock(&self.running)
+            .drain()
+            .map(|(_, stop)| stop)
+            .collect();
+        for stop in stops {
+            let _ = stop.send(true);
+        }
+    }
+
     /// Makes every watcher check for new mail now.
     pub fn check_now(&self) {
         bump(&self.wake);
@@ -591,6 +602,7 @@ async fn run(
     mut wake: watch::Receiver<u64>,
 ) {
     let mut attempt = 0u32;
+    let mut probe_auth = false;
     let mut last_seen: Option<u32> = None;
     let mut validity: Option<u32> = None;
     let mut retries = 0u32;
@@ -630,8 +642,17 @@ async fn run(
                 account: account.clone(),
                 learner: Arc::clone(&authserv_learner),
             };
+            let interactive = std::mem::take(&mut probe_auth);
             async {
-                let session = bounded(TIMING.op, "connect", app.state::<AppState>().connect(&account)).await?;
+                let session = bounded(TIMING.op, "connect", async {
+                    let state = app.state::<AppState>();
+                    if interactive {
+                        state.connect_interactive(&account).await
+                    } else {
+                        state.connect(&account).await
+                    }
+                })
+                .await?;
                 if every.is_some() {
                     tokio::select! {
                         r = check_once(session, &mut last_seen, &mut validity, TIMING, &triage, &mut retries, &mut on_new) => r.map(|()| Flow::Checked),
@@ -705,6 +726,9 @@ async fn run(
                     .await
                 {
                     return;
+                }
+                if is_auth {
+                    probe_auth = true;
                 }
             }
         }
