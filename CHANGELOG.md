@@ -6,17 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-13
+
 ### Changed
 
-- **Instant background send:** clicking **Send** (or pressing `Ctrl+Enter`) with valid recipients and attachments now closes the composer immediately and runs the send in the background, showing only a small **Sending… Undo** pill for the undo window; undoing or a send failure reopens the composer with the message intact.
+- **Instant background send:** clicking **Send** (or pressing `Ctrl+Enter`) closes the composer immediately and sends in the background with a compact **Sending… Undo** pill; clicking **Undo** or a send failure reopens the composer with the message intact.
 
 ### Fixed
 
-- BIMI SVG sender logos whose path data contains tabs or newlines now render instead of appearing as empty white circles, previously cached empty SVG logos are refetched automatically, and broken logo images fall back to sender initials.
-- Authentication failures (IMAP or SMTP) now pause background logins per account until an interactive retry succeeds or the account is edited/removed, open IMAP sessions log out cleanly within 1 s on exit, cancelled handshakes report timeouts to the host backoff guard, and unified failure banners show password-edit or retry-timing guidance (#190).
-- Serialised new IMAP and SMTP handshakes per server behind a priority gate (interactive work ahead of background watchers and folder status), added a per-minute burst cap and pacing interval alongside shared exponential backoff (`30s` up to `15m`), prevented slot wait time from eating into an operation's timeout budget, and stopped background watchers from automatically retrying after authentication failures until the user retries or edits the account (#190).
-- Unified views now show an error state with a Retry button instead of "This folder is empty" when no messages loaded because accounts failed to respond.
-- Background mail-change events during initial loading no longer cancel an in-flight cached list load, and navigating away while expanding an account's folders no longer jumps back to that account's Inbox.
+- Unified views now show an error state with a **Retry** button instead of "This folder is empty" when accounts fail to respond, background mail-change events no longer cancel initial cached list loads, and navigating away while expanding an account's folders no longer jumps back to its Inbox.
+- Connection pacing, a per-server priority gate (interactive work ahead of background watchers), and shared exponential backoff (`30s` up to `15m`) prevent hosting firewalls from blocking accounts on shared servers (#190).
+- Authentication failures (IMAP or SMTP) no longer trigger automatic background retries until the user edits the account or explicitly clicks **Retry**, and unified failure banners show **Check your password** with an **Edit** action (or a retry countdown for transient failures) (#190).
+- Open IMAP sessions now disconnect cleanly with `LOGOUT` on app exit (#190).
+- Brand logos (BIMI SVGs) with wrapped or tabbed SVG path attributes now render properly instead of empty white circles, previously cached empty SVG logos are refetched automatically, and broken logo images fall back to sender initials.
 - Resetting a corrupt or unreadable local header-index file now records a diagnostics log note.
 
 ## [1.1.0] - 2026-12-12
@@ -277,7 +279,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/xmasdv/mindy/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/xmasdv/mindy/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/xmasdv/mindy/releases/tag/v1.0.0
 [0.1.5]: https://github.com/xmasdv/mindy/releases/tag/v0.1.5
