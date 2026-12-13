@@ -170,8 +170,8 @@ export const en = {
   // Sending & undo
   "send.quitWait": "A message is sending. Wait 5 seconds and try quitting again.",
   "send.pending": "This message is being sent.",
+  "send.sending": "Sending…",
   "send.failedReopened": "Could not send the message: {reason}. It is open again so you can send or save it.",
-  "send.undoCountdown": "Sending in {seconds} s",
 
   // Compose & formatting
   "compose.uncertainDelivery": "Delivery may have succeeded. Check Sent before retrying.",
@@ -207,12 +207,8 @@ export const en = {
   "compose.bodyLabel": "Message body",
   "compose.attachTitle": "Attach files",
   "compose.attach": "Attach",
-  "compose.undoNote": "Sending in 5 seconds. Undo to cancel and keep editing.",
   "compose.savingDraft": "Saving draft…",
-  "compose.waiting": "Waiting…",
-  "compose.sending": "Sending…",
   "compose.send": "Send",
-  "compose.undoSend": "Undo send",
   "compose.draftSaved": "Draft saved",
   "compose.draftNotSaved": "Draft not saved:",
   "compose.dropFiles": "Drop files to attach",

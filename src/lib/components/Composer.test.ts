@@ -5,7 +5,9 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "#lib/api";
 import { takeHandoff } from "#lib/compose-handoff";
-import { emptyDraft } from "#lib/format";
+import { emptyDraft, type ComposeDraft } from "#lib/format";
+import { isSendBusy } from "#lib/pending-send";
+import { UNDO_SEND_MS } from "#lib/undo-send";
 import { claimSend, isSendPending } from "#lib/pending-registry";
 import { mail } from "#lib/store.svelte";
 import { toasts } from "#lib/toast.svelte";
@@ -13,6 +15,7 @@ import { live, refOfRow, resetStore, rowKey } from "#lib/test-support";
 import type { Account, MessageDetail } from "#lib/types";
 import Composer from "./Composer.svelte";
 import Reader from "./Reader.svelte";
+import Toasts from "./Toasts.svelte";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
@@ -25,6 +28,8 @@ const detail = {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  takeHandoff();
+  toasts.items.splice(0);
   resetStore(mail);
   mail.composer.setInlineCloser(null);
   mail.accounts.items = [account];
@@ -183,7 +188,233 @@ describe("reader attachment chips", () => {
   });
 });
 
-describe("a sent reply during its undo window", () => {
+const draftAt = (uid: number) => ({ accountId: "a", folder: "Drafts", uidValidity: 1, uid });
+
+/** A new message ready to send, on screen with the page's toasts. Fake timers start once it is ready. */
+async function openModal(draft: Partial<ComposeDraft> = {}) {
+  const full = { ...emptyDraft("a"), to: "x@y.z", subject: "Hi", ...draft };
+  vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+  mail.composer.openModal(full);
+  const view = render(Composer, { draft: full });
+  render(Toasts);
+  const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
+  const sendButton = await vi.waitFor(() => {
+    const b = within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement;
+    if (b.disabled) throw new Error("not ready");
+    return b;
+  }, { timeout: 3000 });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  return { view, dialog, sendButton };
+}
+
+const subjectOf = (dialog: HTMLElement) => within(dialog).getByLabelText("Subject") as HTMLInputElement;
+
+describe("instant send: the composer closes at once and the send runs in the background", () => {
+  afterEach(() => vi.useRealTimers());
+
+  // S1: validation runs first; a valid Send closes the composer before any network wait.
+  it("S1: Send closes the modal at once, while an autosave is hanging and the send has not started", async () => {
+    let finish!: () => void;
+    const save = vi.spyOn(api, "saveDraft").mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ draft: null, previousRemoved: false }); }));
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const { dialog, sendButton } = await openModal();
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again" } });
+    await vi.advanceTimersByTimeAsync(4100);
+    expect(save).toHaveBeenCalledTimes(1);
+    sendButton.click();
+    expect(mail.composer.draft).toBeNull();
+    await tick();
+    expect(send).not.toHaveBeenCalled();
+    finish();
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("S1: Ctrl+Enter closes the modal at once in the same way", async () => {
+    let finish!: () => void;
+    vi.spyOn(api, "saveDraft").mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ draft: null, previousRemoved: false }); }));
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const { dialog } = await openModal();
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again" } });
+    await vi.advanceTimersByTimeAsync(4100);
+    await fireEvent.keyDown(subjectOf(dialog), { key: "Enter", ctrlKey: true });
+    expect(mail.composer.draft).toBeNull();
+    finish();
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("S1: an invalid recipient keeps the modal open and names the address; nothing is sent", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const { dialog, sendButton } = await openModal({ to: "bad-address" });
+    sendButton.click();
+    await tick();
+    expect(mail.composer.draft).not.toBeNull();
+    expect(within(dialog).getByRole("alert", { hidden: true }).textContent).toContain("bad-address");
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("S1: a missing recipient keeps the modal open with its error", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const { dialog, sendButton } = await openModal({ to: "" });
+    sendButton.click();
+    await tick();
+    expect(mail.composer.draft).not.toBeNull();
+    expect(within(dialog).getByRole("alert", { hidden: true }).textContent).toContain("Add at least one recipient.");
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("S1: attachments over the size limit keep the modal open with the limit error, via Ctrl+Enter", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    // Over the limit the Send button is disabled, so the editor (not the button) is what this waits for.
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+    mail.composer.openModal({ ...emptyDraft("a"), to: "x@y.z", subject: "Hi", forward: { ref: draftAt(4), attachments: [{ index: 0, filename: "big.bin", size: 26 * 1024 * 1024 }] } });
+    render(Composer, { draft: mail.composer.draft! });
+    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
+    await screen.findByRole("textbox", { name: "Message body", hidden: true });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    await fireEvent.keyDown(subjectOf(dialog), { key: "Enter", ctrlKey: true });
+    await tick();
+    expect(mail.composer.draft).not.toBeNull();
+    expect(within(dialog).getByRole("alert", { hidden: true }).textContent).toContain("the limit is 25 MB");
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("S1: an inline reply closes at once when Send is pressed, and the reader keeps no composer", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+    render(Reader);
+    mail.startCompose("reply");
+    await tick();
+    await screen.findByRole("region", { name: "Reply" });
+    const sendButton = await vi.waitFor(() => {
+      const b = document.querySelector<HTMLButtonElement>(".cmdbar .cmd.primary");
+      if (!b || b.disabled) throw new Error("not ready");
+      return b;
+    }, { timeout: 3000 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    sendButton.click();
+    await tick();
+    expect(screen.queryByRole("region", { name: "Reply" })).toBeNull();
+    expect(mail.composer.draft).toBeNull();
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  // S2: the only UI after Send is one small undo pill for the undo window.
+  it("S2: after Send the only UI is one small Sending… pill with Undo, for the undo window: no spinner, no close button", async () => {
+    vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const { sendButton } = await openModal();
+    sendButton.click();
+    await tick();
+    expect(mail.composer.draft).toBeNull();
+    const toastArea = document.querySelector(".toasts")!;
+    expect(toastArea.textContent).toContain("Sending…");
+    expect(within(toastArea as HTMLElement).getByRole("button", { name: "Undo" })).toBeTruthy();
+    expect(toastArea.querySelectorAll("button")).toHaveLength(1);
+    expect(document.querySelector(".spinner")).toBeNull();
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS - 100);
+    expect(toasts.items.some((t) => t.action?.label === "Undo")).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(toasts.items.some((t) => t.action?.label === "Undo")).toBe(false);
+  });
+
+  // S3: the send waits in the background for the autosave in flight, then passes the draft that save returned.
+  it("S3: an autosave in flight when Send is clicked finishes in the background; the send passes the DraftRef it returned and no second save runs", async () => {
+    let finish!: () => void;
+    const save = vi.spyOn(api, "saveDraft").mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ draft: draftAt(7), previousRemoved: true });
+    }));
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const { dialog, sendButton } = await openModal();
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again" } });
+    await vi.advanceTimersByTimeAsync(4100);
+    expect(save).toHaveBeenCalledTimes(1);
+    sendButton.click();
+    expect(mail.composer.draft).toBeNull();
+    await tick();
+    finish();
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][4]).toEqual(draftAt(7));
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("S3: an edit still waiting for its autosave starts no save at Send; the message goes from memory", async () => {
+    const save = vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: null, previousRemoved: false });
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const { dialog, sendButton } = await openModal();
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again" } });
+    await vi.advanceTimersByTimeAsync(1000);
+    sendButton.click();
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 1000);
+    expect(save).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toMatchObject({ subject: "Hi again" });
+    expect(send.mock.calls[0][4]).toBeNull();
+  });
+
+  // S4: Undo and failures bring the composer back, whatever its mode.
+  it("S4: Undo reopens the modal with recipients, copies and subject intact, starting no IMAP call", async () => {
+    vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const save = vi.spyOn(api, "saveDraft").mockResolvedValueOnce({ draft: draftAt(7), previousRemoved: true });
+    const { dialog, sendButton } = await openModal({ cc: "c@y.z" });
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again" } });
+    await vi.advanceTimersByTimeAsync(4100);
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again, again" } });
+    sendButton.click();
+    expect(mail.composer.draft).toBeNull();
+    await tick();
+    screen.getByRole("button", { name: "Undo" }).click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mail.composer.draft).toMatchObject({ to: "x@y.z", cc: "c@y.z", subject: "Hi again, again", mode: "new" });
+    expect(takeHandoff()).toMatchObject({ saved: draftAt(7) });
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("S4: Undo on an inline reply brings the reply back inline with its text and subject intact", async () => {
+    vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+    render(Reader);
+    render(Toasts);
+    mail.startCompose("reply");
+    await tick();
+    const region = await screen.findByRole("region", { name: "Reply" });
+    await fireEvent.input(within(region).getByRole("textbox", { name: "Subject" }), { target: { value: "Re: Plan, moved" } });
+    const sendButton = await vi.waitFor(() => {
+      const b = document.querySelector<HTMLButtonElement>(".cmdbar .cmd.primary");
+      if (!b || b.disabled) throw new Error("not ready");
+      return b;
+    }, { timeout: 3000 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    sendButton.click();
+    await tick();
+    expect(screen.queryByRole("region", { name: "Reply" })).toBeNull();
+    screen.getByRole("button", { name: "Undo" }).click();
+    await vi.advanceTimersByTimeAsync(0);
+    await tick();
+    expect(mail.composer.inline).toBe(true);
+    const back = await screen.findByRole("region", { name: "Reply" });
+    expect((within(back).getByRole("textbox", { name: "Subject" }) as HTMLInputElement).value).toBe("Re: Plan, moved");
+  });
+
+  it("S4: a failed send reopens the modal with the send.failedReopened error and its content intact", async () => {
+    vi.spyOn(mail, "send").mockRejectedValue(new Error("boom"));
+    const { dialog, sendButton } = await openModal();
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again" } });
+    sendButton.click();
+    expect(mail.composer.draft).toBeNull();
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(toasts.items.some((t) => t.kind === "error" && t.message.startsWith("Could not send the message: Something went wrong."))).toBe(true);
+    expect(mail.composer.draft).toMatchObject({ to: "x@y.z", subject: "Hi again" });
+  });
+});
+
+describe("a send waiting out its undo window", () => {
   afterEach(() => vi.useRealTimers());
 
   async function sendInline() {
@@ -192,7 +423,7 @@ describe("a sent reply during its undo window", () => {
     render(Reader);
     mail.startCompose("reply");
     await tick();
-    const region = await screen.findByRole("region", { name: "Reply" });
+    await screen.findByRole("region", { name: "Reply" });
     const sendButton = await vi.waitFor(() => {
       const b = document.querySelector<HTMLButtonElement>(".cmdbar .cmd.primary");
       if (!b || b.disabled) throw new Error("not ready");
@@ -201,15 +432,15 @@ describe("a sent reply during its undo window", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     sendButton.click();
     await vi.advanceTimersByTimeAsync(100);
-    return { send, region };
+    return { send };
   }
 
-  it("is not cancelled when the reader goes away (folder switch, dropped row): it goes out and the toast stays", async () => {
+  it("is not cancelled when the reader goes away (folder switch, dropped row): it goes out and the pill stays", async () => {
     const { send } = await sendInline();
     mail.closeReader();
     await vi.advanceTimersByTimeAsync(1000);
     expect(screen.queryByRole("region", { name: "Reply" })).toBeNull();
-    expect(toasts.items.some((t) => /Sending in \d s/.test(t.message))).toBe(true);
+    expect(toasts.items.some((t) => t.message === "Sending…")).toBe(true);
     expect(send).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(5000);
     expect(send).toHaveBeenCalledTimes(1);
@@ -225,192 +456,56 @@ describe("a sent reply during its undo window", () => {
     await vi.advanceTimersByTimeAsync(5500);
     expect(send).toHaveBeenCalledTimes(1);
   });
-
-  it("the modal composer's Close does not cancel it either; only Undo send does", async () => {
-    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
-    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
-    const view = render(Composer, { draft: { ...emptyDraft("a"), to: "x@y.z", subject: "Hi" } });
-    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
-    const sendButton = await vi.waitFor(() => {
-      const b = within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement;
-      if (b.disabled) throw new Error("not ready");
-      return b;
-    }, { timeout: 3000 });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
-    sendButton.click();
-    await vi.advanceTimersByTimeAsync(100);
-    within(dialog).getByRole("button", { name: "Close", hidden: true }).click();
-    await vi.advanceTimersByTimeAsync(0);
-    view.unmount();
-    await vi.advanceTimersByTimeAsync(5500);
-    expect(send).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("Send with edits not yet saved", () => {
   afterEach(() => vi.useRealTimers());
-  const ref = (uid: number) => ({ accountId: "a", folder: "Drafts", uidValidity: 1, uid });
-
-  async function openModal() {
-    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
-    const view = render(Composer, { draft: { ...emptyDraft("a"), to: "x@y.z", subject: "Hi" } });
-    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
-    const sendButton = await vi.waitFor(() => {
-      const b = within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement;
-      if (b.disabled) throw new Error("not ready");
-      return b;
-    }, { timeout: 3000 });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
-    return { view, dialog, sendButton };
-  }
+  const ref = draftAt;
 
   const undoToast = () => toasts.items.find((t) => t.action?.label === "Undo");
-  const sending = () => toasts.items.some((t) => /Sending in \d s/.test(t.message));
 
-  it("saves them once before the snapshot, shows 'Saving draft…', and sends from the new draft", async () => {
+  it("owns a send from Send until it has settled: busy throughout, and the send runs once the window ends", async () => {
     const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
-    let finish!: () => void;
-    const save = vi.spyOn(api, "saveDraft").mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ draft: ref(7), previousRemoved: true }); }));
-    const del = vi.spyOn(api, "deleteDraft").mockResolvedValue(true);
     const { dialog, sendButton } = await openModal();
-    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again" } });
     sendButton.click();
-    await vi.advanceTimersByTimeAsync(100);
-    expect(save).toHaveBeenCalledTimes(1);
-    expect((save.mock.calls[0][0] as { subject: string }).subject).toBe("Hi again");
-    expect(sendButton.textContent).toContain("Saving draft…");
-    expect(sending()).toBe(false);
-    await vi.advanceTimersByTimeAsync(10000); // the wait is not raced against a client timeout
-    expect(send).not.toHaveBeenCalled();
-    finish();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(sending()).toBe(true);
-    await vi.advanceTimersByTimeAsync(5500);
-    expect(save).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0][4]).toEqual(ref(7));
-    expect(del).not.toHaveBeenCalled();
-  });
-
-  it("owns a send from the start of preparation until normal delivery settles", async () => {
-    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
-    let finish!: () => void;
-    vi.spyOn(api, "saveDraft").mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ draft: ref(7), previousRemoved: true }); }));
-    const { dialog, sendButton } = await openModal();
-    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
-    sendButton.click();
-    const { isSendBusy } = await import("#lib/pending-send");
     expect(isSendBusy()).toBe(true);
-    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS - 100);
     expect(send).not.toHaveBeenCalled();
-    finish();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(isSendBusy()).toBe(true);
-    expect(send).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(5500);
+    await vi.advanceTimersByTimeAsync(200);
     expect(send).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
     expect(isSendBusy()).toBe(false);
   });
 
-  it("a saved draft with an attachment: the send uses the new draft's attachment source, never the removed UID", async () => {
+  it("a saved draft with an attachment: Send starts no save and sends the attachment by the draft's own UID", async () => {
     const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
     const save = vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: true });
-    const get = vi.spyOn(api, "getDraft").mockResolvedValue({
-      message: { ...ref(7), subject: "Hi again", to: [], cc: [], references: [], html: "", remoteImages: "none", attachments: [{ index: 0, filename: "a.pdf", contentType: "application/pdf", size: 10 }] },
-      bcc: [], inReplyTo: null, identityId: null, draft: ref(7),
-    } as never);
-    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
-    render(Composer, { draft: {
-      ...emptyDraft("a"), to: "x@y.z", subject: "Hi",
+    const { dialog, sendButton } = await openModal({
       forward: { ref: ref(4), attachments: [{ index: 0, filename: "a.pdf", size: 10 }] },
       resume: { draft: ref(4), html: "<p>hi</p>", identityId: null, remoteImages: "none" },
-    } });
-    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
-    const sendButton = await vi.waitFor(() => {
-      const b = within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement;
-      if (b.disabled) throw new Error("not ready");
-      return b;
-    }, { timeout: 3000 });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
-    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    });
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again" } });
     sendButton.click();
-    await vi.advanceTimersByTimeAsync(5500);
-    expect(save).toHaveBeenCalledTimes(1);
-    expect(save.mock.calls[0][1]).toEqual(ref(4));
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+    expect(save).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledTimes(1);
     const [, , content, , saved] = send.mock.calls[0] as unknown as [unknown, unknown, { forward: { message: { uid: number }; indexes: number[] } }, unknown, unknown];
-    expect(saved).toEqual(ref(7));
-    expect(content.forward).toMatchObject({ message: { uid: 7 }, indexes: [0] });
-    expect(JSON.stringify(send.mock.calls[0])).not.toContain('"uid":4');
-    expect(get.mock.calls.every(([r]) => (r as { uid: number }).uid === 7)).toBe(true);
+    expect(saved).toEqual(ref(4));
+    expect(content.forward).toMatchObject({ message: { uid: 4 }, indexes: [0] });
   });
 
-  it("a failed pre-snapshot save does not block: the undo window starts and the message goes out from memory", async () => {
+  it("a failed autosave does not block Send: the message goes out from memory", async () => {
     const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
     vi.spyOn(api, "saveDraft").mockRejectedValue(new Error("Drafts down"));
     const { dialog, sendButton } = await openModal();
-    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again" } });
+    await vi.advanceTimersByTimeAsync(4100);
     sendButton.click();
-    await vi.advanceTimersByTimeAsync(100);
-    expect(sending()).toBe(true);
-    await vi.advanceTimersByTimeAsync(5500);
+    expect(mail.composer.draft).toBeNull();
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][4]).toBeNull();
-  });
-
-  it("after the snapshot a hanging saveDraft/getDraft cannot delay the send", async () => {
-    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
-    const save = vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: true });
-    const { dialog, sendButton } = await openModal();
-    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
-    sendButton.click();
-    await vi.advanceTimersByTimeAsync(100);
-    save.mockReturnValue(new Promise(() => {}));
-    vi.spyOn(api, "getDraft").mockReturnValue(new Promise(() => {}));
-    await vi.advanceTimersByTimeAsync(5500);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledTimes(1);
-  });
-
-  it("an unmount while the pre-snapshot save is in flight still snapshots, claims and sends", async () => {
-    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
-    let finish!: () => void;
-    vi.spyOn(api, "saveDraft").mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ draft: ref(8), previousRemoved: false }); }));
-    const { view, dialog, sendButton } = await openModal();
-    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
-    await vi.advanceTimersByTimeAsync(4100); // the autosave starts and hangs
-    sendButton.click();
-    view.unmount();
-    await vi.advanceTimersByTimeAsync(100);
-    expect(sending()).toBe(false);
-    finish();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(sending()).toBe(true);
-    await mail.resumeDraft(ref(8));
-    expect(toasts.items.some((t) => t.message === "This message is being sent.")).toBe(true);
-    await vi.advanceTimersByTimeAsync(5500);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0][4]).toEqual(ref(8));
-  });
-
-  it("Undo after the composer is gone reopens the message from memory without any awaited IMAP call", async () => {
-    vi.spyOn(mail, "send").mockResolvedValue(undefined);
-    vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: true });
-    const { view, dialog, sendButton } = await openModal();
-    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
-    sendButton.click();
-    await vi.advanceTimersByTimeAsync(100);
-    view.unmount();
-    mail.composer.reset();
-    const get = vi.spyOn(api, "getDraft").mockReturnValue(new Promise(() => {}));
-    const save = vi.spyOn(api, "saveDraft").mockReturnValue(new Promise(() => {}));
-    save.mockClear();
-    undoToast()!.action!.run();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(mail.composer.draft).toMatchObject({ subject: "Hi again" });
-    expect(takeHandoff()).toMatchObject({ saved: ref(7) });
-    expect(get).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
   });
 
   it("a delivery failure after the composer is gone reopens it with the uncertain-delivery warning and retry confirmation", async () => {
@@ -435,6 +530,23 @@ describe("Send with edits not yet saved", () => {
     expect(await screen.findByText("Send again?")).toBeTruthy();
   });
 
+  it("Undo reopens the modal from memory with the draft the last save returned, starting no IMAP call", async () => {
+    vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    const save = vi.spyOn(api, "saveDraft").mockResolvedValueOnce({ draft: ref(7), previousRemoved: true });
+    const get = vi.spyOn(api, "getDraft").mockReturnValue(new Promise(() => {}));
+    const { dialog, sendButton } = await openModal();
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again" } });
+    await vi.advanceTimersByTimeAsync(4100);
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again, again" } });
+    sendButton.click();
+    undoToast()!.action!.run();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mail.composer.draft).toMatchObject({ subject: "Hi again, again" });
+    expect(takeHandoff()).toMatchObject({ saved: ref(7) });
+    expect(get).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it("Send refuses a draft that another send has claimed", async () => {
     const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
     const save = vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: true });
@@ -455,52 +567,24 @@ describe("Send with edits not yet saved", () => {
     claim!.release();
   });
 
-  it("Send refuses when the draft is claimed during the pre-send save (atomic claim), without sending", async () => {
-    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
-    let other: ReturnType<typeof claimSend> = null;
-    vi.spyOn(api, "saveDraft").mockImplementation(async () => {
-      other = claimSend(ref(7));
-      return { draft: ref(7), previousRemoved: true };
-    });
-    const { dialog, sendButton } = await openModal();
-    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
-    sendButton.click();
-    await vi.advanceTimersByTimeAsync(100);
-    expect(toasts.items.some((t) => t.message === "This message is being sent.")).toBe(true);
-    expect(undoToast()).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(6000);
-    expect(send).not.toHaveBeenCalled();
-    expect(sendButton.disabled).toBe(false);
-    other!.release();
-  });
-
-  it("a failed attachment readback after the pre-send save aborts Send: error toast, composer editable, nothing claimed or sent", async () => {
+  it("a readback that failed after an earlier save keeps Send in the modal with its error: nothing is claimed or sent", async () => {
     const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
     vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: true });
     vi.spyOn(api, "getDraft").mockRejectedValue(new Error("IMAP down"));
-    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
-    render(Composer, { draft: {
-      ...emptyDraft("a"), to: "x@y.z", subject: "Hi",
+    const { dialog, sendButton } = await openModal({
       forward: { ref: ref(4), attachments: [{ index: 0, filename: "a.pdf", size: 10 }] },
       resume: { draft: ref(4), html: "<p>hi</p>", identityId: null, remoteImages: "none" },
-    } });
-    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
-    const sendButton = await vi.waitFor(() => {
-      const b = within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement;
-      if (b.disabled) throw new Error("not ready");
-      return b;
-    }, { timeout: 3000 });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
-    await fireEvent.input(within(dialog).getByLabelText("Subject"), { target: { value: "Hi again" } });
+    });
+    await fireEvent.input(subjectOf(dialog), { target: { value: "Hi again" } });
+    await vi.advanceTimersByTimeAsync(4100);
     sendButton.click();
-    await vi.advanceTimersByTimeAsync(100);
-    expect(toasts.items.some((t) => t.kind === "error" && /Could not read the attachments back/.test(t.message))).toBe(true);
-    expect(undoToast()).toBeUndefined();
+    await tick();
+    expect(mail.composer.draft).not.toBeNull();
+    expect(within(dialog).getByRole("alert", { hidden: true }).textContent).toContain("Could not read the attachments back");
     expect(isSendPending(ref(7))).toBe(false);
     await vi.advanceTimersByTimeAsync(6000);
     expect(send).not.toHaveBeenCalled();
-    expect(sendButton.disabled).toBe(false);
-    expect((within(dialog).getByLabelText("Subject") as HTMLInputElement).value).toBe("Hi again");
+    expect(subjectOf(dialog).value).toBe("Hi again");
   });
 });
 

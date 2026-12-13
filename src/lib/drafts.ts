@@ -25,7 +25,11 @@ export function createAutosave(save: () => Promise<void>, delayMs: number, onErr
       await save();
     } catch (error) {
       failed = true;
-      onError(error);
+      try {
+        onError(error);
+      } catch {
+        // An error listener must never make settle() reject.
+      }
     }
     // Edits made during the save get their own, later save.
     if (dirty && !stopped) {

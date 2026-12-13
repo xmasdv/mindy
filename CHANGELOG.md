@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Instant background send:** clicking **Send** (or pressing `Ctrl+Enter`) with valid recipients and attachments now closes the composer immediately and runs the send in the background, showing only a small **Sending… Undo** pill for the undo window; undoing or a send failure reopens the composer with the message intact.
+
 ### Fixed
 
 - Serialised new IMAP and SMTP handshakes per server behind a priority gate (interactive work ahead of background watchers and folder status), added a per-minute burst cap and pacing interval alongside shared exponential backoff (`30s` up to `15m`), prevented slot wait time from eating into an operation's timeout budget, and stopped background watchers from automatically retrying after authentication failures until the user retries or edits the account (#190).

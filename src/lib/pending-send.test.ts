@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { takeHandoff } from "./compose-handoff";
 import { emptyDraft } from "./format";
-import { startPendingSend, type PendingSendInput } from "./pending-send";
+import { beginClosing, endClosing, isSendBusy, startPendingSend, type PendingSendInput, type SendSource } from "./pending-send";
+import { isSendPending } from "./pending-registry";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { UNDO_SEND_MS } from "./undo-send";
@@ -12,15 +13,29 @@ import { detailOf, resetStore } from "./test-support";
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
 const draftRef = (uid: number): DraftRef => ({ accountId: "a", folder: "Drafts", uidValidity: 1, uid });
-const input = (extra: Partial<PendingSendInput> = {}): PendingSendInput => ({
-  draft: { ...emptyDraft("a"), mode: "reply", to: "x@y.z", cc: "c@y.z", bcc: "b@y.z", subject: "Re: Plan", source: { accountId: "a", folder: "INBOX", uidValidity: 1, uid: 3 } },
-  recipients: { to: ["x@y.z"], cc: ["c@y.z"], bcc: ["b@y.z"] },
-  content: { html: "<p>ok</p>", text: "ok", attachments: [{ path: "C:/f.txt" }], forward: null },
-  identityId: "id-1",
-  saved: null,
-  restore: { files: [{ path: "C:/f.txt", name: "f.txt", size: 4 }], forwarded: [], signatureId: "sig", signatureTouched: true, showCcBcc: true },
-  ...extra,
-});
+const files = [{ path: "C:/f.txt", name: "f.txt", size: 4 }];
+/** What the composer's last save left behind, as it stands once that save has finished. */
+const source = (saved: DraftRef | null, extra: Partial<SendSource> = {}): SendSource => ({ saved, forward: null, files, forwarded: [], stale: false, ...extra });
+const input = (extra: Partial<PendingSendInput> = {}): PendingSendInput => {
+  const saved = extra.saved ?? null;
+  return {
+    draft: { ...emptyDraft("a"), mode: "reply", to: "x@y.z", cc: "c@y.z", bcc: "b@y.z", subject: "Re: Plan", source: { accountId: "a", folder: "INBOX", uidValidity: 1, uid: 3 } },
+    recipients: { to: ["x@y.z"], cc: ["c@y.z"], bcc: ["b@y.z"] },
+    body: { html: "<p>ok</p>", text: "ok" },
+    identityId: "id-1",
+    saved,
+    source: Promise.resolve(source(saved)),
+    restore: { signatureId: "sig", signatureTouched: true, showCcBcc: true },
+    ...extra,
+  };
+};
+
+/** A source that is settled later by the test: the save still in flight. */
+function pendingSource() {
+  let finish!: (s: SendSource) => void;
+  const promise = new Promise<SendSource>((resolve) => { finish = resolve; });
+  return { promise, finish };
+}
 
 const begin = (...args: Parameters<typeof startPendingSend>) => startPendingSend(...args)!;
 
@@ -38,9 +53,8 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("a send waiting out its undo window", () => {
-  it("still goes out when the composer is gone, and the undo toast stays for its whole window", async () => {
+  it("still goes out when the composer is gone, and the undo pill stays for its whole window", async () => {
     const pending = begin(input());
-    pending.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS - 1500);
     expect(toasts.items.some((t) => t.action?.label === "Undo")).toBe(true);
     expect(send).not.toHaveBeenCalled();
@@ -53,7 +67,6 @@ describe("a send waiting out its undo window", () => {
 
   it("Undo with no composer reopens the message from memory, whatever happens to Drafts", async () => {
     const pending = begin(input());
-    pending.detach();
     toasts.items.find((t) => t.action?.label === "Undo")!.action!.run();
     expect(await pending.result).toBe("cancelled");
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
@@ -66,10 +79,9 @@ describe("a send waiting out its undo window", () => {
     });
   });
 
-  it("a failure after the composer is gone reports the error and reopens the message", async () => {
+  it("a failure reports the error and reopens the message with its content", async () => {
     send.mockRejectedValue(new Error("boom"));
     const pending = begin(input({ saved: draftRef(4) }));
-    pending.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await expect(pending.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
@@ -81,7 +93,6 @@ describe("a send waiting out its undo window", () => {
   it("with another composer open the message waits for it, then opens; it is never dropped", async () => {
     mail.composer.openModal({ ...emptyDraft("a"), subject: "Other" });
     const pending = begin(input());
-    pending.detach();
     pending.cancel();
     await pending.result;
     await vi.advanceTimersByTimeAsync(0);
@@ -93,22 +104,9 @@ describe("a send waiting out its undo window", () => {
     expect(mail.composer.queue).toHaveLength(0);
   });
 
-  it("while the composer is still there, Undo and failures are left to it", async () => {
-    const pending = begin(input());
-    pending.cancel();
-    expect(await pending.result).toBe("cancelled");
-    send.mockRejectedValue(new Error("boom"));
-    const second = begin(input());
-    const failed = expect(second.result).rejects.toThrow("boom");
-    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
-    await failed;
-    expect(mail.composer.draft).toBeNull();
-  });
-
   it("two sends in flight do not interfere", async () => {
     const one = begin(input());
     const two = begin(input());
-    one.detach();
     two.cancel();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     expect(send).toHaveBeenCalledTimes(1);
@@ -116,7 +114,7 @@ describe("a send waiting out its undo window", () => {
     expect(await two.result).toBe("cancelled");
   });
 
-  it("dispatches from the snapshot with its final draft; a hanging saveDraft/getDraft cannot delay it", async () => {
+  it("dispatches from the snapshot; a hanging save or read on the send path cannot delay it", async () => {
     const save = vi.spyOn(api, "saveDraft").mockReturnValue(new Promise(() => {}));
     const get = vi.spyOn(api, "getDraft").mockReturnValue(new Promise(() => {}));
     const pending = begin(input({ saved: draftRef(9) }));
@@ -128,34 +126,33 @@ describe("a send waiting out its undo window", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
-  it("Undo after the composer is gone restores at once from memory, awaiting no IMAP call", async () => {
+  it("Undo reopens the message from memory at once, awaiting no IMAP call", async () => {
     const imap = [
       vi.spyOn(api, "saveDraft").mockReturnValue(new Promise(() => {})),
       vi.spyOn(api, "getDraft").mockReturnValue(new Promise(() => {})),
       vi.spyOn(api, "deleteDraft").mockReturnValue(new Promise(() => {})),
     ];
     const pending = begin(input({ saved: draftRef(4) }));
-    pending.detach();
     pending.cancel();
     await pending.result;
+    await vi.advanceTimersByTimeAsync(0);
     expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
     expect(takeHandoff()).toMatchObject({ saved: draftRef(4), html: "<p>ok</p>" });
     expect(imap.every((m) => m.mock.calls.length === 0)).toBe(true);
   });
 
-  it("a failed send after the composer is gone restores with the uncertain-delivery warning; a plain Undo does not", async () => {
+  it("a failed send reopens with the uncertain-delivery warning; a plain Undo does not", async () => {
     send.mockRejectedValue(new Error("boom"));
     const failed = begin(input({ saved: draftRef(4) }));
-    failed.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await expect(failed.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
     expect(takeHandoff()).toMatchObject({ uncertain: true, saved: draftRef(4) });
     mail.composer.reset();
     const undone = begin(input());
-    undone.detach();
     undone.cancel();
     await undone.result;
+    await vi.advanceTimersByTimeAsync(0);
     expect(takeHandoff()?.uncertain).toBeUndefined();
   });
 
@@ -163,12 +160,57 @@ describe("a send waiting out its undo window", () => {
     send.mockRejectedValue(new Error("boom"));
     mail.composer.openModal({ ...emptyDraft("a"), subject: "Other" });
     const pending = begin(input());
-    pending.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await expect(pending.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
     expect(mail.composer.queue).toHaveLength(1);
     expect(mail.composer.queue[0].handoff.uncertain).toBe(true);
+  });
+});
+
+describe("the send settles its save before it goes", () => {
+  it("waits for the save in flight, then sends with the DraftRef that save returned", async () => {
+    const latest = pendingSource();
+    const pending = begin(input({ source: latest.promise }));
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+    expect(send).not.toHaveBeenCalled();
+    latest.finish(source(draftRef(7)));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][4]).toEqual(draftRef(7));
+    expect(send.mock.calls[0][2]).toMatchObject({ attachments: [{ path: "C:/f.txt" }], forward: null });
+    expect(await pending.result).toBe("sent");
+  });
+
+  it("Undo while the save is still in flight reopens the message with the DraftRef that save returned", async () => {
+    const latest = pendingSource();
+    const pending = begin(input({ source: latest.promise }));
+    pending.cancel();
+    expect(await pending.result).toBe("cancelled");
+    latest.finish(source(draftRef(7)));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
+    expect(takeHandoff()).toMatchObject({ saved: draftRef(7), files });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("the claim follows the draft the save replaced: a send of that draft is refused while this one is pending", async () => {
+    const pending = begin(input({ source: Promise.resolve(source(draftRef(7))) }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(startPendingSend(input({ saved: draftRef(7) }))).toBeNull();
+    pending.cancel();
+    await pending.result;
+  });
+
+  it("a last save that could not read its attachments back is not sent: it reopens with the error, not as uncertain", async () => {
+    const pending = begin(input({ source: Promise.resolve(source(draftRef(7), { stale: true })) }));
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 100);
+    expect(send).not.toHaveBeenCalled();
+    await expect(pending.result).rejects.toThrow("Could not read the attachments back");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
+    expect(takeHandoff()?.uncertain).toBeUndefined();
+    expect(toasts.items.some((t) => t.kind === "error" && t.message.includes("Could not send the message"))).toBe(true);
   });
 });
 
@@ -180,9 +222,11 @@ describe("a draft whose send is pending", () => {
     expect(getDraft).not.toHaveBeenCalled();
     expect(mail.composer.draft).toBeNull();
     expect(toasts.items.some((t) => t.message === "This message is being sent.")).toBe(true);
-    // The draft the flush left is held too.
+    // The draft the flush left is held too until Undo finishes reopening the composer.
     pending.cancel();
     await pending.result;
+    await vi.advanceTimersByTimeAsync(0);
+    mail.closeCompose();
     await mail.resumeDraft(draftRef(4));
     expect(getDraft).toHaveBeenCalledTimes(1);
   });
@@ -201,6 +245,8 @@ describe("a draft whose send is pending", () => {
     const failed = expect(bad.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await failed;
+    // The failed message reopens in the composer, which is what a resume must not overlap with.
+    mail.composer.reset();
     await mail.resumeDraft(draftRef(8));
     expect(getDraft).toHaveBeenCalledTimes(2);
   });
@@ -234,9 +280,9 @@ describe("a draft whose send is pending", () => {
     mail.reader.openRef = source;
     mail.reader.detail = detailOf(source, { subject: "Plan" });
     const inlineSend = begin(input({ inline: true }));
-    inlineSend.detach();
     inlineSend.cancel();
     await inlineSend.result;
+    await vi.advanceTimersByTimeAsync(0);
     expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
     expect(mail.composer.inline).toBe(true);
     expect(takeHandoff()).toMatchObject({ html: "<p>ok</p>" });
@@ -248,9 +294,9 @@ describe("a draft whose send is pending", () => {
     mail.reader.openRef = other;
     mail.reader.detail = detailOf(other, { subject: "Other" });
     const switchedSend = begin(input({ inline: true }));
-    switchedSend.detach();
     switchedSend.cancel();
     await switchedSend.result;
+    await vi.advanceTimersByTimeAsync(0);
     expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
     expect(mail.composer.inline).toBe(false);
     expect(takeHandoff()).toMatchObject({ html: "<p>ok</p>" });
@@ -259,11 +305,121 @@ describe("a draft whose send is pending", () => {
     mail.composer.reset();
     mail.closeReader();
     const closedSend = begin(input({ inline: true }));
-    closedSend.detach();
     closedSend.cancel();
     await closedSend.result;
+    await vi.advanceTimersByTimeAsync(0);
     expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
     expect(mail.composer.inline).toBe(false);
     expect(takeHandoff()).toMatchObject({ html: "<p>ok</p>" });
+  });
+
+  it("holds isSendBusy, quit guard, and draft claim after Undo until an in-flight autosave settles and reopens", async () => {
+    const saved = draftRef(7);
+    let resolveSource!: (s: SendSource) => void;
+    const pendingSource = new Promise<SendSource>((r) => { resolveSource = r; });
+    const send = begin(input({ saved, source: pendingSource }));
+
+    // Undo while the pre-existing autosave is still in flight.
+    expect(send.cancel()).toBe(true);
+    expect(await send.result).toBe("cancelled");
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Pill is dismissed immediately, but quit and draft resume must stay blocked until reopen finishes.
+    const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(new Error("not reached"));
+    expect(toasts.items.some((t) => t.pill)).toBe(false);
+    expect(mail.composer.draft).toBeNull();
+    expect(isSendBusy()).toBe(true);
+    expect(beginClosing()).toBe(false);
+    expect(isSendPending(saved)).toBe(true);
+    await mail.resumeDraft(saved);
+    expect(getDraft).not.toHaveBeenCalled();
+
+    // Once the in-flight autosave settles, the composer reopens and both guards release.
+    const nextSaved = draftRef(8);
+    resolveSource(source(nextSaved));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
+    expect(takeHandoff()).toMatchObject({ saved: nextSaved });
+    expect(isSendBusy()).toBe(false);
+    expect(isSendPending(saved)).toBe(false);
+    expect(isSendPending(nextSaved)).toBe(false);
+    expect(beginClosing()).toBe(true);
+    endClosing();
+  });
+
+  it("holds isSendBusy and draft claim on a failed send with a pending source until reopen finishes", async () => {
+    const saved = draftRef(11);
+    let resolveSource!: (s: SendSource) => void;
+    const pendingSource = new Promise<SendSource>((r) => { resolveSource = r; });
+    send.mockRejectedValue(new Error("smtp down"));
+    const pending = begin(input({ saved, source: pendingSource }));
+    const failed = expect(pending.result).rejects.toThrow("smtp down");
+
+    // Undo window elapses while source is still pending: send waits on source, guards remain held.
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
+    expect(isSendBusy()).toBe(true);
+    expect(isSendPending(saved)).toBe(true);
+    expect(beginClosing()).toBe(false);
+
+    // Source settles -> send rejects -> reopen restores the message -> guards release.
+    const nextSaved = draftRef(12);
+    resolveSource(source(nextSaved));
+    await failed;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
+    expect(takeHandoff()).toMatchObject({ saved: nextSaved, uncertain: true });
+    expect(isSendBusy()).toBe(false);
+    expect(isSendPending(saved)).toBe(false);
+    expect(isSendPending(nextSaved)).toBe(false);
+    expect(beginClosing()).toBe(true);
+    endClosing();
+  });
+
+  it("reopens intact with error and sends nothing when input.source rejects", async () => {
+    const saved = draftRef(13);
+    const rejecting = Promise.reject(new Error("autosave boom"));
+    rejecting.catch(() => {});
+    const pending = begin(input({ saved, files, source: rejecting }));
+    const failed = expect(pending.result).rejects.toThrow();
+
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
+    await failed;
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(mail.composer.draft).toMatchObject({ to: "x@y.z", subject: "Re: Plan" });
+    const handoff = takeHandoff();
+    expect(handoff).toMatchObject({ html: "<p>ok</p>", saved, files });
+    expect(handoff?.uncertain).toBeUndefined();
+    expect(toasts.items.some((t) => t.kind === "error" && t.message.startsWith("Could not send the message:"))).toBe(true);
+    expect(isSendBusy()).toBe(false);
+    expect(isSendPending(saved)).toBe(false);
+    expect(beginClosing()).toBe(true);
+    endClosing();
+  });
+
+  it("reopens intact on Undo even when input.source rejects", async () => {
+    const saved = draftRef(14);
+    let rejectSource!: (err: unknown) => void;
+    const pendingSource = new Promise<SendSource>((_res, rej) => { rejectSource = rej; });
+    const pending = begin(input({ saved, files, source: pendingSource }));
+
+    expect(pending.cancel()).toBe(true);
+    expect(await pending.result).toBe("cancelled");
+    expect(isSendBusy()).toBe(true);
+    expect(isSendPending(saved)).toBe(true);
+
+    rejectSource(new Error("autosave boom"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(mail.composer.draft).toMatchObject({ to: "x@y.z", subject: "Re: Plan" });
+    const handoff = takeHandoff();
+    expect(handoff).toMatchObject({ html: "<p>ok</p>", saved, files });
+    expect(handoff?.uncertain).toBeUndefined();
+    expect(isSendBusy()).toBe(false);
+    expect(isSendPending(saved)).toBe(false);
+    expect(beginClosing()).toBe(true);
+    endClosing();
   });
 });

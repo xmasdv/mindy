@@ -135,15 +135,15 @@ describe("undo-send toast", () => {
     vi.useRealTimers();
   });
 
-  it("counts down from 5 and expires", () => {
+  it("shows 'Sending…' with Undo for the whole window, then leaves: no countdown, no close button", () => {
     const cancel = vi.fn();
     showUndoSendToast(cancel);
     expect(UNDO_SEND_SECONDS).toBe(5);
-    expect(toasts.items[0].message).toBe("Sending in 5 s");
+    expect(toasts.items[0].message).toBe("Sending…");
     expect(toasts.items[0].action?.label).toBe("Undo");
-    vi.advanceTimersByTime(2000);
-    expect(toasts.items[0].message).toBe("Sending in 3 s");
-    vi.advanceTimersByTime(3000);
+    vi.advanceTimersByTime(UNDO_SEND_SECONDS * 1000 - 1);
+    expect(toasts.items).toHaveLength(1);
+    vi.advanceTimersByTime(1);
     expect(toasts.items).toHaveLength(0);
     expect(cancel).not.toHaveBeenCalled();
   });

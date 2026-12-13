@@ -272,4 +272,16 @@ describe("closing while a save is in flight", () => {
     expect(await saveBeforeClose(autosave, () => "A", () => "A")).toBe(true);
     expect(save).not.toHaveBeenCalled();
   });
+
+  it("settle() resolves when the in-flight save rejects, even if onError throws", async () => {
+    const save = vi.fn(async () => { throw new Error("IMAP down"); });
+    const onError = vi.fn(() => { throw new Error("listener crashed"); });
+    const autosave = createAutosave(save, 1000, onError);
+    autosave.touch();
+    const flushing = autosave.flush();
+    await expect(autosave.settle()).resolves.toBeUndefined();
+    await expect(flushing).resolves.toBeUndefined();
+    expect(autosave.failed).toBe(true);
+    expect(onError).toHaveBeenCalledOnce();
+  });
 });
