@@ -5,7 +5,7 @@ import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { inOrder } from "../accounts-settings";
 import { isInbox } from "../format";
-import { applyWatcherStatus, type Account, type Address, type Folder, type FolderSnapshot, type SpecialFolders, type SpecialRole, type WatcherStatusEvent } from "../types";
+import { applyWatcherStatus, type Account, type Address, type Folder, type FolderSnapshot, type FolderStatusEvent, type SpecialFolders, type SpecialRole, type WatcherStatusEvent } from "../types";
 import { folderForRole, withRolePrompt } from "../special-folders";
 import type { AccountsStore } from "../stores/accounts.svelte";
 import type { ComposeStore } from "../stores/compose.svelte";
@@ -40,7 +40,6 @@ export async function init(s: AccountsContext) {
   void startMailEvents(s);
   void api.getNotificationsEnabled().then((enabled) => (s.prefs.notificationsEnabled = enabled), () => {});
   void api.getNotificationSound().then((enabled) => (s.prefs.notificationSound = enabled), () => {});
-  for (const account of s.accounts.items) void refreshStatus(s, account.id);
   const first = s.accounts.items[0];
   if (first) await expandAndOpenInbox(s, first.id);
 }
@@ -85,12 +84,21 @@ export async function refreshStatus(s: AccountsContext, accountId: string, paths
   }
 }
 
+/** Applies an INBOX status pushed by a background watcher (avoids redundant boot STATUS calls). */
+export function folderStatusReceived(s: AccountsContext, event: FolderStatusEvent) {
+  if (!s.accounts.items.some((a) => a.id === event.accountId)) return;
+  const known = (s.accounts.status[event.accountId] ??= {});
+  known[event.status.path] = event.status;
+  s.syncTaskbarBadge();
+}
+
 async function startMailEvents(s: AccountsContext) {
   if (s.list.unlistenMail) return;
   s.list.unlistenMail = await onMailEvents({
     changed: (e) => mailChanged(s, e.accountId, e.folder),
     fresh: (e) => void s.refreshStatus(e.accountId),
     status: (e) => s.watcherStatus(e),
+    folderStatus: (e) => folderStatusReceived(s, e),
   });
 }
 
@@ -125,13 +133,42 @@ export async function loadAccounts(s: AccountsContext) {
   }
 }
 
+const MAX_VISIBLE_STATUS = 12;
+
+/** Top-level visible selectable folders of an expanded account, capped so boot never bursts 60 STATUS calls. */
+function visibleTopLevelPaths(folders: Folder[], activePath: string): string[] {
+  const out: string[] = [activePath];
+  const seen = new Set([activePath.toUpperCase()]);
+  for (const f of folders) {
+    if (!f.selectable || seen.has(f.path.toUpperCase())) continue;
+    if (f.delimiter && f.path.includes(f.delimiter)) continue;
+    seen.add(f.path.toUpperCase());
+    out.push(f.path);
+    if (out.length >= MAX_VISIBLE_STATUS) break;
+  }
+  return out;
+}
+
 export async function expandAndOpenInbox(s: AccountsContext, accountId: string) {
-  const epoch = s.list.viewEpoch;
   s.accounts.expanded[accountId] = true;
-  const folders = await loadFolders(s, accountId);
+  const foldersPromise = loadFolders(s, accountId);
+  const inboxPromise = s.selectFolder(accountId, "INBOX");
+  const epoch = s.list.viewEpoch;
+  const [folders] = await Promise.all([foldersPromise, inboxPromise]);
   if (s.list.viewEpoch !== epoch) return;
   const inbox = folders.find(isInbox) ?? folders.find((f) => f.selectable);
-  if (inbox) await s.selectFolder(accountId, inbox.path);
+  if (inbox && inbox.path.toUpperCase() !== "INBOX") {
+    const switched = s.selectFolder(accountId, inbox.path);
+    const after = s.list.viewEpoch;
+    await switched;
+    if (s.list.viewEpoch !== after) return;
+  }
+  if (s.list.listError || s.list.syncError) return;
+  const activePath = inbox && inbox.path.toUpperCase() !== "INBOX" ? inbox.path : "INBOX";
+  const missing = visibleTopLevelPaths(folders, activePath).filter((p) => !s.accounts.status[accountId]?.[p]);
+  if (missing.length) {
+    void s.refreshStatus(accountId, missing);
+  }
 }
 
 /** The account row in the sidebar: a collapsed account opens and shows its Inbox; an open one collapses. */
@@ -152,7 +189,6 @@ export async function loadFolders(s: AccountsContext, accountId: string): Promis
     if (!s.accounts.isCurrentFolderLoad(accountId, token)) return [];
     s.accounts.folders[accountId] = list;
     s.dropJunkImageDetails(accountId);
-    void s.refreshStatus(accountId, list.filter((f) => f.selectable).map((f) => f.path).slice(0, 60));
     return list;
   } catch (e) {
     if (!s.accounts.isCurrentFolderLoad(accountId, token)) return [];

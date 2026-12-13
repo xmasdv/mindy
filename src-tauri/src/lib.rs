@@ -191,10 +191,11 @@ pub fn run() {
             if tray.is_err() || !shell::launched_minimized(std::env::args()) {
                 shell::show_main(app.handle());
             }
-            // One background INBOX watcher per account (IMAP IDLE).
+            // One background INBOX watcher per account (IMAP IDLE), deferred briefly
+            // so interactive boot (`list_folders` + `list_messages("INBOX")`) runs first.
             let watchers = watch::Watchers::default();
             for id in &account_ids {
-                watchers.start(app.handle(), id);
+                watchers.start_deferred(app.handle(), id, watch::BOOT_WATCH_DELAY);
             }
             watchers.watch_clock();
             app.manage(watchers);

@@ -292,3 +292,4 @@ export type NewMailEvent = { accountId: string, };
 export type MailChangedEvent = { accountId: string, folder: string, };
 export type WatcherState = "connected" | "idle" | "error";
 export type WatcherStatusEvent = { accountId: string, state: WatcherState, error?: string, };
+export type FolderStatusEvent = { accountId: string, status: FolderStatus, };

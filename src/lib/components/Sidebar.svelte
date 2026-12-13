@@ -289,6 +289,10 @@
                 onselect={(path) => mail.selectFolder(account.id, path)}
                 unseen={(path) => mail.accounts.unseenOf(account.id, path)}
                 onoptions={(folder, x, y) => (folderMenu = { account, folder, x, y })}
+                onexpand={(paths) => {
+                  const missing = paths.filter((p) => !mail.accounts.status[account.id]?.[p]);
+                  if (missing.length) void mail.refreshStatus(account.id, missing);
+                }}
                 dragHover={mail.ui.dragHover}
               />
             {/if}
