@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-13
+
 ### Changed
 
 - **Instant reader header:** opening a message shows its sender, subject and date at once from the list row, and only the body waits for the server.
@@ -295,7 +297,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/xmasdv/mindy/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/xmasdv/mindy/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/xmasdv/mindy/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/xmasdv/mindy/releases/tag/v1.0.0
