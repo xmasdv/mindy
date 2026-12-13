@@ -18,6 +18,8 @@ export interface ComposeHandoff {
   imagesBlocked: boolean;
   /** The send failed with delivery unknown: the composer shows the warning and asks before sending again. */
   uncertain?: boolean;
+  /** The last save could not read its attachments back: they must be read again before sending. */
+  attachmentsStale?: boolean;
 }
 
 let pending: ComposeHandoff | null = null;

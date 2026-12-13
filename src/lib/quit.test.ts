@@ -9,7 +9,7 @@ import { connectShell, finishAndQuit, type ShellMail } from "./app-shell";
 import { takeHandoff } from "./compose-handoff";
 import { emptyDraft } from "./format";
 import { claimSend } from "./pending-registry";
-import { preparePendingSend, startPendingSend, type PendingSendInput } from "./pending-send";
+import { startPendingSend, type PendingSendInput, type SendSource } from "./pending-send";
 import { mail } from "./store.svelte";
 import { resetStore } from "./test-support";
 import { toasts } from "./toast.svelte";
@@ -20,10 +20,11 @@ const ref = (uid: number): DraftRef => ({ accountId: "a", folder: "Drafts", uidV
 const input = (extra: Partial<PendingSendInput> = {}): PendingSendInput => ({
   draft: { ...emptyDraft("a"), to: "x@y.z", subject: "Hi" },
   recipients: { to: ["x@y.z"], cc: [], bcc: [] },
-  content: { html: "<p>ok</p>", text: "ok", attachments: [], forward: null },
+  body: { html: "<p>ok</p>", text: "ok" },
   identityId: null,
   saved: null,
-  restore: { files: [], forwarded: [], signatureId: "", signatureTouched: false, showCcBcc: false },
+  source: Promise.resolve({ saved: extra.saved ?? null, forward: null, files: [], forwarded: [], stale: false } satisfies SendSource),
+  restore: { signatureId: "", signatureTouched: false, showCcBcc: false },
   ...extra,
 });
 
@@ -45,12 +46,17 @@ afterEach(() => vi.useRealTimers());
 const undoToasts = () => toasts.items.filter((t) => t.action?.label === "Undo");
 
 describe("quit with pending sends", () => {
-  it("refuses quit while preparation is registered", async () => {
-    const preparation = preparePendingSend()!;
+  it("refuses quit while the send still waits for the save in flight, and lets it go once that send is undone", async () => {
+    let finish!: (s: SendSource) => void;
+    const pending = begin(input({ source: new Promise<SendSource>((resolve) => { finish = resolve; }) }));
     await finishAndQuit();
     expect(core.invoke).toHaveBeenCalledWith("cancel_quit");
     expect(core.invoke).not.toHaveBeenCalledWith("quit_app");
-    preparation.complete(null);
+    pending.cancel();
+    await pending.result;
+    finish({ saved: null, forward: null, files: [], forwarded: [], stale: false });
+    await finishAndQuit();
+    expect(core.invoke).toHaveBeenCalledWith("quit_app");
   });
 
   it("keeps the undo window and warns without dispatching or scheduling exit", async () => {
@@ -86,7 +92,6 @@ describe("quit with pending sends", () => {
   it("a rejected detached send restores the message without automatically exiting", async () => {
     send.mockRejectedValue(new Error("boom"));
     const pending = begin(input());
-    pending.detach();
     await finishAndQuit();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await pending.result.catch(() => {});

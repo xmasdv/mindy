@@ -167,8 +167,8 @@ export const es = {
   // Sending & undo
   "send.quitWait": "Hay un correo saliendo. Aguarda 5 segundos e intenta salir de nuevo.",
   "send.pending": "Este mensaje se está enviando.",
+  "send.sending": "Enviando…",
   "send.failedReopened": "No se pudo enviar el mensaje: {reason}. Se abrió de nuevo para que lo envíes o lo guardes.",
-  "send.undoCountdown": "Enviando en {seconds} s",
 
   // Compose & formatting
   "compose.uncertainDelivery": "Es posible que el envío se haya completado. Revisa Enviados antes de volver a intentarlo.",
@@ -204,12 +204,8 @@ export const es = {
   "compose.bodyLabel": "Cuerpo del mensaje",
   "compose.attachTitle": "Adjuntar archivos",
   "compose.attach": "Adjuntar",
-  "compose.undoNote": "Se enviará en 5 segundos. Deshaz el envío para cancelarlo y seguir editando.",
   "compose.savingDraft": "Guardando borrador…",
-  "compose.waiting": "Esperando…",
-  "compose.sending": "Enviando…",
   "compose.send": "Enviar",
-  "compose.undoSend": "Deshacer envío",
   "compose.draftSaved": "Borrador guardado",
   "compose.draftNotSaved": "No se guardó el borrador:",
   "compose.dropFiles": "Suelta archivos para adjuntarlos",

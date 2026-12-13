@@ -19,7 +19,7 @@
         <Icon name="paperclip" size={13} />
         <span class="chip-name" title={chip.filename}>{chip.filename}</span>
         <span class="chip-size">{formatSize(chip.size)}</span>
-        <button type="button" class="chip-x" aria-label={t("common.removeItem", { name: chip.filename })} disabled={c.sending} onclick={() => void c.removeForwarded(chip.index)}><Icon name="x" size={12} /></button>
+        <button type="button" class="chip-x" aria-label={t("common.removeItem", { name: chip.filename })} onclick={() => void c.removeForwarded(chip.index)}><Icon name="x" size={12} /></button>
       </li>
     {/each}
     {#each c.files as file (file.path)}
@@ -27,7 +27,7 @@
         <Icon name="paperclip" size={13} />
         <span class="chip-name" title={file.path}>{file.name}</span>
         <span class="chip-size">{formatSize(file.size)}</span>
-        <button type="button" class="chip-x" aria-label={t("common.removeItem", { name: file.name })} disabled={c.sending} onclick={() => void c.removeFile(file.path)}><Icon name="x" size={12} /></button>
+        <button type="button" class="chip-x" aria-label={t("common.removeItem", { name: file.name })} onclick={() => void c.removeFile(file.path)}><Icon name="x" size={12} /></button>
       </li>
     {/each}
   </ul>

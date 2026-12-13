@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Instant background send:** clicking **Send** (or pressing `Ctrl+Enter`) with valid recipients and attachments now closes the composer immediately and runs the send in the background, showing only a small **Sending… Undo** pill for the undo window; undoing or a send failure reopens the composer with the message intact.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added

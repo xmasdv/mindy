@@ -15,6 +15,7 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
   import { modals } from "#lib/modal-state.svelte";
   import { createTypeahead, dismissOnOutside, isTypeaheadKey, placeInViewport } from "#lib/popup";
   import Icon from "./Icon.svelte";
@@ -62,7 +63,9 @@
     const menu = el;
     if (!menu) return;
     const opener = document.activeElement as HTMLElement | null;
-    levelItems(menu)[0]?.focus();
+    // Focusing the menu can synchronously blur another widget (e.g. the rich-text editor) whose
+    // blur handler updates $state; untrack keeps that side effect from re-triggering this effect.
+    untrack(() => levelItems(menu)[0]?.focus());
     const stop = dismissOnOutside(menu, onclose);
     return () => {
       stop();

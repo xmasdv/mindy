@@ -9,7 +9,7 @@ import { applySignature, composeHtml } from "#lib/editor/extensions";
 import { signatureKindFor } from "#lib/signatures";
 import { emptyDraft, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
 import { mail } from "#lib/store.svelte";
-import { preparePendingSend, startPendingSend, type PendingSend } from "#lib/pending-send";
+import { startPendingSend, type SendSource } from "#lib/pending-send";
 import { isSendPending } from "#lib/pending-registry";
 import { putHandoff, takeHandoff, type ComposeHandoff } from "#lib/compose-handoff";
 import { parseSender, senderOptions, senderValue, showSender } from "#lib/compose-sender";
@@ -45,9 +45,6 @@ export class ComposeController {
   showCcBcc = $state(false);
   showCc = $state(false);
   showBcc = $state(false);
-  sending = $state(false);
-  pending = $state(false);
-  preparing = $state(false);
   uncertain = $state(false);
   confirmRetry = $state(false);
   error = $state<string | null>(null);
@@ -82,15 +79,8 @@ export class ComposeController {
   confirm = $state<"discard" | "unsaved" | null>(null);
   private attachmentsStale = false;
   private oldCopyNoted = false;
-  /** Closed for good, or moved to the modal composer: nothing may touch the compose state any more. */
+  /** Closed for good, sent, or moved to the modal composer: nothing may touch the compose state any more. */
   private finished = false;
-  /** Set once the message was sent: nothing may recreate its draft. */
-  private done = false;
-  private gone = false;
-  /** The send waiting out its undo window; it outlives the shell (see pending-send.ts). */
-  private pendingSend: PendingSend | null = null;
-  /** Body captured when Send was pressed: the editor may be destroyed while the pre-send save is in flight. */
-  private frozen: { html: string; text: string } | null = null;
   private readonly autosave: ReturnType<typeof createAutosave>;
 
   readonly senders = $derived(senderOptions(mail.accounts.items, this.draft.accountId, this.identityState.identities, this.draft.mode === "new"));
@@ -123,6 +113,7 @@ export class ComposeController {
     this.files = handoff ? handoff.files.map((f) => ({ ...f })) : [];
     this.forwarded = handoff ? handoff.forwarded.map((a) => ({ ...a })) : start.forward ? start.forward.attachments.map((a) => ({ ...a })) : [];
     this.imagesBlocked = handoff?.imagesBlocked ?? start.resume?.remoteImages === "blocked";
+    this.attachmentsStale = handoff?.attachmentsStale ?? false;
     if (handoff) {
       if (handoff.saved) this.binding.adopt(handoff.saved, this.binding.epoch);
     } else if (start.resume) this.binding.adopt(start.resume.draft, this.binding.epoch);
@@ -135,7 +126,7 @@ export class ComposeController {
     $effect(() => {
       const key = this.stateKey();
       untrack(() => {
-        if (this.savedKey !== null && key !== this.savedKey && !this.sending && !this.closing) this.autosave.touch();
+        if (this.savedKey !== null && key !== this.savedKey && !this.closing) this.autosave.touch();
       });
     });
   }
@@ -181,11 +172,11 @@ export class ComposeController {
       void import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
         const off = await getCurrentWebview().onDragDropEvent((event) => {
           const payload = event.payload;
-          if (payload.type === "enter" || payload.type === "over") this.dragging = !this.sending;
+          if (payload.type === "enter" || payload.type === "over") this.dragging = true;
           else if (payload.type === "leave") this.dragging = false;
           else if (payload.type === "drop") {
             this.dragging = false;
-            if (!this.sending) void this.addDropped(payload.paths);
+            void this.addDropped(payload.paths);
           }
         });
         if (alive) unlisten = off;
@@ -197,11 +188,9 @@ export class ComposeController {
       if (this.inline) {
         mail.composer.setInlineCloser(null);
         // The reader went away (message deleted, folder changed): keep the work in the server draft.
-        if (!this.finished && !this.done && !this.sending) void this.autosave.flush().catch(() => {});
+        if (!this.finished) void this.autosave.flush().catch(() => {});
       }
       this.autosave.stop();
-      this.gone = true;
-      this.pendingSend?.detach();
       unlisten?.();
       // Never leave a composer registered that no longer has a screen.
       if (this.inline && !this.finished) mail.closeCompose();
@@ -259,7 +248,7 @@ export class ComposeController {
 
   /** Moves this inline reply to the modal composer, keeping everything typed so far. */
   async popOut() {
-    if (!this.inline || !this.editor || this.sending || this.pending || this.closing || this.finished || this.confirm) return;
+    if (!this.inline || !this.editor || this.closing || this.finished || this.confirm) return;
     this.autosave.stop();
     await this.autosave.settle();
     const snapshot = $state.snapshot(this.draft) as ComposeDraft;
@@ -289,8 +278,8 @@ export class ComposeController {
       cc: validRecipients(this.draft.cc),
       bcc: validRecipients(this.draft.bcc),
       subject: this.draft.subject,
-      body: this.frozen?.text ?? this.editor?.getText() ?? "",
-      html: this.frozen?.html ?? this.editor?.getHTML() ?? "",
+      body: this.editor?.getText() ?? "",
+      html: this.editor?.getHTML() ?? "",
       inReplyTo: this.draft.inReplyTo,
       references: [...this.draft.references],
       attachments: this.files.map((f) => ({ path: f.path })),
@@ -317,7 +306,7 @@ export class ComposeController {
   }
 
   async saveDraft() {
-    if (this.done || !this.editor || !this.editorReady) return;
+    if (this.finished || !this.editor || !this.editorReady) return;
     if (this.imagesBlocked) {
       const reason = t("compose.draft.imagesBlocked");
       this.draftStatus = "error";
@@ -385,12 +374,8 @@ export class ComposeController {
 
   /** Closing keeps the work: the draft is saved to the server first. */
   async requestClose() {
-    if (this.pending) {
-      // Closing never cancels a send; only Undo does. The send carries on without this composer.
-      this.close();
-      return;
-    }
-    if (this.sending || this.closing) return;
+    // A sent message is no longer this composer's: its send goes on without it, and only Undo cancels it.
+    if (this.finished || this.closing) return;
     if (this.savedKey === null) {
       this.close();
       return;
@@ -497,13 +482,12 @@ export class ComposeController {
     void this.send(true);
   }
 
-  /** Undo: the only way to cancel a send once it is waiting out its window. */
-  cancelSend() {
-    this.pendingSend?.cancel();
-  }
-
+  /**
+   * Send: the composer closes at once. Validation failures stay in the composer. The rest is handed to pending-send.ts,
+   * which owns the send from here (the wait for a save in flight, the undo window, delivery) and needs only this snapshot.
+   */
   async send(retryConfirmed = false) {
-    if (this.sending) return;
+    if (this.finished || this.closing) return;
     const claimed = this.binding.forAccount(this.draft.accountId);
     if (claimed && isSendPending(claimed)) {
       this.error = t("send.pending");
@@ -538,101 +522,48 @@ export class ComposeController {
       this.error = t("compose.error.attachmentsOverLimit", { size: formatSize(this.attachmentBytes) });
       return;
     }
-    // Sequential: freeze what was pressed, let the last edits reach Drafts through the normal save path
-    // (which rebinds the draft reference and the attachment sources), then snapshot and claim in one step.
-    // The wait is bounded by the backend, not here; a failed save never blocks the send, which then goes from memory.
-    // This keeps running after an unmount: the closure owns the state.
-    const preparation = preparePendingSend();
-    if (!preparation) return;
-    const html = editor.getHTML();
-    const text = editor.getText();
-    this.frozen = { html, text };
-    this.sending = true;
-    this.preparing = true;
-    this.autosave.stop();
-    try {
-      await this.autosave.settle();
-      if (this.savedKey !== null && (this.stateKey() !== this.savedKey || this.attachmentsStale)) await this.saveDraft().catch(() => {});
-    } catch (e) {
-      preparation.complete(null);
-      this.sending = false;
-      this.error = userMessage(e);
-      this.autosave.start();
-      return;
-    } finally {
-      this.preparing = false;
-      this.frozen = null;
-    }
-    // A failed readback after the save leaves a stale attachment source: nothing is claimed or sent.
+    // An earlier save could not read its attachments back: they cannot be sent from the draft yet. Nothing is
+    // sent from here; the read-back is retried in the background and the composer stays open with the error.
     if (this.attachmentsStale) {
-      preparation.complete(null);
-      this.sending = false;
       this.error = t("compose.error.attachmentsReadback");
-      toasts.error(this.error);
-      this.autosave.start();
+      this.autosave.touch();
       return;
     }
-    // From here to the outcome nothing saves or replaces the draft.
-    const forward = this.draft.forward;
-    const snapshot = { ...($state.snapshot(this.draft) as ComposeDraft), resume: null };
-    const content = {
-      html,
-      text,
-      attachments: this.files.map((f) => ({ path: f.path })),
-      forward: forward && this.forwarded.length
-        ? { message: forward.ref, indexes: this.forwarded.map((f) => f.index) }
-        : null,
-    };
-    this.pending = true;
     const handle = startPendingSend({
-      draft: snapshot,
+      draft: { ...($state.snapshot(this.draft) as ComposeDraft), resume: null },
       recipients: { to, cc, bcc },
-      content,
+      body: { html: editor.getHTML(), text: editor.getText() },
       identityId: this.identityState.selectedId || null,
-      saved: this.binding.forAccount(snapshot.accountId),
+      saved: this.binding.forAccount(this.draft.accountId),
+      source: this.settleSource(),
       restore: {
-        files: $state.snapshot(this.files) as AttachmentFile[],
-        forwarded: $state.snapshot(this.forwarded) as ForwardChip[],
         signatureId: this.signatureId,
         signatureTouched: this.signatureTouched,
         showCcBcc: this.showCcBcc || this.showCc || this.showBcc,
       },
       inline: this.inline,
       hostRef: this.hostRef,
-    }, () => { if (!this.gone) this.pending = false; }, true);
-    preparation.complete(handle);
+    });
     if (!handle) {
-      this.pending = false;
-      this.sending = false;
       toasts.error(t("send.pending"));
-      this.autosave.start();
       return;
     }
-    this.pendingSend = handle;
-    if (this.gone) handle.detach();
-    try {
-      // The backend removes the server draft once the message has been accepted.
-      const result = await handle.result;
-      if (!this.gone && result === "sent") {
-        this.done = true;
-        this.close();
-      }
-    } catch (e) {
-      if (!this.gone) {
-        this.uncertain = true;
-        this.error = `${uncertainWarning()} ${userMessage(e)}`;
-      }
-    } finally {
-      this.pendingSend = null;
-      if (!this.gone) {
-        this.pending = false;
-        this.sending = false;
-        if (!this.done) {
-          this.autosave.start();
-          if (this.savedKey !== null && this.stateKey() !== this.savedKey) this.autosave.touch();
-        }
-      }
-    }
+    // No new save starts after Send: an edit waiting for its autosave is part of the snapshot instead.
+    // A save already in flight is settled by the send (see settleSource).
+    this.autosave.stop();
+    this.close();
+  }
+
+  /** Waits for the composer's last save, if one is in flight, then reads the draft and its attachments as they now stand. */
+  private async settleSource(): Promise<SendSource> {
+    await this.autosave.settle();
+    return {
+      saved: this.binding.forAccount(this.draft.accountId),
+      forward: $state.snapshot(this.draft.forward) as ComposeDraft["forward"],
+      files: $state.snapshot(this.files) as AttachmentFile[],
+      forwarded: $state.snapshot(this.forwarded) as ForwardChip[],
+      stale: this.attachmentsStale,
+    };
   }
 
   /** Keys of the composer: Ctrl/Cmd+Enter sends; inline, Escape closes the reply. */

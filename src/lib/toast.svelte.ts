@@ -13,12 +13,15 @@ export interface Toast {
   action?: ToastAction;
   /** Seconds left of a countdown toast. */
   remaining?: number;
+  /** A small pill with one action: no close button, it leaves on its own. */
+  pill?: boolean;
 }
 
 class Toasts {
   items = $state<Toast[]>([]);
   private nextId = 1;
-  private tickers = new Map<number, ReturnType<typeof setInterval>>();
+  /** Stops whatever keeps a toast alive (a countdown ticker or a pill's timer). */
+  private stoppers = new Map<number, () => void>();
 
   show(kind: ToastKind, message: string, timeout = kind === "error" ? 7000 : 3500) {
     const id = this.nextId++;
@@ -57,7 +60,23 @@ class Toasts {
         toast.message = message(toast.remaining);
       }
     }, 1000);
-    this.tickers.set(id, ticker);
+    this.stoppers.set(id, () => clearInterval(ticker));
+    return id;
+  }
+
+  /** A small pill with one action that leaves after `ms`. It has no close button: closing it would not stop what it offers to undo. */
+  pill(message: string, action: ToastAction, ms: number) {
+    const id = this.nextId++;
+    this.items.push({
+      id,
+      kind: "info",
+      message,
+      pill: true,
+      action: { label: action.label, run: () => { this.dismiss(id); action.run(); } },
+    });
+    if (this.items.length > 4) this.dismiss(this.items[0].id);
+    const timer = setTimeout(() => this.dismiss(id), ms);
+    this.stoppers.set(id, () => clearTimeout(timer));
     return id;
   }
 
@@ -80,11 +99,8 @@ class Toasts {
   }
 
   dismiss(id: number) {
-    const ticker = this.tickers.get(id);
-    if (ticker !== undefined) {
-      clearInterval(ticker);
-      this.tickers.delete(id);
-    }
+    this.stoppers.get(id)?.();
+    this.stoppers.delete(id);
     const i = this.items.findIndex((t) => t.id === id);
     if (i >= 0) this.items.splice(i, 1);
   }

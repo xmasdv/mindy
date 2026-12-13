@@ -67,54 +67,54 @@
   {#if cmdTarget}
     <!-- svelte-ignore a11y_interactive_supports_focus, a11y_no_noninteractive_element_interactions -- the toolbar only forwards the composer's shortcut keys (onkeydown) and is itself a labelled toolbar -->
     <div class="cmdbar" role="toolbar" aria-label={t("compose.inline.commands")} use:portal={cmdTarget} onkeydown={(e) => c.handleKeydown(e)}>
-      <button class="cmd primary" type="button" onclick={() => void c.send()} disabled={c.sending || !c.editorReady || c.overLimit}>
-        {#if c.preparing}<span class="spinner"></span> {t("compose.savingDraft")}{:else if c.pending}{t("compose.waiting")}{:else if c.sending}<span class="spinner"></span> {t("compose.sending")}{:else}<Icon name="sent" size={16} /> {t("compose.send")}{/if}
+      <button class="cmd primary" type="button" onclick={() => void c.send()} disabled={!c.editorReady || c.overLimit}>
+        <Icon name="sent" size={16} /> {t("compose.send")}
       </button>
       <span class="sep" aria-hidden="true"></span>
-      <button class="cmd" type="button" onclick={() => c.attach()} disabled={c.sending} title={t("compose.attachTitle")}><Icon name="paperclip" size={16} /> <span class="lbl">{t("compose.attach")}</span></button>
-      <button class="cmd" type="button" aria-haspopup="menu" onclick={(e) => openMenu(e, t("compose.signature"), signatureItems())} disabled={c.sending || !c.editorReady} title={t("compose.signature")}><Icon name="compose" size={16} /> <span class="lbl">{t("compose.signature")}</span> <Icon name="chevronDown" size={12} /></button>
-      <button class={["cmd", showFormat && "on"]} type="button" aria-pressed={showFormat} onclick={() => (showFormat = !showFormat)} disabled={c.sending} title={t("editor.formatting")}><span class="aa" aria-hidden="true">Aa</span> <span class="lbl">{t("compose.inline.format")}</span></button>
-      <button class="cmd icon" type="button" aria-haspopup="menu" aria-label={t("common.moreActions")} title={t("common.moreActions")} onclick={(e) => openMenu(e, t("common.moreActions"), moreItems())} disabled={c.sending || c.closing}><Icon name="more" size={16} /></button>
+      <button class="cmd" type="button" onclick={() => c.attach()} title={t("compose.attachTitle")}><Icon name="paperclip" size={16} /> <span class="lbl">{t("compose.attach")}</span></button>
+      <button class="cmd" type="button" aria-haspopup="menu" onclick={(e) => openMenu(e, t("compose.signature"), signatureItems())} disabled={!c.editorReady} title={t("compose.signature")}><Icon name="compose" size={16} /> <span class="lbl">{t("compose.signature")}</span> <Icon name="chevronDown" size={12} /></button>
+      <button class={["cmd", showFormat && "on"]} type="button" aria-pressed={showFormat} onclick={() => (showFormat = !showFormat)} title={t("editor.formatting")}><span class="aa" aria-hidden="true">Aa</span> <span class="lbl">{t("compose.inline.format")}</span></button>
+      <button class="cmd icon" type="button" aria-haspopup="menu" aria-label={t("common.moreActions")} title={t("common.moreActions")} onclick={(e) => openMenu(e, t("common.moreActions"), moreItems())} disabled={c.closing}><Icon name="more" size={16} /></button>
       <span class="grow"></span>
       <span class="draft-status" role="status" aria-live="polite">
         {#if c.draftStatus === "saving"}{t("compose.savingDraft")}
         {:else if c.draftStatus === "saved"}{t("compose.draftSaved")}
         {:else if c.draftStatus === "error"}<span class="warn">{t("compose.draftNotSaved")} {c.draftError}</span>{/if}
       </span>
-      <button class="cmd danger" type="button" onclick={() => (c.confirm = "discard")} disabled={c.sending || c.closing}><Icon name="trash" size={16} /> <span class="lbl">{t("common.discard")}</span></button>
+      <button class="cmd danger" type="button" onclick={() => (c.confirm = "discard")} disabled={c.closing}><Icon name="trash" size={16} /> <span class="lbl">{t("common.discard")}</span></button>
     </div>
   {/if}
 
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the panel form only catches the composer's shortcut keys that bubble up from its fields -->
   <form class="panel" onsubmit={(e) => { e.preventDefault(); void c.send(); }} onkeydown={(e) => c.handleKeydown(e)}>
-    <input class="subject-line" bind:value={c.draft.subject} disabled={c.sending} aria-label={t("compose.forward.subject")} />
+    <input class="subject-line" bind:value={c.draft.subject} aria-label={t("compose.forward.subject")} />
     {#if c.senderShown}
       <div class="rl from">
         <span class="lbl-f">{t("compose.forward.from")}:</span>
-        <ThemedSelect label={t("compose.forward.from")} value={c.senderKey} options={c.senders} disabled={c.sending || c.identityState.loading} onchange={(v) => c.chooseSender(v)} />
+        <ThemedSelect label={t("compose.forward.from")} value={c.senderKey} options={c.senders} disabled={c.identityState.loading} onchange={(v) => c.chooseSender(v)} />
       </div>
     {/if}
     {#if c.identityState.error}<div class="alert" role="alert">{t("compose.identitiesError")} {c.identityState.error}</div>{/if}
     <div class="rl">
       <span class="lbl-f">{t("compose.forward.to")}</span>
-      <RecipientChips label={t("compose.forward.to")} id="to" bind:input={c.toEl} bind:value={c.draft.to} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} disabled={c.sending} />
+      <RecipientChips label={t("compose.forward.to")} id="to" bind:input={c.toEl} bind:value={c.draft.to} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} />
       <button class="lnk" type="button" aria-pressed={c.showBcc} onclick={() => c.toggleBcc()}>{t("compose.bcc")}</button>
     </div>
     {#if c.showCc}
       <div class="rl">
         <span class="lbl-f">Cc</span>
-        <RecipientChips label="Cc" id="cc" bind:value={c.draft.cc} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} disabled={c.sending} />
+        <RecipientChips label="Cc" id="cc" bind:value={c.draft.cc} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} />
       </div>
     {/if}
     {#if c.showBcc}
       <div class="rl">
         <span class="lbl-f">{t("compose.bcc")}</span>
-        <RecipientChips label={t("compose.bcc")} id="bcc" bind:value={c.draft.bcc} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} disabled={c.sending} />
+        <RecipientChips label={t("compose.bcc")} id="bcc" bind:value={c.draft.bcc} memory={mail.accounts.recipientMemory} accountId={c.draft.accountId} />
       </div>
     {/if}
 
     {#if c.editorReady}
-      <RichTextEditor flush hideQuote showToolbar={showFormat} content={c.initialContent} label={t("compose.bodyLabel")} disabled={c.sending} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)} />
+      <RichTextEditor flush hideQuote showToolbar={showFormat} content={c.initialContent} label={t("compose.bodyLabel")} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)} />
     {:else}
       <div class="body-loading" aria-busy="true"></div>
     {/if}

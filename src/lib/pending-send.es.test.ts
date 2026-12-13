@@ -15,10 +15,11 @@ const draftRef = (uid: number): DraftRef => ({ accountId: "a", folder: "Drafts",
 const input = (extra: Partial<PendingSendInput> = {}): PendingSendInput => ({
   draft: { ...emptyDraft("a"), mode: "reply", to: "x@y.z", subject: "Re: Plan" },
   recipients: { to: ["x@y.z"], cc: [], bcc: [] },
-  content: { html: "<p>ok</p>", text: "ok", attachments: [], forward: null },
+  body: { html: "<p>ok</p>", text: "ok" },
   identityId: null,
   saved: null,
-  restore: { files: [], forwarded: [], signatureId: "", signatureTouched: false, showCcBcc: false },
+  source: Promise.resolve({ saved: extra.saved ?? null, forward: null, files: [], forwarded: [], stale: false }),
+  restore: { signatureId: "", signatureTouched: false, showCcBcc: false },
   ...extra,
 });
 
@@ -39,7 +40,6 @@ afterEach(() => vi.useRealTimers());
 describe("un envío en su ventana para deshacer", () => {
   it("sale aunque el redactor ya no esté, y el aviso con Deshacer dura toda la ventana", async () => {
     const pending = begin(input());
-    pending.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS - 1500);
     expect(toasts.items.some((t) => t.action?.label === "Deshacer")).toBe(true);
     expect(send).not.toHaveBeenCalled();
@@ -51,7 +51,6 @@ describe("un envío en su ventana para deshacer", () => {
   it("si falla sin redactor, avisa y vuelve a abrir el mensaje", async () => {
     send.mockRejectedValue(new Error("boom"));
     const pending = begin(input());
-    pending.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await expect(pending.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
@@ -62,7 +61,6 @@ describe("un envío en su ventana para deshacer", () => {
   it("con otro redactor abierto avisa que el mensaje se abrirá al cerrarlo", async () => {
     mail.composer.openModal({ ...emptyDraft("a"), subject: "Otro" });
     const pending = begin(input());
-    pending.detach();
     pending.cancel();
     await pending.result;
     await vi.advanceTimersByTimeAsync(0);
@@ -83,7 +81,6 @@ describe("un envío en su ventana para deshacer", () => {
   it("un fallo con entrega incierta reabre el mensaje con la advertencia y el aviso en español", async () => {
     send.mockRejectedValue(new Error("boom"));
     const pending = begin(input());
-    pending.detach();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await expect(pending.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
