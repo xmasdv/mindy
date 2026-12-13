@@ -602,7 +602,6 @@ async fn run(
     mut wake: watch::Receiver<u64>,
 ) {
     let mut attempt = 0u32;
-    let mut probe_auth = false;
     let mut last_seen: Option<u32> = None;
     let mut validity: Option<u32> = None;
     let mut retries = 0u32;
@@ -642,18 +641,10 @@ async fn run(
                 account: account.clone(),
                 learner: Arc::clone(&authserv_learner),
             };
-            let interactive = std::mem::take(&mut probe_auth);
             async {
-                let session = bounded(TIMING.op, "connect", async {
-                    let state = app.state::<AppState>();
-                    if interactive {
-                        state.clear_auth_paused(&account.id);
-                        state.connect_interactive(&account).await
-                    } else {
-                        state.connect(&account).await
-                    }
-                })
-                .await?;
+                let session =
+                    bounded(TIMING.op, "connect", app.state::<AppState>().connect(&account))
+                        .await?;
                 if every.is_some() {
                     tokio::select! {
                         r = check_once(session, &mut last_seen, &mut validity, TIMING, &triage, &mut retries, &mut on_new) => r.map(|()| Flow::Checked),
@@ -727,9 +718,6 @@ async fn run(
                     .await
                 {
                     return;
-                }
-                if is_auth {
-                    probe_auth = true;
                 }
             }
         }
