@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render } from "@testing-library/svelte";
+import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "#lib/api";
@@ -62,5 +62,25 @@ describe("the sender logo is asked for only when it can be shown", () => {
     show();
     await tick();
     expect(container.textContent).toContain("AN");
+  });
+
+  it("falls back to initials if the logo image fails to load and resets on a new logo URL", async () => {
+    const ask = vi.spyOn(api, "getSenderLogo").mockImplementation(async (email) =>
+      email === "a@broken.example" ? "data:image/svg+xml;base64,BROKEN" : "data:image/png;base64,GOOD",
+    );
+    const { container, rerender } = render(SenderAvatar, { email: "a@broken.example", verified: true, label: "AB", background: "gray" });
+    show();
+    await vi.waitFor(() => expect(container.querySelector("img")).not.toBeNull());
+
+    await fireEvent.error(container.querySelector("img")!);
+    await tick();
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector(".avatar")?.classList.contains("logo")).toBe(false);
+    expect(container.textContent).toContain("AB");
+
+    await rerender({ email: "b@working.example", verified: true, label: "BW", background: "gray" });
+    await vi.waitFor(() => expect(container.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,GOOD"));
+    expect(container.querySelector(".avatar")?.classList.contains("logo")).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 });

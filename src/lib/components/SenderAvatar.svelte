@@ -7,8 +7,10 @@
   let { email, verified = false, label, background, size = 36 }: { email: string; verified?: boolean; label: string; background: string; size?: number } = $props();
 
   let logo = $state<string | null>(null);
+  let failedLogo = $state<string | null>(null);
   let el = $state<HTMLElement>();
   let visible = $state(false);
+  const shownLogo = $derived(logo && logo !== failedLogo ? logo : null);
 
   $effect(() => {
     if (!el || visible) return;
@@ -24,13 +26,14 @@
     const address = email;
     let live = true;
     logo = null;
+    failedLogo = null;
     if (address && verified && visible) void senderLogo(address).then((found) => { if (live) logo = found; });
     return () => { live = false; };
   });
 </script>
 
-<span bind:this={el} class="avatar" class:logo={!!logo} aria-hidden="true" style:background={logo ? undefined : background} style:width="{size}px" style:height="{size}px" style:font-size={size >= 40 ? "var(--text-sm)" : undefined}>
-  {#if logo}<img src={logo} alt="" decoding="async" draggable="false" />{:else}{label}{/if}
+<span bind:this={el} class="avatar" class:logo={!!shownLogo} aria-hidden="true" style:background={shownLogo ? undefined : background} style:width="{size}px" style:height="{size}px" style:font-size={size >= 40 ? "var(--text-sm)" : undefined}>
+  {#if shownLogo}<img src={shownLogo} alt="" decoding="async" draggable="false" onerror={() => { failedLogo = shownLogo; }} />{:else}{label}{/if}
 </span>
 
 <style>

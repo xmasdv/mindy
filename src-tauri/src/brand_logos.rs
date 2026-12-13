@@ -294,17 +294,29 @@ fn is_ident(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
 }
 
-/// Whether an attribute value may be kept. `url(...)` survives only as a bare
-/// reference to a local id in `fill`/`stroke`; nothing external ever does.
-fn safe_value(attr: &str, value: &str) -> bool {
+/// Returns the normalised attribute value when it may be kept, or `None` when
+/// it must be dropped. XML whitespace (`\t`, `\n`, `\r`) is normalised to ASCII
+/// space; all other control characters are rejected. `url(...)` survives only
+/// as a bare reference to a local id in `fill`/`stroke`; nothing external ever
+/// does.
+fn safe_value(attr: &str, value: &str) -> Option<String> {
+    let value = value.trim();
     if value.len() > MAX_ATTR_VALUE
-        || value
-            .chars()
-            .any(|c| matches!(c, '<' | '>' | '&' | '\\') || c.is_control())
+        || value.chars().any(|c| {
+            matches!(c, '<' | '>' | '&' | '\\')
+                || (c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+        })
     {
-        return false;
+        return None;
     }
-    let lower = value.to_ascii_lowercase();
+    let normalized: String = value
+        .chars()
+        .map(|c| match c {
+            '\t' | '\n' | '\r' => ' ',
+            _ => c,
+        })
+        .collect();
+    let lower = normalized.to_ascii_lowercase();
     if [
         "javascript:",
         "vbscript:",
@@ -318,22 +330,39 @@ fn safe_value(attr: &str, value: &str) -> bool {
     .iter()
     .any(|bad| lower.contains(bad))
     {
-        return false;
+        return None;
     }
     if lower.contains("url(") {
         if !matches!(attr, "fill" | "stroke") {
-            return false;
+            return None;
         }
-        let v = value.trim();
-        return v
+        let ok = normalized
             .strip_prefix("url(#")
             .and_then(|r| r.strip_suffix(')'))
             .is_some_and(is_ident);
+        return ok.then_some(normalized);
     }
-    match attr {
-        "id" => is_ident(value),
-        "href" => value.strip_prefix('#').is_some_and(is_ident),
+    let ok = match attr {
+        "id" => is_ident(&normalized),
+        "href" => normalized.strip_prefix('#').is_some_and(is_ident),
         _ => true,
+    };
+    ok.then_some(normalized)
+}
+
+/// Whether a kept SVG shape element still carries its required geometry
+/// attributes (so the sanitized document renders something rather than an empty
+/// frame).
+fn shape_has_geometry(element: &str, attrs: &[(&str, bool)]) -> bool {
+    let has = |name: &str| attrs.iter().any(|(k, non_empty)| *k == name && *non_empty);
+    match element {
+        "path" => has("d"),
+        "rect" => has("width") && has("height"),
+        "circle" => has("r"),
+        "ellipse" => has("rx") && has("ry"),
+        "polygon" | "polyline" => has("points"),
+        "line" => has("x1") || has("y1") || has("x2") || has("y2"),
+        _ => false,
     }
 }
 
@@ -348,8 +377,8 @@ fn escape(text: &str) -> String {
 /// Scripts, `foreignObject`, `style`, images, animation, `use`, external
 /// references, event handlers and CSS `url()` never survive: anything not on the
 /// allow list is dropped together with its content. `None` when the document is
-/// not a well-formed SVG (mismatched tags, DTD entities, no `<svg>` root) or is
-/// larger than a BIMI logo may be.
+/// not a well-formed SVG (mismatched tags, DTD entities, no `<svg>` root), has
+/// no shape with geometry left, or is larger than a BIMI logo may be.
 pub fn sanitize_svg(input: &str) -> Option<String> {
     if input.len() > MAX_BIMI_SVG.max(MAX_ICON) || input.to_ascii_lowercase().contains("<!entity") {
         return None;
@@ -358,6 +387,7 @@ pub fn sanitize_svg(input: &str) -> Option<String> {
     let mut stack: Vec<&'static str> = Vec::new();
     let mut skipping = 0usize;
     let mut root_seen = false;
+    let mut has_geometry = false;
     let mut i = 0;
     while i < input.len() {
         if input.as_bytes()[i] != b'<' {
@@ -434,24 +464,30 @@ pub fn sanitize_svg(input: &str) -> Option<String> {
             root_seen = true;
             out.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
         }
-        let mut seen: Vec<&str> = Vec::new();
+        let mut seen: Vec<(&str, bool)> = Vec::new();
         for (name, value) in &tag.attrs {
             let name = name.strip_prefix("xlink:").unwrap_or(name);
             let Some((lower, canon)) = SVG_ATTRIBUTES.iter().find(|(l, _)| *l == name) else {
                 continue;
             };
-            if seen.contains(lower) || !safe_value(lower, value.trim()) {
+            if seen.iter().any(|(s, _)| s == lower) {
                 continue;
             }
             if *lower == "href" && !matches!(canonical, "linearGradient" | "radialGradient") {
                 continue;
             }
-            seen.push(lower);
+            let Some(clean) = safe_value(lower, value) else {
+                continue;
+            };
+            seen.push((*lower, !clean.is_empty()));
             out.push(' ');
             out.push_str(canon);
             out.push_str("=\"");
-            out.push_str(&escape(value.trim()));
+            out.push_str(&escape(&clean));
             out.push('"');
+        }
+        if !stack.contains(&"defs") && shape_has_geometry(canonical, &seen) {
+            has_geometry = true;
         }
         if tag.self_closing {
             out.push_str("/>");
@@ -460,7 +496,7 @@ pub fn sanitize_svg(input: &str) -> Option<String> {
             stack.push(canonical);
         }
     }
-    (root_seen && stack.is_empty() && skipping == 0).then_some(out)
+    (root_seen && stack.is_empty() && skipping == 0 && has_geometry).then_some(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -1197,6 +1233,14 @@ impl BrandLogos {
         let kind = index.fresh(org, now)?.kind;
         let Some(kind) = kind else { return Some(None) };
         let bytes = std::fs::read(self.logo_path(secret, org, kind)).ok()?;
+        if kind == Kind::Svg
+            && std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(sanitize_svg)
+                .is_none()
+        {
+            return None;
+        }
         index.touch(org, now);
         Some(Some(Logo {
             mime: kind.mime(),
@@ -1766,11 +1810,70 @@ mod tests {
             None
         );
         // A second root and content after it never reach the output.
-        let clean = sanitize_svg("<svg><rect/></svg><svg><circle/></svg><rect/>").unwrap();
+        let clean = sanitize_svg(
+            "<svg><rect width=\"1\" height=\"1\"/></svg><svg><circle r=\"1\"/></svg><rect width=\"1\" height=\"1\"/>",
+        )
+        .unwrap();
         assert_eq!(
             clean,
-            "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>"
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"1\" height=\"1\"/></svg>"
         );
+    }
+
+    #[test]
+    fn the_sanitizer_normalises_tabs_and_newlines_and_rejects_other_control_chars() {
+        let bimi = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">\
+            <path fill=\"#003865\" d=\"M10 10\r\n\tL50 10\n\tL30 50 Z\"/>\
+            </svg>";
+        let clean = sanitize_svg(bimi).unwrap();
+        assert!(
+            clean.contains("d=\"M10 10   L50 10  L30 50 Z\""),
+            "expected normalised d in {clean}"
+        );
+        assert!(clean.contains("fill=\"#003865\""), "{clean}");
+        assert!(
+            !clean.contains(['\t', '\n', '\r']),
+            "raw whitespace leaked into {clean}"
+        );
+
+        // Other control characters are still rejected.
+        for bad in ['\x00', '\x07', '\x1b'] {
+            let bad_d = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0{bad}L10 10\"/></svg>"
+            );
+            assert_eq!(sanitize_svg(&bad_d), None, "control char {bad:?} in d");
+
+            let bad_fill = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\"><path fill=\"#fff{bad}\" d=\"M0 0L10 10\"/></svg>"
+            );
+            let sanitized = sanitize_svg(&bad_fill).unwrap();
+            assert!(
+                !sanitized.contains("fill="),
+                "control char {bad:?} in fill survived: {sanitized}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_sanitizer_returns_none_when_no_shape_keeps_geometry() {
+        for empty in [
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><path fill=\"#003865\"/></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"  \t\r\n \"/></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\"/><circle cx=\"5\"/><ellipse rx=\"5\"/><polygon/><polyline/><line stroke=\"#000\"/></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><defs><path d=\"M0 0h10z\"/></defs></svg>",
+        ] {
+            assert_eq!(sanitize_svg(empty), None, "expected None for {empty}");
+        }
+
+        for valid in [
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"3\"/></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><ellipse rx=\"4\" ry=\"2\"/></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><polygon points=\"0,0 10,10 0,10\"/></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><line x2=\"10\" y2=\"10\"/></svg>",
+        ] {
+            assert!(sanitize_svg(valid).is_some(), "expected Some for {valid}");
+        }
     }
 
     #[tokio::test]
@@ -1844,7 +1947,7 @@ mod tests {
         assert_eq!((toast.width(), toast.height()), (128, 128));
         assert!(matches!(
             process_icon(
-                b"<svg xmlns='http://www.w3.org/2000/svg'><rect/></svg>",
+                b"<svg xmlns='http://www.w3.org/2000/svg'><rect width='10' height='10'/></svg>",
                 "image/svg+xml"
             ),
             Some((_, Found::Svg(_)))
@@ -1918,7 +2021,8 @@ mod tests {
         let dir = TempDir::new();
         let logos = logos(&dir);
         let source = Fake::new(Some(Found::Svg(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".into(),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"1\" height=\"1\"/></svg>"
+                .into(),
         )));
         let (a, b, c) = tokio::join!(
             logos.logo("a@x.example", &source),
@@ -1930,6 +2034,37 @@ mod tests {
         assert_eq!(a.unwrap().mime, "image/svg+xml");
         // SVG logos are for the interface only.
         assert!(logos.cached_toast_png(&ok("a@x.example")).is_none());
+    }
+
+    #[tokio::test]
+    async fn cached_empty_svg_is_refetched() {
+        let dir = TempDir::new();
+        let logos = logos(&dir);
+        // Simulate a 1.1.0 cache entry whose path `d` attributes were stripped.
+        logos.store(
+            "rastreator.example",
+            Some(Found::Svg(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\"><path fill=\"#003865\"/></svg>".into(),
+            )),
+            now_secs(),
+        );
+        let repaired = "<svg xmlns=\"http://www.w3.org/2000/svg\"><path fill=\"#003865\" d=\"M0 0L10 10\"/></svg>";
+        let source = Fake::new(Some(Found::Svg(repaired.into())));
+
+        let fetched = logos
+            .logo("info@rastreator.example", &source)
+            .await
+            .unwrap();
+        assert_eq!(source.calls(), 1);
+        assert_eq!(fetched.bytes, repaired.as_bytes());
+
+        // Subsequent reads serve the repaired SVG from cache without refetching.
+        let cached = logos
+            .logo("info@rastreator.example", &source)
+            .await
+            .unwrap();
+        assert_eq!(source.calls(), 1);
+        assert_eq!(cached.bytes, repaired.as_bytes());
     }
 
     #[tokio::test]
