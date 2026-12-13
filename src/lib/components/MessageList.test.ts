@@ -15,6 +15,7 @@ const account = { id: "a", email: "ada@example.com", username: "ada@example.com"
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  locale.value = "es-419";
   resetStore(mail);
   mail.accounts.items = [account];
   mail.list.unified = false;
@@ -65,5 +66,48 @@ describe("the message list is a grid: rows with cells, the star in its own cell"
     expect(id).toBeTruthy();
     expect(id).not.toMatch(/\s/);
     expect(document.getElementById(id as string)?.getAttribute("role")).toBe("row");
+  });
+});
+
+describe("unified empty state with account failures", () => {
+  it("renders an alert with Retry instead of 'This folder is empty' when unified accounts fail", async () => {
+    const user = userEvent.setup();
+    locale.value = "en";
+    mail.list.unified = true;
+    mail.list.current = null;
+    mail.list.messages = [];
+    mail.list.total = 0;
+    mail.list.listLoading = false;
+    mail.list.listError = null;
+    mail.list.unifiedFailures = [{ accountId: "a", error: "timed out", kind: "timeout" }];
+    const refresh = vi.spyOn(mail, "refresh").mockResolvedValue();
+
+    render(MessageList);
+
+    const grid = screen.getByRole("grid");
+    const alert = within(grid).getByRole("alert");
+    expect(alert.textContent).toContain("Couldn’t load messages");
+    expect(alert.textContent).toContain("ada@example.com");
+    expect(within(grid).queryByText("This folder is empty")).toBeNull();
+
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the normal empty state when unified has no failures", () => {
+    locale.value = "en";
+    mail.list.unified = true;
+    mail.list.current = null;
+    mail.list.messages = [];
+    mail.list.total = 0;
+    mail.list.listLoading = false;
+    mail.list.listError = null;
+    mail.list.unifiedFailures = [];
+
+    render(MessageList);
+
+    const grid = screen.getByRole("grid");
+    expect(within(grid).queryByRole("alert")).toBeNull();
+    expect(within(grid).getByText("This folder is empty")).toBeTruthy();
   });
 });
