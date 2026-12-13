@@ -24,7 +24,7 @@
 </script>
 
 <Card>
-  <Row label={t("appearance.theme")} hint={t("appearance.themeHint")}>
+  <Row stacked label={t("appearance.theme")} hint={t("appearance.themeHint")}>
     <div class="themes" role="radiogroup" aria-label={t("appearance.theme")}>
       {#each options as o (o.value)}
         <label class={["card", theme.pref === o.value && "selected"]}>
@@ -58,14 +58,13 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
-    justify-content: flex-end;
   }
   .card {
     position: relative;
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-    width: 84px;
+    width: 80px;
     padding: var(--space-2);
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);

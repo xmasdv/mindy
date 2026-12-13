@@ -129,7 +129,8 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 220px 1fr;
+    /* Wide enough for the longest label ("Privacidad y seguridad" in Spanish, bold when active) so nav items never wrap. */
+    grid-template-columns: 248px 1fr;
   }
   .layout :global(.compact-nav) {
     display: none;

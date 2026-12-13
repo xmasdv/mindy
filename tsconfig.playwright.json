@@ -1,0 +1,7 @@
+{
+  // Playwright files (visual tests and config). Type-checked by `npm run check:playwright`, which runs only
+  // where @playwright/test is installed (CI installs everything with `npm ci`), so the main check never needs it.
+  "extends": "./tsconfig.json",
+  "include": ["test/**/*.pw.ts", "playwright.config.ts"],
+  "exclude": []
+}

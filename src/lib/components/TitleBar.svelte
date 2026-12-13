@@ -6,7 +6,7 @@
   // The native frame is gone (decorations: false). There is no separate bar: the existing pane
   // headers (sidebar brand row, list toolbar, reader toolbar) carry data-tauri-drag-region on their
   // empty areas (Tauri handles drag and double-click maximize), and only the three window controls
-  // float in the top-right corner over the reader's header. In the browser preview they are inert.
+  // float at the right end of the reader's toolbar row. In the browser preview they are inert.
   let maximized = $state(false);
   let win: import("@tauri-apps/api/window").Window | null = null;
 
@@ -40,7 +40,7 @@
 </script>
 
 
-  <div class="controls" role="toolbar" aria-label={t("window.controls")}>
+  <div class={["controls", maximized && "max"]} role="toolbar" aria-label={t("window.controls")}>
     <button type="button" class="ctl" disabled={!isTauri} aria-label={t("window.minimize")} onclick={minimize}>
       <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
     </button>
@@ -58,35 +58,66 @@
 
 
 <style>
+  /* Same row, height and shape as the reader toolbar's buttons (.toolbar padding-top + 32px .tb),
+     so the controls sit on the toolbar's line and not above it. */
   .controls {
     position: fixed;
-    top: 0;
-    right: 0;
+    /* Themes with floating panes (Aire, Cristal) inset the reader; follow it. */
+    top: calc(var(--pane-inset, 0px) + var(--space-3));
+    right: calc(var(--pane-inset, 0px) + var(--space-2));
     z-index: 60;
     display: flex;
+    gap: 2px;
     height: 32px;
     background: transparent;
-    color: var(--text-primary);
+    color: var(--text-secondary);
   }
   .ctl {
-    width: 46px;
+    position: relative;
+    width: 36px;
     height: 32px;
     display: grid;
     place-items: center;
     padding: 0;
     border: 0;
-    border-radius: 0;
+    border-radius: var(--radius-md);
     background: transparent;
     color: inherit;
     cursor: default;
   }
+  /* Maximized: the buttons look the same, but their hit area reaches the screen edge, so throwing
+     the pointer into the top-right corner still closes the window. */
+  .controls.max .ctl::after {
+    content: "";
+    position: absolute;
+    left: -1px;
+    right: -1px;
+    bottom: 100%;
+    height: calc(var(--pane-inset, 0px) + var(--space-3));
+  }
+  .controls.max .ctl.close::after {
+    top: calc(-1 * (var(--pane-inset, 0px) + var(--space-3)));
+    bottom: 0;
+    left: 100%;
+    right: auto;
+    width: calc(var(--pane-inset, 0px) + var(--space-2));
+    height: auto;
+  }
+  .controls.max .ctl.close::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: calc(var(--pane-inset, 0px) + var(--space-3));
+  }
   .ctl:disabled { opacity: 0.45; pointer-events: none; }
-  .ctl:hover { background: var(--surface-sunken); }
+  .ctl:hover { background: var(--surface-sunken); color: var(--text-primary); }
   .ctl:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
   .ctl.close:hover { background: var(--window-close-bg); color: var(--window-close-text); }
 
-  /* Keep the reader's header content clear of the three controls (3 x 46px). */
+  /* Keep the reader's header content clear of the three controls (3 x 36px, gaps, edge inset). */
   :global(html[data-window-controls] .reader > .toolbar) {
-    padding-inline-end: 146px;
+    padding-inline-end: 128px;
   }
 </style>

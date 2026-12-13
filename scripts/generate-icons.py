@@ -7,7 +7,8 @@ Usage: python scripts/generate-icons.py   (needs Pillow)
 
 Every size is drawn on its own grid: all geometry of the tile and the M glyph
 is snapped to whole pixels, so vertical edges never land on half pixels.
-Small sizes (<=32) use a full-bleed tile and a heavier, arc-less M.
+Small sizes (<=40) use a full-bleed tile, a heavier M and arcs fitted to it,
+so the tray and taskbar icon is still the Mindy mark.
 """
 from pathlib import Path
 from PIL import Image, ImageDraw
@@ -24,18 +25,14 @@ ICO_SIZES = [16, 20, 24, 30, 32, 36, 40, 48, 64, 72, 96, 128, 256]
 def layout(n):
     """Pixel-snapped geometry for size n."""
     r = lambda v: int(round(v))
-    if n <= 32:
-        m = 0 if n <= 24 else 1 if n > 30 else 0
-        m = 0
-        sw = 2 if n <= 20 else 3 if n <= 26 else 4
+    if n <= 40:
+        # Small sizes: full-bleed tile and a heavier M, lowered to leave room
+        # for the two arcs. Without the arcs the icon is not the Mindy mark.
+        m = 0 if n <= 32 else 1
+        sw = 2 if n <= 20 else 3 if n <= 30 else 4
         L = r(n * 0.14); R = n - L
-        T = r(n * 0.27); B = r(n * 0.75)
-        arcs = False; cap = False
-    elif n <= 40:
-        m = 1; sw = 4
-        L = r(n * 0.15); R = n - L
-        T = r(n * 0.27); B = r(n * 0.75)
-        arcs = False; cap = False
+        T = r(n * 0.42); B = r(n * 0.82)
+        arcs = True; cap = False
     else:
         m = max(1, r(n * 0.01))
         sw = max(5, r(n * 0.06))
@@ -110,11 +107,22 @@ def render(n):
     rr([R - sw, T, R - 1, B - 1])
 
     if g["arcs"]:
-        k = big / 512
-        lw = max(2 * s, round(24 * k) // s * s)
-        for col, p0, p1, p2 in ((TEAL, (120, 135), (190, 135), (232, 205)),
-                                (BLUE, (392, 135), (322, 135), (280, 205))):
-            for x, y in bezier(*[(a * k, b * k) for a, b in (p0, p1, p2)], steps=200):
+        if n <= 40:
+            # Arcs fitted to the snapped glyph: from above each stem down into the V.
+            lw = max(1.5, n * 0.085) * s
+            top = max(lw / 2 + s, T - n * 0.22 * s)
+            end = T + n * 0.03 * s
+            gap = max(lw / 2 + 0.5 * s, n * 0.06 * s)
+            curves = ((TEAL, (L + lw / 2, top), (cx - (cx - L) * 0.4, top), (cx - gap, end)),
+                      (BLUE, (R - lw / 2, top), (cx + (R - cx) * 0.4, top), (cx + gap, end)))
+        else:
+            k = big / 512
+            lw = max(2 * s, round(24 * k) // s * s)
+            curves = tuple((col, *[(a * k, b * k) for a, b in pts]) for col, *pts in (
+                (TEAL, (120, 135), (190, 135), (232, 205)),
+                (BLUE, (392, 135), (322, 135), (280, 205))))
+        for col, p0, p1, p2 in curves:
+            for x, y in bezier(p0, p1, p2, steps=200):
                 d.ellipse([x - lw / 2, y - lw / 2, x + lw / 2, y + lw / 2], fill=col)
     return img.resize((n, n), Image.LANCZOS if n > 16 else Image.BOX)
 
@@ -131,6 +139,9 @@ def main():
     frames = [get(n) for n in ICO_SIZES]
     frames[-1].save(OUT / "icon.ico", sizes=[(n, n) for n in ICO_SIZES],
                     append_images=frames[:-1])
+    # macOS: 16-512 pt at 1x and 2x (Pillow picks each size from the frames given).
+    icns = [get(n) for n in (16, 32, 64, 128, 256, 512)]
+    get(1024).save(OUT / "icon.icns", append_images=icns)
     # preview: 16-48 at 8x nearest, light + dark backgrounds
     sizes = [16, 20, 24, 30, 32, 36, 40, 48]
     pad = 16

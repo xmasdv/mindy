@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import { sveltekit } from "@sveltejs/kit/vite";
 // Tauri doesn't have a Node.js server to do proper SSR
 // so we use adapter-static with a fallback to index.html to put the site in SPA mode
@@ -22,6 +22,11 @@ export default defineConfig(() => ({
     // Component tests: browser build of Svelte + automatic DOM cleanup (no-op outside Vitest).
     svelteTesting(),
   ],
+
+  // Unit tests: Vitest's default leaves a 2-core machine with one worker; use every core.
+  test: {
+    maxWorkers: "100%",
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
