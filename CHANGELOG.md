@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Instant reader header:** opening a message shows its sender, subject and date at once from the list row, and only the body waits for the server.
+- **Aire** now uses the same teal as Light and Dark for buttons, links, switches and selection; focus rings stay blue.
+- The window controls (minimize, maximize, close) sit on the reader toolbar's row with the same shape as its buttons, and follow the floating panes of Aire and Cristal. When the window is maximized their click area still reaches the screen corner.
+
+### Fixed
+
+- The tray and small taskbar icons now show the full Mindy mark (the M with its two arcs) instead of a bare M; the macOS icon is regenerated from the same drawing.
+- Settings: the **Theme** row no longer squeezes its description into a one-word column, long category names such as "Privacidad y seguridad" stay on one line, and wide controls drop under their text in narrow windows.
+
+### Development
+
+- `npm run check` no longer reports errors when Playwright is not installed; the Playwright files are type-checked separately when it is.
+- The unit test suite uses every CPU core (about half the wall time locally).
+
 ## [1.1.1] - 2026-12-13
 
 ### Changed
