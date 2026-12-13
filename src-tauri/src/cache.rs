@@ -606,6 +606,11 @@ impl CacheStore {
             Some(data) => Ok(data),
             None => {
                 // Unreadable (tampered, another key or format): rebuilt from the server.
+                crate::logging::log_note(
+                    account_id,
+                    crate::logging::Stage::HeaderIndex,
+                    "header-index: corrupt-or-unreadable-file: reset",
+                );
                 if let Err(e) = ignore_missing(std::fs::remove_file(&path)) {
                     crate::logging::log_error(account_id, crate::logging::Stage::HeaderIndex, &e);
                 }

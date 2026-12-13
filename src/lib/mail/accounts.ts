@@ -106,7 +106,10 @@ export function mailChanged(s: AccountsContext, accountId: string, folder: strin
   if (!visible || s.list.searchActive) return;
   clearTimeout(s.list.refreshTimer);
   // Several events often arrive together (EXISTS, then flags).
-  s.list.refreshTimer = setTimeout(() => void s.loadList(false, true), 300);
+  s.list.refreshTimer = setTimeout(() => {
+    if (s.list.listLoading && !s.list.messages.length) return;
+    void s.loadList(false, true);
+  }, 300);
 }
 
 // ---------- Accounts ----------
@@ -123,8 +126,10 @@ export async function loadAccounts(s: AccountsContext) {
 }
 
 export async function expandAndOpenInbox(s: AccountsContext, accountId: string) {
+  const epoch = s.list.viewEpoch;
   s.accounts.expanded[accountId] = true;
   const folders = await loadFolders(s, accountId);
+  if (s.list.viewEpoch !== epoch) return;
   const inbox = folders.find(isInbox) ?? folders.find((f) => f.selectable);
   if (inbox) await s.selectFolder(accountId, inbox.path);
 }
