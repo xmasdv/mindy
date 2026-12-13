@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { formatFullDate } from "#lib/format";
 import { mail } from "#lib/store.svelte";
 import { theme } from "#lib/theme.svelte";
 import { live, refOfRow, resetStore, rowKey } from "#lib/test-support";
@@ -105,6 +106,55 @@ describe("Reader dark-mode message toggle", () => {
     theme.setDarkMessages(false);
     await tick();
     expect(container.querySelector(".body")?.classList.contains("light-sheet")).toBe(true);
+    unmount();
+  });
+});
+
+describe("Reader header while the body loads (S5)", () => {
+  const date = "2026-12-10T09:30:00Z";
+
+  function openRowLoading() {
+    mail.accounts.items = [account];
+    mail.list.current = { accountId: "a", folder: "INBOX" };
+    const row = live("a", "INBOX", 20, 1, { seen: true, subject: "Quarterly plan", from: [{ name: "Alan", email: "alan@example.org" }], date });
+    mail.list.messages = [row];
+    mail.reader.openKey = rowKey(row);
+    mail.reader.openRef = refOfRow(row);
+    mail.reader.detail = null;
+    mail.reader.detailLoading = true;
+  }
+
+  it("shows the list row's sender, subject and date at once, and only the body as a skeleton", () => {
+    openRowLoading();
+
+    const { container, unmount } = render(Reader);
+    expect(screen.getByRole("heading", { name: "Quarterly plan" })).toBeTruthy();
+    expect(container.querySelector(".from-name")?.textContent).toBe("Alan");
+    expect(container.querySelector("time")?.textContent).toBe(formatFullDate(date));
+    expect(container.querySelector(".loading .skeleton")).not.toBeNull();
+    expect(container.querySelector(".recipients-slot")).not.toBeNull();
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(container.querySelector(".plain")).toBeNull();
+    unmount();
+  });
+
+  it("fills in recipients and the body when the detail arrives, under the same header", () => {
+    const row = live("a", "INBOX", 21, 1, { seen: true, subject: "Subject 21", from: [{ name: "Alan", email: "alan@example.org" }], date });
+    mail.accounts.items = [account];
+    mail.list.current = { accountId: "a", folder: "INBOX" };
+    mail.list.messages = [row];
+    mail.reader.openKey = rowKey(row);
+    mail.reader.openRef = refOfRow(row);
+    mail.reader.detail = { ...detailFor(21, "<p>Hi</p>"), to: [{ name: "Ada", email: "ada@example.com" }], date } as MessageDetail;
+    mail.reader.detailLoading = false;
+
+    const { container, unmount } = render(Reader);
+    expect(screen.getByRole("heading", { name: "Subject 21" })).toBeTruthy();
+    expect(container.querySelector(".from-name")?.textContent).toBe("Alan");
+    expect(container.querySelector("time")?.textContent).toBe(formatFullDate(date));
+    expect(container.querySelector(".recipients dd")?.textContent).toContain("ada@example.com");
+    expect(container.querySelector(".loading")).toBeNull();
+    expect(container.querySelector("iframe")).not.toBeNull();
     unmount();
   });
 });

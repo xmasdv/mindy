@@ -24,6 +24,9 @@
 
   const detail = $derived(mail.reader.detail);
   const summary = $derived(mail.list.find(mail.reader.openKey));
+  // The header is the list row until the detail arrives; the detail then supplies the same fields.
+  const head = $derived(detail ?? (mail.reader.detailLoading ? summary : undefined));
+  const headFrom = $derived(head?.from[0]);
   const imagesBlocked = $derived(detail?.remoteImages === "blocked");
   const openRole = $derived.by(() => {
     const loc = mail.activeLocation;
@@ -223,34 +226,27 @@
     </div>
 
     <div class="scroll">
-      {#if mail.reader.detailLoading}
-        <div class="loading" aria-busy="true" aria-label={t("reader.loading")}>
-          <span class="skeleton" style:width="60%" style:height="20px"></span>
-          <span class="skeleton" style:width="35%"></span>
-          <span class="skeleton" style:width="25%"></span>
-          <div class="gap"></div>
-          {#each [92, 85, 96, 70, 40] as w, i (i)}<span class="skeleton" style:width="{w}%"></span>{/each}
-        </div>
-      {:else if mail.reader.detailError}
+      {#if mail.reader.detailError && !mail.reader.detailLoading}
         <div class="error" role="alert">
           <Icon name="alert" size={22} />
           <p class="title">{t("reader.openErrorTitle")}</p>
           <p class="detail">{mail.reader.detailError}</p>
           <button class="btn" type="button" onclick={() => mail.reader.openKey !== null && mail.open(mail.reader.openKey)}>{t("reader.tryAgain")}</button>
         </div>
-      {:else if detail}
+      {:else if head || mail.reader.detailLoading}
         <article>
           <!-- While replying, the original lives under the reply (collapsed), so its own header and body step aside. -->
-          {#if !composing}
-          <h2 class="subject">{detail.subject || t("message.noSubject")}</h2>
+          {#if head && !composing}
+          <h2 class="subject">{head.subject || t("message.noSubject")}</h2>
           <div class="meta">
             <div class="from-row">
-              <SenderAvatar email={detail.from[0]?.email ?? ""} verified={summary?.senderVerified ?? false} label={initials(detail.from[0])} background="hsl({avatarHue(detail.from[0])} 45% 42%)" size={40} />
+              <SenderAvatar email={headFrom?.email ?? ""} verified={summary?.senderVerified ?? false} label={initials(headFrom)} background="hsl({avatarHue(headFrom)} 45% 42%)" size={40} />
               <div class="who">
                 <div class="from-line">
-                  <span class="from-name">{addressLabel(detail.from[0]) || t("common.unknownSender")}</span>
-                  {#if detail.from[0]?.name}<span class="from-email">&lt;{detail.from[0].email}&gt;</span>{/if}
+                  <span class="from-name">{addressLabel(headFrom) || t("common.unknownSender")}</span>
+                  {#if headFrom?.name}<span class="from-email">&lt;{headFrom.email}&gt;</span>{/if}
                 </div>
+                {#if detail}
                 <dl class={["recipients", showAllRecipients && "all"]}>
                   {#if detail.to.length}<dt>{t("reader.to")}</dt><dd>{people(detail.to)}</dd>{/if}
                   {#if detail.cc.length}<dt>Cc</dt><dd>{people(detail.cc)}</dd>{/if}
@@ -261,10 +257,13 @@
                     {showAllRecipients ? t("common.showLess") : t("reader.showAllRecipients")}
                   </button>
                 {/if}
+                {:else}
+                  <div class="recipients-slot" aria-hidden="true"></div>
+                {/if}
               </div>
               <div class="when">
                 {#if folderName}<span class="badge">{folderName}</span>{/if}
-                <time class="date num" datetime={detail.date ?? undefined}>{formatFullDate(detail.date)}</time>
+                <time class="date num" datetime={head?.date ?? undefined}>{formatFullDate(head?.date ?? null)}</time>
               </div>
             </div>
           </div>
@@ -277,7 +276,11 @@
             {/key}
           {/if}
 
-          {#if !composing}
+          {#if !detail}
+            <div class="loading" aria-busy="true" aria-label={t("reader.loading")}>
+              {#each [92, 85, 96, 70, 40] as w, i (i)}<span class="skeleton" style:width="{w}%"></span>{/each}
+            </div>
+          {:else if !composing}
           {#if detail.attachments.length}
             <ul class="attachments" aria-label={t("common.attachments")}>
               {#each detail.attachments as a (a.index)}
@@ -628,14 +631,18 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: var(--space-6) 28px;
+    margin-top: var(--space-4);
   }
   .loading .skeleton {
     display: block;
     height: 11px;
   }
-  .gap {
-    height: var(--space-4);
+  /* Reserves the recipients line while the detail loads, so filling it in does not move the body. */
+  .recipients-slot {
+    height: 20px;
+    height: 1lh;
+    margin-top: 6px;
+    font-size: var(--text-sm);
   }
   .error {
     display: flex;
