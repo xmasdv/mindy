@@ -11,7 +11,7 @@ use futures::future::BoxFuture;
 use tokio::sync::Mutex;
 
 use crate::error::{AppError, AppResult, NetCause, invalid};
-use crate::host_guard::HostGuard;
+use crate::host_guard::{HostGuard, Priority};
 use crate::imap::{self, Credential, ImapSession};
 use crate::keychain::SecretStore;
 use crate::model::{Account, AccountUpdate, AuthMethod, Folder};
@@ -589,8 +589,18 @@ impl AppState {
     /// Opens a new, independent IMAP session (never the shared cached one).
     /// Background watchers use this so they cannot block commands.
     pub async fn connect(&self, account: &Account) -> AppResult<ImapSession> {
+        self.connect_with_priority(account, Priority::Background)
+            .await
+    }
+
+    async fn connect_with_priority(
+        &self,
+        account: &Account,
+        priority: Priority,
+    ) -> AppResult<ImapSession> {
         let credential = self.credential(account).await?;
-        self.connect_with(account, &credential).await
+        self.connect_with_credential_priority(account, &credential, priority)
+            .await
     }
 
     /// The server's identity for connection limits: its first resolved
@@ -633,6 +643,16 @@ impl AppState {
         account: &Account,
         credential: &Credential,
     ) -> AppResult<ImapSession> {
+        self.connect_with_credential_priority(account, credential, Priority::Interactive)
+            .await
+    }
+
+    async fn connect_with_credential_priority(
+        &self,
+        account: &Account,
+        credential: &Credential,
+        priority: Priority,
+    ) -> AppResult<ImapSession> {
         let key = Self::host_key(&account.imap.host, account.imap.port).await;
         let attempt = async {
             tokio::time::timeout(CONNECT_LIMIT, imap::connect(account, credential))
@@ -644,7 +664,10 @@ impl AppState {
                     ))
                 })
         };
-        let result = self.guard.run(&key, &account.imap.host, attempt).await;
+        let result = self
+            .guard
+            .run_with_priority(&key, &account.imap.host, priority, attempt)
+            .await;
         if matches!(result, Err(AppError::Auth(_))) {
             // A rejected access token must not be reused.
             self.tokens.lock().await.remove(&account.id);
@@ -659,7 +682,31 @@ impl AppState {
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
-        self.run(account_id, op, Replay::Allowed, OP_TIMEOUT).await
+        self.run(
+            account_id,
+            op,
+            Replay::Allowed,
+            OP_TIMEOUT,
+            Priority::Interactive,
+        )
+        .await
+    }
+
+    /// Runs a background read on the account's shared IMAP session (same
+    /// [`SessionSlot`], no extra connection), yielding to interactive connects
+    /// on the per-host gate if a reconnect is needed.
+    pub async fn with_background_session<T, F>(&self, account_id: &str, op: F) -> AppResult<T>
+    where
+        F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
+    {
+        self.run(
+            account_id,
+            op,
+            Replay::Allowed,
+            OP_TIMEOUT,
+            Priority::Background,
+        )
+        .await
     }
 
     /// [`with_session`](Self::with_session) with another time limit.
@@ -672,7 +719,14 @@ impl AppState {
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
-        self.run(account_id, op, Replay::Allowed, limit).await
+        self.run(
+            account_id,
+            op,
+            Replay::Allowed,
+            limit,
+            Priority::Interactive,
+        )
+        .await
     }
 
     /// Runs an operation that must not happen twice, such as a move, delete,
@@ -683,7 +737,14 @@ impl AppState {
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
-        self.run(account_id, op, Replay::Never, OP_TIMEOUT).await
+        self.run(
+            account_id,
+            op,
+            Replay::Never,
+            OP_TIMEOUT,
+            Priority::Interactive,
+        )
+        .await
     }
 
     /// [`with_session_once`](Self::with_session_once) with another time limit.
@@ -696,7 +757,8 @@ impl AppState {
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
-        self.run(account_id, op, Replay::Never, limit).await
+        self.run(account_id, op, Replay::Never, limit, Priority::Interactive)
+            .await
     }
 
     async fn run<T, F>(
@@ -705,6 +767,7 @@ impl AppState {
         op: F,
         replay: Replay,
         limit: Duration,
+        priority: Priority,
     ) -> AppResult<T>
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
@@ -714,7 +777,7 @@ impl AppState {
         run_bounded(
             &*slot,
             limit,
-            || Box::pin(self.connect(&account)),
+            || Box::pin(self.connect_with_priority(&account, priority)),
             |s| Box::pin(async move { s.noop().await.map_err(AppError::from) }),
             op,
             replay,

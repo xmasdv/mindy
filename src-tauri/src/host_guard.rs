@@ -77,6 +77,100 @@ fn classify_error(error: &AppError) -> Outcome {
     }
 }
 
+/// Connect priority on a host's serialized connect gate. Interactive calls
+/// (folder lists, reading, sending) jump ahead of queued background connects
+/// (watchers, badge status probes) when the gate is released.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+    Interactive,
+    Background,
+}
+
+#[derive(Default)]
+struct GateState {
+    busy: bool,
+    interactive: VecDeque<tokio::sync::oneshot::Sender<()>>,
+    background: VecDeque<tokio::sync::oneshot::Sender<()>>,
+}
+
+#[derive(Default)]
+struct PriorityGate {
+    state: Mutex<GateState>,
+}
+
+struct PriorityPermit {
+    gate: Arc<PriorityGate>,
+}
+
+impl PriorityGate {
+    fn release(&self) {
+        let mut state = crate::state::lock(&self.state);
+        while let Some(tx) = state
+            .interactive
+            .pop_front()
+            .or_else(|| state.background.pop_front())
+        {
+            if tx.send(()).is_ok() {
+                return;
+            }
+        }
+        state.busy = false;
+    }
+
+    async fn lock(self: &Arc<Self>, priority: Priority) -> PriorityPermit {
+        let rx = {
+            let mut state = crate::state::lock(&self.state);
+            if !state.busy {
+                state.busy = true;
+                return PriorityPermit {
+                    gate: Arc::clone(self),
+                };
+            }
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            match priority {
+                Priority::Interactive => state.interactive.push_back(tx),
+                Priority::Background => state.background.push_back(tx),
+            }
+            rx
+        };
+
+        struct Waiting {
+            gate: Arc<PriorityGate>,
+            rx: tokio::sync::oneshot::Receiver<()>,
+            acquired: bool,
+        }
+
+        impl Drop for Waiting {
+            fn drop(&mut self) {
+                if self.acquired {
+                    return;
+                }
+                self.rx.close();
+                if self.rx.try_recv().is_ok() {
+                    self.gate.release();
+                }
+            }
+        }
+
+        let mut waiting = Waiting {
+            gate: Arc::clone(self),
+            rx,
+            acquired: false,
+        };
+        let _ = (&mut waiting.rx).await;
+        waiting.acquired = true;
+        PriorityPermit {
+            gate: Arc::clone(self),
+        }
+    }
+}
+
+impl Drop for PriorityPermit {
+    fn drop(&mut self) {
+        self.gate.release();
+    }
+}
+
 #[derive(Default)]
 struct Host {
     started: VecDeque<Instant>,
@@ -84,7 +178,7 @@ struct Host {
     failures: u32,
     timeouts: u32,
     budget_logged: bool,
-    connect_gate: Arc<tokio::sync::Mutex<()>>,
+    connect_gate: Arc<PriorityGate>,
 }
 
 #[derive(Default)]
@@ -248,7 +342,7 @@ impl HostGuard {
         }
     }
 
-    fn connect_gate(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+    fn connect_gate(&self, key: &str) -> Arc<PriorityGate> {
         let mut hosts = crate::state::lock(&self.hosts);
         hosts
             .entry(key.to_string())
@@ -265,8 +359,20 @@ impl HostGuard {
         label: &str,
         connect: impl std::future::Future<Output = AppResult<T>>,
     ) -> AppResult<T> {
+        self.run_with_priority(key, label, Priority::Interactive, connect)
+            .await
+    }
+
+    /// Like [`run`](Self::run), with explicit connect priority on the per-host gate.
+    pub async fn run_with_priority<T>(
+        &self,
+        key: &str,
+        label: &str,
+        priority: Priority,
+        connect: impl std::future::Future<Output = AppResult<T>>,
+    ) -> AppResult<T> {
         let gate = self.connect_gate(key);
-        let _in_flight = gate.lock().await;
+        let _in_flight = gate.lock(priority).await;
         self.acquire(key, label)?;
         let result = connect.await;
         self.report(key, label, classify(&result));
@@ -535,6 +641,147 @@ mod tests {
         assert_eq!(network_errors, 1);
         assert_eq!(paused_errors, 7);
         assert_eq!(crate::state::lock(&guard.hosts)["1.2.3.4"].timeouts, 1);
+    }
+
+    #[tokio::test]
+    async fn interactive_connect_is_served_before_queued_background_connects() {
+        let guard = Arc::new(HostGuard::default());
+        let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let holder = {
+            let guard = Arc::clone(&guard);
+            let order = Arc::clone(&order);
+            tokio::spawn(async move {
+                guard
+                    .run_with_priority("1.2.3.4", "mail.example.com", Priority::Background, async {
+                        order.lock().unwrap().push("holder");
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.await;
+                        Ok(())
+                    })
+                    .await
+            })
+        };
+        entered_rx.await.unwrap();
+
+        let bg1 = {
+            let guard = Arc::clone(&guard);
+            let order = Arc::clone(&order);
+            tokio::spawn(async move {
+                guard
+                    .run_with_priority("1.2.3.4", "mail.example.com", Priority::Background, async {
+                        order.lock().unwrap().push("status");
+                        Ok(())
+                    })
+                    .await
+            })
+        };
+        let bg2 = {
+            let guard = Arc::clone(&guard);
+            let order = Arc::clone(&order);
+            tokio::spawn(async move {
+                guard
+                    .run_with_priority("1.2.3.4", "mail.example.com", Priority::Background, async {
+                        order.lock().unwrap().push("watcher");
+                        Ok(())
+                    })
+                    .await
+            })
+        };
+        let gate = guard.connect_gate("1.2.3.4");
+        while crate::state::lock(&gate.state).background.len() < 2 {
+            tokio::task::yield_now().await;
+        }
+
+        let interactive = {
+            let guard = Arc::clone(&guard);
+            let order = Arc::clone(&order);
+            tokio::spawn(async move {
+                guard
+                    .run_with_priority(
+                        "1.2.3.4",
+                        "mail.example.com",
+                        Priority::Interactive,
+                        async {
+                            order.lock().unwrap().push("list");
+                            Ok(())
+                        },
+                    )
+                    .await
+            })
+        };
+        while crate::state::lock(&gate.state).interactive.is_empty() {
+            tokio::task::yield_now().await;
+        }
+
+        let _ = release_tx.send(());
+        holder.await.unwrap().unwrap();
+        interactive.await.unwrap().unwrap();
+        bg1.await.unwrap().unwrap();
+        bg2.await.unwrap().unwrap();
+
+        let ran = order.lock().unwrap().clone();
+        assert_eq!(ran[0], "holder");
+        assert_eq!(ran[1], "list");
+        assert!(ran[2..].contains(&"status"));
+        assert!(ran[2..].contains(&"watcher"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropped_waiter_does_not_deadlock_the_priority_gate() {
+        let guard = Arc::new(HostGuard::default());
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let holder = {
+            let guard = Arc::clone(&guard);
+            tokio::spawn(async move {
+                guard
+                    .run("1.2.3.4", "mail.example.com", async {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.await;
+                        Ok(())
+                    })
+                    .await
+            })
+        };
+        entered_rx.await.unwrap();
+
+        // Waiter 1 times out while queued on the gate.
+        let timed_out = tokio::time::timeout(
+            Duration::from_millis(10),
+            guard.run_with_priority(
+                "1.2.3.4",
+                "mail.example.com",
+                Priority::Interactive,
+                async { Ok(()) },
+            ),
+        )
+        .await;
+        assert!(timed_out.is_err());
+
+        // Waiter 2 is dropped right after the holder releases (handoff-race case).
+        let gate = guard.connect_gate("1.2.3.4");
+        let mut waiter2 = Box::pin(gate.lock(Priority::Interactive));
+        // Poll once so waiter2 registers on the queue.
+        assert!(futures::poll!(&mut waiter2).is_pending());
+        let _ = release_tx.send(());
+        holder.await.unwrap().unwrap();
+        // Holder has handed off the permit to waiter2's oneshot; dropping waiter2
+        // without polling it again must still release the gate.
+        drop(waiter2);
+
+        // A subsequent waiter must acquire the gate immediately without deadlocking.
+        let next = tokio::time::timeout(
+            Duration::from_millis(10),
+            guard.run("1.2.3.4", "mail.example.com", async { Ok(42) }),
+        )
+        .await
+        .expect("gate must not deadlock after dropped waiters")
+        .unwrap();
+        assert_eq!(next, 42);
     }
 
     #[test]
