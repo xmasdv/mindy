@@ -541,9 +541,49 @@ async fn wait_for_next_check(
     }
 }
 
+/// Waits after a watcher error before the next attempt. Returns `true` to try
+/// again or `false` when cancelled.
+///
+/// Authentication failures never retry on a timer: hammering a server with a
+/// rejected password or expired token triggers IP bans. The watcher parks until
+/// the user triggers a manual retry (`wake`) or the account is edited/removed
+/// (`cancel`).
+async fn wait_after_error(
+    error: &AppError,
+    attempt: &mut u32,
+    every: Option<Duration>,
+    host_wait: Option<Duration>,
+    cancel: &mut watch::Receiver<bool>,
+    wake: &mut watch::Receiver<u64>,
+) -> bool {
+    if matches!(error, AppError::Auth(_)) {
+        wake.borrow_and_update();
+        return tokio::select! {
+            _ = woken(wake) => true,
+            _ = cancel.changed() => false,
+        };
+    }
+    let mut delay = backoff_delay(*attempt);
+    if let Some(every) = every {
+        delay = delay.min(every);
+    }
+    *attempt = attempt.saturating_add(1);
+    if let Some(wait) = host_wait {
+        // The whole server is paused: wait for it together with the other
+        // accounts instead of retrying on this account's own schedule.
+        delay = pause_delay(wait);
+    }
+    tokio::select! {
+        _ = tokio::time::sleep(delay) => true,
+        _ = cancel.changed() => false,
+    }
+}
+
 /// Keeps one account watched until it is cancelled or removed, reconnecting
-/// with exponential backoff after every failure. Depending on the account's
-/// setting it holds an IDLE connection or checks every few minutes.
+/// with exponential backoff after transient failures and halting automatic
+/// retries after an authentication error until the user asks to retry.
+/// Depending on the account's setting it holds an IDLE connection or checks
+/// every few minutes.
 async fn run(
     app: AppHandle,
     account_id: String,
@@ -557,7 +597,6 @@ async fn run(
     let mut learner = IdleLearner::default();
     let authserv_learner = Arc::new(Mutex::new(crate::trusted::AuthservLearner::default()));
     loop {
-        let e_wait: Option<Duration>;
         if *cancel.borrow() {
             return;
         }
@@ -643,8 +682,9 @@ async fn run(
             Err(e) => {
                 // A closed idle connection is routine: reconnect quietly and
                 // only speak up when it keeps happening or cannot recover.
-                e_wait = e.retry_after();
-                let quiet = learner.take_dropped();
+                let is_auth = matches!(e, AppError::Auth(_));
+                let e_wait = e.retry_after();
+                let quiet = !is_auth && learner.take_dropped();
                 let text = e.to_string();
                 // A host-level pause is logged once by the host guard, not per attempt.
                 if e_wait.is_none() && (!quiet || learner.should_log_drop()) {
@@ -653,25 +693,20 @@ async fn run(
                 if !quiet {
                     emit_status(&app, &account.id, WatchState::Error(text));
                 }
+                let host_wait = if is_auth {
+                    None
+                } else {
+                    match e_wait {
+                        Some(wait) => Some(wait),
+                        None => app.state::<AppState>().host_wait(&account).await,
+                    }
+                };
+                if !wait_after_error(&e, &mut attempt, every, host_wait, &mut cancel, &mut wake)
+                    .await
+                {
+                    return;
+                }
             }
-        }
-        let host_wait = match e_wait {
-            Some(wait) => Some(wait),
-            None => app.state::<AppState>().host_wait(&account).await,
-        };
-        let mut delay = backoff_delay(attempt);
-        if let Some(every) = every {
-            delay = delay.min(every);
-        }
-        attempt = attempt.saturating_add(1);
-        if let Some(wait) = host_wait {
-            // The whole server is paused: wait for it together with the other
-            // accounts instead of retrying on this account's own schedule.
-            delay = pause_delay(wait);
-        }
-        tokio::select! {
-            _ = tokio::time::sleep(delay) => {}
-            _ = cancel.changed() => return,
         }
     }
 }
@@ -2409,5 +2444,78 @@ mod tests {
             !batch3[1].check.verified(),
             "foreign authserv-id must not verify"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn auth_failure_halts_automatic_retries_until_manual_wake() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let (stop, mut cancel) = watch::channel(false);
+        let (wake_tx, mut wake) = watch::channel(0u64);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let errors = Arc::new(Mutex::new(Vec::<String>::new()));
+
+        let task = {
+            let attempts = Arc::clone(&attempts);
+            let errors = Arc::clone(&errors);
+            tokio::spawn(async move {
+                let mut attempt = 0u32;
+                loop {
+                    if *cancel.borrow() {
+                        return;
+                    }
+                    attempts.fetch_add(1, Ordering::SeqCst);
+                    let err = AppError::Auth("Invalid credentials".into());
+                    errors.lock().unwrap().push(err.to_string());
+                    if !wait_after_error(
+                        &err,
+                        &mut attempt,
+                        Some(Duration::from_secs(60)),
+                        None,
+                        &mut cancel,
+                        &mut wake,
+                    )
+                    .await
+                    {
+                        return;
+                    }
+                }
+            })
+        };
+
+        // Let the initial connect attempt run and park on the auth error.
+        tokio::task::yield_now().await;
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(errors.lock().unwrap().len(), 1);
+
+        // Advance virtual time by 30 minutes: zero automatic retries.
+        tokio::time::advance(Duration::from_secs(30 * 60)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            1,
+            "auth failures must not trigger automatic retries"
+        );
+
+        // A manual wake (Retry / check_now) triggers exactly one more attempt, not a loop.
+        bump(&wake_tx);
+        tokio::task::yield_now().await;
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(errors.lock().unwrap().len(), 2);
+
+        tokio::time::advance(Duration::from_secs(30 * 60)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            2,
+            "second auth failure must park again instead of looping"
+        );
+
+        // Cancelling (account edit/removal) exits cleanly.
+        let _ = stop.send(true);
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("watcher did not exit on cancel")
+            .unwrap();
     }
 }

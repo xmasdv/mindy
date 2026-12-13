@@ -11,7 +11,7 @@ use futures::future::BoxFuture;
 use tokio::sync::Mutex;
 
 use crate::error::{AppError, AppResult, NetCause, invalid};
-use crate::host_guard::HostGuard;
+use crate::host_guard::{HostGuard, Priority};
 use crate::imap::{self, Credential, ImapSession};
 use crate::keychain::SecretStore;
 use crate::model::{Account, AccountUpdate, AuthMethod, Folder};
@@ -21,10 +21,11 @@ use crate::store::AccountStore;
 /// A whole connect (TCP, TLS, login) that takes longer counts as no answer.
 const CONNECT_LIMIT: Duration = Duration::from_secs(45);
 
-/// The default limit for one operation on an account's session, the wait for
-/// the session and a reconnect included. When it fires the session is
-/// evicted (see [`run_bounded`]); callers with slower or faster work pass
-/// their own limit through `with_session_for` / `with_session_once_for`.
+/// The default limit for waiting on an account's session slot and, separately,
+/// for running the operation (and any reconnect) once the slot is acquired.
+/// When the operation runs out of time the session is evicted (see
+/// [`run_bounded`]); callers with slower or faster work pass their own limit
+/// through `with_session_for` / `with_session_once_for`.
 pub const OP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Locks a std mutex, taking the data back if a panicking holder poisoned it:
@@ -109,13 +110,14 @@ where
     }
 }
 
-/// [`run_on_session`] under the central time limit: waiting for the slot, a
-/// reconnect and the operation together may take at most `limit`. When it
-/// runs out while holding the session the session is EVICTED (the slot is
-/// emptied), because the operation was cut off in the middle of an exchange
-/// and the stream may hold half-read responses that would desynchronise the
-/// next command; the next operation reconnects. Failing to even get the slot in
-/// time evicts nothing (somebody else owns that session).
+/// [`run_on_session`] under the central time limit: acquiring the slot may
+/// take at most `limit`, and once acquired the operation (and any reconnect)
+/// gets its own full `limit` budget. When the operation runs out of time while
+/// holding the session the session is EVICTED (the slot is emptied), because
+/// the operation was cut off in the middle of an exchange and the stream may
+/// hold half-read responses that would desynchronise the next command; the next
+/// operation reconnects. Failing to get the slot in time evicts nothing
+/// (somebody else owns that session).
 async fn run_bounded<'c, S, T, C, P, F>(
     slot: &Mutex<Option<S>>,
     limit: Duration,
@@ -129,13 +131,14 @@ where
     P: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<()>>,
     F: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<T>>,
 {
-    let started = tokio::time::Instant::now();
     let Ok(mut guard) = tokio::time::timeout(limit, slot.lock()).await else {
         return Err(AppError::Timeout);
     };
-    let left = limit.saturating_sub(started.elapsed());
-    let outcome =
-        tokio::time::timeout(left, run_on_session(&mut guard, connect, probe, op, replay)).await;
+    let outcome = tokio::time::timeout(
+        limit,
+        run_on_session(&mut guard, connect, probe, op, replay),
+    )
+    .await;
     match outcome {
         Ok(result) => result,
         Err(_) => {
@@ -583,10 +586,16 @@ impl AppState {
     }
 
     /// Opens a new, independent IMAP session (never the shared cached one).
-    /// Background watchers use this so they cannot block commands.
+    /// Background watchers use this so they cannot block commands, and wait
+    /// behind interactive connects at the per-host gate.
     pub async fn connect(&self, account: &Account) -> AppResult<ImapSession> {
+        self.connect_for(account, Priority::Background).await
+    }
+
+    async fn connect_for(&self, account: &Account, priority: Priority) -> AppResult<ImapSession> {
         let credential = self.credential(account).await?;
-        self.connect_with(account, &credential).await
+        self.connect_with_priority(account, &credential, priority)
+            .await
     }
 
     /// The server's identity for connection limits: its first resolved
@@ -622,12 +631,23 @@ impl AppState {
     }
 
     /// Every new IMAP connection goes through here: it is counted against
-    /// the host's hourly budget and backs the whole host off when the server
-    /// does not answer.
+    /// the host's budgets and backs the whole host off when the server does
+    /// not answer. Direct callers (such as account verification) run with
+    /// interactive priority.
     pub async fn connect_with(
         &self,
         account: &Account,
         credential: &Credential,
+    ) -> AppResult<ImapSession> {
+        self.connect_with_priority(account, credential, Priority::Interactive)
+            .await
+    }
+
+    async fn connect_with_priority(
+        &self,
+        account: &Account,
+        credential: &Credential,
+        priority: Priority,
     ) -> AppResult<ImapSession> {
         let key = Self::host_key(&account.imap.host, account.imap.port).await;
         let attempt = async {
@@ -640,7 +660,10 @@ impl AppState {
                     ))
                 })
         };
-        let result = self.guard.run(&key, &account.imap.host, attempt).await;
+        let result = self
+            .guard
+            .run_with_priority(&key, &account.imap.host, priority, attempt)
+            .await;
         if matches!(result, Err(AppError::Auth(_))) {
             // A rejected access token must not be reused.
             self.tokens.lock().await.remove(&account.id);
@@ -655,7 +678,31 @@ impl AppState {
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
-        self.run(account_id, op, Replay::Allowed, OP_TIMEOUT).await
+        self.run(
+            account_id,
+            op,
+            Replay::Allowed,
+            OP_TIMEOUT,
+            Priority::Interactive,
+        )
+        .await
+    }
+
+    /// Like [`with_session`](Self::with_session), reusing the same single
+    /// session slot per account, but reconnects queue at [`Priority::Background`]
+    /// at the per-host gate so background polling never delays interactive work.
+    pub async fn with_background_session<T, F>(&self, account_id: &str, op: F) -> AppResult<T>
+    where
+        F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
+    {
+        self.run(
+            account_id,
+            op,
+            Replay::Allowed,
+            OP_TIMEOUT,
+            Priority::Background,
+        )
+        .await
     }
 
     /// [`with_session`](Self::with_session) with another time limit.
@@ -668,7 +715,14 @@ impl AppState {
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
-        self.run(account_id, op, Replay::Allowed, limit).await
+        self.run(
+            account_id,
+            op,
+            Replay::Allowed,
+            limit,
+            Priority::Interactive,
+        )
+        .await
     }
 
     /// Runs an operation that must not happen twice, such as a move, delete,
@@ -679,7 +733,14 @@ impl AppState {
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
-        self.run(account_id, op, Replay::Never, OP_TIMEOUT).await
+        self.run(
+            account_id,
+            op,
+            Replay::Never,
+            OP_TIMEOUT,
+            Priority::Interactive,
+        )
+        .await
     }
 
     /// [`with_session_once`](Self::with_session_once) with another time limit.
@@ -692,7 +753,8 @@ impl AppState {
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
-        self.run(account_id, op, Replay::Never, limit).await
+        self.run(account_id, op, Replay::Never, limit, Priority::Interactive)
+            .await
     }
 
     async fn run<T, F>(
@@ -701,6 +763,7 @@ impl AppState {
         op: F,
         replay: Replay,
         limit: Duration,
+        priority: Priority,
     ) -> AppResult<T>
     where
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
@@ -710,7 +773,7 @@ impl AppState {
         run_bounded(
             &*slot,
             limit,
-            || Box::pin(self.connect(&account)),
+            || Box::pin(self.connect_for(&account, priority)),
             |s| Box::pin(async move { s.noop().await.map_err(AppError::from) }),
             op,
             replay,
@@ -1541,6 +1604,43 @@ mod tests {
             slot.lock().await.is_some(),
             "the owner's session is untouched"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_for_the_slot_does_not_consume_the_operation_timeout_budget() {
+        let slot = Arc::new(Mutex::new(Some(FakeSession { alive: true })));
+        let limit = Duration::from_secs(10);
+
+        let holder = tokio::spawn({
+            let slot = Arc::clone(&slot);
+            async move {
+                let _guard = slot.lock().await;
+                // Hold the slot for 8 s (80% of `limit`), then release it.
+                tokio::time::sleep(Duration::from_secs(8)).await;
+            }
+        });
+        tokio::task::yield_now().await;
+
+        // Waiter spends 8 s waiting for the slot, then runs an op that takes 7 s.
+        // Total wall time is 15 s (> 10 s), but both the lock wait (8 s) and
+        // the post-lock op (7 s) fit inside `limit` (10 s) individually.
+        let result: AppResult<u32> = run_bounded(
+            &slot,
+            limit,
+            || Box::pin(async { Ok(FakeSession { alive: true }) }),
+            |_s| Box::pin(async { Ok(()) }),
+            |_s| {
+                Box::pin(async {
+                    tokio::time::sleep(Duration::from_secs(7)).await;
+                    Ok(42)
+                })
+            },
+            Replay::Allowed,
+        )
+        .await;
+        holder.await.unwrap();
+        assert_eq!(result.unwrap(), 42);
+        assert!(slot.lock().await.is_some());
     }
 
     #[tokio::test]
