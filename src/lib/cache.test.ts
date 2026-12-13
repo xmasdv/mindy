@@ -6,8 +6,9 @@ import { mockInvoke } from "./mock";
 import { refOf, type Account, type CachedPage, type MessagePage, type ServerRow, type UnifiedPage } from "./types";
 import { cachedRow, live, select, detailOf, keysOf, ref, resetStore, typedError, uidOfRow } from "./test-support";
 import { replaceRows } from "./mail/list";
+import { mailChanged } from "./mail/accounts";
 import { rowAccountId, rowFolderName } from "./mail/rows";
-import type { ListRow } from "./types";
+import type { Folder, ListRow } from "./types";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
@@ -201,6 +202,70 @@ describe("cached unified inbox", () => {
     expect(new Set(mail.list.messages.map((m) => m.subject))).toEqual(new Set(["unread"]));
     server.resolve(unifiedPage([]));
     await opening;
+  });
+
+  it("loads the unified inbox before refreshing per-account folder status", async () => {
+    const calls: string[] = [];
+    const server = deferred<UnifiedPage>();
+    vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+    vi.spyOn(api, "listUnifiedInbox").mockImplementation(() => {
+      calls.push("listUnifiedInbox");
+      return server.promise;
+    });
+    vi.spyOn(api, "folderStatus").mockImplementation(async (id) => {
+      calls.push(`folderStatus:${id}`);
+      return [];
+    });
+
+    const opening = mail.selectUnified("all");
+    expect(calls).toEqual(["listUnifiedInbox"]);
+
+    server.resolve(unifiedPage([]));
+    await opening;
+    expect(calls).toEqual(["listUnifiedInbox", "folderStatus:a", "folderStatus:b"]);
+  });
+
+  it("does not cancel cached rows when mail:changed arrives while the initial unified load is still empty", async () => {
+    vi.useFakeTimers();
+    try {
+      const cached = deferred<CachedPage | null>();
+      const server = deferred<UnifiedPage>();
+      vi.spyOn(api, "cachedMessages").mockImplementation((id) =>
+        id === "a" ? cached.promise : Promise.resolve(null),
+      );
+      const listSpy = vi.spyOn(api, "listUnifiedInbox").mockReturnValue(server.promise);
+
+      const opening = mail.selectUnified("all");
+      mailChanged(mail, "a", "INBOX");
+      await vi.advanceTimersByTimeAsync(400);
+      expect(listSpy).toHaveBeenCalledTimes(1);
+
+      cached.resolve(cachedPage([row(1, { subject: "cached-unified" })]));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mail.list.messages.map((m) => m.subject)).toEqual(["cached-unified"]);
+
+      server.resolve(unifiedPage([]));
+      await opening;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not hijack back to an account INBOX when selectUnified happens during expandAndOpenInbox", async () => {
+    const folders = deferred<Folder[]>();
+    vi.spyOn(api, "listFolders").mockReturnValue(folders.promise);
+    vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+    vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(unifiedPage([]));
+    const selectFolderSpy = vi.spyOn(mail, "selectFolder").mockResolvedValue();
+
+    const expanding = mail.expandAndOpenInbox("a");
+    await mail.selectUnified("all");
+
+    folders.resolve([{ path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true }]);
+    await expanding;
+
+    expect(selectFolderSpy).not.toHaveBeenCalled();
+    expect(mail.list.unified).toBe(true);
   });
 });
 

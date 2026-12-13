@@ -14,6 +14,7 @@ vi.mock("#lib/locale.svelte", () => ({ tr: (en: string, es: string) => (locale.v
 const account = { id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account;
 
 beforeEach(() => {
+  locale.value = "es-419";
   vi.restoreAllMocks();
   resetStore(mail);
   mail.accounts.items = [account];
@@ -65,5 +66,29 @@ describe("the message list is a grid: rows with cells, the star in its own cell"
     expect(id).toBeTruthy();
     expect(id).not.toMatch(/\s/);
     expect(document.getElementById(id as string)?.getAttribute("role")).toBe("row");
+  });
+
+  it("shows an error state instead of an empty folder when a unified load has zero rows because accounts failed", async () => {
+    locale.value = "en";
+    const user = userEvent.setup();
+    const refresh = vi.spyOn(mail, "refresh").mockResolvedValue();
+    mail.accounts.items = [{ id: "a", email: "user@gmail.com", username: "user@gmail.com", displayName: "User" } as Account];
+    mail.list.unified = true;
+    mail.list.current = null;
+    mail.list.messages = [];
+    mail.list.total = 0;
+    mail.list.listLoading = false;
+    mail.list.listError = null;
+    mail.list.unifiedFailures = [{ accountId: "a", error: "timed out", kind: "timeout" }];
+
+    render(MessageList);
+    const grid = screen.getByRole("grid");
+    const alert = within(grid).getByRole("alert");
+    expect(alert.textContent).toContain("Couldn’t load messages");
+    expect(alert.textContent).toContain("user@gmail.com");
+    expect(screen.queryByText("This folder is empty")).toBeNull();
+
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(refresh).toHaveBeenCalledOnce();
   });
 });

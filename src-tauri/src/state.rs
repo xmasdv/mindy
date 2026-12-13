@@ -21,10 +21,11 @@ use crate::store::AccountStore;
 /// A whole connect (TCP, TLS, login) that takes longer counts as no answer.
 const CONNECT_LIMIT: Duration = Duration::from_secs(45);
 
-/// The default limit for one operation on an account's session, the wait for
-/// the session and a reconnect included. When it fires the session is
-/// evicted (see [`run_bounded`]); callers with slower or faster work pass
-/// their own limit through `with_session_for` / `with_session_once_for`.
+/// The default limit for one operation on an account's session (waiting for
+/// the slot and running the operation each get up to this limit). When the
+/// operation times out the session is evicted (see [`run_bounded`]); callers
+/// with slower or faster work pass their own limit through `with_session_for` /
+/// `with_session_once_for`.
 pub const OP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Locks a std mutex, taking the data back if a panicking holder poisoned it:
@@ -109,13 +110,15 @@ where
     }
 }
 
-/// [`run_on_session`] under the central time limit: waiting for the slot, a
-/// reconnect and the operation together may take at most `limit`. When it
-/// runs out while holding the session the session is EVICTED (the slot is
-/// emptied), because the operation was cut off in the middle of an exchange
-/// and the stream may hold half-read responses that would desynchronise the
-/// next command; the next operation reconnects. Failing to even get the slot in
-/// time evicts nothing (somebody else owns that session).
+/// [`run_on_session`] under the central time limit: waiting for the slot may
+/// take at most `limit`, and once the slot is acquired, reconnecting and
+/// running the operation get their own full `limit` (queue wait does not eat
+/// into the operation's budget). When the operation times out while holding
+/// the session, the session is EVICTED (the slot is emptied), because the
+/// operation was cut off in the middle of an exchange and the stream may hold
+/// half-read responses that would desynchronise the next command; the next
+/// operation reconnects. Failing to acquire the slot in time evicts nothing
+/// (somebody else owns that session).
 async fn run_bounded<'c, S, T, C, P, F>(
     slot: &Mutex<Option<S>>,
     limit: Duration,
@@ -129,13 +132,14 @@ where
     P: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<()>>,
     F: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<T>>,
 {
-    let started = tokio::time::Instant::now();
     let Ok(mut guard) = tokio::time::timeout(limit, slot.lock()).await else {
         return Err(AppError::Timeout);
     };
-    let left = limit.saturating_sub(started.elapsed());
-    let outcome =
-        tokio::time::timeout(left, run_on_session(&mut guard, connect, probe, op, replay)).await;
+    let outcome = tokio::time::timeout(
+        limit,
+        run_on_session(&mut guard, connect, probe, op, replay),
+    )
+    .await;
     match outcome {
         Ok(result) => result,
         Err(_) => {
@@ -1541,6 +1545,36 @@ mod tests {
             slot.lock().await.is_some(),
             "the owner's session is untouched"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_for_the_slot_does_not_consume_the_operation_timeout_budget() {
+        let slot = Arc::new(Mutex::new(Some(FakeSession { alive: true })));
+        let limit = Duration::from_millis(100);
+        let held = slot.clone().lock_owned().await;
+
+        let releaser = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            drop(held);
+        });
+
+        let result: AppResult<u32> = run_bounded(
+            &slot,
+            limit,
+            || Box::pin(async { Ok(FakeSession { alive: true }) }),
+            |_s| Box::pin(async { Ok(()) }),
+            |_s| {
+                Box::pin(async {
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    Ok(42)
+                })
+            },
+            Replay::Allowed,
+        )
+        .await;
+
+        releaser.await.unwrap();
+        assert_eq!(result.unwrap(), 42);
     }
 
     #[tokio::test]

@@ -6,6 +6,7 @@
   import { mail } from "#lib/store.svelte";
   import { theme } from "#lib/theme.svelte";
   import { t } from "#lib/i18n";
+  import { userMessage } from "#lib/errors";
   import { isActionable, rowAccountId } from "#lib/mail/rows";
   import type { ListRow, SearchScope } from "#lib/types";
   import { listKeyAction } from "#lib/list-actions";
@@ -167,6 +168,11 @@
   const NO_HEIGHTS: ReadonlyMap<string, number> = new Map();
   let viewportHeight = $state(0);
   let listWidth = $state(0);
+  const unifiedFailureDetail = $derived(
+    mail.list.unifiedFailures
+      .map((f) => `${mail.accounts.find(f.accountId)?.email || f.accountId}: ${userMessage(f)}`)
+      .join(" · "),
+  );
   let scrollTop = $state(0);
   const layoutKey = $derived(`${view.density}:${theme.resolved.palette}:${Math.round(listWidth)}`);
   // Replaced as a whole, never patched: the offsets read it, so a new cache recomputes the layout.
@@ -395,13 +401,22 @@
     {:else if !mail.list.current && !mail.list.unified}
       <div class="state"><p class="state-detail">{t("messageList.state.selectFolder")}</p></div>
     {:else if !mail.list.messages.length}
-      <div class="state">
-        <Icon name={mail.list.searchActive ? "search" : "inbox"} size={22} />
-        <p class="state-title">{mail.list.searchActive ? t("messageList.state.noMatches") : t("messageList.state.folderEmpty")}</p>
-        {#if mail.list.searchActive}
-          <button class="btn" type="button" onclick={clear}>{t("messageList.clearSearch")}</button>
-        {/if}
-      </div>
+      {#if mail.list.unified && mail.list.unifiedFailures.length}
+        <div class="state error" role="alert">
+          <Icon name="alert" size={22} />
+          <p class="state-title">{t("messageList.error.title")}</p>
+          <p class="state-detail">{unifiedFailureDetail}</p>
+          <button class="btn" type="button" onclick={() => mail.refresh()}>{t("messageList.error.retry")}</button>
+        </div>
+      {:else}
+        <div class="state">
+          <Icon name={mail.list.searchActive ? "search" : "inbox"} size={22} />
+          <p class="state-title">{mail.list.searchActive ? t("messageList.state.noMatches") : t("messageList.state.folderEmpty")}</p>
+          {#if mail.list.searchActive}
+            <button class="btn" type="button" onclick={clear}>{t("messageList.clearSearch")}</button>
+          {/if}
+        </div>
+      {/if}
     {:else if !mail.selection.visibleMessages.length}
       <div class="state">
         <Icon name="search" size={22} />

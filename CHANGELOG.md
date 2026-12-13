@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- New IMAP/SMTP handshakes to the same mail server are now serialized and capped per minute, preventing multiple accounts on shared hosting from opening simultaneous connection bursts at startup or piling up retries when a server does not answer.
+- Unified views no longer show "This folder is empty" when accounts fail to answer and zero messages are loaded; they now render the error state with the failing accounts and a retry action.
+- Opening **All inboxes** at startup no longer stalls behind per-account folder status checks, drops locally cached rows when a live mail event arrives mid-load, or gets redirected back to the first account's Inbox while its folder list is still loading.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added

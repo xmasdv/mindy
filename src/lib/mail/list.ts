@@ -124,8 +124,11 @@ export async function selectUnified(s: ListContext, view: UnifiedView = "all"): 
   s.list.searchActive = false;
   s.list.searchQuery = "";
   resetList(s);
-  for (const account of s.accounts.items) void s.refreshStatus(account.id);
+  const epoch = s.list.viewEpoch;
   await loadList(s, true);
+  if (s.list.viewEpoch === epoch) {
+    for (const account of s.accounts.items) void s.refreshStatus(account.id);
+  }
 }
 
 export async function selectFolder(s: ListContext, accountId: string, folder: string) {

@@ -5,11 +5,13 @@
 //! one server share:
 //!
 //! - one backoff after a connect timeout or a refused/aborted connection
-//!   (1, 5, 15, then 30 minutes), and
-//! - one budget of new connections per rolling hour.
+//!   (1, 5, 15, then 30 minutes),
+//! - one in-flight handshake at a time per host (preventing simultaneous
+//!   connection bursts), and
+//! - a short-window burst cap plus a rolling hourly budget of new connections.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -19,6 +21,10 @@ use crate::error::{AppError, AppResult, NetCause};
 /// Most new connections per host in any rolling [`WINDOW`].
 pub const MAX_CONNECTS_PER_WINDOW: usize = 30;
 pub const WINDOW: Duration = Duration::from_secs(60 * 60);
+
+/// Most new connections per host in any rolling [`BURST_WINDOW`].
+pub const MAX_CONNECTS_PER_BURST: usize = 8;
+pub const BURST_WINDOW: Duration = Duration::from_secs(60);
 
 /// Waits after the 1st, 2nd, 3rd... consecutive failed connect; the last repeats.
 pub const BACKOFF: [Duration; 4] = [
@@ -78,6 +84,7 @@ struct Host {
     failures: u32,
     timeouts: u32,
     budget_logged: bool,
+    connect_gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -125,6 +132,28 @@ impl HostGuard {
                     label,
                     crate::logging::Stage::Host,
                     "connection budget used up; pausing new connections",
+                );
+            }
+            return Err(AppError::HostPaused {
+                host: label.to_string(),
+                minutes: minutes(wait),
+                wait,
+            });
+        }
+        if let Some(burst_start) = host
+            .started
+            .iter()
+            .position(|t| now.duration_since(*t) < BURST_WINDOW)
+            && host.started.len() - burst_start >= MAX_CONNECTS_PER_BURST
+        {
+            let oldest = host.started[burst_start];
+            let wait = (oldest + BURST_WINDOW).saturating_duration_since(now);
+            if !host.budget_logged {
+                host.budget_logged = true;
+                crate::logging::log_note(
+                    label,
+                    crate::logging::Stage::Host,
+                    "connection burst budget used up; pausing new connections",
                 );
             }
             return Err(AppError::HostPaused {
@@ -182,9 +211,23 @@ impl HostGuard {
         if let Some(until) = host.blocked_until.filter(|u| *u > now) {
             return Some(until - now);
         }
-        if host.started.len() >= MAX_CONNECTS_PER_WINDOW {
-            let oldest = host.started.front()?;
-            return Some((*oldest + WINDOW).saturating_duration_since(now))
+        if let Some(window_start) = host
+            .started
+            .iter()
+            .position(|t| now.duration_since(*t) < WINDOW)
+            && host.started.len() - window_start >= MAX_CONNECTS_PER_WINDOW
+        {
+            let oldest = host.started[window_start];
+            return Some((oldest + WINDOW).saturating_duration_since(now)).filter(|d| !d.is_zero());
+        }
+        if let Some(burst_start) = host
+            .started
+            .iter()
+            .position(|t| now.duration_since(*t) < BURST_WINDOW)
+            && host.started.len() - burst_start >= MAX_CONNECTS_PER_BURST
+        {
+            let oldest = host.started[burst_start];
+            return Some((oldest + BURST_WINDOW).saturating_duration_since(now))
                 .filter(|d| !d.is_zero());
         }
         None
@@ -205,13 +248,25 @@ impl HostGuard {
         }
     }
 
-    /// Runs `connect` as one counted attempt on `key`.
+    fn connect_gate(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut hosts = crate::state::lock(&self.hosts);
+        hosts
+            .entry(key.to_string())
+            .or_default()
+            .connect_gate
+            .clone()
+    }
+
+    /// Runs `connect` as one counted attempt on `key`, serialized per host so
+    /// accounts on the same server never open simultaneous handshakes.
     pub async fn run<T>(
         &self,
         key: &str,
         label: &str,
         connect: impl std::future::Future<Output = AppResult<T>>,
     ) -> AppResult<T> {
+        let gate = self.connect_gate(key);
+        let _in_flight = gate.lock().await;
         self.acquire(key, label)?;
         let result = connect.await;
         self.report(key, label, classify(&result));
@@ -384,12 +439,102 @@ mod tests {
         for _ in 0..MAX_CONNECTS_PER_WINDOW / 2 {
             guard.acquire("h", "x").unwrap(); // account A: watcher reconnects
             guard.acquire("h", "x").unwrap(); // account B
+            advance(BURST_WINDOW).await;
         }
         assert!(matches!(
             guard.acquire("h", "x"),
             Err(AppError::HostPaused { .. })
         ));
         assert!(guard.acquire("other", "y").is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_burst_budget_caps_connections_per_minute_and_recovers() {
+        let guard = HostGuard::default();
+        for _ in 0..MAX_CONNECTS_PER_BURST {
+            guard.acquire("h", "mail.example.com").unwrap();
+        }
+        let err = guard.acquire("h", "mail.example.com").unwrap_err();
+        assert!(matches!(err, AppError::HostPaused { .. }), "{err:?}");
+        assert_eq!(guard.wait("h"), Some(BURST_WINDOW));
+        advance(BURST_WINDOW + Duration::from_secs(1)).await;
+        assert_eq!(guard.wait("h"), None);
+        guard.acquire("h", "mail.example.com").unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn concurrent_connects_on_one_host_are_serialized() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let guard = Arc::new(HostGuard::default());
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let completed = Arc::new(AtomicUsize::new(0));
+
+        // 4 accounts × 2 connections (interactive + watcher) on the same host key.
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let guard = Arc::clone(&guard);
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            let completed = Arc::clone(&completed);
+            tasks.push(tokio::spawn(async move {
+                guard
+                    .run("1.2.3.4", "mail.example.com", async {
+                        let now_active = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(now_active, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        completed.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    })
+                    .await
+            }));
+        }
+
+        for task in tasks {
+            task.await.unwrap().unwrap();
+        }
+        assert_eq!(peak.load(Ordering::SeqCst), 1);
+        assert_eq!(completed.load(Ordering::SeqCst), 8);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_concurrent_timeout_pauses_remaining_waiters_without_extra_attempts() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let guard = Arc::new(HostGuard::default());
+        let attempts = Arc::new(AtomicUsize::new(0));
+
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let guard = Arc::clone(&guard);
+            let attempts = Arc::clone(&attempts);
+            tasks.push(tokio::spawn(async move {
+                guard
+                    .run("1.2.3.4", "mail.example.com", async {
+                        attempts.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        no_answer()
+                    })
+                    .await
+            }));
+        }
+
+        let mut network_errors = 0;
+        let mut paused_errors = 0;
+        for task in tasks {
+            match task.await.unwrap() {
+                Err(AppError::Network(_)) => network_errors += 1,
+                Err(AppError::HostPaused { .. }) => paused_errors += 1,
+                other => panic!("unexpected result: {other:?}"),
+            }
+        }
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(network_errors, 1);
+        assert_eq!(paused_errors, 7);
+        assert_eq!(crate::state::lock(&guard.hosts)["1.2.3.4"].timeouts, 1);
     }
 
     #[test]
