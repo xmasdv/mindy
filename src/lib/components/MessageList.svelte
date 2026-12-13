@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { accountChipLabel } from "#lib/account-chip";
+  import { api } from "#lib/api";
   import { moveGroups } from "#lib/move-targets";
   import { mail } from "#lib/store.svelte";
   import { theme } from "#lib/theme.svelte";
@@ -60,6 +61,16 @@
     resetFilters();
     void mail.clearSearch();
     searchInput?.focus();
+  }
+
+  async function retryList() {
+    if (mail.list.unified) {
+      const authIds = mail.list.unifiedFailures.filter((f) => f.kind === "auth").map((f) => f.accountId);
+      await Promise.allSettled(authIds.map((id) => api.retryAccount(id)));
+    } else if (mail.list.current) {
+      await api.retryAccount(mail.list.current.accountId).catch(() => {});
+    }
+    await mail.refresh();
   }
 
   /** The row a keyboard or global menu anchors to: the cursor when the menu acts on it, else the menu's first row. */
@@ -391,7 +402,7 @@
         <Icon name="alert" size={22} />
         <p class="state-title">{t("messageList.error.title")}</p>
         <p class="state-detail">{mail.list.listError}</p>
-        <button class="btn" type="button" onclick={() => mail.refresh()}>{t("messageList.error.retry")}</button>
+        <button class="btn" type="button" onclick={() => void retryList()}>{t("messageList.error.retry")}</button>
       </div>
     {:else if !mail.list.current && !mail.list.unified}
       <div class="state"><p class="state-detail">{t("messageList.state.selectFolder")}</p></div>
@@ -401,7 +412,7 @@
           <Icon name="alert" size={22} />
           <p class="state-title">{t("messageList.error.title")}</p>
           <p class="state-detail">{mail.list.unifiedFailures.map((f) => `${mail.accounts.find(f.accountId)?.email || f.accountId}: ${userMessage(f)}`).join(" · ")}</p>
-          <button class="btn" type="button" onclick={() => mail.refresh()}>{t("messageList.error.retry")}</button>
+          <button class="btn" type="button" onclick={() => void retryList()}>{t("messageList.error.retry")}</button>
         </div>
       {:else}
         <div class="state">

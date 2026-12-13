@@ -140,6 +140,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `add_google_account` | `Account` after the browser PKCE sign-in (`loginHint?`) |
 | `add_microsoft_account` | `Account` after the Microsoft browser PKCE sign-in for Outlook.com, Hotmail and Live (`loginHint?`) |
 | `update_account` | Edits name, servers, security, username and optionally the password of an account; verifies the login before saving |
+| `retry_account` | Explicitly retries an auth-paused account with a single interactive sign-in probe and wakes its watcher on success |
 | `reorder_accounts` | Saves the account order used by the sidebar, unified lists and pickers |
 | `remove_account` | Removes the account, its secret, its header index file and its watcher |
 | `set_check_interval` | `accountId, minutes \| null`: how often the account looks for new mail (1, 3, 5, 10 or automatic); restarts its watcher |

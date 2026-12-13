@@ -217,6 +217,7 @@ pub fn run() {
             commands::accounts::add_google_account,
             commands::accounts::add_microsoft_account,
             commands::accounts::update_account,
+            commands::accounts::retry_account,
             commands::accounts::reorder_accounts,
             commands::accounts::remove_account,
             commands::accounts::set_check_interval,
@@ -288,8 +289,14 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app, event| {
+        .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<watch::Watchers>().stop_all();
+                let state = app.state::<state::AppState>();
+                let _ = tauri::async_runtime::block_on(tokio::time::timeout(
+                    std::time::Duration::from_secs(1),
+                    state.logout_all_sessions(),
+                ));
                 attachment_open::clean(&attachment_open::open_root());
             }
         });

@@ -1017,6 +1017,8 @@ export const es = {
   "messageList.bar.syncing": "Sincronizando…",
   "messageList.bar.retry": "Reintentar",
   "messageList.bar.unifiedFailed": "No se pudo conectar con",
+  "messageList.bar.checkPassword": "Revisa la contraseña",
+  "messageList.bar.nextAttemptIn": "Próximo intento en {minutes} min",
   "messageList.bar.syncFailed": "No se pudo sincronizar con el servidor; se muestran cabeceras guardadas, solo lectura.",
   "messageList.bar.showingLoaded": "Mostrando {shown} de {loaded} cargados · el filtro solo aplica a los mensajes cargados",
   "messageList.bar.results": {

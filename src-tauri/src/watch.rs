@@ -414,6 +414,17 @@ impl Watchers {
         }
     }
 
+    /// Stops every running watcher; each cancels its wait and logs out.
+    pub fn stop_all(&self) {
+        let stops: Vec<_> = crate::state::lock(&self.running)
+            .drain()
+            .map(|(_, stop)| stop)
+            .collect();
+        for stop in stops {
+            let _ = stop.send(true);
+        }
+    }
+
     /// Makes every watcher check for new mail now.
     pub fn check_now(&self) {
         bump(&self.wake);
@@ -631,7 +642,9 @@ async fn run(
                 learner: Arc::clone(&authserv_learner),
             };
             async {
-                let session = bounded(TIMING.op, "connect", app.state::<AppState>().connect(&account)).await?;
+                let session =
+                    bounded(TIMING.op, "connect", app.state::<AppState>().connect(&account))
+                        .await?;
                 if every.is_some() {
                     tokio::select! {
                         r = check_once(session, &mut last_seen, &mut validity, TIMING, &triage, &mut retries, &mut on_new) => r.map(|()| Flow::Checked),

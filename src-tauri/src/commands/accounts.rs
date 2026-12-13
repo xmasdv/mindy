@@ -251,6 +251,20 @@ pub async fn update_account(
     Ok(account)
 }
 
+/// Explicitly retries an auth-paused account with a single interactive sign-in
+/// probe. On success, wakes watchers so the account's INBOX watcher resumes;
+/// if credentials are rejected again, the account stays auth-paused.
+#[tauri::command]
+pub async fn retry_account(
+    state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
+    account_id: String,
+) -> AppResult<()> {
+    state.retry_account(&account_id).await?;
+    watchers.check_now();
+    Ok(())
+}
+
 /// Saves the order of the accounts (sidebar, unified lists, pickers).
 #[tauri::command]
 pub async fn reorder_accounts(

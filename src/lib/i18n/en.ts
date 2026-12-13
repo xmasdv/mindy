@@ -1020,6 +1020,8 @@ export const en = {
   "messageList.bar.syncing": "Syncing…",
   "messageList.bar.retry": "Retry",
   "messageList.bar.unifiedFailed": "Couldn’t reach",
+  "messageList.bar.checkPassword": "Check your password",
+  "messageList.bar.nextAttemptIn": "Next attempt in {minutes} min",
   "messageList.bar.syncFailed": "Could not sync with the server; showing saved headers, read-only.",
   "messageList.bar.showingLoaded": "Showing {shown} of {loaded} loaded · the filter only applies to loaded messages",
   "messageList.bar.results": {

@@ -398,6 +398,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       }
       return account;
     }
+    case "retry_account":
+      return null;
     case "reorder_accounts": {
       const ids = args.ids as string[];
       if (new Set(ids).size !== ids.length || ids.some((id) => !accounts.some((a) => a.id === id)) || ids.length !== accounts.length) {

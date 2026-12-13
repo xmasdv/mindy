@@ -107,6 +107,8 @@ export const api = {
     call<Account>("add_microsoft_account", { loginHint: loginHint || null }),
   /** Saves an account edit; a changed server, username or password is tested by signing in first. */
   updateAccount: (input: AccountUpdateInput) => call<Account>("update_account", { input }),
+  /** Explicitly retries an auth-paused account with a single interactive sign-in probe. */
+  retryAccount: (accountId: string) => call<null>("retry_account", { accountId }),
   /** `ids` must list every account once, in the new order. */
   reorderAccounts: (ids: string[]) => call<Account[]>("reorder_accounts", { ids }),
   removeAccount: (accountId: string) => call<null>("remove_account", { accountId }),
