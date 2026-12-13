@@ -239,7 +239,7 @@ pub async fn folder_status(
     folders: Vec<String>,
 ) -> AppResult<Vec<FolderStatus>> {
     state
-        .with_session(&account_id, |s| {
+        .with_background_session(&account_id, |s| {
             let folders = folders.clone();
             Box::pin(async move { imap::folder_status(s, &folders).await })
         })

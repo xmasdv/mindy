@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Serialised new IMAP and SMTP handshakes per server behind a priority gate (interactive work ahead of background watchers and folder status), added a per-minute burst cap and pacing interval alongside shared exponential backoff (`30s` up to `15m`), prevented slot wait time from eating into an operation's timeout budget, and stopped background watchers from automatically retrying after authentication failures until the user retries or edits the account (#190).
 - Unified views now show an error state with a Retry button instead of "This folder is empty" when no messages loaded because accounts failed to respond.
 - Background mail-change events during initial loading no longer cancel an in-flight cached list load, and navigating away while expanding an account's folders no longer jumps back to that account's Inbox.
 - Resetting a corrupt or unreadable local header-index file now records a diagnostics log note.

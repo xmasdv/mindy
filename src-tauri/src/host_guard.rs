@@ -1,17 +1,21 @@
 //! Politeness toward mail servers. Shared hosting firewalls (CSF/LFD and
 //! similar) block IPs that open too many connections or keep hammering a
-//! server that does not answer. Every new IMAP connection goes through a
-//! [`HostGuard`], keyed by the server's resolved address, so all accounts on
+//! server that does not answer. Every new IMAP or SMTP connection goes through
+//! a [`HostGuard`], keyed by the server's resolved address, so all accounts on
 //! one server share:
 //!
-//! - one backoff after a connect timeout or a refused/aborted connection
-//!   (1, 5, 15, then 30 minutes), and
-//! - one budget of new connections per rolling hour.
+//! - a per-host priority gate allowing at most one handshake in flight at a
+//!   time (interactive requests ahead of background watchers/status),
+//! - a short pacing interval between consecutive connects to the same host,
+//! - one exponential backoff after a connect timeout or a refused/aborted
+//!   connection (30 s, 1, 2, 4, 8, then 15 minutes), and
+//! - shared rolling burst and hourly connection budgets.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use crate::error::{AppError, AppResult, NetCause};
@@ -20,13 +24,31 @@ use crate::error::{AppError, AppResult, NetCause};
 pub const MAX_CONNECTS_PER_WINDOW: usize = 30;
 pub const WINDOW: Duration = Duration::from_secs(60 * 60);
 
+/// Most new connections per host in any rolling [`BURST_WINDOW`].
+pub const MAX_CONNECTS_PER_BURST: usize = 8;
+pub const BURST_WINDOW: Duration = Duration::from_secs(60);
+
+/// Minimum spacing between consecutive connection attempts to the same host.
+const CONNECT_PACE: Duration = Duration::from_millis(250);
+
 /// Waits after the 1st, 2nd, 3rd... consecutive failed connect; the last repeats.
-pub const BACKOFF: [Duration; 4] = [
+pub const BACKOFF: [Duration; 6] = [
+    Duration::from_secs(30),
     Duration::from_secs(60),
-    Duration::from_secs(5 * 60),
+    Duration::from_secs(2 * 60),
+    Duration::from_secs(4 * 60),
+    Duration::from_secs(8 * 60),
     Duration::from_secs(15 * 60),
-    Duration::from_secs(30 * 60),
 ];
+
+/// Priority for waiting at a host's connection gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+    /// User-driven actions (opening folders, reading messages, sending mail).
+    Interactive,
+    /// Background work (watchers, periodic folder status).
+    Background,
+}
 
 /// Consecutive connect timeouts after which the user is told about a block.
 pub const TIMEOUTS_BEFORE_WARNING: u32 = 3;
@@ -72,12 +94,102 @@ fn classify_error(error: &AppError) -> Outcome {
 }
 
 #[derive(Default)]
+struct GateState {
+    busy: bool,
+    interactive: VecDeque<oneshot::Sender<()>>,
+    background: VecDeque<oneshot::Sender<()>>,
+}
+
+/// Cancellation-safe per-host gate allowing at most one handshake in flight at
+/// a time, serving [`Priority::Interactive`] waiters ahead of
+/// [`Priority::Background`] waiters.
+#[derive(Default)]
+struct PriorityGate {
+    state: Mutex<GateState>,
+}
+
+struct PriorityPermit {
+    gate: Arc<PriorityGate>,
+}
+
+impl Drop for PriorityPermit {
+    fn drop(&mut self) {
+        self.gate.release();
+    }
+}
+
+struct Waiting {
+    gate: Arc<PriorityGate>,
+    rx: oneshot::Receiver<()>,
+    acquired: bool,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if !self.acquired {
+            self.rx.close();
+            // Case B: `release()` already sent a permit between poll and drop.
+            // Pass ownership on so the gate never deadlocks.
+            if self.rx.try_recv().is_ok() {
+                self.gate.release();
+            }
+        }
+    }
+}
+
+impl PriorityGate {
+    fn release(&self) {
+        let mut state = crate::state::lock(&self.state);
+        while let Some(tx) = state
+            .interactive
+            .pop_front()
+            .or_else(|| state.background.pop_front())
+        {
+            if tx.send(()).is_ok() {
+                return;
+            }
+            // Case A: waiter was dropped before we sent; skip and wake next.
+        }
+        state.busy = false;
+    }
+
+    async fn acquire(self: &Arc<Self>, priority: Priority) -> PriorityPermit {
+        let rx = {
+            let mut state = crate::state::lock(&self.state);
+            if !state.busy {
+                state.busy = true;
+                return PriorityPermit {
+                    gate: Arc::clone(self),
+                };
+            }
+            let (tx, rx) = oneshot::channel();
+            match priority {
+                Priority::Interactive => state.interactive.push_back(tx),
+                Priority::Background => state.background.push_back(tx),
+            }
+            rx
+        };
+        let mut waiting = Waiting {
+            gate: Arc::clone(self),
+            rx,
+            acquired: false,
+        };
+        let _ = (&mut waiting.rx).await;
+        waiting.acquired = true;
+        PriorityPermit {
+            gate: Arc::clone(self),
+        }
+    }
+}
+
+#[derive(Default)]
 struct Host {
     started: VecDeque<Instant>,
     blocked_until: Option<Instant>,
     failures: u32,
     timeouts: u32,
     budget_logged: bool,
+    gate: Arc<PriorityGate>,
 }
 
 #[derive(Default)]
@@ -89,50 +201,99 @@ fn minutes(wait: Duration) -> u64 {
     wait.as_secs().div_ceil(60).max(1)
 }
 
+fn window_wait(
+    started: &VecDeque<Instant>,
+    now: Instant,
+    window: Duration,
+    limit: usize,
+) -> Option<Duration> {
+    let first = started
+        .iter()
+        .position(|t| now.duration_since(*t) < window)?;
+    if started.len() - first >= limit {
+        let wait = (started[first] + window).saturating_duration_since(now);
+        if !wait.is_zero() {
+            return Some(wait);
+        }
+    }
+    None
+}
+
+fn budget_wait(started: &VecDeque<Instant>, now: Instant) -> Option<Duration> {
+    let hourly = window_wait(started, now, WINDOW, MAX_CONNECTS_PER_WINDOW);
+    let burst = window_wait(started, now, BURST_WINDOW, MAX_CONNECTS_PER_BURST);
+    match (hourly, burst) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+fn check_ready(host: &mut Host, now: Instant, label: &str) -> AppResult<()> {
+    while host
+        .started
+        .front()
+        .is_some_and(|t| now.duration_since(*t) >= WINDOW)
+    {
+        host.started.pop_front();
+    }
+    if let Some(until) = host.blocked_until.filter(|u| *u > now) {
+        let wait = until - now;
+        return Err(if host.timeouts >= TIMEOUTS_BEFORE_WARNING {
+            AppError::HostUnresponsive { wait }
+        } else {
+            AppError::HostPaused {
+                host: label.to_string(),
+                minutes: minutes(wait),
+                wait,
+            }
+        });
+    }
+    if let Some(wait) = budget_wait(&host.started, now) {
+        if !host.budget_logged {
+            host.budget_logged = true;
+            crate::logging::log_note(
+                label,
+                crate::logging::Stage::Host,
+                "connection budget used up; pausing new connections",
+            );
+        }
+        return Err(AppError::HostPaused {
+            host: label.to_string(),
+            minutes: minutes(wait),
+            wait,
+        });
+    }
+    Ok(())
+}
+
 impl HostGuard {
+    fn gate(&self, key: &str) -> Arc<PriorityGate> {
+        Arc::clone(
+            &crate::state::lock(&self.hosts)
+                .entry(key.to_string())
+                .or_default()
+                .gate,
+        )
+    }
+
+    fn pace_delay(&self, key: &str, label: &str) -> AppResult<Option<Duration>> {
+        let now = Instant::now();
+        let mut hosts = crate::state::lock(&self.hosts);
+        let host = hosts.entry(key.to_string()).or_default();
+        check_ready(host, now, label)?;
+        Ok(host.started.back().and_then(|last| {
+            let elapsed = now.duration_since(*last);
+            (elapsed < CONNECT_PACE).then(|| CONNECT_PACE - elapsed)
+        }))
+    }
+
     /// Asks to open one connection to `key` (shown to the user as `label`).
     /// On success the attempt is counted against the budget.
     pub fn acquire(&self, key: &str, label: &str) -> AppResult<()> {
         let now = Instant::now();
         let mut hosts = crate::state::lock(&self.hosts);
         let host = hosts.entry(key.to_string()).or_default();
-        while host
-            .started
-            .front()
-            .is_some_and(|t| now.duration_since(*t) >= WINDOW)
-        {
-            host.started.pop_front();
-        }
-        if let Some(until) = host.blocked_until.filter(|u| *u > now) {
-            let wait = until - now;
-            return Err(if host.timeouts >= TIMEOUTS_BEFORE_WARNING {
-                AppError::HostUnresponsive { wait }
-            } else {
-                AppError::HostPaused {
-                    host: label.to_string(),
-                    minutes: minutes(wait),
-                    wait,
-                }
-            });
-        }
-        if host.started.len() >= MAX_CONNECTS_PER_WINDOW
-            && let Some(oldest) = host.started.front().copied()
-        {
-            let wait = (oldest + WINDOW).saturating_duration_since(now);
-            if !host.budget_logged {
-                host.budget_logged = true;
-                crate::logging::log_note(
-                    label,
-                    crate::logging::Stage::Host,
-                    "connection budget used up; pausing new connections",
-                );
-            }
-            return Err(AppError::HostPaused {
-                host: label.to_string(),
-                minutes: minutes(wait),
-                wait,
-            });
-        }
+        check_ready(host, now, label)?;
         host.budget_logged = false;
         host.started.push_back(now);
         // After a failure, this is the one probe; others wait for its result.
@@ -182,12 +343,7 @@ impl HostGuard {
         if let Some(until) = host.blocked_until.filter(|u| *u > now) {
             return Some(until - now);
         }
-        if host.started.len() >= MAX_CONNECTS_PER_WINDOW {
-            let oldest = host.started.front()?;
-            return Some((*oldest + WINDOW).saturating_duration_since(now))
-                .filter(|d| !d.is_zero());
-        }
-        None
+        budget_wait(&host.started, now)
     }
 
     /// The error to show for a failed attempt: after repeated timeouts it
@@ -205,13 +361,32 @@ impl HostGuard {
         }
     }
 
-    /// Runs `connect` as one counted attempt on `key`.
+    /// Runs `connect` as one counted interactive attempt on `key`.
     pub async fn run<T>(
         &self,
         key: &str,
         label: &str,
         connect: impl std::future::Future<Output = AppResult<T>>,
     ) -> AppResult<T> {
+        self.run_with_priority(key, label, Priority::Interactive, connect)
+            .await
+    }
+
+    /// Runs `connect` as one counted attempt on `key`, waiting at the per-host
+    /// priority gate so at most one handshake is in flight per host and
+    /// failures pause the host before queued waiters proceed.
+    pub async fn run_with_priority<T>(
+        &self,
+        key: &str,
+        label: &str,
+        priority: Priority,
+        connect: impl std::future::Future<Output = AppResult<T>>,
+    ) -> AppResult<T> {
+        let gate = self.gate(key);
+        let _permit = gate.acquire(priority).await;
+        if let Some(pace) = self.pace_delay(key, label)? {
+            tokio::time::sleep(pace).await;
+        }
         self.acquire(key, label)?;
         let result = connect.await;
         self.report(key, label, classify(&result));
@@ -278,11 +453,11 @@ mod tests {
             matches!(err, AppError::HostPaused { minutes: 1, .. }),
             "{err:?}"
         );
-        assert_eq!(err.retry_after(), Some(Duration::from_secs(60)));
+        assert_eq!(err.retry_after(), Some(BACKOFF[0]));
         // Another host is unaffected.
         assert!(server.connect(&guard, "5.6.7.8").await.is_ok());
         // After the pause one probe goes through and success resets everything.
-        advance(Duration::from_secs(61)).await;
+        advance(BACKOFF[0] + Duration::from_secs(1)).await;
         assert!(server.connect(&guard, "1.2.3.4").await.is_ok());
         assert!(server.connect(&guard, "1.2.3.4").await.is_ok());
         assert_eq!(guard.wait("1.2.3.4"), None);
@@ -305,7 +480,7 @@ mod tests {
         let guard = HostGuard::default();
         let server = Server::new(vec![no_answer()]);
         let _ = server.connect(&guard, "h").await;
-        advance(Duration::from_secs(61)).await;
+        advance(BACKOFF[0] + Duration::from_secs(1)).await;
         guard.acquire("h", "x").unwrap(); // the probe, still running
         assert!(matches!(
             guard.acquire("h", "x"),
@@ -314,21 +489,32 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn connect_timeouts_back_off_for_1_5_15_then_30_minutes() {
+    async fn connect_timeouts_back_off_exponentially_from_30s_to_15m() {
         let guard = HostGuard::default();
-        let server = Server::new((0..6).map(|_| no_answer()).collect());
+        let server = Server::new((0..8).map(|_| no_answer()).collect());
         let mut waits = Vec::new();
-        for _ in 0..5 {
+        for _ in 0..7 {
             let _ = server.connect(&guard, "h").await;
             let wait = guard.wait("h").unwrap();
-            waits.push(wait.as_secs() / 60);
+            waits.push(wait);
             // Just before the pause ends nothing is opened; right after, one probe is.
             advance(wait - Duration::from_secs(1)).await;
             assert!(guard.acquire("h", "x").is_err());
             advance(Duration::from_secs(1)).await;
         }
-        assert_eq!(waits, vec![1, 5, 15, 30, 30]);
-        assert_eq!(server.connects.get(), 5);
+        assert_eq!(
+            waits,
+            vec![
+                Duration::from_secs(30),
+                Duration::from_secs(60),
+                Duration::from_secs(2 * 60),
+                Duration::from_secs(4 * 60),
+                Duration::from_secs(8 * 60),
+                Duration::from_secs(15 * 60),
+                Duration::from_secs(15 * 60),
+            ]
+        );
+        assert_eq!(server.connects.get(), 7);
     }
 
     #[tokio::test(start_paused = true)]
@@ -384,12 +570,239 @@ mod tests {
         for _ in 0..MAX_CONNECTS_PER_WINDOW / 2 {
             guard.acquire("h", "x").unwrap(); // account A: watcher reconnects
             guard.acquire("h", "x").unwrap(); // account B
+            // Space pairs out so we test the hourly cap without tripping the 60 s burst cap.
+            advance(Duration::from_secs(16)).await;
         }
         assert!(matches!(
             guard.acquire("h", "x"),
             Err(AppError::HostPaused { .. })
         ));
         assert!(guard.acquire("other", "y").is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_burst_budget_caps_connections_per_minute_and_resumes_after_window() {
+        let guard = HostGuard::default();
+        for _ in 0..MAX_CONNECTS_PER_BURST {
+            guard.acquire("h", "x").unwrap();
+        }
+        let err = guard.acquire("h", "x").unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::HostPaused);
+        assert_eq!(err.retry_after(), Some(BURST_WINDOW));
+        assert_eq!(guard.wait("h"), Some(BURST_WINDOW));
+
+        advance(BURST_WINDOW - Duration::from_secs(1)).await;
+        assert!(matches!(
+            guard.acquire("h", "x"),
+            Err(AppError::HostPaused { .. })
+        ));
+        assert_eq!(guard.wait("h"), Some(Duration::from_secs(1)));
+
+        advance(Duration::from_secs(1)).await;
+        assert_eq!(guard.wait("h"), None);
+        guard.acquire("h", "x").unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn concurrent_connects_to_one_host_never_exceed_one_in_flight() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let guard = Arc::new(HostGuard::default());
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let completed = Arc::new(AtomicUsize::new(0));
+
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let guard = Arc::clone(&guard);
+            let in_flight = Arc::clone(&in_flight);
+            let peak = Arc::clone(&peak);
+            let completed = Arc::clone(&completed);
+            handles.push(tokio::spawn(async move {
+                guard
+                    .run("1.2.3.4", "mail.example.com", async {
+                        let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(current, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        in_flight.fetch_sub(1, Ordering::SeqCst);
+                        completed.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    })
+                    .await
+            }));
+        }
+
+        for h in handles {
+            h.await.unwrap().unwrap();
+        }
+        assert_eq!(peak.load(Ordering::SeqCst), 1);
+        assert_eq!(completed.load(Ordering::SeqCst), 8);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn blocked_host_counts_one_failure_for_eight_concurrent_connects() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let guard = Arc::new(HostGuard::default());
+        let reached = Arc::new(AtomicUsize::new(0));
+
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let guard = Arc::clone(&guard);
+            let reached = Arc::clone(&reached);
+            handles.push(tokio::spawn(async move {
+                guard
+                    .run("1.2.3.4", "mail.example.com", async {
+                        reached.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        no_answer()
+                    })
+                    .await
+            }));
+        }
+
+        let mut paused = 0usize;
+        let mut net_err = 0usize;
+        for h in handles {
+            match h.await.unwrap() {
+                Err(AppError::HostPaused { .. }) => paused += 1,
+                Err(AppError::Network(_)) => net_err += 1,
+                other => panic!("unexpected result: {other:?}"),
+            }
+        }
+        assert_eq!(reached.load(Ordering::SeqCst), 1);
+        assert_eq!(net_err, 1);
+        assert_eq!(paused, 7);
+        assert_eq!(crate::state::lock(&guard.hosts)["1.2.3.4"].timeouts, 1);
+        assert_eq!(crate::state::lock(&guard.hosts)["1.2.3.4"].failures, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn interactive_connect_is_served_before_queued_background_connects() {
+        let guard = Arc::new(HostGuard::default());
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let (hold_tx, hold_rx) = oneshot::channel::<()>();
+        let (entered_tx, entered_rx) = oneshot::channel::<()>();
+
+        let holder = {
+            let guard = Arc::clone(&guard);
+            let order = Arc::clone(&order);
+            tokio::spawn(async move {
+                guard
+                    .run_with_priority("h", "mail.example.com", Priority::Background, async {
+                        let _ = entered_tx.send(());
+                        let _ = hold_rx.await;
+                        order.lock().unwrap().push("holder");
+                        Ok(())
+                    })
+                    .await
+            })
+        };
+        entered_rx.await.unwrap();
+
+        let bg1 = {
+            let guard = Arc::clone(&guard);
+            let order = Arc::clone(&order);
+            tokio::spawn(async move {
+                guard
+                    .run_with_priority("h", "mail.example.com", Priority::Background, async {
+                        order.lock().unwrap().push("bg1");
+                        Ok(())
+                    })
+                    .await
+            })
+        };
+        tokio::task::yield_now().await;
+
+        let bg2 = {
+            let guard = Arc::clone(&guard);
+            let order = Arc::clone(&order);
+            tokio::spawn(async move {
+                guard
+                    .run_with_priority("h", "mail.example.com", Priority::Background, async {
+                        order.lock().unwrap().push("bg2");
+                        Ok(())
+                    })
+                    .await
+            })
+        };
+        tokio::task::yield_now().await;
+
+        let interactive = {
+            let guard = Arc::clone(&guard);
+            let order = Arc::clone(&order);
+            tokio::spawn(async move {
+                guard
+                    .run_with_priority("h", "mail.example.com", Priority::Interactive, async {
+                        order.lock().unwrap().push("interactive");
+                        Ok(())
+                    })
+                    .await
+            })
+        };
+        tokio::task::yield_now().await;
+
+        let _ = hold_tx.send(());
+        holder.await.unwrap().unwrap();
+        interactive.await.unwrap().unwrap();
+        bg1.await.unwrap().unwrap();
+        bg2.await.unwrap().unwrap();
+
+        assert_eq!(
+            *order.lock().unwrap(),
+            vec!["holder", "interactive", "bg1", "bg2"]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropped_waiters_case_a_and_b_never_deadlock_the_gate() {
+        let gate = Arc::new(PriorityGate::default());
+
+        // Case A: waiter is dropped before the holder releases.
+        let holder = gate.acquire(Priority::Interactive).await;
+        let waiter_a = tokio::spawn({
+            let gate = Arc::clone(&gate);
+            async move {
+                let _permit = gate.acquire(Priority::Background).await;
+            }
+        });
+        tokio::task::yield_now().await;
+        waiter_a.abort();
+        let _ = waiter_a.await;
+        drop(holder);
+
+        // Gate must still be acquirable.
+        let holder2 =
+            tokio::time::timeout(Duration::from_secs(1), gate.acquire(Priority::Interactive))
+                .await
+                .expect("gate deadlocked after Case A drop");
+
+        // Case B: holder releases (sending permit to waiter_b), then waiter_b
+        // is dropped BEFORE being polled again.
+        let mut waiter_b = Box::pin(gate.acquire(Priority::Interactive));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(waiter_b.as_mut().poll(&mut cx).is_pending());
+
+        // Queue waiter_c behind waiter_b so we verify baton handoff.
+        let mut waiter_c = Box::pin(gate.acquire(Priority::Background));
+        assert!(waiter_c.as_mut().poll(&mut cx).is_pending());
+
+        // Holder releases -> sends permit to waiter_b's oneshot.
+        drop(holder2);
+        // Drop waiter_b without polling it again!
+        drop(waiter_b);
+
+        // waiter_c must now immediately receive the permit.
+        let permit_c = tokio::time::timeout(Duration::from_secs(1), waiter_c)
+            .await
+            .expect("gate deadlocked after Case B drop");
+        drop(permit_c);
+
+        // And a fresh acquire succeeds with no stuck `busy` flag.
+        let _final_permit =
+            tokio::time::timeout(Duration::from_secs(1), gate.acquire(Priority::Background))
+                .await
+                .expect("gate busy flag leaked after Case B drop");
     }
 
     #[test]
