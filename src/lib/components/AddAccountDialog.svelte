@@ -14,13 +14,18 @@
   type PresetId = "gmail" | "icloud" | "yahoo" | "fastmail" | "custom";
   interface HelpStep {
     textKey: MessageKey;
-    link?: { labelKey: MessageKey; url: string };
+  }
+  interface HelpPrerequisite {
+    textKey: MessageKey;
+    linkLabelKey: MessageKey;
+    url: string;
   }
   /** How to get an app password: a plain explanation, the provider's page and the steps there. */
   interface AppPasswordHelp {
     /** Who issues the password: the company, not the mail service. */
     site: string;
     introKey: MessageKey;
+    prerequisite?: HelpPrerequisite;
     url: string;
     steps: HelpStep[];
   }
@@ -45,13 +50,15 @@
       appPassword: {
         introKey: "addAccount.appPassword.gmail.intro",
         site: "Google",
+        prerequisite: {
+          textKey: "addAccount.appPassword.gmail.prerequisite",
+          linkLabelKey: "addAccount.appPassword.gmail.twoStepLink",
+          url: "https://myaccount.google.com/signinoptions/twosv",
+        },
         url: "https://myaccount.google.com/apppasswords",
         steps: [
           { textKey: "addAccount.appPassword.gmail.step1" },
-          {
-            textKey: "addAccount.appPassword.gmail.step2",
-            link: { labelKey: "addAccount.appPassword.gmail.step2Link", url: "https://myaccount.google.com/signinoptions/twosv" },
-          },
+          { textKey: "addAccount.appPassword.gmail.step2" },
           { textKey: "addAccount.appPassword.gmail.step3" },
           { textKey: "addAccount.appPassword.gmail.step4" },
         ],
@@ -515,6 +522,15 @@
           </span>
           {#if preset.appPassword}
             {@const help = preset.appPassword}
+            {#if help.prerequisite}
+              {@const prereq = help.prerequisite}
+              <p class="hint prerequisite">
+                {t(prereq.textKey)}
+                <button type="button" class="linklike" onclick={() => void openExternal(prereq.url)}>
+                  {t(prereq.linkLabelKey)}
+                </button>
+              </p>
+            {/if}
             <button type="button" class="linklike help-link" onclick={() => void openExternal(help.url)}>
               {t("addAccount.appPasswordLink", { site: help.site })}
             </button>
@@ -522,13 +538,7 @@
               <summary>{t("addAccount.appPasswordHow")}</summary>
               <ol>
                 {#each help.steps as step, i (i)}
-                  <li>
-                    {t(step.textKey)}
-                    {#if step.link}
-                      {@const link = step.link}
-                      <button type="button" class="linklike" onclick={() => void openExternal(link.url)}>{t(link.labelKey)}</button>
-                    {/if}
-                  </li>
+                  <li>{t(step.textKey)}</li>
                 {/each}
               </ol>
             </details>
@@ -741,6 +751,9 @@
     text-decoration: underline;
     cursor: pointer;
     font: inherit;
+  }
+  .prerequisite {
+    margin: 0;
   }
   .help-link {
     align-self: flex-start;
