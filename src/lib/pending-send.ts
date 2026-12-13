@@ -84,12 +84,6 @@ export function startPendingSend(input: PendingSendInput): PendingSend | null {
     return source;
   });
 
-  const release = () => {
-    ended = true;
-    claim?.release();
-    claim = null;
-  };
-
   const undo = createUndoSend<() => Promise<void>>((run) => run(), UNDO_SEND_MS);
   const toast = showUndoSendToast(() => undo.cancel());
   const result = undo
@@ -104,46 +98,43 @@ export function startPendingSend(input: PendingSendInput): PendingSend | null {
     });
 
   // Undo, or a failure, brings the message back once its final draft is known.
-  // Keep the draft claimed and the quit guard busy until reopen has placed the message back in the composer.
-  const reopen = (uncertain: boolean) => settled
-    .then((source) => {
-      release();
-      const inline = input.inline ?? false;
-      mail.restoreUnsent({
-        draft: { ...input.draft, forward: source.forward, resume: null },
-        handoff: {
-          ...input.restore,
-          html: input.body.html,
-          identityId: input.identityId,
-          files: source.files,
-          forwarded: source.forwarded,
-          saved: source.saved,
-          savedKey: null,
-          imagesBlocked: false,
-          ...(source.stale ? { attachmentsStale: true } : {}),
-          ...(uncertain ? { uncertain } : {}),
-        },
-        inline,
-        hostRef: input.hostRef ?? (inline ? (input.draft.source ?? source.forward?.ref ?? null) : null),
-      });
-    })
+  const reopen = (uncertain: boolean) => settled.then((source) => {
+    const inline = input.inline ?? false;
+    mail.restoreUnsent({
+      draft: { ...input.draft, forward: source.forward, resume: null },
+      handoff: {
+        ...input.restore,
+        html: input.body.html,
+        identityId: input.identityId,
+        files: source.files,
+        forwarded: source.forwarded,
+        saved: source.saved,
+        savedKey: null,
+        imagesBlocked: false,
+        ...(source.stale ? { attachmentsStale: true } : {}),
+        ...(uncertain ? { uncertain } : {}),
+      },
+      inline,
+      hostRef: input.hostRef ?? (inline ? (input.draft.source ?? source.forward?.ref ?? null) : null),
+    });
+  });
+
+  // Ownership (quit guard + draft claim) lasts until the outcome is fully handled: delivered, or reopened after settle.
+  const settledOutcome = result
+    .then(
+      (outcome) => (outcome === "cancelled" ? reopen(false) : undefined),
+      (e: unknown) => {
+        toasts.error(t("send.failedReopened", { reason: userMessage(e) }));
+        return reopen(!(e instanceof SendNotStarted));
+      },
+    )
     .finally(() => {
-      release();
+      ended = true;
+      claim?.release();
+      claim = null;
       live.delete(entry);
     });
-  void result.then(
-    (outcome) => {
-      if (outcome === "cancelled") void reopen(false);
-      else {
-        release();
-        live.delete(entry);
-      }
-    },
-    (e: unknown) => {
-      toasts.error(t("send.failedReopened", { reason: userMessage(e) }));
-      void reopen(!(e instanceof SendNotStarted));
-    },
-  );
+  void settledOutcome;
   return { result, cancel: () => undo.cancel() };
 }
 

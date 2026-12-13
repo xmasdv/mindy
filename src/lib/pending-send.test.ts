@@ -325,11 +325,14 @@ describe("a draft whose send is pending", () => {
     await vi.advanceTimersByTimeAsync(0);
 
     // Pill is dismissed immediately, but quit and draft resume must stay blocked until reopen finishes.
+    const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(new Error("not reached"));
     expect(toasts.items.some((t) => t.pill)).toBe(false);
     expect(mail.composer.draft).toBeNull();
     expect(isSendBusy()).toBe(true);
     expect(beginClosing()).toBe(false);
     expect(isSendPending(saved)).toBe(true);
+    await mail.resumeDraft(saved);
+    expect(getDraft).not.toHaveBeenCalled();
 
     // Once the in-flight autosave settles, the composer reopens and both guards release.
     const nextSaved = draftRef(8);
@@ -337,6 +340,34 @@ describe("a draft whose send is pending", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
     expect(takeHandoff()).toMatchObject({ saved: nextSaved });
+    expect(isSendBusy()).toBe(false);
+    expect(isSendPending(saved)).toBe(false);
+    expect(isSendPending(nextSaved)).toBe(false);
+    expect(beginClosing()).toBe(true);
+    endClosing();
+  });
+
+  it("holds isSendBusy and draft claim on a failed send with a pending source until reopen finishes", async () => {
+    const saved = draftRef(11);
+    let resolveSource!: (s: SendSource) => void;
+    const pendingSource = new Promise<SendSource>((r) => { resolveSource = r; });
+    send.mockRejectedValue(new Error("smtp down"));
+    const pending = begin(input({ saved, source: pendingSource }));
+    const failed = expect(pending.result).rejects.toThrow("smtp down");
+
+    // Undo window elapses while source is still pending: send waits on source, guards remain held.
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
+    expect(isSendBusy()).toBe(true);
+    expect(isSendPending(saved)).toBe(true);
+    expect(beginClosing()).toBe(false);
+
+    // Source settles -> send rejects -> reopen restores the message -> guards release.
+    const nextSaved = draftRef(12);
+    resolveSource(source(nextSaved));
+    await failed;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
+    expect(takeHandoff()).toMatchObject({ saved: nextSaved, uncertain: true });
     expect(isSendBusy()).toBe(false);
     expect(isSendPending(saved)).toBe(false);
     expect(isSendPending(nextSaved)).toBe(false);

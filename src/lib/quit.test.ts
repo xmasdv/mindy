@@ -89,6 +89,7 @@ describe("quit with pending sends", () => {
     expect(send).toHaveBeenCalledTimes(1);
     finish();
     await pending.result;
+    await vi.advanceTimersByTimeAsync(0);
     await finishAndQuit();
     expect(core.invoke).toHaveBeenCalledWith("quit_app");
   });
