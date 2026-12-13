@@ -217,6 +217,7 @@ pub fn run() {
             commands::accounts::add_google_account,
             commands::accounts::add_microsoft_account,
             commands::accounts::update_account,
+            commands::accounts::retry_account,
             commands::accounts::reorder_accounts,
             commands::accounts::remove_account,
             commands::accounts::set_check_interval,

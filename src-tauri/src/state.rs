@@ -51,10 +51,13 @@ pub struct AppState {
     /// what judging a message's folder (Junk or not) reads instead of asking the
     /// server again. Dropped whenever the folders or the mapping may change.
     folders: std::sync::Mutex<HashMap<String, Arc<Vec<Folder>>>>,
-    /// Accounts whose credentials were rejected (IMAP or SMTP). Background
-    /// connects (watchers, folder status) fail fast with `AppError::Auth`
-    /// without touching the network until an interactive attempt succeeds or
-    /// the account is updated/removed.
+    /// Accounts whose credentials were rejected (IMAP or SMTP). All automatic
+    /// and session paths (`run`, `connect_for`, `connect_with_priority`,
+    /// `smtp_attempt`) fail fast with `AppError::Auth` without touching DNS,
+    /// `HostGuard`, or the network — including unified refreshes and opening
+    /// the account's own folder. Only explicit user actions lift the pause:
+    /// `update_account`, `remove_account`, `retry_account`, or a manual
+    /// watcher retry.
     auth_paused: std::sync::Mutex<HashSet<String>>,
 }
 
@@ -373,7 +376,14 @@ impl AppState {
                 Some(p) => Credential::Password(p.clone()),
                 None => self.credential(&old).await?,
             };
-            verify(old.clone(), updated.clone(), credential).await?;
+            let was_paused = self.is_auth_paused(&old.id);
+            self.clear_auth_paused(&old.id);
+            if let Err(e) = verify(old.clone(), updated.clone(), credential).await {
+                if was_paused {
+                    self.mark_auth_paused(&old.id);
+                }
+                return Err(e);
+            }
         }
 
         // Commit. The new secret is written under the next credential version
@@ -635,8 +645,30 @@ impl AppState {
         self.connect_for(account, Priority::Interactive).await
     }
 
+    /// Explicitly lifts an account's auth pause and runs ONE interactive
+    /// sign-in probe. If the attempt fails (with `AppError::Auth` or any other
+    /// error while previously paused), `auth_paused` is immediately re-armed so
+    /// subsequent automatic calls make zero network attempts.
+    pub async fn retry_account(&self, account_id: &str) -> AppResult<()> {
+        let account = self.account(account_id).await?;
+        let was_paused = self.is_auth_paused(&account.id);
+        self.clear_auth_paused(&account.id);
+        match self.connect_interactive(&account).await {
+            Ok(session) => {
+                self.cache_session(&account.id, session).await;
+                Ok(())
+            }
+            Err(e) => {
+                if was_paused {
+                    self.mark_auth_paused(&account.id);
+                }
+                Err(e)
+            }
+        }
+    }
+
     async fn connect_for(&self, account: &Account, priority: Priority) -> AppResult<ImapSession> {
-        if priority == Priority::Background && self.is_auth_paused(&account.id) {
+        if self.is_auth_paused(&account.id) {
             return Err(auth_paused_error());
         }
         let credential = match self.credential(account).await {
@@ -679,6 +711,9 @@ impl AppState {
         account: &Account,
         attempt: impl std::future::Future<Output = AppResult<T>>,
     ) -> AppResult<T> {
+        if self.is_auth_paused(&account.id) {
+            return Err(auth_paused_error());
+        }
         let host = account.smtp.host.trim();
         let key = format!("smtp:{}", Self::host_key(host, account.smtp.port).await);
         let result = self.guard.run(&key, host, attempt).await;
@@ -709,7 +744,7 @@ impl AppState {
         credential: &Credential,
         priority: Priority,
     ) -> AppResult<ImapSession> {
-        if priority == Priority::Background && self.is_auth_paused(&account.id) {
+        if self.is_auth_paused(&account.id) {
             return Err(auth_paused_error());
         }
         let key = Self::host_key(&account.imap.host, account.imap.port).await;
@@ -837,7 +872,7 @@ impl AppState {
         F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
     {
         let account = self.account(account_id).await?;
-        if priority == Priority::Background && self.is_auth_paused(&account.id) {
+        if self.is_auth_paused(&account.id) {
             return Err(auth_paused_error());
         }
         let slot = self.slot(account_id);
@@ -1804,9 +1839,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn auth_pause_halts_background_connects_until_cleared_or_updated() {
+    async fn auth_pause_halts_all_automatic_connects_until_retry_or_update() {
         let dir = TempDir::new();
-        let (state, _) = state(&dir);
+        let (state, memory) = state(&dir);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let accepted = Arc::new(AtomicUsize::new(0));
@@ -1824,7 +1859,7 @@ mod tests {
         acc.smtp.port = port;
         state.add_account(acc.clone(), "secret").await.unwrap();
 
-        // SMTP auth rejection pauses the account across IMAP background work too.
+        // SMTP auth rejection pauses the account across all IMAP and SMTP paths.
         let smtp_err = state
             .smtp_attempt(&acc, async {
                 Err::<(), _>(AppError::Auth("bad password".into()))
@@ -1834,7 +1869,17 @@ mod tests {
         assert!(matches!(smtp_err, AppError::Auth(_)));
         assert!(state.is_auth_paused("a1"));
 
-        // Watcher connect and background folder_status fail fast without any network attempt.
+        // 10 automatic `with_session_for` calls (simulating unified inbox / mailChanged
+        // refreshes), plus watcher `connect`, `with_background_session` (`folder_status`),
+        // and `smtp_attempt` all fail fast with zero network attempts.
+        for _ in 0..10 {
+            assert!(matches!(
+                state
+                    .with_session_for("a1", Duration::from_secs(5), |_| Box::pin(async { Ok(()) }))
+                    .await,
+                Err(AppError::Auth(_))
+            ));
+        }
         assert!(matches!(state.connect(&acc).await, Err(AppError::Auth(_))));
         assert!(matches!(
             state
@@ -1842,41 +1887,93 @@ mod tests {
                 .await,
             Err(AppError::Auth(_))
         ));
+        assert!(matches!(
+            state.smtp_attempt(&acc, async { Ok(()) }).await,
+            Err(AppError::Auth(_))
+        ));
         tokio::task::yield_now().await;
         assert_eq!(
             accepted.load(Ordering::SeqCst),
             0,
-            "background work must not open a TCP connection while auth-paused"
+            "automatic and session paths must not open a TCP connection while auth-paused"
         );
         assert_eq!(state.guard.wait("127.0.0.1"), None);
 
-        // Clearing auth_paused (or updating the account) allows background work again.
-        state.clear_auth_paused("a1");
-        assert!(!state.is_auth_paused("a1"));
+        // Explicit `retry_account` makes exactly ONE probe attempt and immediately re-arms
+        // `auth_paused` when it fails, so 10 more `with_session_for` calls make 0 attempts.
+        assert!(state.retry_account("a1").await.is_err());
+        tokio::task::yield_now().await;
+        assert_eq!(
+            accepted.load(Ordering::SeqCst),
+            1,
+            "retry_account must make exactly one connect attempt"
+        );
+        assert!(
+            state.is_auth_paused("a1"),
+            "failed retry_account must immediately re-arm auth_paused"
+        );
+        for _ in 0..10 {
+            assert!(matches!(
+                state
+                    .with_session_for("a1", Duration::from_secs(5), |_| Box::pin(async { Ok(()) }))
+                    .await,
+                Err(AppError::Auth(_))
+            ));
+        }
+        tokio::task::yield_now().await;
+        assert_eq!(
+            accepted.load(Ordering::SeqCst),
+            1,
+            "subsequent automatic refreshes must still make 0 additional attempts"
+        );
 
-        // Updating the account also clears an active auth pause.
-        state.mark_auth_paused("a1");
+        // Explicit `retry_account` failing with `AppError::Auth` (rejected/missing credential)
+        // also re-arms `auth_paused` and blocks subsequent automatic calls.
+        memory.delete("a1").unwrap();
+        assert!(matches!(
+            state.retry_account("a1").await,
+            Err(AppError::Auth(_))
+        ));
         assert!(state.is_auth_paused("a1"));
-        let update = AccountUpdate {
+        for _ in 0..10 {
+            assert!(matches!(
+                state
+                    .with_session_for("a1", Duration::from_secs(5), |_| Box::pin(async { Ok(()) }))
+                    .await,
+                Err(AppError::Auth(_))
+            ));
+        }
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+        memory.set("a1", "secret").unwrap();
+
+        // Updating the account with a failing verification keeps `auth_paused` armed.
+        let mut pw_edit = AccountUpdate {
             id: "a1".into(),
             display_name: "Ana Updated".into(),
             username: acc.username.clone(),
-            password: None,
+            password: Some("still-wrong".into()),
             imap: acc.imap.clone(),
             smtp: acc.smtp.clone(),
         };
+        assert!(matches!(
+            state
+                .update_account(pw_edit.clone(), |_, _, _| async {
+                    Err(AppError::Auth("rejected".into()))
+                })
+                .await,
+            Err(AppError::Auth(_))
+        ));
+        assert!(state.is_auth_paused("a1"));
+
+        // Updating the account with a passing verification lifts `auth_paused`.
+        pw_edit.password = Some("fixed-password".into());
         state
-            .update_account(update, |_, _, _| async { Ok(()) })
+            .update_account(pw_edit, |_, _, _| async { Ok(()) })
             .await
             .unwrap();
         assert!(!state.is_auth_paused("a1"));
 
-        // A successful SMTP attempt also clears auth_paused.
-        state.mark_auth_paused("a1");
-        state.smtp_attempt(&acc, async { Ok(()) }).await.unwrap();
-        assert!(!state.is_auth_paused("a1"));
-
-        // Removing the account clears auth_paused too.
+        // Removing the account clears `auth_paused` too.
         state.mark_auth_paused("a1");
         state.remove_account("a1").await.unwrap();
         assert!(!state.is_auth_paused("a1"));

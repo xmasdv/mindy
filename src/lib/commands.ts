@@ -12,6 +12,7 @@ export const API_COMMANDS = [
   "add_google_account",
   "add_microsoft_account",
   "update_account",
+  "retry_account",
   "reorder_accounts",
   "remove_account",
   "set_check_interval",

@@ -647,6 +647,7 @@ async fn run(
                 let session = bounded(TIMING.op, "connect", async {
                     let state = app.state::<AppState>();
                     if interactive {
+                        state.clear_auth_paused(&account.id);
                         state.connect_interactive(&account).await
                     } else {
                         state.connect(&account).await
