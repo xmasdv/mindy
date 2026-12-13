@@ -3,8 +3,9 @@ import { api } from "./api";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { mockInvoke } from "./mock";
-import { refOf, type Account, type CachedPage, type MessagePage, type ServerRow, type UnifiedPage } from "./types";
+import { refOf, type Account, type CachedPage, type Folder, type MessagePage, type ServerRow, type UnifiedPage } from "./types";
 import { cachedRow, live, select, detailOf, keysOf, ref, resetStore, typedError, uidOfRow } from "./test-support";
+import { expandAndOpenInbox, mailChanged } from "./mail/accounts";
 import { replaceRows } from "./mail/list";
 import { rowAccountId, rowFolderName } from "./mail/rows";
 import type { ListRow } from "./types";
@@ -444,5 +445,65 @@ describe("browser preview header index", () => {
     expect(await mockInvoke("get_header_cache_enabled", {})).toBe(false);
     await mockInvoke("set_header_cache_enabled", { enabled: true });
     expect(await mockInvoke("clear_header_cache", {})).toBeNull();
+  });
+});
+
+describe("startup cache and navigation races", () => {
+  const unifiedPage = (messages: UnifiedPage["messages"]): UnifiedPage => ({ messages, cursor: null, failures: [], total: messages.length });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    resetStore(mail);
+    vi.spyOn(api, "folderStatus").mockResolvedValue([]);
+    mail.accounts.items = [account("a"), account("b")];
+  });
+
+  it("mailChanged does not cancel an in-flight initial cached load while the list is still empty", async () => {
+    vi.useFakeTimers();
+    try {
+      const cached = deferred<CachedPage | null>();
+      const server = deferred<UnifiedPage>();
+      vi.spyOn(api, "cachedMessages").mockImplementation((id) =>
+        id === "a" ? cached.promise : Promise.resolve(null),
+      );
+      const list = vi.spyOn(api, "listUnifiedInbox").mockReturnValue(server.promise);
+
+      const opening = mail.selectUnified("all");
+      expect(mail.list.listLoading).toBe(true);
+      expect(mail.list.messages).toHaveLength(0);
+
+      mailChanged(mail, "a", "INBOX");
+      await vi.advanceTimersByTimeAsync(350);
+
+      expect(list).toHaveBeenCalledTimes(1);
+
+      cached.resolve(cachedPage([row(1, { subject: "cached-row" })]));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mail.list.messages.map((m) => m.subject)).toEqual(["cached-row"]);
+
+      server.resolve(unifiedPage([{ ...row(2, { subject: "live-row" }), accountId: "a", folder: "INBOX", uidValidity: 1 }]));
+      await opening;
+      expect(mail.list.messages.map((m) => m.subject)).toEqual(["live-row"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("expandAndOpenInbox does not overwrite a navigation made while folders were loading", async () => {
+    const folders = deferred<Folder[]>();
+    vi.spyOn(api, "listFolders").mockReturnValue(folders.promise);
+    vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+    vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(unifiedPage([]));
+    const listMessages = vi.spyOn(api, "listMessages").mockResolvedValue(serverPage([row(1)]));
+
+    const expanding = expandAndOpenInbox(mail, "a");
+    await mail.selectUnified("all");
+
+    folders.resolve([{ path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true }]);
+    await expanding;
+
+    expect(mail.list.unified).toBe(true);
+    expect(mail.list.current).toBeNull();
+    expect(listMessages).not.toHaveBeenCalled();
   });
 });
