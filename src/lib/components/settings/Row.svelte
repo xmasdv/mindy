@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   // One settings row: label + help on the left, control on the right. Pass `for` to make the
-  // whole row activate a control (switch) via a wrapping label.
-  let { label, hint, interactive = false, children }: { label: string; hint?: string | Snippet; interactive?: boolean; children: Snippet } = $props();
+  // whole row activate a control (switch) via a wrapping label. `stacked` puts a wide control
+  // (the theme cards) under the text instead of squeezing the text into a narrow column.
+  let { label, hint, interactive = false, stacked = false, children }: { label: string; hint?: string | Snippet; interactive?: boolean; stacked?: boolean; children: Snippet } = $props();
 </script>
 
 {#snippet help()}
@@ -15,7 +16,7 @@
     <span class="scontrol">{@render children()}</span>
   </label>
 {:else}
-  <div class="srow">
+  <div class={["srow", stacked && "stacked"]}>
     <span class="stext"><span class="slabel">{label}</span>{@render help()}</span>
     <span class="scontrol">{@render children()}</span>
   </div>
@@ -24,10 +25,23 @@
 <style>
   .srow {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-4);
     padding: var(--space-3) var(--space-4);
+  }
+  /* Text keeps at least 12rem; when a wide control would squeeze it, the control drops under the text, right-aligned. */
+  .srow:not(.stacked) > .stext {
+    flex: 1 1 12rem;
+  }
+  .srow:not(.stacked) > .scontrol {
+    margin-inline-start: auto;
+  }
+  .srow.stacked {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-3);
   }
   .srow.click {
     cursor: pointer;
@@ -50,10 +64,5 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-  }
-  @media (max-width: 640px) {
-    .srow {
-      flex-wrap: wrap;
-    }
   }
 </style>

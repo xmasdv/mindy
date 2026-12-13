@@ -116,11 +116,11 @@ for (const theme of THEMES) {
         .evaluate((el) => getComputedStyle(el).backgroundColor);
       expect(controlsBg).toBe("rgba(0, 0, 0, 0)");
 
-      // Reader toolbar leaves 146px end padding so actions stay clear of the window controls.
+      // Reader toolbar leaves 128px end padding so actions stay clear of the window controls.
       const toolbarPad = await page
         .locator(".reader > .toolbar:not([hidden])")
         .evaluate((el) => getComputedStyle(el).paddingInlineEnd);
-      expect(toolbarPad).toBe("146px");
+      expect(toolbarPad).toBe("128px");
 
       await expect(page).toHaveScreenshot(`inbox-reader-${theme.name}.png`);
     });
@@ -137,7 +137,7 @@ for (const theme of THEMES) {
       const cmdSlotPad = await page
         .locator(".reader > .toolbar.cmd-slot")
         .evaluate((el) => getComputedStyle(el).paddingInlineEnd);
-      expect(cmdSlotPad).toBe("146px");
+      expect(cmdSlotPad).toBe("128px");
 
       // Collapsed original quote enforces a real 3-line clamp.
       const clampMetrics = await page.locator(".orig .clamp").evaluate((el) => {

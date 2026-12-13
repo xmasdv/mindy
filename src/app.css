@@ -361,15 +361,16 @@
   --text-secondary: #525b6a;
   --text-disabled: #5f6878;
   --text-placeholder: #5f6878;
-  --text-link: #1d4ed8;
+  --text-link: #086b69;
 
   --border-subtle: #eff1f4;
   --border-default: #e2e5ea;
   --border-strong: #b8c0cc;
   --border-focus: #2563eb;
 
-  --action-primary: #2563eb;
-  --action-primary-hover: #1d4ed8;
+  /* Buttons, links and selection use the brand teal of the Light and Dark themes; focus rings stay blue, as in Light. */
+  --action-primary: var(--brand-teal-600);
+  --action-primary-hover: #086b69;
   --action-primary-text: #ffffff;
   --action-secondary: #ffffff;
   --action-secondary-hover: #f5f6f8;
@@ -377,8 +378,8 @@
 
   --selection-rest: #eef0f4;
   --selection-hover: #f5f6f8;
-  --selection-active: rgba(37, 99, 235, 0.14);
-  --selection-edge: #2563eb;
+  --selection-active: rgba(10, 127, 125, 0.14);
+  --selection-edge: var(--brand-teal-600);
   --selection-open: #eef0f4;
   --selection-open-hover: #e5e8ee;
 
@@ -391,7 +392,7 @@
   --nav-text-secondary: #525b6a;
   --nav-hover: rgba(24, 28, 36, 0.05);
   --nav-selected: #e4e7ec;
-  --nav-edge: #2563eb;
+  --nav-edge: var(--brand-teal-600);
   --nav-border: transparent;
   --nav-focus: #2563eb;
   --nav-badge: rgba(234, 88, 12, 0.15);
@@ -409,7 +410,7 @@
   --nav-selected-bg: #e4e7ec;
   --nav-selected-edge: transparent;
   --nav-selected-text: #181c24;
-  --nav-selected-icon: #2563eb;
+  --nav-selected-icon: var(--brand-teal-600);
   --nav-selected-badge: rgba(234, 88, 12, 0.18);
 }
 
