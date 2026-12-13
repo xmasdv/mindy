@@ -34,7 +34,10 @@ export interface PendingSendInput {
   identityId: string | null;
   /** The server draft known at Send; claimed synchronously so it cannot be opened or sent again meanwhile. */
   saved: DraftRef | null;
-  /** Resolves once the composer's last save (if one was in flight) has finished. Never rejects. */
+  /** Snapshot of local files and forwarded attachment chips at Send, used if settling an in-flight save rejects. */
+  files?: AttachmentFile[];
+  forwarded?: ForwardChip[];
+  /** Resolves once the composer's last save (if one was in flight) has finished. Rejections are caught here. */
   source: Promise<SendSource>;
   /** What the composer needs besides the source to come back exactly as it was (see compose-handoff.ts). */
   restore: Pick<ComposeHandoff, "signatureId" | "signatureTouched" | "showCcBcc">;
@@ -76,19 +79,33 @@ export function startPendingSend(input: PendingSendInput): PendingSend | null {
   live.add(entry);
   let ended = false;
   // A save in flight may have replaced the draft: the claim moves to the one the send will remove.
-  const settled = input.source.then((source) => {
-    if (!ended && !sameRef(source.saved, input.saved)) {
-      claim?.release();
-      claim = claimSend(source.saved);
-    }
-    return source;
-  });
+  // `settled` never rejects: a failed settle falls back to the snapshot taken at Send so reopen never loses the message.
+  const settled: Promise<SendSource & { settleFailed?: unknown }> = input.source.then(
+    (source) => {
+      if (!ended && !sameRef(source.saved, input.saved)) {
+        claim?.release();
+        claim = claimSend(source.saved);
+      }
+      return source;
+    },
+    (settleFailed: unknown) => ({
+      saved: input.saved,
+      forward: input.draft.forward,
+      files: input.files ?? [],
+      forwarded: input.forwarded ?? [],
+      stale: false,
+      settleFailed,
+    }),
+  );
 
   const undo = createUndoSend<() => Promise<void>>((run) => run(), UNDO_SEND_MS);
   const toast = showUndoSendToast(() => undo.cancel());
   const result = undo
     .start(async () => {
       const source = await settled;
+      if ("settleFailed" in source && source.settleFailed !== undefined) {
+        throw new SendNotStarted(userMessage(source.settleFailed));
+      }
       if (source.stale) throw new SendNotStarted(t("compose.error.attachmentsReadback"));
       if (!claim) throw new SendNotStarted(t("send.pending"));
       await mail.send(input.draft, input.recipients, contentOf(input, source), input.identityId, source.saved);
@@ -124,7 +141,8 @@ export function startPendingSend(input: PendingSendInput): PendingSend | null {
     .then(
       (outcome) => (outcome === "cancelled" ? reopen(false) : undefined),
       (e: unknown) => {
-        toasts.error(t("send.failedReopened", { reason: userMessage(e) }));
+        const reason = e instanceof SendNotStarted ? e.message : userMessage(e);
+        toasts.error(t("send.failedReopened", { reason }));
         return reopen(!(e instanceof SendNotStarted));
       },
     )

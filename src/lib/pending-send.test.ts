@@ -374,4 +374,52 @@ describe("a draft whose send is pending", () => {
     expect(beginClosing()).toBe(true);
     endClosing();
   });
+
+  it("reopens intact with error and sends nothing when input.source rejects", async () => {
+    const saved = draftRef(13);
+    const rejecting = Promise.reject(new Error("autosave boom"));
+    rejecting.catch(() => {});
+    const pending = begin(input({ saved, files, source: rejecting }));
+    const failed = expect(pending.result).rejects.toThrow();
+
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
+    await failed;
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(mail.composer.draft).toMatchObject({ to: "x@y.z", subject: "Re: Plan" });
+    const handoff = takeHandoff();
+    expect(handoff).toMatchObject({ html: "<p>ok</p>", saved, files });
+    expect(handoff?.uncertain).toBeUndefined();
+    expect(toasts.items.some((t) => t.kind === "error" && t.message.startsWith("Could not send the message:"))).toBe(true);
+    expect(isSendBusy()).toBe(false);
+    expect(isSendPending(saved)).toBe(false);
+    expect(beginClosing()).toBe(true);
+    endClosing();
+  });
+
+  it("reopens intact on Undo even when input.source rejects", async () => {
+    const saved = draftRef(14);
+    let rejectSource!: (err: unknown) => void;
+    const pendingSource = new Promise<SendSource>((_res, rej) => { rejectSource = rej; });
+    const pending = begin(input({ saved, files, source: pendingSource }));
+
+    expect(pending.cancel()).toBe(true);
+    expect(await pending.result).toBe("cancelled");
+    expect(isSendBusy()).toBe(true);
+    expect(isSendPending(saved)).toBe(true);
+
+    rejectSource(new Error("autosave boom"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(mail.composer.draft).toMatchObject({ to: "x@y.z", subject: "Re: Plan" });
+    const handoff = takeHandoff();
+    expect(handoff).toMatchObject({ html: "<p>ok</p>", saved, files });
+    expect(handoff?.uncertain).toBeUndefined();
+    expect(isSendBusy()).toBe(false);
+    expect(isSendPending(saved)).toBe(false);
+    expect(beginClosing()).toBe(true);
+    endClosing();
+  });
 });

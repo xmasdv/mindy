@@ -535,6 +535,8 @@ export class ComposeController {
       body: { html: editor.getHTML(), text: editor.getText() },
       identityId: this.identityState.selectedId || null,
       saved: this.binding.forAccount(this.draft.accountId),
+      files: $state.snapshot(this.files) as AttachmentFile[],
+      forwarded: $state.snapshot(this.forwarded) as ForwardChip[],
       source: this.settleSource(),
       restore: {
         signatureId: this.signatureId,
