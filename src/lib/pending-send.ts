@@ -84,6 +84,12 @@ export function startPendingSend(input: PendingSendInput): PendingSend | null {
     return source;
   });
 
+  const release = () => {
+    ended = true;
+    claim?.release();
+    claim = null;
+  };
+
   const undo = createUndoSend<() => Promise<void>>((run) => run(), UNDO_SEND_MS);
   const toast = showUndoSendToast(() => undo.cancel());
   const result = undo
@@ -94,36 +100,44 @@ export function startPendingSend(input: PendingSendInput): PendingSend | null {
       await mail.send(input.draft, input.recipients, contentOf(input, source), input.identityId, source.saved);
     })
     .finally(() => {
-      ended = true;
       toasts.dismiss(toast);
-      claim?.release();
-      live.delete(entry);
     });
 
   // Undo, or a failure, brings the message back once its final draft is known.
-  const reopen = (uncertain: boolean) => settled.then((source) => {
-    const inline = input.inline ?? false;
-    mail.restoreUnsent({
-      draft: { ...input.draft, forward: source.forward, resume: null },
-      handoff: {
-        ...input.restore,
-        html: input.body.html,
-        identityId: input.identityId,
-        files: source.files,
-        forwarded: source.forwarded,
-        saved: source.saved,
-        savedKey: null,
-        imagesBlocked: false,
-        ...(source.stale ? { attachmentsStale: true } : {}),
-        ...(uncertain ? { uncertain } : {}),
-      },
-      inline,
-      hostRef: input.hostRef ?? (inline ? (input.draft.source ?? source.forward?.ref ?? null) : null),
+  // Keep the draft claimed and the quit guard busy until reopen has placed the message back in the composer.
+  const reopen = (uncertain: boolean) => settled
+    .then((source) => {
+      release();
+      const inline = input.inline ?? false;
+      mail.restoreUnsent({
+        draft: { ...input.draft, forward: source.forward, resume: null },
+        handoff: {
+          ...input.restore,
+          html: input.body.html,
+          identityId: input.identityId,
+          files: source.files,
+          forwarded: source.forwarded,
+          saved: source.saved,
+          savedKey: null,
+          imagesBlocked: false,
+          ...(source.stale ? { attachmentsStale: true } : {}),
+          ...(uncertain ? { uncertain } : {}),
+        },
+        inline,
+        hostRef: input.hostRef ?? (inline ? (input.draft.source ?? source.forward?.ref ?? null) : null),
+      });
+    })
+    .finally(() => {
+      release();
+      live.delete(entry);
     });
-  });
   void result.then(
     (outcome) => {
       if (outcome === "cancelled") void reopen(false);
+      else {
+        release();
+        live.delete(entry);
+      }
     },
     (e: unknown) => {
       toasts.error(t("send.failedReopened", { reason: userMessage(e) }));

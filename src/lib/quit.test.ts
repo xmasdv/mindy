@@ -54,7 +54,11 @@ describe("quit with pending sends", () => {
     expect(core.invoke).not.toHaveBeenCalledWith("quit_app");
     pending.cancel();
     await pending.result;
+    // Still blocked while the in-flight save has not settled and reopened the message yet.
+    await finishAndQuit();
+    expect(core.invoke).not.toHaveBeenCalledWith("quit_app");
     finish({ saved: null, forward: null, files: [], forwarded: [], stale: false });
+    await vi.advanceTimersByTimeAsync(0);
     await finishAndQuit();
     expect(core.invoke).toHaveBeenCalledWith("quit_app");
   });

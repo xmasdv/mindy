@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { takeHandoff } from "./compose-handoff";
 import { emptyDraft } from "./format";
-import { startPendingSend, type PendingSendInput, type SendSource } from "./pending-send";
+import { beginClosing, endClosing, isSendBusy, startPendingSend, type PendingSendInput, type SendSource } from "./pending-send";
+import { isSendPending } from "./pending-registry";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { UNDO_SEND_MS } from "./undo-send";
@@ -221,9 +222,11 @@ describe("a draft whose send is pending", () => {
     expect(getDraft).not.toHaveBeenCalled();
     expect(mail.composer.draft).toBeNull();
     expect(toasts.items.some((t) => t.message === "This message is being sent.")).toBe(true);
-    // The draft the flush left is held too.
+    // The draft the flush left is held too until Undo finishes reopening the composer.
     pending.cancel();
     await pending.result;
+    await vi.advanceTimersByTimeAsync(0);
+    mail.closeCompose();
     await mail.resumeDraft(draftRef(4));
     expect(getDraft).toHaveBeenCalledTimes(1);
   });
@@ -308,5 +311,36 @@ describe("a draft whose send is pending", () => {
     expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
     expect(mail.composer.inline).toBe(false);
     expect(takeHandoff()).toMatchObject({ html: "<p>ok</p>" });
+  });
+
+  it("holds isSendBusy, quit guard, and draft claim after Undo until an in-flight autosave settles and reopens", async () => {
+    const saved = draftRef(7);
+    let resolveSource!: (s: SendSource) => void;
+    const pendingSource = new Promise<SendSource>((r) => { resolveSource = r; });
+    const send = begin(input({ saved, source: pendingSource }));
+
+    // Undo while the pre-existing autosave is still in flight.
+    expect(send.cancel()).toBe(true);
+    expect(await send.result).toBe("cancelled");
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Pill is dismissed immediately, but quit and draft resume must stay blocked until reopen finishes.
+    expect(toasts.items.some((t) => t.pill)).toBe(false);
+    expect(mail.composer.draft).toBeNull();
+    expect(isSendBusy()).toBe(true);
+    expect(beginClosing()).toBe(false);
+    expect(isSendPending(saved)).toBe(true);
+
+    // Once the in-flight autosave settles, the composer reopens and both guards release.
+    const nextSaved = draftRef(8);
+    resolveSource(source(nextSaved));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
+    expect(takeHandoff()).toMatchObject({ saved: nextSaved });
+    expect(isSendBusy()).toBe(false);
+    expect(isSendPending(saved)).toBe(false);
+    expect(isSendPending(nextSaved)).toBe(false);
+    expect(beginClosing()).toBe(true);
+    endClosing();
   });
 });
