@@ -110,7 +110,7 @@ describe("draft contents", () => {
   const message: MessageDetail = {
     ...ref, subject: "Plan", from: [], to: [{ name: "Bob", email: "bob@example.com" }],
     cc: [{ name: null, email: "c@example.com" }], replyTo: [], date: null, messageId: "m@x", references: ["r@x"],
-    html: "<p>Hi</p>", text: "Hi", remoteImages: "none",
+    html: "<p>Hi</p>", text: "Hi", remoteImages: "none", seen: true, flagged: false,
     attachments: [{ index: 0, filename: "a.pdf", contentType: "application/pdf", size: 10 }],
   };
   const detail: DraftDetail = { draft: ref, message, bcc: [{ name: null, email: "h@example.com" }], inReplyTo: "o@x", identityId: "alias-1" };

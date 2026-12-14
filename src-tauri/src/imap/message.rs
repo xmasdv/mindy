@@ -165,6 +165,8 @@ pub fn parse_message(
         text,
         attachments,
         remote_images,
+        seen: false,
+        flagged: false,
     })
 }
 

@@ -469,6 +469,8 @@ pub struct MessageDetail {
     pub text: String,
     pub attachments: Vec<AttachmentInfo>,
     pub remote_images: RemoteImages,
+    pub seen: bool,
+    pub flagged: bool,
 }
 
 /// A message to send.
