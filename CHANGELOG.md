@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14
+
+### Changed
+
+- **Progressive unified inbox:** All Inboxes loads each account independently so healthy accounts appear immediately without waiting up to 30 s for slow or unreachable servers, `Load more` skips already-exhausted accounts, and new-mail events refresh only the changed account (#190, #200).
+- **Cache-first startup & deferred watchers:** opening Mindy renders cached `INBOX` rows immediately without waiting on folder listing (including offline), removes the 60-folder boot `STATUS` burst in favor of lazy counts, and defers background watchers by 2 s while emitting the initial `INBOX` unread count on their own connection (#190, #199).
+- **Resilient IMAP connection model:** interval (`checkMinutes`) and non-IDLE watchers reuse the account's cached command session instead of opening extra connections, an RAII hard cap keeps open sockets per resolved server IP at `min(2 × accounts, 8)` with idle-session eviction, and periodic `NOOP` keepalives prevent server inactivity disconnects (#190, #203).
+- **Zero-lag webmail interactions:** clicking or deleting cached header-index rows with a valid `UIDVALIDITY` responds immediately (guarded by backend `stale_folder` rollback), multi-account deletes hide all rows and advance the reader immediately while running IMAP deletes in parallel, and the pointer drag threshold is raised to 12 px so rapid clicks are never swallowed (#202).
+
+### Fixed
+
+- Multi-selecting rows with Ctrl+Click or Shift+Click no longer shows an outer blue focus ring around the clicked row (#202).
+- Adding a Gmail account now shows the **2-Step Verification** prerequisite and direct setup link right above the app-password button instead of hiding them inside the collapsed help steps (#198).
+
 ## [1.1.2] - 2026-12-13
 
 ### Changed
@@ -297,7 +311,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.1.2...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/xmasdv/mindy/compare/v1.1.2...v1.2.0
 [1.1.2]: https://github.com/xmasdv/mindy/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/xmasdv/mindy/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/xmasdv/mindy/compare/v1.0.0...v1.1.0
