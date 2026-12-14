@@ -102,10 +102,13 @@ mod tests {
             .await
     }
 
+    /// Sets the one field an atom should turn on.
+    type SetFlag = fn(&mut Capabilities);
+
     #[tokio::test]
     async fn capabilities_parse_each_flag() {
         // Each atom sets exactly one field.
-        let cases: [(&str, fn(&mut Capabilities)); 10] = [
+        let cases: [(&str, SetFlag); 10] = [
             ("MOVE", |c: &mut Capabilities| c.move_cmd = true),
             ("UIDPLUS", |c: &mut Capabilities| c.uidplus = true),
             ("CONDSTORE", |c: &mut Capabilities| c.condstore = true),
