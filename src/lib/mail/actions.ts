@@ -11,14 +11,14 @@ import { deleteToastMessage, needsPermanentConfirm, resolveOutcome } from "../de
 import { deleteSummaryMessage } from "../list-actions";
 import { crossMoveProgressText, crossMoveSummaryText, emptyTally, tallyResults, targetLabel } from "../move-targets";
 import { spamToastMessage } from "../spam";
-import { RolePromptCancelled } from "../special-folders";
+import { missingRole, RolePromptCancelled } from "../special-folders";
 import type { AccountsStore } from "../stores/accounts.svelte";
 import type { ListStore } from "../stores/list.svelte";
 import type { ReaderStore } from "../stores/reader.svelte";
 import type { SelectionStore } from "../stores/selection.svelte";
 import type { UiStore } from "../stores/ui.svelte";
 import type { Folder, FlagName, ListRow, MessageRef, MoveResult, SpecialRole } from "../types";
-import { byNewest, groupRefs, isActionable, rowAccountId, type Group } from "./rows";
+import { byNewest, groupRefs, isActionable, rowAccountId, rowRef, type Group } from "./rows";
 
 /** What the message actions read and write: the list, the selection, the reader, and the account and folder flows they wait on. */
 export interface ActionsContext {
@@ -44,25 +44,27 @@ type Undo = () => void;
  * generation) have no identity to act on: the list is synced, which replaces them with live rows of the same
  * messages. Resolves true when every requested row is still listed and live; otherwise (a row vanished, or could not be synced) tells the user and nothing is touched.
  */
-export async function syncFirst(s: ActionsContext, keys: string[]): Promise<boolean> {
+export async function syncFirst(s: ActionsContext, keys: string[], allowCached = false): Promise<boolean> {
   const listed = () => keys.map((key) => s.list.find(key)).filter((m): m is ListRow => !!m);
+  const canAct = (m: ListRow) => (allowCached ? rowRef(m) !== null : isActionable(m));
   // Every requested row must still resolve: rows that vanished are never skipped silently.
-  const ready = () => listed().length === keys.length && listed().every(isActionable);
+  const ready = () => listed().length === keys.length && listed().every(canAct);
   if (ready()) return true;
-  if (!listed().every(isActionable)) await s.loadList();
+  if (!listed().every(canAct)) await s.loadList();
   if (ready()) return true;
   toasts.error(s.list.displayOnly ? t("mail.actions.syncFailed") : t("mail.actions.listChanged"));
   return false;
 }
 
-/** The refs of the rows (grouped by folder generation) once every row is live; null when it could not be made so. Vanished rows are skipped. */
-async function groupsOf(s: ActionsContext, keys: string[]): Promise<Group[] | null> {
+/** The refs of the rows (grouped by folder generation) once every row is live (or cached with uidValidity when `allowCached`); null when it could not be made so. Vanished rows are skipped. */
+async function groupsOf(s: ActionsContext, keys: string[], allowCached = false): Promise<Group[] | null> {
   const unique = [...new Set(keys)];
-  if (!(await syncFirst(s, unique))) return null;
+  if (!(await syncFirst(s, unique, allowCached))) return null;
   const entries: { key: string; ref: MessageRef }[] = [];
   for (const key of unique) {
     const row = s.list.find(key);
-    if (isActionable(row)) entries.push({ key, ref: row.ref });
+    const ref = allowCached ? rowRef(row) : isActionable(row) ? row.ref : null;
+    if (ref) entries.push({ key, ref });
   }
   return groupRefs(entries);
 }
@@ -110,6 +112,7 @@ function removeRows(s: ActionsContext, keys: string[]): { undo: Undo; openIndex:
   const removed: { message: ListRow; index: number; accountRev: number }[] = [];
   const gone = new Set(keys);
   const revision = s.list.listRevision;
+  const wasSorted = s.list.messages.every((m, idx) => idx === 0 || byNewest(s.list.messages[idx - 1], m) <= 0);
   let openIndex: number | null = null;
   for (const key of keys) {
     const i = s.list.messages.findIndex((m) => m.id === key);
@@ -157,7 +160,7 @@ function removeRows(s: ActionsContext, keys: string[]): { undo: Undo; openIndex:
         }
         restoredAny = true;
       }
-      if (restoredAny && s.list.unified && s.list.unifiedAccounts.size > 0) {
+      if (restoredAny && (wasSorted || (s.list.unified && s.list.unifiedAccounts.size > 0))) {
         s.list.messages.sort(byNewest);
       }
       // A failed move or delete keeps the user's selection on the rows that came back.
@@ -232,14 +235,14 @@ function askPermanent(s: ActionsContext, groups: Group[], inTrash: (g: Group) =>
  */
 export async function requestDelete(s: ActionsContext, rows: string[] | null = null) {
   const keys = rows ?? [...s.selection.selected];
-  const groups = await groupsOf(s, keys);
+  const groups = await groupsOf(s, keys, true);
   if (!groups?.length) return;
   // Inside the resolved Trash a delete is permanent: always ask first, even for one message.
   if (needsPermanentConfirm(groups.map((g) => s.folderRole(g.folder.accountId, g.folder.folder)))) {
     askPermanent(s, groups, (g) => s.folderRole(g.folder.accountId, g.folder.folder) === "trash");
     return;
   }
-  await deleteRows(s, keys);
+  await deleteGroups(s, groups, false);
 }
 
 export async function confirmDelete(s: ActionsContext) {
@@ -251,7 +254,7 @@ export async function confirmDelete(s: ActionsContext) {
 
 /** Deletes the given rows (moves to Trash, or deletes for good inside Trash after confirmation). */
 export async function deleteRows(s: ActionsContext, keys: string[], allowPermanent = false) {
-  const groups = await groupsOf(s, keys);
+  const groups = await groupsOf(s, keys, true);
   if (groups?.length) await deleteGroups(s, groups, allowPermanent);
 }
 
@@ -263,6 +266,8 @@ async function deleteGroups(s: ActionsContext, groups: Group[], allowPermanent: 
   let failed = 0;
   let permanentCount = 0;
   let cancelled = false;
+
+  const approved: { group: Group; inTrash: boolean }[] = [];
   for (const g of groups) {
     const { accountId, folder } = g.folder;
     // Deleting needs a Trash: ask before anything leaves the list. Inside Trash it deletes for good.
@@ -271,37 +276,107 @@ async function deleteGroups(s: ActionsContext, groups: Group[], allowPermanent: 
       cancelled = true;
       continue;
     }
-    const result = await optimistic(
-      s,
-      () => {
-        const removed = removeRows(s, g.keys);
-        moved.openIndex = removed.openIndex ?? moved.openIndex;
-        return removed.undo;
-      },
-      () => s.withRole(accountId, () => api.deleteMessages(g.refs, allowPermanent)),
-    );
-    if (result.ok) {
-      s.reader.dropDetails(g.refs);
-      void s.refreshStatus(accountId, [folder]);
-      deleted += g.refs.length;
-      // What the server really did decides the message, not where we thought the folder was.
-      if (resolveOutcome(result.value, inTrash) === "deleted") permanentCount += g.refs.length;
-      continue;
+    approved.push({ group: g, inTrash });
+  }
+
+  const startEpoch = s.list.viewEpoch;
+  const active = approved.map(({ group, inTrash }) => {
+    for (const key of group.keys) s.list.pendingDeletes.set(key, null);
+    const removed = removeRows(s, group.keys);
+    moved.openIndex = removed.openIndex ?? moved.openIndex;
+    return { group, inTrash, undo: removed.undo };
+  });
+
+  if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.list.find(wasOpen)) {
+    openNeighbour(s, moved.openIndex);
+  }
+
+  type ActiveEntry = (typeof active)[number];
+  const clearPending = (keys: string[]) => {
+    for (const key of keys) s.list.pendingDeletes.delete(key);
+  };
+  const rollbackEntry = ({ group, undo }: ActiveEntry) => {
+    const suppressed: ListRow[] = [];
+    for (const key of group.keys) {
+      const liveRow = s.list.pendingDeletes.get(key);
+      if (liveRow) suppressed.push(liveRow);
+      s.list.pendingDeletes.delete(key);
     }
-    const e = result.error;
+    if (suppressed.length && s.list.viewEpoch === startEpoch) {
+      for (const row of suppressed) {
+        if (s.list.messages.some((m) => m.id === row.id)) continue;
+        s.list.messages.push(row);
+        s.list.total += 1;
+        const state = s.list.unifiedAccounts.get(rowAccountId(row));
+        if (state && state.total !== null) state.total += 1;
+      }
+      s.list.messages.sort(byNewest);
+      return;
+    }
+    undo();
+  };
+  const onSuccess = ({ group, inTrash }: ActiveEntry, value: Awaited<ReturnType<typeof api.deleteMessages>>) => {
+    clearPending(group.keys);
+    if (group.keys.some((k) => s.list.find(k))) removeRows(s, group.keys);
+    const { accountId, folder } = group.folder;
+    s.reader.dropDetails(group.refs);
+    void s.refreshStatus(accountId, [folder]);
+    deleted += group.refs.length;
+    // What the server really did decides the message, not where we thought the folder was.
+    if (resolveOutcome(value, inTrash) === "deleted") permanentCount += group.refs.length;
+  };
+  const onError = (entry: ActiveEntry, e: unknown) => {
+    rollbackEntry(entry);
+    if (errorKind(e) === "stale_folder") void s.loadList();
     if (e instanceof RolePromptCancelled) {
       cancelled = true;
-      continue;
+      return;
     }
     // The server decided this would delete for good: nothing changed, ask the user.
     if (errorKind(e) === "confirm_permanent_delete") {
-      needConfirm.push(g);
+      needConfirm.push(entry.group);
+      return;
+    }
+    const { accountId, folder } = entry.group.folder;
+    failed += entry.group.refs.length;
+    toasts.error(t("mail.actions.deleteFailed", { folder, accountId, reason: userMessage(e) }));
+  };
+
+  const settled = await Promise.allSettled(
+    active.map(({ group }) => api.deleteMessages(group.refs, allowPermanent)),
+  );
+
+  const needRole: { entry: ActiveEntry; role: SpecialRole }[] = [];
+  for (let i = 0; i < active.length; i++) {
+    const entry = active[i];
+    const result = settled[i];
+    if (result.status === "fulfilled") {
+      onSuccess(entry, result.value);
       continue;
     }
-    failed += g.refs.length;
-    toasts.error(t("mail.actions.deleteFailed", { folder, accountId, reason: userMessage(e) }));
+    const role = missingRole(result.reason);
+    if (role) {
+      needRole.push({ entry, role });
+      continue;
+    }
+    onError(entry, result.reason);
   }
-  if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.list.find(wasOpen)) openNeighbour(s, moved.openIndex);
+
+  for (const { entry, role } of needRole) {
+    const chosen = await s.askForRole(entry.group.folder.accountId, role);
+    if (!chosen) {
+      rollbackEntry(entry);
+      cancelled = true;
+      continue;
+    }
+    try {
+      const value = await api.deleteMessages(entry.group.refs, allowPermanent);
+      onSuccess(entry, value);
+    } catch (e) {
+      onError(entry, e);
+    }
+  }
+
   if (needConfirm.length) askPermanent(s, needConfirm);
   if (cancelled) toasts.info(t("mail.actions.deleteCancelled"));
   if (deleted) {

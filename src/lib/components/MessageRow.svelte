@@ -40,11 +40,10 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -- keyboard is handled by the grid (aria-activedescendant); the row only adds pointer gestures -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_interactive_supports_focus -- keyboard is handled by the grid (aria-activedescendant); the row only adds pointer gestures -->
 <div
   id={domId(m.id)}
   role="row"
-  tabindex="-1"
   aria-rowindex={rowIndex}
   aria-selected={chosen}
   class={["row", compact && "compact", !m.seen && "unread", cursor && "cursor", open && "open"]}

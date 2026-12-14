@@ -3,7 +3,7 @@
 // (mail/drag.ts) and the reorderable lists of Settings (reorder.ts) share this press/threshold logic.
 
 /** Pixels the pointer must travel from where it went down before a press becomes a drag. */
-export const DRAG_THRESHOLD = 6;
+export const DRAG_THRESHOLD = 12;
 
 /** A pointer that went down and may turn into a drag. */
 export interface Press {

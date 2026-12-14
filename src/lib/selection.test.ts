@@ -102,11 +102,11 @@ describe("shared selection actions", () => {
   it("distinguishes clicks and drags and clears cancelled pointers", async () => {
     const move = vi.spyOn(mail, "moveSelected").mockResolvedValue();
     mail.beginPointerMove(k1, 1, 0, 0);
-    expect(mail.updatePointerMove(1, 3, 0)).toBe(false);
+    expect(mail.updatePointerMove(1, 8, 0)).toBe(false);
     await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
     expect(move).not.toHaveBeenCalled();
     mail.beginPointerMove(k1, 2, 0, 0);
-    expect(mail.updatePointerMove(2, 10, 0)).toBe(true);
+    expect(mail.updatePointerMove(2, 20, 0)).toBe(true);
     expect(mail.ui.dragRows).toEqual([k1]);
     mail.cancelPointerMove(2);
     expect(mail.ui.dragRows).toEqual([]);
@@ -119,19 +119,19 @@ describe("shared selection actions", () => {
     mail.accounts.folders = { ...mail.accounts.folders, b: [{ path: "NoSelect", name: "NoSelect", delimiter: "/", role: null, selectable: false }] };
     for (const target of [null, { accountId: "b", folder: "NoSelect" }, { accountId: "c", folder: "Target" }, { accountId: "a", folder: "Missing" }]) {
       mail.beginPointerMove(k1, 1, 0, 0);
-      mail.updatePointerMove(1, 10, 0);
+      mail.updatePointerMove(1, 20, 0);
       await mail.endPointerMove(1, target);
     }
     expect(move).not.toHaveBeenCalled();
     select(mail, [k1, k2]);
     mail.beginPointerMove(k1, 1, 0, 0);
-    mail.updatePointerMove(1, 10, 0);
+    mail.updatePointerMove(1, 20, 0);
     await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
     expect(move).toHaveBeenCalledExactlyOnceWith("a", "Target", [k1, k2]);
     move.mockClear();
     select(mail, [k1]);
     mail.beginPointerMove(k1, 1, 0, 0);
-    mail.updatePointerMove(1, 10, 0);
+    mail.updatePointerMove(1, 20, 0);
     await mail.endPointerMove(1, { accountId: "a", folder: "Target" });
     expect(move).toHaveBeenCalledExactlyOnceWith("a", "Target", [k1]);
     expect(mail.ui.dragRows).toEqual([]);
