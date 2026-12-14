@@ -2161,6 +2161,57 @@ mod bound_tests {
             Some("EXAMINE \"INBOX\"")
         );
     }
+
+    #[tokio::test]
+    async fn capabilities_read_once_per_connection_across_operations() {
+        let (results, commands) = scripted_connected(7, 10, |mut s, caps| async move {
+            let moved =
+                move_messages(&mut s, &caps, &folder(7), &[5], "Trash", MovePolicy::Any).await;
+            let listed = list_folders(&mut s, &caps).await;
+            let slice = list_slice(&mut s, &caps, "INBOX", 0, 10, None, &Judge::default()).await;
+            ((moved, listed, slice), s)
+        })
+        .await;
+        let (moved, listed, slice) = results;
+        assert!(moved.is_ok());
+        assert!(listed.is_ok());
+        assert!(slice.is_ok());
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|c| c.as_str() == "CAPABILITY")
+                .count(),
+            1,
+            "{commands:?}"
+        );
+        assert!(commands.iter().any(|c| c == "UID MOVE 5 \"Trash\""));
+    }
+
+    #[tokio::test]
+    async fn reconnect_reads_capabilities_again() {
+        // Each connection reads what its own server advertises now: a new
+        // connection after a drop is a new read, not a copy of the old one.
+        let (first, first_commands) = ImapScript::new()
+            .caps("MOVE")
+            .run_connected(|s, caps| async move { ((caps.move_cmd, caps.uidplus), s) })
+            .await;
+        let (second, second_commands) = ImapScript::new()
+            .caps("UIDPLUS")
+            .run_connected(|s, caps| async move { ((caps.move_cmd, caps.uidplus), s) })
+            .await;
+        assert_eq!(first, (true, false));
+        assert_eq!(second, (false, true));
+        for commands in [&first_commands, &second_commands] {
+            assert_eq!(
+                commands
+                    .iter()
+                    .filter(|c| c.as_str() == "CAPABILITY")
+                    .count(),
+                1,
+                "{commands:?}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2379,56 +2430,5 @@ mod sender_verdict_tests {
             matches!(res, Err(AppError::Network(_))),
             "expected Network error on slice drop, got {res:?}"
         );
-    }
-
-    #[tokio::test]
-    async fn capabilities_read_once_per_connection_across_operations() {
-        let (results, commands) = scripted_connected(7, 10, |mut s, caps| async move {
-            let moved =
-                move_messages(&mut s, &caps, &folder(7), &[5], "Trash", MovePolicy::Any).await;
-            let listed = list_folders(&mut s, &caps).await;
-            let slice = list_slice(&mut s, &caps, "INBOX", 0, 10, None, &Judge::default()).await;
-            ((moved, listed, slice), s)
-        })
-        .await;
-        let (moved, listed, slice) = results;
-        assert!(moved.is_ok());
-        assert!(listed.is_ok());
-        assert!(slice.is_ok());
-        assert_eq!(
-            commands
-                .iter()
-                .filter(|c| c.as_str() == "CAPABILITY")
-                .count(),
-            1,
-            "{commands:?}"
-        );
-        assert!(commands.iter().any(|c| c == "UID MOVE 5 \"Trash\""));
-    }
-
-    #[tokio::test]
-    async fn reconnect_reads_capabilities_again() {
-        // Each connection reads what its own server advertises now: a new
-        // connection after a drop is a new read, not a copy of the old one.
-        let (first, first_commands) = ImapScript::new()
-            .caps("MOVE")
-            .run_connected(|s, caps| async move { ((caps.move_cmd, caps.uidplus), s) })
-            .await;
-        let (second, second_commands) = ImapScript::new()
-            .caps("UIDPLUS")
-            .run_connected(|s, caps| async move { ((caps.move_cmd, caps.uidplus), s) })
-            .await;
-        assert_eq!(first, (true, false));
-        assert_eq!(second, (false, true));
-        for commands in [&first_commands, &second_commands] {
-            assert_eq!(
-                commands
-                    .iter()
-                    .filter(|c| c.as_str() == "CAPABILITY")
-                    .count(),
-                1,
-                "{commands:?}"
-            );
-        }
     }
 }
