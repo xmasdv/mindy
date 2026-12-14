@@ -14,10 +14,11 @@
     /** Unread count for a folder path; 0 hides the badge. */
     unseen?: (path: string) => number;
     onoptions?: (folder: Folder, x: number, y: number) => void;
+    onexpand?: (paths: string[]) => void;
     /** The folder a dragged message is hovering over (highlighted as a drop target). */
     dragHover?: Location | null;
   }
-  let { nodes, accountId, selectedPath, onselect, unseen, onoptions, dragHover = null }: Props = $props();
+  let { nodes, accountId, selectedPath, onselect, unseen, onoptions, onexpand, dragHover = null }: Props = $props();
 
   // WAI-ARIA tree: one tab stop (roving tabindex on the treeitems), arrows/Home/End/Enter/typeahead,
   // Shift+F10 or the Menu key opens the folder menu.
@@ -70,6 +71,14 @@
   }
   function toggle(node: FolderNode, open: boolean) {
     collapsed[node.key] = !open;
+    if (open && onexpand) {
+      const children = node.children
+        .map((c) => c.folder)
+        .filter((f): f is Folder => !!f?.selectable)
+        .map((f) => f.path)
+        .slice(0, 20);
+      if (children.length) onexpand(children);
+    }
   }
 
   function onfocusin(event: FocusEvent) {

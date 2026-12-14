@@ -28,6 +28,46 @@ pub const WINDOW: Duration = Duration::from_secs(60 * 60);
 pub const MAX_CONNECTS_PER_BURST: usize = 8;
 pub const BURST_WINDOW: Duration = Duration::from_secs(60);
 
+/// Hard ceiling on concurrent open IMAP sessions per resolved host IP.
+pub const MAX_ACTIVE_PER_HOST: usize = 8;
+
+/// Maximum concurrent open IMAP sessions allowed for a host with `accounts_on_host`
+/// configured accounts: `min(2 * N, 8)`, with a floor of `2`.
+pub fn host_connection_cap(accounts_on_host: usize) -> usize {
+    accounts_on_host
+        .saturating_mul(2)
+        .clamp(2, MAX_ACTIVE_PER_HOST)
+}
+
+/// Builds a [`AppError::HostPaused`] error for `host` with `wait`.
+pub fn host_paused_error(host: &str, wait: Duration) -> AppError {
+    AppError::HostPaused {
+        host: host.to_string(),
+        minutes: minutes(wait),
+        wait,
+    }
+}
+
+/// RAII permit representing one active open IMAP session against a host's
+/// concurrency cap. Dropping it releases the slot.
+#[derive(Debug)]
+pub struct SessionPermit {
+    active: Arc<Mutex<HashMap<String, usize>>>,
+    key: String,
+}
+
+impl Drop for SessionPermit {
+    fn drop(&mut self) {
+        let mut active = crate::state::lock(&self.active);
+        if let Some(count) = active.get_mut(&self.key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                active.remove(&self.key);
+            }
+        }
+    }
+}
+
 /// Minimum spacing between consecutive connection attempts to the same host.
 const CONNECT_PACE: Duration = Duration::from_millis(250);
 
@@ -108,7 +148,7 @@ struct PriorityGate {
     state: Mutex<GateState>,
 }
 
-struct PriorityPermit {
+pub struct PriorityPermit {
     gate: Arc<PriorityGate>,
 }
 
@@ -195,6 +235,7 @@ struct Host {
 #[derive(Default)]
 pub struct HostGuard {
     hosts: Mutex<HashMap<String, Host>>,
+    active: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 fn minutes(wait: Duration) -> u64 {
@@ -267,6 +308,28 @@ fn check_ready(host: &mut Host, now: Instant, label: &str) -> AppResult<()> {
 }
 
 impl HostGuard {
+    /// Tries to acquire an active-session permit for `host_key` under `cap`.
+    pub fn try_acquire_session(&self, host_key: &str, cap: usize) -> Option<SessionPermit> {
+        let mut active = crate::state::lock(&self.active);
+        let count = active.entry(host_key.to_string()).or_insert(0);
+        if *count >= cap {
+            return None;
+        }
+        *count += 1;
+        Some(SessionPermit {
+            active: Arc::clone(&self.active),
+            key: host_key.to_string(),
+        })
+    }
+
+    /// Current number of active open sessions tracked for `host_key`.
+    pub fn active_sessions(&self, host_key: &str) -> usize {
+        crate::state::lock(&self.active)
+            .get(host_key)
+            .copied()
+            .unwrap_or(0)
+    }
+
     fn gate(&self, key: &str) -> Arc<PriorityGate> {
         Arc::clone(
             &crate::state::lock(&self.hosts)
@@ -372,14 +435,19 @@ impl HostGuard {
             .await
     }
 
-    /// Runs `connect` as one counted attempt on `key`, waiting at the per-host
-    /// priority gate so at most one handshake is in flight per host and
-    /// failures pause the host before queued waiters proceed.
-    pub async fn run_with_priority<T>(
+    /// Enters the per-host priority gate, allowing at most one handshake in
+    /// flight per host while serving [`Priority::Interactive`] ahead of
+    /// [`Priority::Background`].
+    pub async fn enter_gate(&self, key: &str, priority: Priority) -> PriorityPermit {
+        self.gate(key).acquire(priority).await
+    }
+
+    /// Runs `connect` as one counted attempt on `key` while holding `gate`.
+    pub async fn run_after_gate<T>(
         &self,
         key: &str,
         label: &str,
-        priority: Priority,
+        _gate: &PriorityPermit,
         connect: impl std::future::Future<Output = AppResult<T>>,
     ) -> AppResult<T> {
         struct AttemptGuard<'a> {
@@ -396,8 +464,6 @@ impl HostGuard {
             }
         }
 
-        let gate = self.gate(key);
-        let _permit = gate.acquire(priority).await;
         if let Some(pace) = self.pace_delay(key, label)? {
             tokio::time::sleep(pace).await;
         }
@@ -412,6 +478,20 @@ impl HostGuard {
         attempt.armed = false;
         self.report(key, label, classify(&result));
         result.map_err(|e| self.explain(key, e))
+    }
+
+    /// Runs `connect` as one counted attempt on `key`, waiting at the per-host
+    /// priority gate so at most one handshake is in flight per host and
+    /// failures pause the host before queued waiters proceed.
+    pub async fn run_with_priority<T>(
+        &self,
+        key: &str,
+        label: &str,
+        priority: Priority,
+        connect: impl std::future::Future<Output = AppResult<T>>,
+    ) -> AppResult<T> {
+        let gate = self.enter_gate(key, priority).await;
+        self.run_after_gate(key, label, &gate, connect).await
     }
 }
 
@@ -869,5 +949,45 @@ mod tests {
         assert!(timed_out.is_err(), "outer timeout should cancel connect");
         assert_eq!(guard.wait("h"), Some(BACKOFF[0]));
         assert_eq!(crate::state::lock(&guard.hosts)["h"].timeouts, 1);
+    }
+
+    #[test]
+    fn host_connection_cap_scales_with_accounts_and_caps_at_eight() {
+        assert_eq!(host_connection_cap(0), 2);
+        assert_eq!(host_connection_cap(1), 2);
+        assert_eq!(host_connection_cap(2), 4);
+        assert_eq!(host_connection_cap(3), 6);
+        assert_eq!(host_connection_cap(4), 8);
+        assert_eq!(host_connection_cap(5), 8);
+        assert_eq!(host_connection_cap(6), 8);
+    }
+
+    #[test]
+    fn session_permit_enforces_cap_and_releases_on_drop() {
+        let guard = HostGuard::default();
+        let cap = host_connection_cap(1); // 2
+        let p1 = guard.try_acquire_session("1.2.3.4", cap).expect("permit 1");
+        let p2 = guard.try_acquire_session("1.2.3.4", cap).expect("permit 2");
+        assert_eq!(guard.active_sessions("1.2.3.4"), 2);
+        assert!(guard.try_acquire_session("1.2.3.4", cap).is_none());
+
+        // Another host has its own independent cap.
+        let p_other = guard
+            .try_acquire_session("5.6.7.8", cap)
+            .expect("other host");
+        assert_eq!(guard.active_sessions("5.6.7.8"), 1);
+
+        drop(p1);
+        assert_eq!(guard.active_sessions("1.2.3.4"), 1);
+        let p3 = guard
+            .try_acquire_session("1.2.3.4", cap)
+            .expect("permit 3 after drop");
+        assert_eq!(guard.active_sessions("1.2.3.4"), 2);
+
+        drop(p2);
+        drop(p3);
+        drop(p_other);
+        assert_eq!(guard.active_sessions("1.2.3.4"), 0);
+        assert_eq!(guard.active_sessions("5.6.7.8"), 0);
     }
 }

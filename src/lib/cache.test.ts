@@ -5,7 +5,7 @@ import { toasts } from "./toast.svelte";
 import { mockInvoke } from "./mock";
 import { refOf, type Account, type CachedPage, type Folder, type MessagePage, type ServerRow, type UnifiedPage } from "./types";
 import { cachedRow, live, select, detailOf, keysOf, ref, resetStore, typedError, uidOfRow } from "./test-support";
-import { expandAndOpenInbox, mailChanged } from "./mail/accounts";
+import { expandAndOpenInbox, folderStatusReceived, init, loadFolders, mailChanged } from "./mail/accounts";
 import { replaceRows } from "./mail/list";
 import { rowAccountId, rowFolderName } from "./mail/rows";
 import type { ListRow } from "./types";
@@ -486,6 +486,7 @@ describe("startup cache and navigation races", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     resetStore(mail);
+    mail.accounts.status = {};
     vi.spyOn(api, "folderStatus").mockResolvedValue([]);
     mail.accounts.items = [account("a"), account("b")];
   });
@@ -533,11 +534,136 @@ describe("startup cache and navigation races", () => {
     const expanding = expandAndOpenInbox(mail, "a");
     await mail.selectUnified("all");
 
-    folders.resolve([{ path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true }]);
+    folders.resolve([{ path: "Inbox", name: "Inbox", delimiter: "/", role: "inbox", selectable: true }]);
     await expanding;
 
     expect(mail.list.unified).toBe(true);
     expect(mail.list.current).toBeNull();
-    expect(selectFolderSpy).not.toHaveBeenCalled();
+    // Immediate INBOX load started once; resolving folders after navigation did not switch to "Inbox".
+    expect(selectFolderSpy).toHaveBeenCalledTimes(1);
+    expect(selectFolderSpy).toHaveBeenCalledWith("a", "INBOX");
+  });
+
+  it("expandAndOpenInbox renders cached INBOX rows immediately while listFolders is pending or fails", async () => {
+    const folders = deferred<Folder[]>();
+    const liveList = deferred<MessagePage>();
+    vi.spyOn(api, "listFolders").mockReturnValue(folders.promise);
+    vi.spyOn(api, "cachedMessages").mockResolvedValue(cachedPage([row(1, { subject: "cached-boot" })]));
+    vi.spyOn(api, "listMessages").mockReturnValue(liveList.promise);
+    vi.spyOn(api, "folderStatus").mockResolvedValue([]);
+
+    const expanding = expandAndOpenInbox(mail, "a");
+    // Flush microtasks for cachedMessages without resolving listFolders or listMessages.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(mail.accounts.expanded["a"]).toBe(true);
+    expect(mail.list.messages.map((m) => m.subject)).toEqual(["cached-boot"]);
+
+    folders.reject(new Error("offline"));
+    liveList.reject(new Error("offline"));
+    await expanding;
+
+    expect(mail.list.messages.map((m) => m.subject)).toEqual(["cached-boot"]);
+    expect(api.folderStatus).not.toHaveBeenCalled();
+  });
+
+  it("init does not call folderStatus for inactive accounts and caps visible status below 60 folders", async () => {
+    vi.spyOn(api, "listAccounts").mockResolvedValue([account("a"), account("b"), account("c")]);
+    vi.spyOn(api, "listSignatures").mockResolvedValue({ items: [], defaults: {} } as never);
+    vi.spyOn(api, "getNotificationsEnabled").mockResolvedValue(false);
+    vi.spyOn(api, "getNotificationSound").mockResolvedValue(false);
+    const manyFolders: Folder[] = Array.from({ length: 65 }, (_, i) => ({
+      path: i === 0 ? "INBOX" : `Folder${i}`,
+      name: i === 0 ? "INBOX" : `Folder${i}`,
+      delimiter: "/",
+      role: i === 0 ? "inbox" : null,
+      selectable: true,
+    }));
+    vi.spyOn(api, "listFolders").mockResolvedValue(manyFolders);
+    vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+    vi.spyOn(api, "listMessages").mockResolvedValue(serverPage([row(1)]));
+    const folderStatus = vi.spyOn(api, "folderStatus").mockResolvedValue([{ path: "INBOX", unseen: 2, total: 5 }]);
+
+    await init(mail);
+
+    // No calls for inactive accounts "b" or "c", and active account is capped well below 60 folders.
+    expect(folderStatus).toHaveBeenCalledTimes(1);
+    for (const [id, paths] of folderStatus.mock.calls) {
+      expect(id).toBe("a");
+      expect(paths![0]).toBe("INBOX");
+      expect(paths!.length).toBeLessThanOrEqual(12);
+    }
+
+    folderStatus.mockClear();
+    await loadFolders(mail, "b");
+    expect(folderStatus).not.toHaveBeenCalled();
+  });
+
+  it("expandAndOpenInbox queries visible top-level non-INBOX statuses lazily after INBOX loads, skipping nested children", async () => {
+    const order: string[] = [];
+    const folders: Folder[] = [
+      { path: "Inbox", name: "Inbox", delimiter: "/", role: "inbox", selectable: true },
+      { path: "Spam", name: "Spam", delimiter: "/", role: "junk", selectable: true },
+      { path: "Projects", name: "Projects", delimiter: "/", role: null, selectable: false },
+      { path: "Projects/Alpha", name: "Alpha", delimiter: "/", role: null, selectable: true },
+    ];
+    vi.spyOn(api, "listFolders").mockResolvedValue(folders);
+    vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+    const listMessages = vi.spyOn(api, "listMessages").mockImplementation(async (_id, folder) => {
+      order.push(`listMessages:${folder}`);
+      return serverPage([row(1)]);
+    });
+    const folderStatus = vi.spyOn(api, "folderStatus").mockImplementation(async (_id, paths) => {
+      order.push(`folderStatus:${paths.join(",")}`);
+      return paths.map((path) => ({ path, unseen: 1, total: 2 }));
+    });
+
+    await expandAndOpenInbox(mail, "a");
+    await Promise.resolve();
+
+    // Case-variant "Inbox" does not trigger a second listMessages call.
+    expect(listMessages).toHaveBeenCalledTimes(1);
+    expect(order[0]).toBe("listMessages:INBOX");
+    const queried = new Set(folderStatus.mock.calls.flatMap(([, paths]) => paths ?? []));
+    expect(queried.has("INBOX")).toBe(true);
+    expect(queried.has("Spam")).toBe(true);
+    expect(queried.has("Projects/Alpha")).toBe(false);
+  });
+
+  it("selectFolder on a non-INBOX folder refreshes its status lazily after listMessages", async () => {
+    const order: string[] = [];
+    vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+    vi.spyOn(api, "listMessages").mockImplementation(async () => {
+      order.push("listMessages");
+      return serverPage([row(1)]);
+    });
+    const folderStatus = vi.spyOn(api, "folderStatus").mockImplementation(async (_id, paths) => {
+      order.push(`folderStatus:${paths.join(",")}`);
+      return [{ path: "Sent", unseen: 1, total: 3 }];
+    });
+
+    await mail.selectFolder("a", "Sent");
+    await Promise.resolve();
+
+    expect(order).toEqual(["listMessages", "folderStatus:Sent"]);
+    expect(folderStatus).toHaveBeenCalledWith("a", ["Sent"]);
+  });
+
+  it("folderStatusReceived updates account status and syncs taskbar badge", () => {
+    vi.useFakeTimers();
+    try {
+      const badge = vi.spyOn(api, "setTaskbarBadge").mockResolvedValue(null);
+      mail.accounts.items = [account("a"), account("b")];
+      mail.accounts.status = {};
+      folderStatusReceived(mail, { accountId: "b", status: { path: "INBOX", unseen: 4, total: 10 } });
+
+      expect(mail.accounts.unseenOf("b", "INBOX")).toBe(4);
+      vi.advanceTimersByTime(300);
+      expect(badge).toHaveBeenLastCalledWith(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

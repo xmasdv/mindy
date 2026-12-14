@@ -54,7 +54,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `message_ref.rs` | `MessageRef` / `FolderRef`: the one message identity (required UIDVALIDITY) |
 | `error.rs` | `AppError`, its typed causes and serialization to the UI |
 | `model.rs` | Shared serde types (camelCase) |
-| `state.rs` | In-memory state: accounts, cached IMAP sessions, access tokens; `AppState::run`, the central operation timeout |
+| `state.rs` | In-memory state: accounts, cached IMAP sessions with periodic `NOOP` keepalive and idle-slot eviction, access tokens; `AppState::run`, the central operation timeout |
 | `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append, STATUS, `select_bound`, incremental sync into the header index, the sender-verified verdict at list time |
 | `smtp.rs` | SMTP sending and message building (MIME tree: mixed, alternative, related) |
 | `compose.rs` | Outgoing helpers: HTML to plain text, `data:` images to `cid:` parts, attachment loading and the 25 MB limit |
@@ -64,8 +64,8 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `unified.rs`, `paging.rs`, `search.rs` | Unified inbox merge and cursor; newest-first paging over sequence numbers; search criteria |
 | `preview.rs` | Plain-text previews from any MIME structure (HTML-only, multipart, base64 / quoted-printable, other charsets) |
 | `rules.rs` | `rules.json`: per-account rules, their validation and execution |
-| `host_guard.rs` | Per-server politeness: shared connect backoff (1/5/15/30 min) and an hourly connection budget, keyed by resolved IP; IMAP and SMTP both go through it |
-| `watch.rs` | Background INBOX watchers (IMAP IDLE with learned renewal, or interval checks), backoff schedule, clock-jump detector, new-UID diff, `mail:*` events |
+| `host_guard.rs` | Per-server politeness: shared connect backoff (30 s–15 min), priority gate, rolling burst/hourly budgets, and RAII per-host active-connection cap `min(2 * N, 8)`, keyed by resolved IP; IMAP and SMTP both go through it |
+| `watch.rs` | Background INBOX watchers (IMAP IDLE with learned renewal, or command-session polling via `with_background_session` for `check_minutes` and non-IDLE servers), backoff schedule, clock-jump detector, new-UID diff, `mail:*` events |
 | `notifications.rs` | Windows toast text, buttons and grouping; the on/off setting (`notifications.json`) |
 | `taskbar_badge.rs` | Unread count overlay on the taskbar icon |
 | `cache.rs` | Encrypted local header index: AES-256-GCM files, key provider, per-folder merge/cap, on/off setting |
@@ -219,6 +219,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 |---|---|---|
 | `mail:new` | `{accountId}` | New INBOX messages arrived (UID above the last one seen); the interface refreshes the list, which carries the new rows |
 | `mail:changed` | `{accountId, folder}` | The INBOX changed (new mail, flags, expunge); the UI refreshes badges and the list when it shows that INBOX or the unified view |
+| `mail:folder-status` | `{accountId, status}` | Best-effort `STATUS INBOX (MESSAGES UNSEEN)` emitted by a watcher right before `EXAMINE`; updates unread badges without extra command sessions |
 | `shell:open-message` | `{kind: "message", accountId, folder, uidValidity, uid}` or `{kind: "folder", accountId, folder}` | A notification was clicked: a message (its ref flattened) or a grouped notice (the folder only) |
 | `shell:toast-action` | `{action, accountId, folder, uidValidity, uid}` | The toast's Reply button (Flag and Delete run in the backend and fail through `shell:toast-error`) |
 | `shell:quit-requested` | none | Tray Quit: refuse and notify while a send is owned, otherwise call `quit_app`; there is no automatic retry or forced exit |
@@ -230,10 +231,10 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 
 ## Background watchers (IMAP IDLE)
 
-- One tokio task per account (`watch::Watchers`), started at app start and when an account is added, stopped when it is removed (a `watch` channel signals cancellation; an account missing from state also ends the task).
-- Each watcher opens its **own** IMAP connection (`AppState::connect`), never the shared command session, EXAMINEs INBOX and IDLEs. No lock is held while waiting.
-- **Automatic mode (default).** IDLE is re-issued (DONE + IDLE, then a fetch) every 10 minutes. `IdleLearner` learns per account when the server or a middlebox closes idle connections: when the connection is closed during IDLE at a consistent elapsed time (two drops within 30 % of each other), the renew interval becomes 75 % of the shorter one (min 20 s, max 10 min), so IDLE is renewed before the drop. Learning restarts after an hour of healthy renewals. A closed IDLE reconnects quietly: it is logged only every third drop in a row and when the learned interval changes, and `watcher:status` reports an error only when a reconnect fails. A server without IDLE is polled every minute with NOOP.
-- **Interval mode.** The per-account setting `checkMinutes` (`Account.check_minutes`, `accounts.json`, user-entered; 1, 3, 5 or 10, absent = automatic) makes the watcher hold no connection: connect, EXAMINE INBOX (same UIDVALIDITY handling), fetch above `last_seen`, notify, LOGOUT, sleep. `set_check_interval(accountId, minutes | null)` validates and saves it (`AppState::set_check_minutes`), then restarts that account's watcher (`Watchers::start` cancels the previous task).
+- One tokio task per account (`watch::Watchers`), started at app start (deferred by `BOOT_WATCH_DELAY`, 2 s, so interactive INBOX sync runs first) and immediately when an account is added, stopped when it is removed (a `watch` channel signals cancellation; an account missing from state also ends the task).
+- In **automatic mode (default)** when the server advertises `IDLE`, the watcher opens its **own** IMAP connection (`AppState::connect`), never the shared command session, runs `STATUS INBOX` (best-effort) then `EXAMINE INBOX`, and enters `IDLE`. No lock is held while waiting.
+- **IDLE renewal.** IDLE is re-issued (DONE + IDLE, then a fetch) every 10 minutes. `IdleLearner` learns per account when the server or a middlebox closes idle connections: when the connection is closed during IDLE at a consistent elapsed time (two drops within 30 % of each other), the renew interval becomes 75 % of the shorter one (min 20 s, max 10 min), so IDLE is renewed before the drop. Learning restarts after an hour of healthy renewals. A closed IDLE reconnects quietly: it is logged only every third drop in a row and when the learned interval changes, and `watcher:status` reports an error only when a reconnect fails. A server without `IDLE` is polled every minute through the account's cached command session (`AppState::with_background_session`), running `EXAMINE INBOX`, `UID SEARCH UNSEEN`, and `UID FETCH` without opening a second connection or logging out.
+- **Interval mode.** The per-account setting `checkMinutes` (`Account.check_minutes`, `accounts.json`, user-entered; 1, 3, 5 or 10, absent = automatic) polls through the account's cached command session (`AppState::with_background_session`) instead of opening a dedicated connection or logging out every cycle: `EXAMINE INBOX` (same UIDVALIDITY handling), best-effort `UID SEARCH UNSEEN`, fetch above `last_seen`, notify, sleep. `set_check_interval(accountId, minutes | null)` validates and saves it (`AppState::set_check_minutes`), then restarts that account's watcher (`Watchers::start` cancels the previous task).
 - **Resume from sleep.** `Watchers::watch_clock` compares the wall clock every 30 s; a jump of more than twice that (the computer slept) bumps a `watch` counter every watcher listens to. An IDLE watcher ends IDLE with a short DONE timeout and fetches (a dead connection reconnects quietly); an interval watcher checks at once.
 - On a server notification the watcher fetches envelopes of UIDs above the last one seen, emits `mail:new` and `mail:changed`, and shows a desktop notification ("<sender>: <subject>", one summary when more than 3 arrive together) if notifications are on. Watchers keep running with notifications off so badges stay current.
 - Errors reconnect with exponential backoff: 2 s, 4 s, ... capped at 5 minutes; the schedule resets after a successful connection. Failures to *connect* are governed instead by the shared per-host backoff and hourly budget (see Host-level limits below); the watcher waits for the host pause. Mail that arrived while disconnected is reported on reconnect.
@@ -320,7 +321,7 @@ Shared hosting firewalls (cPanel CSF/LFD) block IPs that connect too often or ke
 - **Warning.** After 3 consecutive timeouts the error becomes the typed `host_unresponsive` ("The server isn't responding. Your IP may be blocked by the host's firewall."), shown as the account's red "!" and returned by UI actions.
 - **Budget.** At most 30 new connections per rolling hour per host, across watchers and on-demand sessions. When used up, new connections fail with the typed `host_paused` error (Mindy paused connections to the host so the server does not block it, with the minutes to wait in `retryAfter`); watchers sleep until the pause ends, at most 10 minutes at a time, and keep polling that way.
 - Pauses are logged once per pause (`mindy.log`, stage `host`), not per attempt. Tests use the paused tokio clock.
-- Background watchers do not share this session; each has its own connection (see above), so a long IDLE never blocks a command.
+- IDLE watchers do not share the command session; each holds its own connection (see above), so a long `IDLE` never blocks a command. Non-IDLE and `checkMinutes` interval watchers reuse the cached command session (`AppState::with_background_session`) to avoid extra connections.
 
 ## Identities and sending
 
