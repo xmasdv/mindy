@@ -4,7 +4,7 @@ use async_imap::Session;
 use async_imap::types::Flag;
 
 use super::bound::{Bound, bind, bind_for_removal, select_bound};
-use super::capabilities::KeywordSupport;
+use super::capabilities::{Capabilities, KeywordSupport};
 use super::folders::{
     DeletePlan, delete_plan, ensure_source_not_contested, is_junk, list_folders_mapped,
     require_role,
@@ -91,30 +91,27 @@ impl From<MoveError> for AppError {
 /// EXPUNGE after a successful COPY and STORE is [`MoveError::MarkedDeleted`].
 pub async fn move_messages<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &FolderRef,
     uids: &[u32],
     target: &str,
     policy: MovePolicy,
 ) -> Result<(), MoveError> {
     let set = uid_set(uids).map_err(MoveError::Failed)?;
-    let caps = session
-        .capabilities()
-        .await
-        .map_err(|e| MoveError::Failed(e.into()))?;
     if policy == MovePolicy::NativeOnly {
-        native_move_plan(caps.has_str("MOVE")).map_err(MoveError::Failed)?;
+        native_move_plan(caps.move_cmd).map_err(MoveError::Failed)?;
     }
     // Never use a mailbox-wide EXPUNGE for moves: it could delete other clients'
     // unrelated messages. Refuse before COPY if targeted expunge is unavailable.
-    if !caps.has_str("MOVE") && !caps.has_str("UIDPLUS") {
+    if !caps.move_cmd && !caps.uidplus {
         return Err(MoveError::Failed(AppError::Unsupported(
             Capability::MoveOrUidplus,
         )));
     }
-    let bound = bind(session, folder, true, caps.has_str("UIDPLUS"))
+    let bound = bind(session, folder, true, caps.uidplus)
         .await
         .map_err(MoveError::Failed)?;
-    if caps.has_str("MOVE") {
+    if caps.move_cmd {
         session
             .uid_mv(&set, target)
             .await
@@ -135,28 +132,25 @@ pub async fn move_messages<S: Stream>(
 /// when advertised.
 pub async fn move_messages_bound<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     bound: &mut Bound,
     uids: &[u32],
     target: &str,
     policy: MovePolicy,
 ) -> Result<(), MoveError> {
     let set = uid_set(uids).map_err(MoveError::Failed)?;
-    let caps = session
-        .capabilities()
-        .await
-        .map_err(|e| MoveError::Failed(e.into()))?;
     if policy == MovePolicy::NativeOnly {
-        native_move_plan(caps.has_str("MOVE")).map_err(MoveError::Failed)?;
+        native_move_plan(caps.move_cmd).map_err(MoveError::Failed)?;
     }
-    if !caps.has_str("MOVE") && !caps.has_str("UIDPLUS") {
+    if !caps.move_cmd && !caps.uidplus {
         return Err(MoveError::Failed(AppError::Unsupported(
             Capability::MoveOrUidplus,
         )));
     }
-    if caps.has_str("UIDPLUS") {
+    if caps.uidplus {
         bound.mark_uidplus();
     }
-    if caps.has_str("MOVE") {
+    if caps.move_cmd {
         session
             .uid_mv(&set, target)
             .await
@@ -215,10 +209,11 @@ pub async fn expunge_exact<S: Stream>(
 /// a cross-account move's source): binds with [`bind_for_removal`] first.
 pub async fn remove_exact<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &FolderRef,
     uids: &[u32],
 ) -> Result<(), MoveError> {
-    let bound = bind_for_removal(session, folder)
+    let bound = bind_for_removal(session, caps, folder)
         .await
         .map_err(MoveError::Failed)?;
     expunge_exact(session, &bound, uids).await
@@ -242,6 +237,7 @@ pub enum DeleteOutcome {
 /// [`select_bound`], so another folder generation is refused.
 pub async fn delete_messages<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &FolderRef,
     uids: &[u32],
     mapping: &SpecialFolders,
@@ -250,18 +246,20 @@ pub async fn delete_messages<S: Stream>(
     uid_set(uids)?;
     // A contested source is refused before anything is listed or selected.
     ensure_source_not_contested(mapping, &folder.folder)?;
-    let folders = list_folders_mapped(session, mapping).await?;
+    let folders = list_folders_mapped(session, caps, mapping).await?;
     match delete_plan(&folders, &folder.folder)? {
-        DeletePlan::MoveTo(trash) => move_messages(session, folder, uids, &trash, MovePolicy::Any)
-            .await
-            .map(|()| DeleteOutcome::Trashed)
-            .map_err(AppError::from),
+        DeletePlan::MoveTo(trash) => {
+            move_messages(session, caps, folder, uids, &trash, MovePolicy::Any)
+                .await
+                .map(|()| DeleteOutcome::Trashed)
+                .map_err(AppError::from)
+        }
         DeletePlan::ExpungeInPlace => {
             // Deleting for good needs the user's explicit say-so, decided here and not in the interface.
             if !allow_permanent {
                 return Err(AppError::ConfirmPermanent);
             }
-            remove_exact(session, folder, uids)
+            remove_exact(session, caps, folder, uids)
                 .await
                 .map(|()| DeleteOutcome::Deleted)
                 .map_err(AppError::from)
@@ -335,6 +333,7 @@ pub fn spam_plan(set: &str, spam: bool, keywords: JunkKeywords) -> Vec<SpamStep>
 /// them), then moves them to `target` with the usual targeted move.
 pub async fn report_spam<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &FolderRef,
     uids: &[u32],
     target: &str,
@@ -352,7 +351,7 @@ pub async fn report_spam<S: Stream>(
                 session.run_command_and_check_ok(command).await?;
             }
             SpamStep::Move => {
-                move_messages_bound(session, &mut bound, uids, target, MovePolicy::Any)
+                move_messages_bound(session, caps, &mut bound, uids, target, MovePolicy::Any)
                     .await
                     .map_err(AppError::from)?;
             }
@@ -374,13 +373,14 @@ pub fn spam_target(folders: &[Folder], spam: bool) -> AppResult<String> {
 /// The INBOX never does (its role cannot be remapped), so it costs no lookup.
 pub async fn is_junk_folder<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &str,
     mapping: &SpecialFolders,
 ) -> AppResult<bool> {
     if same_mailbox(folder, crate::unified::INBOX) {
         return Ok(false);
     }
-    let folders = list_folders_mapped(session, mapping).await?;
+    let folders = list_folders_mapped(session, caps, mapping).await?;
     Ok(is_junk(&folders, folder))
 }
 
@@ -389,10 +389,11 @@ pub async fn is_junk_folder<S: Stream>(
 /// Sent folder is known, so the interface can ask.
 pub async fn append_sent<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     raw: &[u8],
     mapping: &SpecialFolders,
 ) -> AppResult<()> {
-    let folders = list_folders_mapped(session, mapping).await?;
+    let folders = list_folders_mapped(session, caps, mapping).await?;
     let sent = require_role(&folders, SpecialRole::Sent)?;
     session
         .append(&sent.path, Some("(\\Seen)"), None, raw)

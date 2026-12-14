@@ -30,6 +30,8 @@ pub struct Capabilities {
     pub thread_references: bool,
     /// ESEARCH (RFC 4731).
     pub esearch: bool,
+    /// LIST-EXTENDED (RFC 5258): LIST can return the SPECIAL-USE attributes.
+    pub list_extended: bool,
     /// X-GM-EXT-1 (Gmail: THRID, LABELS, RAW).
     pub gmail_ext: bool,
 }
@@ -47,6 +49,7 @@ impl Capabilities {
             sort: raw.has_str("SORT"),
             thread_references: raw.has_str("THREAD=REFERENCES"),
             esearch: raw.has_str("ESEARCH"),
+            list_extended: raw.has_str("LIST-EXTENDED"),
             gmail_ext: raw.has_str("X-GM-EXT-1"),
         }
     }
@@ -131,6 +134,12 @@ mod tests {
         // Unknown atoms and the base IMAP4rev1 set nothing.
         let (result, _) = read_from_server("IMAP4rev1 LITERAL+ XYZZY").await;
         assert_eq!(result.unwrap(), Capabilities::default());
+    }
+
+    #[tokio::test]
+    async fn list_extended_is_read_for_special_use_listing() {
+        let (result, _) = read_from_server("LIST-EXTENDED").await;
+        assert!(result.unwrap().list_extended);
     }
 
     #[tokio::test]

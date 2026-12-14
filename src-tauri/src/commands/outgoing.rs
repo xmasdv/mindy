@@ -36,7 +36,7 @@ async fn collect_files(
         .filter(|f| !f.indexes.is_empty())
     {
         let fetched = state
-            .with_session(&forward.message.account_id, |s| {
+            .with_session(&forward.message.account_id, |s, _| {
                 let (original, indexes) = (forward.message.clone(), forward.indexes.clone());
                 Box::pin(async move { imap::get_attachments(s, &original, &indexes).await })
             })
@@ -77,15 +77,15 @@ pub async fn send_message(
     // here is reported, never turned into a send error that invites a duplicate.
     if let Some(draft) = message.draft.clone() {
         let removed = state
-            .with_session_once(&account.id, |s| {
+            .with_session_once(&account.id, |s, caps| {
                 let (account_id, draft, mapping) = (
                     account.id.clone(),
                     draft.clone(),
                     account.special_folders.clone(),
                 );
                 Box::pin(async move {
-                    let folder = drafts::drafts_folder_for(s, &mapping).await?;
-                    drafts::delete_draft_in(s, &folder, &account_id, &draft).await
+                    let folder = drafts::drafts_folder_for(s, caps, &mapping).await?;
+                    drafts::delete_draft_in(s, caps, &folder, &account_id, &draft).await
                 })
             })
             .await;
@@ -96,9 +96,9 @@ pub async fn send_message(
     // Gmail and Sign in with Microsoft file sent mail themselves; other accounts need the copy appended.
     if should_append_sent(&account) {
         let appended = state
-            .with_session_once(&account.id, |s| {
+            .with_session_once(&account.id, |s, caps| {
                 let (raw, mapping) = (raw.clone(), account.special_folders.clone());
-                Box::pin(async move { imap::append_sent(s, &raw, &mapping).await })
+                Box::pin(async move { imap::append_sent(s, caps, &raw, &mapping).await })
             })
             .await;
         if let Err(e) = appended {
@@ -125,7 +125,7 @@ async fn mark_answered(
     let folder = source.folder_ref();
     let uid = source.uid;
     let stored = state
-        .with_session(&source.account_id, |s| {
+        .with_session(&source.account_id, |s, _| {
             let folder = folder.clone();
             Box::pin(async move {
                 imap::set_flag(s, &folder, &[uid], MessageFlag::Answered, true).await
@@ -157,7 +157,10 @@ impl drafts::DraftSession for AccountDraftSession<'_> {
 
     async fn run_once<T, F>(&self, op: F) -> AppResult<T>
     where
-        F: for<'s> FnMut(&'s mut async_imap::Session<Self::Stream>) -> drafts::SessionFuture<'s, T>
+        F: for<'s> FnMut(
+                &'s mut async_imap::Session<Self::Stream>,
+                &'s crate::imap::Capabilities,
+            ) -> drafts::SessionFuture<'s, T>
             + Send,
     {
         self.state.with_session_once(self.account_id, op).await
@@ -165,7 +168,10 @@ impl drafts::DraftSession for AccountDraftSession<'_> {
 
     async fn run_retry<T, F>(&self, op: F) -> AppResult<T>
     where
-        F: for<'s> FnMut(&'s mut async_imap::Session<Self::Stream>) -> drafts::SessionFuture<'s, T>
+        F: for<'s> FnMut(
+                &'s mut async_imap::Session<Self::Stream>,
+                &'s crate::imap::Capabilities,
+            ) -> drafts::SessionFuture<'s, T>
             + Send,
     {
         self.state.with_session(self.account_id, op).await
@@ -219,10 +225,10 @@ pub async fn get_draft(
     let allow = allow_remote_images.unwrap_or(false);
     let mapping = state.account(&draft.account_id).await?.special_folders;
     state
-        .with_session(&draft.account_id, |s| {
+        .with_session(&draft.account_id, |s, caps| {
             let (draft, mapping) = (draft.clone(), mapping.clone());
             Box::pin(async move {
-                let folder = drafts::drafts_folder_for(s, &mapping).await?;
+                let folder = drafts::drafts_folder_for(s, caps, &mapping).await?;
                 drafts::read_draft_in(s, &folder, &draft, allow).await
             })
         })
@@ -235,11 +241,11 @@ pub async fn get_draft(
 pub async fn delete_draft(state: State<'_, AppState>, draft: DraftRef) -> AppResult<bool> {
     let mapping = state.account(&draft.account_id).await?.special_folders;
     state
-        .with_session_once(&draft.account_id, |s| {
+        .with_session_once(&draft.account_id, |s, caps| {
             let (draft, mapping) = (draft.clone(), mapping.clone());
             Box::pin(async move {
-                let folder = drafts::drafts_folder_for(s, &mapping).await?;
-                drafts::delete_draft_in(s, &folder, &draft.account_id, &draft).await
+                let folder = drafts::drafts_folder_for(s, caps, &mapping).await?;
+                drafts::delete_draft_in(s, caps, &folder, &draft.account_id, &draft).await
             })
         })
         .await

@@ -171,7 +171,7 @@ async fn fetch_attachment(
     index: usize,
 ) -> AppResult<(String, Vec<u8>)> {
     state
-        .with_session(&message.account_id, |s| {
+        .with_session(&message.account_id, |s, _| {
             let message = message.clone();
             Box::pin(async move { imap::get_attachment(s, &message, index).await })
         })
@@ -317,7 +317,7 @@ pub async fn export_message(
         path,
         || async {
             state
-                .with_session(&message.account_id, |s| {
+                .with_session(&message.account_id, |s, _| {
                     let message = message.clone();
                     Box::pin(async move { imap::fetch_raw(s, &message, true).await })
                 })

@@ -5,6 +5,7 @@ use async_imap::imap_proto::{MailboxDatum, Response, Status};
 use async_imap::types::NameAttribute;
 
 use super::bound::bind_for_removal;
+use super::capabilities::Capabilities;
 use super::listing::highest_uid;
 use super::mutations::expunge_exact;
 use super::{Stream, uid_ranges};
@@ -351,11 +352,12 @@ pub fn can_empty(role: Option<SpecialRole>) -> bool {
 /// Moves a folder under another parent (or the root) with one RENAME.
 pub async fn move_folder<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &str,
     parent: Option<&str>,
     mapping: &SpecialFolders,
 ) -> AppResult<()> {
-    let folders = list_folders_mapped(session, mapping).await?;
+    let folders = list_folders_mapped(session, caps, mapping).await?;
     let delimiter = folders
         .iter()
         .find(|f| f.path == folder)
@@ -366,6 +368,7 @@ pub async fn move_folder<S: Stream>(
     }
     mutate_folder(
         session,
+        caps,
         crate::folder_management::Mutation::Rename(folder, &target),
         mapping,
     )
@@ -404,19 +407,20 @@ pub async fn folder_snapshot<S: Stream>(
 /// EXPUNGE could not honour that bound.
 pub async fn empty_folder<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &FolderRef,
     max_uid: u32,
     mapping: &SpecialFolders,
 ) -> AppResult<u32> {
     ensure_source_not_contested(mapping, &folder.folder)?;
-    let folders = list_folders_mapped(session, mapping).await?;
+    let folders = list_folders_mapped(session, caps, mapping).await?;
     if !can_empty(role_at(&folders, &folder.folder)) {
         return Err(AppError::rejected(
             invalid::FOLDER_NOT_EMPTYABLE,
             "Only Trash and Junk folders can be emptied",
         ));
     }
-    let bound = bind_for_removal(session, folder).await?;
+    let bound = bind_for_removal(session, caps, folder).await?;
     if max_uid == 0 {
         return Ok(0);
     }
@@ -454,13 +458,14 @@ pub async fn mark_folder_read<S: Stream>(session: &mut Session<S>, folder: &str)
 /// one mutation. Every special folder, and any folder containing one, is protected.
 pub async fn mutate_folder<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     mutation: crate::folder_management::Mutation<'_>,
     mapping: &SpecialFolders,
 ) -> AppResult<()> {
     use crate::folder_management::{self, Mailbox, Mutation};
 
     let destructive = !matches!(mutation, Mutation::Create(_));
-    if destructive && !session.capabilities().await?.has_str("SPECIAL-USE") {
+    if destructive && !caps.special_use {
         return Err(AppError::Unsupported(Capability::SpecialUse));
     }
     let (folders, flagged) = list_roles(session, mapping, destructive).await?;
@@ -574,8 +579,11 @@ async fn list_roles<S: Stream>(
 }
 
 /// Folders with automatic roles only (no manual mapping).
-pub async fn list_folders<S: Stream>(session: &mut Session<S>) -> AppResult<Vec<Folder>> {
-    list_folders_mapped(session, &SpecialFolders::default()).await
+pub async fn list_folders<S: Stream>(
+    session: &mut Session<S>,
+    caps: &Capabilities,
+) -> AppResult<Vec<Folder>> {
+    list_folders_mapped(session, caps, &SpecialFolders::default()).await
 }
 
 /// Folders with roles resolved as: manual mapping > SPECIAL-USE > name table.
@@ -583,10 +591,10 @@ pub async fn list_folders<S: Stream>(session: &mut Session<S>) -> AppResult<Vec<
 /// SPECIAL-USE or LIST-EXTENDED, so a real \Trash beats a name guess.
 pub async fn list_folders_mapped<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     mapping: &SpecialFolders,
 ) -> AppResult<Vec<Folder>> {
-    let caps = session.capabilities().await?;
-    let special_use = caps.has_str("SPECIAL-USE") || caps.has_str("LIST-EXTENDED");
+    let special_use = caps.special_use || caps.list_extended;
     let (mut folders, _) = match list_roles(session, mapping, special_use).await {
         Err(AppError::Imap(_)) if special_use => list_roles(session, mapping, false).await?,
         other => other?,

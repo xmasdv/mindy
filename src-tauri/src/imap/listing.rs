@@ -5,6 +5,7 @@ use async_imap::types::{Fetch, Flag, Mailbox};
 use futures::TryStreamExt;
 
 use super::bound::uid_fetch_all;
+use super::capabilities::Capabilities;
 use super::folders::is_junk;
 use super::mutations::is_junk_folder;
 use super::preview_fetch::attach_previews;
@@ -79,13 +80,14 @@ impl Verdict {
     /// from the server when it holds none yet (the INBOX never needs a lookup).
     pub(super) async fn resolve<S: Stream>(
         session: &mut Session<S>,
+        caps: &Capabilities,
         folder: &str,
         judge: &Judge,
     ) -> AppResult<Self> {
         match &judge.folders {
             Some(folders) => Ok(Self::within(judge, folders, folder)),
             None => {
-                let in_junk = is_junk_folder(session, folder, &judge.mapping).await?;
+                let in_junk = is_junk_folder(session, caps, folder, &judge.mapping).await?;
                 Ok(Self::new(judge, in_junk))
             }
         }
@@ -188,12 +190,13 @@ async fn fetch_slice<S: Stream>(
 /// back (CHANGEDSINCE); otherwise every flag in the range is read.
 async fn fetch_flag_updates<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     lo: u32,
     hi: u32,
     prior_modseq: Option<u64>,
 ) -> AppResult<(Vec<FlagUpdate>, Option<u64>)> {
     let set = format!("{lo}:{hi}");
-    let condstore = session.capabilities().await?.has_str("CONDSTORE");
+    let condstore = caps.condstore;
     let fetches = if condstore {
         let query = match prior_modseq {
             Some(modseq) => format!("(UID FLAGS) (CHANGEDSINCE {modseq})"),
@@ -236,6 +239,7 @@ fn empty_index(uid_validity: u32, mailbox: &Mailbox) -> FolderIndex {
 /// range, and drops UIDs the server no longer has.
 async fn sync_index<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     mailbox: &Mailbox,
     mut index: FolderIndex,
     cap: usize,
@@ -281,7 +285,7 @@ async fn sync_index<S: Stream>(
             mailbox.highest_modseq.is_some() && mailbox.highest_modseq == index.highest_modseq;
         if !unchanged {
             let (flags, seen_modseq) =
-                fetch_flag_updates(session, lo, hi, index.highest_modseq).await?;
+                fetch_flag_updates(session, caps, lo, hi, index.highest_modseq).await?;
             delta.flags = flags;
             // The EXAMINE value predates the fetch, so a concurrent change is seen again next time.
             delta.highest_modseq = mailbox
@@ -330,6 +334,7 @@ impl Slice {
 /// listing, and every message carries its `sender_verified` verdict.
 pub async fn list_slice<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &str,
     skip: u32,
     count: u32,
@@ -338,7 +343,7 @@ pub async fn list_slice<S: Stream>(
 ) -> AppResult<Slice> {
     let mailbox = session.examine(folder).await?;
     let exists = mailbox.exists;
-    let verdict = Verdict::resolve(session, folder, judge).await?;
+    let verdict = Verdict::resolve(session, caps, folder, judge).await?;
     let none = std::collections::HashMap::new();
     let Some((cache, validity)) = cache.as_ref().zip(mailbox.uid_validity) else {
         // No index, or no UIDs to key it on: read from the server only.
@@ -351,7 +356,7 @@ pub async fn list_slice<S: Stream>(
     };
     let cap = cache.store.cap();
     let mut index = match cache.store.folder(&cache.account_id, folder, validity) {
-        Some(prior) => match sync_index(session, &mailbox, prior, cap, &verdict).await {
+        Some(prior) => match sync_index(session, caps, &mailbox, prior, cap, &verdict).await {
             Ok(index) => index,
             Err(e @ AppError::Network(_)) => return Err(e),
             // The server refused part of the sync: rebuild from its answer.

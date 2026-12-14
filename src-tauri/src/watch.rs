@@ -14,7 +14,7 @@ use tokio::time::Instant;
 
 use crate::error::{AppError, AppResult, NetCause};
 use crate::imap;
-use crate::imap::Stream;
+use crate::imap::{Capabilities, Stream};
 use crate::logging::Stage;
 use crate::model::Account;
 use crate::notifications::{self, NewMessage, NotificationSettings};
@@ -129,6 +129,7 @@ pub trait Triage: Sync {
     fn triage<S: Stream>(
         &self,
         session: &mut Session<S>,
+        caps: &Capabilities,
         validity: Option<u32>,
         fresh: Vec<NewMessage>,
         progress: &Progress,
@@ -166,6 +167,7 @@ impl Triage for StoreTriage {
     async fn triage<S: Stream>(
         &self,
         session: &mut Session<S>,
+        caps: &Capabilities,
         validity: Option<u32>,
         fresh: Vec<NewMessage>,
         progress: &Progress,
@@ -195,7 +197,7 @@ impl Triage for StoreTriage {
             mapping: &mapping,
         };
         let (remaining, problems) =
-            crate::rules::apply_new(session, &env, &rules, fresh, validity, progress).await;
+            crate::rules::apply_new(session, caps, &env, &rules, fresh, validity, progress).await;
         for problem in &problems {
             crate::logging::log_problem(&self.account_id, Stage::Rules, problem);
         }
@@ -265,6 +267,7 @@ impl Triage for StoreTriage {
 async fn triaged<S: Stream, R: Triage>(
     triage: &R,
     session: &mut Session<S>,
+    caps: &Capabilities,
     validity: Option<u32>,
     fresh: Vec<NewMessage>,
     limit: Duration,
@@ -273,7 +276,11 @@ async fn triaged<S: Stream, R: Triage>(
     let batch = fresh.clone();
     let progress = Progress::default();
     let outcome = bounded(limit, "rules", async {
-        Ok::<_, AppError>(triage.triage(session, validity, fresh, &progress).await)
+        Ok::<_, AppError>(
+            triage
+                .triage(session, caps, validity, fresh, &progress)
+                .await,
+        )
     })
     .await;
     match outcome {
@@ -711,7 +718,7 @@ async fn run(
                         Arc::new(tokio::sync::Mutex::new((last_seen, validity, retries)));
                     let state = app.state::<AppState>();
                     let outcome = tokio::select! {
-                        r = state.with_background_session(&account.id, |session| {
+                        r = state.with_background_session(&account.id, |session, caps| {
                             let poll_state = Arc::clone(&poll_state);
                             let triage = Arc::clone(&triage);
                             let app = app.clone();
@@ -723,6 +730,7 @@ async fn run(
                                 let mut on_status_cb = |s| emit_status_ev(&app, &account.id, s);
                                 check_once_on_session(
                                     session,
+                                    caps,
                                     ls,
                                     val,
                                     TIMING,
@@ -739,7 +747,7 @@ async fn run(
                     (last_seen, validity, retries) = *poll_state.lock().await;
                     outcome
                 } else {
-                    let (session, _permit) = bounded(
+                    let (session, caps, _permit) = bounded(
                         TIMING.op,
                         "connect",
                         app.state::<AppState>().connect(&account),
@@ -750,6 +758,7 @@ async fn run(
                     let mut on_status_cb = |s| emit_status_ev(&app, &account.id, s);
                     watch_session(
                         session,
+                        &caps,
                         SessionLoop {
                             last_seen: &mut last_seen,
                             validity: &mut validity,
@@ -880,6 +889,7 @@ async fn fetch_inbox_status<S: Stream>(
 #[allow(clippy::too_many_arguments)]
 async fn check_once_on_session<S, R, N, F>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     last_seen: &mut Option<u32>,
     validity: &mut Option<u32>,
     timing: Timing,
@@ -918,7 +928,8 @@ where
     triage.learn(&fresh).await;
     if let Some(newest) = fresh.last().map(|m| m.uid) {
         // The cursor moves only once the batch is triaged and announced.
-        let (shown, failure) = triaged(triage, session, *validity, fresh, timing.op, retries).await;
+        let (shown, failure) =
+            triaged(triage, session, caps, *validity, fresh, timing.op, retries).await;
         if let Some(shown) = shown {
             on_new(shown);
             *last_seen = Some(newest);
@@ -951,8 +962,10 @@ where
     N: FnMut(Vec<NewMessage>),
     F: FnMut(crate::model::FolderStatus),
 {
+    let caps = crate::imap::read_capabilities(&mut session).await?;
     check_once_on_session(
         &mut session,
+        &caps,
         last_seen,
         validity,
         timing,
@@ -1000,6 +1013,7 @@ struct SessionLoop<'a, R, N, T, F> {
 /// `learner`, which outlives the connection.
 async fn watch_session<S, R, N, T, F>(
     mut session: Session<S>,
+    caps: &Capabilities,
     state: SessionLoop<'_, R, N, T, F>,
 ) -> AppResult<Flow>
 where
@@ -1023,9 +1037,7 @@ where
         on_state,
         on_folder_status,
     } = state;
-    let can_idle = bounded(timing.op, "capability", session.capabilities())
-        .await?
-        .has_str("IDLE");
+    let can_idle = caps.idle;
     fetch_inbox_status(&mut session, timing.op, on_folder_status).await;
     // Existing mail never notifies; after a reconnect, mail that arrived in
     // the meantime does.
@@ -1048,8 +1060,16 @@ where
         triage.learn(&fresh).await;
         if let Some(newest) = fresh.last().map(|m| m.uid) {
             // The cursor moves only once the batch is triaged and announced.
-            let (shown, failure) =
-                triaged(triage, &mut session, *validity, fresh, timing.op, retries).await;
+            let (shown, failure) = triaged(
+                triage,
+                &mut session,
+                caps,
+                *validity,
+                fresh,
+                timing.op,
+                retries,
+            )
+            .await;
             if let Some(shown) = shown {
                 on_new(shown);
                 last = newest;
@@ -1162,6 +1182,7 @@ fn announce_new(app: &AppHandle, account: &Account, messages: Vec<NewMessage>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::imap::read_capabilities;
     use async_imap::Client;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
@@ -1172,6 +1193,7 @@ mod tests {
         async fn triage<S: Stream>(
             &self,
             _session: &mut Session<S>,
+            _caps: &Capabilities,
             _validity: Option<u32>,
             fresh: Vec<NewMessage>,
             _progress: &Progress,
@@ -1311,7 +1333,8 @@ mod tests {
     async fn run_script(script: Script, last_seen: Option<u32>, validity: Option<u32>) -> Outcome {
         let (client, server) = tokio::io::duplex(65536);
         let server = tokio::spawn(serve(server, script));
-        let session = Client::new(client).login("user", "password").await.unwrap();
+        let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let caps = read_capabilities(&mut session).await.unwrap();
         let (stop, mut cancel) = watch::channel(false);
         let (_wake_tx, mut wake) = watch::channel(0u64);
         let mut learner = IdleLearner::default();
@@ -1328,6 +1351,7 @@ mod tests {
                 Duration::from_secs(5),
                 watch_session(
                     session,
+                    &caps,
                     SessionLoop {
                         last_seen: &mut last_seen,
                         validity: &mut validity,
@@ -1450,7 +1474,8 @@ mod tests {
     ) -> (AppResult<Flow>, Vec<String>) {
         let (client, server) = tokio::io::duplex(65536);
         let server = tokio::spawn(serve(server, script));
-        let session = Client::new(client).login("user", "password").await.unwrap();
+        let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let caps = read_capabilities(&mut session).await.unwrap();
         let (stop, mut cancel) = watch::channel(false);
         let (wake_tx, mut wake) = watch::channel(0u64);
         let canceller = tokio::spawn(async move {
@@ -1470,6 +1495,7 @@ mod tests {
         let mut on_folder_status = |_: crate::model::FolderStatus| {};
         let result = watch_session(
             session,
+            &caps,
             SessionLoop {
                 last_seen: &mut last_seen,
                 validity: &mut validity,
@@ -1592,10 +1618,12 @@ mod tests {
         };
         let server = tokio::spawn(serve(server, script));
         let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let caps = read_capabilities(&mut session).await.unwrap();
         let (mut last_seen, mut validity, mut retries) = (None, None, 0u32);
         let mut announced = Vec::new();
         check_once_on_session(
             &mut session,
+            &caps,
             &mut last_seen,
             &mut validity,
             FAST,
@@ -1612,6 +1640,7 @@ mod tests {
         // Reusing the same session (no LOGOUT was sent) fetches the new message.
         check_once_on_session(
             &mut session,
+            &caps,
             &mut last_seen,
             &mut validity,
             FAST,
@@ -1665,12 +1694,14 @@ mod tests {
             })
             .spawn()
             .await;
+        let caps = read_capabilities(&mut session).await.unwrap();
 
         let (mut last_seen, mut validity, mut retries) = (None, None, 0u32);
         let mut statuses = Vec::new();
         for _ in 0..2 {
             check_once_on_session(
                 &mut session,
+                &caps,
                 &mut last_seen,
                 &mut validity,
                 FAST,
@@ -2126,6 +2157,7 @@ mod tests {
         async fn triage<S: Stream>(
             &self,
             session: &mut Session<S>,
+            caps: &Capabilities,
             validity: Option<u32>,
             fresh: Vec<NewMessage>,
             progress: &Progress,
@@ -2136,7 +2168,7 @@ mod tests {
                 lock: &lock,
                 mapping: &self.1,
             };
-            crate::rules::apply_new(session, &env, &self.0, fresh, validity, progress)
+            crate::rules::apply_new(session, caps, &env, &self.0, fresh, validity, progress)
                 .await
                 .0
         }
@@ -2153,6 +2185,7 @@ mod tests {
         async fn triage<S: Stream>(
             &self,
             _session: &mut Session<S>,
+            _caps: &Capabilities,
             _validity: Option<u32>,
             _fresh: Vec<NewMessage>,
             _progress: &Progress,
@@ -2172,6 +2205,7 @@ mod tests {
         async fn triage<S: Stream>(
             &self,
             _session: &mut Session<S>,
+            _caps: &Capabilities,
             _validity: Option<u32>,
             _fresh: Vec<NewMessage>,
             progress: &Progress,
@@ -2609,6 +2643,7 @@ mod tests {
             async fn triage<S: Stream>(
                 &self,
                 _session: &mut Session<S>,
+                _caps: &Capabilities,
                 _validity: Option<u32>,
                 fresh: Vec<NewMessage>,
                 _progress: &Progress,
@@ -2857,7 +2892,7 @@ mod tests {
     async fn watcher_sends_status_before_examine_and_ignores_status_failure() {
         use crate::test_support::fake_imap::{Action, Script as ImapScript};
         // Success path in watch_session: STATUS before EXAMINE emits FolderStatus.
-        let (session, handle) = ImapScript::new()
+        let (mut session, handle) = ImapScript::new()
             .on_command(|tag, cmd| {
                 if cmd.starts_with("STATUS ") {
                     Action::Reply(format!(
@@ -2875,6 +2910,7 @@ mod tests {
             })
             .spawn()
             .await;
+        let caps = read_capabilities(&mut session).await.unwrap();
         let (stop, mut cancel) = watch::channel(false);
         let (_wake_tx, mut wake) = watch::channel(0u64);
         let mut learner = IdleLearner::default();
@@ -2888,6 +2924,7 @@ mod tests {
         let mut on_folder_status = |st: crate::model::FolderStatus| statuses.push(st);
         let result = watch_session(
             session,
+            &caps,
             SessionLoop {
                 last_seen: &mut last_seen,
                 validity: &mut validity,
@@ -2925,7 +2962,7 @@ mod tests {
         );
 
         // Failure path in watch_session: STATUS NO does not stop EXAMINE.
-        let (session, handle) = ImapScript::new()
+        let (mut session, handle) = ImapScript::new()
             .on_command(|tag, cmd| {
                 if cmd.starts_with("STATUS ") {
                     Action::Reply(format!("{tag} NO status failed\r\n"))
@@ -2941,6 +2978,7 @@ mod tests {
             })
             .spawn()
             .await;
+        let caps = read_capabilities(&mut session).await.unwrap();
         let (stop, mut cancel) = watch::channel(false);
         let (_wake_tx, mut wake) = watch::channel(0u64);
         let mut learner = IdleLearner::default();
@@ -2954,6 +2992,7 @@ mod tests {
         let mut on_folder_status = |st: crate::model::FolderStatus| statuses.push(st);
         let result = watch_session(
             session,
+            &caps,
             SessionLoop {
                 last_seen: &mut last_seen,
                 validity: &mut validity,

@@ -15,7 +15,7 @@ use futures::TryStreamExt;
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult, Cause, ErrorKind, detail, not_found};
-use crate::imap::{MoveError, Stream, append_message, remove_exact, select_bound};
+use crate::imap::{Capabilities, MoveError, Stream, append_message, remove_exact, select_bound};
 use crate::message_ref::FolderRef;
 
 /// Largest message copied between accounts (it is held in memory).
@@ -170,10 +170,11 @@ pub async fn store_copy<S: Stream>(
 /// `Network` error whose outcome is unknown.
 pub async fn remove_source<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &FolderRef,
     uid: u32,
 ) -> AppResult<Removal> {
-    match remove_exact(session, folder, &[uid]).await {
+    match remove_exact(session, caps, folder, &[uid]).await {
         Ok(()) => Ok(Removal::Removed),
         Err(MoveError::Failed(error @ (AppError::Unsupported(_) | AppError::StaleFolder))) => {
             Ok(Removal::Kept(Cause::of(&error)))
@@ -334,8 +335,19 @@ mod tests {
         fake_imap::finish(session, handle).await
     }
 
+    /// The capabilities the scripted server advertises, as `imap::connect` reads them.
+    fn advertised(script: &Script) -> Capabilities {
+        let atoms: Vec<&str> = script.caps.split_whitespace().collect();
+        Capabilities {
+            move_cmd: atoms.contains(&"MOVE"),
+            uidplus: atoms.contains(&"UIDPLUS"),
+            ..Default::default()
+        }
+    }
+
     /// The same three steps the command runs for each message.
     async fn run(src: Script, dst: Script) -> (MoveResult, Vec<String>, Vec<String>) {
+        let caps = advertised(&src);
         let (mut s, sh) = spawn(src).await;
         let (mut d, dh) = spawn(dst).await;
         let result = match read_source(&mut s, &fref("INBOX", 3), 7).await {
@@ -344,7 +356,7 @@ mod tests {
                 Err(e) => failed(7, &e),
                 Ok(()) => after_removal(
                     7,
-                    remove_source(&mut s, &fref("INBOX", message.uid_validity), 7).await,
+                    remove_source(&mut s, &caps, &fref("INBOX", message.uid_validity), 7).await,
                 ),
             },
         };
@@ -428,7 +440,10 @@ mod tests {
     #[tokio::test]
     async fn changed_uidvalidity_keeps_the_original() {
         let (mut s, sh) = spawn(Script::new("UIDPLUS")).await;
-        let removal = remove_source(&mut s, &fref("INBOX", 99), 7).await.unwrap();
+        let caps = advertised(&Script::new("UIDPLUS"));
+        let removal = remove_source(&mut s, &caps, &fref("INBOX", 99), 7)
+            .await
+            .unwrap();
         assert_eq!(removal, Removal::Kept(Cause::of(&AppError::StaleFolder)));
         let src = finish(s, sh).await;
         assert!(
