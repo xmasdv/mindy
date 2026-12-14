@@ -65,6 +65,8 @@ export class ListStore {
   accountSeq = new SvelteMap<string, number>();
   /** Accounts with a debounced background refresh pending (used for single-account unified refresh). */
   pendingRefreshAccounts = new SvelteSet<string>();
+  /** Row keys currently being deleted -> suppressed live row if an in-flight listMessages resolved first (for rollback). */
+  pendingDeletes = new SvelteMap<string, ListRow | null>();
   /** Last single-folder page that returned only already-loaded rows, so the next Load more advances past it. */
   emptyPage: number | null = null;
   /** Unsubscribes the mail-event listener (set once, on init). */

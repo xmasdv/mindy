@@ -13,7 +13,7 @@ import type { ReaderStore } from "../stores/reader.svelte";
 import type { SelectionStore } from "../stores/selection.svelte";
 import type { UiStore } from "../stores/ui.svelte";
 import { cancelGesture, checkGesture } from "./drag";
-import { byNewest, folderRows, indexRows, isActionable, reconcile, rowAccountId, unifiedRows } from "./rows";
+import { byNewest, folderRows, indexRows, isActionable, reconcile, rowAccountId, rowRef, unifiedRows } from "./rows";
 import type { Addressed } from "./accounts";
 
 /** What the list flow reads and writes: the list, its selection, the open message, and the rows' accounts. */
@@ -38,8 +38,8 @@ export function replaceRows(s: ListContext, next: ListRow[], bumpRevision = true
   s.selection.retain((id) => kept.has(id));
   if (s.selection.selectionAnchor !== null && !kept.has(s.selection.selectionAnchor)) s.selection.selectionAnchor = null;
   if (s.selection.cursorKey !== null && !kept.has(s.selection.cursorKey)) s.selection.cursorKey = null;
-  // A message that is only a header-index row now (its account failed) must not stay readable.
-  if (s.reader.openKey !== null && !(kept.has(s.reader.openKey) && isActionable(s.list.find(s.reader.openKey)))) s.reader.close();
+  // An unbound row (without a generation) must not stay readable.
+  if (s.reader.openKey !== null && !(kept.has(s.reader.openKey) && rowRef(s.list.find(s.reader.openKey)) !== null)) s.reader.close();
   s.ui.dropMissingRows(kept);
   checkGesture(s, kept);
 }
@@ -298,6 +298,21 @@ function mergeAccountRows(
   return accountRows.length;
 }
 
+function filterPendingDeletes(s: ListContext, incoming: ListRow[]): { rows: ListRow[]; hidden: number } {
+  if (!s.list.pendingDeletes.size) return { rows: incoming, hidden: 0 };
+  const kept: ListRow[] = [];
+  let hidden = 0;
+  for (const row of incoming) {
+    if (s.list.pendingDeletes.has(row.id)) {
+      s.list.pendingDeletes.set(row.id, row);
+      hidden++;
+    } else {
+      kept.push(row);
+    }
+  }
+  return { rows: kept, hidden };
+}
+
 async function applyAccountPage0(s: ListContext, token: number, accountId: string, merge: boolean) {
   const seq = s.list.nextAccountSeq(accountId);
   try {
@@ -305,19 +320,21 @@ async function applyAccountPage0(s: ListContext, token: number, accountId: strin
     if (token !== s.list.listToken || seq !== s.list.accountSeq.get(accountId)) return;
     s.rememberRecipients(accountId, page.messages);
     const uidValidity = page.uidValidity ?? null;
-    const fresh = folderRows(page.messages, { accountId, folder: "INBOX", uidValidity }).sort(byNewest);
-    const complete = page.total <= page.messages.length;
+    const allFresh = folderRows(page.messages, { accountId, folder: "INBOX", uidValidity }).sort(byNewest);
+    const { rows: fresh, hidden: hiddenCount } = filterPendingDeletes(s, allFresh);
+    const pageTotal = Math.max(0, page.total - hiddenCount);
+    const complete = pageTotal <= fresh.length;
     const accountRowCount = mergeAccountRows(s, accountId, fresh, complete, merge, false);
     s.list.bumpAccountRevision(accountId);
     const exhausted =
       page.messages.length === 0 ||
-      (page.messages.length < PAGE_SIZE && page.total <= page.messages.length) ||
-      (merge ? page.messages.length >= PAGE_SIZE && accountRowCount >= page.total : accountRowCount >= page.total);
+      (page.messages.length < PAGE_SIZE && pageTotal <= fresh.length) ||
+      (merge ? page.messages.length >= PAGE_SIZE && accountRowCount >= pageTotal : accountRowCount >= pageTotal);
     const nextPage = merge ? Math.max(Math.floor(accountRowCount / PAGE_SIZE), 1) : 1;
     s.list.unifiedAccounts.set(accountId, {
       status: "live",
       nextPage,
-      total: page.total,
+      total: pageTotal,
       exhausted,
     });
     clearUnifiedFailure(s, accountId);
@@ -568,10 +585,11 @@ export async function loadList(s: ListContext, showCached = false, merge = false
     const sameGeneration = s.list.listValidity === (page.uidValidity ?? null);
     s.list.listValidity = page.uidValidity ?? null;
     s.rememberRecipients(loc.accountId, page.messages);
-    const fresh = folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.list.listValidity }).sort(byNewest);
+    const allFresh = folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.list.listValidity }).sort(byNewest);
+    const { rows: fresh, hidden: hiddenCount } = filterPendingDeletes(s, allFresh);
     const merged = merge && sameGeneration ? mergeFirstPage(s.list.messages, fresh, page.messages.length < PAGE_SIZE) : null;
     replaceRows(s, merged ? merged.rows : fresh);
-    s.list.total = page.total;
+    s.list.total = Math.max(0, page.total - hiddenCount);
     s.list.page = merged?.kept ? s.list.page : 0;
     s.list.emptyPage = null;
     s.list.searchActive = false;

@@ -43,6 +43,19 @@ export function isActionable(m: ListRow | undefined): m is LiveRow {
   return m?.state === "live";
 }
 
+/**
+ * Returns the MessageRef for a live row or a cached header-index row with a known UIDVALIDITY
+ * (which the backend validates via `select_bound`); returns null for unbound rows without a generation.
+ */
+export function rowRef(m: ListRow | undefined): MessageRef | null {
+  if (!m) return null;
+  if (m.state === "live") return m.ref;
+  if (m.source === "index" && m.uidValidity !== null) {
+    return { accountId: m.accountId, folder: m.folder, uidValidity: m.uidValidity, uid: m.uid };
+  }
+  return null;
+}
+
 /** The generation of this row is known (live, or from the index), so it can survive a list replacement. */
 export function hasGeneration(m: ListRow): boolean {
   return m.state === "live" || m.source === "index";

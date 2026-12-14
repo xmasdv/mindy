@@ -13,7 +13,7 @@ import type { ListStore } from "../stores/list.svelte";
 import type { PrefsStore } from "../stores/prefs.svelte";
 import type { ReaderStore } from "../stores/reader.svelte";
 import type { SelectionStore } from "../stores/selection.svelte";
-import { isActionable } from "./rows";
+import { rowRef } from "./rows";
 import type { Addressed } from "./accounts";
 
 /** What the reader flow reads and writes: the open message and its body, the list, and the account and draft flows it uses. */
@@ -51,7 +51,7 @@ export function dropJunkImageDetails(s: ReaderContext, accountId: string) {
   }
 }
 
-/** Opens a message; `key` is its row id. Display-only rows (no generation, or header-index) are never opened. */
+/** Opens a message; `key` is its row id. Unbound rows (no generation) are never opened. */
 export async function open(s: ReaderContext, key: string) {
   if (s.composer.inlineOpen) {
     // An inline reply belongs to the open message: keep it, or save it before moving on.
@@ -59,8 +59,8 @@ export async function open(s: ReaderContext, key: string) {
     if (!(await s.composer.closeInline())) return;
   }
   const summary = s.list.find(key);
-  if (!isActionable(summary)) return;
-  const ref = summary.ref;
+  const ref = rowRef(summary);
+  if (!summary || !ref) return;
   if (s.folderRole(ref.accountId, ref.folder) === "drafts") {
     s.selection.cursorKey = key;
     await s.resumeDraft(ref);
@@ -117,7 +117,10 @@ export async function open(s: ReaderContext, key: string) {
     s.rememberRecipients(ref.accountId, [detail]);
     s.reader.cacheDetail(detail);
     const listed = s.list.find(key);
-    if (listed) listed.hasAttachments = detail.attachments.length > 0;
+    if (listed) {
+      listed.hasAttachments = detail.attachments.length > 0;
+      if (!defer) listed.seen = true;
+    }
     // get_message reads with BODY[] and so marks the message seen on the server: undo that when deferring.
     const reverted = defer ? keepUnread(s, key, ref) : null;
     if (token !== s.reader.detailToken) return;
@@ -143,7 +146,7 @@ export async function open(s: ReaderContext, key: string) {
  */
 export async function openRef(s: ReaderContext, ref: MessageRef): Promise<boolean> {
   const key = refKey(ref);
-  if (!isActionable(s.list.find(key))) return false;
+  if (!rowRef(s.list.find(key))) return false;
   await open(s, key);
   return s.reader.openKey === key;
 }

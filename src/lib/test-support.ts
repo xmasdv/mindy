@@ -73,6 +73,7 @@ export function resetStore(mail: import("./store.svelte").MailStore) {
   mail.list.accountRevisions.clear();
   mail.list.accountSeq.clear();
   mail.list.pendingRefreshAccounts.clear();
+  mail.list.pendingDeletes.clear();
   mail.reader.detailCache.clear();
   mail.selection.batchBusy = false;
   mail.selection.specialBusy = false;

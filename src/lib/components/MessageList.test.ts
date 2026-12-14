@@ -110,4 +110,11 @@ describe("unified empty state with account failures", () => {
     expect(within(grid).queryByRole("alert")).toBeNull();
     expect(within(grid).getByText("This folder is empty")).toBeTruthy();
   });
+
+  it("rows have no tabindex attribute so Ctrl/Shift+Click cannot trigger a row-level focus outline", () => {
+    render(MessageList);
+    for (const row of screen.getAllByRole("row")) {
+      expect(row.hasAttribute("tabindex")).toBe(false);
+    }
+  });
 });

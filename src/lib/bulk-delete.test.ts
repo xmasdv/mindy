@@ -78,6 +78,33 @@ describe("bulk delete", () => {
     expect(open).toHaveBeenCalledExactlyOnceWith(k[2]);
   });
 
+  it("removes all accounts' rows and opens the neighbour before parallel IMAP deletes resolve, rolling back only failed accounts", async () => {
+    let resolveA!: (v: unknown) => void;
+    let rejectB!: (e: unknown) => void;
+    const del = vi.spyOn(api, "deleteMessages").mockImplementation((refs) => {
+      if (refs[0].accountId === "a") return new Promise((res) => { resolveA = res; }) as never;
+      return new Promise((_, rej) => { rejectB = rej; }) as never;
+    });
+    const open = vi.spyOn(mail, "open").mockImplementation(async (row) => { mail.reader.openKey = row; });
+    mail.reader.openKey = k[0];
+    mail.reader.openRef = refOfRow(mail.list.messages[0]);
+
+    const pending = mail.deleteRows([k[0], k[1], k[2]]);
+    await vi.waitFor(() => expect(del).toHaveBeenCalledTimes(2));
+
+    // Both accounts' rows are already gone and the neighbour is already open before either IMAP call settles.
+    expect(keysOf(mail.list.messages)).toEqual([k[3]]);
+    expect(open).toHaveBeenCalledExactlyOnceWith(k[3]);
+
+    resolveA(undefined);
+    rejectB(typedError("refused"));
+    await pending;
+
+    // Only account b's row is rolled back; account a's rows stay deleted.
+    expect(keysOf(mail.list.messages)).toEqual([k[2], k[3]]);
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("The server refused the request."));
+  });
+
   it("drops a permanent-delete retry if the list was replaced and that message is gone", async () => {
     mail.list.unified = false;
     mail.list.current = { accountId: "a", folder: "INBOX" };

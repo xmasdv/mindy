@@ -4,8 +4,10 @@ import { shiftOf, startReorder, targetIndex, type DragPreview, type ReorderHooks
 import { DRAG_THRESHOLD, movePress, press } from "./pointer-drag";
 
 describe("the pointer-drag primitive", () => {
-  it("is armed until the pointer travels the threshold, ignores other pointers, then keeps dragging", () => {
+  it("is armed until the pointer travels the 12px threshold, ignores other pointers, then keeps dragging", () => {
+    expect(DRAG_THRESHOLD).toBe(12);
     const p = press(1, 10, 10);
+    expect(movePress(p, 1, 10 + 8, 10)).toBe("armed");
     expect(movePress(p, 1, 10 + DRAG_THRESHOLD - 1, 10)).toBe("armed");
     expect(movePress(p, 2, 100, 100)).toBe("ignored");
     expect(movePress(p, 1, 10 + DRAG_THRESHOLD, 10)).toBe("started");
