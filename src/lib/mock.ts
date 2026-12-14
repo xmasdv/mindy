@@ -622,6 +622,17 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     case "set_window_backdrop":
       return false;
+    case "open_compose_window": {
+      const accountId = str(args, "accountId");
+      if (accountId && typeof window !== "undefined" && typeof window.open === "function") {
+        window.open(`/compose?accountId=${encodeURIComponent(accountId)}`, "_blank");
+      }
+      return "compose-1";
+    }
+    case "focus_compose_window":
+      return false;
+    case "list_compose_windows":
+      return [];
     case "search_messages": {
       const q = str(args, "query").toLowerCase();
       const list = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).filter(

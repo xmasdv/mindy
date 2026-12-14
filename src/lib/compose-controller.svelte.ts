@@ -11,6 +11,7 @@ import { emptyDraft, formatSize, invalidRecipients, parseAddressList, type Compo
 import { mail } from "#lib/store.svelte";
 import { startPendingSend, type SendSource } from "#lib/pending-send";
 import { isSendPending } from "#lib/pending-registry";
+import { createHandoffId, type HandoffSendPayload } from "#lib/compose-windows";
 import { putHandoff, takeHandoff, type ComposeHandoff } from "#lib/compose-handoff";
 import { parseSender, senderOptions, senderValue, showSender } from "#lib/compose-sender";
 import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, saveBeforeClose, validRecipients } from "#lib/drafts";
@@ -26,14 +27,24 @@ function uncertainWarning(): string {
   return t("compose.uncertainDelivery");
 }
 
+export interface ComposeControllerOptions {
+  windowMode?: boolean;
+  onClose?: () => void;
+  onHandoffSend?: (payload: HandoffSendPayload) => Promise<void>;
+  onDraftsChanged?: (accountId: string) => void;
+  onDraftRefChanged?: (draft: DraftRef | null) => void;
+}
+
 /**
- * One composer's work. `inline` is the reply written in the reader; otherwise it is the modal.
+ * One composer's work. `inline` is the reply written in the reader; otherwise it is the modal (or standalone window).
  * While an inline reply is open the modal stays idle (`active` is false) and the reader's composer does the work.
  * Shells read the state, bind the inputs and call the methods; they hold no compose logic of their own.
  */
 export class ComposeController {
   readonly inline: boolean;
+  readonly windowMode: boolean;
   readonly active: boolean;
+  private readonly options?: ComposeControllerOptions;
   private readonly start: ComposeDraft;
   /** A reply moved out of the inline composer (or an undone send) arrives with its work in progress. */
   private readonly handoff: ComposeHandoff | null;
@@ -81,6 +92,7 @@ export class ComposeController {
   private oldCopyNoted = false;
   /** Closed for good, sent, or moved to the modal composer: nothing may touch the compose state any more. */
   private finished = false;
+  private closePromise: Promise<void> | null = null;
   private readonly autosave: ReturnType<typeof createAutosave>;
 
   readonly senders = $derived(senderOptions(mail.accounts.items, this.draft.accountId, this.identityState.identities, this.draft.mode === "new"));
@@ -92,10 +104,12 @@ export class ComposeController {
   );
   readonly overLimit = $derived(this.attachmentBytes > MAX_ATTACHMENT_BYTES);
 
-  constructor(initial: ComposeDraft, inline: boolean) {
+  constructor(initial: ComposeDraft, inline: boolean, options?: ComposeControllerOptions) {
     this.inline = inline;
-    this.active = untrack(() => inline || !mail.composer.inline);
-    this.handoff = untrack(() => (this.active ? takeHandoff() : null));
+    this.windowMode = options?.windowMode ?? false;
+    this.options = options;
+    this.active = untrack(() => this.windowMode || inline || !mail.composer.inline);
+    this.handoff = untrack(() => (this.active && !this.windowMode ? takeHandoff() : null));
     this.hostRef = untrack(() => (inline && mail.reader.detail ? refOf(mail.reader.detail) : null));
     const handoff = this.handoff;
     // Local editable copy; the initial snapshot decides "dirty".
@@ -337,7 +351,7 @@ export class ComposeController {
       if (epoch !== this.binding.epoch) {
         // The sender changed meanwhile: that draft stays with its own account
         // and this composer starts over for the new one.
-        void mail.draftsChanged(message.accountId);
+        this.notifyDraftsChanged(message.accountId);
         return;
       }
       this.binding.adopt(saved.draft, epoch);
@@ -349,7 +363,7 @@ export class ComposeController {
         this.oldCopyNoted = true;
         toasts.info(t("compose.draft.noUidplusKept"));
       }
-      void mail.draftsChanged(this.draft.accountId);
+      this.notifyDraftsChanged(this.draft.accountId);
       if (hadAttachments && saved.draft !== null) {
         this.attachmentsStale = true;
         await this.adoptDraftAttachments(saved.draft, savedPaths);
@@ -363,29 +377,50 @@ export class ComposeController {
     }
   }
 
+  private notifyDraftsChanged(accountId: string) {
+    if (this.windowMode) this.options?.onDraftsChanged?.(accountId);
+    else void mail.draftsChanged(accountId);
+  }
+
   private syncDraft() {
-    this.hasDraft = this.binding.forAccount(this.draft.accountId) !== null;
+    const current = this.binding.forAccount(this.draft.accountId);
+    this.hasDraft = current !== null;
+    this.options?.onDraftRefChanged?.(current);
   }
 
   private close() {
     this.finished = true;
-    mail.closeCompose();
+    if (this.options?.onClose) this.options.onClose();
+    else mail.closeCompose();
   }
 
   /** Closing keeps the work: the draft is saved to the server first. */
   async requestClose() {
     // A sent message is no longer this composer's: its send goes on without it, and only Undo cancels it.
-    if (this.finished || this.closing) return;
+    if (this.finished) return;
+    if (this.closePromise) {
+      await this.closePromise;
+      return;
+    }
+    if (this.closing || this.confirm !== null || this.confirmRetry || mail.ui.specialDialog !== null) return;
     if (this.savedKey === null) {
       this.close();
       return;
     }
     this.closing = true;
     // Waits for any save in flight, then saves again if what is on screen differs from it.
-    const ok = await saveBeforeClose(this.autosave, () => this.stateKey(), () => this.savedKey);
-    this.closing = false;
-    if (ok) this.close();
-    else this.confirm = "unsaved";
+    const run = (async () => {
+      const ok = await saveBeforeClose(this.autosave, () => this.stateKey(), () => this.savedKey);
+      this.closing = false;
+      if (ok) this.close();
+      else this.confirm = "unsaved";
+    })();
+    this.closePromise = run;
+    try {
+      await run;
+    } finally {
+      this.closePromise = null;
+    }
   }
 
   /** Closes after the user chose to drop the edits that could not be saved. */
@@ -406,7 +441,7 @@ export class ComposeController {
       if (outcome === "kept") {
         toasts.info(t("compose.draft.discardKept"));
       }
-      if (outcome !== "none") void mail.draftsChanged(accountId);
+      if (outcome !== "none") this.notifyDraftsChanged(accountId);
     } catch (e) {
       this.error = t("compose.draft.deleteFailed", { reason: userMessage(e) });
       this.autosave.start();
@@ -529,6 +564,46 @@ export class ComposeController {
       this.autosave.touch();
       return;
     }
+    if (this.windowMode && this.options?.onHandoffSend) {
+      this.closing = true;
+      let source: SendSource;
+      try {
+        source = await this.settleSource();
+      } catch (e) {
+        this.closing = false;
+        this.error = userMessage(e);
+        return;
+      }
+      if (source.stale) {
+        this.closing = false;
+        this.error = t("compose.error.attachmentsReadback");
+        this.autosave.touch();
+        return;
+      }
+      try {
+        await this.options.onHandoffSend({
+          handoffId: createHandoffId(),
+          draft: { ...($state.snapshot(this.draft) as ComposeDraft), resume: null },
+          recipients: { to, cc, bcc },
+          body: { html: editor.getHTML(), text: editor.getText() },
+          identityId: this.identityState.selectedId || null,
+          saved: source.saved,
+          source,
+          restore: {
+            signatureId: this.signatureId,
+            signatureTouched: this.signatureTouched,
+            showCcBcc: this.showCcBcc || this.showCc || this.showBcc,
+          },
+        });
+      } catch (e) {
+        this.closing = false;
+        this.error = userMessage(e);
+        return;
+      }
+      this.autosave.stop();
+      this.close();
+      return;
+    }
     const handle = startPendingSend({
       draft: { ...($state.snapshot(this.draft) as ComposeDraft), resume: null },
       recipients: { to, cc, bcc },
@@ -568,10 +643,10 @@ export class ComposeController {
     };
   }
 
-  /** Keys of the composer: Ctrl/Cmd+Enter sends; inline, Escape closes the reply. */
+  /** Keys of the composer: Ctrl/Cmd+Enter sends; inline or window mode, Escape closes. */
   handleKeydown(event: KeyboardEvent) {
-    // The modal handles Escape itself; inline, the form does.
-    if (this.inline && event.key === "Escape" && !event.defaultPrevented) {
+    // The modal handles Escape itself; inline and window mode handle it on the form.
+    if ((this.inline || this.windowMode) && event.key === "Escape" && !event.defaultPrevented) {
       event.preventDefault();
       event.stopPropagation();
       void this.requestClose();

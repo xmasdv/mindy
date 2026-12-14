@@ -148,6 +148,8 @@ export interface ShortcutContext {
   typing: boolean;
   /** The composer or any dialog is open. */
   modalOpen: boolean;
+  /** Only a composer is open (inline or modal) with no other non-composer dialog on top. */
+  composerOnly?: boolean;
 }
 
 export interface ShortcutMatch {
@@ -182,7 +184,9 @@ export function matchShortcut(event: KeyLike, context: ShortcutContext, preset: 
     const combo = shortcut.combos.find((c) => comboMatches(c, event));
     if (!combo) continue;
     const modified = !!combo.ctrl || /^F\d+$/.test(combo.key);
-    let run = modified ? !context.modalOpen : !context.typing && !context.modalOpen;
+    let run = modified
+      ? !context.modalOpen || (!!context.composerOnly && shortcut.id === "newMessage")
+      : !context.typing && !context.modalOpen;
     if (shortcut.local) run = false;
     if (shortcut.id === "closeDialog") run = !context.modalOpen && !context.typing;
     return { id: shortcut.id, preventDefault: true, run };

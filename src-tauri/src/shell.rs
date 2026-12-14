@@ -8,12 +8,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::error::{AppError, AppResult};
@@ -23,6 +23,69 @@ use crate::message_ref::MessageRef;
 const FILE_NAME: &str = "general.json";
 const TRAY_ID: &str = "main";
 pub const MAIN_WINDOW: &str = "main";
+pub const COMPOSE_WINDOW_PREFIX: &str = "compose-";
+static NEXT_COMPOSE_ID: AtomicU64 = AtomicU64::new(1);
+static EXITING: AtomicBool = AtomicBool::new(false);
+
+pub fn is_exiting() -> bool {
+    EXITING.load(Ordering::Acquire)
+}
+
+pub fn compose_window_label(n: u64) -> String {
+    format!("{COMPOSE_WINDOW_PREFIX}{n}")
+}
+
+pub fn is_compose_window(label: &str) -> bool {
+    label
+        .strip_prefix(COMPOSE_WINDOW_PREFIX)
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
+pub fn compose_window_route(account_id: &str) -> String {
+    let encoded: String = url::form_urlencoded::byte_serialize(account_id.as_bytes()).collect();
+    format!("/compose?accountId={encoded}")
+}
+
+#[tauri::command]
+pub async fn open_compose_window(app: AppHandle, account_id: String) -> AppResult<String> {
+    let label = compose_window_label(NEXT_COMPOSE_ID.fetch_add(1, Ordering::Relaxed));
+    let route = compose_window_route(&account_id);
+    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(route.into()))
+        .title("Mindy")
+        .decorations(false)
+        .transparent(true)
+        .resizable(true)
+        .inner_size(760.0, 680.0)
+        .min_inner_size(560.0, 480.0)
+        .center()
+        .visible(true)
+        .build()
+        .map_err(|e| AppError::Storage(e.to_string()))?;
+    Ok(label)
+}
+
+#[tauri::command]
+pub fn focus_compose_window(app: AppHandle, label: String) -> bool {
+    if !is_compose_window(&label) {
+        return false;
+    }
+    let Some(window) = app.get_webview_window(&label) else {
+        return false;
+    };
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    true
+}
+
+#[tauri::command]
+pub fn list_compose_windows(app: AppHandle) -> Vec<String> {
+    app.webview_windows()
+        .keys()
+        .filter(|label| is_compose_window(label))
+        .cloned()
+        .collect()
+}
 
 /// Passed by the autostart entry so a login launch starts in the tray.
 pub const MINIMIZED_FLAG: &str = "--minimized";
@@ -173,10 +236,11 @@ impl NotificationTargets {
 }
 
 /// Tray Quit asks the interface to check its send ownership. There is no forced exit or retry.
-fn request_quit(app: &AppHandle) {
+pub fn request_quit(app: &AppHandle) {
     if app.get_webview_window(MAIN_WINDOW).is_some() {
         let _ = app.emit("shell:quit-requested", ());
     } else {
+        EXITING.store(true, Ordering::Release);
         app.exit(0);
     }
 }
@@ -184,6 +248,7 @@ fn request_quit(app: &AppHandle) {
 /// The interface finished (or has nothing pending): exit now.
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
+    EXITING.store(true, Ordering::Release);
     app.exit(0);
 }
 
@@ -346,16 +411,13 @@ fn windows_transparency_enabled() -> bool {
         .unwrap_or(true)
 }
 
-/// Enables or clears the native Windows 11 Mica backdrop on the main window.
+/// Enables or clears the native Windows 11 Mica backdrop on the calling window.
 /// Returns `true` only when native translucency is actually active.
 #[tauri::command]
-pub fn set_window_backdrop(app: AppHandle, translucent: bool, dark: bool) -> bool {
+pub fn set_window_backdrop(window: WebviewWindow, translucent: bool, dark: bool) -> bool {
     #[cfg(windows)]
     {
         use tauri::window::{Effect, EffectsBuilder};
-        let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
-            return false;
-        };
         if translucent && windows_transparency_enabled() {
             let effect = if dark {
                 Effect::MicaDark
@@ -372,9 +434,7 @@ pub fn set_window_backdrop(app: AppHandle, translucent: bool, dark: bool) -> boo
     #[cfg(not(windows))]
     {
         let _ = (translucent, dark);
-        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-            let _ = window.set_effects(None);
-        }
+        let _ = window.set_effects(None);
         false
     }
 }
@@ -557,5 +617,25 @@ mod tests {
         assert!(!parse_transparency_reg(off));
         assert!(parse_transparency_reg(""));
         assert!(parse_transparency_reg(malformed));
+    }
+
+    #[test]
+    fn compose_window_labels_and_routes_are_well_formed() {
+        assert_eq!(compose_window_label(1), "compose-1");
+        assert_eq!(compose_window_label(42), "compose-42");
+
+        assert!(is_compose_window("compose-1"));
+        assert!(is_compose_window("compose-999"));
+        assert!(!is_compose_window("main"));
+        assert!(!is_compose_window("compose-"));
+        assert!(!is_compose_window("compose-abc"));
+        assert!(!is_compose_window("compose-1a"));
+        assert!(!is_compose_window(""));
+
+        assert_eq!(compose_window_route("acc-1"), "/compose?accountId=acc-1");
+        assert_eq!(
+            compose_window_route("a+b@c.com"),
+            "/compose?accountId=a%2Bb%40c.com"
+        );
     }
 }

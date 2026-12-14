@@ -116,10 +116,13 @@
   function onkeydown(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
     // Every dialog is a Modal, which owns the open-modal state; an inline reply is not one but still owns the keyboard.
+    const modalComposerOpen = !!mail.composer.draft && !mail.composer.inline;
+    const nonComposerDialogOpen = modals.count > (modalComposerOpen ? 1 : 0);
     const modalOpen = modals.open || !!mail.composer.draft;
+    const composerOnly = !!mail.composer.draft && !nonComposerDialogOpen;
     const target = event.target as HTMLElement | null;
     const typing = isEditable(target);
-    const match = matchShortcut(event, { typing, modalOpen }, keyboard.preset);
+    const match = matchShortcut(event, { typing, modalOpen, composerOnly }, keyboard.preset);
     if (!match) {
       // A preset can leave Ctrl+R, Ctrl+F… unmapped; the WebView's own action must still not run.
       if (blocksWebViewDefault(event)) event.preventDefault();

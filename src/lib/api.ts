@@ -170,6 +170,9 @@ export const api = {
   setAutostart: (enabled: boolean) => call<null>("set_autostart", { enabled }),
   setTrayUnread: (count: number) => call<null>("set_tray_unread", { count }),
   setWindowBackdrop: (translucent: boolean, dark: boolean) => call<boolean>("set_window_backdrop", { translucent, dark }),
+  openComposeWindow: (accountId: string) => call<string>("open_compose_window", { accountId }),
+  focusComposeWindow: (label: string) => call<boolean>("focus_compose_window", { label }),
+  listComposeWindows: () => call<string[]>("list_compose_windows"),
   searchMessages: (accountId: string, folder: string, query: string) =>
     call<MessagePage>("search_messages", { accountId, folder, query }),
   /** Every message command takes a `MessageRef`: the server refuses a stale `uidValidity` with `stale_folder`. */

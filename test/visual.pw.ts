@@ -328,3 +328,47 @@ for (const theme of THEMES) {
     });
   });
 }
+
+test("compose via Ctrl+N while modal composer is open and via Compose button while inline reply is open", async ({ page, context }) => {
+  await bootMindy(page, THEMES[0]);
+
+  // 1. Open the modal composer first; Ctrl+N opens /compose in a separate window/tab.
+  await page.getByRole("button", { name: "Compose" }).click();
+  await expect(page.getByRole("dialog", { name: "New message" })).toBeVisible();
+
+  const [composePage] = await Promise.all([
+    context.waitForEvent("page"),
+    page.keyboard.press("Control+n"),
+  ]);
+
+  await composePage.waitForLoadState("domcontentloaded");
+  expect(composePage.url()).toContain("/compose");
+
+  const subject = composePage.locator("input.subject");
+  await expect(subject).toBeVisible();
+  const body = composePage.getByRole("textbox", { name: "Message body" });
+  await expect(body).toBeVisible();
+
+  await subject.focus();
+  await composePage.keyboard.press("Tab");
+  await expect(body).toBeFocused();
+  await composePage.close();
+
+  // Close the modal composer, open a message and start an inline reply (non-modal).
+  await page.getByRole("dialog", { name: "New message" }).getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("dialog", { name: "New message" })).toBeHidden();
+
+  await openSampleMessage(page);
+  await page.locator('.reader > .toolbar button[title^="Reply ("]').click();
+  await expect(page.locator(".inline-composer")).toBeVisible();
+
+  // 2. Clicking the sidebar Compose button while an inline reply is open opens /compose.
+  const [composeFromInline] = await Promise.all([
+    context.waitForEvent("page"),
+    page.getByRole("button", { name: "Compose" }).click(),
+  ]);
+  await composeFromInline.waitForLoadState("domcontentloaded");
+  expect(composeFromInline.url()).toContain("/compose");
+  await expect(composeFromInline.locator("input.subject")).toBeVisible();
+  await composeFromInline.close();
+});

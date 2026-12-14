@@ -188,6 +188,7 @@ export const es = {
   "compose.error.toRequired": "Agrega al menos un destinatario en Para.",
   "compose.error.attachmentsOverLimit": "Los archivos adjuntos suman {size}; el límite es 25 MB.",
   "compose.error.attachmentsReadback": "No se pudieron leer los adjuntos del borrador guardado. El mensaje no se envió.",
+  "compose.error.handoffTimeout": "La ventana principal no confirmó el envío. Tu borrador sigue aquí.",
   "compose.quote.someone": "alguien",
   "compose.quote.headerWithDate": "El {when}, {sender} escribió:",
   "compose.quote.header": "{sender} escribió:",
@@ -471,6 +472,7 @@ export const es = {
   // Mail flows: compose
   "mail.compose.unsentQueued": "Un mensaje que no se envió se abrirá cuando cierres este.",
   "mail.compose.closeBeforeDraft": "Cierra el mensaje que estás redactando antes de abrir un borrador.",
+  "mail.compose.draftOpenInWindow": "Este borrador ya está abierto en otra ventana de redacción.",
   "mail.compose.openDraftFailed": "No se pudo abrir el borrador: {reason}",
   "mail.compose.sent": "Mensaje enviado",
   "mail.compose.sentNotAnswered": "Enviado, pero no se pudo marcar el mensaje original como respondido.",

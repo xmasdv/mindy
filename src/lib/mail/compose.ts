@@ -5,6 +5,8 @@ import { userMessage } from "../errors";
 import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { isSendPending } from "../pending-registry";
+import { isClosing } from "../pending-send";
+import { clearComposeWindow, findWindowEditingDraft } from "../compose-windows";
 import { resumedDraft } from "../drafts";
 import { emptyDraft, forwardDraft, replyDraft, type ComposeDraft } from "../format";
 import { RolePromptCancelled } from "../special-folders";
@@ -35,8 +37,18 @@ export interface ComposeContext {
 export type { UnsentMessage };
 
 export function startCompose(s: ComposeContext, mode: "new" | "reply" | "replyAll" | "forward") {
-  if (s.composer.draft) return;
+  if (isClosing()) return;
   const account = s.activeAccount ?? s.currentAccount ?? s.accounts.items[0];
+  if (s.composer.draft) {
+    if (mode === "new") {
+      if (!account) {
+        s.ui.openAddAccount();
+        return;
+      }
+      void api.openComposeWindow(account.id).catch((e) => toasts.error(userMessage(e)));
+    }
+    return;
+  }
   if (!account) {
     s.ui.openAddAccount();
     return;
@@ -86,6 +98,12 @@ export async function resumeDraft(s: ComposeContext, draft: DraftRef) {
   if (isSendPending(draft)) {
     toasts.info(t("send.pending"));
     return;
+  }
+  const editingWindow = findWindowEditingDraft(draft);
+  if (editingWindow) {
+    const focused = await api.focusComposeWindow(editingWindow).catch(() => false);
+    if (focused) return;
+    clearComposeWindow(editingWindow);
   }
   if (s.composer.draft) {
     toasts.info(t("mail.compose.closeBeforeDraft"));

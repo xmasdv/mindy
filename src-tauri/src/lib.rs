@@ -45,7 +45,7 @@ pub mod watch;
 use std::sync::Arc;
 
 use base64::Engine;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
 /// A second launch brings the running window forward, except the --minimized
@@ -141,15 +141,27 @@ pub fn run() {
             Some(vec![shell::MINIMIZED_FLAG]),
         ))
         .on_window_event(|window, event| {
-            // Closing the main window keeps Mindy running in the tray (when set).
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event
-                && window.label() == shell::MAIN_WINDOW
-                && window
-                    .try_state::<shell::GeneralSettings>()
-                    .is_some_and(|s| s.keep_in_tray())
-            {
-                api.prevent_close();
-                let _ = window.hide();
+            match event {
+                // Closing the main window either keeps Mindy in the tray or routes through quit coordination.
+                tauri::WindowEvent::CloseRequested { api, .. }
+                    if window.label() == shell::MAIN_WINDOW && !shell::is_exiting() =>
+                {
+                    api.prevent_close();
+                    if window
+                        .try_state::<shell::GeneralSettings>()
+                        .is_some_and(|s| s.keep_in_tray())
+                    {
+                        let _ = window.hide();
+                    } else {
+                        shell::request_quit(window.app_handle());
+                    }
+                }
+                tauri::WindowEvent::Destroyed if shell::is_compose_window(window.label()) => {
+                    let _ = window
+                        .app_handle()
+                        .emit("compose:window-closed", window.label());
+                }
+                _ => {}
             }
         })
         .setup(|app| {
@@ -233,6 +245,9 @@ pub fn run() {
             shell::set_autostart,
             shell::set_tray_unread,
             shell::set_window_backdrop,
+            shell::open_compose_window,
+            shell::focus_compose_window,
+            shell::list_compose_windows,
             shell::quit_app,
             shell::cancel_quit,
             commands::accounts::list_accounts,
