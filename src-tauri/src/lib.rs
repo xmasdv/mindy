@@ -199,6 +199,7 @@ pub fn run() {
             }
             watchers.watch_clock();
             app.manage(watchers);
+            app.manage(state::Keepalive::spawn(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -292,6 +293,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<state::Keepalive>().stop();
                 app.state::<watch::Watchers>().stop_all();
                 let state = app.state::<state::AppState>();
                 let _ = tauri::async_runtime::block_on(tokio::time::timeout(

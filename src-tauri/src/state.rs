@@ -11,8 +11,10 @@ use futures::future::BoxFuture;
 use tokio::sync::Mutex;
 
 use crate::error::{AppError, AppResult, NetCause, invalid};
-use crate::host_guard::{HostGuard, Priority};
-use crate::imap::{self, Credential, ImapSession};
+use crate::host_guard::{
+    HostGuard, Priority, SessionPermit, host_connection_cap, host_paused_error,
+};
+use crate::imap::{self, Credential, ImapSession, Stream};
 use crate::keychain::SecretStore;
 use crate::model::{Account, AccountUpdate, AuthMethod, Folder};
 use crate::oauth::{self, AccessToken, GoogleClient, MicrosoftClient};
@@ -28,6 +30,11 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(45);
 /// through `with_session_for` / `with_session_once_for`.
 pub const OP_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Idle cached command sessions older than this receive a periodic `NOOP`.
+pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5 * 60);
+const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
+const KEEPALIVE_TICK: Duration = Duration::from_secs(60);
+
 /// Locks a std mutex, taking the data back if a panicking holder poisoned it:
 /// the data these mutexes guard (maps, counters) stays consistent between
 /// statements, so poisoning must not turn into a second panic. The one helper
@@ -36,7 +43,126 @@ pub fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-type SessionSlot = Arc<Mutex<Option<ImapSession>>>;
+/// An open IMAP session paired with its RAII per-host concurrency permit.
+pub struct PermittedSession {
+    pub session: ImapSession,
+    _permit: SessionPermit,
+    host_key: String,
+}
+
+impl PermittedSession {
+    pub fn into_parts(self) -> (ImapSession, SessionPermit) {
+        (self.session, self._permit)
+    }
+}
+
+impl std::ops::Deref for PermittedSession {
+    type Target = ImapSession;
+
+    fn deref(&self) -> &Self::Target {
+        &self.session
+    }
+}
+
+impl std::ops::DerefMut for PermittedSession {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.session
+    }
+}
+
+struct TimedSession<S> {
+    session: S,
+    _permit: Option<SessionPermit>,
+    host_key: String,
+    last_used: tokio::time::Instant,
+}
+
+impl From<PermittedSession> for TimedSession<ImapSession> {
+    fn from(p: PermittedSession) -> Self {
+        Self {
+            session: p.session,
+            _permit: Some(p._permit),
+            host_key: p.host_key,
+            last_used: tokio::time::Instant::now(),
+        }
+    }
+}
+
+async fn keepalive_slot<S: Stream>(
+    slot: &Mutex<Option<TimedSession<async_imap::Session<S>>>>,
+    min_idle: Duration,
+    timeout: Duration,
+) {
+    let Ok(mut guard) = slot.try_lock() else {
+        return;
+    };
+    let Some(cached) = guard.as_mut() else {
+        return;
+    };
+    if cached.last_used.elapsed() < min_idle {
+        return;
+    }
+    match tokio::time::timeout(timeout, cached.session.noop()).await {
+        Ok(Ok(())) => {
+            cached.last_used = tokio::time::Instant::now();
+        }
+        Ok(Err(_)) | Err(_) => {
+            *guard = None;
+        }
+    }
+}
+
+type TimedSlot<S> = Arc<Mutex<Option<TimedSession<async_imap::Session<S>>>>>;
+
+async fn evict_one_idle_from<S: Stream>(slots: Vec<TimedSlot<S>>, host_key: &str) -> bool {
+    for slot in slots {
+        let Ok(mut guard) = slot.try_lock() else {
+            continue;
+        };
+        if guard.as_ref().is_some_and(|s| s.host_key == host_key)
+            && let Some(mut evicted) = guard.take()
+        {
+            drop(guard);
+            let _ = tokio::time::timeout(Duration::from_secs(2), evicted.session.logout()).await;
+            return true;
+        }
+    }
+    false
+}
+
+/// Background keepalive task that periodically sends `NOOP` on idle cached
+/// command sessions so server inactivity timeouts do not silently drop them.
+pub struct Keepalive {
+    stop: tokio::sync::watch::Sender<bool>,
+}
+
+impl Keepalive {
+    pub fn spawn(app: tauri::AppHandle) -> Self {
+        use tauri::Manager;
+        let (stop, mut cancel) = tokio::sync::watch::channel(false);
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep(KEEPALIVE_TICK) => {}
+                    _ = cancel.changed() => return,
+                }
+                if *cancel.borrow() {
+                    return;
+                }
+                app.state::<AppState>()
+                    .keepalive_pass(KEEPALIVE_INTERVAL)
+                    .await;
+            }
+        });
+        Self { stop }
+    }
+
+    pub fn stop(&self) {
+        let _ = self.stop.send(true);
+    }
+}
+
+type SessionSlot = Arc<Mutex<Option<TimedSession<ImapSession>>>>;
 
 pub struct AppState {
     store: AccountStore,
@@ -143,20 +269,41 @@ where
     P: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<()>>,
     F: for<'s> FnMut(&'s mut S) -> BoxFuture<'s, AppResult<T>>,
 {
+    struct EvictOnCancel<'a, 'b, S> {
+        guard: &'a mut tokio::sync::MutexGuard<'b, Option<S>>,
+        armed: bool,
+    }
+    impl<S> EvictOnCancel<'_, '_, S> {
+        fn disarm(&mut self) {
+            self.armed = false;
+        }
+    }
+    impl<S> Drop for EvictOnCancel<'_, '_, S> {
+        fn drop(&mut self) {
+            if self.armed {
+                **self.guard = None;
+            }
+        }
+    }
+
     let Ok(mut guard) = tokio::time::timeout(limit, slot.lock()).await else {
         return Err(AppError::Timeout);
     };
+    let mut evict = EvictOnCancel {
+        guard: &mut guard,
+        armed: true,
+    };
     let outcome = tokio::time::timeout(
         limit,
-        run_on_session(&mut guard, connect, probe, op, replay),
+        run_on_session(evict.guard, connect, probe, op, replay),
     )
     .await;
     match outcome {
-        Ok(result) => result,
-        Err(_) => {
-            *guard = None;
-            Err(AppError::Timeout)
+        Ok(result) => {
+            evict.disarm();
+            result
         }
+        Err(_) => Err(AppError::Timeout),
     }
 }
 
@@ -457,9 +604,9 @@ impl AppState {
         self.forget_folders(account_id);
         let slot = lock(&self.sessions).remove(account_id);
         if let Some(slot) = slot
-            && let Some(mut session) = slot.lock().await.take()
+            && let Some(mut cached) = slot.lock().await.take()
         {
-            let _ = session.logout().await;
+            let _ = cached.session.logout().await;
         }
     }
 
@@ -469,8 +616,8 @@ impl AppState {
         let slots: Vec<SessionSlot> = lock(&self.sessions).drain().map(|(_, s)| s).collect();
         futures::future::join_all(slots.into_iter().map(|slot| async move {
             let mut guard = slot.lock().await;
-            if let Some(mut session) = guard.take() {
-                let _ = session.logout().await;
+            if let Some(mut cached) = guard.take() {
+                let _ = cached.session.logout().await;
             }
         }))
         .await;
@@ -515,8 +662,8 @@ impl AppState {
 
     /// Keeps an already signed-in session for an account, such as the one
     /// opened while adding it.
-    pub async fn cache_session(&self, account_id: &str, session: ImapSession) {
-        *self.slot(account_id).lock().await = Some(session);
+    pub async fn cache_session(&self, account_id: &str, session: PermittedSession) {
+        *self.slot(account_id).lock().await = Some(TimedSession::from(session));
     }
 
     /// Keeps a fresh access token, such as the one from a Google sign-in.
@@ -635,13 +782,13 @@ impl AppState {
     /// Opens a new, independent IMAP session (never the shared cached one).
     /// Background watchers use this so they cannot block commands, and wait
     /// behind interactive connects at the per-host gate.
-    pub async fn connect(&self, account: &Account) -> AppResult<ImapSession> {
+    pub async fn connect(&self, account: &Account) -> AppResult<PermittedSession> {
         self.connect_for(account, Priority::Background).await
     }
 
     /// Opens a new, independent IMAP session with interactive priority, used
     /// for a single manual retry probe when an account is auth-paused.
-    pub async fn connect_interactive(&self, account: &Account) -> AppResult<ImapSession> {
+    pub async fn connect_interactive(&self, account: &Account) -> AppResult<PermittedSession> {
         self.connect_for(account, Priority::Interactive).await
     }
 
@@ -667,7 +814,11 @@ impl AppState {
         }
     }
 
-    async fn connect_for(&self, account: &Account, priority: Priority) -> AppResult<ImapSession> {
+    async fn connect_for(
+        &self,
+        account: &Account,
+        priority: Priority,
+    ) -> AppResult<PermittedSession> {
         if self.is_auth_paused(&account.id) {
             return Err(auth_paused_error());
         }
@@ -733,9 +884,23 @@ impl AppState {
         &self,
         account: &Account,
         credential: &Credential,
-    ) -> AppResult<ImapSession> {
+    ) -> AppResult<PermittedSession> {
         self.connect_with_priority(account, credential, Priority::Interactive)
             .await
+    }
+
+    async fn evict_one_idle_session(&self, host_key: &str) -> bool {
+        let slots: Vec<SessionSlot> = lock(&self.sessions).values().cloned().collect();
+        evict_one_idle_from(slots, host_key).await
+    }
+
+    /// Sends `NOOP` on any unlocked cached command session idle for at least
+    /// `min_idle`, evicting sessions whose `NOOP` fails or times out.
+    pub async fn keepalive_pass(&self, min_idle: Duration) {
+        let slots: Vec<SessionSlot> = lock(&self.sessions).values().cloned().collect();
+        for slot in slots {
+            keepalive_slot(&slot, min_idle, KEEPALIVE_TIMEOUT).await;
+        }
     }
 
     async fn connect_with_priority(
@@ -743,11 +908,51 @@ impl AppState {
         account: &Account,
         credential: &Credential,
         priority: Priority,
-    ) -> AppResult<ImapSession> {
+    ) -> AppResult<PermittedSession> {
         if self.is_auth_paused(&account.id) {
             return Err(auth_paused_error());
         }
         let key = Self::host_key(&account.imap.host, account.imap.port).await;
+        let target_host = account.imap.host.trim();
+        let snapshot: Vec<(String, u16)> = self
+            .accounts
+            .lock()
+            .await
+            .iter()
+            .map(|a| (a.imap.host.trim().to_string(), a.imap.port))
+            .collect();
+        let mut resolved_keys: HashMap<(String, u16), String> = HashMap::new();
+        for (host, port) in &snapshot {
+            if !host.eq_ignore_ascii_case(target_host) {
+                let pair = (host.to_ascii_lowercase(), *port);
+                if let std::collections::hash_map::Entry::Vacant(e) = resolved_keys.entry(pair) {
+                    e.insert(Self::host_key(host, *port).await);
+                }
+            }
+        }
+        let accounts_on_host = snapshot
+            .iter()
+            .filter(|(host, port)| {
+                host.eq_ignore_ascii_case(target_host)
+                    || resolved_keys
+                        .get(&(host.to_ascii_lowercase(), *port))
+                        .is_some_and(|k| k == &key)
+            })
+            .count()
+            .max(1);
+        let cap = host_connection_cap(accounts_on_host);
+        let _gate = self.guard.enter_gate(&key, priority).await;
+        let mut permit = self.guard.try_acquire_session(&key, cap);
+        if permit.is_none() {
+            while self.evict_one_idle_session(&key).await {
+                if let Some(p) = self.guard.try_acquire_session(&key, cap) {
+                    permit = Some(p);
+                    break;
+                }
+            }
+        }
+        let permit =
+            permit.ok_or_else(|| host_paused_error(&account.imap.host, Duration::from_secs(5)))?;
         let attempt = async {
             tokio::time::timeout(CONNECT_LIMIT, imap::connect(account, credential))
                 .await
@@ -760,18 +965,26 @@ impl AppState {
         };
         let result = self
             .guard
-            .run_with_priority(&key, &account.imap.host, priority, attempt)
+            .run_after_gate(&key, &account.imap.host, &_gate, attempt)
             .await;
-        match &result {
-            Ok(_) => self.clear_auth_paused(&account.id),
-            Err(AppError::Auth(_)) => {
-                // A rejected access token must not be reused.
-                self.tokens.lock().await.remove(&account.id);
-                self.mark_auth_paused(&account.id);
+        match result {
+            Ok(session) => {
+                self.clear_auth_paused(&account.id);
+                Ok(PermittedSession {
+                    session,
+                    _permit: permit,
+                    host_key: key,
+                })
             }
-            Err(_) => {}
+            Err(err) => {
+                if matches!(err, AppError::Auth(_)) {
+                    // A rejected access token must not be reused.
+                    self.tokens.lock().await.remove(&account.id);
+                    self.mark_auth_paused(&account.id);
+                }
+                Err(err)
+            }
         }
-        result
     }
 
     /// Runs a read or idempotent operation on the account's IMAP session. A
@@ -863,7 +1076,7 @@ impl AppState {
     async fn run<T, F>(
         &self,
         account_id: &str,
-        op: F,
+        mut op: F,
         replay: Replay,
         limit: Duration,
         priority: Priority,
@@ -879,9 +1092,17 @@ impl AppState {
         run_bounded(
             &*slot,
             limit,
-            || Box::pin(self.connect_for(&account, priority)),
-            |s| Box::pin(async move { s.noop().await.map_err(AppError::from) }),
-            op,
+            || {
+                Box::pin(async {
+                    let permitted = self.connect_for(&account, priority).await?;
+                    Ok(TimedSession::from(permitted))
+                })
+            },
+            |s| Box::pin(async move { s.session.noop().await.map_err(AppError::from) }),
+            |s| {
+                s.last_used = tokio::time::Instant::now();
+                op(&mut s.session)
+            },
             replay,
         )
         .await
@@ -1750,6 +1971,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancelling_run_bounded_mid_operation_evicts_the_half_read_session() {
+        let slot = Arc::new(Mutex::new(Some(FakeSession { alive: true })));
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+        let entered_tx = Arc::new(std::sync::Mutex::new(Some(entered_tx)));
+        {
+            let fut = run_bounded(
+                &slot,
+                OP_TIMEOUT,
+                || Box::pin(async { Ok(FakeSession { alive: true }) }),
+                |_s| Box::pin(async { Ok(()) }),
+                move |_s| {
+                    let entered_tx = Arc::clone(&entered_tx);
+                    Box::pin(async move {
+                        if let Some(tx) = entered_tx.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        std::future::pending::<AppResult<u32>>().await
+                    })
+                },
+                Replay::Allowed,
+            );
+            tokio::pin!(fut);
+            tokio::select! {
+                _ = &mut fut => panic!("operation should stay pending until cancelled"),
+                _ = entered_rx => {}
+            }
+        }
+        assert!(
+            slot.lock().await.is_none(),
+            "cancelled mid-operation session must be evicted"
+        );
+    }
+
+    #[tokio::test]
     async fn the_token_refresh_does_not_hold_the_tokens_lock_and_is_single_flight() {
         let dir = TempDir::new();
         let (state, _) = state(&dir);
@@ -1979,5 +2234,213 @@ mod tests {
         assert!(!state.is_auth_paused("a1"));
 
         accept_task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn keepalive_sends_noop_when_idle_skips_recent_and_busy_and_evicts_dead() {
+        use async_imap::Client;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        async fn spawn_imap(
+            hang_noop: bool,
+            fail_noop: bool,
+        ) -> (
+            async_imap::Session<tokio::io::DuplexStream>,
+            tokio::task::JoinHandle<Vec<String>>,
+        ) {
+            let (client, server) = tokio::io::duplex(8192);
+            let handle = tokio::spawn(async move {
+                let (read, mut write) = tokio::io::split(server);
+                let mut read = BufReader::new(read);
+                let mut commands = Vec::new();
+                loop {
+                    let mut line = String::new();
+                    if read.read_line(&mut line).await.unwrap() == 0 {
+                        break;
+                    }
+                    let line = line.trim_end();
+                    let Some((tag, cmd)) = line.split_once(' ') else {
+                        break;
+                    };
+                    commands.push(cmd.to_string());
+                    if cmd == "NOOP" {
+                        if hang_noop {
+                            continue;
+                        }
+                        if fail_noop {
+                            break;
+                        }
+                    }
+                    let reply = if cmd == "LOGOUT" {
+                        format!("* BYE bye\r\n{tag} OK logout\r\n")
+                    } else {
+                        format!("{tag} OK ok\r\n")
+                    };
+                    if write.write_all(reply.as_bytes()).await.is_err() {
+                        break;
+                    }
+                }
+                commands
+            });
+            let session = Client::new(client).login("u", "p").await.unwrap();
+            (session, handle)
+        }
+
+        let guard = HostGuard::default();
+
+        // 1. Recently used slot is skipped; idle slot gets NOOP and refreshes last_used.
+        let (session, handle) = spawn_imap(false, false).await;
+        let permit = guard.try_acquire_session("1.2.3.4", 2).unwrap();
+        let slot = Mutex::new(Some(TimedSession {
+            session,
+            _permit: Some(permit),
+            host_key: "1.2.3.4".into(),
+            last_used: tokio::time::Instant::now(),
+        }));
+        tokio::time::advance(Duration::from_secs(60)).await;
+        keepalive_slot(&slot, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT).await;
+        tokio::time::advance(KEEPALIVE_INTERVAL).await;
+        keepalive_slot(&slot, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT).await;
+        assert_eq!(guard.active_sessions("1.2.3.4"), 1);
+        drop(slot);
+        let cmds = handle.await.unwrap();
+        assert_eq!(cmds.iter().filter(|c| *c == "NOOP").count(), 1, "{cmds:?}");
+
+        // 2. Busy (locked) slot is skipped without blocking.
+        let (session, _handle) = spawn_imap(false, false).await;
+        let permit = guard.try_acquire_session("1.2.3.4", 2).unwrap();
+        let slot = Mutex::new(Some(TimedSession {
+            session,
+            _permit: Some(permit),
+            host_key: "1.2.3.4".into(),
+            last_used: tokio::time::Instant::now() - KEEPALIVE_INTERVAL,
+        }));
+        let held = slot.lock().await;
+        tokio::time::timeout(
+            Duration::from_millis(50),
+            keepalive_slot(&slot, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT),
+        )
+        .await
+        .expect("keepalive_slot must not block on a busy slot");
+        drop(held);
+        drop(slot);
+
+        // 3. Timed-out / dead session is evicted and releases its SessionPermit.
+        let (session, _handle) = spawn_imap(true, false).await;
+        let permit = guard.try_acquire_session("1.2.3.4", 2).unwrap();
+        let slot = Mutex::new(Some(TimedSession {
+            session,
+            _permit: Some(permit),
+            host_key: "1.2.3.4".into(),
+            last_used: tokio::time::Instant::now() - KEEPALIVE_INTERVAL,
+        }));
+        assert_eq!(guard.active_sessions("1.2.3.4"), 1);
+        keepalive_slot(&slot, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT).await;
+        assert!(slot.lock().await.is_none());
+        assert_eq!(guard.active_sessions("1.2.3.4"), 0);
+    }
+
+    #[tokio::test]
+    async fn evict_one_idle_frees_permit_on_same_host_and_skips_busy_or_other_hosts() {
+        use async_imap::Client;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        async fn spawn_ok() -> async_imap::Session<tokio::io::DuplexStream> {
+            let (client, server) = tokio::io::duplex(8192);
+            tokio::spawn(async move {
+                let (read, mut write) = tokio::io::split(server);
+                let mut read = BufReader::new(read);
+                loop {
+                    let mut line = String::new();
+                    if read.read_line(&mut line).await.unwrap() == 0 {
+                        break;
+                    }
+                    let Some((tag, cmd)) = line.trim_end().split_once(' ') else {
+                        break;
+                    };
+                    let reply = if cmd == "LOGOUT" {
+                        format!("* BYE bye\r\n{tag} OK logout\r\n")
+                    } else {
+                        format!("{tag} OK ok\r\n")
+                    };
+                    if write.write_all(reply.as_bytes()).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            Client::new(client).login("u", "p").await.unwrap()
+        }
+
+        let guard = HostGuard::default();
+        let cap = 2;
+        let p_other = guard.try_acquire_session("5.6.7.8", cap).unwrap();
+        let p_busy = guard.try_acquire_session("1.2.3.4", cap).unwrap();
+        let p_idle = guard.try_acquire_session("1.2.3.4", cap).unwrap();
+        assert!(guard.try_acquire_session("1.2.3.4", cap).is_none());
+
+        let slot_other = Arc::new(Mutex::new(Some(TimedSession {
+            session: spawn_ok().await,
+            _permit: Some(p_other),
+            host_key: "5.6.7.8".into(),
+            last_used: tokio::time::Instant::now(),
+        })));
+        let slot_busy = Arc::new(Mutex::new(Some(TimedSession {
+            session: spawn_ok().await,
+            _permit: Some(p_busy),
+            host_key: "1.2.3.4".into(),
+            last_used: tokio::time::Instant::now(),
+        })));
+        let slot_idle = Arc::new(Mutex::new(Some(TimedSession {
+            session: spawn_ok().await,
+            _permit: Some(p_idle),
+            host_key: "1.2.3.4".into(),
+            last_used: tokio::time::Instant::now(),
+        })));
+
+        let _held_busy = slot_busy.lock().await;
+        let evicted = evict_one_idle_from(
+            vec![slot_other.clone(), slot_busy.clone(), slot_idle.clone()],
+            "1.2.3.4",
+        )
+        .await;
+        assert!(evicted);
+        assert!(slot_other.lock().await.is_some());
+        assert!(slot_idle.lock().await.is_none());
+        assert_eq!(guard.active_sessions("1.2.3.4"), 1);
+        assert!(guard.try_acquire_session("1.2.3.4", cap).is_some());
+    }
+
+    #[tokio::test]
+    async fn accounts_with_distinct_domain_hostnames_on_one_resolved_ip_share_scaled_cap() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed_port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let dir = TempDir::new();
+        let memory = Arc::new(MemoryStore::default());
+        memory.set("a1", "pw1").unwrap();
+        memory.set("a2", "pw2").unwrap();
+
+        let mut a1 = account("a1", "a1@example.com");
+        a1.imap.host = "127.0.0.1".into();
+        a1.imap.port = closed_port;
+
+        let mut a2 = account("a2", "a2@example.com");
+        a2.imap.host = "localhost".into();
+        a2.imap.port = closed_port;
+
+        let state = AppState::new(AccountStore::new(&dir.0), vec![a1.clone(), a2], memory);
+
+        let _w1 = state.guard.try_acquire_session("127.0.0.1", 4).unwrap();
+        let _w2 = state.guard.try_acquire_session("127.0.0.1", 4).unwrap();
+
+        let err = match state.connect(&a1).await {
+            Ok(_) => panic!("closed port must not connect"),
+            Err(err) => err,
+        };
+        assert!(
+            !matches!(err, AppError::HostPaused { .. }),
+            "2 accounts resolving to 127.0.0.1 must share cap 4, got {err:?}"
+        );
     }
 }
