@@ -57,8 +57,19 @@ pub fn apply(app: &tauri::AppHandle, count: u32) -> Result<(), String> {
     window.set_overlay_icon(icon).map_err(|e| e.to_string())
 }
 
-/// Other platforms have no taskbar overlay.
-#[cfg(not(windows))]
+/// Sets (or, for 0, clears) the unread count badge on the macOS Dock icon.
+#[cfg(target_os = "macos")]
+pub fn apply(app: &tauri::AppHandle, count: u32) -> Result<(), String> {
+    use tauri::Manager;
+    let Some(window) = app.get_webview_window(crate::shell::MAIN_WINDOW) else {
+        return Ok(());
+    };
+    let badge = (count > 0).then(|| i64::from(count));
+    window.set_badge_count(badge).map_err(|e| e.to_string())
+}
+
+/// Other platforms have no taskbar or Dock badge here.
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn apply(_app: &tauri::AppHandle, _count: u32) -> Result<(), String> {
     Ok(())
 }

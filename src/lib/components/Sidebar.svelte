@@ -421,6 +421,12 @@
     padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
     min-height: 52px;
   }
+  :global(html[data-traffic-lights]) .brand {
+    padding-inline-start: max(var(--space-4), calc(78px - var(--pane-inset, 0px)));
+  }
+  :global(html[data-traffic-lights]) .rail-col {
+    padding-top: 38px;
+  }
   .mark :global(svg) {
     pointer-events: none;
   }

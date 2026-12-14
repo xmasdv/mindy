@@ -105,7 +105,7 @@ Gmail sign-in is only available in builds that embed a Google OAuth client, and 
 
 ### macOS
 
-Install the Xcode Command Line Tools (`xcode-select --install`), then follow the [Tauri macOS prerequisites](https://tauri.app/start/prerequisites/#macos). The credential store is the macOS Keychain. The base config sets `nsis` as the default bundle target and [`src-tauri/tauri.macos.conf.json`](src-tauri/tauri.macos.conf.json) configures ad-hoc signing (`signingIdentity: "-"`), so use `npm run tauri dev` or pass a bundle target such as `npm run tauri build -- --bundles app,dmg`.
+Install the Xcode Command Line Tools (`xcode-select --install`), then follow the [Tauri macOS prerequisites](https://tauri.app/start/prerequisites/#macos). The credential store is the macOS Keychain. The base config sets `nsis` as the default bundle target and [`src-tauri/tauri.macos.conf.json`](src-tauri/tauri.macos.conf.json) configures ad-hoc signing (`signingIdentity: "-"`), native overlay traffic-light window controls (`titleBarStyle: "Overlay"`, `hiddenTitle: true`), and a Dock unread count badge; use `npm run tauri dev` or pass a bundle target such as `npm run tauri build -- --bundles app,dmg`.
 
 ### Linux
 

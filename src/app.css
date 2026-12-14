@@ -964,3 +964,14 @@ dialog.modal::backdrop {
     outline: 2px solid Highlight;
   }
 }
+
+/* ---- macOS native traffic-light clearance ---- */
+
+html[data-traffic-lights] .composer.window header {
+  padding-inline-start: max(var(--space-5), calc(78px - var(--pane-inset, 0px)));
+  padding-inline-end: var(--space-5);
+}
+
+html[data-traffic-lights] .message-window .reader > .toolbar {
+  padding-inline-start: max(var(--space-4), calc(78px - var(--pane-inset, 0px)));
+}
