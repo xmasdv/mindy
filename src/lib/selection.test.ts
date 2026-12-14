@@ -3,8 +3,8 @@ import { indexMap, selectRow } from "./selection";
 import { api } from "./api";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
-import { refKey, refOf, type UnifiedRow } from "./types";
-import { select, cachedRow, detailOf, keysOf, live, raw, ref, refOfRow, resetStore, rowKey, typedError, uidOfRow, unifiedRaw } from "./test-support";
+import { refKey, refOf } from "./types";
+import { select, cachedRow, detailOf, keysOf, live, raw, ref, refOfRow, resetStore, rowKey, typedError, uidOfRow } from "./test-support";
 
 
 const locale = vi.hoisted(() => ({ value: "en" as "en" | "es-419" }));
@@ -710,7 +710,7 @@ describe("drag from cached rows and across accounts", () => {
     mail.list.unified = true;
     mail.list.current = null;
     mail.list.messages = [live("a", "INBOX", 7, 5)];
-    vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({ messages: [unifiedRaw("a", "INBOX", 7, 6)], total: 1, cursor: null, failures: [] } as never);
+    vi.spyOn(api, "listMessages").mockResolvedValue({ folder: "INBOX", total: 1, page: 0, pageSize: 50, uidValidity: 6, messages: [raw(7)] });
     mail.beginPointerMove(rowKey(mail.list.messages[0]), 1, 0, 0);
     expect(mail.ui.pointerArmed).toBe(true);
     await mail.loadList();
@@ -722,7 +722,7 @@ describe("drag from cached rows and across accounts", () => {
     mail.list.unified = true;
     mail.list.current = null;
     mail.list.messages = [live("a", "INBOX", 7, 5)];
-    vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({ messages: [unifiedRaw("a", "INBOX", 7, 5, { seen: true })], total: 1, cursor: null, failures: [] } as never);
+    vi.spyOn(api, "listMessages").mockResolvedValue({ folder: "INBOX", total: 1, page: 0, pageSize: 50, uidValidity: 5, messages: [raw(7, { seen: true })] });
     mail.beginPointerMove(rowKey(mail.list.messages[0]), 1, 0, 0);
     await mail.loadList();
     expect(mail.ui.pointerArmed).toBe(true);
@@ -756,12 +756,15 @@ describe("drag from cached rows and across accounts", () => {
     mail.list.unified = true;
     mail.list.current = null;
     archiveFolders();
+    mail.accounts.items = [{ id: "a", email: "a@x" }] as never;
     mail.list.messages = [live("a", "INBOX", 7, 5)];
     mail.list.unifiedCursor = { a: 1 } as never;
-    const page = (...ms: UnifiedRow[]) => ({ messages: ms, total: ms.length, cursor: null, failures: [] }) as never;
-    const list = vi.spyOn(api, "listUnifiedInbox")
-      .mockResolvedValueOnce(page(unifiedRaw("a", "INBOX", 8, 6)))
-      .mockResolvedValue(page(unifiedRaw("a", "INBOX", 8, 6), unifiedRaw("a", "INBOX", 7, 6)));
+    const page = (validity: number, ...ms: ReturnType<typeof raw>[]) => ({
+      folder: "INBOX", total: ms.length, page: 0, pageSize: 50, uidValidity: validity, messages: ms,
+    });
+    const list = vi.spyOn(api, "listMessages")
+      .mockResolvedValueOnce(page(6, raw(8)))
+      .mockResolvedValue(page(6, raw(8), raw(7)));
     const across = vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([]);
     const same = vi.spyOn(api, "moveMessages").mockResolvedValue(null as never);
     await mail.loadMore();
@@ -777,8 +780,8 @@ describe("drag from cached rows and across accounts", () => {
     archiveFolders();
     vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
     vi.spyOn(api, "folderStatus").mockResolvedValue([]);
-    const unified = (validity: number) => ({ messages: [unifiedRaw("a", "INBOX", 7, validity)], total: 1, cursor: null, failures: [] }) as never;
-    const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(unified(5));
+    const unified = (validity: number) => ({ folder: "INBOX", total: 1, page: 0, pageSize: 50, uidValidity: validity, messages: [raw(7)] });
+    const list = vi.spyOn(api, "listMessages").mockResolvedValue(unified(5));
     await mail.selectUnified("all");
     const firstRow = mail.list.messages[0].id;
     select(mail, [firstRow]);
@@ -878,14 +881,14 @@ describe("drag from cached rows and across accounts", () => {
   describe("unified reader against a folder that advanced its generation", () => {
     const stale = typedError("stale_folder", "The folder changed on the server");
     const unifiedPage = (validity: number) => ({
-      messages: [unifiedRaw("a", "INBOX", 7, validity, { seen: true })],
-      total: 1, cursor: null, failures: [],
-    }) as never;
+      folder: "INBOX", total: 1, page: 0, pageSize: 50, uidValidity: validity,
+      messages: [raw(7, { seen: true })],
+    });
     const setup = async () => {
       mail.accounts.items = [{ id: "a", email: "a@x" }] as never;
       vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
       vi.spyOn(api, "folderStatus").mockResolvedValue([]);
-      const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(unifiedPage(5));
+      const list = vi.spyOn(api, "listMessages").mockResolvedValue(unifiedPage(5));
       await mail.selectUnified("all");
       vi.spyOn(toasts, "error").mockImplementation(() => 0);
       return list;

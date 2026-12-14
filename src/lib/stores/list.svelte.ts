@@ -2,11 +2,20 @@
 // and loading state, and the counters that keep a late answer from replacing the wrong list. The network
 // and the flow that fills the list live in mail/list.ts; this store holds only the state and the reads
 // and writes that touch nothing else.
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { indexMap } from "../selection";
 import type { ListRow, SearchFilters, SearchScope, UnifiedCursor, UnifiedFailure } from "../types";
 import type { Location } from "./ui.svelte";
 
 export type UnifiedView = "all" | "unseen" | "flagged" | "search";
+
+/** Per-account state for the progressive "All inboxes" unified load. */
+export interface UnifiedAccountState {
+  status: "pending" | "live" | "failed";
+  nextPage: number;
+  total: number | null;
+  exhausted: boolean;
+}
 
 /** The running "search all accounts" (view "search"); kept so Refresh and Retry repeat it. */
 export interface AllSearch {
@@ -46,8 +55,16 @@ export class ListStore {
 
   /** UIDVALIDITY of the folder list on screen (a page of another one is never appended). Not reactive: only the flow reads it. */
   listValidity: number | null = null;
-  /** Cursor of the next unified page (null when there is none). Not reactive: only the flow reads it. */
-  unifiedCursor: UnifiedCursor | null = null;
+  /** Cursor of the next unified page (null when there is none). */
+  unifiedCursor = $state<UnifiedCursor | null>(null);
+  /** Per-account pagination/settlement state for the progressive "All inboxes" view. */
+  unifiedAccounts = new SvelteMap<string, UnifiedAccountState>();
+  /** Per-account revision bumped on account-scoped unified replacements so unrelated accounts' rollbacks stay valid. */
+  accountRevisions = new SvelteMap<string, number>();
+  /** Per-account request sequence to ignore stale out-of-order responses for the same account. */
+  accountSeq = new SvelteMap<string, number>();
+  /** Accounts with a debounced background refresh pending (used for single-account unified refresh). */
+  pendingRefreshAccounts = new SvelteSet<string>();
   /** Last single-folder page that returned only already-loaded rows, so the next Load more advances past it. */
   emptyPage: number | null = null;
   /** Unsubscribes the mail-event listener (set once, on init). */
@@ -104,10 +121,22 @@ export class ListStore {
     return i === undefined ? undefined : this.messages[i];
   }
 
-  /** Replaces the rows on screen. Every replacement goes through here so `listRevision` moves with it. */
-  replace(rows: ListRow[]) {
-    this.listRevision++;
+  /** Replaces the rows on screen. Every replacement goes through here so `listRevision` moves with it (unless merging a streamed account). */
+  replace(rows: ListRow[], bumpRevision = true) {
+    if (bumpRevision) this.listRevision++;
     this.messages = rows;
+  }
+
+  /** Bumps a single account's revision so stale optimistic rollbacks for that account are invalidated without affecting other accounts. */
+  bumpAccountRevision(accountId: string) {
+    this.accountRevisions.set(accountId, (this.accountRevisions.get(accountId) ?? 0) + 1);
+  }
+
+  /** Advances and returns the request sequence number for an account's unified fetch. */
+  nextAccountSeq(accountId: string): number {
+    const next = (this.accountSeq.get(accountId) ?? 0) + 1;
+    this.accountSeq.set(accountId, next);
+    return next;
   }
 
   /** Starts a load (folder, unified or search) and returns its token; any load started before is now stale. */
@@ -120,5 +149,6 @@ export class ListStore {
     this.listToken++;
     this.viewEpoch++;
     this.emptyPage = null;
+    this.pendingRefreshAccounts.clear();
   }
 }

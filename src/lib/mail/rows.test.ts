@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { folderRows, groupRefs, hasGeneration, indexRows, isActionable, reconcile, unifiedRows } from "./rows";
+import { byNewest, folderRows, groupRefs, hasGeneration, indexRows, isActionable, reconcile, unifiedRows } from "./rows";
 import { refKey } from "../types";
 import { cachedRow, live, raw, ref, unifiedRaw } from "../test-support";
 
@@ -82,5 +82,37 @@ describe("groupRefs", () => {
       [["a", 6, 3]],
     ]);
     expect(groups[0].keys).toEqual([rows[0].id, rows[2].id]);
+  });
+});
+
+describe("byNewest", () => {
+  it("sorts dated messages newest first, undated messages last, then tie-breaks by uid desc and accountId asc", () => {
+    const datedOld = live("b", "INBOX", 10, 1, { date: "2025-01-01T10:00:00Z" });
+    const datedNew = live("a", "INBOX", 5, 1, { date: "2025-01-02T10:00:00Z" });
+    const undatedHighUid = live("a", "INBOX", 999, 1, { date: null });
+    const undatedLowUidB = live("b", "INBOX", 10, 1, { date: null });
+    const undatedLowUidA = live("a", "INBOX", 10, 1, { date: null });
+    const sameDateSameUidZ = live("z", "INBOX", 50, 1, { date: "2025-01-01T12:00:00Z" });
+    const sameDateSameUidA = live("a", "INBOX", 50, 1, { date: "2025-01-01T12:00:00Z" });
+
+    const sorted = [
+      undatedHighUid,
+      undatedLowUidB,
+      datedOld,
+      sameDateSameUidZ,
+      undatedLowUidA,
+      datedNew,
+      sameDateSameUidA,
+    ].sort(byNewest);
+
+    expect(sorted).toEqual([
+      datedNew,
+      sameDateSameUidA,
+      sameDateSameUidZ,
+      datedOld,
+      undatedHighUid,
+      undatedLowUidA,
+      undatedLowUidB,
+    ]);
   });
 });

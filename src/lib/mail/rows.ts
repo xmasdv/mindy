@@ -55,8 +55,15 @@ export const rowFolderName = (m: ListRow): string => (m.state === "live" ? m.ref
 export function byNewest(a: ListRow, b: ListRow): number {
   const da = a.date ? Date.parse(a.date) : NaN;
   const db = b.date ? Date.parse(b.date) : NaN;
-  if (!Number.isNaN(da) && !Number.isNaN(db) && da !== db) return db - da;
-  return rowUid(b) - rowUid(a);
+  const aValid = !Number.isNaN(da);
+  const bValid = !Number.isNaN(db);
+  if (aValid !== bValid) return aValid ? -1 : 1;
+  if (aValid && bValid && da !== db) return db - da;
+  const uidDiff = rowUid(b) - rowUid(a);
+  if (uidDiff !== 0) return uidDiff;
+  const aId = rowAccountId(a);
+  const bId = rowAccountId(b);
+  return aId < bId ? -1 : aId > bId ? 1 : 0;
 }
 
 /**

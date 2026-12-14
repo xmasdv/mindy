@@ -2,18 +2,18 @@
 // and the single place a list is replaced (`replaceRows`), which reconciles every piece of state
 // that points at rows.
 import { api, PAGE_SIZE } from "../api";
-import { userMessage } from "../errors";
+import { errorDetail, errorKind, errorRetryAfter, userMessage } from "../errors";
 import { hasCriteria } from "../search-all";
 import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
-import { sameFolder, type ListRow, type SearchFilters, type SearchScope, type UnifiedCursor } from "../types";
+import { sameFolder, type ListRow, type SearchFilters, type SearchScope, type UnifiedCursor, type UnifiedFailure } from "../types";
 import type { AccountsStore } from "../stores/accounts.svelte";
-import type { ListStore, UnifiedView } from "../stores/list.svelte";
+import type { ListStore, UnifiedAccountState, UnifiedView } from "../stores/list.svelte";
 import type { ReaderStore } from "../stores/reader.svelte";
 import type { SelectionStore } from "../stores/selection.svelte";
 import type { UiStore } from "../stores/ui.svelte";
 import { cancelGesture, checkGesture } from "./drag";
-import { byNewest, folderRows, indexRows, isActionable, reconcile, unifiedRows } from "./rows";
+import { byNewest, folderRows, indexRows, isActionable, reconcile, rowAccountId, unifiedRows } from "./rows";
 import type { Addressed } from "./accounts";
 
 /** What the list flow reads and writes: the list, its selection, the open message, and the rows' accounts. */
@@ -32,9 +32,9 @@ export interface ListContext {
  * the open message, the context menu, the drag gesture and the pending delete prompt survive
  * only when their row (same ref) is still in the new list; anything else is dropped.
  */
-export function replaceRows(s: ListContext, next: ListRow[]) {
+export function replaceRows(s: ListContext, next: ListRow[], bumpRevision = true) {
   const kept = reconcile(s.list.messages, next);
-  s.list.replace(next);
+  s.list.replace(next, bumpRevision);
   s.selection.retain((id) => kept.has(id));
   if (s.selection.selectionAnchor !== null && !kept.has(s.selection.selectionAnchor)) s.selection.selectionAnchor = null;
   if (s.selection.cursorKey !== null && !kept.has(s.selection.cursorKey)) s.selection.cursorKey = null;
@@ -92,6 +92,9 @@ export function resetList(s: ListContext) {
   s.list.syncError = null;
   s.list.listValidity = null;
   s.list.unifiedCursor = null;
+  s.list.unifiedAccounts.clear();
+  s.list.accountRevisions.clear();
+  s.list.accountSeq.clear();
   s.list.unifiedFailures = [];
   s.list.searchMatches = null;
   s.list.searchComplete = null;
@@ -178,7 +181,10 @@ async function cachedInboxes(accountIds: string[], view: UnifiedView): Promise<L
     accountIds.map((id) =>
       // Display rows name their account and folder (the list shows the account chip from them).
       api.cachedMessages(id, "INBOX").then(
-        (page) => indexRows(page, id, "INBOX"),
+        (page) => {
+          const r = indexRows(page, id, "INBOX");
+          return view === "all" ? r.sort(byNewest).slice(0, PAGE_SIZE) : r;
+        },
         () => [] as ListRow[],
       ),
     ),
@@ -190,14 +196,195 @@ async function cachedInboxes(accountIds: string[], view: UnifiedView): Promise<L
 }
 
 async function showCachedUnified(s: ListContext, token: number) {
-  const rows = await cachedInboxes(s.accounts.items.map((a) => a.id), s.list.unifiedView);
-  if (!rows.length || !cacheMayShow(s, token)) return;
-  adoptCached(s, rows.sort(byNewest).slice(0, PAGE_SIZE));
+  const allIds = s.accounts.items.map((a) => a.id);
+  const targetIds =
+    s.list.unifiedView === "all" && s.list.unifiedAccounts.size > 0
+      ? allIds.filter((id) => s.list.unifiedAccounts.get(id)?.status === "pending")
+      : allIds;
+  if (!targetIds.length) return;
+  const rows = await cachedInboxes(targetIds, s.list.unifiedView);
+  if (!rows.length || token !== s.list.listToken || (!s.list.listLoading && s.list.listError === null)) return;
+  if (s.list.unifiedView === "all" && s.list.unifiedAccounts.size > 0) {
+    // Fast accounts may have already settled live (even with 0 rows); only fill cached rows for still-pending accounts.
+    const pendingIds = new Set(targetIds.filter((id) => s.list.unifiedAccounts.get(id)?.status === "pending"));
+    const presentIds = new Set(s.list.messages.map(rowAccountId));
+    const toAdd = rows.filter((r) => {
+      const id = rowAccountId(r);
+      return pendingIds.has(id) && !presentIds.has(id);
+    });
+    if (toAdd.length) replaceRows(s, [...s.list.messages, ...toAdd].sort(byNewest), false);
+    return;
+  }
+  if (!s.list.messages.length) {
+    adoptCached(s, rows.sort(byNewest).slice(0, PAGE_SIZE));
+  }
 }
 
 /** Fresh rows of another generation of a folder already shown: its UIDs changed meaning. */
 function mixesGenerations(shown: ListRow[], fresh: ListRow[]): boolean {
   return fresh.some((f) => f.state === "live" && shown.some((m) => m.state === "live" && m.ref.accountId === f.ref.accountId && m.ref.folder === f.ref.folder && !sameFolder(m.ref, f.ref)));
+}
+
+function toUnifiedFailure(accountId: string, e: unknown): UnifiedFailure {
+  const kind = errorKind(e);
+  const backendKind: UnifiedFailure["kind"] = kind === "unknown" || kind === "update_failed" ? "network" : kind;
+  const detail = errorDetail(e);
+  const retryAfter = errorRetryAfter(e);
+  return {
+    accountId,
+    error: userMessage(e),
+    kind: backendKind,
+    ...(detail !== undefined ? { detail } : {}),
+    ...(retryAfter !== undefined ? { retryAfter } : {}),
+  };
+}
+
+function upsertUnifiedFailure(s: ListContext, failure: UnifiedFailure) {
+  s.list.unifiedFailures = [...s.list.unifiedFailures.filter((f) => f.accountId !== failure.accountId), failure];
+}
+
+function clearUnifiedFailure(s: ListContext, accountId: string) {
+  if (s.list.unifiedFailures.some((f) => f.accountId === accountId)) {
+    s.list.unifiedFailures = s.list.unifiedFailures.filter((f) => f.accountId !== accountId);
+  }
+}
+
+function unifiedAccountIds(s: ListContext): string[] {
+  if (s.accounts.items.length > 0) return s.accounts.items.map((a) => a.id);
+  const fromRows = s.list.messages.map(rowAccountId);
+  const fromCursor = s.list.unifiedCursor && typeof s.list.unifiedCursor === "object" ? Object.keys(s.list.unifiedCursor) : [];
+  return [...new Set([...fromRows, ...fromCursor])];
+}
+
+function canLoadMoreAccount(state: UnifiedAccountState): boolean {
+  return state.status === "failed" || (state.status === "live" && !state.exhausted);
+}
+
+function syncUnifiedTotalsAndCursor(s: ListContext) {
+  let hasLive = false;
+  let total = 0;
+  let anyMore = false;
+  for (const state of s.list.unifiedAccounts.values()) {
+    if (state.status === "live") {
+      hasLive = true;
+      total += state.total ?? 0;
+    }
+    if (canLoadMoreAccount(state)) anyMore = true;
+  }
+  if (hasLive) s.list.total = total;
+  else if (![...s.list.unifiedAccounts.values()].some((st) => st.status === "pending")) s.list.total = 0;
+
+  if (!anyMore) {
+    s.list.unifiedCursor = null;
+    return;
+  }
+  const counts: UnifiedCursor = {};
+  for (const id of s.list.unifiedAccounts.keys()) counts[id] = 0;
+  for (const row of s.list.messages) {
+    const id = rowAccountId(row);
+    counts[id] = (counts[id] ?? 0) + 1;
+  }
+  s.list.unifiedCursor = counts;
+}
+
+function mergeAccountRows(
+  s: ListContext,
+  accountId: string,
+  fresh: ListRow[],
+  complete: boolean,
+  merge: boolean,
+  bumpRevision: boolean,
+): number {
+  const existing = s.list.messages.filter((m) => rowAccountId(m) === accountId);
+  const others = s.list.messages.filter((m) => rowAccountId(m) !== accountId);
+  const sameGeneration = !mixesGenerations(existing, fresh);
+  const merged = merge && sameGeneration && existing.length > 0 && existing.every(isActionable)
+    ? mergeFirstPage(existing, fresh, complete)
+    : null;
+  const accountRows = merged ? merged.rows : fresh;
+  replaceRows(s, [...others, ...accountRows].sort(byNewest), bumpRevision);
+  return accountRows.length;
+}
+
+async function applyAccountPage0(s: ListContext, token: number, accountId: string, merge: boolean) {
+  const seq = s.list.nextAccountSeq(accountId);
+  try {
+    const page = await api.listMessages(accountId, "INBOX", 0, PAGE_SIZE);
+    if (token !== s.list.listToken || seq !== s.list.accountSeq.get(accountId)) return;
+    s.rememberRecipients(accountId, page.messages);
+    const uidValidity = page.uidValidity ?? null;
+    const fresh = folderRows(page.messages, { accountId, folder: "INBOX", uidValidity }).sort(byNewest);
+    const complete = page.total <= page.messages.length;
+    const accountRowCount = mergeAccountRows(s, accountId, fresh, complete, merge, false);
+    s.list.bumpAccountRevision(accountId);
+    const exhausted =
+      page.messages.length === 0 ||
+      (page.messages.length < PAGE_SIZE && page.total <= page.messages.length) ||
+      (merge ? page.messages.length >= PAGE_SIZE && accountRowCount >= page.total : accountRowCount >= page.total);
+    const nextPage = merge ? Math.max(Math.floor(accountRowCount / PAGE_SIZE), 1) : 1;
+    s.list.unifiedAccounts.set(accountId, {
+      status: "live",
+      nextPage,
+      total: page.total,
+      exhausted,
+    });
+    clearUnifiedFailure(s, accountId);
+    s.list.syncError = null;
+    s.list.page = 0;
+    syncUnifiedTotalsAndCursor(s);
+  } catch (e) {
+    if (token !== s.list.listToken || seq !== s.list.accountSeq.get(accountId)) return;
+    const stale = await cachedInboxes([accountId], "all");
+    if (token !== s.list.listToken || seq !== s.list.accountSeq.get(accountId)) return;
+    const hasCachedOnScreen = s.list.messages.some((m) => rowAccountId(m) === accountId && m.state === "display");
+    if (!hasCachedOnScreen) {
+      const others = s.list.messages.filter((m) => rowAccountId(m) !== accountId);
+      replaceRows(s, [...others, ...stale].sort(byNewest), false);
+      s.list.bumpAccountRevision(accountId);
+    }
+    s.list.unifiedAccounts.set(accountId, {
+      status: "failed",
+      nextPage: 0,
+      total: null,
+      exhausted: false,
+    });
+    upsertUnifiedFailure(s, toUnifiedFailure(accountId, e));
+    syncUnifiedTotalsAndCursor(s);
+  }
+}
+
+async function loadUnifiedAll(s: ListContext, token: number, showCached: boolean, merge: boolean) {
+  const accountIds = unifiedAccountIds(s);
+  s.list.unifiedAccounts.clear();
+  s.list.unifiedFailures = [];
+  if (accountIds.length === 0) {
+    replaceRows(s, []);
+    s.list.total = 0;
+    s.list.page = 0;
+    s.list.unifiedCursor = null;
+    s.list.listLoading = false;
+    return;
+  }
+  for (const id of accountIds) {
+    s.list.unifiedAccounts.set(id, {
+      status: "pending",
+      nextPage: 0,
+      total: null,
+      exhausted: false,
+    });
+  }
+  if (showCached) void showCachedUnified(s, token);
+  try {
+    await Promise.all(accountIds.map((id) => applyAccountPage0(s, token, id, merge)));
+  } finally {
+    if (token === s.list.listToken) s.list.listLoading = false;
+  }
+}
+
+export async function refreshUnifiedAccount(s: ListContext, accountId: string) {
+  if (!s.list.unified || s.list.unifiedView !== "all" || s.list.searchActive) return;
+  const token = s.list.listToken;
+  await applyAccountPage0(s, token, accountId, true);
 }
 
 async function loadUnified(s: ListContext, showCached = false, merge = false) {
@@ -206,16 +393,17 @@ async function loadUnified(s: ListContext, showCached = false, merge = false) {
   s.list.loadingMore = false;
   s.list.listError = null;
   s.list.syncError = null;
-  const searching = s.list.unifiedView === "search" ? s.list.allSearch : null;
+  const view = s.list.unifiedView;
+  const searching = view === "search" ? s.list.allSearch : null;
+  if (!searching && view === "all") {
+    return loadUnifiedAll(s, token, showCached, merge);
+  }
   if (showCached && !searching) void showCachedUnified(s, token);
   try {
-    const view = s.list.unifiedView;
     // Search results are never mixed with cached headers: they only show what the server just matched.
     const page = searching
       ? await api.searchAll(searching.query, searching.filters, searching.scope)
-      : view === "unseen" || view === "flagged"
-        ? await api.searchUnified(view)
-        : await api.listUnifiedInbox(null);
+      : await api.searchUnified(view === "flagged" ? "flagged" : "unseen");
     if (token !== s.list.listToken) return;
     for (const message of page.messages) s.rememberRecipients(message.accountId, [message]);
     // An account that failed keeps its cached rows (display-only) instead of vanishing from the list.
@@ -247,12 +435,102 @@ function reportListError(s: ListContext, e: unknown) {
   else s.list.listError = userMessage(e);
 }
 
+async function loadMoreUnifiedAll(s: ListContext, token: number) {
+  if (s.list.unifiedAccounts.size === 0 && s.list.unifiedCursor && typeof s.list.unifiedCursor === "object") {
+    for (const [id, offset] of Object.entries(s.list.unifiedCursor)) {
+      s.list.unifiedAccounts.set(id, {
+        status: "live",
+        nextPage: Math.max(1, Math.floor(offset / PAGE_SIZE)),
+        total: null,
+        exhausted: false,
+      });
+    }
+  }
+
+  const toFetch: { accountId: string; page: number; wasFailed: boolean }[] = [];
+  for (const [accountId, state] of s.list.unifiedAccounts) {
+    if (state.status === "failed" || (state.status === "live" && !state.exhausted)) {
+      toFetch.push({ accountId, page: state.nextPage, wasFailed: state.status === "failed" });
+    }
+  }
+
+  const results = await Promise.all(
+    toFetch.map(async ({ accountId, page, wasFailed }) => {
+      try {
+        const res = await api.listMessages(accountId, "INBOX", page, PAGE_SIZE);
+        return { ok: true as const, accountId, page, wasFailed, res };
+      } catch (error) {
+        return { ok: false as const, accountId, page, error };
+      }
+    }),
+  );
+  if (token !== s.list.listToken) return;
+
+  const freshRows: ListRow[] = [];
+  const recoveredIds = new Set<string>();
+  let firstError: unknown = null;
+
+  for (const r of results) {
+    if (!r.ok) {
+      if (firstError === null) firstError = r.error;
+      s.list.unifiedAccounts.set(r.accountId, {
+        status: "failed",
+        nextPage: r.page,
+        total: s.list.unifiedAccounts.get(r.accountId)?.total ?? null,
+        exhausted: false,
+      });
+      upsertUnifiedFailure(s, toUnifiedFailure(r.accountId, r.error));
+      continue;
+    }
+    s.rememberRecipients(r.accountId, r.res.messages);
+    const uidValidity = r.res.uidValidity ?? null;
+    const rows = folderRows(r.res.messages, { accountId: r.accountId, folder: "INBOX", uidValidity });
+    if (mixesGenerations(s.list.messages, rows)) {
+      s.list.loadingMore = false;
+      await loadList(s);
+      return;
+    }
+    freshRows.push(...rows);
+    if (r.wasFailed) recoveredIds.add(r.accountId);
+    const fetchedThrough = r.page * PAGE_SIZE + r.res.messages.length;
+    const exhausted = r.res.messages.length === 0 || (r.res.messages.length < PAGE_SIZE && r.res.total <= fetchedThrough) || fetchedThrough >= r.res.total;
+    s.list.unifiedAccounts.set(r.accountId, {
+      status: "live",
+      nextPage: r.page + 1,
+      total: r.res.total,
+      exhausted,
+    });
+    clearUnifiedFailure(s, r.accountId);
+  }
+
+  const known = new Map(s.list.messages.map((m) => [m.id, m]));
+  const live = new Map(freshRows.filter((m) => known.get(m.id)?.state === "display").map((m) => [m.id, m]));
+  const added = freshRows.filter((m) => !known.has(m.id));
+  const keptBase = s.list.messages
+    .filter((m) => !(m.state === "display" && recoveredIds.has(rowAccountId(m)) && !live.has(m.id)))
+    .map((m) => live.get(m.id) ?? m);
+  replaceRows(s, [...keptBase, ...added].sort(byNewest));
+  syncUnifiedTotalsAndCursor(s);
+
+  if (added.length === 0 && live.size === 0) {
+    if (firstError !== null && results.every((r) => !r.ok)) {
+      toasts.error(t("mail.list.loadMoreFailed", { reason: userMessage(firstError) }));
+    } else if (![...s.list.unifiedAccounts.values()].some(canLoadMoreAccount)) {
+      s.list.unifiedCursor = null;
+    }
+  }
+}
+
 async function loadMoreUnified(s: ListContext) {
   const cursor = s.list.unifiedCursor;
   if (!cursor || s.list.loadingMore || s.list.listLoading) return;
   const token = s.list.listToken;
   s.list.loadingMore = true;
   try {
+    if (s.list.unifiedView === "all") {
+      await loadMoreUnifiedAll(s, token);
+      return;
+    }
     const page = await api.listUnifiedInbox(cursor);
     if (token !== s.list.listToken) return;
     for (const message of page.messages) s.rememberRecipients(message.accountId, [message]);

@@ -178,6 +178,7 @@ class MailStore {
   // ---------- The list ----------
 
   loadList(showCached = false, merge = false) { return list.loadList(this, showCached, merge); }
+  refreshUnifiedAccount(accountId: string) { return list.refreshUnifiedAccount(this, accountId); }
   resetList() { list.resetList(this); }
   loadMore() { return list.loadMore(this); }
   refresh() { return list.refresh(this); }
