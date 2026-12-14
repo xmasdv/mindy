@@ -2156,7 +2156,7 @@ mod tests {
     async fn the_search_keeps_only_the_newest_uids_up_to_the_limit() {
         let all: Vec<u32> = (1..=30).collect();
         let server = Arc::new(Server::new(&all, &[7], "MOVE"));
-        let (mut session, caps, handle) = connect(&server).await;
+        let (mut session, _caps, handle) = connect(&server).await;
         let (uids, validity) = imap::search_uids(&mut session, INBOX, "ALL", 3)
             .await
             .unwrap();
