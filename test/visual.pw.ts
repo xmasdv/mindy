@@ -193,6 +193,43 @@ test.describe("composer Tab from Subject and quoted original removal", () => {
   });
 });
 
+test.describe("composer inline image paste and resize", () => {
+  test("pasting a PNG file inserts an inline image and size presets update its width", async ({ page }) => {
+    await bootMindy(page, THEMES[0]);
+
+    await page.getByRole("button", { name: "Compose" }).click();
+    const dialog = page.getByRole("dialog", { name: "New message" });
+    await expect(dialog).toBeVisible();
+
+    const textbox = dialog.locator('[role="textbox"].prose');
+    await textbox.click();
+
+    await textbox.evaluate((el) => {
+      // 1x1 PNG (67 bytes)
+      const b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const file = new File([bytes], "paste.png", { type: "image/png" });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
+    });
+
+    const img = dialog.locator('.prose img[src^="data:"]');
+    await expect(img).toHaveCount(1);
+    const initialWidth = await img.getAttribute("width");
+    expect(initialWidth).toBe("120");
+
+    await img.click();
+    const sizeGroup = dialog.getByRole("group", { name: "Image size" });
+    await expect(sizeGroup).toBeVisible();
+    await sizeGroup.getByRole("button", { name: "Medium" }).click();
+
+    await expect(img).toHaveAttribute("width", "32");
+  });
+});
+
 for (const theme of THEMES) {
   test.describe(`theme: ${theme.name}`, () => {
     test(`inbox and reader layout (${theme.name})`, async ({ page }) => {

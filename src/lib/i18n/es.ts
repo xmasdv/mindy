@@ -258,6 +258,10 @@ export const es = {
   "editor.imageNoSpace": "Esta imagen no cabe en el espacio que queda de la firma. Quita otras imágenes o usa una más pequeña.",
   "editor.imageChooseFile": "Elige un archivo de imagen.",
   "editor.imageTooLarge": "La imagen es demasiado grande (límite de {limitKb} KB).",
+  "editor.imageSize": "Tamaño de imagen",
+  "editor.imageSmall": "Pequeña",
+  "editor.imageMedium": "Mediana",
+  "editor.imageOriginal": "Original",
 
   // Reader
   "reader.section": "Mensaje",

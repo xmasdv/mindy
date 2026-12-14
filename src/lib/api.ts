@@ -205,6 +205,11 @@ export const api = {
   deleteDraft: (draft: DraftRef) => call<boolean>("delete_draft", { draft }),
   pickAttachments: () => call<AttachmentFile[]>("pick_attachments"),
   describeAttachments: (paths: string[]) => call<AttachmentFile[]>("describe_attachments", { paths }),
+  /** Opens the file dialog for a message body image; null when cancelled. */
+  pickInlineImage: () => call<SignatureImage | null>("pick_inline_image"),
+  /** Validates and optimizes pasted image bytes into a data: URI. */
+  prepareInlineImage: (bytes: number[], name: string, maxWidth: number | null) =>
+    call<SignatureImage>("prepare_inline_image", { bytes, name, maxWidth }),
   listIdentities: (accountId: string) => call<Identity[]>("list_identities", { accountId }),
   saveIdentity: (accountId: string, identity: Identity) => call<Identity>("save_identity", { accountId, identity }),
   deleteIdentity: (accountId: string, id: string) => call<null>("delete_identity", { accountId, id }),

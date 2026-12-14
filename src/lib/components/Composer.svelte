@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from "#lib/api";
   import { t } from "#lib/i18n";
   import { mail } from "#lib/store.svelte";
   import { ComposeController } from "#lib/compose-controller.svelte";
@@ -69,7 +70,7 @@
 
       {#if c.editorReady}
         <div class="editor-wrap">
-          <RichTextEditor content={c.initialContent} label={t("compose.bodyLabel")} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)}>
+          <RichTextEditor content={c.initialContent} label={t("compose.bodyLabel")} pickImage={api.pickInlineImage} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)}>
             {#snippet extra()}
               <button class="attach" type="button" tabindex={-1} onclick={() => c.attach()} title={t("compose.attachTitle")}><Icon name="paperclip" size={15} /> {t("compose.attach")}</button>
               {#if hasQuote}

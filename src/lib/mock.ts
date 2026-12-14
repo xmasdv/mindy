@@ -934,7 +934,22 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return { ...existing, imageFailures: [], replacements: [] };
     }
     case "pick_signature_image":
+    case "pick_inline_image":
       return { src: "data:image/png;base64,iVBORw0KGgo=", width: 120, height: 40, name: "logo.png" };
+    case "prepare_inline_image": {
+      const raw = (args.bytes as number[] | undefined) ?? [];
+      if (raw.length > 10 * 1024 * 1024) throw appError("invalid", "image is over 10 MB", "image_too_big");
+      const b = new Uint8Array(raw);
+      let mime = "";
+      if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) mime = "image/png";
+      else if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) mime = "image/jpeg";
+      else if (b.length >= 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) mime = "image/gif";
+      else if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) mime = "image/png";
+      if (!mime) throw appError("invalid", "not a PNG, JPEG, GIF or WebP image", "image_unsupported");
+      let bin = "";
+      for (let i = 0; i < b.length; i++) bin += String.fromCharCode(b[i]);
+      return { src: `data:${mime};base64,${btoa(bin)}`, width: 120, height: 40, name: str(args, "name") || "image.png" };
+    }
     case "optimize_signatures":
       return { updated: 0, embedded: 0, optimized: 0, failed: [] };
     case "delete_signature": {

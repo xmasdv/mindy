@@ -626,4 +626,18 @@ mod tests {
             "{err}"
         );
     }
+
+    #[test]
+    fn extract_inline_images_preserves_width_and_height() {
+        let html =
+            r#"<p>Hi</p><img src="data:image/png;base64,AAAA" alt="pic" width="320" height="240">"#;
+        let (out, images) = extract_inline_images(html);
+        assert_eq!(images.len(), 1);
+        let cid = &images[0].cid;
+        assert_eq!(
+            out,
+            format!(r#"<p>Hi</p><img src="cid:{cid}" alt="pic" width="320" height="240">"#)
+        );
+        assert_eq!(html_to_text(&out), "Hi");
+    }
 }

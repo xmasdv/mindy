@@ -43,8 +43,10 @@ use crate::signatures::MAX_HTML_BYTES;
 const MAX_DOWNLOAD_BYTES: usize = 2 * 1024 * 1024;
 /// Largest local image file the picker accepts.
 const MAX_LOCAL_BYTES: u64 = 10 * 1024 * 1024;
-/// Widest image kept as is; wider ones are downscaled to this.
+/// Widest image kept as is in a signature; wider ones are downscaled to this.
 const MAX_WIDTH: u32 = 600;
+/// Widest image kept as is in a message body; wider ones are downscaled to this.
+pub const BODY_IMAGE_MAX_WIDTH: u32 = 1600;
 /// Larger files are re-encoded.
 const OPTIMIZE_ABOVE_BYTES: usize = 150 * 1024;
 /// Decoding a bigger picture could exhaust memory.
@@ -126,6 +128,10 @@ impl Cause {
 
 /// Validates and, when worthwhile, optimizes image bytes.
 fn prepare(bytes: &[u8]) -> Result<Prepared, Cause> {
+    prepare_with_max_width(bytes, MAX_WIDTH)
+}
+
+fn prepare_with_max_width(bytes: &[u8], max_width: u32) -> Result<Prepared, Cause> {
     let unreadable = |_| Cause::of(ImageFailureKind::Unreadable);
     let kind = Kind::sniff(bytes)
         .filter(|k| *k != Kind::Ico)
@@ -136,7 +142,7 @@ fn prepare(bytes: &[u8]) -> Result<Prepared, Cause> {
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
         return Err(Cause::of(ImageFailureKind::Dimensions));
     }
-    let wide = width > MAX_WIDTH;
+    let wide = width > max_width;
     if !wide && bytes.len() <= OPTIMIZE_ABOVE_BYTES && kind != Kind::Webp {
         return Ok(Prepared {
             content_type: kind.mime(),
@@ -148,10 +154,10 @@ fn prepare(bytes: &[u8]) -> Result<Prepared, Cause> {
     }
     let decoded = image::load_from_memory_with_format(bytes, kind.format()).map_err(unreadable)?;
     let decoded = if wide {
-        let new_height = ((u64::from(height) * u64::from(MAX_WIDTH) + u64::from(width) / 2)
+        let new_height = ((u64::from(height) * u64::from(max_width) + u64::from(width) / 2)
             / u64::from(width))
         .max(1) as u32;
-        decoded.resize_exact(MAX_WIDTH, new_height, image::imageops::FilterType::Lanczos3)
+        decoded.resize_exact(max_width, new_height, image::imageops::FilterType::Lanczos3)
     } else {
         decoded
     };
@@ -227,10 +233,37 @@ pub struct LocalImage {
     pub name: String,
 }
 
-/// Reads, validates and optimizes a local image file. Refusals are
+/// Validates and optimizes raw image bytes into a `data:` URI. Refusals are
 /// [`invalid::IMAGE_UNREADABLE`], [`invalid::IMAGE_TOO_BIG`] and
 /// [`invalid::IMAGE_UNSUPPORTED`].
-pub fn local_image(path: &Path) -> AppResult<LocalImage> {
+pub fn prepare_inline_image(bytes: &[u8], name: &str, max_width: u32) -> AppResult<LocalImage> {
+    let unreadable = |detail: String| AppError::rejected(invalid::IMAGE_UNREADABLE, detail);
+    if bytes.len() as u64 > MAX_LOCAL_BYTES {
+        return Err(AppError::rejected(
+            invalid::IMAGE_TOO_BIG,
+            "image is over 10 MB",
+        ));
+    }
+    let prepared = prepare_with_max_width(bytes, max_width).map_err(|cause| match cause.kind {
+        ImageFailureKind::NotSupported => AppError::rejected(
+            invalid::IMAGE_UNSUPPORTED,
+            "not a PNG, JPEG, GIF or WebP image",
+        ),
+        ImageFailureKind::Dimensions => {
+            AppError::rejected(invalid::IMAGE_TOO_BIG, "image dimensions are too large")
+        }
+        _ => unreadable("the image cannot be decoded".into()),
+    })?;
+    Ok(LocalImage {
+        src: prepared.data_uri(),
+        width: prepared.width,
+        height: prepared.height,
+        name: name.to_string(),
+    })
+}
+
+/// Reads, validates and optimizes a local image file up to `max_width`.
+pub fn local_image_with_max_width(path: &Path, max_width: u32) -> AppResult<LocalImage> {
     let unreadable = |detail: String| AppError::rejected(invalid::IMAGE_UNREADABLE, detail);
     let meta = std::fs::metadata(path).map_err(|e| unreadable(e.to_string()))?;
     if !meta.is_file() {
@@ -243,26 +276,18 @@ pub fn local_image(path: &Path) -> AppResult<LocalImage> {
         ));
     }
     let bytes = std::fs::read(path).map_err(|e| unreadable(e.to_string()))?;
-    let prepared = prepare(&bytes).map_err(|cause| match cause.kind {
-        ImageFailureKind::NotSupported => AppError::rejected(
-            invalid::IMAGE_UNSUPPORTED,
-            "not a PNG, JPEG, GIF or WebP image",
-        ),
-        ImageFailureKind::Dimensions => {
-            AppError::rejected(invalid::IMAGE_TOO_BIG, "image dimensions are too large")
-        }
-        _ => unreadable("the image cannot be decoded".into()),
-    })?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Ok(LocalImage {
-        src: prepared.data_uri(),
-        width: prepared.width,
-        height: prepared.height,
-        name,
-    })
+    prepare_inline_image(&bytes, &name, max_width)
+}
+
+/// Reads, validates and optimizes a local image file for a signature. Refusals are
+/// [`invalid::IMAGE_UNREADABLE`], [`invalid::IMAGE_TOO_BIG`] and
+/// [`invalid::IMAGE_UNSUPPORTED`].
+pub fn local_image(path: &Path) -> AppResult<LocalImage> {
+    local_image_with_max_width(path, MAX_WIDTH)
 }
 
 /// An image that could not be embedded. `url` never has credentials, query or
@@ -1202,5 +1227,80 @@ mod tests {
         }
         let again = prepare(&prepared.bytes).unwrap();
         assert!(!again.optimized, "a processed image is left alone");
+    }
+
+    #[test]
+    fn prepare_inline_image_accepts_formats_converts_webp_and_downscales_body_width() {
+        // PNG passes through
+        let png_bytes = png(20, 10);
+        let out_png = prepare_inline_image(&png_bytes, "a.png", BODY_IMAGE_MAX_WIDTH).unwrap();
+        assert!(out_png.src.starts_with("data:image/png;base64,"));
+        assert_eq!((out_png.width, out_png.height), (20, 10));
+
+        // JPEG passes through
+        let jpeg_bytes = noisy_jpeg(20, 10);
+        let out_jpg = prepare_inline_image(&jpeg_bytes, "a.jpg", BODY_IMAGE_MAX_WIDTH).unwrap();
+        assert!(out_jpg.src.starts_with("data:image/jpeg;base64,"));
+
+        // GIF passes through
+        let mut gif_bytes = Vec::new();
+        image::codecs::gif::GifEncoder::new(&mut gif_bytes)
+            .encode_frame(image::Frame::new(image::RgbaImage::new(4, 4)))
+            .unwrap();
+        let out_gif = prepare_inline_image(&gif_bytes, "a.gif", BODY_IMAGE_MAX_WIDTH).unwrap();
+        assert!(out_gif.src.starts_with("data:image/gif;base64,"));
+
+        // WebP is converted to PNG
+        let mut webp_bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::new(8, 6))
+            .write_to(&mut Cursor::new(&mut webp_bytes), image::ImageFormat::WebP)
+            .unwrap();
+        let out_webp = prepare_inline_image(&webp_bytes, "a.webp", BODY_IMAGE_MAX_WIDTH).unwrap();
+        assert!(out_webp.src.starts_with("data:image/png;base64,"));
+
+        // Wider than BODY_IMAGE_MAX_WIDTH (1600) is downscaled preserving aspect ratio
+        let wide = png(2000, 1000);
+        let out_wide = prepare_inline_image(&wide, "wide.png", BODY_IMAGE_MAX_WIDTH).unwrap();
+        assert_eq!(
+            (out_wide.width, out_wide.height),
+            (BODY_IMAGE_MAX_WIDTH, 800)
+        );
+    }
+
+    #[test]
+    fn prepare_inline_image_rejects_non_image_oversized_and_bomb_dimensions() {
+        let not_img =
+            prepare_inline_image(b"not an image", "bad.txt", BODY_IMAGE_MAX_WIDTH).unwrap_err();
+        assert!(matches!(
+            not_img,
+            AppError::Rejected {
+                detail: invalid::IMAGE_UNSUPPORTED,
+                ..
+            }
+        ));
+
+        let too_big = vec![0u8; MAX_LOCAL_BYTES as usize + 1];
+        let oversized =
+            prepare_inline_image(&too_big, "huge.png", BODY_IMAGE_MAX_WIDTH).unwrap_err();
+        assert!(matches!(
+            oversized,
+            AppError::Rejected {
+                detail: invalid::IMAGE_TOO_BIG,
+                ..
+            }
+        ));
+
+        // PNG header declaring 10000 x 10000 = 100M pixels (> MAX_PIXELS 25M)
+        let mut bomb = png(10, 10);
+        bomb[16..20].copy_from_slice(&10_000u32.to_be_bytes());
+        bomb[20..24].copy_from_slice(&10_000u32.to_be_bytes());
+        let bomb_err = prepare_inline_image(&bomb, "bomb.png", BODY_IMAGE_MAX_WIDTH).unwrap_err();
+        assert!(matches!(
+            bomb_err,
+            AppError::Rejected {
+                detail: invalid::IMAGE_TOO_BIG,
+                ..
+            }
+        ));
     }
 }

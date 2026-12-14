@@ -195,6 +195,8 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `open_attachment` | Stages the attachment in Mindy's temp folder, scans it and opens it with the default app; risky types are refused |
 | `pick_attachments` | `{path, name, size}[]` from the native file picker (empty if cancelled) |
 | `describe_attachments` | `{path, name, size}[]` for files dropped on the composer |
+| `pick_inline_image` | Opens the image file picker for a message body, validates, and optimizes (<= 1600 px) |
+| `prepare_inline_image` | Validates and optimizes pasted image bytes into a `data:` URI |
 | `save_draft` | `DraftSaved {draft, previousRemoved}`: appends to the Drafts folder, then removes `previous` |
 | `get_draft` | `DraftDetail {draft, message, bcc, inReplyTo, identityId}` |
 | `delete_draft` | `bool`: false when kept (no UIDPLUS, or another folder) |

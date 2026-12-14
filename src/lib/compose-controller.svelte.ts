@@ -5,7 +5,7 @@ import type { Editor } from "@tiptap/core";
 import { untrack } from "svelte";
 import { api, isTauri } from "#lib/api";
 import { userMessage } from "#lib/errors";
-import { applySignature, composeHtml } from "#lib/editor/extensions";
+import { applySignature, composeHtml, inlineImageBytes } from "#lib/editor/extensions";
 import { signatureKindFor } from "#lib/signatures";
 import { emptyDraft, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
 import { mail } from "#lib/store.svelte";
@@ -88,7 +88,7 @@ export class ComposeController {
   readonly senderKey = $derived(senderValue(this.draft.accountId, this.identityState.selectedId));
   readonly titles = $derived({ new: t("compose.title.new"), reply: t("compose.title.reply"), replyAll: t("compose.title.replyAll"), forward: t("compose.title.forward") });
   readonly attachmentBytes = $derived(
-    this.files.reduce((sum, f) => sum + f.size, 0) + this.forwarded.reduce((sum, f) => sum + f.size, 0),
+    this.files.reduce((sum, f) => sum + f.size, 0) + this.forwarded.reduce((sum, f) => sum + f.size, 0) + inlineImageBytes(this.editorHtml),
   );
   readonly overLimit = $derived(this.attachmentBytes > MAX_ATTACHMENT_BYTES);
 
