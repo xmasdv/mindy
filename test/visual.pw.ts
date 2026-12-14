@@ -372,3 +372,34 @@ test("compose via Ctrl+N while modal composer is open and via Compose button whi
   await expect(composeFromInline.locator("input.subject")).toBeVisible();
   await composeFromInline.close();
 });
+
+test("single-click opens side reader and double-click opens message in /message window", async ({ page, context }) => {
+  for (const themeName of ["light", "aire"] as const) {
+    const theme = THEMES.find((t) => t.name === themeName)!;
+    await bootMindy(page, theme);
+
+    const row = page.locator('[role="row"]').first();
+    await expect(row).toBeVisible();
+    const subjectText = (await row.locator(".subject").textContent())?.trim() ?? "";
+
+    // Single click opens in the side reader without opening a new page.
+    await row.click();
+    await expect(page.locator(".reader h2.subject")).toHaveText(subjectText);
+    expect(context.pages()).toHaveLength(1);
+
+    // Double-click opens /message in a new window/page showing that same message.
+    const [msgPage] = await Promise.all([
+      context.waitForEvent("page"),
+      row.dblclick(),
+    ]);
+    await msgPage.waitForLoadState("domcontentloaded");
+    expect(msgPage.url()).toContain("/message");
+    await expect(msgPage.locator(".reader h2.subject")).toHaveText(subjectText);
+    await expect(msgPage.locator('.reader > .toolbar button[title^="Reply ("]')).toBeEnabled();
+
+    if (process.env.MINDY_MSG_SHOT_DIR) {
+      await msgPage.screenshot({ path: `${process.env.MINDY_MSG_SHOT_DIR}/message-window-${theme.name}.png` });
+    }
+    await msgPage.close();
+  }
+});

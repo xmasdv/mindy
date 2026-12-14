@@ -633,6 +633,23 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return false;
     case "list_compose_windows":
       return [];
+    case "open_message_window": {
+      const ref = args.message as MessageRef | undefined;
+      if (ref && typeof window !== "undefined" && typeof window.open === "function") {
+        const params = new URLSearchParams({
+          accountId: ref.accountId,
+          folder: ref.folder,
+          uidValidity: String(ref.uidValidity),
+          uid: String(ref.uid),
+        });
+        window.open(`/message?${params.toString()}`, "_blank");
+      }
+      return "message-1";
+    }
+    case "focus_message_window":
+      return false;
+    case "list_message_windows":
+      return [];
     case "search_messages": {
       const q = str(args, "query").toLowerCase();
       const list = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).filter(

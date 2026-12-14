@@ -7,7 +7,7 @@
   import { updates } from "#lib/update-client";
   import TitleBar from "#lib/components/TitleBar.svelte";
   onMount(() => {
-    if (!window.location.pathname.startsWith("/compose")) void updates.start();
+    if (!window.location.pathname.startsWith("/compose") && !window.location.pathname.startsWith("/message")) void updates.start();
     // Hide the WebView menu (Back, Reload, Print…) everywhere except editable text.
     const suppress = (event: MouseEvent) => {
       if (!allowsNativeContextMenu(event.target)) event.preventDefault();

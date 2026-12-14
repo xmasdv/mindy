@@ -173,6 +173,9 @@ export const api = {
   openComposeWindow: (accountId: string) => call<string>("open_compose_window", { accountId }),
   focusComposeWindow: (label: string) => call<boolean>("focus_compose_window", { label }),
   listComposeWindows: () => call<string[]>("list_compose_windows"),
+  openMessageWindow: (message: MessageRef) => call<string>("open_message_window", { message }),
+  focusMessageWindow: (label: string) => call<boolean>("focus_message_window", { label }),
+  listMessageWindows: () => call<string[]>("list_message_windows"),
   searchMessages: (accountId: string, folder: string, query: string) =>
     call<MessagePage>("search_messages", { accountId, folder, query }),
   /** Every message command takes a `MessageRef`: the server refuses a stale `uidValidity` with `stale_folder`. */
