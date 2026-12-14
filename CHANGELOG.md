@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-14
+
 ### Fixed
 
 - **Quick filters no longer keep an unmatching open message visible:** switching to **Unread**, **Flagged**, or **With attachments** now hides the open message and closes the reader when it does not match the chosen filter (while keeping a message that matched when opened, such as an unread message that becomes read, until you leave it or switch filters).
@@ -340,7 +342,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.2.2...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/xmasdv/mindy/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/xmasdv/mindy/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/xmasdv/mindy/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/xmasdv/mindy/compare/v1.1.2...v1.2.0
