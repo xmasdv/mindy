@@ -20,7 +20,38 @@ export const COMPOSE_DRAFT_EDITING = "compose:draft-editing";
 export const COMPOSE_WINDOW_CLOSED = "compose:window-closed";
 export const COMPOSE_QUIT_REQUESTED = "compose:quit-requested";
 export const COMPOSE_QUIT_READY = "compose:quit-ready";
+export const COMPOSE_POPOUT_REQUEST = "compose:popout-request";
+export const COMPOSE_POPOUT_DATA = "compose:popout-data";
+export const COMPOSE_POPOUT_TAKEN = "compose:popout-taken";
 export const HANDOFF_ACK_TIMEOUT_MS = 5_000;
+export const WINDOW_HANDOFF_TIMEOUT_MS = 10_000;
+
+export interface ComposeWindowInit {
+  draft: ComposeDraft;
+  handoff: ComposeHandoff;
+}
+
+export interface PopoutRequestPayload {
+  handoffId: string;
+  windowLabel: string;
+}
+
+export interface PopoutDataPayload {
+  handoffId: string;
+  init: ComposeWindowInit;
+}
+
+export interface PopoutTakenPayload {
+  handoffId: string;
+  windowLabel: string;
+  ok: boolean;
+  reason?: string;
+}
+
+export interface PopoutTransport {
+  emit<T>(event: string, payload: T): Promise<void>;
+  listen<T>(event: string, handler: (payload: T) => void): Promise<() => void>;
+}
 
 export interface HandoffSendPayload {
   handoffId: string;
@@ -251,4 +282,167 @@ export async function connectComposeWindows(
     }),
   ]);
   return () => offs.forEach((off) => off());
+}
+
+const POPOUT_CHANNEL = "mindy:compose-popout";
+
+function defaultPopoutTransport(): PopoutTransport {
+  if (isTauri) {
+    return {
+      emit: (event, payload) => emit(event, payload),
+      listen: (event, handler) => listen(event, (e) => handler(e.payload as never)),
+    };
+  }
+  if (typeof BroadcastChannel !== "undefined") {
+    return {
+      emit: async (event, payload) => {
+        const ch = new BroadcastChannel(POPOUT_CHANNEL);
+        try {
+          ch.postMessage({ event, payload });
+        } finally {
+          ch.close();
+        }
+      },
+      listen: async (event, handler) => {
+        const ch = new BroadcastChannel(POPOUT_CHANNEL);
+        const onMessage = (e: MessageEvent<{ event?: string; payload?: unknown }>) => {
+          if (e.data?.event === event) handler(e.data.payload as never);
+        };
+        ch.addEventListener("message", onMessage);
+        return () => {
+          ch.removeEventListener("message", onMessage);
+          ch.close();
+        };
+      },
+    };
+  }
+  return {
+    emit: async () => {},
+    listen: async () => () => {},
+  };
+}
+
+/**
+ * Opens a compose window and hands it `init` with an acknowledgement: resolves
+ * only after the new window confirms it took the state, so the caller can keep
+ * an inline reply open if the window fails to open or acknowledge.
+ */
+export async function openComposeWithHandoff(
+  init: ComposeWindowInit,
+  openWindow: (accountId: string, handoffId: string) => Promise<string> = (accountId, handoffId) =>
+    api.openComposeWindow(accountId, { handoffId }),
+  transport: PopoutTransport = defaultPopoutTransport(),
+  timeoutMs = WINDOW_HANDOFF_TIMEOUT_MS,
+): Promise<string> {
+  const handoffId = createHandoffId();
+  return new Promise<string>((resolve, reject) => {
+    let settled = false;
+    let offs: Array<() => void> = [];
+    const timer = setTimeout(() => {
+      finish(new Error(t("compose.error.popoutTimeout")));
+    }, timeoutMs);
+
+    function finish(err?: Error, windowLabel = "") {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      offs.forEach((off) => off());
+      offs = [];
+      if (err) reject(err);
+      else resolve(windowLabel);
+    }
+
+    void Promise.all([
+      transport.listen<PopoutRequestPayload>(COMPOSE_POPOUT_REQUEST, (req) => {
+        if (req.handoffId !== handoffId) return;
+        void transport.emit<PopoutDataPayload>(COMPOSE_POPOUT_DATA, { handoffId, init }).catch((e: unknown) => {
+          finish(e instanceof Error ? e : new Error(String(e)));
+        });
+      }),
+      transport.listen<PopoutTakenPayload>(COMPOSE_POPOUT_TAKEN, (ack) => {
+        if (ack.handoffId !== handoffId) return;
+        if (!ack.ok) {
+          finish(new Error(ack.reason || t("compose.error.popoutTimeout")));
+          return;
+        }
+        if (init.handoff.saved) setComposeWindowDraft(ack.windowLabel, init.handoff.saved);
+        finish(undefined, ack.windowLabel);
+      }),
+    ]).then(
+      (unsubs) => {
+        if (settled) {
+          unsubs.forEach((off) => off());
+          return;
+        }
+        offs = unsubs;
+        void openWindow(init.draft.accountId, handoffId).catch((e: unknown) => {
+          finish(e instanceof Error ? e : new Error(String(e)));
+        });
+      },
+      (e: unknown) => {
+        finish(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+  });
+}
+
+/**
+ * Requests `handoffId` from the opener window and waits for its state; the
+ * returned `confirm(ok, reason)` sends the ACK once the compose window has
+ * mounted the controller.
+ */
+export async function receiveComposeHandoff(
+  handoffId: string,
+  windowLabel: string,
+  transport: PopoutTransport = defaultPopoutTransport(),
+  timeoutMs = WINDOW_HANDOFF_TIMEOUT_MS,
+): Promise<{ init: ComposeWindowInit; confirm: (ok: boolean, reason?: string) => Promise<void> }> {
+  const init = await new Promise<ComposeWindowInit>((resolve, reject) => {
+    let settled = false;
+    let off = () => {};
+    const timer = setTimeout(() => {
+      finish(new Error(t("compose.error.popoutTimeout")));
+    }, timeoutMs);
+
+    function finish(err?: Error, value?: ComposeWindowInit) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      off();
+      if (err) reject(err);
+      else resolve(value!);
+    }
+
+    void transport
+      .listen<PopoutDataPayload>(COMPOSE_POPOUT_DATA, (data) => {
+        if (data.handoffId !== handoffId) return;
+        finish(undefined, data.init);
+      })
+      .then(
+        (unsub) => {
+          if (settled) {
+            unsub();
+            return;
+          }
+          off = unsub;
+          void transport.emit<PopoutRequestPayload>(COMPOSE_POPOUT_REQUEST, { handoffId, windowLabel }).catch((e: unknown) => {
+            finish(e instanceof Error ? e : new Error(String(e)));
+          });
+        },
+        (e: unknown) => {
+          finish(e instanceof Error ? e : new Error(String(e)));
+        },
+      );
+  });
+
+  return {
+    init,
+    confirm: (ok: boolean, reason?: string) =>
+      transport.emit<PopoutTakenPayload>(COMPOSE_POPOUT_TAKEN, {
+        handoffId,
+        windowLabel,
+        ok,
+        ...(reason ? { reason } : {}),
+      }),
+  };
 }

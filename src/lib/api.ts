@@ -170,7 +170,10 @@ export const api = {
   setAutostart: (enabled: boolean) => call<null>("set_autostart", { enabled }),
   setTrayUnread: (count: number) => call<null>("set_tray_unread", { count }),
   setWindowBackdrop: (translucent: boolean, dark: boolean) => call<boolean>("set_window_backdrop", { translucent, dark }),
-  openComposeWindow: (accountId: string) => call<string>("open_compose_window", { accountId }),
+  openComposeWindow: (
+    accountId: string,
+    options?: { handoffId?: string; draftFolder?: string; draftUid?: number; draftUidValidity?: number },
+  ) => call<string>("open_compose_window", { accountId, options: options ?? null }),
   focusComposeWindow: (label: string) => call<boolean>("focus_compose_window", { label }),
   listComposeWindows: () => call<string[]>("list_compose_windows"),
   searchMessages: (accountId: string, folder: string, query: string) =>

@@ -192,6 +192,7 @@ export const en = {
   "compose.error.attachmentsOverLimit": "Attachments total {size}; the limit is 25 MB.",
   "compose.error.attachmentsReadback": "Could not read the attachments back from the saved draft. The message was not sent.",
   "compose.error.handoffTimeout": "The main window did not acknowledge the send. Your draft is still here.",
+  "compose.error.popoutTimeout": "The compose window did not acknowledge the message. Your reply is still here.",
   "compose.quote.someone": "someone",
   "compose.quote.headerWithDate": "On {when}, {sender} wrote:",
   "compose.quote.header": "{sender} wrote:",

@@ -6,9 +6,9 @@ import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { isSendPending } from "../pending-registry";
 import { isClosing } from "../pending-send";
-import { clearComposeWindow, findWindowEditingDraft } from "../compose-windows";
-import { resumedDraft } from "../drafts";
-import { emptyDraft, forwardDraft, replyDraft, type ComposeDraft } from "../format";
+import { clearComposeWindow, findWindowEditingDraft, openComposeWithHandoff, setComposeWindowDraft } from "../compose-windows";
+import type { ComposeHandoff } from "../compose-handoff";
+import { forwardDraft, replyDraft, type ComposeDraft } from "../format";
 import { RolePromptCancelled } from "../special-folders";
 import { refKey, refOf, sameRef, type Account, type DraftRef, type ForwardAttachments, type SpecialRole } from "../types";
 import type { AccountsStore } from "../stores/accounts.svelte";
@@ -39,24 +39,15 @@ export type { UnsentMessage };
 export function startCompose(s: ComposeContext, mode: "new" | "reply" | "replyAll" | "forward") {
   if (isClosing()) return;
   const account = s.activeAccount ?? s.currentAccount ?? s.accounts.items[0];
-  if (s.composer.draft) {
-    if (mode === "new") {
-      if (!account) {
-        s.ui.openAddAccount();
-        return;
-      }
-      void api.openComposeWindow(account.id).catch((e) => toasts.error(userMessage(e)));
-    }
-    return;
-  }
   if (!account) {
     s.ui.openAddAccount();
     return;
   }
   if (mode === "new") {
-    s.composer.openModal(emptyDraft(account.id));
+    void api.openComposeWindow(account.id).catch((e) => toasts.error(userMessage(e)));
     return;
   }
+  if (s.composer.draft) return;
   // Replies and forwards answer the message in the reader (its detail carries its ref).
   const detail = s.reader.detail;
   if (!detail) return;
@@ -69,9 +60,9 @@ export async function composeFor(s: ComposeContext, key: string, mode: "reply" |
   if (s.reader.openKey === key && s.reader.detail) startCompose(s, mode);
 }
 
-/** Moves the open inline composer to the modal one, which starts from `draft` (carrying the work in progress). */
-export function popOutCompose(s: ComposeContext, draft: ComposeDraft) {
-  s.composer.openModal(draft);
+/** Moves the open inline composer to a compose window, resolving only after the window acknowledges it. */
+export function popOutCompose(s: ComposeContext, draft: ComposeDraft, handoff: ComposeHandoff): Promise<string> {
+  return openComposeWithHandoff({ draft, handoff });
 }
 
 /** Whether the reader is currently hosting the message an inline composer belongs to. */
@@ -82,18 +73,22 @@ function canHostInline(reader: ReaderStore, message: UnsentMessage): boolean {
   return host ? sameRef(refOf(reader.detail), host) : true;
 }
 
-/** Reopens an unsent message in its original mode (or modal if the inline host is gone); queues behind an open composer. */
+function reopenInWindow(m: UnsentMessage) {
+  void openComposeWithHandoff({ draft: m.draft, handoff: m.handoff }).catch((e) => toasts.error(userMessage(e)));
+}
+
+/** Reopens an unsent message in its original mode (or a compose window if the inline host is gone); queues behind an open inline composer. */
 export function restoreUnsent(s: ComposeContext, message: UnsentMessage) {
-  if (s.composer.restoreUnsent(message, (m) => canHostInline(s.reader, m))) return;
+  if (s.composer.restoreUnsent(message, (m) => canHostInline(s.reader, m), reopenInWindow)) return;
   toasts.info(t("mail.compose.unsentQueued"));
 }
 
-/** Closes whichever composer is open; an unsent message waiting for it opens next. */
+/** Closes whichever inline composer is open; an unsent message waiting for it opens next. */
 export function closeCompose(s: ComposeContext) {
-  s.composer.close((m) => canHostInline(s.reader, m));
+  s.composer.close((m) => canHostInline(s.reader, m), reopenInWindow);
 }
 
-/** Opens a server draft in the composer (its recipients, subject, body, identity, attachments). */
+/** Opens a server draft in its own compose window (or focuses the window already editing it). */
 export async function resumeDraft(s: ComposeContext, draft: DraftRef) {
   if (isSendPending(draft)) {
     toasts.info(t("send.pending"));
@@ -105,20 +100,13 @@ export async function resumeDraft(s: ComposeContext, draft: DraftRef) {
     if (focused) return;
     clearComposeWindow(editingWindow);
   }
-  if (s.composer.draft) {
-    toasts.info(t("mail.compose.closeBeforeDraft"));
-    return;
-  }
   try {
-    // Remote images stay blocked until the user approves them, as in the reader.
-    const detail = await api.getDraft(draft, false);
-    // A send may have claimed the draft while it was being fetched.
-    if (isSendPending(draft)) {
-      toasts.info(t("send.pending"));
-      return;
-    }
-    if (s.composer.draft) return;
-    s.composer.openModal(resumedDraft(draft.accountId, detail));
+    const label = await api.openComposeWindow(draft.accountId, {
+      draftFolder: draft.folder,
+      draftUid: draft.uid,
+      draftUidValidity: draft.uidValidity,
+    });
+    setComposeWindowDraft(label, draft);
   } catch (e) {
     toasts.error(t("mail.compose.openDraftFailed", { reason: userMessage(e) }));
   }

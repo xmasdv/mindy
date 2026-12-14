@@ -25,16 +25,17 @@ const FIXED_NOW = new Date("2026-06-15T14:00:00Z");
  * so native window controls render enabled (allowing real close-button `:hover` verification) with
  * zero changes to production code.
  */
-async function bootMindy(page: Page, theme: ThemeCase): Promise<void> {
+async function bootMindy(page: Page, theme: ThemeCase, tauriShim = true): Promise<void> {
   await page.clock.setFixedTime(FIXED_NOW);
   if (theme.colorScheme) {
     await page.emulateMedia({ colorScheme: theme.colorScheme });
   }
   // Playwright injects init scripts into every frame, including the sandboxed about:srcdoc message iframe, which logs harmless "Blocked script execution" messages.
-  await page.addInitScript((selectedTheme: ThemeCase["pref"]) => {
+  await page.addInitScript(({ selectedTheme, useTauriShim }: { selectedTheme: ThemeCase["pref"]; useTauriShim: boolean }) => {
     localStorage.clear();
     localStorage.setItem("mindy.ui.theme", selectedTheme);
     localStorage.setItem("mindy.ui.locale", "en");
+    if (!useTauriShim) return;
 
     const mockPath = "/src/lib/mock.ts";
     const mockPromise = import(mockPath) as Promise<{ mockInvoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown> }>;
@@ -83,7 +84,7 @@ async function bootMindy(page: Page, theme: ThemeCase): Promise<void> {
       value: { unregisterListener: () => {} },
       configurable: true,
     });
-  }, theme.pref);
+  }, { selectedTheme: theme.pref, useTauriShim: tauriShim });
 
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-palette", theme.palette);
@@ -164,19 +165,25 @@ test.describe("composer Tab from Subject and quoted original removal", () => {
     expect(inlineFocused).toBe(true);
   });
 
-  test("Tab from Subject lands in the editor body in window Composer", async ({ page }) => {
+  test("Tab from Subject lands in the editor body in window Composer", async ({ page, context }) => {
     await bootMindy(page, THEMES[0]);
 
-    await page.getByRole("button", { name: "Compose" }).click();
-    const dialog = page.getByRole("dialog", { name: "New message" });
-    await expect(dialog).toBeVisible();
-    await dialog.getByLabel("Subject").focus();
-    await page.keyboard.press("Tab");
-    const modalFocused = await page.evaluate(() => {
-      const el = document.activeElement;
-      return !!el?.closest("dialog") && !!el?.classList.contains("prose") && el.getAttribute("role") === "textbox";
-    });
-    expect(modalFocused).toBe(true);
+    const [composePage] = await Promise.all([
+      context.waitForEvent("page"),
+      page.getByRole("button", { name: "Compose" }).click(),
+    ]);
+    await composePage.waitForLoadState("domcontentloaded");
+    expect(composePage.url()).toContain("/compose");
+    await expect(page.locator("dialog")).toHaveCount(0);
+
+    const subject = composePage.locator("input.subject");
+    await expect(subject).toBeVisible();
+    const body = composePage.getByRole("textbox", { name: "Message body" });
+    await expect(body).toBeVisible();
+    await subject.focus();
+    await composePage.keyboard.press("Tab");
+    await expect(body).toBeFocused();
+    await composePage.close();
   });
 
   test("clicking Remove original in inline reply removes the original section and leaves no quote in the editor", async ({ page }) => {
@@ -194,14 +201,17 @@ test.describe("composer Tab from Subject and quoted original removal", () => {
 });
 
 test.describe("composer inline image paste and resize", () => {
-  test("pasting a PNG file inserts an inline image and size presets update its width", async ({ page }) => {
+  test("pasting a PNG file inserts an inline image and size presets update its width", async ({ page, context }) => {
     await bootMindy(page, THEMES[0]);
 
-    await page.getByRole("button", { name: "Compose" }).click();
-    const dialog = page.getByRole("dialog", { name: "New message" });
-    await expect(dialog).toBeVisible();
+    const [composePage] = await Promise.all([
+      context.waitForEvent("page"),
+      page.getByRole("button", { name: "Compose" }).click(),
+    ]);
+    await composePage.waitForLoadState("domcontentloaded");
 
-    const textbox = dialog.locator('[role="textbox"].prose');
+    const textbox = composePage.locator('[role="textbox"].prose');
+    await expect(textbox).toBeVisible();
     await textbox.click();
 
     // A real 1200x600 PNG, like a wide screenshot, pasted from the clipboard.
@@ -219,14 +229,14 @@ test.describe("composer inline image paste and resize", () => {
       el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
     });
 
-    const img = dialog.locator('.prose img[src^="data:"]');
+    const img = composePage.locator('.prose img[src^="data:"]');
     await expect(img).toHaveCount(1);
     // It goes in at mail-body width, not at full size, with its proportions.
     await expect(img).toHaveAttribute("width", "600");
     await expect(img).toHaveAttribute("height", "300");
 
     await img.click();
-    const sizeGroup = dialog.getByRole("group", { name: "Image size" });
+    const sizeGroup = composePage.getByRole("group", { name: "Image size" });
     await expect(sizeGroup).toBeVisible();
     await sizeGroup.getByRole("button", { name: "Small" }).click();
     await expect(img).toHaveAttribute("width", "300");
@@ -237,6 +247,7 @@ test.describe("composer inline image paste and resize", () => {
     // The editor never shows it wider than the body (CSS), whatever its width attribute says.
     const shown = await img.evaluate((el) => ({ img: el.getBoundingClientRect().width, body: el.closest(".prose")!.getBoundingClientRect().width }));
     expect(shown.img).toBeLessThanOrEqual(shown.body);
+    await composePage.close();
   });
 });
 
@@ -329,13 +340,10 @@ for (const theme of THEMES) {
   });
 }
 
-test("compose via Ctrl+N while modal composer is open and via Compose button while inline reply is open", async ({ page, context }) => {
-  await bootMindy(page, THEMES[0]);
+test("compose via Ctrl+N, Compose while inline reply is open, and inline pop-out to window", async ({ page, context }) => {
+  await bootMindy(page, THEMES[0], false);
 
-  // 1. Open the modal composer first; Ctrl+N opens /compose in a separate window/tab.
-  await page.getByRole("button", { name: "Compose" }).click();
-  await expect(page.getByRole("dialog", { name: "New message" })).toBeVisible();
-
+  // 1. Ctrl+N opens /compose in a separate window/tab without any modal over the app.
   const [composePage] = await Promise.all([
     context.waitForEvent("page"),
     page.keyboard.press("Control+n"),
@@ -343,6 +351,7 @@ test("compose via Ctrl+N while modal composer is open and via Compose button whi
 
   await composePage.waitForLoadState("domcontentloaded");
   expect(composePage.url()).toContain("/compose");
+  await expect(page.locator("dialog")).toHaveCount(0);
 
   const subject = composePage.locator("input.subject");
   await expect(subject).toBeVisible();
@@ -354,10 +363,7 @@ test("compose via Ctrl+N while modal composer is open and via Compose button whi
   await expect(body).toBeFocused();
   await composePage.close();
 
-  // Close the modal composer, open a message and start an inline reply (non-modal).
-  await page.getByRole("dialog", { name: "New message" }).getByRole("button", { name: "Close" }).click();
-  await expect(page.getByRole("dialog", { name: "New message" })).toBeHidden();
-
+  // Open a message and start an inline reply (non-modal).
   await openSampleMessage(page);
   await page.locator('.reader > .toolbar button[title^="Reply ("]').click();
   await expect(page.locator(".inline-composer")).toBeVisible();
@@ -371,4 +377,19 @@ test("compose via Ctrl+N while modal composer is open and via Compose button whi
   expect(composeFromInline.url()).toContain("/compose");
   await expect(composeFromInline.locator("input.subject")).toBeVisible();
   await composeFromInline.close();
+
+  // 3. Pop-out ("Open in window") hands the inline reply state to /compose and closes inline only after ACK.
+  const inlineBody = page.locator('.inline-composer [role="textbox"].prose');
+  await inlineBody.click();
+  await inlineBody.type("Handed off reply");
+  await page.getByRole("button", { name: "More actions" }).click();
+  const [poppedPage] = await Promise.all([
+    context.waitForEvent("page"),
+    page.getByRole("menuitem", { name: "Open in window" }).click(),
+  ]);
+  await poppedPage.waitForLoadState("domcontentloaded");
+  expect(poppedPage.url()).toContain("/compose");
+  await expect(poppedPage.locator('.prose')).toContainText("Handed off reply");
+  await expect(page.locator(".inline-composer")).toHaveCount(0);
+  await poppedPage.close();
 });

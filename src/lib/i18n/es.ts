@@ -189,6 +189,7 @@ export const es = {
   "compose.error.attachmentsOverLimit": "Los archivos adjuntos suman {size}; el límite es 25 MB.",
   "compose.error.attachmentsReadback": "No se pudieron leer los adjuntos del borrador guardado. El mensaje no se envió.",
   "compose.error.handoffTimeout": "La ventana principal no confirmó el envío. Tu borrador sigue aquí.",
+  "compose.error.popoutTimeout": "La ventana de redacción no confirmó el mensaje. Tu respuesta sigue aquí.",
   "compose.quote.someone": "alguien",
   "compose.quote.headerWithDate": "El {when}, {sender} escribió:",
   "compose.quote.header": "{sender} escribió:",

@@ -1,4 +1,4 @@
-// Which composer is open (modal or inline in the reader) and the unsent messages waiting for it to close.
+// The open inline composer in the reader (replies and forwards) and any unsent inline replies waiting for it to close.
 import { putHandoff, type ComposeHandoff } from "../compose-handoff";
 import type { ComposeDraft } from "../format";
 import type { MessageRef } from "../types";
@@ -7,7 +7,7 @@ import type { MessageRef } from "../types";
 export interface UnsentMessage {
   draft: ComposeDraft;
   handoff: ComposeHandoff;
-  /** Whether the send started from the inline reply composer rather than the modal. */
+  /** Whether the send started from the inline reply composer rather than a compose window. */
   inline?: boolean;
   /** The reader message that hosted the inline composer, so Undo only reopens inline on that same message. */
   hostRef?: MessageRef | null;
@@ -15,9 +15,7 @@ export interface UnsentMessage {
 
 export class ComposeStore {
   draft = $state<ComposeDraft | null>(null);
-  /** The open composer is the inline one in the reader (replies and forwards) rather than the modal. */
-  inline = $state(false);
-  /** Unsent messages (undone or failed sends) waiting for the open composer to close. */
+  /** Unsent inline messages (undone or failed sends) waiting for the open inline composer to close. */
   private unsent: UnsentMessage[] = [];
   /** Registered by the inline composer: saves its draft and closes it; false when it must stay open. */
   private inlineCloser: (() => Promise<boolean>) | null = null;
@@ -28,34 +26,45 @@ export class ComposeStore {
   }
 
   get inlineOpen() {
-    return this.draft !== null && this.inline;
-  }
-
-  openModal(draft: ComposeDraft) {
-    this.inline = false;
-    this.draft = draft;
+    return this.draft !== null;
   }
 
   openInline(draft: ComposeDraft) {
-    this.inline = true;
     this.draft = draft;
   }
 
-  /** Closes whichever composer is open; an unsent message waiting for it opens next. */
-  close(canOpenInline: (message: UnsentMessage) => boolean = () => false) {
+  /** Closes the inline composer; an unsent message waiting for it opens next. */
+  close(
+    canOpenInline: (message: UnsentMessage) => boolean = () => false,
+    openInWindow?: (message: UnsentMessage) => void,
+  ) {
     this.draft = null;
-    this.inline = false;
     const next = this.unsent.shift();
-    if (next) this.openUnsent(next, canOpenInline(next));
+    if (!next) return;
+    if (canOpenInline(next)) {
+      putHandoff(next.handoff);
+      this.openInline(next.draft);
+    } else {
+      openInWindow?.(next);
+    }
   }
 
-  /** Reopens an unsent message in its original mode (falling back to modal); returns false when queued behind an open composer. */
-  restoreUnsent(message: UnsentMessage, canOpenInline: (message: UnsentMessage) => boolean = () => false): boolean {
-    if (this.draft) {
-      this.unsent.push(message);
-      return false;
+  /** Reopens an unsent message in its original mode (falling back to a compose window); returns false when queued behind an open inline composer. */
+  restoreUnsent(
+    message: UnsentMessage,
+    canOpenInline: (message: UnsentMessage) => boolean = () => false,
+    openInWindow?: (message: UnsentMessage) => void,
+  ): boolean {
+    if (message.inline && canOpenInline(message)) {
+      if (this.draft) {
+        this.unsent.push(message);
+        return false;
+      }
+      putHandoff(message.handoff);
+      this.openInline(message.draft);
+      return true;
     }
-    this.openUnsent(message, canOpenInline(message));
+    openInWindow?.(message);
     return true;
   }
 
@@ -63,7 +72,6 @@ export class ComposeStore {
   discardFor(accountId: string) {
     if (this.draft?.accountId !== accountId) return;
     this.draft = null;
-    this.inline = false;
   }
 
   setInlineCloser(closer: (() => Promise<boolean>) | null) {
@@ -78,14 +86,7 @@ export class ComposeStore {
   /** Forgets every composer and waiting message (tests and a full state reset). */
   reset() {
     this.draft = null;
-    this.inline = false;
     this.unsent = [];
     this.inlineCloser = null;
-  }
-
-  private openUnsent(message: UnsentMessage, inline: boolean) {
-    putHandoff(message.handoff);
-    if (inline) this.openInline(message.draft);
-    else this.openModal(message.draft);
   }
 }

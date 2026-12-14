@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
+import * as composeWindows from "./compose-windows";
 import { takeHandoff } from "./compose-handoff";
 import { emptyDraft } from "./format";
 import { startPendingSend, type PendingSendInput } from "./pending-send";
@@ -7,7 +8,7 @@ import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { UNDO_SEND_MS } from "./undo-send";
 import type { DraftRef } from "./types";
-import { resetStore } from "./test-support";
+import { detailOf, resetStore } from "./test-support";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (_en: string, es: string) => es, currentLocale: () => "es-419" }));
 
@@ -26,6 +27,7 @@ const input = (extra: Partial<PendingSendInput> = {}): PendingSendInput => ({
 const begin = (...args: Parameters<typeof startPendingSend>) => startPendingSend(...args)!;
 
 let send: ReturnType<typeof vi.spyOn>;
+let openWindowHandoff: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.restoreAllMocks();
@@ -34,6 +36,7 @@ beforeEach(() => {
   takeHandoff();
   toasts.items.splice(0);
   send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+  openWindowHandoff = vi.spyOn(composeWindows, "openComposeWithHandoff").mockResolvedValue("compose-1");
 });
 afterEach(() => vi.useRealTimers());
 
@@ -55,12 +58,16 @@ describe("un envío en su ventana para deshacer", () => {
     await expect(pending.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
     expect(toasts.items.some((t) => t.kind === "error" && t.message.includes("No se pudo enviar el mensaje") && t.message.includes("Se abrió de nuevo"))).toBe(true);
-    expect(mail.composer.draft).toMatchObject({ subject: "Re: Plan" });
+    expect(openWindowHandoff).toHaveBeenCalledWith(expect.objectContaining({ draft: expect.objectContaining({ subject: "Re: Plan" }) }));
   });
 
-  it("con otro redactor abierto avisa que el mensaje se abrirá al cerrarlo", async () => {
-    mail.composer.openModal({ ...emptyDraft("a"), subject: "Otro" });
-    const pending = begin(input());
+  it("con otro redactor en línea abierto avisa que el mensaje se abrirá al cerrarlo", async () => {
+    const source = { accountId: "a", folder: "INBOX", uidValidity: 1, uid: 3 };
+    mail.reader.openKey = JSON.stringify(["a", "INBOX", 1, 3]);
+    mail.reader.openRef = source;
+    mail.reader.detail = detailOf(source, { subject: "Plan" });
+    mail.composer.openInline({ ...emptyDraft("a"), subject: "Otro" });
+    const pending = begin(input({ inline: true }));
     pending.cancel();
     await pending.result;
     await vi.advanceTimersByTimeAsync(0);
@@ -70,10 +77,10 @@ describe("un envío en su ventana para deshacer", () => {
   });
 
   it("un borrador con envío pendiente no se abre: 'Este mensaje se está enviando.'", async () => {
-    const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(new Error("no debe llamarse"));
+    const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-2");
     const pending = begin(input({ saved: draftRef(4) }));
     await mail.resumeDraft(draftRef(4));
-    expect(getDraft).not.toHaveBeenCalled();
+    expect(openWindow).not.toHaveBeenCalled();
     expect(toasts.items.some((t) => t.message === "Este mensaje se está enviando.")).toBe(true);
     pending.cancel();
   });
@@ -84,19 +91,20 @@ describe("un envío en su ventana para deshacer", () => {
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await expect(pending.result).rejects.toThrow("boom");
     await vi.advanceTimersByTimeAsync(0);
-    expect(takeHandoff()).toMatchObject({ uncertain: true });
+    expect(openWindowHandoff).toHaveBeenCalledWith(expect.objectContaining({ handoff: expect.objectContaining({ uncertain: true }) }));
     expect(toasts.items.some((t) => t.message.includes("Se abrió de nuevo"))).toBe(true);
   });
 
-  it("si el envío reclama el borrador mientras se descarga, se rechaza con el aviso en español", async () => {
-    let finish!: (d: never) => void;
-    vi.spyOn(api, "getDraft").mockReturnValue(new Promise((resolve) => { finish = resolve as never; }));
-    const opening = mail.resumeDraft(draftRef(21));
+  it("un envío pendiente rechazado libera el reclamo y luego permite abrir el borrador", async () => {
+    const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-2");
     const pending = begin(input({ saved: draftRef(21) }));
-    finish({ message: { to: [], cc: [], references: [], attachments: [], html: "", subject: "" }, bcc: [], inReplyTo: null } as never);
-    await opening;
-    expect(mail.composer.draft).toBeNull();
+    await mail.resumeDraft(draftRef(21));
+    expect(openWindow).not.toHaveBeenCalled();
     expect(toasts.items.some((t) => t.message === "Este mensaje se está enviando.")).toBe(true);
     pending.cancel();
+    await pending.result;
+    await vi.advanceTimersByTimeAsync(0);
+    await mail.resumeDraft(draftRef(21));
+    expect(openWindow).toHaveBeenCalledTimes(1);
   });
 });

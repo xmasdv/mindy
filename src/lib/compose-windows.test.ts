@@ -7,16 +7,23 @@ import composePageSource from "../routes/compose/+page.svelte?raw";
 import { api } from "./api";
 import { finishAndQuit } from "./app-shell";
 import {
+  COMPOSE_POPOUT_DATA,
+  COMPOSE_POPOUT_REQUEST,
+  COMPOSE_POPOUT_TAKEN,
   clearComposeWindows,
   createHandoffId,
   findWindowEditingDraft,
   handleHandoffSend,
+  openComposeWithHandoff,
   prepareComposeWindowsForQuit,
+  receiveComposeHandoff,
   receiveHandoffSend,
   sendHandoffWithAck,
   setComposeWindowDraft,
+  type ComposeWindowInit,
   type HandoffAckPayload,
   type HandoffSendPayload,
+  type PopoutTransport,
   type QuitReadyPayload,
 } from "./compose-windows";
 import { emptyDraft } from "./format";
@@ -119,7 +126,8 @@ describe("cross-window send handoff and quit guard", () => {
     clearComposeWindows();
   });
 
-  it("owns the handed-off send in main, blocks quit while pending, and reopens on undo", async () => {
+  it("owns the handed-off send in main, blocks quit while pending, and reopens in a compose window on undo", async () => {
+    const restore = vi.spyOn(mail, "restoreUnsent").mockImplementation(() => {});
     const handle = receiveHandoffSend(samplePayload());
     expect(handle).not.toBeNull();
     expect(isSendBusy()).toBe(true);
@@ -129,17 +137,18 @@ describe("cross-window send handoff and quit guard", () => {
     expect(invokeMock).toHaveBeenCalledWith("cancel_quit");
     expect(invokeMock).not.toHaveBeenCalledWith("quit_app");
 
-    // Undo cancels the send and reopens the message as a modal composer in main.
+    // Undo cancels the send and reopens the message in a compose window.
     expect(handle!.cancel()).toBe(true);
     await expect(handle!.result).resolves.toBe("cancelled");
-    await vi.runAllTimersAsync();
-    expect(mail.composer.draft).not.toBeNull();
-    expect(mail.composer.draft?.subject).toBe("From compose window");
-    expect(mail.composer.inline).toBe(false);
+    expect(restore).toHaveBeenCalledWith(expect.objectContaining({
+      draft: expect.objectContaining({ subject: "From compose window" }),
+      inline: false,
+    }));
     expect(isSendBusy()).toBe(false);
   });
 
-  it("reopens in main if a handed-off send fails during delivery", async () => {
+  it("reopens in a compose window if a handed-off send fails during delivery", async () => {
+    const restore = vi.spyOn(mail, "restoreUnsent").mockImplementation(() => {});
     vi.spyOn(mail, "ensureRole").mockResolvedValue(true);
     vi.spyOn(api, "sendMessage").mockRejectedValue(new Error("SMTP down"));
 
@@ -148,10 +157,12 @@ describe("cross-window send handoff and quit guard", () => {
 
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await expect(handle!.result).rejects.toThrow("SMTP down");
-    await vi.runAllTimersAsync();
 
-    expect(mail.composer.draft).not.toBeNull();
-    expect(mail.composer.draft?.subject).toBe("From compose window");
+    expect(restore).toHaveBeenCalledWith(expect.objectContaining({
+      draft: expect.objectContaining({ subject: "From compose window" }),
+      handoff: expect.objectContaining({ uncertain: true }),
+      inline: false,
+    }));
     expect(isSendBusy()).toBe(false);
   });
 
@@ -248,5 +259,110 @@ describe("cross-window send handoff and quit guard", () => {
     expect(findWindowEditingDraft(draft)).toBe("compose-3");
     setComposeWindowDraft("compose-3", null);
     expect(findWindowEditingDraft(draft)).toBeNull();
+  });
+
+  it("hands pop-out state to a new compose window and resolves only after ACK", async () => {
+    const listeners = new Map<string, Set<(p: unknown) => void>>();
+    const transport: PopoutTransport = {
+      async emit(event, payload) {
+        listeners.get(event)?.forEach((fn) => fn(payload));
+      },
+      async listen(event, handler) {
+        const set = listeners.get(event) ?? new Set();
+        set.add(handler as (p: unknown) => void);
+        listeners.set(event, set);
+        return () => set.delete(handler as (p: unknown) => void);
+      },
+    };
+    const saved: DraftRef = { accountId: "acc-1", folder: "Drafts", uid: 15, uidValidity: 1 };
+    const init: ComposeWindowInit = {
+      draft: { ...emptyDraft("acc-1"), mode: "reply", to: "a@b.c", subject: "Re: Hi" },
+      handoff: {
+        html: "<p>Draft body</p>",
+        identityId: "id-1",
+        signatureId: "sig-1",
+        signatureTouched: true,
+        files: [{ path: "/tmp/a.txt", name: "a.txt", size: 12 }],
+        forwarded: [],
+        saved,
+        savedKey: "k",
+        showCcBcc: true,
+        imagesBlocked: false,
+      },
+    };
+
+    let receiverConfirm!: (ok: boolean) => Promise<void>;
+    let receivedInit!: ComposeWindowInit;
+    const handoffPromise = openComposeWithHandoff(
+      init,
+      async (_accountId, handoffId) => {
+        const rec = await receiveComposeHandoff(handoffId, "compose-9", transport);
+        receivedInit = rec.init;
+        receiverConfirm = rec.confirm;
+        return "compose-9";
+      },
+      transport,
+    );
+
+    await vi.waitFor(() => expect(receivedInit).toEqual(init));
+    // Not resolved until receiver confirms it took the state.
+    let resolved = false;
+    void handoffPromise.then(() => { resolved = true; });
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+
+    await receiverConfirm(true);
+    await expect(handoffPromise).resolves.toBe("compose-9");
+    expect(findWindowEditingDraft(saved)).toBe("compose-9");
+  });
+
+  it("rejects openComposeWithHandoff when the window rejects or times out without ACK", async () => {
+    const emptyTransport: PopoutTransport = {
+      async emit() {},
+      async listen() { return () => {}; },
+    };
+    const init: ComposeWindowInit = {
+      draft: emptyDraft("acc-1"),
+      handoff: {
+        html: "<p>Keep me</p>", identityId: null, signatureId: "", signatureTouched: false,
+        files: [], forwarded: [], saved: null, savedKey: null, showCcBcc: false, imagesBlocked: false,
+      },
+    };
+
+    const timedOut = openComposeWithHandoff(init, async () => "compose-10", emptyTransport, 100);
+    const rejection = expect(timedOut).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(100);
+    await rejection;
+
+    const listeners = new Map<string, Set<(p: unknown) => void>>();
+    const rejectTransport: PopoutTransport = {
+      async emit(event, payload) {
+        listeners.get(event)?.forEach((fn) => fn(payload));
+      },
+      async listen(event, handler) {
+        const set = listeners.get(event) ?? new Set();
+        set.add(handler as (p: unknown) => void);
+        listeners.set(event, set);
+        return () => set.delete(handler as (p: unknown) => void);
+      },
+    };
+    await expect(
+      openComposeWithHandoff(
+        init,
+        async (_accountId, handoffId) => {
+          void rejectTransport.emit(COMPOSE_POPOUT_TAKEN, {
+            handoffId,
+            windowLabel: "compose-11",
+            ok: false,
+            reason: "Failed to mount",
+          });
+          return "compose-11";
+        },
+        rejectTransport,
+      ),
+    ).rejects.toThrow("Failed to mount");
+    // Suppress unused import lint if any
+    expect(COMPOSE_POPOUT_REQUEST).toBe("compose:popout-request");
+    expect(COMPOSE_POPOUT_DATA).toBe("compose:popout-data");
   });
 });

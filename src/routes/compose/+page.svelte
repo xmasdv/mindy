@@ -8,11 +8,15 @@
     COMPOSE_DRAFT_EDITING,
     COMPOSE_QUIT_READY,
     COMPOSE_QUIT_REQUESTED,
+    receiveComposeHandoff,
     sendHandoffWithAck,
     type HandoffSendPayload,
   } from "#lib/compose-windows";
+  import type { ComposeHandoff } from "#lib/compose-handoff";
+  import { resumedDraft } from "#lib/drafts";
   import { userMessage } from "#lib/errors";
-  import { emptyDraft } from "#lib/format";
+  import { emptyDraft, type ComposeDraft } from "#lib/format";
+  import { t } from "#lib/i18n";
   import { keyboard } from "#lib/keyboard.svelte";
   import { modals } from "#lib/modal-state.svelte";
   import { blocksWebViewDefault, matchShortcut } from "#lib/shortcuts";
@@ -26,6 +30,7 @@
   const uid = $props.id();
   let controller = $state<ComposeController | null>(null);
   let ready = $state(false);
+  let loadError = $state<string | null>(null);
 
   function isEditable(target: EventTarget | null) {
     const el = target as HTMLElement | null;
@@ -102,6 +107,10 @@
 
         const params = new URLSearchParams(window.location.search);
         const requestedAccountId = params.get("accountId");
+        const handoffId = params.get("handoffId");
+        const draftFolder = params.get("draftFolder");
+        const draftUid = params.get("draftUid");
+        const draftUidValidity = params.get("draftUidValidity");
 
         await mail.loadAccounts();
         void mail.ensureSignatures();
@@ -111,6 +120,46 @@
         if (!account) {
           ready = true;
           return;
+        }
+
+        let initialDraft: ComposeDraft = emptyDraft(account.id);
+        let initialHandoff: ComposeHandoff | null = null;
+        let confirmHandoff: ((ok: boolean, reason?: string) => Promise<void>) | null = null;
+
+        if (handoffId) {
+          try {
+            const received = await receiveComposeHandoff(handoffId, windowLabel);
+            if (!alive) return;
+            initialDraft = received.init.draft;
+            initialHandoff = received.init.handoff;
+            confirmHandoff = received.confirm;
+          } catch (e) {
+            if (!alive) return;
+            loadError = userMessage(e);
+            toasts.error(loadError);
+            ready = true;
+            return;
+          }
+        } else if (draftFolder && draftUid && draftUidValidity) {
+          const draftRef = {
+            accountId: account.id,
+            folder: draftFolder,
+            uid: Number(draftUid),
+            uidValidity: Number(draftUidValidity),
+          };
+          if (isTauri) void emit(COMPOSE_DRAFT_EDITING, { windowLabel, draft: draftRef }).catch(() => {});
+          try {
+            const detail = await api.getDraft(draftRef, false);
+            if (!alive) return;
+            initialDraft = resumedDraft(account.id, detail);
+          } catch (e) {
+            if (!alive) return;
+            if (isTauri) void emit(COMPOSE_DRAFT_EDITING, { windowLabel, draft: null }).catch(() => {});
+            loadError = t("mail.compose.openDraftFailed", { reason: userMessage(e) });
+            toasts.error(loadError);
+            ready = true;
+            return;
+          }
         }
 
         const closeWindow = () => {
@@ -124,44 +173,51 @@
         };
 
         let c!: ComposeController;
-        destroyRoot = $effect.root(() => {
-          c = new ComposeController(emptyDraft(account.id), false, {
-            windowMode: true,
-            onClose: closeWindow,
-            onHandoffSend: async (payload: HandoffSendPayload) => {
-              if (isTauri) {
-                await sendHandoffWithAck(payload);
-              } else {
-                const forward = payload.source.forward;
-                await mail.send(
-                  payload.draft,
-                  payload.recipients,
-                  {
-                    html: payload.body.html,
-                    text: payload.body.text,
-                    attachments: payload.source.files.map((f) => ({ path: f.path })),
-                    forward:
-                      forward && payload.source.forwarded.length
-                        ? { message: forward.ref, indexes: payload.source.forwarded.map((f) => f.index) }
-                        : null,
-                  },
-                  payload.identityId,
-                  payload.source.saved,
-                );
-              }
-            },
-            onDraftsChanged: (accountId) => {
-              if (isTauri) void emit(COMPOSE_DRAFTS_CHANGED, { accountId }).catch(() => {});
-            },
-            onDraftRefChanged: (draft) => {
-              if (isTauri) void emit(COMPOSE_DRAFT_EDITING, { windowLabel, draft }).catch(() => {});
-            },
+        try {
+          destroyRoot = $effect.root(() => {
+            c = new ComposeController(initialDraft, false, {
+              windowMode: true,
+              handoff: initialHandoff,
+              onClose: closeWindow,
+              onHandoffSend: async (payload: HandoffSendPayload) => {
+                if (isTauri) {
+                  await sendHandoffWithAck(payload);
+                } else {
+                  const forward = payload.source.forward;
+                  await mail.send(
+                    payload.draft,
+                    payload.recipients,
+                    {
+                      html: payload.body.html,
+                      text: payload.body.text,
+                      attachments: payload.source.files.map((f) => ({ path: f.path })),
+                      forward:
+                        forward && payload.source.forwarded.length
+                          ? { message: forward.ref, indexes: payload.source.forwarded.map((f) => f.index) }
+                          : null,
+                    },
+                    payload.identityId,
+                    payload.source.saved,
+                  );
+                }
+              },
+              onDraftsChanged: (accountId) => {
+                if (isTauri) void emit(COMPOSE_DRAFTS_CHANGED, { accountId }).catch(() => {});
+              },
+              onDraftRefChanged: (draft) => {
+                if (isTauri) void emit(COMPOSE_DRAFT_EDITING, { windowLabel, draft }).catch(() => {});
+              },
+            });
           });
-        });
 
-        controller = c;
-        ready = true;
-        unmountController = c.mount();
+          controller = c;
+          ready = true;
+          unmountController = c.mount();
+          if (confirmHandoff) await confirmHandoff(true);
+        } catch (e) {
+          if (confirmHandoff) await confirmHandoff(false, userMessage(e)).catch(() => {});
+          throw e;
+        }
 
         if (win) {
           unlistenClose = await win.onCloseRequested(async (event) => {
@@ -193,6 +249,10 @@
     <ComposerForm c={controller} titleId="{uid}-title" windowMode={true} />
   </main>
   <ComposerDialogs c={controller} />
+{:else if loadError}
+  <main class="compose-window load-error">
+    <p role="alert">{loadError}</p>
+  </main>
 {:else if !ready}
   <main class="compose-window boot" aria-busy="true"></main>
 {/if}

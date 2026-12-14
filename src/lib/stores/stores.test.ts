@@ -14,38 +14,47 @@ import { refKey, type Account, type MessageDetail, type MessageRef } from "../ty
 const draft = (accountId: string, subject = "") => ({ ...emptyDraft(accountId), subject });
 
 describe("ComposeStore", () => {
-  it("opens the modal or the inline composer and closes either", () => {
+  it("opens and closes the inline composer", () => {
     const c = new ComposeStore();
     c.openInline(draft("a", "Re"));
     expect(c.inlineOpen).toBe(true);
-    c.openModal(draft("a", "New"));
-    expect(c.inline).toBe(false);
-    expect(c.inlineOpen).toBe(false);
     c.close();
     expect(c.draft).toBeNull();
+    expect(c.inlineOpen).toBe(false);
   });
 
-  it("queues an unsent message behind the open composer and opens it when that one closes", () => {
+  it("queues an unsent inline message behind an open inline composer and opens it when that one closes", () => {
     const c = new ComposeStore();
     c.openInline(draft("a", "Open"));
     const handoff = { draftKey: "k" } as unknown as ComposeHandoff;
-    expect(c.restoreUnsent({ draft: draft("a", "Unsent"), handoff })).toBe(false);
+    expect(c.restoreUnsent({ draft: draft("a", "Unsent"), handoff, inline: true }, () => true)).toBe(false);
     expect(c.queue).toHaveLength(1);
-    c.close();
+    c.close(() => true);
     expect(c.draft?.subject).toBe("Unsent");
-    expect(c.inline).toBe(false);
+    expect(c.inlineOpen).toBe(true);
     expect(c.queue).toHaveLength(0);
     expect(takeHandoff()).toBe(handoff);
   });
 
-  it("discards only a composer writing from the removed account, inline flag included", () => {
+  it("opens a non-inline unsent message in a window without queueing behind an open inline composer", () => {
+    const c = new ComposeStore();
+    c.openInline(draft("a", "Open"));
+    const handoff = { draftKey: "k" } as unknown as ComposeHandoff;
+    const openInWindow = vi.fn();
+    expect(c.restoreUnsent({ draft: draft("a", "Window"), handoff, inline: false }, () => true, openInWindow)).toBe(true);
+    expect(openInWindow).toHaveBeenCalledOnce();
+    expect(c.queue).toHaveLength(0);
+    expect(c.draft?.subject).toBe("Open");
+  });
+
+  it("discards only a composer writing from the removed account", () => {
     const c = new ComposeStore();
     c.openInline(draft("a"));
     c.discardFor("b");
     expect(c.draft).not.toBeNull();
     c.discardFor("a");
     expect(c.draft).toBeNull();
-    expect(c.inline).toBe(false);
+    expect(c.inlineOpen).toBe(false);
   });
 
   it("asks the registered inline composer to close, and allows moving on when there is none", async () => {

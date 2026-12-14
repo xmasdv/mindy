@@ -95,13 +95,16 @@ describe("quit with pending sends", () => {
   });
 
   it("a rejected detached send restores the message without automatically exiting", async () => {
+    const restore = vi.spyOn(mail, "restoreUnsent").mockImplementation(() => {});
     send.mockRejectedValue(new Error("boom"));
     const pending = begin(input());
     await finishAndQuit();
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
     await pending.result.catch(() => {});
-    expect(mail.composer.draft).toMatchObject({ subject: "Hi" });
-    expect(takeHandoff()).toMatchObject({ uncertain: true });
+    expect(restore).toHaveBeenCalledWith(expect.objectContaining({
+      draft: expect.objectContaining({ subject: "Hi" }),
+      handoff: expect.objectContaining({ uncertain: true }),
+    }));
     expect(core.invoke).not.toHaveBeenCalledWith("quit_app");
   });
 

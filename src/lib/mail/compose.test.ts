@@ -44,20 +44,19 @@ describe("startCompose multi-window", () => {
     vi.restoreAllMocks();
   });
 
-  it("opens a modal composer when no composer is open", () => {
+  it("opens a compose window even when no composer is open", () => {
     const ctx = makeContext();
     const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-1");
 
     startCompose(ctx, "new");
 
-    expect(ctx.composer.draft).not.toBeNull();
-    expect(ctx.composer.inline).toBe(false);
-    expect(openWindow).not.toHaveBeenCalled();
+    expect(openWindow).toHaveBeenCalledWith(account.id);
+    expect(ctx.composer.draft).toBeNull();
   });
 
-  it("opens a separate compose window when a composer is already open", () => {
+  it("opens a separate compose window when an inline composer is already open", () => {
     const ctx = makeContext();
-    ctx.composer.openModal(emptyDraft(account.id));
+    ctx.composer.openInline(emptyDraft(account.id));
     const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-1");
 
     startCompose(ctx, "new");
@@ -66,9 +65,9 @@ describe("startCompose multi-window", () => {
     expect(ctx.composer.draft).not.toBeNull();
   });
 
-  it("keeps replies/forwards unchanged when a composer is already open", () => {
+  it("keeps replies/forwards unchanged when an inline composer is already open", () => {
     const ctx = makeContext();
-    ctx.composer.openModal(emptyDraft(account.id));
+    ctx.composer.openInline(emptyDraft(account.id));
     const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-1");
 
     startCompose(ctx, "reply");
@@ -78,6 +77,23 @@ describe("startCompose multi-window", () => {
 });
 
 describe("resumeDraft across compose windows", () => {
+  it("opens a compose window immediately with draft coordinates without fetching in main", async () => {
+    const ctx = makeContext();
+    const draft: DraftRef = { accountId: "acc-1", folder: "Drafts", uid: 41, uidValidity: 1 };
+    const getDraft = vi.spyOn(api, "getDraft");
+    const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-4");
+    const { findWindowEditingDraft, clearComposeWindows } = await import("../compose-windows");
+    clearComposeWindows();
+
+    await resumeDraft(ctx, draft);
+
+    expect(openWindow).toHaveBeenCalledWith("acc-1", { draftFolder: "Drafts", draftUid: 41, draftUidValidity: 1 });
+    expect(getDraft).not.toHaveBeenCalled();
+    expect(ctx.composer.draft).toBeNull();
+    expect(findWindowEditingDraft(draft)).toBe("compose-4");
+    clearComposeWindows();
+  });
+
   it("focuses the compose window instead of opening a duplicate when the draft is already being edited there", async () => {
     const ctx = makeContext();
     const draft: DraftRef = { accountId: "acc-1", folder: "Drafts", uid: 42, uidValidity: 1 };
@@ -96,37 +112,12 @@ describe("resumeDraft across compose windows", () => {
     clearComposeWindows();
   });
 
-  it("recovers from a stale draft registry entry when focusComposeWindow returns false and opens the draft in main", async () => {
+  it("recovers from a stale draft registry entry when focusComposeWindow returns false and opens a new compose window", async () => {
     const ctx = makeContext();
     const draft: DraftRef = { accountId: "acc-1", folder: "Drafts", uid: 43, uidValidity: 1 };
-    const getDraft = vi.spyOn(api, "getDraft").mockResolvedValue({
-      draft,
-      identityId: null,
-      bcc: [],
-      inReplyTo: null,
-      message: {
-        accountId: "acc-1",
-        folder: "Drafts",
-        uid: 43,
-        uidValidity: 1,
-        from: [],
-        to: [{ name: "", address: "bob@example.com" }],
-        cc: [],
-        replyTo: [],
-        subject: "Recovered draft",
-        date: "",
-        html: "<p>Body</p>",
-        text: "Body",
-        attachments: [],
-        references: [],
-        remoteImages: "none",
-        seen: true,
-        flagged: false,
-        answered: false,
-        forwarded: false,
-      },
-    } as never);
+    const getDraft = vi.spyOn(api, "getDraft");
     const focusWindow = vi.spyOn(api, "focusComposeWindow").mockResolvedValue(false);
+    const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-8");
 
     const { setComposeWindowDraft, findWindowEditingDraft, clearComposeWindows } = await import("../compose-windows");
     clearComposeWindows();
@@ -135,9 +126,9 @@ describe("resumeDraft across compose windows", () => {
     await resumeDraft(ctx, draft);
 
     expect(focusWindow).toHaveBeenCalledWith("compose-stale");
-    expect(findWindowEditingDraft(draft)).toBeNull();
-    expect(getDraft).toHaveBeenCalledWith(draft, false);
-    expect(ctx.composer.draft?.subject).toBe("Recovered draft");
+    expect(openWindow).toHaveBeenCalledWith("acc-1", { draftFolder: "Drafts", draftUid: 43, draftUidValidity: 1 });
+    expect(findWindowEditingDraft(draft)).toBe("compose-8");
+    expect(getDraft).not.toHaveBeenCalled();
     clearComposeWindows();
   });
 });

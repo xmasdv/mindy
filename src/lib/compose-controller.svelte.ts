@@ -12,7 +12,7 @@ import { mail } from "#lib/store.svelte";
 import { startPendingSend, type SendSource } from "#lib/pending-send";
 import { isSendPending } from "#lib/pending-registry";
 import { createHandoffId, type HandoffSendPayload } from "#lib/compose-windows";
-import { putHandoff, takeHandoff, type ComposeHandoff } from "#lib/compose-handoff";
+import { takeHandoff, type ComposeHandoff } from "#lib/compose-handoff";
 import { parseSender, senderOptions, senderValue, showSender } from "#lib/compose-sender";
 import { AUTOSAVE_DELAY_MS, createAutosave, createDraftBinding, discardDraft, saveBeforeClose, validRecipients } from "#lib/drafts";
 import { toasts } from "#lib/toast.svelte";
@@ -29,6 +29,7 @@ function uncertainWarning(): string {
 
 export interface ComposeControllerOptions {
   windowMode?: boolean;
+  handoff?: ComposeHandoff | null;
   onClose?: () => void;
   onHandoffSend?: (payload: HandoffSendPayload) => Promise<void>;
   onDraftsChanged?: (accountId: string) => void;
@@ -88,6 +89,7 @@ export class ComposeController {
   savedKey = $state<string | null>(null);
   closing = $state(false);
   confirm = $state<"discard" | "unsaved" | null>(null);
+  private poppingOut = false;
   private attachmentsStale = false;
   private oldCopyNoted = false;
   /** Closed for good, sent, or moved to the modal composer: nothing may touch the compose state any more. */
@@ -108,8 +110,8 @@ export class ComposeController {
     this.inline = inline;
     this.windowMode = options?.windowMode ?? false;
     this.options = options;
-    this.active = untrack(() => this.windowMode || inline || !mail.composer.inline);
-    this.handoff = untrack(() => (this.active && !this.windowMode ? takeHandoff() : null));
+    this.active = untrack(() => this.windowMode || inline);
+    this.handoff = untrack(() => options?.handoff ?? (this.inline ? takeHandoff() : null));
     this.hostRef = untrack(() => (inline && mail.reader.detail ? refOf(mail.reader.detail) : null));
     const handoff = this.handoff;
     // Local editable copy; the initial snapshot decides "dirty".
@@ -260,27 +262,36 @@ export class ComposeController {
     }
   }
 
-  /** Moves this inline reply to the modal composer, keeping everything typed so far. */
+  /** Moves this inline reply to a compose window, keeping everything typed so far; keeps it inline if not acknowledged. */
   async popOut() {
-    if (!this.inline || !this.editor || this.closing || this.finished || this.confirm) return;
-    this.autosave.stop();
-    await this.autosave.settle();
-    const snapshot = $state.snapshot(this.draft) as ComposeDraft;
-    putHandoff({
-      html: this.editor.getHTML(),
-      identityId: this.identityState.selectedId || null,
-      signatureId: this.signatureId,
-      signatureTouched: this.signatureTouched,
-      files: $state.snapshot(this.files) as AttachmentFile[],
-      forwarded: $state.snapshot(this.forwarded) as ForwardChip[],
-      saved: this.binding.forAccount(this.draft.accountId),
-      savedKey: this.savedKey,
-      showCcBcc: this.showCcBcc || this.showCc || this.showBcc,
-      imagesBlocked: this.imagesBlocked,
-      ...(this.uncertain ? { uncertain: this.uncertain } : {}),
-    });
-    this.finished = true;
-    mail.popOutCompose({ ...snapshot, resume: null });
+    if (!this.inline || !this.editor || this.closing || this.finished || this.confirm || this.poppingOut) return;
+    this.poppingOut = true;
+    try {
+      await this.autosave.settle();
+      if (this.closing || this.finished) return;
+      const snapshot = $state.snapshot(this.draft) as ComposeDraft;
+      const handoff: ComposeHandoff = {
+        html: this.editor.getHTML(),
+        identityId: this.identityState.selectedId || null,
+        signatureId: this.signatureId,
+        signatureTouched: this.signatureTouched,
+        files: $state.snapshot(this.files) as AttachmentFile[],
+        forwarded: $state.snapshot(this.forwarded) as ForwardChip[],
+        saved: this.binding.forAccount(this.draft.accountId),
+        savedKey: this.savedKey,
+        showCcBcc: this.showCcBcc || this.showCc || this.showBcc,
+        imagesBlocked: this.imagesBlocked,
+        ...(this.uncertain ? { uncertain: this.uncertain } : {}),
+      };
+      await mail.popOutCompose({ ...snapshot, resume: null }, handoff);
+      this.autosave.stop();
+      this.finished = true;
+      mail.closeCompose();
+    } catch (e) {
+      toasts.error(userMessage(e));
+    } finally {
+      this.poppingOut = false;
+    }
   }
 
   private outgoing(): OutgoingMessage {

@@ -624,8 +624,17 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return false;
     case "open_compose_window": {
       const accountId = str(args, "accountId");
+      const options = (args.options as Record<string, unknown> | null) ?? {};
+      const params = new URLSearchParams();
+      if (accountId) params.set("accountId", accountId);
+      if (typeof options.handoffId === "string" && options.handoffId) params.set("handoffId", options.handoffId);
+      if (typeof options.draftFolder === "string" && options.draftFolder) {
+        params.set("draftFolder", options.draftFolder);
+        if (options.draftUid !== undefined) params.set("draftUid", String(options.draftUid));
+        if (options.draftUidValidity !== undefined) params.set("draftUidValidity", String(options.draftUidValidity));
+      }
       if (accountId && typeof window !== "undefined" && typeof window.open === "function") {
-        window.open(`/compose?accountId=${encodeURIComponent(accountId)}`, "_blank");
+        window.open(`/compose?${params.toString()}`, "_blank");
       }
       return "compose-1";
     }

@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Remove or edit the previous email** when replying or forwarding: the inline reply shows **Edit original** and **Remove original**, and the compose window has a **Remove original** button. What you remove is not sent nor kept in the draft (Ctrl+Z brings it back); forwarded attachments stay unless you remove them.
 - **Paste and resize images in the message body**: paste screenshots or copied images directly into the composer (or pick them with **Insert image**); Mindy validates and optimizes them, lets you resize them inline with corner handles or **Small / Medium / Original** presets, counts inline image bytes toward the 25 MB limit, and sends them as inline MIME parts.
-- **Compose in a separate window** when another message is already open: pressing **Compose** (or choosing **Compose** from the tray) while writing a message or inline reply opens a new compose window without interrupting your current draft.
+- **New messages, drafts, and popped-out replies always open in their own compose window**: pressing **Compose** (<kbd>Ctrl</kbd>+<kbd>N</kbd>/<kbd>Ctrl</kbd>+<kbd>M</kbd>), choosing **Compose** from the tray, resuming a draft from **Drafts**, or clicking **Open in window** on an inline reply opens a standalone compose window instead of a modal over the app (inline replies stay inline).
 
 ## [1.2.2] - 2026-12-14
 

@@ -41,15 +41,43 @@ pub fn is_compose_window(label: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
-pub fn compose_window_route(account_id: &str) -> String {
-    let encoded: String = url::form_urlencoded::byte_serialize(account_id.as_bytes()).collect();
-    format!("/compose?accountId={encoded}")
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComposeWindowOptions {
+    pub handoff_id: Option<String>,
+    pub draft_folder: Option<String>,
+    pub draft_uid: Option<u32>,
+    pub draft_uid_validity: Option<u32>,
+}
+
+pub fn compose_window_route(account_id: &str, options: Option<&ComposeWindowOptions>) -> String {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("accountId", account_id);
+    if let Some(opts) = options {
+        if let Some(handoff_id) = opts.handoff_id.as_deref().filter(|s| !s.is_empty()) {
+            query.append_pair("handoffId", handoff_id);
+        }
+        if let Some(folder) = opts.draft_folder.as_deref().filter(|s| !s.is_empty()) {
+            query.append_pair("draftFolder", folder);
+            if let Some(uid) = opts.draft_uid {
+                query.append_pair("draftUid", &uid.to_string());
+            }
+            if let Some(uid_validity) = opts.draft_uid_validity {
+                query.append_pair("draftUidValidity", &uid_validity.to_string());
+            }
+        }
+    }
+    format!("/compose?{}", query.finish())
 }
 
 #[tauri::command]
-pub async fn open_compose_window(app: AppHandle, account_id: String) -> AppResult<String> {
+pub async fn open_compose_window(
+    app: AppHandle,
+    account_id: String,
+    options: Option<ComposeWindowOptions>,
+) -> AppResult<String> {
     let label = compose_window_label(NEXT_COMPOSE_ID.fetch_add(1, Ordering::Relaxed));
-    let route = compose_window_route(&account_id);
+    let route = compose_window_route(&account_id, options.as_ref());
     tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(route.into()))
         .title("Mindy")
         .decorations(false)
@@ -632,10 +660,35 @@ mod tests {
         assert!(!is_compose_window("compose-1a"));
         assert!(!is_compose_window(""));
 
-        assert_eq!(compose_window_route("acc-1"), "/compose?accountId=acc-1");
         assert_eq!(
-            compose_window_route("a+b@c.com"),
+            compose_window_route("acc-1", None),
+            "/compose?accountId=acc-1"
+        );
+        assert_eq!(
+            compose_window_route("a+b@c.com", None),
             "/compose?accountId=a%2Bb%40c.com"
+        );
+        assert_eq!(
+            compose_window_route(
+                "acc-1",
+                Some(&ComposeWindowOptions {
+                    handoff_id: Some("h-1".to_string()),
+                    ..Default::default()
+                })
+            ),
+            "/compose?accountId=acc-1&handoffId=h-1"
+        );
+        assert_eq!(
+            compose_window_route(
+                "acc-1",
+                Some(&ComposeWindowOptions {
+                    draft_folder: Some("Drafts".to_string()),
+                    draft_uid: Some(42),
+                    draft_uid_validity: Some(7),
+                    ..Default::default()
+                })
+            ),
+            "/compose?accountId=acc-1&draftFolder=Drafts&draftUid=42&draftUidValidity=7"
         );
     }
 }
