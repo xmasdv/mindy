@@ -204,13 +204,16 @@ test.describe("composer inline image paste and resize", () => {
     const textbox = dialog.locator('[role="textbox"].prose');
     await textbox.click();
 
-    await textbox.evaluate((el) => {
-      // 1x1 PNG (67 bytes)
-      const b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-      const bin = atob(b64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const file = new File([bytes], "paste.png", { type: "image/png" });
+    // A real 1200x600 PNG, like a wide screenshot, pasted from the clipboard.
+    await textbox.evaluate(async (el) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1200;
+      canvas.height = 600;
+      const g = canvas.getContext("2d")!;
+      g.fillStyle = "#3366cc";
+      g.fillRect(0, 0, 1200, 600);
+      const blob = await new Promise<Blob>((done) => canvas.toBlob((b) => done(b!), "image/png"));
+      const file = new File([blob], "screenshot.png", { type: "image/png" });
       const dt = new DataTransfer();
       dt.items.add(file);
       el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
@@ -218,15 +221,22 @@ test.describe("composer inline image paste and resize", () => {
 
     const img = dialog.locator('.prose img[src^="data:"]');
     await expect(img).toHaveCount(1);
-    const initialWidth = await img.getAttribute("width");
-    expect(initialWidth).toBe("120");
+    // It goes in at mail-body width, not at full size, with its proportions.
+    await expect(img).toHaveAttribute("width", "600");
+    await expect(img).toHaveAttribute("height", "300");
 
     await img.click();
     const sizeGroup = dialog.getByRole("group", { name: "Image size" });
     await expect(sizeGroup).toBeVisible();
-    await sizeGroup.getByRole("button", { name: "Medium" }).click();
-
-    await expect(img).toHaveAttribute("width", "32");
+    await sizeGroup.getByRole("button", { name: "Small" }).click();
+    await expect(img).toHaveAttribute("width", "300");
+    await expect(img).toHaveAttribute("height", "150");
+    await sizeGroup.getByRole("button", { name: "Original" }).click();
+    await expect(img).toHaveAttribute("width", "1200");
+    await expect(img).toHaveAttribute("height", "600");
+    // The editor never shows it wider than the body (CSS), whatever its width attribute says.
+    const shown = await img.evaluate((el) => ({ img: el.getBoundingClientRect().width, body: el.closest(".prose")!.getBoundingClientRect().width }));
+    expect(shown.img).toBeLessThanOrEqual(shown.body);
   });
 });
 

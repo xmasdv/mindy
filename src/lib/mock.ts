@@ -948,7 +948,12 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       if (!mime) throw appError("invalid", "not a PNG, JPEG, GIF or WebP image", "image_unsupported");
       let bin = "";
       for (let i = 0; i < b.length; i++) bin += String.fromCharCode(b[i]);
-      return { src: `data:${mime};base64,${btoa(bin)}`, width: 120, height: 40, name: str(args, "name") || "image.png" };
+      // Like the backend, report the real size (PNG header); other formats keep a fixed preview size.
+      const png = mime === "image/png" && b.length >= 24 && b[12] === 0x49 && b[13] === 0x48 && b[14] === 0x44 && b[15] === 0x52;
+      const dim = (o: number) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
+      const width = png ? dim(16) : 120;
+      const height = png ? dim(20) : 40;
+      return { src: `data:${mime};base64,${btoa(bin)}`, width, height, name: str(args, "name") || "image.png" };
     }
     case "optimize_signatures":
       return { updated: 0, embedded: 0, optimized: 0, failed: [] };
