@@ -703,6 +703,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       checkRef(ref);
       const m = folderMessages(ref.accountId, ref.folder).find((x) => x.uid === ref.uid);
       if (!m) throw appError("not_found", "Message not found");
+      const wasSeen = m.seen;
       if (command === "get_message") m.seen = true;
       const hasRemote = /<img\b[^>]*\bsrc="https?:/i.test(m.html);
       // Like the backend: never in Junk, even for trusted senders.
@@ -725,6 +726,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         html,
         text: m.text,
         remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
+        seen: wasSeen,
+        flagged: m.flagged,
         attachments:
           m.uid % 4 === 0
             ? [
@@ -864,6 +867,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
           subject: m.subject, from: m.from, to: m.to, cc: m.cc, replyTo: [], date: m.date,
           messageId: m.messageId, references: [], html, text: m.text, attachments: [],
           remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
+          seen: m.seen, flagged: m.flagged,
         },
         bcc: extra?.bcc ?? [],
         inReplyTo: extra?.inReplyTo ?? null,

@@ -311,10 +311,27 @@ pub async fn get_message(
 ) -> AppResult<MessageDetail> {
     let allow = allow_remote_images.unwrap_or(false);
     let account = state.account(&message.account_id).await?;
-    let raw = state
+    let (raw, seen, flagged) = state
         .with_session(&message.account_id, |s| {
             let message = message.clone();
-            Box::pin(async move { imap::fetch_raw(s, &message, false).await })
+            Box::pin(async move {
+                use async_imap::types::Flag;
+                use futures::TryStreamExt;
+                imap::select_bound(s, &message.folder_ref(), true).await?;
+                let uid = message.uid.to_string();
+                let mut stream = s.uid_fetch(&uid, "(UID FLAGS)").await?;
+                let mut seen = false;
+                let mut flagged = false;
+                while let Some(f) = stream.try_next().await? {
+                    if f.uid == Some(message.uid) {
+                        seen = f.flags().any(|fl| fl == Flag::Seen);
+                        flagged = f.flags().any(|fl| fl == Flag::Flagged);
+                    }
+                }
+                drop(stream);
+                let raw = imap::fetch_raw(s, &message, false).await?;
+                Ok((raw, seen, flagged))
+            })
         })
         .await?;
     // The folder's role comes from the folders the account already holds, not
@@ -335,7 +352,9 @@ pub async fn get_message(
         );
         Vec::new()
     });
-    let detail = imap::parse_message(&raw, &message, allow, &honored, in_junk)?;
+    let mut detail = imap::parse_message(&raw, &message, allow, &honored, in_junk)?;
+    detail.seen = seen;
+    detail.flagged = flagged;
     // Reading marks the message seen on the server; the index mirrors that.
     note_index(&message.account_id, cache.opened(&message));
     Ok(detail)

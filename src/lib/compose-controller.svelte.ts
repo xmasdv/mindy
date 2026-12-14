@@ -267,6 +267,7 @@ export class ComposeController {
     if (!this.inline || !this.editor || this.closing || this.finished || this.confirm || this.poppingOut) return;
     this.poppingOut = true;
     try {
+      this.autosave.stop();
       await this.autosave.settle();
       if (this.closing || this.finished) return;
       const snapshot = $state.snapshot(this.draft) as ComposeDraft;
@@ -284,10 +285,11 @@ export class ComposeController {
         ...(this.uncertain ? { uncertain: this.uncertain } : {}),
       };
       await mail.popOutCompose({ ...snapshot, resume: null }, handoff);
-      this.autosave.stop();
       this.finished = true;
       mail.closeCompose();
     } catch (e) {
+      this.autosave.start();
+      if (this.savedKey !== null && this.stateKey() !== this.savedKey) this.autosave.touch();
       toasts.error(userMessage(e));
     } finally {
       this.poppingOut = false;

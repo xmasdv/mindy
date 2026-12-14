@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { render, fireEvent, screen } from "@testing-library/svelte";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import messageCapRaw from "../../src-tauri/capabilities/message.json?raw";
 import defaultCapRaw from "../../src-tauri/capabilities/default.json?raw";
 import { api } from "./api";
@@ -8,6 +8,8 @@ import MessageRow from "./components/MessageRow.svelte";
 import MessageWindow from "./components/MessageWindow.svelte";
 import { t } from "./i18n";
 import { mail } from "./store.svelte";
+import { toasts } from "./toast.svelte";
+import * as messageWindows from "./message-windows";
 import {
   buildMessageRoute,
   clearMessageWindow,
@@ -17,7 +19,7 @@ import {
   parseMessageRoute,
   setMessageWindowRef,
 } from "./message-windows";
-import type { MessageRef } from "./types";
+import type { MessageDetail, MessageRef } from "./types";
 
 const refA: MessageRef = {
   accountId: "acc-1",
@@ -197,6 +199,8 @@ describe("MessageWindow reply and forward routing", () => {
       text: "Hello team",
       html: "<p>Hello team</p>",
       remoteImages: "none",
+      seen: true,
+      flagged: false,
       attachments: [],
     });
     const openCompose = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-1");
@@ -233,5 +237,166 @@ describe("MessageWindow reply and forward routing", () => {
       sourceUid: refA.uid,
       sourceUidValidity: refA.uidValidity,
     });
+  });
+});
+
+function makeDetail(overrides: Partial<MessageDetail> = {}): MessageDetail {
+  return {
+    accountId: refA.accountId,
+    folder: refA.folder,
+    uidValidity: refA.uidValidity,
+    uid: refA.uid,
+    messageId: "<msg-1@example.com>",
+    references: [],
+    from: [{ name: "Ana", email: "ana@example.com" }],
+    to: [{ name: "You", email: "you@example.com" }],
+    cc: [],
+    replyTo: [],
+    subject: "Quarterly update",
+    date: "2026-12-14T10:00:00Z",
+    text: "Hello team",
+    html: "<p>Hello team</p>",
+    remoteImages: "none",
+    attachments: [],
+    seen: true,
+    flagged: false,
+    ...overrides,
+  } as MessageDetail;
+}
+
+describe("MessageWindow flags, reading mode, and move failure handling", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    toasts.items.splice(0);
+    mail.prefs.reading = { mode: "open", seconds: 3 };
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("starred message shows Remove flag in the Mark menu and does not emit mail:changed when already read", async () => {
+    vi.spyOn(mail, "loadAccounts").mockResolvedValue();
+    vi.spyOn(mail, "loadFolders").mockResolvedValue([]);
+    vi.spyOn(api, "getMessage").mockResolvedValue(makeDetail({ seen: true, flagged: true }));
+    const notify = vi.spyOn(messageWindows, "notifyMailChanged").mockResolvedValue();
+
+    render(MessageWindow, { props: { ref: refA, onclose: vi.fn() } });
+    const markBtn = await screen.findByRole("button", { name: t("reader.mark") });
+    await vi.waitFor(() => expect((markBtn as HTMLButtonElement).disabled).toBe(false));
+
+    expect(markBtn.classList.contains("active")).toBe(true);
+    expect(notify).not.toHaveBeenCalled();
+
+    await fireEvent.click(markBtn);
+    expect(await screen.findByRole("menuitem", { name: t("reader.unflag") })).toBeTruthy();
+  });
+
+  it("respects Reading mode manual and delay for unread messages", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    mail.prefs.reading = { mode: "delay", seconds: 2 };
+    vi.spyOn(mail, "loadAccounts").mockResolvedValue();
+    vi.spyOn(mail, "loadFolders").mockResolvedValue([]);
+    vi.spyOn(api, "getMessage").mockResolvedValue(makeDetail({ seen: false, flagged: false }));
+    const setFlag = vi.spyOn(api, "setFlag").mockResolvedValue(null);
+    const notify = vi.spyOn(messageWindows, "notifyMailChanged").mockResolvedValue();
+
+    render(MessageWindow, { props: { ref: refA, onclose: vi.fn() } });
+    const markBtn = await screen.findByRole("button", { name: t("reader.mark") });
+    await vi.waitFor(() => expect(setFlag).toHaveBeenCalledWith([refA], "seen", false));
+    expect(notify).not.toHaveBeenCalled();
+
+    await fireEvent.click(markBtn);
+    expect(await screen.findByRole("menuitem", { name: t("messageList.menu.markRead") })).toBeTruthy();
+
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.waitFor(() => expect(setFlag).toHaveBeenCalledWith([refA], "seen", true));
+    expect(notify).toHaveBeenCalledWith(refA.accountId, refA.folder);
+  });
+
+  it("Mark as unread then Show images keeps the message unread and does not emit mail:changed", async () => {
+    vi.spyOn(mail, "loadAccounts").mockResolvedValue();
+    vi.spyOn(mail, "loadFolders").mockResolvedValue([]);
+    vi.spyOn(api, "getMessage")
+      .mockResolvedValueOnce(makeDetail({ seen: true, remoteImages: "blocked" }))
+      .mockResolvedValueOnce(makeDetail({ seen: true, remoteImages: "shown" }));
+    const setFlag = vi.spyOn(api, "setFlag").mockResolvedValue(null);
+    const notify = vi.spyOn(messageWindows, "notifyMailChanged").mockResolvedValue();
+
+    render(MessageWindow, { props: { ref: refA, onclose: vi.fn() } });
+    const markBtn = await screen.findByRole("button", { name: t("reader.mark") });
+    await vi.waitFor(() => expect((markBtn as HTMLButtonElement).disabled).toBe(false));
+
+    await fireEvent.click(markBtn);
+    await fireEvent.click(await screen.findByRole("menuitem", { name: t("common.markAsUnread") }));
+    await vi.waitFor(() => expect(setFlag).toHaveBeenCalledWith([refA], "seen", false));
+    notify.mockClear();
+    setFlag.mockClear();
+
+    const showImagesBtn = await screen.findByRole("button", { name: t("common.showImages") });
+    await fireEvent.click(showImagesBtn);
+    await vi.waitFor(() => expect(api.getMessage).toHaveBeenCalledWith(refA, true));
+
+    expect(notify).not.toHaveBeenCalled();
+    expect(setFlag).toHaveBeenCalledWith([refA], "seen", false);
+
+    await fireEvent.click(markBtn);
+    expect(await screen.findByRole("menuitem", { name: t("messageList.menu.markRead") })).toBeTruthy();
+  });
+
+  it("failed cross-account move keeps the window open and reports an error toast", async () => {
+    vi.spyOn(mail, "loadAccounts").mockResolvedValue();
+    mail.accounts.items = [
+      { id: "acc-1", email: "one@example.com", username: "one@example.com", displayName: "One" } as never,
+      { id: "acc-2", email: "two@example.com", username: "two@example.com", displayName: "Two" } as never,
+    ];
+    mail.accounts.folders = {
+      "acc-1": [{ path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true }],
+      "acc-2": [{ path: "CustomBox", name: "CustomBox", delimiter: "/", role: null, selectable: true }],
+    };
+    vi.spyOn(mail, "loadFolders").mockResolvedValue(mail.accounts.folders["acc-1"]);
+    vi.spyOn(api, "getMessage").mockResolvedValue(makeDetail({ seen: true }));
+    vi.spyOn(api, "moveAcrossAccounts").mockResolvedValue([{ uid: refA.uid, status: "failed" }]);
+    const onclose = vi.fn();
+
+    render(MessageWindow, { props: { ref: refA, onclose } });
+    const moveBtn = await screen.findByRole("button", { name: t("common.move") });
+    await vi.waitFor(() => expect((moveBtn as HTMLButtonElement).disabled).toBe(false));
+
+    await fireEvent.click(moveBtn);
+    const targetItem = await screen.findByRole("menuitem", { name: "CustomBox" });
+    await fireEvent.click(targetItem);
+
+    await vi.waitFor(() => expect(api.moveAcrossAccounts).toHaveBeenCalledWith([refA], "acc-2", "CustomBox"));
+    expect(onclose).not.toHaveBeenCalled();
+    expect(toasts.items.some((toast) => toast.kind === "error")).toBe(true);
+  });
+
+  it("rejected cross-account move keeps the window open and reports an error toast", async () => {
+    vi.spyOn(mail, "loadAccounts").mockResolvedValue();
+    mail.accounts.items = [
+      { id: "acc-1", email: "one@example.com", username: "one@example.com", displayName: "One" } as never,
+      { id: "acc-2", email: "two@example.com", username: "two@example.com", displayName: "Two" } as never,
+    ];
+    mail.accounts.folders = {
+      "acc-1": [{ path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true }],
+      "acc-2": [{ path: "CustomBox", name: "CustomBox", delimiter: "/", role: null, selectable: true }],
+    };
+    vi.spyOn(mail, "loadFolders").mockResolvedValue(mail.accounts.folders["acc-1"]);
+    vi.spyOn(api, "getMessage").mockResolvedValue(makeDetail({ seen: true }));
+    vi.spyOn(api, "moveAcrossAccounts").mockRejectedValue(new Error("Network down"));
+    const onclose = vi.fn();
+
+    render(MessageWindow, { props: { ref: refA, onclose } });
+    const moveBtn = await screen.findByRole("button", { name: t("common.move") });
+    await vi.waitFor(() => expect((moveBtn as HTMLButtonElement).disabled).toBe(false));
+
+    await fireEvent.click(moveBtn);
+    const targetItem = await screen.findByRole("menuitem", { name: "CustomBox" });
+    await fireEvent.click(targetItem);
+
+    await vi.waitFor(() => expect(api.moveAcrossAccounts).toHaveBeenCalledWith([refA], "acc-2", "CustomBox"));
+    expect(onclose).not.toHaveBeenCalled();
+    expect(toasts.items.some((toast) => toast.kind === "error")).toBe(true);
   });
 });

@@ -185,6 +185,61 @@ describe("inline reply in the reader", () => {
     expect(within(region).getByRole("textbox", { name: "Subject" })).toBeTruthy();
   });
 
+  it("stops inline autosave before pop-out handoff so the inline draft never saves after popOut begins", async () => {
+    const saveDraft = vi.spyOn(api, "saveDraft").mockResolvedValue({
+      draft: { accountId: "a", folder: "Drafts", uidValidity: 1, uid: 77 },
+      previousRemoved: false,
+    });
+    let resolvePop!: (label: string) => void;
+    const pop = vi.spyOn(mail, "popOutCompose").mockImplementation(
+      () => new Promise<string>((resolve) => { resolvePop = resolve; }),
+    );
+    const { region } = await reply();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const subject = within(region).getByRole("textbox", { name: "Subject" });
+      await fireEvent.input(subject, { target: { value: "Re: Plan edited" } });
+
+      await fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
+      await fireEvent.click(await screen.findByRole("menuitem", { name: "Open in window" }));
+      await vi.waitFor(() => expect(pop).toHaveBeenCalledOnce());
+
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(saveDraft).not.toHaveBeenCalled();
+
+      resolvePop("compose-1");
+      await vi.waitFor(() => expect(mail.composer.inlineOpen).toBe(false));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(saveDraft).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-arms inline autosave when pop-out fails with unsaved edits", async () => {
+    const saveDraft = vi.spyOn(api, "saveDraft").mockResolvedValue({
+      draft: { accountId: "a", folder: "Drafts", uidValidity: 1, uid: 78 },
+      previousRemoved: false,
+    });
+    vi.spyOn(mail, "popOutCompose").mockRejectedValue(new Error("Window failed"));
+    const { region } = await reply();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const subject = within(region).getByRole("textbox", { name: "Subject" });
+      await fireEvent.input(subject, { target: { value: "Re: Plan edited" } });
+
+      await fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
+      await fireEvent.click(await screen.findByRole("menuitem", { name: "Open in window" }));
+      await vi.waitFor(() => expect(toasts.items.some((toast) => toast.kind === "error")).toBe(true));
+
+      expect(saveDraft).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(4500);
+      await vi.waitFor(() => expect(saveDraft).toHaveBeenCalledOnce());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("Escape closes an untouched inline reply", async () => {
     const { user, region } = await reply();
     await user.click(within(region).getByRole("textbox", { name: "Subject" }));

@@ -9,7 +9,7 @@
   import { t, tp } from "#lib/i18n";
   import { printDocument, printMessage } from "#lib/message-actions";
   import { notifyMailChanged } from "#lib/message-windows";
-  import { moveGroups } from "#lib/move-targets";
+  import { crossMoveSummaryText, emptyTally, moveGroups, tallyResults } from "#lib/move-targets";
   import { avatarHue, initials } from "#lib/reader-avatar";
   import { canOfferImages, spamActions } from "#lib/spam";
   import { mail } from "#lib/store.svelte";
@@ -44,6 +44,8 @@
   let chipMenu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
   let confirmPermanent = $state(false);
   let specialRetry = $state<"archive" | "trash" | null>(null);
+  let readTimer: ReturnType<typeof setTimeout> | undefined;
+  let alive = true;
 
   const NARROW_BAR = 520;
   let barWidth = $state(0);
@@ -79,15 +81,57 @@
     ]);
   });
 
+  async function keepUnread() {
+    try {
+      await api.setFlag([ref], "seen", false);
+      if (!alive || seen) return;
+      scheduleRead();
+    } catch (e) {
+      seen = true;
+      toasts.error(t("mail.reader.keepUnreadFailed", { reason: userMessage(e) }));
+      void notifyMailChanged(ref.accountId, ref.folder);
+    }
+  }
+
+  function scheduleRead() {
+    clearTimeout(readTimer);
+    if (mail.prefs.reading.mode !== "delay") return;
+    readTimer = setTimeout(() => {
+      if (!alive || seen) return;
+      void api.setFlag([ref], "seen", true).then(
+        () => {
+          if (!alive) return;
+          seen = true;
+          void notifyMailChanged(ref.accountId, ref.folder);
+        },
+        (e) => toasts.error(t("mail.actions.markReadFailed", { reason: userMessage(e) })),
+      );
+    }, mail.prefs.reading.seconds * 1000);
+  }
+
   async function loadMessage(allowRemoteImages = false) {
     loading = !detail;
     error = null;
     try {
       const fetched = await api.getMessage(ref, allowRemoteImages);
       detail = fetched;
-      seen = true;
       document.title = fetched.subject ? `${fetched.subject} — Mindy` : "Mindy";
-      void notifyMailChanged(ref.accountId, ref.folder);
+      if (allowRemoteImages) {
+        if (!seen) {
+          void api.setFlag([ref], "seen", false).catch(() => {});
+        }
+        return;
+      }
+      flagged = fetched.flagged;
+      const wasUnread = !fetched.seen;
+      const defer = wasUnread && mail.prefs.reading.mode !== "open";
+      if (!defer) {
+        seen = true;
+        if (wasUnread) void notifyMailChanged(ref.accountId, ref.folder);
+      } else {
+        seen = false;
+        void keepUnread();
+      }
     } catch (e) {
       if (allowRemoteImages) {
         toasts.error(t("mail.reader.loadImagesFailed", { reason: userMessage(e) }));
@@ -105,6 +149,10 @@
       void mail.loadFolders(ref.accountId);
       await loadMessage(false);
     })();
+    return () => {
+      alive = false;
+      clearTimeout(readTimer);
+    };
   });
 
   async function loadImages(always: boolean) {
@@ -137,11 +185,13 @@
 
   async function setSeen(value: boolean) {
     if (actionBusy) return;
+    clearTimeout(readTimer);
     actionBusy = true;
     try {
       await api.setFlag([ref], "seen", value);
+      const changed = seen !== value;
       seen = value;
-      await notifyMailChanged(ref.accountId, ref.folder);
+      if (changed) await notifyMailChanged(ref.accountId, ref.folder);
     } catch (e) {
       toasts.error(t(value ? "mail.actions.markReadFailed" : "mail.actions.markUnreadFailed", { reason: userMessage(e) }));
     } finally {
@@ -178,16 +228,33 @@
 
   async function moveTo(targetAccountId: string, targetFolder: string) {
     if (actionBusy) return;
+    if (targetAccountId === ref.accountId && targetFolder === ref.folder) return;
     actionBusy = true;
     try {
       if (targetAccountId === ref.accountId) {
         await api.moveMessages([ref], targetFolder);
-      } else {
-        await api.moveAcrossAccounts([ref], targetAccountId, targetFolder);
+        await notifyMailChanged(ref.accountId, ref.folder);
+        await notifyMailChanged(targetAccountId, targetFolder);
+        onclose();
+        return;
       }
-      await notifyMailChanged(ref.accountId, ref.folder);
-      await notifyMailChanged(targetAccountId, targetFolder);
-      onclose();
+      const results = await api.moveAcrossAccounts([ref], targetAccountId, targetFolder);
+      const tally = tallyResults(results, emptyTally());
+      const result = results[0];
+      if (result?.status === "moved") {
+        await notifyMailChanged(ref.accountId, ref.folder);
+        await notifyMailChanged(targetAccountId, targetFolder);
+        onclose();
+        return;
+      }
+      if (result?.status === "copiedOnly") {
+        await notifyMailChanged(targetAccountId, targetFolder);
+      }
+      const targetAccount = mail.accounts.items.find((a) => a.id === targetAccountId);
+      const targetFolderObj = (mail.accounts.folders[targetAccountId] ?? []).find((f) => f.path === targetFolder);
+      const label = `${targetFolderObj ? folderLabel(targetFolderObj) : targetFolder} (${targetAccount?.email ?? targetAccountId})`;
+      const summary = crossMoveSummaryText(tally, label);
+      toasts[summary.kind](summary.text);
     } catch (e) {
       toasts.error(userMessage(e));
     } finally {
