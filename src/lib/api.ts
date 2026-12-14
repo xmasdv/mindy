@@ -13,6 +13,7 @@ import type {
   FolderSnapshot,
   FolderRef,
   FolderStatus,
+  FolderStatusEvent,
   GeneralSettings,
   MailChangedEvent,
   MessageRef,
@@ -230,12 +231,14 @@ export async function onMailEvents(handlers: {
   changed: (event: MailChangedEvent) => void;
   fresh: (event: NewMailEvent) => void;
   status?: (event: WatcherStatusEvent) => void;
+  folderStatus?: (event: FolderStatusEvent) => void;
 }): Promise<() => void> {
   if (!isTauri) return () => {};
   const offs = await Promise.all([
     listen<MailChangedEvent>("mail:changed", (e) => handlers.changed(e.payload)),
     listen<NewMailEvent>("mail:new", (e) => handlers.fresh(e.payload)),
     listen<WatcherStatusEvent>("watcher:status", (e) => handlers.status?.(e.payload)),
+    listen<FolderStatusEvent>("mail:folder-status", (e) => handlers.folderStatus?.(e.payload)),
   ]);
   return () => offs.forEach((off) => off());
 }

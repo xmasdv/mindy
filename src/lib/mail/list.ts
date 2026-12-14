@@ -135,6 +135,14 @@ export async function selectFolder(s: ListContext, accountId: string, folder: st
   s.list.searchQuery = "";
   resetList(s);
   await loadList(s, true);
+  if (
+    folder.toUpperCase() !== "INBOX" &&
+    !s.list.unified &&
+    s.list.current?.accountId === accountId &&
+    s.list.current.folder === folder
+  ) {
+    void s.refreshStatus(accountId, [folder]);
+  }
 }
 
 /** Whether cached rows may replace an empty list: the server has not answered, or it failed first. */
