@@ -15,11 +15,14 @@ describe("unified views", () => {
     mail.list.unified = false;
   });
 
-  it("opens all inboxes through the existing unified listing", async () => {
-    const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(page());
+  it("opens all inboxes through per-account INBOX listings", async () => {
+    mail.accounts.items = [{ id: "a", email: "a@x" }] as never;
+    vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+    vi.spyOn(api, "folderStatus").mockResolvedValue([]);
+    const list = vi.spyOn(api, "listMessages").mockResolvedValue({ folder: "INBOX", total: 0, page: 0, pageSize: 50, uidValidity: 1, messages: [] });
     const search = vi.spyOn(api, "searchUnified").mockResolvedValue(page());
     await mail.selectUnified();
-    expect(list).toHaveBeenCalledWith(null);
+    expect(list).toHaveBeenCalledWith("a", "INBOX", 0, 50);
     expect(search).not.toHaveBeenCalled();
     expect(mail.list.unified).toBe(true);
     expect(mail.list.unifiedView).toBe("all");
@@ -30,7 +33,7 @@ describe("unified views", () => {
     ["unseen", "Unread"],
     ["flagged", "Flagged"],
   ] as const)("opens the %s view through the unified search", async (view, title) => {
-    const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(page());
+    const list = vi.spyOn(api, "listMessages");
     const search = vi.spyOn(api, "searchUnified").mockResolvedValue(page([
       { uid: 1, subject: "x", from: [], to: [], date: null, seen: false, flagged: true, answered: false, size: 1, senderVerified: false, uidValidity: 1, accountId: "a", folder: "INBOX" },
     ]));

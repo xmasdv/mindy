@@ -64,7 +64,7 @@ describe("store: search across accounts", () => {
 
   it("opens the Search results view with account-tagged rows and per-account failures", async () => {
     const search = vi.spyOn(api, "searchAll").mockResolvedValue(page([row("a", 1), row("b", 1, "Work")], [{ accountId: "c", error: "offline", kind: "network" }]));
-    const list = vi.spyOn(api, "listUnifiedInbox");
+    const list = vi.spyOn(api, "listMessages");
     await mail.searchAll(" hola ", { ...none, unread: true }, "all");
     expect(search).toHaveBeenCalledWith("hola", { ...none, unread: true }, "all");
     expect(list).not.toHaveBeenCalled();
@@ -82,7 +82,7 @@ describe("store: search across accounts", () => {
 
   it("does not search without text or filters", async () => {
     const search = vi.spyOn(api, "searchAll").mockResolvedValue(page());
-    vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(page());
+    vi.spyOn(api, "listMessages").mockResolvedValue({ folder: "INBOX", total: 0, page: 0, pageSize: 50, uidValidity: 1, messages: [] });
     await mail.searchAll("  ", none, "inboxes");
     expect(search).not.toHaveBeenCalled();
     expect(mail.list.unifiedView).toBe("all");
@@ -90,8 +90,11 @@ describe("store: search across accounts", () => {
   });
 
   it("returns to All inboxes when the search is cleared", async () => {
+    mail.accounts.items = [{ id: "a", email: "a@x" }] as never;
+    vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+    vi.spyOn(api, "folderStatus").mockResolvedValue([]);
     vi.spyOn(api, "searchAll").mockResolvedValue(page([row("a", 1)]));
-    const list = vi.spyOn(api, "listUnifiedInbox").mockResolvedValue(page());
+    const list = vi.spyOn(api, "listMessages").mockResolvedValue({ folder: "INBOX", total: 0, page: 0, pageSize: 50, uidValidity: 1, messages: [] });
     await mail.searchAll("x", none, "inboxes");
     await mail.clearSearch();
     expect(list).toHaveBeenCalled();

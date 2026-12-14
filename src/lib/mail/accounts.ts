@@ -25,6 +25,7 @@ export interface AccountsContext {
   ensureSignatures(): Promise<void>;
   dropJunkImageDetails(accountId: string): void;
   loadList(showCached?: boolean, merge?: boolean): Promise<void>;
+  refreshUnifiedAccount(accountId: string): Promise<void>;
   resetList(): void;
   selectFolder(accountId: string, folder: string): Promise<void>;
   selectUnified(view?: UnifiedView): Promise<void>;
@@ -102,12 +103,20 @@ export function watcherStatus(s: AccountsContext, event: WatcherStatusEvent) {
 /** A watcher saw a change: update badges and, when it is on screen, the list. */
 export function mailChanged(s: AccountsContext, accountId: string, folder: string) {
   void s.refreshStatus(accountId, [folder]);
+  const unifiedAll = s.list.unified && s.list.unifiedView === "all";
   const visible = s.list.unified ? folder.toUpperCase() === "INBOX" : s.list.current?.accountId === accountId && s.list.current.folder === folder;
   if (!visible || s.list.searchActive) return;
+  if (unifiedAll) s.list.pendingRefreshAccounts.add(accountId);
   clearTimeout(s.list.refreshTimer);
   // Several events often arrive together (EXISTS, then flags).
   s.list.refreshTimer = setTimeout(() => {
     if (s.list.listLoading && !s.list.messages.length) return;
+    if (s.list.unified && s.list.unifiedView === "all") {
+      const ids = [...s.list.pendingRefreshAccounts];
+      s.list.pendingRefreshAccounts.clear();
+      for (const id of ids) void s.refreshUnifiedAccount(id);
+      return;
+    }
     void s.loadList(false, true);
   }, 300);
 }

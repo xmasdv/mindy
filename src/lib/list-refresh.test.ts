@@ -5,7 +5,7 @@ import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { loadList, loadMore } from "./mail/list";
 import { mailChanged } from "./mail/accounts";
-import { cachedRow, keysOf, live, raw, refOfRow, resetStore, select, unifiedRaw } from "./test-support";
+import { cachedRow, keysOf, live, raw, refOfRow, resetStore, select } from "./test-support";
 import { refKey, type Folder, type FolderRole, type ServerRow } from "./types";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
@@ -149,11 +149,11 @@ describe("background refresh of the unified list", () => {
     const old = Array.from({ length: 10 }, (_, i) => live("a", "INBOX", 100 - i, 1, { date: new Date(2024, 0, 1, 0, 100 - i).toISOString(), seen: true }));
     mail.list.messages = old;
     mail.list.unifiedCursor = "old-cursor" as never;
-    const fresh = [7, 6].map((u) => unifiedRaw("a", "INBOX", u, 2, { date: new Date(2024, 0, 1, 0, u).toISOString(), seen: true }));
-    vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({ messages: fresh, total: 2, cursor: "fresh-cursor", failures: [] } as never);
+    const fresh = [7, 6].map((u) => row(u));
+    vi.spyOn(api, "listMessages").mockResolvedValue({ folder: "INBOX", total: 100, page: 0, pageSize: PAGE_SIZE, uidValidity: 2, messages: fresh });
     await loadList(mail, false, true);
     expect(mail.list.messages.map((m) => m.id)).toEqual(fresh.map((f) => refKey({ accountId: "a", folder: "INBOX", uidValidity: 2, uid: f.uid })));
-    expect(mail.list.unifiedCursor).toBe("fresh-cursor");
+    expect(mail.list.unifiedCursor).toEqual({ a: 2 });
   });
 
   it("the same generation still merges and keeps the loaded pages", async () => {
@@ -163,12 +163,12 @@ describe("background refresh of the unified list", () => {
     mail.list.current = null;
     const date = (u: number) => new Date(2024, 0, 1, 0, u).toISOString();
     mail.list.messages = [100, 99, 98, 50].map((u) => live("a", "INBOX", u, 1, { date: date(u), seen: true }));
-    mail.list.unifiedCursor = "old-cursor" as never;
-    const fresh = [101, 100, 99].map((u) => unifiedRaw("a", "INBOX", u, 1, { date: date(u), seen: true }));
-    vi.spyOn(api, "listUnifiedInbox").mockResolvedValue({ messages: fresh, total: 5, cursor: "fresh-cursor", failures: [] } as never);
+    mail.list.unifiedCursor = { a: 4 };
+    const fresh = [101, 100, 99].map((u) => row(u));
+    vi.spyOn(api, "listMessages").mockResolvedValue({ folder: "INBOX", total: 5, page: 0, pageSize: PAGE_SIZE, uidValidity: 1, messages: fresh });
     await loadList(mail, false, true);
     expect(mail.list.messages).toHaveLength(5);
-    expect(mail.list.unifiedCursor).toBe("old-cursor");
+    expect(mail.list.unifiedCursor).toEqual({ a: 5 });
   });
 
   it("loadMore after a merged background refresh continues cleanly across page boundaries with no gaps or duplicates", async () => {
@@ -214,24 +214,23 @@ describe("background refresh of the unified list", () => {
       live("a", "INBOX", 95, 1, { date: date(95), seen: true }),
     ];
     mail.list.unifiedCursor = { a: 4, b: 2 };
-    const freshUnified = [
-      unifiedRaw("a", "INBOX", 101, 1, { date: date(101), seen: true }),
-      unifiedRaw("a", "INBOX", 100, 1, { date: date(100), seen: true }),
-      unifiedRaw("a", "INBOX", 99, 1, { date: date(99), seen: true }),
-      unifiedRaw("b", "INBOX", 98, 1, { date: date(98), seen: true }),
-    ];
-    const unifiedSpy = vi.spyOn(api, "listUnifiedInbox")
-      .mockResolvedValueOnce({ messages: freshUnified, total: 9, cursor: { a: 3, b: 1 }, failures: [] })
-      .mockResolvedValueOnce({
-        messages: [unifiedRaw("a", "INBOX", 94, 1, { date: date(94), seen: true })],
-        total: 9,
-        cursor: null,
-        failures: [],
-      });
+    const unifiedSpy = vi.spyOn(api, "listMessages").mockImplementation(async (acc, _folder, page) => {
+      if (acc === "a" && page === 0) {
+        return { folder: "INBOX", total: 6, page: 0, pageSize: PAGE_SIZE, uidValidity: 1, messages: [101, 100, 99].map((u) => row(u)) };
+      }
+      if (acc === "b" && page === 0) {
+        return { folder: "INBOX", total: 2, page: 0, pageSize: PAGE_SIZE, uidValidity: 1, messages: [98, 97].map((u) => row(u)) };
+      }
+      if (acc === "a" && page === 1) {
+        return { folder: "INBOX", total: 6, page: 1, pageSize: PAGE_SIZE, uidValidity: 1, messages: [94].map((u) => row(u)) };
+      }
+      return { folder: "INBOX", total: 0, page, pageSize: PAGE_SIZE, uidValidity: 1, messages: [] };
+    });
     await loadList(mail, false, true);
     expect(mail.list.unifiedCursor).toEqual({ a: 5, b: 2 });
+    unifiedSpy.mockClear();
     await loadMore(mail);
-    expect(unifiedSpy).toHaveBeenLastCalledWith({ a: 5, b: 2 });
+    expect(unifiedSpy).toHaveBeenCalledExactlyOnceWith("a", "INBOX", 1, PAGE_SIZE);
   });
 
   it("loadMore advances past an overlapping page when unrefreshed arrivals shift the server window", async () => {

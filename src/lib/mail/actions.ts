@@ -18,7 +18,7 @@ import type { ReaderStore } from "../stores/reader.svelte";
 import type { SelectionStore } from "../stores/selection.svelte";
 import type { UiStore } from "../stores/ui.svelte";
 import type { Folder, FlagName, ListRow, MessageRef, MoveResult, SpecialRole } from "../types";
-import { groupRefs, isActionable, type Group } from "./rows";
+import { byNewest, groupRefs, isActionable, rowAccountId, type Group } from "./rows";
 
 /** What the message actions read and write: the list, the selection, the reader, and the account and folder flows they wait on. */
 export interface ActionsContext {
@@ -107,7 +107,7 @@ function patchFlag(s: ActionsContext, keys: string[], field: "seen" | "flagged",
  * server's truth). `openIndex` is where the open message was, when it was among them.
  */
 function removeRows(s: ActionsContext, keys: string[]): { undo: Undo; openIndex: number | null } {
-  const removed: { message: ListRow; index: number }[] = [];
+  const removed: { message: ListRow; index: number; accountRev: number }[] = [];
   const gone = new Set(keys);
   const revision = s.list.listRevision;
   let openIndex: number | null = null;
@@ -115,9 +115,17 @@ function removeRows(s: ActionsContext, keys: string[]): { undo: Undo; openIndex:
     const i = s.list.messages.findIndex((m) => m.id === key);
     if (i < 0) continue;
     const message = s.list.messages[i];
+    const accountId = rowAccountId(message);
+    const accountRev = s.list.accountRevisions.get(accountId) ?? 0;
     s.list.messages.splice(i, 1);
     s.list.total = Math.max(0, s.list.total - 1);
-    removed.push({ message: JSON.parse(JSON.stringify(message)) as ListRow /* plain copy of the state proxy */, index: i });
+    if (s.list.unified) {
+      const accState = s.list.unifiedAccounts.get(accountId);
+      if (accState && accState.total !== null) {
+        s.list.unifiedAccounts.set(accountId, { ...accState, total: Math.max(0, accState.total - 1) });
+      }
+    }
+    removed.push({ message: JSON.parse(JSON.stringify(message)) as ListRow /* plain copy of the state proxy */, index: i, accountRev });
     if (s.reader.openKey === key) {
       s.reader.close();
       openIndex = i;
@@ -134,10 +142,23 @@ function removeRows(s: ActionsContext, keys: string[]): { undo: Undo; openIndex:
     openIndex,
     undo: () => {
       if (revision !== s.list.listRevision) return;
+      let restoredAny = false;
       for (const r of [...removed].reverse()) {
+        const accountId = rowAccountId(r.message);
+        if ((s.list.accountRevisions.get(accountId) ?? 0) !== r.accountRev) continue;
         if (s.list.messages.some((m) => m.id === r.message.id)) continue;
         s.list.messages.splice(Math.min(r.index, s.list.messages.length), 0, r.message);
         s.list.total += 1;
+        if (s.list.unified) {
+          const accState = s.list.unifiedAccounts.get(accountId);
+          if (accState && accState.total !== null) {
+            s.list.unifiedAccounts.set(accountId, { ...accState, total: accState.total + 1 });
+          }
+        }
+        restoredAny = true;
+      }
+      if (restoredAny && s.list.unified && s.list.unifiedAccounts.size > 0) {
+        s.list.messages.sort(byNewest);
       }
       // A failed move or delete keeps the user's selection on the rows that came back.
       s.selection.replace([...s.selection.selected, ...wasSelected.filter((key) => s.list.find(key))]);
