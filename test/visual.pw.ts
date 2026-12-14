@@ -456,3 +456,38 @@ test("single-click opens side reader and double-click opens message in /message 
     await msgPage.close();
   }
 });
+
+test("Reply from /message window opens prefilled /compose window", async ({ page, context }) => {
+  await bootMindy(page, THEMES[0]);
+
+  const row = page.locator('[role="row"]').first();
+  await expect(row).toBeVisible();
+  const subjectText = (await row.locator(".subject").textContent())?.trim() ?? "";
+
+  const [msgPage] = await Promise.all([
+    context.waitForEvent("page"),
+    row.dblclick(),
+  ]);
+  await msgPage.waitForLoadState("domcontentloaded");
+  await expect(msgPage.locator(".reader h2.subject")).toHaveText(subjectText);
+
+  const senderEmail = (await msgPage.locator(".reader .from-line").first().innerText()).match(/[\w.+-]+@[\w.-]+\.\w+/)?.[0] ?? "";
+  expect(senderEmail).not.toBe("");
+
+  const replyBtn = msgPage.locator('.reader > .toolbar button[title^="Reply ("]');
+  await expect(replyBtn).toBeEnabled();
+
+  const [composePage] = await Promise.all([
+    context.waitForEvent("page"),
+    replyBtn.click(),
+  ]);
+  await composePage.waitForLoadState("domcontentloaded");
+  expect(composePage.url()).toContain("/compose");
+
+  await expect(composePage.locator("input.subject")).toHaveValue(`Re: ${subjectText}`);
+  await expect(composePage.getByLabel("To")).toHaveValue(new RegExp(senderEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  await expect(composePage.locator(".prose [data-mindy-quote]")).toHaveCount(1);
+
+  await composePage.close();
+  await msgPage.close();
+});

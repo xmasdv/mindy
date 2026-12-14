@@ -15,7 +15,7 @@
   import type { ComposeHandoff } from "#lib/compose-handoff";
   import { resumedDraft } from "#lib/drafts";
   import { userMessage } from "#lib/errors";
-  import { emptyDraft, type ComposeDraft } from "#lib/format";
+  import { emptyDraft, forwardDraft, replyDraft, type ComposeDraft } from "#lib/format";
   import { t } from "#lib/i18n";
   import { keyboard } from "#lib/keyboard.svelte";
   import { modals } from "#lib/modal-state.svelte";
@@ -111,6 +111,10 @@
         const draftFolder = params.get("draftFolder");
         const draftUid = params.get("draftUid");
         const draftUidValidity = params.get("draftUidValidity");
+        const mode = params.get("mode");
+        const sourceFolder = params.get("sourceFolder");
+        const sourceUid = params.get("sourceUid");
+        const sourceUidValidity = params.get("sourceUidValidity");
 
         await mail.loadAccounts();
         void mail.ensureSignatures();
@@ -159,6 +163,28 @@
             toasts.error(loadError);
             ready = true;
             return;
+          }
+        } else if (
+          (mode === "reply" || mode === "replyAll" || mode === "forward") &&
+          sourceFolder &&
+          sourceUid &&
+          sourceUidValidity
+        ) {
+          const uid = Number(sourceUid);
+          const uidValidity = Number(sourceUidValidity);
+          if (Number.isSafeInteger(uid) && uid > 0 && Number.isSafeInteger(uidValidity) && uidValidity > 0) {
+            try {
+              const detail = await api.getMessage({ accountId: account.id, folder: sourceFolder, uid, uidValidity }, false);
+              if (!alive) return;
+              initialDraft =
+                mode === "forward" ? forwardDraft(account, detail) : replyDraft(account, detail, mode === "replyAll");
+            } catch (e) {
+              if (!alive) return;
+              loadError = userMessage(e);
+              toasts.error(loadError);
+              ready = true;
+              return;
+            }
           }
         }
 

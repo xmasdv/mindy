@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
-import { render, fireEvent } from "@testing-library/svelte";
+import { render, fireEvent, screen } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import messageCapRaw from "../../src-tauri/capabilities/message.json?raw";
 import defaultCapRaw from "../../src-tauri/capabilities/default.json?raw";
+import { api } from "./api";
 import MessageRow from "./components/MessageRow.svelte";
+import MessageWindow from "./components/MessageWindow.svelte";
+import { t } from "./i18n";
+import { mail } from "./store.svelte";
 import {
   buildMessageRoute,
   clearMessageWindow,
@@ -170,5 +174,64 @@ describe("MessageRow click vs double-click", () => {
     const star = container.querySelector("button.star") as HTMLElement;
     await fireEvent.dblClick(star);
     expect(onopenwindow).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("MessageWindow reply and forward routing", () => {
+  it("Reply, Reply all, and Forward open a compose window with mode and source ref", async () => {
+    vi.spyOn(mail, "loadAccounts").mockResolvedValue();
+    vi.spyOn(mail, "loadFolders").mockResolvedValue([]);
+    vi.spyOn(api, "getMessage").mockResolvedValue({
+      accountId: refA.accountId,
+      folder: refA.folder,
+      uidValidity: refA.uidValidity,
+      uid: refA.uid,
+      messageId: "<msg-1@example.com>",
+      references: [],
+      from: [{ name: "Ana", email: "ana@example.com" }],
+      to: [{ name: "You", email: "you@example.com" }],
+      cc: [],
+      replyTo: [],
+      subject: "Quarterly update",
+      date: "2026-12-14T10:00:00Z",
+      text: "Hello team",
+      html: "<p>Hello team</p>",
+      remoteImages: "none",
+      attachments: [],
+    });
+    const openCompose = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-1");
+
+    render(MessageWindow, {
+      props: {
+        ref: refA,
+        onclose: vi.fn(),
+      },
+    });
+
+    const replyBtn = await screen.findByRole("button", { name: t("compose.title.reply") });
+    await vi.waitFor(() => expect((replyBtn as HTMLButtonElement).disabled).toBe(false));
+
+    await fireEvent.click(replyBtn);
+    await fireEvent.click(screen.getByRole("button", { name: t("compose.title.replyAll") }));
+    await fireEvent.click(screen.getByRole("button", { name: t("compose.title.forward") }));
+
+    expect(openCompose).toHaveBeenNthCalledWith(1, refA.accountId, {
+      mode: "reply",
+      sourceFolder: refA.folder,
+      sourceUid: refA.uid,
+      sourceUidValidity: refA.uidValidity,
+    });
+    expect(openCompose).toHaveBeenNthCalledWith(2, refA.accountId, {
+      mode: "replyAll",
+      sourceFolder: refA.folder,
+      sourceUid: refA.uid,
+      sourceUidValidity: refA.uidValidity,
+    });
+    expect(openCompose).toHaveBeenNthCalledWith(3, refA.accountId, {
+      mode: "forward",
+      sourceFolder: refA.folder,
+      sourceUid: refA.uid,
+      sourceUidValidity: refA.uidValidity,
+    });
   });
 });

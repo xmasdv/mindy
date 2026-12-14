@@ -50,6 +50,10 @@ pub struct ComposeWindowOptions {
     pub draft_folder: Option<String>,
     pub draft_uid: Option<u32>,
     pub draft_uid_validity: Option<u32>,
+    pub mode: Option<String>,
+    pub source_folder: Option<String>,
+    pub source_uid: Option<u32>,
+    pub source_uid_validity: Option<u32>,
 }
 
 pub fn compose_window_route(account_id: &str, options: Option<&ComposeWindowOptions>) -> String {
@@ -66,6 +70,22 @@ pub fn compose_window_route(account_id: &str, options: Option<&ComposeWindowOpti
             }
             if let Some(uid_validity) = opts.draft_uid_validity {
                 query.append_pair("draftUidValidity", &uid_validity.to_string());
+            }
+        }
+        if let Some(mode) = opts
+            .mode
+            .as_deref()
+            .filter(|s| matches!(*s, "reply" | "replyAll" | "forward"))
+        {
+            query.append_pair("mode", mode);
+        }
+        if let Some(folder) = opts.source_folder.as_deref().filter(|s| !s.is_empty()) {
+            query.append_pair("sourceFolder", folder);
+            if let Some(uid) = opts.source_uid {
+                query.append_pair("sourceUid", &uid.to_string());
+            }
+            if let Some(uid_validity) = opts.source_uid_validity {
+                query.append_pair("sourceUidValidity", &uid_validity.to_string());
             }
         }
     }

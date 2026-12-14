@@ -124,8 +124,15 @@
     }
   }
 
-  function startComposeWindow() {
-    void api.openComposeWindow(ref.accountId).catch((e) => toasts.error(userMessage(e)));
+  function startComposeWindow(mode: "reply" | "replyAll" | "forward") {
+    void api
+      .openComposeWindow(ref.accountId, {
+        mode,
+        sourceFolder: ref.folder,
+        sourceUid: ref.uid,
+        sourceUidValidity: ref.uidValidity,
+      })
+      .catch((e) => toasts.error(userMessage(e)));
   }
 
   async function setSeen(value: boolean) {
@@ -248,8 +255,8 @@
   const foldedItems = $derived.by((): MenuItem[] =>
     narrowBar
       ? [
-          { label: t("compose.title.replyAll"), icon: "replyAll", disabled: !detail, run: startComposeWindow },
-          { label: t("compose.title.forward"), icon: "forward", disabled: !detail, run: startComposeWindow },
+          { label: t("compose.title.replyAll"), icon: "replyAll", disabled: !detail, run: () => startComposeWindow("replyAll") },
+          { label: t("compose.title.forward"), icon: "forward", disabled: !detail, run: () => startComposeWindow("forward") },
           { label: t("common.archive"), icon: "archive", disabled: !detail || actionBusy, run: () => void archiveMessage() },
         ]
       : [],
@@ -325,10 +332,10 @@
 
 <section class="reader" aria-label={t("reader.section")}>
   <div class="toolbar" role="toolbar" aria-label={t("reader.toolbar")} data-tauri-drag-region bind:clientWidth={barWidth}>
-    <button class="tb" type="button" title={t("reader.replyTitle")} disabled={!detail} onclick={startComposeWindow}><Icon name="reply" size={17} /><span class="lbl">{t("compose.title.reply")}</span></button>
+    <button class="tb" type="button" title={t("reader.replyTitle")} disabled={!detail} onclick={() => startComposeWindow("reply")}><Icon name="reply" size={17} /><span class="lbl">{t("compose.title.reply")}</span></button>
     {#if !narrowBar}
-      <button class="tb" type="button" title={t("reader.replyAllTitle")} disabled={!detail} onclick={startComposeWindow}><Icon name="replyAll" size={17} /><span class="lbl">{t("compose.title.replyAll")}</span></button>
-      <button class="tb" type="button" title={t("reader.forwardTitle")} disabled={!detail} onclick={startComposeWindow}><Icon name="forward" size={17} /><span class="lbl">{t("compose.title.forward")}</span></button>
+      <button class="tb" type="button" title={t("reader.replyAllTitle")} disabled={!detail} onclick={() => startComposeWindow("replyAll")}><Icon name="replyAll" size={17} /><span class="lbl">{t("compose.title.replyAll")}</span></button>
+      <button class="tb" type="button" title={t("reader.forwardTitle")} disabled={!detail} onclick={() => startComposeWindow("forward")}><Icon name="forward" size={17} /><span class="lbl">{t("compose.title.forward")}</span></button>
     {/if}
     <span class="sep" aria-hidden="true"></span>
     <button type="button" title={t("reader.mark")} class={["tb", flagged && "active"]} aria-haspopup="menu" disabled={!detail || actionBusy} onclick={(e) => openMenu(e, t("reader.mark"), markItems)}><Icon name="star" size={17} filled={flagged} /><span class="lbl">{t("reader.mark")}</span></button>

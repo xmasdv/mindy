@@ -633,6 +633,14 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         if (options.draftUid !== undefined) params.set("draftUid", String(options.draftUid));
         if (options.draftUidValidity !== undefined) params.set("draftUidValidity", String(options.draftUidValidity));
       }
+      if (options.mode === "reply" || options.mode === "replyAll" || options.mode === "forward") {
+        params.set("mode", options.mode);
+      }
+      if (typeof options.sourceFolder === "string" && options.sourceFolder) {
+        params.set("sourceFolder", options.sourceFolder);
+        if (options.sourceUid !== undefined) params.set("sourceUid", String(options.sourceUid));
+        if (options.sourceUidValidity !== undefined) params.set("sourceUidValidity", String(options.sourceUidValidity));
+      }
       if (accountId && typeof window !== "undefined" && typeof window.open === "function") {
         window.open(`/compose?${params.toString()}`, "_blank");
       }
