@@ -22,6 +22,10 @@ use crate::rules::Progress;
 use crate::state::AppState;
 use crate::unified::INBOX;
 
+/// Delay before background watchers dial on app startup so interactive boot
+/// (`list_folders` + `list_messages("INBOX")`) runs first without contention.
+pub const BOOT_WATCH_DELAY: Duration = Duration::from_secs(2);
+
 /// The longest wait between reconnect attempts.
 pub const BACKOFF_CAP: Duration = Duration::from_secs(5 * 60);
 
@@ -365,6 +369,14 @@ pub(crate) struct ChangedEvent {
     folder: String,
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct FolderStatusEvent {
+    account_id: String,
+    status: crate::model::FolderStatus,
+}
+
 /// The running watchers, one task per account. Each owns a dedicated IMAP
 /// connection; the shared command sessions are never used here, and no lock
 /// is held while a watcher waits.
@@ -392,10 +404,20 @@ impl Watchers {
     /// Starts (or restarts) the watcher of an account. The restart re-reads
     /// the account, so a changed check interval applies at once.
     pub fn start(&self, app: &AppHandle, account_id: &str) {
+        self.spawn(app, account_id, Duration::ZERO);
+    }
+
+    /// Starts (or restarts) the watcher after `delay`, unless woken or
+    /// cancelled first. Used at boot so interactive INBOX sync goes first.
+    pub fn start_deferred(&self, app: &AppHandle, account_id: &str, delay: Duration) {
+        self.spawn(app, account_id, delay);
+    }
+
+    fn spawn(&self, app: &AppHandle, account_id: &str, delay: Duration) {
         let cancel = self.register(account_id);
         let wake = self.wake.subscribe();
         let (app, id) = (app.clone(), account_id.to_string());
-        tauri::async_runtime::spawn(async move { run(app, id, cancel, wake).await });
+        tauri::async_runtime::spawn(async move { run(app, id, delay, cancel, wake).await });
     }
 
     /// Records the watcher of an account, cancelling the one it replaces.
@@ -590,6 +612,26 @@ async fn wait_after_error(
     }
 }
 
+/// Waits `delay` before starting; returns `false` if cancelled meanwhile,
+/// or `true` when the delay elapsed or a wake-up arrived.
+async fn wait_initial_delay(
+    delay: Duration,
+    cancel: &mut watch::Receiver<bool>,
+    wake: &mut watch::Receiver<u64>,
+) -> bool {
+    if *cancel.borrow() {
+        return false;
+    }
+    if delay.is_zero() {
+        return true;
+    }
+    tokio::select! {
+        _ = tokio::time::sleep(delay) => true,
+        _ = woken(wake) => true,
+        _ = cancel.changed() => false,
+    }
+}
+
 /// Keeps one account watched until it is cancelled or removed, reconnecting
 /// with exponential backoff after transient failures and halting automatic
 /// retries after an authentication error until the user asks to retry.
@@ -598,9 +640,13 @@ async fn wait_after_error(
 async fn run(
     app: AppHandle,
     account_id: String,
+    delay: Duration,
     mut cancel: watch::Receiver<bool>,
     mut wake: watch::Receiver<u64>,
 ) {
+    if !wait_initial_delay(delay, &mut cancel, &mut wake).await {
+        return;
+    }
     let mut attempt = 0u32;
     let mut last_seen: Option<u32> = None;
     let mut validity: Option<u32> = None;
@@ -635,6 +681,19 @@ async fn run(
                 }
             };
             let mut on_state = |state: WatchState| emit_status(&app, &account.id, state);
+            let mut on_folder_status = |status: crate::model::FolderStatus| {
+                let event = FolderStatusEvent {
+                    account_id: account.id.clone(),
+                    status,
+                };
+                if app.emit("mail:folder-status", event).is_err() {
+                    crate::logging::log_note(
+                        &account.id,
+                        Stage::Watch,
+                        "could not tell the interface",
+                    );
+                }
+            };
             let triage = StoreTriage {
                 app: app.clone(),
                 account_id: account.id.clone(),
@@ -647,7 +706,7 @@ async fn run(
                         .await?;
                 if every.is_some() {
                     tokio::select! {
-                        r = check_once(session, &mut last_seen, &mut validity, TIMING, &triage, &mut retries, &mut on_new) => r.map(|()| Flow::Checked),
+                        r = check_once(session, &mut last_seen, &mut validity, TIMING, &triage, &mut retries, &mut on_new, &mut on_folder_status) => r.map(|()| Flow::Checked),
                         _ = cancel.changed() => Ok(Flow::Stop),
                     }
                 } else {
@@ -665,6 +724,7 @@ async fn run(
                             retries: &mut retries,
                             on_new: &mut on_new,
                             on_state: &mut on_state,
+                            on_folder_status: &mut on_folder_status,
                         },
                     )
                     .await
@@ -751,10 +811,27 @@ async fn examine_inbox<S: Stream>(
     Ok((*last_seen.get_or_insert(baseline), mailbox.uid_validity))
 }
 
+/// Queries `INBOX` unread/total counts before `EXAMINE` (RFC 3501 forbids
+/// `STATUS` on the currently selected mailbox). Best-effort: any error is
+/// ignored so watching still proceeds.
+async fn fetch_inbox_status<S: Stream>(
+    session: &mut Session<S>,
+    op: Duration,
+    on_status: &mut impl FnMut(crate::model::FolderStatus),
+) {
+    let inbox = [INBOX.to_string()];
+    if let Ok(mut statuses) = bounded(op, "status", imap::folder_status(session, &inbox)).await
+        && let Some(status) = statuses.pop()
+    {
+        on_status(status);
+    }
+}
+
 /// One interval check: examine INBOX, announce what is above `last_seen`
 /// (after the account's rules ran on it), and log out. No connection is held
 /// between checks.
-async fn check_once<S, R, N>(
+#[allow(clippy::too_many_arguments)]
+async fn check_once<S, R, N, F>(
     mut session: Session<S>,
     last_seen: &mut Option<u32>,
     validity: &mut Option<u32>,
@@ -762,12 +839,15 @@ async fn check_once<S, R, N>(
     triage: &R,
     retries: &mut u32,
     on_new: &mut N,
+    on_folder_status: &mut F,
 ) -> AppResult<()>
 where
     S: Stream,
     R: Triage,
     N: FnMut(Vec<NewMessage>),
+    F: FnMut(crate::model::FolderStatus),
 {
+    fetch_inbox_status(&mut session, timing.op, on_folder_status).await;
     let (last, observed) = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
     let authserv = triage.authserv().await;
     let fresh = bounded(
@@ -803,7 +883,7 @@ enum Woken {
 /// Everything one watched connection works with besides its session: the
 /// state that outlives the connection (cursor, learner, retry count), the
 /// cancellation and wake-up channels, the limits and the callbacks.
-struct SessionLoop<'a, R, N, T> {
+struct SessionLoop<'a, R, N, T, F> {
     last_seen: &'a mut Option<u32>,
     validity: &'a mut Option<u32>,
     attempt: &'a mut u32,
@@ -815,6 +895,7 @@ struct SessionLoop<'a, R, N, T> {
     retries: &'a mut u32,
     on_new: &'a mut N,
     on_state: &'a mut T,
+    on_folder_status: &'a mut F,
 }
 
 /// One connection's lifetime: examine INBOX, then wait for changes (IDLE, or
@@ -824,15 +905,16 @@ struct SessionLoop<'a, R, N, T> {
 /// IDLE is renewed (DONE + IDLE) at the interval `learner` has learned, so it
 /// ends before the server would close it. A closed IDLE is recorded in
 /// `learner`, which outlives the connection.
-async fn watch_session<S, R, N, T>(
+async fn watch_session<S, R, N, T, F>(
     mut session: Session<S>,
-    state: SessionLoop<'_, R, N, T>,
+    state: SessionLoop<'_, R, N, T, F>,
 ) -> AppResult<()>
 where
     S: Stream,
     R: Triage,
     N: FnMut(Vec<NewMessage>),
     T: FnMut(WatchState),
+    F: FnMut(crate::model::FolderStatus),
 {
     let SessionLoop {
         last_seen,
@@ -846,10 +928,12 @@ where
         retries,
         on_new,
         on_state,
+        on_folder_status,
     } = state;
     let can_idle = bounded(timing.op, "capability", session.capabilities())
         .await?
         .has_str("IDLE");
+    fetch_inbox_status(&mut session, timing.op, on_folder_status).await;
     // Existing mail never notifies; after a reconnect, mail that arrived in
     // the meantime does.
     let (mut last, observed) = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
@@ -1154,6 +1238,7 @@ mod tests {
                 let _ = stop.send(true);
             };
             let mut on_state = |_: WatchState| {};
+            let mut on_folder_status = |_: crate::model::FolderStatus| {};
             tokio::time::timeout(
                 Duration::from_secs(5),
                 watch_session(
@@ -1170,6 +1255,7 @@ mod tests {
                         retries: &mut 0,
                         on_new: &mut on_new,
                         on_state: &mut on_state,
+                        on_folder_status: &mut on_folder_status,
                     },
                 ),
             )
@@ -1296,6 +1382,7 @@ mod tests {
         let (mut last_seen, mut validity, mut attempt) = (None, None, 0u32);
         let mut on_new = |_: Vec<NewMessage>| {};
         let mut on_state = |_: WatchState| {};
+        let mut on_folder_status = |_: crate::model::FolderStatus| {};
         let result = watch_session(
             session,
             SessionLoop {
@@ -1310,6 +1397,7 @@ mod tests {
                 retries: &mut 0,
                 on_new: &mut on_new,
                 on_state: &mut on_state,
+                on_folder_status: &mut on_folder_status,
             },
         )
         .await;
@@ -1409,10 +1497,16 @@ mod tests {
         let out = run_script(script, None, None).await;
         assert!(out.result.is_ok(), "{:?}", out.result);
         assert_eq!(uids(&out.announced), [5]);
+        let after_examine: Vec<_> = out
+            .commands
+            .iter()
+            .skip_while(|c| !c.starts_with("EXAMINE"))
+            .collect();
+        assert!(!after_examine.is_empty());
         assert!(
-            out.commands
+            after_examine
                 .iter()
-                .all(|c| !c.starts_with("STATUS") && c != "IDLE")
+                .all(|c| !c.starts_with("STATUS") && *c != "IDLE")
         );
         assert!(out.commands.iter().any(|c| c == "NOOP"));
     }
@@ -1628,6 +1722,7 @@ mod tests {
             &NoTriage,
             &mut 0,
             &mut on_new,
+            &mut |_| {},
         )
         .await
         .unwrap();
@@ -1680,6 +1775,7 @@ mod tests {
                 &NoTriage,
                 &mut 0,
                 &mut on_new,
+                &mut |_| {},
             )
             .await
             .unwrap();
@@ -1713,6 +1809,7 @@ mod tests {
             &NoTriage,
             &mut 0,
             &mut on_new,
+            &mut |_| {},
         )
         .await;
         assert!(matches!(result, Err(AppError::Network(_))), "{result:?}");
@@ -2003,6 +2100,7 @@ mod tests {
             &triage,
             &mut 0,
             &mut on_new,
+            &mut |_| {},
         )
         .await
         .unwrap();
@@ -2053,6 +2151,7 @@ mod tests {
             &triage,
             &mut 0,
             &mut on_new,
+            &mut |_| {},
         )
         .await
         .unwrap();
@@ -2122,6 +2221,7 @@ mod tests {
             &triage,
             &mut 0,
             &mut on_new,
+            &mut |_| {},
         )
         .await
         .unwrap();
@@ -2158,6 +2258,7 @@ mod tests {
             triage,
             retries,
             &mut on_new,
+            &mut |_| {},
         )
         .await;
         server.abort();
@@ -2283,6 +2384,7 @@ mod tests {
                 &Hanging,
                 &mut 0,
                 &mut on_new,
+                &mut |_| {},
             ),
         )
         .await;
@@ -2390,6 +2492,7 @@ mod tests {
                 triage,
                 &mut 0,
                 &mut on_new,
+                &mut |_| {},
             )
             .await
             .unwrap();
@@ -2530,5 +2633,144 @@ mod tests {
             .await
             .expect("watcher did not exit on cancel")
             .unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn deferred_watcher_waits_delay_cancels_cleanly_and_wakes_early() {
+        // Case 1: waits full delay then proceeds.
+        let (_stop, mut cancel) = watch::channel(false);
+        let (_wake_tx, mut wake) = watch::channel(0u64);
+        let start = tokio::time::Instant::now();
+        assert!(wait_initial_delay(BOOT_WATCH_DELAY, &mut cancel, &mut wake).await);
+        assert_eq!(start.elapsed(), BOOT_WATCH_DELAY);
+
+        // Case 2: cancels immediately during delay without waiting.
+        let (stop, mut cancel) = watch::channel(false);
+        let (_wake_tx, mut wake) = watch::channel(0u64);
+        let task = tokio::spawn(async move {
+            wait_initial_delay(BOOT_WATCH_DELAY, &mut cancel, &mut wake).await
+        });
+        tokio::task::yield_now().await;
+        let _ = stop.send(true);
+        assert!(!task.await.unwrap());
+
+        // Case 3: wakes early on check_now (bump).
+        let (_stop, mut cancel) = watch::channel(false);
+        let (wake_tx, mut wake) = watch::channel(0u64);
+        let start = tokio::time::Instant::now();
+        let task = tokio::spawn(async move {
+            wait_initial_delay(BOOT_WATCH_DELAY, &mut cancel, &mut wake).await
+        });
+        tokio::task::yield_now().await;
+        bump(&wake_tx);
+        assert!(task.await.unwrap());
+        assert!(start.elapsed() < BOOT_WATCH_DELAY);
+    }
+
+    #[tokio::test]
+    async fn watcher_sends_status_before_examine_and_ignores_status_failure() {
+        use crate::test_support::fake_imap::{Action, Script as ImapScript};
+        // Success path in watch_session: STATUS before EXAMINE emits FolderStatus.
+        let (session, handle) = ImapScript::new()
+            .on_command(|tag, cmd| {
+                if cmd.starts_with("STATUS ") {
+                    Action::Reply(format!(
+                        "* STATUS INBOX (MESSAGES 12 UNSEEN 4)\r\n{tag} OK status\r\n"
+                    ))
+                } else if cmd.starts_with("EXAMINE ") {
+                    Action::Reply(format!(
+                        "* 12 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* OK [UIDNEXT 13] next\r\n{tag} OK [READ-ONLY] done\r\n"
+                    ))
+                } else if cmd.starts_with("UID FETCH ") {
+                    Action::Reply(format!("{tag} OK fetch\r\n"))
+                } else {
+                    Action::Default
+                }
+            })
+            .spawn()
+            .await;
+        let (stop, mut cancel) = watch::channel(false);
+        let (_wake_tx, mut wake) = watch::channel(0u64);
+        let mut learner = IdleLearner::default();
+        let (mut last_seen, mut validity, mut attempt) = (None, None, 0u32);
+        let mut statuses = Vec::new();
+        let mut on_state = |s: WatchState| {
+            if matches!(s, WatchState::Idle) {
+                let _ = stop.send(true);
+            }
+        };
+        let mut on_folder_status = |st: crate::model::FolderStatus| statuses.push(st);
+        let result = watch_session(
+            session,
+            SessionLoop {
+                last_seen: &mut last_seen,
+                validity: &mut validity,
+                attempt: &mut attempt,
+                cancel: &mut cancel,
+                wake: &mut wake,
+                learner: &mut learner,
+                timing: FAST,
+                triage: &NoTriage,
+                retries: &mut 0,
+                on_new: &mut |_| {},
+                on_state: &mut on_state,
+                on_folder_status: &mut on_folder_status,
+            },
+        )
+        .await;
+        assert!(result.is_ok(), "{result:?}");
+        let commands = handle.await.unwrap();
+        let status_pos = commands
+            .iter()
+            .position(|c| c.starts_with("STATUS "))
+            .unwrap();
+        let examine_pos = commands
+            .iter()
+            .position(|c| c.starts_with("EXAMINE "))
+            .unwrap();
+        assert!(status_pos < examine_pos, "{commands:?}");
+        assert_eq!(
+            statuses,
+            vec![crate::model::FolderStatus {
+                path: INBOX.to_string(),
+                unseen: 4,
+                total: 12,
+            }]
+        );
+
+        // Failure path in check_once: STATUS NO does not stop EXAMINE.
+        let (session, handle) = ImapScript::new()
+            .on_command(|tag, cmd| {
+                if cmd.starts_with("STATUS ") {
+                    Action::Reply(format!("{tag} NO status failed\r\n"))
+                } else if cmd.starts_with("EXAMINE ") {
+                    Action::Reply(format!(
+                        "* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* OK [UIDNEXT 2] next\r\n{tag} OK [READ-ONLY] done\r\n"
+                    ))
+                } else if cmd.starts_with("UID FETCH ") {
+                    Action::Reply(format!("{tag} OK fetch\r\n"))
+                } else {
+                    Action::Default
+                }
+            })
+            .spawn()
+            .await;
+        let (mut last_seen, mut validity) = (None, None);
+        let mut statuses = Vec::new();
+        let result = check_once(
+            session,
+            &mut last_seen,
+            &mut validity,
+            FAST,
+            &NoTriage,
+            &mut 0,
+            &mut |_| {},
+            &mut |st| statuses.push(st),
+        )
+        .await;
+        assert!(result.is_ok(), "{result:?}");
+        let commands = handle.await.unwrap();
+        assert!(commands.iter().any(|c| c.starts_with("EXAMINE ")));
+        assert!(statuses.is_empty());
     }
 }

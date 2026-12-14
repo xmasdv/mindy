@@ -219,6 +219,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 |---|---|---|
 | `mail:new` | `{accountId}` | New INBOX messages arrived (UID above the last one seen); the interface refreshes the list, which carries the new rows |
 | `mail:changed` | `{accountId, folder}` | The INBOX changed (new mail, flags, expunge); the UI refreshes badges and the list when it shows that INBOX or the unified view |
+| `mail:folder-status` | `{accountId, status}` | Best-effort `STATUS INBOX (MESSAGES UNSEEN)` emitted by a watcher right before `EXAMINE`; updates unread badges without extra command sessions |
 | `shell:open-message` | `{kind: "message", accountId, folder, uidValidity, uid}` or `{kind: "folder", accountId, folder}` | A notification was clicked: a message (its ref flattened) or a grouped notice (the folder only) |
 | `shell:toast-action` | `{action, accountId, folder, uidValidity, uid}` | The toast's Reply button (Flag and Delete run in the backend and fail through `shell:toast-error`) |
 | `shell:quit-requested` | none | Tray Quit: refuse and notify while a send is owned, otherwise call `quit_app`; there is no automatic retry or forced exit |
@@ -230,7 +231,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 
 ## Background watchers (IMAP IDLE)
 
-- One tokio task per account (`watch::Watchers`), started at app start and when an account is added, stopped when it is removed (a `watch` channel signals cancellation; an account missing from state also ends the task).
+- One tokio task per account (`watch::Watchers`), started at app start (deferred by `BOOT_WATCH_DELAY`, 2 s, so interactive INBOX sync runs first) and immediately when an account is added, stopped when it is removed (a `watch` channel signals cancellation; an account missing from state also ends the task).
 - Each watcher opens its **own** IMAP connection (`AppState::connect`), never the shared command session, EXAMINEs INBOX and IDLEs. No lock is held while waiting.
 - **Automatic mode (default).** IDLE is re-issued (DONE + IDLE, then a fetch) every 10 minutes. `IdleLearner` learns per account when the server or a middlebox closes idle connections: when the connection is closed during IDLE at a consistent elapsed time (two drops within 30 % of each other), the renew interval becomes 75 % of the shorter one (min 20 s, max 10 min), so IDLE is renewed before the drop. Learning restarts after an hour of healthy renewals. A closed IDLE reconnects quietly: it is logged only every third drop in a row and when the learned interval changes, and `watcher:status` reports an error only when a reconnect fails. A server without IDLE is polled every minute with NOOP.
 - **Interval mode.** The per-account setting `checkMinutes` (`Account.check_minutes`, `accounts.json`, user-entered; 1, 3, 5 or 10, absent = automatic) makes the watcher hold no connection: connect, EXAMINE INBOX (same UIDVALIDITY handling), fetch above `last_seen`, notify, LOGOUT, sleep. `set_check_interval(accountId, minutes | null)` validates and saves it (`AppState::set_check_minutes`), then restarts that account's watcher (`Watchers::start` cancels the previous task).

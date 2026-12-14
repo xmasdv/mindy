@@ -36,6 +36,7 @@ export type {
   FolderRole,
   FolderSnapshot,
   FolderStatus,
+  FolderStatusEvent,
   ForwardAttachments,
   GeneralSettings,
   Identity,

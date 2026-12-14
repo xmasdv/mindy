@@ -33,7 +33,7 @@ use crate::shell::{GeneralView, OpenTarget};
 use crate::signature_images::{ImageFailure, ImageFailureKind, ImageReplacement, LocalImage};
 use crate::signatures::{OptimizeSummary, Signature, SignatureImageFailure, Signatures};
 use crate::unified::{Criterion, UnifiedFailure, UnifiedMessage, UnifiedPage};
-use crate::watch::{ChangedEvent, NewMailEvent, StatusEvent, WatcherState};
+use crate::watch::{ChangedEvent, FolderStatusEvent, NewMailEvent, StatusEvent, WatcherState};
 
 const HEADER: &str = "\
 // This file is generated from the Rust IPC types by `src-tauri/src/ts_bindings.rs`.
@@ -127,6 +127,7 @@ fn render() -> String {
         export::<ChangedEvent>(&cfg),
         export::<WatcherState>(&cfg),
         export::<StatusEvent>(&cfg),
+        export::<FolderStatusEvent>(&cfg),
     ];
     format!("{HEADER}\n{}\n", decls.join("\n"))
 }
