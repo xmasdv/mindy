@@ -380,7 +380,6 @@ mod tests {
                 "EXAMINE \"INBOX\"",
                 "UID FETCH 7 (FLAGS INTERNALDATE RFC822.SIZE)",
                 "UID FETCH 7 (BODY.PEEK[])",
-                "CAPABILITY",
                 "SELECT \"INBOX\"",
                 "UID STORE 7 +FLAGS.SILENT (\\Deleted)",
                 "UID EXPUNGE 7",
