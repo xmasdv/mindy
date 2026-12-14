@@ -2,6 +2,7 @@
 
 use std::future::Future;
 
+use crate::imap::{Capabilities, read_capabilities};
 use async_imap::{Client, Session};
 use tokio::io::{
     AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf,
@@ -242,6 +243,19 @@ impl Script {
     {
         let (session, handle) = self.spawn().await;
         let (result, session) = f(session).await;
+        (result, finish(session, handle).await)
+    }
+
+    /// [`run`](Self::run) for a session opened the way the app opens one: the
+    /// capabilities are read once, right after LOGIN, and handed to `f` with it.
+    pub async fn run_connected<T, F, Fut>(self, f: F) -> (T, Vec<String>)
+    where
+        F: FnOnce(Session<DuplexStream>, Capabilities) -> Fut,
+        Fut: Future<Output = (T, Session<DuplexStream>)>,
+    {
+        let (mut session, handle) = self.spawn().await;
+        let caps = read_capabilities(&mut session).await.unwrap();
+        let (result, session) = f(session, caps).await;
         (result, finish(session, handle).await)
     }
 }

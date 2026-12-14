@@ -60,7 +60,7 @@ pub async fn apply_rule_now(
     let lock = store.account_lock(&rule.account_id);
     let mapping = state.account(&rule.account_id).await?.special_folders;
     state
-        .with_session_once(&rule.account_id, |s| {
+        .with_session_once(&rule.account_id, |s, caps| {
             let rule = rule.clone();
             let (lock, mapping) = (lock.clone(), mapping.clone());
             Box::pin(async move {
@@ -69,7 +69,7 @@ pub async fn apply_rule_now(
                     lock: &lock,
                     mapping: &mapping,
                 };
-                crate::rules::apply_now(s, &env, &rule).await
+                crate::rules::apply_now(s, caps, &env, &rule).await
             })
         })
         .await

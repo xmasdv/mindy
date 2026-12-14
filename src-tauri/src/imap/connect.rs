@@ -4,7 +4,7 @@ use async_imap::{Authenticator, Client};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 
-use super::{Credential, ImapSession};
+use super::{Capabilities, Credential, ImapSession, read_capabilities};
 use crate::error::{AppError, AppResult, NetCause, invalid};
 use crate::model::{Account, Security};
 
@@ -68,8 +68,13 @@ fn enable_keepalive(tcp: &TcpStream) {
     let _ = socket2::SockRef::from(tcp).set_tcp_keepalive(&keepalive);
 }
 
-/// Opens an authenticated IMAP session for an account.
-pub async fn connect(account: &Account, credential: &Credential) -> AppResult<ImapSession> {
+/// Opens an authenticated IMAP session for an account, with the server's
+/// capabilities read once here, right after sign-in. Whoever keeps the session
+/// keeps these with it; a reconnect runs this again and reads them again.
+pub async fn connect(
+    account: &Account,
+    credential: &Credential,
+) -> AppResult<(ImapSession, Capabilities)> {
     let host = account.imap.host.as_str();
     let tcp = tokio::time::timeout(
         std::time::Duration::from_secs(20),
@@ -98,7 +103,9 @@ pub async fn connect(account: &Account, credential: &Credential) -> AppResult<Im
         client.read_response().await?.ok_or_else(AppError::closed)?;
     }
 
-    authenticate(client, &account.username, credential).await
+    let mut session = authenticate(client, &account.username, credential).await?;
+    let caps = read_capabilities(&mut session).await?;
+    Ok((session, caps))
 }
 
 /// Signs in on an already-upgraded IMAP client using password `LOGIN` or

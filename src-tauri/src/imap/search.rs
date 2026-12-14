@@ -6,6 +6,7 @@ use async_imap::types::Fetch;
 use futures::TryStreamExt;
 use std::cmp::Reverse;
 
+use super::capabilities::Capabilities;
 use super::folders::list_folders_mapped;
 use super::listing::{Judge, SUMMARY_ITEMS, Verdict};
 use super::preview_fetch::attach_previews;
@@ -210,12 +211,13 @@ pub(super) fn keep_newest(
 /// Returns the number of matches, the newest `limit` of them, and whether the whole folder was scanned.
 pub async fn search_flag<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &str,
     keyword: &str,
     limit: usize,
     judge: &Judge,
 ) -> AppResult<CriteriaHits> {
-    let verdict = Verdict::resolve(session, folder, judge).await?;
+    let verdict = Verdict::resolve(session, caps, folder, judge).await?;
     search_criteria(session, folder, keyword, limit, &verdict).await
 }
 
@@ -260,6 +262,7 @@ async fn search_criteria<S: Stream>(
 /// second element (its typed error) so the other folders still count.
 pub async fn search_account<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     account_id: &str,
     scope: crate::search::SearchScope,
     criteria: &str,
@@ -268,7 +271,9 @@ pub async fn search_account<S: Stream>(
 ) -> AppResult<(Vec<crate::search::FolderHits>, Vec<AppError>)> {
     let folders = match scope {
         crate::search::SearchScope::Inboxes => Vec::new(),
-        crate::search::SearchScope::All => list_folders_mapped(session, &judge.mapping).await?,
+        crate::search::SearchScope::All => {
+            list_folders_mapped(session, caps, &judge.mapping).await?
+        }
     };
     let mut hits = Vec::new();
     let mut errors = Vec::new();
@@ -295,13 +300,14 @@ pub async fn search_account<S: Stream>(
 /// Searches the folder on the server and returns the newest matches.
 pub async fn search<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &str,
     query: &str,
     limit: usize,
     judge: &Judge,
 ) -> AppResult<MessagePage> {
     let mailbox = session.examine(folder).await?;
-    let verdict = Verdict::resolve(session, folder, judge).await?;
+    let verdict = Verdict::resolve(session, caps, folder, judge).await?;
     let criteria = format!("CHARSET UTF-8 TEXT {}", quote(query));
     let outcome = bounded_uid_search(session, mailbox.exists, &criteria, limit).await?;
     let mut messages = Vec::new();
@@ -596,9 +602,17 @@ mod tests {
             });
 
             let mut session = Client::new(client).login("user", "pass").await.unwrap();
-            let page = search(&mut session, "INBOX", "hi", limit, &Judge::default())
-                .await
-                .unwrap();
+            // INBOX never needs a folder lookup, so no capability is consulted here.
+            let page = search(
+                &mut session,
+                &crate::imap::Capabilities::default(),
+                "INBOX",
+                "hi",
+                limit,
+                &Judge::default(),
+            )
+            .await
+            .unwrap();
             drop(session);
             server.await.unwrap();
             page

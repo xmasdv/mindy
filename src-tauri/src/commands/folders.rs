@@ -24,9 +24,9 @@ pub async fn list_folders(
 ) -> AppResult<Vec<Folder>> {
     let mapping = state.account(&account_id).await?.special_folders;
     let folders = state
-        .with_session(&account_id, |s| {
+        .with_session(&account_id, |s, caps| {
             let mapping = mapping.clone();
-            Box::pin(async move { imap::list_folders_mapped(s, &mapping).await })
+            Box::pin(async move { imap::list_folders_mapped(s, caps, &mapping).await })
         })
         .await?;
     // What reading a message later judges its folder by (Junk or not).
@@ -43,7 +43,7 @@ pub async fn get_special_folders(
 ) -> AppResult<SpecialFoldersInfo> {
     let mapping = state.account(&account_id).await?.special_folders;
     let folders = state
-        .with_session(&account_id, |s| Box::pin(imap::list_folders(s)))
+        .with_session(&account_id, |s, caps| Box::pin(imap::list_folders(s, caps)))
         .await?;
     let mut detected = SpecialFolders::default();
     for role in SpecialRole::MAPPABLE {
@@ -65,7 +65,7 @@ pub async fn set_special_folders(
     mapping.ensure_distinct()?;
     if !mapping.is_empty() {
         let folders = state
-            .with_session(&account_id, |s| Box::pin(imap::list_folders(s)))
+            .with_session(&account_id, |s, caps| Box::pin(imap::list_folders(s, caps)))
             .await?;
         for role in SpecialRole::MAPPABLE {
             if let Some(path) = mapping.get(role)
@@ -91,11 +91,12 @@ pub async fn create_folder(
 ) -> AppResult<()> {
     let mapping = state.account(&account_id).await?.special_folders;
     let result = state
-        .with_session_once(&account_id, |s| {
+        .with_session_once(&account_id, |s, caps| {
             let (name, mapping) = (name.clone(), mapping.clone());
             Box::pin(async move {
                 imap::mutate_folder(
                     s,
+                    caps,
                     crate::folder_management::Mutation::Create(&name),
                     &mapping,
                 )
@@ -117,11 +118,12 @@ pub async fn rename_folder(
 ) -> AppResult<()> {
     let mapping = state.account(&account_id).await?.special_folders;
     let result = state
-        .with_session_once(&account_id, |s| {
+        .with_session_once(&account_id, |s, caps| {
             let (folder, name, mapping) = (folder.clone(), name.clone(), mapping.clone());
             Box::pin(async move {
                 imap::mutate_folder(
                     s,
+                    caps,
                     crate::folder_management::Mutation::Rename(&folder, &name),
                     &mapping,
                 )
@@ -142,11 +144,12 @@ pub async fn delete_folder(
 ) -> AppResult<()> {
     let mapping = state.account(&account_id).await?.special_folders;
     let result = state
-        .with_session_once(&account_id, |s| {
+        .with_session_once(&account_id, |s, caps| {
             let (folder, mapping) = (folder.clone(), mapping.clone());
             Box::pin(async move {
                 imap::mutate_folder(
                     s,
+                    caps,
                     crate::folder_management::Mutation::Delete(&folder),
                     &mapping,
                 )
@@ -168,11 +171,11 @@ pub async fn move_folder(
 ) -> AppResult<()> {
     let mapping = state.account(&account_id).await?.special_folders;
     let result = state
-        .with_session_once(&account_id, |s| {
+        .with_session_once(&account_id, |s, caps| {
             let (folder, parent, mapping) = (folder.clone(), parent.clone(), mapping.clone());
-            Box::pin(
-                async move { imap::move_folder(s, &folder, parent.as_deref(), &mapping).await },
-            )
+            Box::pin(async move {
+                imap::move_folder(s, caps, &folder, parent.as_deref(), &mapping).await
+            })
         })
         .await;
     // Folders were created, renamed or removed: the roles are read again.
@@ -189,7 +192,7 @@ pub async fn folder_snapshot(
     folder: String,
 ) -> AppResult<FolderSnapshot> {
     state
-        .with_session(&account_id, |s| {
+        .with_session(&account_id, |s, _| {
             let folder = folder.clone();
             Box::pin(async move { imap::folder_snapshot(s, &folder).await })
         })
@@ -208,9 +211,9 @@ pub async fn empty_folder(
 ) -> AppResult<u32> {
     let mapping = state.account(&folder.account_id).await?.special_folders;
     state
-        .with_session_once_for(&folder.account_id, BULK_TIMEOUT, |s| {
+        .with_session_once_for(&folder.account_id, BULK_TIMEOUT, |s, caps| {
             let (folder, mapping) = (folder.clone(), mapping.clone());
-            Box::pin(async move { imap::empty_folder(s, &folder, max_uid, &mapping).await })
+            Box::pin(async move { imap::empty_folder(s, caps, &folder, max_uid, &mapping).await })
         })
         .await
 }
@@ -224,7 +227,7 @@ pub async fn mark_folder_read(
     folder: String,
 ) -> AppResult<u32> {
     state
-        .with_session_for(&account_id, BULK_TIMEOUT, |s| {
+        .with_session_for(&account_id, BULK_TIMEOUT, |s, _| {
             let folder = folder.clone();
             Box::pin(async move { imap::mark_folder_read(s, &folder).await })
         })
@@ -239,7 +242,7 @@ pub async fn folder_status(
     folders: Vec<String>,
 ) -> AppResult<Vec<FolderStatus>> {
     state
-        .with_background_session(&account_id, |s| {
+        .with_background_session(&account_id, |s, _| {
             let folders = folders.clone();
             Box::pin(async move { imap::folder_status(s, &folders).await })
         })
