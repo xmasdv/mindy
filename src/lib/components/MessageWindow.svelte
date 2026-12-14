@@ -1,0 +1,759 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { api } from "#lib/api";
+  import { chipKeyOpens } from "#lib/attachment-open";
+  import { displayAttachmentName } from "#lib/attachment-risk";
+  import { OPEN_PROGRESS_BYTES } from "#lib/attachment-open";
+  import { errorKind, userMessage } from "#lib/errors";
+  import { addressLabel, folderLabel, formatAddress, formatFullDate, formatSize } from "#lib/format";
+  import { t, tp } from "#lib/i18n";
+  import { printDocument, printMessage } from "#lib/message-actions";
+  import { notifyMailChanged } from "#lib/message-windows";
+  import { moveGroups } from "#lib/move-targets";
+  import { avatarHue, initials } from "#lib/reader-avatar";
+  import { canOfferImages, spamActions } from "#lib/spam";
+  import { mail } from "#lib/store.svelte";
+  import { theme } from "#lib/theme.svelte";
+  import { toasts } from "#lib/toast.svelte";
+  import { refOf, type Address, type AttachmentInfo, type MessageDetail, type MessageRef } from "#lib/types";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
+  import Icon from "./Icon.svelte";
+  import Menu, { type MenuItem } from "./Menu.svelte";
+  import MessageFrame from "./MessageFrame.svelte";
+  import SenderAvatar from "./SenderAvatar.svelte";
+  import SpecialFoldersDialog from "./SpecialFoldersDialog.svelte";
+
+  interface Props {
+    ref: MessageRef;
+    onclose: () => void;
+  }
+  let { ref, onclose }: Props = $props();
+
+  let detail = $state<MessageDetail | null>(null);
+  let loading = $state(true);
+  let error = $state<string | null>(null);
+  let flagged = $state(false);
+  let seen = $state(true);
+  let showAllRecipients = $state(false);
+  let showOriginal = $state(false);
+  let showOriginalColours = $state(false);
+  let loadingImages = $state(false);
+  let actionBusy = $state(false);
+  let saving = $state<number | null>(null);
+  let menu = $state<{ x: number; y: number; label: string; items: MenuItem[]; live?: boolean } | null>(null);
+  let chipMenu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  let confirmPermanent = $state(false);
+  let specialRetry = $state<"archive" | "trash" | null>(null);
+
+  const NARROW_BAR = 520;
+  let barWidth = $state(0);
+  const narrowBar = $derived(barWidth > 0 && barWidth < NARROW_BAR);
+
+  const openRole = $derived(mail.folderRole(ref.accountId, ref.folder));
+  const folderName = $derived.by(() => {
+    const f = (mail.accounts.folders[ref.accountId] ?? []).find((x) => x.path === ref.folder);
+    return f ? folderLabel(f) : ref.folder;
+  });
+
+  const headFrom = $derived(detail?.from[0]);
+  const imagesBlocked = $derived(detail?.remoteImages === "blocked");
+  const imagesOffered = $derived(canOfferImages(openRole));
+  const spam = $derived(spamActions([openRole]));
+  const junkImages = $derived(openRole === "junk" && detail?.remoteImages === "shown");
+  const senderEmail = $derived(detail?.from[0]?.email ?? "");
+  const showDarkMailToggle = $derived(
+    theme.resolved.scheme === "dark" && theme.darkMessages && !!detail?.html.trim() && !showOriginal && !junkImages,
+  );
+  const mailUsesLightSheet = $derived(showOriginal || showOriginalColours || !theme.darkMessages);
+
+  const moveTargets = $derived.by((): MenuItem[] => {
+    const groups = moveGroups(mail.accounts.items, mail.accounts.folders, { accountId: ref.accountId, folder: ref.folder });
+    if (!groups.length) return [{ label: t("common.loadingFolders"), disabled: true, run: () => {} }];
+    return groups.flatMap((g): MenuItem[] => [
+      ...(groups.length > 1 ? [{ label: g.account, heading: true, run: () => {} }] : []),
+      ...g.targets.map((target) => ({
+        label: target.label,
+        icon: "folder" as const,
+        run: () => void moveTo(target.accountId, target.path),
+      })),
+    ]);
+  });
+
+  async function loadMessage(allowRemoteImages = false) {
+    loading = !detail;
+    error = null;
+    try {
+      const fetched = await api.getMessage(ref, allowRemoteImages);
+      detail = fetched;
+      seen = true;
+      document.title = fetched.subject ? `${fetched.subject} — Mindy` : "Mindy";
+      void notifyMailChanged(ref.accountId, ref.folder);
+    } catch (e) {
+      if (allowRemoteImages) {
+        toasts.error(t("mail.reader.loadImagesFailed", { reason: userMessage(e) }));
+      } else {
+        error = userMessage(e);
+      }
+    } finally {
+      loading = false;
+    }
+  }
+
+  onMount(() => {
+    void (async () => {
+      await mail.loadAccounts();
+      void mail.loadFolders(ref.accountId);
+      await loadMessage(false);
+    })();
+  });
+
+  async function loadImages(always: boolean) {
+    loadingImages = true;
+    try {
+      if (always && senderEmail) {
+        await api.trustSender(senderEmail);
+        await loadMessage(true);
+        toasts.success(t("mail.reader.trusted", { email: senderEmail }));
+      } else {
+        await loadMessage(true);
+      }
+    } catch (e) {
+      toasts.error(t("mail.reader.trustFailed", { reason: userMessage(e) }));
+    } finally {
+      loadingImages = false;
+    }
+  }
+
+  function startComposeWindow() {
+    void api.openComposeWindow(ref.accountId).catch((e) => toasts.error(userMessage(e)));
+  }
+
+  async function setSeen(value: boolean) {
+    if (actionBusy) return;
+    actionBusy = true;
+    try {
+      await api.setFlag([ref], "seen", value);
+      seen = value;
+      await notifyMailChanged(ref.accountId, ref.folder);
+    } catch (e) {
+      toasts.error(t(value ? "mail.actions.markReadFailed" : "mail.actions.markUnreadFailed", { reason: userMessage(e) }));
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  async function toggleFlag() {
+    if (actionBusy) return;
+    actionBusy = true;
+    const next = !flagged;
+    try {
+      await api.setFlag([ref], "flagged", next);
+      flagged = next;
+      await notifyMailChanged(ref.accountId, ref.folder);
+    } catch (e) {
+      toasts.error(t(next ? "mail.actions.flagFailed" : "mail.actions.unflagFailed", { reason: userMessage(e) }));
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  async function archiveMessage() {
+    if (actionBusy) return;
+    const folders = mail.accounts.folders[ref.accountId] ?? (await mail.loadFolders(ref.accountId));
+    const archiveFolder = folders.find((f) => f.role === "archive");
+    if (!archiveFolder) {
+      specialRetry = "archive";
+      mail.openSpecialFolders(ref.accountId, "archive");
+      return;
+    }
+    await moveTo(ref.accountId, archiveFolder.path);
+  }
+
+  async function moveTo(targetAccountId: string, targetFolder: string) {
+    if (actionBusy) return;
+    actionBusy = true;
+    try {
+      if (targetAccountId === ref.accountId) {
+        await api.moveMessages([ref], targetFolder);
+      } else {
+        await api.moveAcrossAccounts([ref], targetAccountId, targetFolder);
+      }
+      await notifyMailChanged(ref.accountId, ref.folder);
+      await notifyMailChanged(targetAccountId, targetFolder);
+      onclose();
+    } catch (e) {
+      toasts.error(userMessage(e));
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  async function deleteMessage(allowPermanent = false) {
+    if (actionBusy) return;
+    actionBusy = true;
+    try {
+      await api.deleteMessages([ref], allowPermanent);
+      await notifyMailChanged(ref.accountId, ref.folder);
+      onclose();
+    } catch (e) {
+      if (errorKind(e) === "confirm_permanent_delete") {
+        confirmPermanent = true;
+      } else if (errorKind(e) === "special_folder_missing") {
+        specialRetry = "trash";
+        mail.openSpecialFolders(ref.accountId, "trash");
+      } else {
+        toasts.error(userMessage(e));
+      }
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  async function reportSpam(isSpam: boolean) {
+    if (actionBusy) return;
+    actionBusy = true;
+    try {
+      await api.reportSpam([ref], isSpam);
+      await notifyMailChanged(ref.accountId, ref.folder);
+      onclose();
+    } catch (e) {
+      if (errorKind(e) === "special_folder_missing") {
+        mail.openSpecialFolders(ref.accountId, "junk");
+      } else {
+        toasts.error(userMessage(e));
+      }
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  function openMenu(event: MouseEvent, label: string, items: MenuItem[]) {
+    const r = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = { x: r.left, y: r.bottom + 4, label, items };
+  }
+
+  function openMoveMenu(event: MouseEvent) {
+    mail.loadMissingFolders();
+    const r = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = { x: r.left, y: r.bottom + 4, label: t("reader.moveToFolder"), items: [], live: true };
+  }
+
+  const markItems = $derived.by((): MenuItem[] => [
+    seen
+      ? { label: t("common.markAsUnread"), icon: "mail", run: () => void setSeen(false) }
+      : { label: t("messageList.menu.markRead"), icon: "check", run: () => void setSeen(true) },
+    { label: flagged ? t("reader.unflag") : t("reader.flag"), icon: "star", run: () => void toggleFlag() },
+  ]);
+
+  const foldedItems = $derived.by((): MenuItem[] =>
+    narrowBar
+      ? [
+          { label: t("compose.title.replyAll"), icon: "replyAll", disabled: !detail, run: startComposeWindow },
+          { label: t("compose.title.forward"), icon: "forward", disabled: !detail, run: startComposeWindow },
+          { label: t("common.archive"), icon: "archive", disabled: !detail || actionBusy, run: () => void archiveMessage() },
+        ]
+      : [],
+  );
+
+  const moreItems = $derived.by((): MenuItem[] => [
+    ...foldedItems,
+    ...(spam.spam ? [{ label: t("reader.reportSpam"), icon: "junk" as const, disabled: !detail || actionBusy, run: () => void reportSpam(true) }] : []),
+    ...(spam.notSpam ? [{ label: t("common.notSpam"), icon: "junk" as const, disabled: !detail || actionBusy, run: () => void reportSpam(false) }] : []),
+    { label: t("reader.printPdf"), icon: "download", disabled: !detail || actionBusy, separator: foldedItems.length > 0, run: () => void messageAction("print") },
+    { label: t("reader.exportEml"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("export") },
+    { label: showOriginal ? t("reader.showFormatted") : t("reader.showOriginal"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
+  ]);
+
+  async function openAtt(a: AttachmentInfo) {
+    if (!detail) return;
+    const progress = a.size >= OPEN_PROGRESS_BYTES ? toasts.show("info", t("mail.reader.attachmentPreparing"), 60000) : null;
+    try {
+      await api.openAttachment(refOf(detail), a.index);
+    } catch (e) {
+      toasts.error(t("mail.reader.attachmentOpenFailed", { reason: userMessage(e) }));
+    } finally {
+      if (progress !== null) toasts.dismiss(progress);
+    }
+  }
+
+  async function saveAtt(a: AttachmentInfo) {
+    if (!detail) return;
+    saving = a.index;
+    try {
+      const path = await api.saveAttachment(refOf(detail), a.index);
+      if (path) toasts.success(t("mail.reader.attachmentSaved", { path }));
+    } catch (e) {
+      toasts.error(t("mail.reader.attachmentSaveFailed", { reason: userMessage(e) }));
+    } finally {
+      saving = null;
+    }
+  }
+
+  function showChipMenu(event: MouseEvent, a: AttachmentInfo) {
+    event.preventDefault();
+    chipMenu = {
+      x: event.clientX,
+      y: event.clientY,
+      items: [
+        { label: t("common.open"), icon: "paperclip", run: () => void openAtt(a) },
+        { label: t("common.saveEllipsis"), icon: "download", run: () => void saveAtt(a) },
+      ],
+    };
+  }
+
+  async function messageAction(action: "print" | "export") {
+    if (!detail || actionBusy) return;
+    const msgRef = refOf(detail);
+    actionBusy = true;
+    try {
+      if (action === "print") await printMessage(msgRef, api.getPrintMessage, printDocument);
+      else {
+        const path = await api.exportMessage(msgRef);
+        if (path) toasts.success(t("mail.reader.attachmentSaved", { path }));
+      }
+    } catch (e) {
+      toasts.error(t(action === "print" ? "reader.printFailed" : "reader.exportFailed", { reason: userMessage(e) }));
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  function people(list: Address[]) {
+    return list.map(formatAddress).join(", ");
+  }
+</script>
+
+<section class="reader" aria-label={t("reader.section")}>
+  <div class="toolbar" role="toolbar" aria-label={t("reader.toolbar")} data-tauri-drag-region bind:clientWidth={barWidth}>
+    <button class="tb" type="button" title={t("reader.replyTitle")} disabled={!detail} onclick={startComposeWindow}><Icon name="reply" size={17} /><span class="lbl">{t("compose.title.reply")}</span></button>
+    {#if !narrowBar}
+      <button class="tb" type="button" title={t("reader.replyAllTitle")} disabled={!detail} onclick={startComposeWindow}><Icon name="replyAll" size={17} /><span class="lbl">{t("compose.title.replyAll")}</span></button>
+      <button class="tb" type="button" title={t("reader.forwardTitle")} disabled={!detail} onclick={startComposeWindow}><Icon name="forward" size={17} /><span class="lbl">{t("compose.title.forward")}</span></button>
+    {/if}
+    <span class="sep" aria-hidden="true"></span>
+    <button type="button" title={t("reader.mark")} class={["tb", flagged && "active"]} aria-haspopup="menu" disabled={!detail || actionBusy} onclick={(e) => openMenu(e, t("reader.mark"), markItems)}><Icon name="star" size={17} filled={flagged} /><span class="lbl">{t("reader.mark")}</span></button>
+    {#if !narrowBar}
+      <button class="tb" type="button" title={t("common.archive")} disabled={!detail || actionBusy} onclick={() => void archiveMessage()}><Icon name="archive" size={17} /><span class="lbl">{t("common.archive")}</span></button>
+    {/if}
+    <button class="tb" type="button" title={t("reader.moveToFolder")} aria-haspopup="menu" disabled={!detail || actionBusy || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{t("common.move")}</span></button>
+    <button class="tb danger" type="button" title={t("common.deleteShortcut")} disabled={!detail || actionBusy} onclick={() => void deleteMessage(false)}><Icon name="trash" size={17} /><span class="lbl">{t("common.delete")}</span></button>
+    {#if showDarkMailToggle}
+      <button class={["tb", showOriginalColours && "active"]} type="button" title={t("reader.originalColours")} aria-label={t("reader.originalColours")} aria-pressed={showOriginalColours} onclick={() => (showOriginalColours = !showOriginalColours)}><Icon name="sun" size={17} /></button>
+    {/if}
+    <button class="tb" type="button" title={t("common.moreActions")} aria-label={t("common.moreActions")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, t("common.moreActions"), moreItems)}><Icon name="more" size={17} /></button>
+    <span class="grow" data-tauri-drag-region></span>
+  </div>
+
+  <div class="scroll">
+    {#if error && !loading}
+      <div class="error" role="alert">
+        <Icon name="alert" size={22} />
+        <p class="title">{t("reader.openErrorTitle")}</p>
+        <p class="detail">{error}</p>
+        <button class="btn" type="button" onclick={() => void loadMessage(false)}>{t("reader.tryAgain")}</button>
+      </div>
+    {:else if detail || loading}
+      <article>
+        {#if detail}
+          <h2 class="subject">{detail.subject || t("message.noSubject")}</h2>
+          <div class="meta">
+            <div class="from-row">
+              <SenderAvatar email={headFrom?.email ?? ""} verified={false} label={initials(headFrom)} background="hsl({avatarHue(headFrom)} 45% 42%)" size={40} />
+              <div class="who">
+                <div class="from-line">
+                  <span class="from-name">{addressLabel(headFrom) || t("common.unknownSender")}</span>
+                  {#if headFrom?.name}<span class="from-email">&lt;{headFrom.email}&gt;</span>{/if}
+                </div>
+                <dl class={["recipients", showAllRecipients && "all"]}>
+                  {#if detail.to.length}<dt>{t("reader.to")}</dt><dd>{people(detail.to)}</dd>{/if}
+                  {#if detail.cc.length}<dt>Cc</dt><dd>{people(detail.cc)}</dd>{/if}
+                  {#if detail.replyTo.length}<dt>{t("reader.replyTo")}</dt><dd>{people(detail.replyTo)}</dd>{/if}
+                </dl>
+                {#if detail.to.length + detail.cc.length > 2}
+                  <button class="toggle" type="button" onclick={() => (showAllRecipients = !showAllRecipients)}>
+                    {showAllRecipients ? t("common.showLess") : t("reader.showAllRecipients")}
+                  </button>
+                {/if}
+              </div>
+              <div class="when">
+                {#if folderName}<span class="badge">{folderName}</span>{/if}
+                <time class="date num" datetime={detail.date ?? undefined}>{formatFullDate(detail.date ?? null)}</time>
+              </div>
+            </div>
+          </div>
+        {/if}
+
+        {#if !detail}
+          <div class="loading" aria-busy="true" aria-label={t("reader.loading")}>
+            {#each [92, 85, 96, 70, 40] as w, i (i)}<span class="skeleton" style:width="{w}%"></span>{/each}
+          </div>
+        {:else}
+          {#if detail.attachments.length}
+            <ul class="attachments" aria-label={t("common.attachments")}>
+              {#each detail.attachments as a (a.index)}
+                <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- the attachment chip is a focusable group so Enter/Space open it and Shift+F10 shows its menu -->
+                <li
+                  role="group"
+                  aria-label={a.filename}
+                  tabindex="0"
+                  title={t("reader.attachmentHint")}
+                  ondblclick={() => void openAtt(a)}
+                  onkeydown={(e) => { if (chipKeyOpens(e)) { e.preventDefault(); void openAtt(a); } }}
+                  oncontextmenu={(e) => showChipMenu(e, a)}
+                >
+                  <Icon name="paperclip" size={14} />
+                  <span class="att-name" title={displayAttachmentName(a.filename)}>{displayAttachmentName(a.filename) || t("reader.attachmentFallback")}</span>
+                  <span class="att-size num">{formatSize(a.size)}</span>
+                  <button class="icon-btn small" type="button" aria-label={t("reader.openAttachment", { name: a.filename })} title={t("common.open")} onclick={() => void openAtt(a)}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
+                  </button>
+                  <button class="icon-btn small" type="button" aria-label={t("reader.saveAttachment", { name: a.filename })} title={t("common.saveEllipsis")} disabled={saving === a.index} onclick={() => void saveAtt(a)}>
+                    {#if saving === a.index}<span class="spinner"></span>{:else}<Icon name="download" size={14} />{/if}
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+
+          {#if chipMenu}
+            <Menu x={chipMenu.x} y={chipMenu.y} items={chipMenu.items} label={t("reader.attachmentActions")} onclose={() => (chipMenu = null)} />
+          {/if}
+
+          {#if imagesBlocked}
+            <div class="notice" role="status">
+              <Icon name="imageOff" size={14} />
+              {#if imagesOffered}
+                <span class="notice-text">{t("reader.imagesBlocked")}</span>
+                <button class="btn small" type="button" disabled={loadingImages} onclick={() => void loadImages(false)}>{t("common.showImages")}</button>
+                {#if senderEmail}
+                  <button class="btn small" type="button" disabled={loadingImages} onclick={() => void loadImages(true)}>{t("reader.alwaysShowFrom", { email: senderEmail })}</button>
+                {/if}
+              {:else}
+                <span class="notice-text">{t("reader.imagesJunkBlocked")}</span>
+              {/if}
+            </div>
+          {/if}
+
+          <div class={["body", mailUsesLightSheet && "light-sheet"]}>
+            {#if detail.html.trim() && !showOriginal && !junkImages}
+              <MessageFrame html={detail.html} title={t("reader.bodyTitle", { subject: detail.subject })} originalColours={showOriginalColours} />
+            {:else}
+              <pre class="plain">{detail.text}</pre>
+            {/if}
+          </div>
+        {/if}
+      </article>
+    {/if}
+  </div>
+</section>
+
+{#if menu}
+  <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.live ? moveTargets : menu.items} onclose={() => (menu = null)} />
+{/if}
+
+{#if mail.ui.specialDialog}
+  {#key mail.ui.specialDialog}
+    <SpecialFoldersDialog
+      accountId={mail.ui.specialDialog.accountId}
+      focus={mail.ui.specialDialog.focus}
+      asking={mail.ui.specialDialog.asking}
+      onclose={(saved) => {
+        mail.closeSpecialFolders(saved);
+        const retry = specialRetry;
+        specialRetry = null;
+        if (saved && retry === "archive") void archiveMessage();
+        else if (saved && retry === "trash") void deleteMessage(false);
+      }}
+    />
+  {/key}
+{/if}
+
+{#if confirmPermanent}
+  <ConfirmDialog
+    title={t("delete.confirm.title")}
+    message={tp("delete.confirm.message", 1)}
+    confirmLabel={t("delete.confirm.button", { count: 1 })}
+    danger
+    onconfirm={() => {
+      confirmPermanent = false;
+      void deleteMessage(true);
+    }}
+    oncancel={() => (confirmPermanent = false)}
+  />
+{/if}
+
+<style>
+  .reader {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+    background: var(--canvas-content);
+    border-radius: var(--radius-pane);
+    box-shadow: var(--pane-shadow);
+    overflow: hidden;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
+    min-height: 52px;
+    border-bottom: 1px solid var(--border-subtle);
+    container-type: inline-size;
+  }
+  .tb {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+  }
+  .tb:hover:not(:disabled) {
+    background: var(--surface-sunken);
+    color: var(--text-primary);
+  }
+  .tb:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: -2px;
+  }
+  .tb:disabled {
+    opacity: 0.45;
+  }
+  .tb.active {
+    color: var(--status-warning);
+  }
+  .tb.danger:hover:not(:disabled) {
+    color: var(--status-danger);
+  }
+  @container (max-width: 760px) {
+    .lbl {
+      display: none;
+    }
+  }
+  .sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 6px;
+    background: var(--border-default);
+  }
+  .grow {
+    flex: 1;
+  }
+  .scroll {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  article {
+    padding: var(--space-5) 28px var(--space-8);
+  }
+  .subject {
+    margin: 0 0 var(--space-3);
+    font-family: var(--font-display);
+    font-size: var(--text-xl);
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+  .meta {
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .from-row {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+  }
+  .who {
+    flex: 1;
+    min-width: 0;
+  }
+  .from-line {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .from-name {
+    font-weight: 600;
+  }
+  .from-email {
+    color: var(--text-secondary);
+    unicode-bidi: isolate;
+  }
+  .when {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+  .badge {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 1px 8px;
+    border-radius: var(--radius-md);
+    background: var(--surface-sunken);
+    color: var(--text-secondary);
+    font-size: var(--text-xs, 11px);
+  }
+  .date {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .recipients {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px var(--space-2);
+    margin: 6px 0 0;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+  .recipients dt {
+    color: var(--text-disabled);
+  }
+  .recipients dd {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    unicode-bidi: isolate;
+  }
+  .recipients.all dd {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .toggle {
+    margin-top: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: var(--text-sm);
+    color: var(--text-link);
+  }
+  .toggle:hover {
+    text-decoration: underline;
+  }
+  .attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .attachments li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 280px;
+    padding: 3px 3px 3px 10px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+  .attachments li:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 1px;
+  }
+  .att-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-primary);
+  }
+  .icon-btn.small {
+    width: 24px;
+    height: 24px;
+  }
+  .notice {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: var(--space-3) 0 0;
+    padding: 6px 10px;
+    border-radius: var(--radius-md);
+    background: var(--status-warning-bg);
+    color: var(--status-warning);
+    font-size: var(--text-sm);
+  }
+  .notice-text {
+    flex: 1 1 auto;
+  }
+  .btn.small {
+    min-height: 26px;
+    padding: 2px 10px;
+    font-size: var(--text-sm);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  .body {
+    margin-top: var(--space-4);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  :global(:root[data-theme="dark"]) .body.light-sheet {
+    background: var(--mail-sheet-bg);
+    padding: var(--space-3) var(--space-4);
+  }
+  .plain {
+    margin: 0;
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-width: 90ch;
+  }
+  :global(:root[data-theme="dark"]) .body.light-sheet .plain {
+    color: var(--mail-sheet-text);
+  }
+  .loading {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: var(--space-4);
+  }
+  .loading .skeleton {
+    display: block;
+    height: 11px;
+  }
+  .error {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-8);
+    text-align: center;
+    color: var(--text-secondary);
+  }
+  .error :global(svg) {
+    color: var(--status-danger);
+  }
+  .error p {
+    margin: 0;
+  }
+  .error .title {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .error .detail {
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+</style>

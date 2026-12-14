@@ -24,7 +24,9 @@ const FILE_NAME: &str = "general.json";
 const TRAY_ID: &str = "main";
 pub const MAIN_WINDOW: &str = "main";
 pub const COMPOSE_WINDOW_PREFIX: &str = "compose-";
+pub const MESSAGE_WINDOW_PREFIX: &str = "message-";
 static NEXT_COMPOSE_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_MESSAGE_ID: AtomicU64 = AtomicU64::new(1);
 static EXITING: AtomicBool = AtomicBool::new(false);
 
 pub fn is_exiting() -> bool {
@@ -111,6 +113,68 @@ pub fn list_compose_windows(app: AppHandle) -> Vec<String> {
     app.webview_windows()
         .keys()
         .filter(|label| is_compose_window(label))
+        .cloned()
+        .collect()
+}
+
+pub fn message_window_label(n: u64) -> String {
+    format!("{MESSAGE_WINDOW_PREFIX}{n}")
+}
+
+pub fn is_message_window(label: &str) -> bool {
+    label
+        .strip_prefix(MESSAGE_WINDOW_PREFIX)
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
+pub fn message_window_route(message: &MessageRef) -> String {
+    let enc = |s: &str| -> String { url::form_urlencoded::byte_serialize(s.as_bytes()).collect() };
+    format!(
+        "/message?accountId={}&folder={}&uidValidity={}&uid={}",
+        enc(&message.account_id),
+        enc(&message.folder),
+        message.uid_validity,
+        message.uid,
+    )
+}
+
+#[tauri::command]
+pub async fn open_message_window(app: AppHandle, message: MessageRef) -> AppResult<String> {
+    let label = message_window_label(NEXT_MESSAGE_ID.fetch_add(1, Ordering::Relaxed));
+    let route = message_window_route(&message);
+    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(route.into()))
+        .title("Mindy")
+        .decorations(false)
+        .transparent(true)
+        .resizable(true)
+        .inner_size(820.0, 680.0)
+        .min_inner_size(560.0, 480.0)
+        .center()
+        .visible(true)
+        .build()
+        .map_err(|e| AppError::Storage(e.to_string()))?;
+    Ok(label)
+}
+
+#[tauri::command]
+pub fn focus_message_window(app: AppHandle, label: String) -> bool {
+    if !is_message_window(&label) {
+        return false;
+    }
+    let Some(window) = app.get_webview_window(&label) else {
+        return false;
+    };
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    true
+}
+
+#[tauri::command]
+pub fn list_message_windows(app: AppHandle) -> Vec<String> {
+    app.webview_windows()
+        .keys()
+        .filter(|label| is_message_window(label))
         .cloned()
         .collect()
 }
@@ -689,6 +753,32 @@ mod tests {
                 })
             ),
             "/compose?accountId=acc-1&draftFolder=Drafts&draftUid=42&draftUidValidity=7"
+        );
+    }
+
+    #[test]
+    fn message_window_labels_and_routes_are_well_formed() {
+        assert_eq!(message_window_label(1), "message-1");
+        assert_eq!(message_window_label(42), "message-42");
+
+        assert!(is_message_window("message-1"));
+        assert!(is_message_window("message-999"));
+        assert!(!is_message_window("main"));
+        assert!(!is_message_window("compose-1"));
+        assert!(!is_message_window("message-"));
+        assert!(!is_message_window("message-abc"));
+        assert!(!is_message_window("message-1a"));
+        assert!(!is_message_window(""));
+
+        let message = MessageRef {
+            account_id: "a+b@c.com".into(),
+            folder: "INBOX/Sub & Co".into(),
+            uid_validity: 7,
+            uid: 42,
+        };
+        assert_eq!(
+            message_window_route(&message),
+            "/message?accountId=a%2Bb%40c.com&folder=INBOX%2FSub+%26+Co&uidValidity=7&uid=42"
         );
     }
 }

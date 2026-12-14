@@ -27,10 +27,12 @@
     onpress: (event: PointerEvent) => void;
     /** A click that is not on the star. */
     onchoose: (event: MouseEvent) => void;
+    /** A double-click that is not on the star. */
+    onopenwindow?: (event: MouseEvent) => void;
     oncontext: (event: MouseEvent) => void;
     ontoggleflag: () => void;
   }
-  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, onpress, onchoose, oncontext, ontoggleflag }: Props = $props();
+  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, onpress, onchoose, onopenwindow, oncontext, ontoggleflag }: Props = $props();
 
   const person = $derived(showRecipients ? m.to[0] : m.from[0]);
 
@@ -60,6 +62,10 @@
     // The star is a button in its own cell of this row: its click is the star's, not the row's.
     if ((event.target as Element).closest("button")) return;
     onchoose(event);
+  }}
+  ondblclick={(event) => {
+    if ((event.target as Element).closest("button")) return;
+    onopenwindow?.(event);
   }}
 >
   <div role="gridcell" class="cell main">

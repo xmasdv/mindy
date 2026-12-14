@@ -161,6 +161,11 @@ pub fn run() {
                         .app_handle()
                         .emit("compose:window-closed", window.label());
                 }
+                tauri::WindowEvent::Destroyed if shell::is_message_window(window.label()) => {
+                    let _ = window
+                        .app_handle()
+                        .emit("message:window-closed", window.label());
+                }
                 _ => {}
             }
         })
@@ -248,6 +253,9 @@ pub fn run() {
             shell::open_compose_window,
             shell::focus_compose_window,
             shell::list_compose_windows,
+            shell::open_message_window,
+            shell::focus_message_window,
+            shell::list_message_windows,
             shell::quit_app,
             shell::cancel_quit,
             commands::accounts::list_accounts,
