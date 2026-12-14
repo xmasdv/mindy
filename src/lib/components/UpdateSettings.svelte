@@ -2,15 +2,28 @@
   import { t } from "#lib/i18n";
   import { onMount } from "svelte";
   import { userMessage } from "#lib/errors";
+  import { formatSize } from "#lib/format";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { updates, subscribeUpdates } from "#lib/update-client";
-  import type { UpdateState } from "#lib/update";
+  import type { UpdateProgress, UpdateState } from "#lib/update";
   let updateState: UpdateState = $state({ status: "unconfigured" });
   onMount(() => subscribeUpdates(value => { updateState = value; }));
   let confirming = $state(false);
   function install() {
     confirming = false;
     void updates.install();
+  }
+  function progressPercent(progress: UpdateProgress): number | null {
+    if (progress.phase === "applying") return 100;
+    if (!progress.total || progress.total <= 0) return null;
+    return Math.min(100, Math.round((progress.downloaded / progress.total) * 100));
+  }
+  function progressLabel(progress: UpdateProgress): string {
+    if (progress.phase === "applying") return t("updates.applying");
+    const percent = progressPercent(progress);
+    if (percent !== null) return t("updates.downloading", { percent });
+    if (progress.downloaded > 0) return t("updates.downloadingBytes", { downloaded: formatSize(progress.downloaded) });
+    return t("updates.installing");
   }
 </script>
 
@@ -25,7 +38,22 @@
   {:else if updateState.status === "current"}
     <p>{t("updates.current")}</p>
   {:else if updateState.status === "installing"}
-    <p>{t("updates.installing")}</p>
+    {@const percent = progressPercent(updateState.progress)}
+    <p>{progressLabel(updateState.progress)}</p>
+    <div
+      class="progress-track"
+      role="progressbar"
+      aria-label={progressLabel(updateState.progress)}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent ?? undefined}
+    >
+      <div
+        class="progress-fill"
+        class:indeterminate={percent === null}
+        style:width={percent !== null ? `${percent}%` : undefined}
+      ></div>
+    </div>
   {:else if updateState.status === "installed"}
     <p>{t("updates.installed")}</p>
   {:else if updateState.status === "error"}
@@ -52,5 +80,39 @@
   }
   .updates p {
     margin: 0 0 var(--space-3);
+  }
+  .progress-track {
+    position: relative;
+    overflow: hidden;
+    height: 6px;
+    margin: 0 0 var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--border-subtle);
+  }
+  .progress-fill {
+    height: 100%;
+    border-radius: var(--radius-sm);
+    background: var(--action-primary);
+    transition: width 120ms ease-out;
+  }
+  .progress-fill.indeterminate {
+    position: absolute;
+    width: 35%;
+    animation: update-progress 1.2s ease-in-out infinite;
+  }
+  @keyframes update-progress {
+    0% { left: -35%; }
+    100% { left: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .progress-fill {
+      transition: none;
+    }
+    .progress-fill.indeterminate {
+      animation: none;
+      left: 0;
+      width: 100%;
+      opacity: 0.45;
+    }
   }
 </style>

@@ -1,7 +1,20 @@
-import { createUpdater, type UpdateState } from "./update";
+import type { DownloadEvent, DownloadOptions } from "@tauri-apps/plugin-updater";
+import { createUpdater, type UpdateFailureStep, type UpdateProgress, type UpdateState } from "./update";
 
-type UpdateHandle = { version: string; close(): Promise<void>; downloadAndInstall(): Promise<void> };
-type Transport = { configured(): Promise<boolean>; check(): Promise<UpdateHandle | null> };
+/** Bounds the installer download so a stalled socket never leaves Settings stuck indefinitely. */
+export const DOWNLOAD_TIMEOUT_MS = 180_000;
+
+type UpdateHandle = {
+  version: string;
+  close(): Promise<void>;
+  downloadAndInstall(onEvent?: (event: DownloadEvent) => void, options?: DownloadOptions): Promise<void>;
+};
+
+type Transport = {
+  configured(): Promise<boolean>;
+  check(): Promise<UpdateHandle | null>;
+  onFailure?: (step: UpdateFailureStep) => void;
+};
 
 export function createUpdateService(transport: Transport, notify: (state: UpdateState) => void = () => {}) {
   let pending: UpdateHandle | null = null;
@@ -17,14 +30,32 @@ export function createUpdateService(transport: Transport, notify: (state: Update
       updater = createUpdater({
         configured,
         async check() {
-          if (pending) { await pending.close(); pending = null; }
+          if (pending) {
+            const previous = pending;
+            pending = null;
+            try { await previous.close(); } catch { /* stale or already closed; never block recheck */ }
+          }
           pending = await transport.check();
           return pending;
         },
-        async install() {
+        async install(onProgress: (progress: UpdateProgress) => void) {
           if (!pending) throw new Error("No update selected");
-          await pending.downloadAndInstall();
+          let downloaded = 0;
+          let total: number | null = null;
+          await pending.downloadAndInstall(event => {
+            if (event.event === "Started") {
+              const len = event.data.contentLength;
+              total = typeof len === "number" && len > 0 ? len : null;
+              onProgress({ phase: "downloading", downloaded, total });
+            } else if (event.event === "Progress") {
+              downloaded += event.data.chunkLength;
+              onProgress({ phase: "downloading", downloaded, total });
+            } else if (event.event === "Finished") {
+              onProgress({ phase: "applying", downloaded, total });
+            }
+          }, { timeout: DOWNLOAD_TIMEOUT_MS });
         },
+        onFailure: transport.onFailure,
       }, notify);
       notify(updater.state);
       if (configured) await updater.check();

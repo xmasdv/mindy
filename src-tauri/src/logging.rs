@@ -41,11 +41,12 @@ pub enum Stage {
     HeaderIndex,
     Tray,
     RemoveAccount,
+    Updater,
 }
 
 impl Stage {
     /// Every stage, for tests that check the names are well formed.
-    pub const ALL: [Stage; 15] = [
+    pub const ALL: [Stage; 16] = [
         Stage::Watch,
         Stage::Rules,
         Stage::Host,
@@ -61,6 +62,7 @@ impl Stage {
         Stage::HeaderIndex,
         Stage::Tray,
         Stage::RemoveAccount,
+        Stage::Updater,
     ];
 
     /// The name written to the log.
@@ -81,6 +83,7 @@ impl Stage {
             Stage::HeaderIndex => "header-index",
             Stage::Tray => "tray",
             Stage::RemoveAccount => "remove-account",
+            Stage::Updater => "updater",
         }
     }
 }
@@ -263,6 +266,7 @@ mod tests {
             (Stage::HeaderIndex, "header-index"),
             (Stage::Tray, "tray"),
             (Stage::RemoveAccount, "remove-account"),
+            (Stage::Updater, "updater"),
         ] {
             assert_eq!(stage.name(), name);
         }

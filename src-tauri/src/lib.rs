@@ -79,9 +79,32 @@ fn updater_trusted(config: Option<&serde_json::Value>) -> bool {
         })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum UpdaterFailureStep {
+    Check,
+    Download,
+    Install,
+}
+
+impl UpdaterFailureStep {
+    const fn log_note(self) -> &'static str {
+        match self {
+            Self::Check => "update check failed",
+            Self::Download => "update download failed",
+            Self::Install => "update install failed",
+        }
+    }
+}
+
 #[tauri::command]
 fn updater_configured(app: tauri::AppHandle) -> bool {
     updater_trusted(app.config().plugins.0.get("updater"))
+}
+
+#[tauri::command]
+fn log_updater_failure(step: UpdaterFailureStep) {
+    logging::log_note("-", logging::Stage::Updater, step.log_note());
 }
 
 /// Installs the process-wide TLS provider (ring only). reqwest and the IMAP
@@ -204,6 +227,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             updater_configured,
+            log_updater_failure,
             shell::get_general_settings,
             shell::set_keep_in_tray,
             shell::set_autostart,
@@ -326,9 +350,35 @@ mod single_instance_tests {
 
 #[cfg(test)]
 mod updater_tests {
-    use super::updater_trusted;
+    use super::{UpdaterFailureStep, updater_trusted};
     use base64::Engine;
     use serde_json::json;
+
+    #[test]
+    fn updater_failure_step_only_accepts_closed_variants() {
+        for (raw, expected, note) in [
+            (
+                "\"check\"",
+                UpdaterFailureStep::Check,
+                "update check failed",
+            ),
+            (
+                "\"download\"",
+                UpdaterFailureStep::Download,
+                "update download failed",
+            ),
+            (
+                "\"install\"",
+                UpdaterFailureStep::Install,
+                "update install failed",
+            ),
+        ] {
+            let parsed: UpdaterFailureStep = serde_json::from_str(raw).unwrap();
+            assert_eq!(parsed, expected);
+            assert_eq!(parsed.log_note(), note);
+        }
+        assert!(serde_json::from_str::<UpdaterFailureStep>("\"arbitrary text\"").is_err());
+    }
 
     #[test]
     fn trust_requires_a_key_and_https_endpoints() {

@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import workflow from "../../.github/workflows/release.yml?raw";
-import { createUpdater } from "./update";
-import { createUpdateService } from "./update-service";
+import updaterCaps from "../../src-tauri/capabilities/updater.json";
+import { createUpdater, type UpdateState } from "./update";
+import { createUpdateService, DOWNLOAD_TIMEOUT_MS } from "./update-service";
+
+describe("updater capability", () => {
+  it("grants updater check, download-and-install, and core:resources:allow-close for Update.close()", () => {
+    expect(updaterCaps.permissions).toContain("updater:allow-check");
+    expect(updaterCaps.permissions).toContain("updater:allow-download-and-install");
+    expect(updaterCaps.permissions).toContain("core:resources:allow-close");
+  });
+});
 
 describe("release updater overlay", () => {
   it("passes the generated overlay relative to the action's repository-root projectPath", () => {
@@ -70,6 +79,80 @@ describe("update service", () => {
     await service.check();
     expect(close).toHaveBeenCalledOnce();
     expect(service.state.status).toBe("current");
+  });
+
+  it("still rechecks cleanly if closing a previous update resource fails", async () => {
+    const close = vi.fn().mockRejectedValue(new Error("resources.close not allowed"));
+    const check = vi
+      .fn()
+      .mockResolvedValueOnce({ version: "1.2.0", close, downloadAndInstall: vi.fn() })
+      .mockResolvedValueOnce({ version: "1.2.1", close: vi.fn().mockResolvedValue(undefined), downloadAndInstall: vi.fn() });
+    const service = createUpdateService({ configured: async () => true, check });
+    await service.start();
+    await service.check();
+    expect(close).toHaveBeenCalledOnce();
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(service.state).toEqual({ status: "available", version: "1.2.1" });
+  });
+
+  it("passes an explicit download timeout and emits downloading/applying progress events", async () => {
+    const states: UpdateState[] = [];
+    const downloadAndInstall = vi.fn(async (onEvent?: (event: unknown) => void, _options?: { timeout?: number }) => {
+      onEvent?.({ event: "Started", data: { contentLength: 1000 } });
+      onEvent?.({ event: "Progress", data: { chunkLength: 250 } });
+      onEvent?.({ event: "Progress", data: { chunkLength: 750 } });
+      onEvent?.({ event: "Finished" });
+    });
+    const check = vi.fn().mockResolvedValue({ version: "1.2.1", close: vi.fn(), downloadAndInstall });
+    const service = createUpdateService({ configured: async () => true, check }, state => states.push(state));
+    await service.start();
+    await service.install();
+    expect(downloadAndInstall).toHaveBeenCalledOnce();
+    const [onEvent, options] = downloadAndInstall.mock.calls[0];
+    expect(typeof onEvent).toBe("function");
+    expect(options).toEqual({ timeout: DOWNLOAD_TIMEOUT_MS });
+    expect(DOWNLOAD_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000);
+    const installingStates = states.filter((s): s is Extract<UpdateState, { status: "installing" }> => s.status === "installing");
+    expect(installingStates).toEqual([
+      { status: "installing", progress: { phase: "downloading", downloaded: 0, total: null } },
+      { status: "installing", progress: { phase: "downloading", downloaded: 0, total: 1000 } },
+      { status: "installing", progress: { phase: "downloading", downloaded: 250, total: 1000 } },
+      { status: "installing", progress: { phase: "downloading", downloaded: 1000, total: 1000 } },
+      { status: "installing", progress: { phase: "applying", downloaded: 1000, total: 1000 } },
+    ]);
+    expect(service.state.status).toBe("installed");
+  });
+
+  it("reports check, download, and install failures distinctly to onFailure", async () => {
+    const onFailure = vi.fn();
+    const failDownload = vi.fn(async () => {
+      throw new Error("timed out");
+    });
+    const failApply = vi.fn(async (onEvent?: (event: unknown) => void) => {
+      onEvent?.({ event: "Started", data: { contentLength: 500 } });
+      onEvent?.({ event: "Progress", data: { chunkLength: 500 } });
+      onEvent?.({ event: "Finished" });
+      throw new Error("signature mismatch");
+    });
+    const check = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ version: "1.2.1", close: vi.fn().mockResolvedValue(undefined), downloadAndInstall: failDownload })
+      .mockResolvedValueOnce({ version: "1.2.1", close: vi.fn().mockResolvedValue(undefined), downloadAndInstall: failApply });
+    const service = createUpdateService({ configured: async () => true, check, onFailure });
+    await service.start();
+    expect(onFailure).toHaveBeenLastCalledWith("check");
+    expect(service.state).toEqual({ status: "error", error: { kind: "update_failed", detail: "check" } });
+
+    await service.check();
+    await service.install();
+    expect(onFailure).toHaveBeenLastCalledWith("download");
+    expect(service.state).toEqual({ status: "error", error: { kind: "update_failed", detail: "install" } });
+
+    await service.check();
+    await service.install();
+    expect(onFailure).toHaveBeenLastCalledWith("install");
+    expect(service.state).toEqual({ status: "error", error: { kind: "update_failed", detail: "install" } });
   });
 });
 
