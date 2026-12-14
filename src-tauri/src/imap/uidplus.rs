@@ -21,7 +21,6 @@ pub(crate) async fn append_message<S: Stream>(
     raw: &[u8],
     refusal: &str,
 ) -> AppResult<Option<(u32, u32)>> {
-    use async_imap::imap_proto::{Response, ResponseCode, Status, rfc4315::UidSetMember};
     use tokio::io::AsyncWriteExt;
 
     let date = date.map(|d| format!(" {}", quote(d))).unwrap_or_default();
@@ -330,5 +329,23 @@ mod tests {
             })
         );
         assert_eq!(commands, [r#"UID MOVE 1:3 "Dest""#]);
+    }
+
+    #[tokio::test]
+    async fn uid_copy_refused_is_error() {
+        let (result, _) = tracked(false, "{tag} NO [CANNOT] nope\r\n").await;
+        assert!(matches!(result, Err(AppError::Imap(_))));
+    }
+
+    #[tokio::test]
+    async fn move_tagged_copyuid_is_read() {
+        let (result, _) = tracked(true, "* 3 EXPUNGE\r\n{tag} OK [COPYUID 9 5 77] done\r\n").await;
+        assert_eq!(
+            result.unwrap(),
+            Some(CopyUid {
+                uid_validity: 9,
+                pairs: vec![(5, 77)],
+            })
+        );
     }
 }

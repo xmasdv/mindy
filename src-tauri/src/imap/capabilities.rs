@@ -137,7 +137,7 @@ mod tests {
         assert_eq!(
             commands
                 .iter()
-                .filter(|c: &mut Capabilities| c.as_str() == "CAPABILITY")
+                .filter(|c| c.as_str() == "CAPABILITY")
                 .count(),
             1
         );
