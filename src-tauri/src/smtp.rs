@@ -7,7 +7,9 @@ use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
-use crate::compose::{FileAttachment, enforce_size_limit, extract_inline_images, html_to_text};
+use crate::compose::{
+    FileAttachment, InlineImage, enforce_size_limit, extract_inline_images, html_to_text,
+};
 use crate::error::{AppError, AppResult, NetCause, invalid, not_found};
 use crate::identities::{self, Identity};
 use crate::imap::Credential;
@@ -79,7 +81,8 @@ fn build_inner(
     if let Some(identity) = identity {
         identities::validate(identity)?;
     }
-    enforce_size_limit(files.iter().map(|f| f.bytes.len()).sum())?;
+    let body = prepare_body(outgoing);
+    enforce_size_limit(files.iter().map(|f| f.bytes.len()).sum::<usize>() + body.inline_bytes())?;
     let from_address: lettre::Address = account.email.trim().parse().map_err(|_| {
         AppError::rejected(
             invalid::SENDER_INVALID,
@@ -168,7 +171,7 @@ fn build_inner(
     if !references.is_empty() {
         builder = builder.references(references.join(" "));
     }
-    match build_body(outgoing, files) {
+    match build_body(body, files) {
         Body::Single(part) => builder.singlepart(part),
         Body::Multi(parts) => builder.multipart(parts),
     }
@@ -195,25 +198,56 @@ fn image_extension(content_type: &str) -> &str {
     }
 }
 
+enum PreparedBody {
+    Plain(String),
+    Html {
+        text: String,
+        html: String,
+        images: Vec<InlineImage>,
+    },
+}
+
+impl PreparedBody {
+    fn inline_bytes(&self) -> usize {
+        match self {
+            Self::Plain(_) => 0,
+            Self::Html { images, .. } => images.iter().map(|i| i.bytes.len()).sum(),
+        }
+    }
+}
+
+fn prepare_body(outgoing: &OutgoingMessage) -> PreparedBody {
+    let html = outgoing
+        .html
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty());
+    match html {
+        None => PreparedBody::Plain(outgoing.body.clone()),
+        Some(html) => {
+            let clean = sanitize_signature_html(html);
+            let text = html_to_text(&clean);
+            let (clean, images) = extract_inline_images(&clean);
+            PreparedBody::Html {
+                text,
+                html: clean,
+                images,
+            }
+        }
+    }
+}
+
 /// Builds the MIME tree. With HTML it is
 /// `mixed(alternative(text, related(html, images)), files...)`, where each
 /// wrapper exists only when it has something to wrap. Gmail, Outlook, Apple
 /// Mail and Thunderbird all render this shape (it is what Apple Mail writes
 /// itself); every inline image has `Content-ID: <cid>`, `Content-Disposition:
 /// inline; filename="imageN.ext"` and base64 encoding.
-fn build_body(outgoing: &OutgoingMessage, files: &[FileAttachment]) -> Body {
-    let html = outgoing
-        .html
-        .as_deref()
-        .map(str::trim)
-        .filter(|h| !h.is_empty());
-    let main = match html {
-        None => Body::Single(SinglePart::plain(outgoing.body.clone())),
-        Some(html) => {
-            let clean = sanitize_signature_html(html);
-            let text = html_to_text(&clean);
-            let (clean, images) = extract_inline_images(&clean);
-            let html_part = SinglePart::html(clean);
+fn build_body(body: PreparedBody, files: &[FileAttachment]) -> Body {
+    let main = match body {
+        PreparedBody::Plain(text) => Body::Single(SinglePart::plain(text)),
+        PreparedBody::Html { text, html, images } => {
+            let html_part = SinglePart::html(html);
             let alternative = MultiPart::alternative().singlepart(SinglePart::plain(text));
             Body::Multi(if images.is_empty() {
                 alternative.singlepart(html_part)
@@ -1152,5 +1186,93 @@ mod tests {
             .unwrap();
         assert!(ok);
         server.await.unwrap();
+    }
+
+    #[test]
+    fn enforce_size_limit_counts_inline_images() {
+        use base64::Engine;
+
+        let account = crate::test_support::fixtures::account("a1", "ana@example.com");
+        let inline_bytes = vec![0u8; 2 * 1024 * 1024];
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&inline_bytes);
+        let outgoing = OutgoingMessage {
+            account_id: account.id.clone(),
+            identity_id: None,
+            to: vec!["bob@example.com".into()],
+            cc: vec![],
+            bcc: vec![],
+            subject: "Huge inline".into(),
+            body: "Hi".into(),
+            html: Some(format!(
+                r#"<p>Hi</p><img src="data:image/png;base64,{b64}">"#
+            )),
+            in_reply_to: None,
+            references: vec![],
+            attachments: vec![],
+            forward_attachments: None,
+            draft: None,
+            source: None,
+        };
+        let files = vec![FileAttachment {
+            name: "big.bin".into(),
+            content_type: "application/octet-stream".into(),
+            bytes: vec![0u8; 24 * 1024 * 1024],
+        }];
+        let err = build_message_with_identity(&account, &outgoing, &files, None).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                AppError::Rejected {
+                    code: invalid::ATTACHMENTS_TOO_BIG,
+                    ..
+                }
+            ),
+            "expected ATTACHMENTS_TOO_BIG, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn enforce_size_limit_counts_uppercase_and_whitespace_inline_images() {
+        use base64::Engine;
+
+        let account = crate::test_support::fixtures::account("a1", "ana@example.com");
+        let inline_bytes = vec![0u8; 2 * 1024 * 1024];
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&inline_bytes);
+        let split_at = b64.len() / 2;
+        let spaced = format!("{}\n{}", &b64[..split_at], &b64[split_at..]);
+        let outgoing = OutgoingMessage {
+            account_id: account.id.clone(),
+            identity_id: None,
+            to: vec!["bob@example.com".into()],
+            cc: vec![],
+            bcc: vec![],
+            subject: "Huge inline".into(),
+            body: "Hi".into(),
+            html: Some(format!(
+                r#"<p>Hi</p><img src="  DATA:IMAGE/PNG;BASE64,{spaced}  ">"#
+            )),
+            in_reply_to: None,
+            references: vec![],
+            attachments: vec![],
+            forward_attachments: None,
+            draft: None,
+            source: None,
+        };
+        let files = vec![FileAttachment {
+            name: "big.bin".into(),
+            content_type: "application/octet-stream".into(),
+            bytes: vec![0u8; 24 * 1024 * 1024],
+        }];
+        let err = build_message_with_identity(&account, &outgoing, &files, None).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                AppError::Rejected {
+                    code: invalid::ATTACHMENTS_TOO_BIG,
+                    ..
+                }
+            ),
+            "expected ATTACHMENTS_TOO_BIG, got {err:?}"
+        );
     }
 }

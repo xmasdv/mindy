@@ -1,12 +1,15 @@
 <script lang="ts">
+  import { api } from "#lib/api";
   import { t } from "#lib/i18n";
   import { userMessage } from "#lib/errors";
   import { Editor } from "@tiptap/core";
-  import Image from "@tiptap/extension-image";
   import StarterKit from "@tiptap/starter-kit";
   import { onMount, untrack, type Snippet } from "svelte";
-  import { QuotedOriginal, SignatureBlock, sanitizePastedHtml } from "#lib/editor/extensions";
+  import { SvelteMap } from "svelte/reactivity";
+  import { QuotedOriginal, ResizableImage, SignatureBlock, insertSize, isSingleUnusableImageHtml, sanitizePastedHtml } from "#lib/editor/extensions";
   import { imageFitsBudget } from "#lib/signatures";
+
+  type PreparedImage = { src: string; width?: number; height?: number; name?: string };
 
   interface Props {
     /** Initial HTML. Later changes are not pushed into the editor. */
@@ -17,10 +20,14 @@
     remoteImages?: boolean;
     /** Largest inline image the toolbar accepts, in bytes. */
     maxImageBytes?: number;
+    /** Largest width in pixels when optimizing pasted images (1600 for message bodies, 600 for signatures). */
+    maxImageWidth?: number;
     /** When set, an image that would push the document's HTML past this many bytes is refused. */
     maxHtmlBytes?: number;
     /** Replaces the browser file input: returns an optimized image (data: URI) to insert, or null when cancelled. */
-    pickImage?: () => Promise<{ src: string; width?: number; height?: number; name?: string } | null>;
+    pickImage?: () => Promise<PreparedImage | null>;
+    /** Validates and optimizes pasted image bytes into a data: URI. */
+    prepareImage?: (bytes: Uint8Array, name: string) => Promise<PreparedImage>;
     onchange?: (html: string) => void;
     onready?: (editor: Editor) => void;
     /** Extra toolbar controls, shown after the formatting buttons (attach). */
@@ -38,8 +45,10 @@
     disabled = false,
     remoteImages = false,
     maxImageBytes = 1_500_000,
+    maxImageWidth = 1600,
     maxHtmlBytes,
     pickImage: pickLocalImage,
+    prepareImage: prepareClipboardImage,
     onchange,
     onready,
     extra,
@@ -58,6 +67,7 @@
   let linkInput = $state<HTMLInputElement>();
   let imageError = $state<string | null>(null);
   let imageInput: HTMLInputElement;
+  const originalSizes = new SvelteMap<string, { width: number; height: number }>();
   let toolbarEl = $state<HTMLDivElement>();
   let toolbarFocused = $state(false);
   let toolbarIndex = $state(0);
@@ -163,13 +173,39 @@
             HTMLAttributes: { rel: "noopener noreferrer", target: null },
           },
         }),
-        Image.configure({ allowBase64: true, inline: true }),
+        ResizableImage.configure({
+          allowBase64: true,
+          inline: true,
+          resize: { enabled: true, minWidth: 32, minHeight: 32, alwaysPreserveAspectRatio: true },
+        }),
         SignatureBlock,
         QuotedOriginal,
       ],
       editorProps: {
         attributes: { class: "prose", role: "textbox", "aria-multiline": "true", "aria-label": untrack(() => label) },
         transformPastedHTML: (html) => sanitizePastedHtml(html, remoteImages),
+        handlePaste: (_view, event) => {
+          const cd = event.clipboardData;
+          if (!cd || disabled) return false;
+          let file: File | null = null;
+          for (const f of cd.files ?? []) {
+            if (f.type.startsWith("image/") || f.type === "") { file = f; break; }
+          }
+          if (!file && cd.items) {
+            for (const item of cd.items) {
+              if (item.kind === "file" && (item.type.startsWith("image/") || item.type === "")) {
+                file = item.getAsFile();
+                if (file) break;
+              }
+            }
+          }
+          if (!file) return false;
+          const html = cd.getData?.("text/html") ?? "";
+          if (html.trim() && !isSingleUnusableImageHtml(html, remoteImages)) return false;
+          event.preventDefault();
+          void insertClipboardImage(file);
+          return true;
+        },
       },
       onUpdate: ({ editor: e }) => onchange?.(e.getHTML()),
       onTransaction: () => {
@@ -248,6 +284,38 @@
     return false;
   }
 
+  async function insertClipboardImage(file: File) {
+    imageError = null;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const prepare = prepareClipboardImage ?? ((b: Uint8Array, name: string) => api.prepareInlineImage(Array.from(b), name, maxImageWidth));
+      const image = await prepare(bytes, file.name || "image.png");
+      if (image && editor && fitsBudget(image.src)) {
+        if (image.width && image.height) originalSizes.set(image.src, { width: image.width, height: image.height });
+        run((c) => c.setImage({ src: image.src, alt: image.name ?? "", ...insertSize(image.width, image.height) }));
+      }
+    } catch (e) {
+      imageError = userMessage(e);
+    }
+  }
+
+  function applyImageScale(fraction: number) {
+    if (!editor || disabled) return;
+    const attrs = editor.getAttributes("image");
+    const src = String(attrs.src ?? "");
+    const imgEl = host?.querySelector<HTMLImageElement>(".ProseMirror-selectednode img")
+      ?? (src ? host?.querySelector<HTMLImageElement>(`img[src="${CSS.escape(src)}"]`) : null);
+    const known = originalSizes.get(src);
+    const baseW = imgEl && imgEl.naturalWidth > 0 ? imgEl.naturalWidth : known?.width ?? (Number(attrs.width) || 600);
+    const baseH = imgEl && imgEl.naturalHeight > 0 ? imgEl.naturalHeight : known?.height ?? (Number(attrs.height) || 0);
+    const width = Math.max(32, Math.round(baseW * fraction));
+    // The height follows the width, so the picture is never stretched (a thin banner stays thin).
+    const height = baseH > 0 ? Math.max(1, Math.round((width * baseH) / baseW)) : undefined;
+    // Keep the image selected and focus on the preset button so keyboard users can pick another size.
+    const pos = editor.state.selection.from;
+    editor.chain().updateAttributes("image", height ? { width, height } : { width }).setNodeSelection(pos).run();
+  }
+
   async function insertImage() {
     if (!pickLocalImage) {
       imageInput.click();
@@ -256,7 +324,10 @@
     imageError = null;
     try {
       const image = await pickLocalImage();
-      if (image && editor && fitsBudget(image.src)) run((c) => c.setImage({ src: image.src, alt: image.name ?? "", width: image.width, height: image.height }));
+      if (image && editor && fitsBudget(image.src)) {
+        if (image.width && image.height) originalSizes.set(image.src, { width: image.width, height: image.height });
+        run((c) => c.setImage({ src: image.src, alt: image.name ?? "", ...insertSize(image.width, image.height) }));
+      }
     } catch (e) {
       imageError = userMessage(e);
     }
@@ -345,6 +416,14 @@
       {#if linkError}<span class="err" role="alert">{linkError}</span>{/if}
     </div>
   {/if}
+  {#if active("image") && !disabled}
+    <div class="link-bar image-bar" role="group" aria-label={t("editor.imageSize")}>
+      <span class="size-label">{t("editor.imageSize")}</span>
+      <button class="btn quiet small" type="button" onclick={() => applyImageScale(0.25)}>{t("editor.imageSmall")}</button>
+      <button class="btn quiet small" type="button" onclick={() => applyImageScale(0.5)}>{t("editor.imageMedium")}</button>
+      <button class="btn quiet small" type="button" onclick={() => applyImageScale(1)}>{t("editor.imageOriginal")}</button>
+    </div>
+  {/if}
   {#if imageError}<p class="err pad" role="alert">{imageError}</p>{/if}
 
   <div class="surface" bind:this={host}></div>
@@ -402,6 +481,10 @@
   .link-bar .input {
     flex: 1;
     min-width: 200px;
+  }
+  .size-label {
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
   }
   .err {
     color: var(--status-danger);
@@ -468,6 +551,44 @@
   .surface :global(.prose img) {
     max-width: 100%;
     height: auto;
+  }
+  .surface :global([data-resize-container]) {
+    display: inline-flex;
+    max-width: 100%;
+    vertical-align: bottom;
+  }
+  .surface :global([data-resize-wrapper]) {
+    position: relative;
+    display: inline-flex;
+    max-width: 100%;
+  }
+  .surface :global(.ProseMirror-selectednode [data-resize-wrapper]) {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+  }
+  .surface :global([data-resize-handle]) {
+    width: 10px;
+    height: 10px;
+    border-radius: var(--radius-sm);
+    background: var(--action-primary);
+    border: 1.5px solid var(--surface-base);
+    opacity: 0;
+    transition: opacity 0.12s;
+    z-index: 2;
+  }
+  .surface :global([data-resize-handle="top"]),
+  .surface :global([data-resize-handle="bottom"]),
+  .surface :global([data-resize-handle="left"]),
+  .surface :global([data-resize-handle="right"]) {
+    display: none;
+  }
+  .surface :global([data-resize-handle="top-left"]) { transform: translate(-50%, -50%); cursor: nwse-resize; }
+  .surface :global([data-resize-handle="top-right"]) { transform: translate(50%, -50%); cursor: nesw-resize; }
+  .surface :global([data-resize-handle="bottom-left"]) { transform: translate(-50%, 50%); cursor: nesw-resize; }
+  .surface :global([data-resize-handle="bottom-right"]) { transform: translate(50%, 50%); cursor: nwse-resize; }
+  .surface :global([data-resize-container]:hover [data-resize-handle]),
+  .surface :global(.ProseMirror-selectednode [data-resize-handle]) {
+    opacity: 1;
   }
   .surface :global(.prose [data-mindy-signature]) {
     margin-top: var(--space-2);

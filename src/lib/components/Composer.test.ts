@@ -698,4 +698,26 @@ describe("composer Tab path and quoted original removal", () => {
     expect(region.querySelector(".editor.hideQuote")).toBeNull();
     expect(region.querySelector("[data-mindy-quote]")).not.toBeNull();
   });
+
+  it("Insert image in modal Composer uses api.pickInlineImage and overLimit counts inline image bytes", async () => {
+    // 24 MB file attachment + ~2.1 MB decoded inline image (2.8M base64 chars) > 25 MB limit
+    const inlineBase64 = "A".repeat(2_800_000);
+    const pickInline = vi.spyOn(api, "pickInlineImage").mockResolvedValue({
+      src: `data:image/png;base64,${inlineBase64}`,
+      width: 800,
+      height: 600,
+      name: "large.png",
+    });
+    const draft = { ...emptyDraft("a"), forward: { ref: refOfRow(mail.list.messages[0]), attachments: [{ index: 0, filename: "big.bin", size: 24 * 1024 * 1024 }] } };
+    render(Composer, { draft });
+    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
+    const insertBtn = await within(dialog).findByRole("button", { name: "Insert image", hidden: true });
+    await userEvent.setup().click(insertBtn);
+    await vi.waitFor(() => expect(pickInline).toHaveBeenCalledOnce());
+
+    await vi.waitFor(() => {
+      expect(within(dialog).getByText(/the limit is 25 MB/)).toBeTruthy();
+      expect((within(dialog).getByRole("button", { name: "Send", hidden: true }) as HTMLButtonElement).disabled).toBe(true);
+    });
+  }, 15_000);
 });

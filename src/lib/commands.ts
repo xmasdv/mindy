@@ -67,6 +67,8 @@ export const API_COMMANDS = [
   "open_attachment",
   "pick_attachments",
   "describe_attachments",
+  "pick_inline_image",
+  "prepare_inline_image",
   "save_draft",
   "get_draft",
   "delete_draft",

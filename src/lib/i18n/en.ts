@@ -261,6 +261,10 @@ export const en = {
   "editor.imageNoSpace": "This image does not fit in the space left for the signature. Remove other images or use a smaller one.",
   "editor.imageChooseFile": "Choose an image file.",
   "editor.imageTooLarge": "Image is too large (limit {limitKb} KB).",
+  "editor.imageSize": "Image size",
+  "editor.imageSmall": "Small",
+  "editor.imageMedium": "Medium",
+  "editor.imageOriginal": "Original",
 
   // Reader
   "reader.section": "Message",

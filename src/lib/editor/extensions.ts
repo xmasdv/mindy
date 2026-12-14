@@ -1,6 +1,7 @@
 // TipTap building blocks shared by the composer and the signature editor.
 import { mergeAttributes, Node } from "@tiptap/core";
 import type { Editor } from "@tiptap/core";
+import Image from "@tiptap/extension-image";
 import { escapeHtml } from "#lib/format";
 import type { Signature } from "#lib/types";
 
@@ -43,6 +44,58 @@ export const QuotedOriginal = Node.create({
 
 const DROPPED_ELEMENTS = "script,style,iframe,object,embed,form,link,meta,svg,math,template,noscript,base";
 
+const DATA_IMAGE_PREFIX = /^data:(image\/(?:png|jpeg|gif|webp));base64,([\s\S]*)$/i;
+const BASE64_BODY = /^[A-Za-z0-9+/]+$/;
+
+function isStrictBase64(s: string): boolean {
+  if (s.length === 0 || s.length % 4 !== 0) return false;
+  const pad = s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0;
+  if (pad === s.length) return false;
+  const body = s.slice(0, s.length - pad);
+  if (!BASE64_BODY.test(body)) return false;
+  const last = body[body.length - 1];
+  if (pad === 2) return "AQgw".includes(last);
+  if (pad === 1) return "AEIMQUYcgkosw048".includes(last);
+  return true;
+}
+
+/** Widest an image goes in when pasted or inserted: about the width of a mail body, so a big
+ *  screenshot does not arrive at full size. Its original size stays one click away (Original). */
+export const MAX_INSERT_WIDTH = 600;
+
+export function insertSize(width?: number | null, height?: number | null): { width?: number; height?: number } {
+  if (!width || width <= 0) return {};
+  if (width <= MAX_INSERT_WIDTH) return height && height > 0 ? { width, height } : { width };
+  return {
+    width: MAX_INSERT_WIDTH,
+    ...(height && height > 0 ? { height: Math.max(1, Math.round((height * MAX_INSERT_WIDTH) / width)) } : {}),
+  };
+}
+
+function canonicalizeDataImageUri(raw: string): string | null {
+  const trimmed = raw.trim();
+  const match = DATA_IMAGE_PREFIX.exec(trimmed);
+  if (!match) return null;
+  const compact = match[2].replace(/\s+/g, "");
+  if (!isStrictBase64(compact)) return null;
+  return `data:${match[1].toLowerCase()};base64,${compact}`;
+}
+
+function canonicalizeImageSrc(src: string, allowHttpsImages: boolean): string | null {
+  const dataUri = canonicalizeDataImageUri(src);
+  if (dataUri) return dataUri;
+  const trimmed = src.trim();
+  return allowHttpsImages && /^https:\/\//i.test(trimmed) ? trimmed : null;
+}
+
+function parsePositiveInt(raw: string | null): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
 /**
  * Cleans HTML pasted into an editor before TipTap reads it. The editor schema
  * already keeps only supported formatting; this also removes remote images
@@ -53,9 +106,23 @@ export function sanitizePastedHtml(html: string, allowHttpsImages = false): stri
   const doc = new DOMParser().parseFromString(html, "text/html");
   doc.querySelectorAll(DROPPED_ELEMENTS).forEach((el) => el.remove());
   doc.querySelectorAll("img").forEach((img) => {
-    const src = (img.getAttribute("src") ?? "").trim();
-    const allowed = /^data:image\//i.test(src) || (allowHttpsImages && /^https:\/\//i.test(src));
-    if (!allowed) img.remove();
+    const canonical = canonicalizeImageSrc(img.getAttribute("src") ?? "", allowHttpsImages);
+    if (!canonical) {
+      img.remove();
+      return;
+    }
+    img.setAttribute("src", canonical);
+    const w = parsePositiveInt(img.getAttribute("width"));
+    const h = parsePositiveInt(img.getAttribute("height"));
+    img.removeAttribute("width");
+    img.removeAttribute("height");
+    if (w !== null) {
+      const sized = insertSize(w, h);
+      if (sized.width) img.setAttribute("width", String(sized.width));
+      if (sized.height) img.setAttribute("height", String(sized.height));
+    } else if (h !== null) {
+      img.setAttribute("height", String(h));
+    }
   });
   doc.querySelectorAll("*").forEach((el) => {
     for (const attr of [...el.attributes]) {
@@ -66,6 +133,72 @@ export function sanitizePastedHtml(html: string, allowHttpsImages = false): stri
   });
   return doc.body.innerHTML;
 }
+
+/**
+ * True when pasted HTML is just a single `<img>` whose `src` cannot be used
+ * directly (e.g. `blob:`, `file:`, or a blocked `https:`), so a clipboard
+ * image file accompanying the paste should be used instead.
+ */
+export function isSingleUnusableImageHtml(html: string, allowHttpsImages = false): boolean {
+  if (!html.trim()) return false;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const imgs = doc.body.querySelectorAll("img");
+  if (imgs.length !== 1) return false;
+  if ((doc.body.textContent ?? "").trim().length > 0) return false;
+  return !canonicalizeImageSrc(imgs[0].getAttribute("src") ?? "", allowHttpsImages);
+}
+
+/** Total decoded byte size of distinct base64 `data:image/...` URIs in HTML. */
+export function inlineImageBytes(html: string): number {
+  if (!/data:image\//i.test(html)) return 0;
+  const seen = new Set<string>();
+  let total = 0;
+  for (const match of html.matchAll(/\bsrc\s*=\s*"([^"]*)"/gi)) {
+    const canonical = canonicalizeDataImageUri(match[1]);
+    if (!canonical || seen.has(canonical)) continue;
+    seen.add(canonical);
+    const compact = canonical.slice(canonical.indexOf(",") + 1);
+    const padding = compact.endsWith("==") ? 2 : compact.endsWith("=") ? 1 : 0;
+    total += Math.max(0, Math.floor((compact.length * 3) / 4) - padding);
+  }
+  return total;
+}
+
+/**
+ * Extends TipTap's Image so `width` and `height` attributes on the DOM `<img>`
+ * stay in sync with `updateAttributes` when `ResizableNodeView` is active.
+ */
+export const ResizableImage = Image.extend({
+  addNodeView() {
+    const parent = this.parent?.();
+    if (!parent) return null;
+    return (props) => {
+      const view = parent(props);
+      const syncAttrs = (attrs: Record<string, unknown>) => {
+        const img = view.dom.querySelector("img");
+        if (!img) return;
+        for (const key of ["width", "height"] as const) {
+          const val = attrs[key];
+          if (val != null && val !== "") {
+            img.setAttribute(key, String(val));
+            img.style[key] = `${val}px`;
+          } else {
+            img.removeAttribute(key);
+            img.style[key] = "";
+          }
+        }
+      };
+      syncAttrs(props.node.attrs);
+      const origUpdate = view.update?.bind(view);
+      view.update = (node, decorations, innerDecorations) => {
+        const ok = origUpdate ? origUpdate(node, decorations, innerDecorations) : true;
+        if (ok) syncAttrs(node.attrs);
+        return ok;
+      };
+      return view;
+    };
+  },
+});
 
 export function signatureBlockHtml(signature: Signature): string {
   return `<div data-mindy-signature="${escapeHtml(signature.id)}">${signature.html || "<p></p>"}</div>`;

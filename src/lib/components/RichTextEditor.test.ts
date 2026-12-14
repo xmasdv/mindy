@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { Editor } from "@tiptap/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
@@ -116,5 +117,96 @@ describe("RichTextEditor toolbar keyboard navigation", () => {
     for (const btn of buttons) {
       expect(btn.getAttribute("tabindex")).toBe("-1");
     }
+  });
+});
+
+function pasteEvent(files: File[], html = "") {
+  const event = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+  const items = files.map((file) => ({
+    kind: "file" as const,
+    type: file.type,
+    getAsFile: () => file,
+  }));
+  Object.defineProperty(event, "clipboardData", {
+    value: {
+      files,
+      items,
+      types: html ? ["text/html", "Files"] : ["Files"],
+      getData: (type: string) => (type === "text/html" ? html : ""),
+    },
+  });
+  return event;
+}
+
+describe("RichTextEditor image paste and resize", () => {
+  it("pastes a clipboard image File via prepareImage and inserts an inline image node", async () => {
+    const prepareImage = vi.fn().mockResolvedValue(picked);
+    const { container, onchange } = await setup({ prepareImage });
+    const textbox = container.querySelector<HTMLElement>("[role=textbox]")!;
+    const file = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
+
+    textbox.dispatchEvent(pasteEvent([file]));
+    await vi.waitFor(() => expect(prepareImage).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(onchange.mock.calls.some(([html]) => String(html).includes(`src="${IMAGE}"`))).toBe(true));
+  });
+
+  it("uses the clipboard image File when pasted HTML has a single unusable blob/file img", async () => {
+    const prepareImage = vi.fn().mockResolvedValue(picked);
+    const { container, onchange } = await setup({ prepareImage });
+    const textbox = container.querySelector<HTMLElement>("[role=textbox]")!;
+    const file = new File([new Uint8Array([137, 80, 78, 71])], "copy.png", { type: "image/png" });
+
+    textbox.dispatchEvent(pasteEvent([file], '<img src="blob:https://example.com/abc">'));
+    await vi.waitFor(() => expect(prepareImage).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(onchange.mock.calls.some(([html]) => String(html).includes(`src="${IMAGE}"`))).toBe(true));
+  });
+
+  it("shows an alert message and inserts nothing when prepareImage rejects", async () => {
+    const prepareImage = vi.fn().mockRejectedValue({ kind: "invalid", detail: "image_too_big" });
+    const { container, onchange } = await setup({ prepareImage });
+    const textbox = container.querySelector<HTMLElement>("[role=textbox]")!;
+    const file = new File([new Uint8Array([1, 2, 3])], "huge.png", { type: "image/png" });
+
+    textbox.dispatchEvent(pasteEvent([file]));
+    expect((await screen.findByRole("alert")).textContent).toBeTruthy();
+    expect(onchange.mock.calls.some(([html]) => String(html).includes("<img"))).toBe(false);
+  });
+
+  it("shows keyboard-accessible size presets when an image is selected and updates width/height", async () => {
+    let ed!: Editor;
+    const { onchange } = await setup({
+      pickImage: vi.fn().mockResolvedValue({ src: IMAGE, width: 400, height: 200, name: "photo.png" }),
+      onready: (instance: Editor) => { ed = instance; },
+    });
+    await userEvent.setup().click(insertButton());
+    await vi.waitFor(() => expect(onchange.mock.calls.some(([h]) => String(h).includes("<img"))).toBe(true));
+
+    let imgPos = -1;
+    ed.state.doc.descendants((node, pos) => {
+      if (node.type.name === "image" && imgPos === -1) imgPos = pos;
+    });
+    expect(imgPos).toBeGreaterThan(-1);
+    ed.commands.setNodeSelection(imgPos);
+    await tick();
+
+    const smallBtn = await screen.findByRole("button", { name: "Small" });
+    smallBtn.focus();
+    await userEvent.setup().click(smallBtn);
+    await vi.waitFor(() => {
+      const html = ed.getHTML();
+      expect(html).toContain('width="100"');
+      expect(html).toContain('height="50"');
+    });
+    expect(document.activeElement).toBe(smallBtn);
+
+    const mediumBtn = screen.getByRole("button", { name: "Medium" });
+    mediumBtn.focus();
+    await userEvent.setup().click(mediumBtn);
+    await vi.waitFor(() => {
+      const html = ed.getHTML();
+      expect(html).toContain('width="200"');
+      expect(html).toContain('height="100"');
+    });
+    expect(document.activeElement).toBe(mediumBtn);
   });
 });

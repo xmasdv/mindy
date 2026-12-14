@@ -337,25 +337,102 @@ impl TextOut {
     }
 }
 
+fn find_src_attr(html: &str) -> Option<usize> {
+    html.as_bytes()
+        .windows(5)
+        .position(|w| w.eq_ignore_ascii_case(b"src=\""))
+}
+
+enum ImgTagStart {
+    Out(usize),
+    Before(usize),
+}
+
+/// Finds the start of an unclosed `<img ...` tag across `out` followed by `before`,
+/// ignoring `<` and `>` inside quoted attribute values.
+fn find_open_img_tag_start(out: &str, before: &str) -> Option<ImgTagStart> {
+    let mut quote: Option<char> = None;
+    let mut in_tag = false;
+    let mut open_tag_start: Option<usize> = None;
+    let out_len = out.len();
+    for (idx, ch) in out
+        .char_indices()
+        .chain(before.char_indices().map(|(i, c)| (out_len + i, c)))
+    {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+        } else if in_tag {
+            if ch == '"' || ch == '\'' {
+                quote = Some(ch);
+            } else if ch == '>' {
+                in_tag = false;
+                open_tag_start = None;
+            }
+        } else if ch == '<' {
+            in_tag = true;
+            open_tag_start = Some(idx);
+        }
+    }
+    let start = open_tag_start.filter(|_| in_tag)?;
+    let prefix: String = if start < out_len {
+        out[start + 1..]
+            .chars()
+            .chain(before.chars())
+            .take(4)
+            .collect()
+    } else {
+        before[start - out_len + 1..].chars().take(4).collect()
+    };
+    let is_img = prefix
+        .get(..3)
+        .is_some_and(|p| p.eq_ignore_ascii_case("img"))
+        && prefix
+            .get(3..)
+            .and_then(|s| s.chars().next())
+            .is_some_and(|c| c.is_ascii_whitespace());
+    if !is_img {
+        return None;
+    }
+    Some(if start < out_len {
+        ImgTagStart::Out(start)
+    } else {
+        ImgTagStart::Before(start - out_len)
+    })
+}
+
 /// Replaces `data:image/...;base64,` image sources with `cid:` references and
 /// returns the images as inline parts. Many mail clients strip `data:` images.
 /// Expects sanitized HTML (attributes in double quotes).
 pub fn extract_inline_images(html: &str) -> (String, Vec<InlineImage>) {
     use base64::Engine;
-    const MARK: &str = "src=\"data:";
     let mut out = String::with_capacity(html.len());
     let mut images: Vec<InlineImage> = Vec::new();
     let mut rest = html;
-    while let Some(at) = rest.find(MARK) {
+    while let Some(at) = find_src_attr(rest) {
         let (before, after) = rest.split_at(at);
         let value = &after[5..];
+        let is_attr = before.ends_with(char::is_whitespace);
+        let close_quote = value.find('"');
+        let uri_opt = is_attr.then(|| close_quote.map(|q| &value[..q])).flatten();
+        let is_data_uri = uri_opt.is_some_and(|u| {
+            u.trim_matches(|c: char| c.is_ascii_whitespace())
+                .get(..5)
+                .is_some_and(|p| p.eq_ignore_ascii_case("data:"))
+        });
+        if !is_data_uri {
+            out.push_str(before);
+            out.push_str(&after[..5]);
+            rest = value;
+            continue;
+        }
+        let uri = uri_opt.unwrap_or_default();
         let parsed = (|| {
-            if !before.ends_with(char::is_whitespace) {
-                return None;
-            }
-            let uri = &value[..value.find('"')?];
-            let (meta, payload) = uri.strip_prefix("data:")?.split_once(',')?;
-            let mime = meta.strip_suffix(";base64")?.to_ascii_lowercase();
+            let trimmed = uri.trim_matches(|c: char| c.is_ascii_whitespace());
+            let (meta, payload) = trimmed[5..].split_once(',')?;
+            let meta_lower = meta.to_ascii_lowercase();
+            let mime = meta_lower.strip_suffix(";base64")?;
             let valid_mime = mime.starts_with("image/")
                 && mime.len() > 6
                 && mime
@@ -365,14 +442,17 @@ pub fn extract_inline_images(html: &str) -> (String, Vec<InlineImage>) {
                 return None;
             }
             let compact: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
+            if compact.is_empty() {
+                return None;
+            }
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(compact)
                 .ok()?;
-            Some((mime, bytes, uri.len()))
+            Some((mime.to_string(), bytes))
         })();
-        out.push_str(before);
         match parsed {
-            Some((content_type, bytes, uri_len)) => {
+            Some((content_type, bytes)) => {
+                out.push_str(before);
                 let cid = match images
                     .iter()
                     .find(|i| i.content_type == content_type && i.bytes == bytes)
@@ -390,11 +470,25 @@ pub fn extract_inline_images(html: &str) -> (String, Vec<InlineImage>) {
                 };
                 out.push_str(&format!("src=\"cid:{cid}"));
                 // Keep the closing quote and what follows.
-                rest = &value[uri_len..];
+                rest = &value[uri.len()..];
             }
             None => {
-                out.push_str(MARK);
-                rest = &after[MARK.len()..];
+                let after_quote = &value[uri.len() + 1..];
+                match (find_open_img_tag_start(&out, before), tag_end(after_quote)) {
+                    (Some(ImgTagStart::Before(tag_start)), Some(end_gt)) => {
+                        out.push_str(&before[..tag_start]);
+                        rest = &after_quote[end_gt + 1..];
+                    }
+                    (Some(ImgTagStart::Out(out_start)), Some(end_gt)) => {
+                        out.truncate(out_start);
+                        rest = &after_quote[end_gt + 1..];
+                    }
+                    _ => {
+                        out.push_str(before);
+                        out.push_str(&after[..5]);
+                        rest = value;
+                    }
+                }
             }
         }
     }
@@ -546,10 +640,45 @@ mod tests {
 
     #[test]
     fn other_sources_are_left_alone() {
-        let html = r#"<img src="https://ok.example/a.png"><img src="data:text/plain;base64,AAEC"><img src="data:image/png;base64,@@@@"><a href="data:image/png;base64,AAEC">x</a>"#;
+        let html =
+            r#"<img src="https://ok.example/a.png"><a href="data:image/png;base64,AAEC">x</a>"#;
         let (out, images) = extract_inline_images(html);
         assert!(images.is_empty());
         assert_eq!(out, html);
+    }
+
+    #[test]
+    fn extract_inline_images_removes_undecodable_data_images() {
+        let html = r#"<p>Hi</p><img src="data:image/png;base64,@@@@" alt="bad"><img src="data:text/plain;base64,AAEC"><p>Bye</p>"#;
+        let (out, images) = extract_inline_images(html);
+        assert!(images.is_empty());
+        assert!(!out.contains("data:"), "{out}");
+        assert_eq!(out, "<p>Hi</p><p>Bye</p>");
+    }
+
+    #[test]
+    fn extract_inline_images_removes_undecodable_img_even_with_gt_in_prior_attrs() {
+        let raw = r#"<p>Hi</p><img alt="a > b" data-src="x" src="data:image/png;base64,AB==" width="10"><p>Bye</p>"#;
+        let sanitized = crate::sanitize::sanitize_signature_html(raw);
+        assert!(!sanitized.contains("data:"), "{sanitized}");
+        let (out, images) = extract_inline_images(raw);
+        assert!(images.is_empty(), "{images:?}");
+        assert_eq!(out, "<p>Hi</p><p>Bye</p>");
+    }
+
+    #[test]
+    fn extract_inline_images_handles_case_and_whitespace_variants() {
+        let raw = concat!(
+            r#"<p>Hi</p>"#,
+            r#"<img src="  DATA:IMAGE/PNG;BASE64,AAAA  ">"#,
+            r#"<img src="data:image/jpeg;BASE64,AQIDBA==">"#,
+        );
+        let clean = crate::sanitize::sanitize_signature_html(raw);
+        let (out, images) = extract_inline_images(&clean);
+        assert_eq!(images.len(), 2, "{images:?}");
+        let total_bytes: usize = images.iter().map(|i| i.bytes.len()).sum();
+        assert_eq!(total_bytes, 7);
+        assert!(!out.to_ascii_lowercase().contains("data:"), "{out}");
     }
 
     #[test]
@@ -625,5 +754,19 @@ mod tests {
                 .starts_with("Cannot read attachment gone.txt"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn extract_inline_images_preserves_width_and_height() {
+        let html =
+            r#"<p>Hi</p><img src="data:image/png;base64,AAAA" alt="pic" width="320" height="240">"#;
+        let (out, images) = extract_inline_images(html);
+        assert_eq!(images.len(), 1);
+        let cid = &images[0].cid;
+        assert_eq!(
+            out,
+            format!(r#"<p>Hi</p><img src="cid:{cid}" alt="pic" width="320" height="240">"#)
+        );
+        assert_eq!(html_to_text(&out), "Hi");
     }
 }

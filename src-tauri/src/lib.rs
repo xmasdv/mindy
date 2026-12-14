@@ -295,6 +295,8 @@ pub fn run() {
             commands::attachments::open_attachment,
             commands::outgoing::pick_attachments,
             commands::outgoing::describe_attachments,
+            commands::outgoing::pick_inline_image,
+            commands::outgoing::prepare_inline_image,
             commands::outgoing::save_draft,
             commands::outgoing::get_draft,
             commands::outgoing::delete_draft,

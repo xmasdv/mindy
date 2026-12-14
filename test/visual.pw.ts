@@ -151,12 +151,17 @@ test.describe("composer Tab from Subject and quoted original removal", () => {
 
     await page.locator('.reader > .toolbar button[title^="Reply ("]').click();
     await expect(page.locator(".inline-composer")).toBeVisible();
+    const inlineBody = page.locator('.inline-composer [role="textbox"].prose');
+    await expect(inlineBody).toBeVisible();
+    // Wait for ComposeController.handleEditorReady's initial rAF focus to settle before moving focus to Subject.
+    await expect(inlineBody).toBeFocused();
     await page.getByRole("button", { name: "Format" }).click();
     await expect(page.getByRole("toolbar", { name: "Formatting" })).toBeVisible();
 
     const inlineSubject = page.locator(".inline-composer .subject-line");
     await inlineSubject.focus();
     await page.keyboard.press("Tab");
+    // Read at once, not retried: the body must have focus as soon as Tab is handled, not a frame later.
     const inlineFocused = await page.evaluate(() => {
       const el = document.activeElement;
       return !!el?.classList.contains("prose") && el.getAttribute("role") === "textbox";
@@ -170,6 +175,9 @@ test.describe("composer Tab from Subject and quoted original removal", () => {
     await page.getByRole("button", { name: "Compose" }).click();
     const dialog = page.getByRole("dialog", { name: "New message" });
     await expect(dialog).toBeVisible();
+    await expect(dialog.locator('[role="textbox"].prose')).toBeVisible();
+    // Wait for ComposeController.handleEditorReady's initial rAF focus to settle on To before moving focus to Subject.
+    await expect(dialog.getByLabel("To")).toBeFocused();
     await dialog.getByLabel("Subject").focus();
     await page.keyboard.press("Tab");
     const modalFocused = await page.evaluate(() => {
@@ -190,6 +198,53 @@ test.describe("composer Tab from Subject and quoted original removal", () => {
     await orig.getByRole("button", { name: "Remove original" }).click();
     await expect(orig).toBeHidden();
     await expect(page.locator(".inline-composer [data-mindy-quote]")).toHaveCount(0);
+  });
+});
+
+test.describe("composer inline image paste and resize", () => {
+  test("pasting a PNG file inserts an inline image and size presets update its width", async ({ page }) => {
+    await bootMindy(page, THEMES[0]);
+
+    await page.getByRole("button", { name: "Compose" }).click();
+    const dialog = page.getByRole("dialog", { name: "New message" });
+    await expect(dialog).toBeVisible();
+
+    const textbox = dialog.locator('[role="textbox"].prose');
+    await textbox.click();
+
+    // A real 1200x600 PNG, like a wide screenshot, pasted from the clipboard.
+    await textbox.evaluate(async (el) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1200;
+      canvas.height = 600;
+      const g = canvas.getContext("2d")!;
+      g.fillStyle = "#3366cc";
+      g.fillRect(0, 0, 1200, 600);
+      const blob = await new Promise<Blob>((done) => canvas.toBlob((b) => done(b!), "image/png"));
+      const file = new File([blob], "screenshot.png", { type: "image/png" });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
+    });
+
+    const img = dialog.locator('.prose img[src^="data:"]');
+    await expect(img).toHaveCount(1);
+    // It goes in at mail-body width, not at full size, with its proportions.
+    await expect(img).toHaveAttribute("width", "600");
+    await expect(img).toHaveAttribute("height", "300");
+
+    await img.click();
+    const sizeGroup = dialog.getByRole("group", { name: "Image size" });
+    await expect(sizeGroup).toBeVisible();
+    await sizeGroup.getByRole("button", { name: "Small" }).click();
+    await expect(img).toHaveAttribute("width", "300");
+    await expect(img).toHaveAttribute("height", "150");
+    await sizeGroup.getByRole("button", { name: "Original" }).click();
+    await expect(img).toHaveAttribute("width", "1200");
+    await expect(img).toHaveAttribute("height", "600");
+    // The editor never shows it wider than the body (CSS), whatever its width attribute says.
+    const shown = await img.evaluate((el) => ({ img: el.getBoundingClientRect().width, body: el.closest(".prose")!.getBoundingClientRect().width }));
+    expect(shown.img).toBeLessThanOrEqual(shown.body);
   });
 });
 

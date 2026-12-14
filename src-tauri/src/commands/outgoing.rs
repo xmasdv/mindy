@@ -18,6 +18,7 @@ use crate::model::{
     Account, AnsweredOutcome, AttachmentFile, AuthMethod, DraftRef, MessageFlag, OutgoingMessage,
     SendOutcome,
 };
+use crate::signature_images::{self, LocalImage};
 use crate::smtp;
 use crate::state::AppState;
 
@@ -271,6 +272,45 @@ pub fn describe_attachments(paths: Vec<String>) -> AppResult<Vec<AttachmentFile>
         .iter()
         .map(|p| compose::attachment_file(std::path::Path::new(p)))
         .collect()
+}
+
+/// Lets the user pick a local image for a message body; `None` when cancelled.
+#[tauri::command]
+pub async fn pick_inline_image(app: AppHandle) -> AppResult<Option<LocalImage>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    let Some(picked) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| AppError::rejected(invalid::IMAGE_UNREADABLE, e.to_string()))?;
+    tokio::task::spawn_blocking(move || {
+        signature_images::local_image_with_max_width(&path, signature_images::BODY_IMAGE_MAX_WIDTH)
+    })
+    .await
+    .map_err(|e| AppError::Storage(e.to_string()))?
+    .map(Some)
+}
+
+/// Validates and optimizes pasted image bytes for an inline message or signature image.
+#[tauri::command]
+pub async fn prepare_inline_image(
+    bytes: Vec<u8>,
+    name: String,
+    max_width: Option<u32>,
+) -> AppResult<LocalImage> {
+    let max_width = max_width.unwrap_or(signature_images::BODY_IMAGE_MAX_WIDTH);
+    tokio::task::spawn_blocking(move || {
+        signature_images::prepare_inline_image(&bytes, &name, max_width)
+    })
+    .await
+    .map_err(|e| AppError::Storage(e.to_string()))?
 }
 
 #[cfg(test)]
