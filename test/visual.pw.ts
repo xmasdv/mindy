@@ -104,6 +104,46 @@ async function openSampleMessage(page: Page): Promise<void> {
   });
 }
 
+/** The blue keyboard-cursor ring of the message list, read from the row the cursor is on. */
+async function cursorRing(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const row = document.querySelector(".row.cursor");
+    return row ? getComputedStyle(row).boxShadow : "no cursor row";
+  });
+}
+
+test.describe("message list keyboard cursor ring", () => {
+  test("shows only while navigating with the arrow keys, never after a mouse click", async ({ page }) => {
+    await bootMindy(page, THEMES[0]);
+    const rows = page.locator('.list [role="row"]');
+    // The keyboard ring is a 2px inset; a cursor row without it has none or the 1px grey edge.
+    const blue = "0px 0px 0px 2px inset";
+
+    await rows.nth(0).click();
+    expect(await cursorRing(page)).not.toContain(blue);
+
+    await page.keyboard.press("ArrowDown");
+    expect(await cursorRing(page)).toContain(blue);
+
+    // Keyboard first, then the mouse: the clicked row must not keep the ring.
+    await rows.nth(3).click();
+    expect(await cursorRing(page)).not.toContain(blue);
+
+    // Other keys (Delete, shortcuts) do not bring the ring back for a mouse user.
+    await rows.nth(1).click({ modifiers: ["Control"] });
+    expect(await cursorRing(page)).not.toContain(blue);
+    await page.keyboard.press("Escape");
+    await rows.nth(2).click();
+    expect(await cursorRing(page)).not.toContain(blue);
+
+    // The next-message shortcut (J) is keyboard navigation too: the ring comes back, and leaves on the next click.
+    await page.keyboard.press("j");
+    expect(await cursorRing(page)).toContain(blue);
+    await rows.nth(0).click();
+    expect(await cursorRing(page)).not.toContain(blue);
+  });
+});
+
 for (const theme of THEMES) {
   test.describe(`theme: ${theme.name}`, () => {
     test(`inbox and reader layout (${theme.name})`, async ({ page }) => {

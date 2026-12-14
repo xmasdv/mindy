@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-14
+
+### Fixed
+
+- The message list no longer draws a blue focus ring around a row you click after having used the keyboard (arrows, Delete, Ctrl+click). The ring now shows only while you move through the list with the arrow keys or the next/previous shortcuts, or reach it with Tab, and disappears as soon as you use the mouse.
+
 ## [1.2.1] - 2026-12-14
 
 ### Fixed
@@ -317,7 +323,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/xmasdv/mindy/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/xmasdv/mindy/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/xmasdv/mindy/compare/v1.1.2...v1.2.0
 [1.1.2]: https://github.com/xmasdv/mindy/compare/v1.1.1...v1.1.2

@@ -135,7 +135,8 @@
   .row.compact .date {
     margin-inline-end: 22px;
   }
-  :global(.list:focus-visible) .row.cursor {
+  /* Only while the list is driven from the keyboard (MessageList sets .kbd), never after a click. */
+  :global(.list.kbd:focus-visible) .row.cursor {
     box-shadow: inset 0 0 0 2px var(--border-focus);
   }
   .row {

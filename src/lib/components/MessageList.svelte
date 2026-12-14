@@ -1,4 +1,7 @@
 <script lang="ts">
+  // The cursor ring is a keyboard aid: it shows while the list is driven with the arrow keys (or
+  // focused with Tab) and goes away as soon as the pointer is used. `:focus-visible` alone is not
+  // enough: once any key was pressed the browser keeps it on, so a later mouse click kept the ring.
   import { untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { accountChipLabel } from "#lib/account-chip";
@@ -377,7 +380,7 @@
 
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -- the grid is the one tab stop of the list; rows are reached with the arrow keys (aria-activedescendant) -->
   <div
-    class="list"
+    class={["list", mail.ui.keyboardCursor && "kbd"]}
     bind:this={listEl}
     bind:clientHeight={viewportHeight}
     role="grid"
@@ -388,6 +391,8 @@
     aria-activedescendant={activeRowId !== null ? domId(activeRowId) : undefined}
     aria-busy={mail.list.listLoading}
     onkeydown={onListKey}
+    onfocus={(event) => { if (event.currentTarget.matches(":focus-visible")) mail.ui.keyboardCursor = true; }}
+    onpointerdowncapture={() => { mail.ui.keyboardCursor = false; }}
     onscroll={(event) => { scrollTop = event.currentTarget.scrollTop; }}
   >
     {#if mail.list.listLoading && !mail.list.messages.length}
