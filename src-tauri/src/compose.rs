@@ -433,8 +433,7 @@ pub fn extract_inline_images(html: &str) -> (String, Vec<InlineImage>) {
                 let after_quote = &value[uri.len() + 1..];
                 match (
                     find_open_img_tag_start(before),
-                    !before
-                        .contains('>')
+                    (!before.contains('>'))
                         .then(|| find_open_img_tag_start(&out))
                         .flatten(),
                     tag_end(after_quote),
