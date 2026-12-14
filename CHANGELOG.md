@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Quick filters no longer keep an unmatching open message visible:** switching to **Unread**, **Flagged**, or **With attachments** now hides the open message and closes the reader when it does not match the chosen filter (while keeping a message that matched when opened, such as an unread message that becomes read, until you leave it or switch filters).
+
 ### Changed
 
 - **Tab from Subject goes straight to the message body** in the reply editor and the compose window, without stopping on each formatting button. The formatting toolbar is still reachable from the keyboard with **Alt+F10** (arrow keys move between buttons, Escape returns to the text), and the signature picker moved to the compose window's footer.

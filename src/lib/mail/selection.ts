@@ -1,7 +1,8 @@
 // Selection, anchor, cursor, the quick filter and the context-menu target. All of them hold row ids
 // (= `refKey`s); `replaceRows` (list.ts) drops whatever no longer exists after any list replacement.
 import { selectRow as selectInList } from "../selection";
-import { actionRows, type QuickFilter } from "../list-actions";
+import { actionRows, matchesQuickFilter, type QuickFilter } from "../list-actions";
+import type { ComposeStore } from "../stores/compose.svelte";
 import type { ListStore } from "../stores/list.svelte";
 import type { ReaderStore } from "../stores/reader.svelte";
 import type { SelectionStore } from "../stores/selection.svelte";
@@ -10,6 +11,7 @@ import { isActionable } from "./rows";
 
 /** What the selection reads and writes: the list, the selection, the menu and the open message, and the flows it hands work to. */
 export interface SelectionContext {
+  readonly composer: ComposeStore;
   readonly list: ListStore;
   readonly reader: ReaderStore;
   readonly selection: SelectionStore;
@@ -20,6 +22,19 @@ export interface SelectionContext {
 }
 
 export function setQuickFilter(s: SelectionContext, filter: QuickFilter) {
+  const openKey = s.reader.openKey;
+  const openRow = openKey !== null ? s.list.find(openKey) : undefined;
+  if (filter === "all" || openKey === null) {
+    s.selection.keptOpenKey = null;
+  } else if (openRow !== undefined && matchesQuickFilter(openRow, filter)) {
+    s.selection.keptOpenKey = openKey;
+  } else if (s.composer.inlineOpen) {
+    // Inline reply/forward belongs to the open message; pop-out lives on ComposeController, so keep the reader open.
+    s.selection.keptOpenKey = openKey;
+  } else {
+    s.selection.keptOpenKey = null;
+    s.reader.close();
+  }
   s.selection.quickFilter = filter;
   const visible = new Set(s.selection.visibleMessages.map((m) => m.id));
   s.selection.retain((id) => visible.has(id));

@@ -350,10 +350,108 @@ describe("quick filters and list keys", () => {
     expect(mail.list.total).toBe(4);
   });
 
-  it("keeps the open message visible under the unread filter", () => {
+  it("hides an open non-matching message and closes the reader when switching to unread, flagged, or attachments (owner's case)", async () => {
+    // Only the open read, unflagged, attachment-free message is loaded.
+    const onlyRead = live("a", "INBOX", 4, 5, { seen: true, flagged: false, hasAttachments: false });
+    mail.list.replace([onlyRead]);
+    mail.list.total = 1;
+    vi.spyOn(api, "getMessage").mockResolvedValue(detailOf(ref("a", "INBOX", 4, 5)));
+
+    await mail.open(onlyRead.id);
+    expect(mail.reader.openKey).toBe(onlyRead.id);
+
+    for (const chip of ["unread", "flagged", "attachments"] as const) {
+      await mail.open(onlyRead.id);
+      mail.setQuickFilter(chip);
+      expect(mail.selection.visibleMessages).toEqual([]);
+      expect(mail.reader.openKey).toBeNull();
+      expect(mail.selection.keptOpenKey).toBeNull();
+      mail.setQuickFilter("all");
+    }
+  });
+
+  it("keeps an unread message open and visible under 'unread' after it becomes read until another row is opened or the chip changes", async () => {
+    const unread1 = keys[0];
+    const unread2 = keys[2];
+    vi.spyOn(api, "getMessage").mockImplementation(async (r) => detailOf(r));
+    vi.spyOn(api, "setFlag").mockResolvedValue(null);
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+
     mail.setQuickFilter("unread");
-    mail.reader.openKey = keys[3];
+    await mail.open(unread1);
+    expect(mail.list.find(unread1)?.seen).toBe(true);
+    expect(mail.selection.keptOpenKey).toBe(unread1);
+    expect(mail.selection.visibleMessages.map((m) => uidOfRow(m))).toEqual([1, 3]);
+
+    // Opening another unread row drops the previously kept-open read row from the unread list.
+    await mail.open(unread2);
+    expect(mail.selection.keptOpenKey).toBe(unread2);
+    expect(mail.selection.visibleMessages.map((m) => uidOfRow(m))).toEqual([3]);
+
+    // Switching to a chip the open row no longer matches hides it and closes the reader.
+    mail.setQuickFilter("unread");
+    expect(mail.reader.openKey).toBeNull();
+    expect(mail.selection.visibleMessages).toEqual([]);
+  });
+
+  it("keeps the open row and reader when switching to a chip it matches", async () => {
+    vi.spyOn(api, "getMessage").mockResolvedValue(detailOf(ref("a", "INBOX", 2, 5)));
+    await mail.open(keys[1]); // read, flagged
+    expect(mail.reader.openKey).toBe(keys[1]);
+
+    mail.setQuickFilter("flagged");
+    expect(mail.reader.openKey).toBe(keys[1]);
+    expect(mail.selection.keptOpenKey).toBe(keys[1]);
+    expect(mail.selection.visibleMessages.map((m) => uidOfRow(m))).toEqual([2, 3]);
+  });
+
+  it("keeps the reader and row when an inline reply is open and switching to a non-matching chip", async () => {
+    vi.spyOn(api, "getMessage").mockResolvedValue(detailOf(ref("a", "INBOX", 4, 5)));
+    await mail.open(keys[3]); // read, unflagged
+    mail.composer.openInline({
+      accountId: "a",
+      mode: "reply",
+      to: "x@example.test",
+      cc: "",
+      bcc: "",
+      subject: "Re: s",
+      quote: "",
+      inReplyTo: null,
+      references: [],
+      forward: null,
+      source: ref("a", "INBOX", 4, 5),
+    });
+
+    mail.setQuickFilter("unread");
+    expect(mail.reader.openKey).toBe(keys[3]);
+    expect(mail.selection.keptOpenKey).toBe(keys[3]);
     expect(mail.selection.visibleMessages.map((m) => uidOfRow(m))).toEqual([1, 3, 4]);
+  });
+
+  it("clears keptOpenKey on list replace that drops the row and on search", async () => {
+    vi.spyOn(api, "getMessage").mockResolvedValue(detailOf(ref("a", "INBOX", 1, 5)));
+    vi.spyOn(api, "setFlag").mockResolvedValue(null);
+    vi.spyOn(mail, "refreshStatus").mockResolvedValue();
+    mail.setQuickFilter("unread");
+    await mail.open(keys[0]);
+    expect(mail.selection.keptOpenKey).toBe(keys[0]);
+
+    // List replacement dropping the row clears keptOpenKey.
+    mail.list.replace([live("a", "INBOX", 3, 5, { seen: false })]);
+    // Use replaceRows via search to exercise list reconciliation.
+    vi.spyOn(api, "searchMessages").mockResolvedValue({
+      folder: "INBOX",
+      page: 0,
+      pageSize: 30,
+      uidValidity: 5,
+      total: 1,
+      messages: [raw(1, { seen: true })],
+      matches: 1,
+      complete: true,
+    });
+    mail.list.current = { accountId: "a", folder: "INBOX" };
+    await mail.search("test");
+    expect(mail.selection.keptOpenKey).toBeNull();
   });
 
   it("resets when changing folder or view and drops hidden selections when filtering", async () => {

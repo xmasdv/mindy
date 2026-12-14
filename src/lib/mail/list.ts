@@ -38,8 +38,12 @@ export function replaceRows(s: ListContext, next: ListRow[], bumpRevision = true
   s.selection.retain((id) => kept.has(id));
   if (s.selection.selectionAnchor !== null && !kept.has(s.selection.selectionAnchor)) s.selection.selectionAnchor = null;
   if (s.selection.cursorKey !== null && !kept.has(s.selection.cursorKey)) s.selection.cursorKey = null;
+  if (s.selection.keptOpenKey !== null && !kept.has(s.selection.keptOpenKey)) s.selection.keptOpenKey = null;
   // An unbound row (without a generation) must not stay readable.
-  if (s.reader.openKey !== null && !(kept.has(s.reader.openKey) && rowRef(s.list.find(s.reader.openKey)) !== null)) s.reader.close();
+  if (s.reader.openKey !== null && !(kept.has(s.reader.openKey) && rowRef(s.list.find(s.reader.openKey)) !== null)) {
+    s.selection.keptOpenKey = null;
+    s.reader.close();
+  }
   s.ui.dropMissingRows(kept);
   checkGesture(s, kept);
 }
@@ -81,6 +85,7 @@ function mergedUnifiedCursor(
 export function resetList(s: ListContext) {
   s.list.navigate();
   s.selection.quickFilter = "all";
+  s.selection.keptOpenKey = null;
   cancelGesture(s);
   s.reader.close();
   replaceRows(s, []);
@@ -662,6 +667,7 @@ export async function search(s: ListContext, query: string) {
   if (!q) return clearSearch(s);
   const token = s.list.startLoad();
   cancelGesture(s);
+  s.selection.keptOpenKey = null;
   s.list.searchQuery = q;
   s.list.searchActive = true;
   s.list.listLoading = true;
