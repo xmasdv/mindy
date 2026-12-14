@@ -2,15 +2,24 @@
   import { onMount } from "svelte";
   import { isTauri } from "#lib/api";
   import { t } from "#lib/i18n";
+  import { isMacOS } from "#lib/platform";
 
-  // The native frame is gone (decorations: false). There is no separate bar: the existing pane
+  // The native frame is gone (decorations: false) on Windows/Linux. There is no separate bar: the existing pane
   // headers (sidebar brand row, list toolbar, reader toolbar) carry data-tauri-drag-region on their
   // empty areas (Tauri handles drag and double-click maximize), and only the three window controls
-  // float at the right end of the reader's toolbar row. In the browser preview they are inert.
+  // float at the right end of the reader's toolbar row. On macOS, native Overlay traffic lights are used instead.
+  const macOS = isMacOS();
   let maximized = $state(false);
   let win: import("@tauri-apps/api/window").Window | null = null;
 
   onMount(() => {
+    if (macOS) {
+      document.documentElement.setAttribute("data-traffic-lights", "");
+      return () => {
+        document.documentElement.removeAttribute("data-traffic-lights");
+      };
+    }
+
     document.documentElement.setAttribute("data-window-controls", "");
     let off: (() => void) | undefined;
     let dead = false;
@@ -40,6 +49,7 @@
 </script>
 
 
+{#if !macOS}
   <div class={["controls", maximized && "max"]} role="toolbar" aria-label={t("window.controls")}>
     <button type="button" class="ctl" disabled={!isTauri} aria-label={t("window.minimize")} onclick={minimize}>
       <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
@@ -55,6 +65,7 @@
       <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
     </button>
   </div>
+{/if}
 
 
 <style>

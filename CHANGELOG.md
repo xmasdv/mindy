@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **macOS native window controls and Dock badge:** on macOS, the main, compose, and message windows use native overlay traffic lights (`titleBarStyle: "Overlay"`, `hiddenTitle: true`), hide the custom Windows-style min/max/close controls while reserving top-left header space, and show the unread count on the Dock icon (cleared at 0).
 - **macOS build:** unsigned universal `.dmg` (Apple Silicon and Intel) with ad-hoc signing and signed updater bundle (`.app.tar.gz`).
 - **Remove or edit the previous email** when replying or forwarding: the inline reply shows **Edit original** and **Remove original**, and the compose window has a **Remove original** button. What you remove is not sent nor kept in the draft (Ctrl+Z brings it back); forwarded attachments stay unless you remove them.
 - **Paste and resize images in the message body**: paste screenshots or copied images directly into the composer (or pick them with **Insert image**); Mindy validates and optimizes them, lets you resize them inline with corner handles or **Small / Medium / Original** presets, counts inline image bytes toward the 25 MB limit, and sends them as inline MIME parts.

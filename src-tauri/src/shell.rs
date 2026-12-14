@@ -92,6 +92,22 @@ pub fn compose_window_route(account_id: &str, options: Option<&ComposeWindowOpti
     format!("/compose?{}", query.finish())
 }
 
+fn apply_window_chrome<'a, R: tauri::Runtime, M: Manager<R>>(
+    builder: tauri::WebviewWindowBuilder<'a, R, M>,
+) -> tauri::WebviewWindowBuilder<'a, R, M> {
+    #[cfg(target_os = "macos")]
+    {
+        builder
+            .decorations(true)
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder.decorations(false)
+    }
+}
+
 #[tauri::command]
 pub async fn open_compose_window(
     app: AppHandle,
@@ -100,15 +116,16 @@ pub async fn open_compose_window(
 ) -> AppResult<String> {
     let label = compose_window_label(NEXT_COMPOSE_ID.fetch_add(1, Ordering::Relaxed));
     let route = compose_window_route(&account_id, options.as_ref());
-    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(route.into()))
-        .title("Mindy")
-        .decorations(false)
-        .transparent(true)
-        .resizable(true)
-        .inner_size(760.0, 680.0)
-        .min_inner_size(560.0, 480.0)
-        .center()
-        .visible(true)
+    let builder =
+        tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(route.into()))
+            .title("Mindy")
+            .transparent(true)
+            .resizable(true)
+            .inner_size(760.0, 680.0)
+            .min_inner_size(560.0, 480.0)
+            .center()
+            .visible(true);
+    apply_window_chrome(builder)
         .build()
         .map_err(|e| AppError::Storage(e.to_string()))?;
     Ok(label)
@@ -162,15 +179,16 @@ pub fn message_window_route(message: &MessageRef) -> String {
 pub async fn open_message_window(app: AppHandle, message: MessageRef) -> AppResult<String> {
     let label = message_window_label(NEXT_MESSAGE_ID.fetch_add(1, Ordering::Relaxed));
     let route = message_window_route(&message);
-    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(route.into()))
-        .title("Mindy")
-        .decorations(false)
-        .transparent(true)
-        .resizable(true)
-        .inner_size(820.0, 680.0)
-        .min_inner_size(560.0, 480.0)
-        .center()
-        .visible(true)
+    let builder =
+        tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(route.into()))
+            .title("Mindy")
+            .transparent(true)
+            .resizable(true)
+            .inner_size(820.0, 680.0)
+            .min_inner_size(560.0, 480.0)
+            .center()
+            .visible(true);
+    apply_window_chrome(builder)
         .build()
         .map_err(|e| AppError::Storage(e.to_string()))?;
     Ok(label)
