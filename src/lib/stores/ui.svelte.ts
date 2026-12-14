@@ -26,6 +26,8 @@ export interface SpecialDialog {
 
 export class UiStore {
   addAccountOpen = $state(false);
+  /** The list cursor was last moved from the keyboard: its focus ring shows until the pointer is used. */
+  keyboardCursor = $state(false);
   /** Closed when any of its rows leaves the list. */
   menu = $state<RowMenu | null>(null);
   /** The "delete permanently" prompt: the exact refs (grouped by folder generation). Dropped when any leaves the list. */
