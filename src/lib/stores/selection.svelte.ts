@@ -14,12 +14,18 @@ export class SelectionStore {
   cursorKey = $state<string | null>(null);
   /** Quick filter over the loaded list only (client-side); reset whenever the folder changes. */
   quickFilter = $state<QuickFilter>("all");
+  /** Open row id pinned while it matched the active chip when opened/selected, so marking read does not hide it. */
+  keptOpenKey = $state<string | null>(null);
   batchBusy = $state(false);
   specialBusy = $state(false);
 
-  /** The loaded rows after the quick filter; the open message stays so it does not vanish when read. */
+  /** The loaded rows after the quick filter; only a row that matched when opened stays visible if its flags change. */
   visibleMessages = $derived.by(() =>
-    filterMessages(this.list.messages, this.quickFilter, (m) => this.reader.openKey !== null && m.id === this.reader.openKey),
+    filterMessages(
+      this.list.messages,
+      this.quickFilter,
+      (m) => this.reader.openKey !== null && this.keptOpenKey === this.reader.openKey && m.id === this.keptOpenKey,
+    ),
   );
   /** Position of every visible row by id. */
   visibleIndex = $derived(indexMap(this.visibleMessages.map((m) => m.id)));

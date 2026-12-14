@@ -13,15 +13,18 @@ export interface FilterableMessage {
   hasAttachments?: boolean;
 }
 
+/** Whether a message matches a quick filter chip. */
+export function matchesQuickFilter(m: FilterableMessage, filter: QuickFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "unread") return !m.seen;
+  if (filter === "flagged") return m.flagged;
+  return !!m.hasAttachments;
+}
+
 /** Filters the loaded list. `keep` rows stay visible (e.g. the open message that just became read). */
 export function filterMessages<T extends FilterableMessage>(messages: T[], filter: QuickFilter, keep?: (message: T) => boolean): T[] {
   if (filter === "all") return messages;
-  return messages.filter((m) => {
-    if (keep?.(m)) return true;
-    if (filter === "unread") return !m.seen;
-    if (filter === "flagged") return m.flagged;
-    return !!m.hasAttachments;
-  });
+  return messages.filter((m) => keep?.(m) || matchesQuickFilter(m, filter));
 }
 
 /** Rows a context-menu action applies to: the selection if the clicked row is in it, else the clicked row. */

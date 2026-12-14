@@ -5,6 +5,7 @@ import { api } from "../api";
 import { errorKind, userMessage } from "../errors";
 import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
+import { matchesQuickFilter } from "../list-actions";
 import { OPEN_PROGRESS_BYTES } from "../attachment-open";
 import { refKey, refOf, sameRef, type DraftRef, type Folder, type MessageRef } from "../types";
 import type { AccountsStore } from "../stores/accounts.svelte";
@@ -67,6 +68,10 @@ export async function open(s: ReaderContext, key: string) {
     return;
   }
   s.selection.cursorKey = key;
+  s.selection.keptOpenKey =
+    s.selection.quickFilter !== "all" && matchesQuickFilter(summary, s.selection.quickFilter)
+      ? key
+      : null;
   s.reader.openKey = key;
   s.reader.openRef = ref;
   if (!s.accounts.folders[ref.accountId] && !s.accounts.foldersLoading[ref.accountId]) void s.loadFolders(ref.accountId);
@@ -153,6 +158,7 @@ export async function openRef(s: ReaderContext, ref: MessageRef): Promise<boolea
 
 /** The server says the open message's folder changed generation: show nothing of it and refresh the list. */
 function staleDetail(s: ReaderContext) {
+  s.selection.keptOpenKey = null;
   s.reader.close();
   toasts.error(t("mail.reader.staleDetail"));
   void s.refresh();

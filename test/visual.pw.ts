@@ -281,3 +281,25 @@ for (const theme of THEMES) {
     });
   });
 }
+
+test.describe("quick filter open row", () => {
+  test("hides an open read unflagged row without attachments when switching to Unread, Flagged, or With attachments", async ({ page }) => {
+    await bootMindy(page, THEMES[0]);
+    const filters = page.getByRole("group", { name: "Quick filters" });
+    const rows = page.locator('.list [role="row"]');
+    const targetSubject = "Security alert: new sign-in";
+    const targetRow = rows.filter({ hasText: targetSubject }).first();
+    const rowText = (await targetRow.innerText()).match(/sample message \d+/)?.[0];
+    expect(rowText).toBeTruthy();
+
+    await targetRow.click();
+    await expect(page.locator(".reader h2.subject")).toHaveText(targetSubject);
+
+    for (const chip of ["Unread", "Flagged", "With attachments"] as const) {
+      await filters.getByRole("button", { name: chip }).click();
+      await expect(rows.filter({ hasText: rowText! })).toHaveCount(0);
+      await expect(page.locator(".reader h2.subject")).toHaveCount(0);
+    }
+
+  });
+});
