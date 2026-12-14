@@ -1,5 +1,5 @@
 # Node / SvelteKit
-node_modules/
+node_modules
 /build/
 /.svelte-kit/
 /package/
