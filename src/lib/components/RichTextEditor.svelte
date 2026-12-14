@@ -6,7 +6,7 @@
   import StarterKit from "@tiptap/starter-kit";
   import { onMount, untrack, type Snippet } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-  import { QuotedOriginal, ResizableImage, SignatureBlock, isSingleUnusableImageHtml, sanitizePastedHtml } from "#lib/editor/extensions";
+  import { QuotedOriginal, ResizableImage, SignatureBlock, insertSize, isSingleUnusableImageHtml, sanitizePastedHtml } from "#lib/editor/extensions";
   import { imageFitsBudget } from "#lib/signatures";
 
   type PreparedImage = { src: string; width?: number; height?: number; name?: string };
@@ -299,15 +299,6 @@
     }
   }
 
-  /** Widest an image goes in when pasted or inserted: about the width of a mail body, so a big
-   *  screenshot does not arrive at full size. Its original size stays one click away (Original). */
-  const MAX_INSERT_WIDTH = 600;
-  function insertSize(width?: number | null, height?: number | null): { width?: number; height?: number } {
-    if (!width || !height) return {};
-    if (width <= MAX_INSERT_WIDTH) return { width, height };
-    return { width: MAX_INSERT_WIDTH, height: Math.max(1, Math.round((height * MAX_INSERT_WIDTH) / width)) };
-  }
-
   function applyImageScale(fraction: number) {
     if (!editor || disabled) return;
     const attrs = editor.getAttributes("image");
@@ -320,9 +311,9 @@
     const width = Math.max(32, Math.round(baseW * fraction));
     // The height follows the width, so the picture is never stretched (a thin banner stays thin).
     const height = baseH > 0 ? Math.max(1, Math.round((width * baseH) / baseW)) : undefined;
-    // Keep the image selected so another size can be picked right away.
+    // Keep the image selected and focus on the preset button so keyboard users can pick another size.
     const pos = editor.state.selection.from;
-    run((c) => c.updateAttributes("image", height ? { width, height } : { width }).setNodeSelection(pos));
+    editor.chain().updateAttributes("image", height ? { width, height } : { width }).setNodeSelection(pos).run();
   }
 
   async function insertImage() {

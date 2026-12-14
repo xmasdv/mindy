@@ -190,19 +190,23 @@ describe("RichTextEditor image paste and resize", () => {
     await tick();
 
     const smallBtn = await screen.findByRole("button", { name: "Small" });
+    smallBtn.focus();
     await userEvent.setup().click(smallBtn);
     await vi.waitFor(() => {
       const html = ed.getHTML();
       expect(html).toContain('width="100"');
       expect(html).toContain('height="50"');
     });
+    expect(document.activeElement).toBe(smallBtn);
 
     const mediumBtn = screen.getByRole("button", { name: "Medium" });
+    mediumBtn.focus();
     await userEvent.setup().click(mediumBtn);
     await vi.waitFor(() => {
       const html = ed.getHTML();
       expect(html).toContain('width="200"');
       expect(html).toContain('height="100"');
     });
+    expect(document.activeElement).toBe(mediumBtn);
   });
 });

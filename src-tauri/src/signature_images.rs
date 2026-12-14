@@ -1274,7 +1274,7 @@ mod tests {
         assert!(matches!(
             not_img,
             AppError::Rejected {
-                detail: invalid::IMAGE_UNSUPPORTED,
+                code: invalid::IMAGE_UNSUPPORTED,
                 ..
             }
         ));
@@ -1285,7 +1285,7 @@ mod tests {
         assert!(matches!(
             oversized,
             AppError::Rejected {
-                detail: invalid::IMAGE_TOO_BIG,
+                code: invalid::IMAGE_TOO_BIG,
                 ..
             }
         ));
@@ -1298,7 +1298,7 @@ mod tests {
         assert!(matches!(
             bomb_err,
             AppError::Rejected {
-                detail: invalid::IMAGE_TOO_BIG,
+                code: invalid::IMAGE_TOO_BIG,
                 ..
             }
         ));

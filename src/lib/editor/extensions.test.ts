@@ -63,6 +63,31 @@ describe("sanitizePastedHtml", () => {
     expect(clean).not.toContain("file:");
     expect(clean).not.toContain("https://example.com/tracker.png");
   });
+
+  it("canonicalizes case and whitespace in data image URIs, drops malformed base64, and normalizes dimensions", () => {
+    const html = [
+      '<p><img src="  DATA:IMAGE/PNG;BASE64,AAAA  "></p>',
+      '<p><img src="data:image/jpeg;BASE64,AQIDBA=="></p>',
+      '<p><img src="data:image/png;base64,AAAAA"></p>',
+      '<p><img src="data:image/png;base64,A=AA"></p>',
+      '<p><img src="data:image/png;base64,===="></p>',
+      '<p><img src="DATA:IMAGE/SVG+XML;BASE64,PHN2Zz4="></p>',
+      '<p><img src="data:image/png;base64,AA\nAA" width="100%" height="auto"></p>',
+      '<p><img src="data:image/png;base64,AAAA" width="1200" height="600"></p>',
+    ].join("");
+    const clean = sanitizePastedHtml(html);
+    expect(clean).toContain('src="data:image/png;base64,AAAA"');
+    expect(clean).toContain('src="data:image/jpeg;base64,AQIDBA=="');
+    expect(clean).not.toContain("AAAAA");
+    expect(clean).not.toContain("A=AA");
+    expect(clean).not.toContain("====");
+    expect(clean).not.toContain("svg+xml");
+    expect(clean).not.toContain('width="100%"');
+    expect(clean).not.toContain('height="auto"');
+    expect(clean).toContain('width="600"');
+    expect(clean).toContain('height="300"');
+    expect(inlineImageBytes(clean)).toBe(7);
+  });
 });
 
 describe("inlineImageBytes", () => {
@@ -71,5 +96,10 @@ describe("inlineImageBytes", () => {
     const html = '<p><img src="data:image/png;base64,AAAA"><img src="data:image/png;base64,AAAA"><img src="data:image/jpeg;base64,AQIDBA=="></p>';
     expect(inlineImageBytes(html)).toBe(7);
     expect(inlineImageBytes("<p>No images</p>")).toBe(0);
+  });
+
+  it("counts case-insensitive and whitespace-padded data image URIs", () => {
+    const html = '<p><img src="  DATA:IMAGE/PNG;BASE64,AA\nAA  "><img src="data:image/jpeg;BASE64,AQIDBA=="></p>';
+    expect(inlineImageBytes(html)).toBe(7);
   });
 });

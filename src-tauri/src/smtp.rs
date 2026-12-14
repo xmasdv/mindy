@@ -1223,7 +1223,52 @@ mod tests {
             matches!(
                 err,
                 AppError::Rejected {
-                    detail: invalid::ATTACHMENTS_TOO_BIG,
+                    code: invalid::ATTACHMENTS_TOO_BIG,
+                    ..
+                }
+            ),
+            "expected ATTACHMENTS_TOO_BIG, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn enforce_size_limit_counts_uppercase_and_whitespace_inline_images() {
+        use base64::Engine;
+
+        let account = crate::test_support::fixtures::account("a1", "ana@example.com");
+        let inline_bytes = vec![0u8; 2 * 1024 * 1024];
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&inline_bytes);
+        let split_at = b64.len() / 2;
+        let spaced = format!("{}\n{}", &b64[..split_at], &b64[split_at..]);
+        let outgoing = OutgoingMessage {
+            account_id: account.id.clone(),
+            identity_id: None,
+            to: vec!["bob@example.com".into()],
+            cc: vec![],
+            bcc: vec![],
+            subject: "Huge inline".into(),
+            body: "Hi".into(),
+            html: Some(format!(
+                r#"<p>Hi</p><img src="  DATA:IMAGE/PNG;BASE64,{spaced}  ">"#
+            )),
+            in_reply_to: None,
+            references: vec![],
+            attachments: vec![],
+            forward_attachments: None,
+            draft: None,
+            source: None,
+        };
+        let files = vec![FileAttachment {
+            name: "big.bin".into(),
+            content_type: "application/octet-stream".into(),
+            bytes: vec![0u8; 24 * 1024 * 1024],
+        }];
+        let err = build_message_with_identity(&account, &outgoing, &files, None).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                AppError::Rejected {
+                    code: invalid::ATTACHMENTS_TOO_BIG,
                     ..
                 }
             ),

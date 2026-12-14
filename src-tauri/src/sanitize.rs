@@ -153,6 +153,38 @@ fn cleaner(images: Images, seen_remote: Arc<AtomicBool>) -> ammonia::Builder<'st
     builder
 }
 
+fn is_strict_base64(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes.len() % 4 != 0 {
+        return false;
+    }
+    let pad = bytes.iter().rev().take_while(|&&b| b == b'=').count();
+    if pad > 2 || pad == bytes.len() {
+        return false;
+    }
+    bytes[..bytes.len() - pad]
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || *b == b'+' || *b == b'/')
+}
+
+fn canonicalize_data_image(trimmed: &str) -> Option<String> {
+    let rest = trimmed.get(5..)?;
+    let (meta, payload) = rest.split_once(',')?;
+    let meta_lower = meta.to_ascii_lowercase();
+    let mime = meta_lower.strip_suffix(";base64")?;
+    if !matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+    ) {
+        return None;
+    }
+    let compact: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
+    if !is_strict_base64(&compact) {
+        return None;
+    }
+    Some(format!("data:{mime};base64,{compact}"))
+}
+
 fn filter_attribute<'u>(
     element: &str,
     attribute: &str,
@@ -165,6 +197,12 @@ fn filter_attribute<'u>(
     let trimmed = value.trim_matches(|c: char| c.is_ascii_whitespace());
     let lower = trimmed.to_ascii_lowercase();
     match (element, attribute) {
+        // HTML the user writes (outgoing mail, signatures): only canonical png/jpeg/gif/webp
+        // base64 images, so the size limit and the cid extraction see every one of them.
+        ("img", "src") if lower.starts_with("data:") && images == Images::HttpsOnly => {
+            canonicalize_data_image(trimmed).map(Cow::Owned)
+        }
+        // Received mail is shown as the sender wrote it (unchanged reading behaviour).
         ("img", "src") if lower.starts_with("data:") => Some(Cow::Borrowed(value)),
         // Remote images are tracking beacons: only absolute http(s) sources
         // load, and only when allowed.
@@ -311,6 +349,37 @@ mod tests {
         );
         assert!(!out.contains("tracker.example"));
         assert!(out.contains("data:image/png;base64,AAAA"));
+    }
+
+    #[test]
+    fn drops_svg_and_malformed_data_images_and_canonicalizes_valid_ones() {
+        let html = concat!(
+            r#"<img src="data:image/svg+xml;base64,PHN2Zz4=">"#,
+            r#"<img src="data:image/png;base64,AAAAA">"#,
+            r#"<img src="data:image/png;base64,A=AA">"#,
+            r#"<img src="data:image/png;base64,====">"#,
+            "<img src=\"  DATA:IMAGE/PNG;BASE64,AA\nAA  \">",
+        );
+        // HTML the user writes (outgoing mail and signatures) is canonicalized.
+        let out = sanitize_signature_html(html);
+        assert!(!out.contains("svg+xml"), "{out}");
+        assert!(!out.contains("AAAAA"), "{out}");
+        assert!(!out.contains("A=AA"), "{out}");
+        assert!(!out.contains("===="), "{out}");
+        assert!(out.contains(r#"src="data:image/png;base64,AAAA""#), "{out}");
+    }
+
+    #[test]
+    fn received_mail_keeps_its_data_images_as_before() {
+        // Reading behaviour is unchanged: a received data image is not rewritten.
+        let out = sanitize_html(
+            r#"<img src="data:image/png;base64,AAAA"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">"#,
+        );
+        assert!(out.contains(r#"src="data:image/png;base64,AAAA""#), "{out}");
+        assert!(
+            out.contains(r#"src="data:image/gif;base64,R0lGODlhAQABAAAAACw=""#),
+            "{out}"
+        );
     }
 
     #[test]

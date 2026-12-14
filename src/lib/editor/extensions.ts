@@ -44,11 +44,51 @@ export const QuotedOriginal = Node.create({
 
 const DROPPED_ELEMENTS = "script,style,iframe,object,embed,form,link,meta,svg,math,template,noscript,base";
 
-const ALLOWED_DATA_IMAGE = /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=\s]+$/i;
+const DATA_IMAGE_PREFIX = /^data:(image\/(?:png|jpeg|gif|webp));base64,([\s\S]*)$/i;
+const BASE64_BODY = /^[A-Za-z0-9+/]+$/;
 
-function isAllowedImageSrc(src: string, allowHttpsImages: boolean): boolean {
+function isStrictBase64(s: string): boolean {
+  if (s.length === 0 || s.length % 4 !== 0) return false;
+  const pad = s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0;
+  if (pad === s.length) return false;
+  return BASE64_BODY.test(s.slice(0, s.length - pad));
+}
+
+/** Widest an image goes in when pasted or inserted: about the width of a mail body, so a big
+ *  screenshot does not arrive at full size. Its original size stays one click away (Original). */
+export const MAX_INSERT_WIDTH = 600;
+
+export function insertSize(width?: number | null, height?: number | null): { width?: number; height?: number } {
+  if (!width || width <= 0) return {};
+  if (width <= MAX_INSERT_WIDTH) return height && height > 0 ? { width, height } : { width };
+  return {
+    width: MAX_INSERT_WIDTH,
+    ...(height && height > 0 ? { height: Math.max(1, Math.round((height * MAX_INSERT_WIDTH) / width)) } : {}),
+  };
+}
+
+function canonicalizeDataImageUri(raw: string): string | null {
+  const trimmed = raw.trim();
+  const match = DATA_IMAGE_PREFIX.exec(trimmed);
+  if (!match) return null;
+  const compact = match[2].replace(/\s+/g, "");
+  if (!isStrictBase64(compact)) return null;
+  return `data:${match[1].toLowerCase()};base64,${compact}`;
+}
+
+function canonicalizeImageSrc(src: string, allowHttpsImages: boolean): string | null {
+  const dataUri = canonicalizeDataImageUri(src);
+  if (dataUri) return dataUri;
   const trimmed = src.trim();
-  return ALLOWED_DATA_IMAGE.test(trimmed) || (allowHttpsImages && /^https:\/\//i.test(trimmed));
+  return allowHttpsImages && /^https:\/\//i.test(trimmed) ? trimmed : null;
+}
+
+function parsePositiveInt(raw: string | null): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
 /**
@@ -61,8 +101,23 @@ export function sanitizePastedHtml(html: string, allowHttpsImages = false): stri
   const doc = new DOMParser().parseFromString(html, "text/html");
   doc.querySelectorAll(DROPPED_ELEMENTS).forEach((el) => el.remove());
   doc.querySelectorAll("img").forEach((img) => {
-    const src = img.getAttribute("src") ?? "";
-    if (!isAllowedImageSrc(src, allowHttpsImages)) img.remove();
+    const canonical = canonicalizeImageSrc(img.getAttribute("src") ?? "", allowHttpsImages);
+    if (!canonical) {
+      img.remove();
+      return;
+    }
+    img.setAttribute("src", canonical);
+    const w = parsePositiveInt(img.getAttribute("width"));
+    const h = parsePositiveInt(img.getAttribute("height"));
+    img.removeAttribute("width");
+    img.removeAttribute("height");
+    if (w !== null) {
+      const sized = insertSize(w, h);
+      if (sized.width) img.setAttribute("width", String(sized.width));
+      if (sized.height) img.setAttribute("height", String(sized.height));
+    } else if (h !== null) {
+      img.setAttribute("height", String(h));
+    }
   });
   doc.querySelectorAll("*").forEach((el) => {
     for (const attr of [...el.attributes]) {
@@ -85,24 +140,25 @@ export function isSingleUnusableImageHtml(html: string, allowHttpsImages = false
   const imgs = doc.body.querySelectorAll("img");
   if (imgs.length !== 1) return false;
   if ((doc.body.textContent ?? "").trim().length > 0) return false;
-  return !isAllowedImageSrc(imgs[0].getAttribute("src") ?? "", allowHttpsImages);
+  return !canonicalizeImageSrc(imgs[0].getAttribute("src") ?? "", allowHttpsImages);
 }
 
 /** Total decoded byte size of distinct base64 `data:image/...` URIs in HTML. */
 export function inlineImageBytes(html: string): number {
-  if (!html.includes("data:image/")) return 0;
+  if (!/data:image\//i.test(html)) return 0;
   const seen = new Set<string>();
   let total = 0;
-  for (const match of html.matchAll(/\bsrc\s*=\s*"(data:image\/[^"]+)"/gi)) {
-    const uri = match[1];
-    if (seen.has(uri)) continue;
-    seen.add(uri);
+  for (const match of html.matchAll(/\bsrc\s*=\s*"([^"]*)"/gi)) {
+    const uri = match[1].trim();
     const comma = uri.indexOf(",");
     if (comma === -1) continue;
-    const meta = uri.slice(5, comma).toLowerCase();
-    if (!meta.endsWith(";base64")) continue;
+    const meta = uri.slice(0, comma).toLowerCase();
+    if (!meta.startsWith("data:image/") || !meta.endsWith(";base64")) continue;
     const compact = uri.slice(comma + 1).replace(/\s+/g, "");
-    if (!compact) continue;
+    if (!isStrictBase64(compact)) continue;
+    const key = `${meta},${compact}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     const padding = compact.endsWith("==") ? 2 : compact.endsWith("=") ? 1 : 0;
     total += Math.max(0, Math.floor((compact.length * 3) / 4) - padding);
   }
