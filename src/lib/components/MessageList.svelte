@@ -11,7 +11,9 @@
   import { theme } from "#lib/theme.svelte";
   import { userMessage } from "#lib/errors";
   import { t } from "#lib/i18n";
-  import { isActionable, rowAccountId } from "#lib/mail/rows";
+  import { isActionable, rowAccountId, rowRef } from "#lib/mail/rows";
+  import { openMessageInWindow, connectMessageWindows } from "#lib/message-windows";
+  import { toasts } from "#lib/toast.svelte";
   import type { ListRow, SearchScope } from "#lib/types";
   import { listKeyAction } from "#lib/list-actions";
   import { dragBadgeText, dropTargetAt } from "#lib/drag-move";
@@ -129,6 +131,29 @@
     if (suppressClick) { suppressClick = false; return; }
     mail.clickRow(id, event.ctrlKey || event.metaKey, event.shiftKey);
   }
+
+  function openInWindow(m: ListRow) {
+    const ref = rowRef(m);
+    if (!ref) return;
+    if (mail.folderRole(ref.accountId, ref.folder) === "drafts") {
+      void mail.resumeDraft(ref);
+      return;
+    }
+    void openMessageInWindow(ref).catch((e) => toasts.error(userMessage(e)));
+  }
+
+  $effect(() => {
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void connectMessageWindows().then((off) => {
+      if (alive) unlisten = off;
+      else off();
+    });
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  });
 
   function pointerMove(event: PointerEvent) {
     if (mail.updatePointerMove(event.pointerId, event.clientX, event.clientY)) {
@@ -456,6 +481,7 @@
             account={chipOf(m)}
             onpress={(event) => press(event, m.id)}
             onchoose={(event) => choose(event, m.id)}
+            onopenwindow={() => openInWindow(m)}
             oncontext={(event) => mail.openMenu({ x: event.clientX, y: event.clientY }, m.id)}
             ontoggleflag={() => void mail.toggleFlagged([m.id])}
           />

@@ -194,6 +194,19 @@ describe("shortcut presets", () => {
     }
   });
 
+  it("runs Ctrl+N / Ctrl+M newMessage when only a composer is open, but not when another dialog is open or for unmodified Gmail c", () => {
+    const composerOnly = { typing: true, modalOpen: true, composerOnly: true };
+    const otherDialog = { typing: true, modalOpen: true, composerOnly: false };
+
+    expect(matchShortcut(key("n", ctrl), composerOnly, "mindy")?.run).toBe(true);
+    expect(matchShortcut(key("m", ctrl), composerOnly, "mindy")?.run).toBe(true);
+    expect(matchShortcut(key("n", ctrl), composerOnly, "outlook")?.run).toBe(true);
+    expect(matchShortcut(key("c"), composerOnly, "gmail")?.run).toBe(false);
+
+    expect(matchShortcut(key("n", ctrl), otherDialog, "mindy")?.run).toBe(false);
+    expect(matchShortcut(key("m", ctrl), otherDialog, "mindy")?.run).toBe(false);
+  });
+
   it("keeps WebView defaults blocked for unmapped reserved keys", () => {
     expect(matchShortcut(key("r", ctrl), idle, "gmail")).toBeNull();
     expect(blocksWebViewDefault(key("r", ctrl))).toBe(true);

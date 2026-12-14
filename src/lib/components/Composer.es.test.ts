@@ -6,7 +6,7 @@ import { emptyDraft } from "#lib/format";
 import { mail } from "#lib/store.svelte";
 import { resetStore } from "#lib/test-support";
 import type { Account } from "#lib/types";
-import Composer from "./Composer.svelte";
+import ComposerTestHost from "./ComposerTestHost.svelte";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (_en: string, es: string) => es, currentLocale: () => "es-419" }));
 
@@ -31,12 +31,12 @@ describe("redactor", () => {
     vi.spyOn(api, "saveDraft").mockResolvedValue({ draft: ref(7), previousRemoved: true });
     vi.spyOn(api, "getDraft").mockRejectedValue(new Error("IMAP down"));
     vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
-    render(Composer, { draft: {
+    render(ComposerTestHost, { draft: {
       ...emptyDraft("a"), to: "x@y.z", subject: "Hola",
       forward: { ref: ref(4), attachments: [{ index: 0, filename: "a.pdf", size: 10 }] },
       resume: { draft: ref(4), html: "<p>hi</p>", identityId: null, remoteImages: "none" },
     } });
-    const dialog = await screen.findByRole("dialog", { hidden: true });
+    const dialog = await screen.findByRole("main", { hidden: true });
     const sendButton = await vi.waitFor(() => {
       const b = within(dialog).getByRole("button", { name: "Enviar", hidden: true }) as HTMLButtonElement;
       if (b.disabled) throw new Error("not ready");

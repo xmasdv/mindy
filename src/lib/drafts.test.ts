@@ -110,7 +110,7 @@ describe("draft contents", () => {
   const message: MessageDetail = {
     ...ref, subject: "Plan", from: [], to: [{ name: "Bob", email: "bob@example.com" }],
     cc: [{ name: null, email: "c@example.com" }], replyTo: [], date: null, messageId: "m@x", references: ["r@x"],
-    html: "<p>Hi</p>", text: "Hi", remoteImages: "none",
+    html: "<p>Hi</p>", text: "Hi", remoteImages: "none", seen: true, flagged: false,
     attachments: [{ index: 0, filename: "a.pdf", contentType: "application/pdf", size: 10 }],
   };
   const detail: DraftDetail = { draft: ref, message, bcc: [{ name: null, email: "h@example.com" }], inReplyTo: "o@x", identityId: "alias-1" };
@@ -140,29 +140,24 @@ describe("opening from Drafts", () => {
     mail.list.messages = [live("acc", "Entwürfe", 9, 3, { subject: "Plan", seen: true, size: 1 })];
   });
 
-  it("resumes a message from the Drafts folder in the composer instead of the reader", async () => {
-    const getDraft = vi.spyOn(api, "getDraft").mockResolvedValue({
-      draft: { accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 },
-      message: { accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3, subject: "Plan", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null, references: [], html: "<p>x</p>", text: "x", attachments: [], remoteImages: "none" },
-      bcc: [], inReplyTo: null, identityId: null,
-    });
+  it("resumes a message from the Drafts folder in a compose window instead of the reader", async () => {
+    const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-1");
     const getMessage = vi.spyOn(api, "getMessage");
     await mail.open(mail.list.messages[0].id);
-    expect(getDraft).toHaveBeenCalledExactlyOnceWith({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 }, false);
+    expect(openWindow).toHaveBeenCalledWith("acc", { draftFolder: "Entwürfe", draftUid: 9, draftUidValidity: 3 });
     expect(getMessage).not.toHaveBeenCalled();
-    expect(mail.composer.draft?.resume?.draft).toEqual({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });
-    expect(mail.composer.draft?.subject).toBe("Plan");
+    expect(mail.composer.draft).toBeNull();
     expect(mail.reader.detail).toBeNull();
   });
 
-  it("does not replace a message being written, and reports a failed open", async () => {
-    const getDraft = vi.spyOn(api, "getDraft").mockRejectedValue(typedError("not_found"));
+  it("opens a draft in a compose window even when an inline reply is open, and reports a failed open", async () => {
+    vi.spyOn(api, "openComposeWindow").mockRejectedValueOnce(typedError("not_found"));
     await mail.resumeDraft({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });
     expect(mail.composer.draft).toBeNull();
-    mail.composer.openModal({ mode: "new", accountId: "acc", to: "", cc: "", bcc: "", subject: "mine", quote: "", inReplyTo: null, references: [], forward: null });
-    getDraft.mockClear();
+    mail.composer.openInline({ mode: "reply", accountId: "acc", to: "", cc: "", bcc: "", subject: "mine", quote: "", inReplyTo: null, references: [], forward: null });
+    const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-2");
     await mail.resumeDraft({ accountId: "acc", folder: "Entwürfe", uid: 9, uidValidity: 3 });
-    expect(getDraft).not.toHaveBeenCalled();
+    expect(openWindow).toHaveBeenCalledWith("acc", { draftFolder: "Entwürfe", draftUid: 9, draftUidValidity: 3 });
     expect(mail.composer.draft?.subject).toBe("mine");
   });
 

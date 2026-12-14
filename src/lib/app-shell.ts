@@ -4,6 +4,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri, onShellEvents } from "./api";
+import { connectComposeWindows, prepareComposeWindowsForQuit } from "./compose-windows";
 import { beginClosing, endClosing, isSendBusy } from "./pending-send";
 import { t } from "#lib/i18n";
 import { toasts } from "./toast.svelte";
@@ -19,6 +20,7 @@ export interface ShellMail {
   startCompose(mode: "new" | "reply"): void;
   /** Shows the app's usual error toast for a failed notification button (`error` is a typed IPC error). */
   reportToastError(action: string, error: unknown): void;
+  draftsChanged?(accountId: string): Promise<void>;
 }
 
 /**
@@ -79,8 +81,10 @@ export async function onToastEvents(handlers: {
   return () => offs.forEach((off) => off());
 }
 
-/** Tray Quit refuses while any send is being prepared or delivered; it never schedules a retry. */
-export async function finishAndQuit(): Promise<void> {
+/** Tray Quit refuses while any send is being prepared or delivered, or while a compose window stays open. */
+export async function finishAndQuit(
+  prepareComposeWindows: () => Promise<boolean> = prepareComposeWindowsForQuit,
+): Promise<void> {
   if (isSendBusy()) {
     toasts.info(t("send.quitWait"));
     await invoke("cancel_quit");
@@ -88,13 +92,21 @@ export async function finishAndQuit(): Promise<void> {
   }
   if (!beginClosing()) return;
   try {
+    const ready = await prepareComposeWindows();
+    if (!ready || isSendBusy()) {
+      if (isSendBusy()) {
+        toasts.info(t("send.quitWait"));
+        await invoke("cancel_quit").catch(() => {});
+      }
+      return;
+    }
     await invoke("quit_app");
   } finally {
     endClosing();
   }
 }
 
-/** Listens for tray, notification and notification-button events; returns the cleanup function. */
+/** Listens for tray, notification, notification-button, and compose-window events; returns the cleanup function. */
 export async function connectShell(
   mail: ShellMail,
   subscribe: Subscribe = onShellEvents,
@@ -111,6 +123,7 @@ export async function connectShell(
       action: (event) => void runToastAction(mail, event),
       failed: (event) => mail.reportToastError(event.action, event.error),
     }),
+    connectComposeWindows((accountId) => void mail.draftsChanged?.(accountId)),
   ]);
   return () => offs.forEach((off) => off());
 }

@@ -102,7 +102,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `lib/update.ts`, `update-service.ts`, `update-client.ts` | Updater state machine, service and Tauri transport (fail closed when unconfigured) |
 | `lib/theme.svelte.ts`, `themes.ts`, `ui.svelte.ts`, `view.svelte.ts` | Theme registry and preference (light, dark, system, Brisa; `localStorage`), dialog open state, list density and pane position |
 | `lib/*.ts` (pure helpers) | Unit-tested helpers next to their `*.test.ts`: selection, list actions, folder actions, delete confirmation, attachment risk, link safety, special folders, autodiscovery, sender logos, accounts settings, identity selection, recipient suggestions, undo send, taskbar badge… |
-| `lib/components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `Composer`, `InlineComposer`, `RichTextEditor` (TipTap), `SettingsDialog` and one component per settings category, `AddAccountDialog`, `SpecialFoldersDialog`, `LinkWarningDialog`, `ConfirmDialog`, `Menu`, `ThemedSelect`, `Modal`, `TitleBar` (integrated window chrome: the main window has `decorations: false`; empty areas carry `data-tauri-drag-region`, double-click toggles maximize, and floating window controls sit top-right; inert in the browser preview) |
+| `lib/components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `ComposerForm` (shared form used by `/compose`), `InlineComposer`, `RichTextEditor` (TipTap), `SettingsDialog` and one component per settings category, `AddAccountDialog`, `SpecialFoldersDialog`, `LinkWarningDialog`, `ConfirmDialog`, `Menu`, `ThemedSelect`, `Modal`, `TitleBar` (integrated window chrome: the main window has `decorations: false`; empty areas carry `data-tauri-drag-region`, double-click toggles maximize, and floating window controls sit top-right; inert in the browser preview) |
 
 ## Message identity and IPC contract
 
@@ -179,6 +179,12 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `set_autostart` | Starts Mindy with Windows; implemented in `shell.rs` |
 | `set_tray_unread` | Shows the unread count on the tray icon; implemented in `shell.rs` |
 | `set_window_backdrop` | Enables or clears the Windows 11 Mica backdrop for the Cristal theme; returns whether native translucency is active; implemented in `shell.rs` |
+| `open_compose_window` | Opens a separate frameless compose window (`compose-<n>`) at `/compose?accountId=...` (with optional `handoffId` or draft coordinates); implemented in `shell.rs` |
+| `focus_compose_window` | Shows, unminimizes, and focuses an existing `compose-*` window by label; implemented in `shell.rs` |
+| `list_compose_windows` | Returns the labels of all currently open `compose-*` windows; implemented in `shell.rs` |
+| `open_message_window` | Opens a separate frameless message reader window (`message-<n>`) at `/message?accountId=...&folder=...&uidValidity=...&uid=...`; implemented in `shell.rs` |
+| `focus_message_window` | Shows, unminimizes, and focuses an existing `message-*` window by label; implemented in `shell.rs` |
+| `list_message_windows` | Returns the labels of all currently open `message-*` windows; implemented in `shell.rs` |
 | `get_message` | `MessageDetail` (its ref flattened into it; marks read per the setting; HTML sanitized; refused above the size cap). Remote images load only when `allowRemoteImages` is true, or the sender is trusted **and** the message is sender-verified, and never in Junk |
 | `get_print_message` | `MessageDetail` with remote content blocked even for trusted senders; does not mark as read |
 | `export_message` | Saves the original RFC 822 bytes to the path chosen in a save dialog, scanned and marked by Windows; `null` if cancelled |

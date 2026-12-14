@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyDraft } from "./format";
+import { api } from "./api";
 import { mail } from "./store.svelte";
 import { toasts } from "./toast.svelte";
 import { putHandoff, takeHandoff, type ComposeHandoff } from "./compose-handoff";
@@ -34,37 +34,45 @@ beforeEach(() => {
 });
 
 describe("inline reply", () => {
-  it.each(["reply", "replyAll", "forward"] as const)("%s opens in the reader, not in the modal", (mode) => {
+  it.each(["reply", "replyAll", "forward"] as const)("%s opens inline in the reader", (mode) => {
     mail.startCompose(mode);
     expect(mail.composer.draft?.mode).toBe(mode);
-    expect(mail.composer.inline).toBe(true);
+    expect(mail.composer.inlineOpen).toBe(true);
   });
 
-  it("a new message keeps the modal", () => {
+  it("a new message opens a compose window", () => {
+    const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-1");
     mail.startCompose("new");
-    expect(mail.composer.draft?.mode).toBe("new");
-    expect(mail.composer.inline).toBe(false);
+    expect(openWindow).toHaveBeenCalledWith("a");
+    expect(mail.composer.draft).toBeNull();
   });
 
-  it("opening in a window switches to the modal with the same draft", () => {
+  it("opening in a window hands the draft and state to openComposeWindow", async () => {
+    const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-1");
     mail.startCompose("reply");
     const draft = { ...mail.composer.draft!, subject: "Re: Plan (edited)" };
-    mail.popOutCompose(draft);
-    expect(mail.composer.inline).toBe(false);
-    expect(mail.composer.draft?.subject).toBe("Re: Plan (edited)");
-    expect(mail.composer.draft?.inReplyTo).toBe("<m@x>");
+    const handoff: ComposeHandoff = {
+      html: "<p>typed</p>", identityId: null, signatureId: "", signatureTouched: false, files: [], forwarded: [],
+      saved: null, savedKey: null, showCcBcc: false, imagesBlocked: false,
+    };
+    const promise = mail.popOutCompose(draft, handoff);
+    await vi.waitFor(() => expect(openWindow).toHaveBeenCalledOnce());
+    expect(openWindow.mock.calls[0][0]).toBe("a");
+    expect(openWindow.mock.calls[0][1]?.handoffId).toBeTruthy();
+    void promise.catch(() => {});
   });
 
-  it("closing clears the composer and a following new message is modal again", () => {
+  it("closing clears the inline composer and a following new message opens a compose window", () => {
+    const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-1");
     mail.startCompose("reply");
     mail.closeCompose();
     expect(mail.composer.draft).toBeNull();
-    expect(mail.composer.inline).toBe(false);
+    expect(mail.composer.inlineOpen).toBe(false);
     mail.startCompose("new");
-    expect(mail.composer.inline).toBe(false);
+    expect(openWindow).toHaveBeenCalledWith("a");
   });
 
-  it("does not start a second composer while one is open", () => {
+  it("does not start a second inline composer while one is open", () => {
     mail.startCompose("reply");
     const first = mail.composer.draft;
     mail.startCompose("forward");
@@ -83,10 +91,12 @@ describe("inline reply", () => {
     expect(mail.composer.draft).not.toBeNull();
   });
 
-  it("a resumed draft opens in the modal", () => {
+  it("a resumed draft opens in a compose window even when an inline reply is open", async () => {
+    const openWindow = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-2");
     mail.startCompose("reply");
-    mail.popOutCompose(emptyDraft("a"));
-    expect(mail.composer.inline).toBe(false);
+    await mail.resumeDraft({ accountId: "a", folder: "Drafts", uid: 7, uidValidity: 1 });
+    expect(openWindow).toHaveBeenCalledWith("a", { draftFolder: "Drafts", draftUid: 7, draftUidValidity: 1 });
+    expect(mail.composer.inlineOpen).toBe(true);
   });
 });
 

@@ -10,6 +10,7 @@
 import { api } from "./api";
 import { createBadgeSync } from "./taskbar-badge";
 import type { QuickFilter, ReadingSettings } from "./list-actions";
+import type { ComposeHandoff } from "./compose-handoff";
 import type { ComposeDraft } from "./format";
 import { t } from "#lib/i18n";
 import type {
@@ -240,7 +241,7 @@ class MailStore {
 
   startCompose(mode: "new" | "reply" | "replyAll" | "forward") { compose.startCompose(this, mode); }
   composeFor(key: string, mode: "reply" | "replyAll" | "forward") { return compose.composeFor(this, key, mode); }
-  popOutCompose(draft: ComposeDraft) { compose.popOutCompose(this, draft); }
+  popOutCompose(draft: ComposeDraft, handoff: ComposeHandoff) { return compose.popOutCompose(this, draft, handoff); }
   closeCompose() { compose.closeCompose(this); }
   restoreUnsent(message: UnsentMessage) { compose.restoreUnsent(this, message); }
   resumeDraft(draft: DraftRef) { return compose.resumeDraft(this, draft); }

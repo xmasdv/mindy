@@ -63,6 +63,7 @@ export const QUIT_WAIT_EN = tFor("en", "send.quitWait");
 export const QUIT_WAIT_ES = tFor("es-419", "send.quitWait");
 
 export function isSendBusy(): boolean { return live.size > 0; }
+export function isClosing(): boolean { return closing; }
 export function beginClosing(): boolean {
   if (closing || isSendBusy()) return false;
   closing = true;

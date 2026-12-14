@@ -2,7 +2,6 @@
   import { t, tp } from "#lib/i18n";
   import { modals } from "#lib/modal-state.svelte";
   import AddAccountDialog from "#lib/components/AddAccountDialog.svelte";
-  import Composer from "#lib/components/Composer.svelte";
   import MessageList from "#lib/components/MessageList.svelte";
   import Reader from "#lib/components/Reader.svelte";
   import SettingsDialog from "#lib/components/SettingsDialog.svelte";
@@ -117,9 +116,10 @@
     if (event.defaultPrevented) return;
     // Every dialog is a Modal, which owns the open-modal state; an inline reply is not one but still owns the keyboard.
     const modalOpen = modals.open || !!mail.composer.draft;
+    const composerOnly = !!mail.composer.draft && !modals.open;
     const target = event.target as HTMLElement | null;
     const typing = isEditable(target);
-    const match = matchShortcut(event, { typing, modalOpen }, keyboard.preset);
+    const match = matchShortcut(event, { typing, modalOpen, composerOnly }, keyboard.preset);
     if (!match) {
       // A preset can leave Ctrl+R, Ctrl+F… unmapped; the WebView's own action must still not run.
       if (blocksWebViewDefault(event)) event.preventDefault();
@@ -269,12 +269,6 @@
 
 {#if ui.shortcutsOpen}
   <ShortcutsDialog onclose={() => (ui.shortcutsOpen = false)} />
-{/if}
-
-{#if mail.composer.draft}
-  {#key mail.composer.draft}
-    <Composer draft={mail.composer.draft} />
-  {/key}
 {/if}
 
 {#if mail.ui.specialDialog}

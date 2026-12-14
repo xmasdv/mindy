@@ -622,6 +622,51 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     case "set_window_backdrop":
       return false;
+    case "open_compose_window": {
+      const accountId = str(args, "accountId");
+      const options = (args.options as Record<string, unknown> | null) ?? {};
+      const params = new URLSearchParams();
+      if (accountId) params.set("accountId", accountId);
+      if (typeof options.handoffId === "string" && options.handoffId) params.set("handoffId", options.handoffId);
+      if (typeof options.draftFolder === "string" && options.draftFolder) {
+        params.set("draftFolder", options.draftFolder);
+        if (options.draftUid !== undefined) params.set("draftUid", String(options.draftUid));
+        if (options.draftUidValidity !== undefined) params.set("draftUidValidity", String(options.draftUidValidity));
+      }
+      if (options.mode === "reply" || options.mode === "replyAll" || options.mode === "forward") {
+        params.set("mode", options.mode);
+      }
+      if (typeof options.sourceFolder === "string" && options.sourceFolder) {
+        params.set("sourceFolder", options.sourceFolder);
+        if (options.sourceUid !== undefined) params.set("sourceUid", String(options.sourceUid));
+        if (options.sourceUidValidity !== undefined) params.set("sourceUidValidity", String(options.sourceUidValidity));
+      }
+      if (accountId && typeof window !== "undefined" && typeof window.open === "function") {
+        window.open(`/compose?${params.toString()}`, "_blank");
+      }
+      return "compose-1";
+    }
+    case "focus_compose_window":
+      return false;
+    case "list_compose_windows":
+      return [];
+    case "open_message_window": {
+      const ref = args.message as MessageRef | undefined;
+      if (ref && typeof window !== "undefined" && typeof window.open === "function") {
+        const params = new URLSearchParams({
+          accountId: ref.accountId,
+          folder: ref.folder,
+          uidValidity: String(ref.uidValidity),
+          uid: String(ref.uid),
+        });
+        window.open(`/message?${params.toString()}`, "_blank");
+      }
+      return "message-1";
+    }
+    case "focus_message_window":
+      return false;
+    case "list_message_windows":
+      return [];
     case "search_messages": {
       const q = str(args, "query").toLowerCase();
       const list = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).filter(
@@ -658,6 +703,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       checkRef(ref);
       const m = folderMessages(ref.accountId, ref.folder).find((x) => x.uid === ref.uid);
       if (!m) throw appError("not_found", "Message not found");
+      const wasSeen = m.seen;
       if (command === "get_message") m.seen = true;
       const hasRemote = /<img\b[^>]*\bsrc="https?:/i.test(m.html);
       // Like the backend: never in Junk, even for trusted senders.
@@ -680,6 +726,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         html,
         text: m.text,
         remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
+        seen: wasSeen,
+        flagged: m.flagged,
         attachments:
           m.uid % 4 === 0
             ? [
@@ -819,6 +867,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
           subject: m.subject, from: m.from, to: m.to, cc: m.cc, replyTo: [], date: m.date,
           messageId: m.messageId, references: [], html, text: m.text, attachments: [],
           remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
+          seen: m.seen, flagged: m.flagged,
         },
         bcc: extra?.bcc ?? [],
         inReplyTo: extra?.inReplyTo ?? null,
