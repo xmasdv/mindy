@@ -80,7 +80,7 @@ While you write, Mindy saves the message to the account's **Drafts** folder on t
 3. **Linux (x86_64):** download either `Mindy_*_amd64.deb` (Debian/Ubuntu) or `Mindy_*_amd64.AppImage`.
    - **Runtime dependencies:** both packages require **WebKitGTK 4.1** (`libwebkit2gtk-4.1-0`) and a running Secret Service keyring (such as GNOME Keyring or KWallet) for stored credentials; the `.deb` declares its runtime dependencies for `apt`, while the `.AppImage` additionally requires **FUSE 2** (`libfuse2`).
 4. **macOS (Apple Silicon & Intel, universal):** download `Mindy_*_universal.dmg`, open it, and drag **Mindy** to **Applications**.
-   - **First launch (unsigned):** the `.dmg` is ad-hoc signed without an Apple Developer certificate, so Gatekeeper will block the first launch. Open **System Settings → Privacy & Security** and click **Open Anyway**, or remove the quarantine attribute in Terminal:
+   - **First launch (unsigned):** the `.dmg` is ad-hoc signed without an Apple Developer certificate, so Gatekeeper blocks the first launch. Open Mindy once and click **Done** on the warning (not **Move to Trash**), then open **System Settings → Privacy & Security** and click **Open Anyway**, or remove the quarantine attribute in Terminal:
      ```sh
      xattr -dr com.apple.quarantine /Applications/Mindy.app
      ```

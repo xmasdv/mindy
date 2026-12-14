@@ -1,4 +1,4 @@
-# Windows installer smoke check
+# Installer smoke checks (Windows and macOS)
 
 Run **Installer smoke check** manually from the Actions tab at the desired ref. The job checks out that ref, builds an unsigned NSIS installer without release publication or application credentials, and runs on a disposable GitHub-hosted `windows-latest` runner. The log records the checkout commit SHA, installer SHA256, and whether the installed executable produced a window. The workflow uploads the unsigned installer as the `mindy-installer` artifact (kept 7 days) for manual testing on a disposable machine; it never publishes a release.
 
