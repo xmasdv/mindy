@@ -79,6 +79,11 @@ While you write, Mindy saves the message to the account's **Drafts** folder on t
 2. **Windows (10/11, 64-bit):** download `Mindy_*_x64-setup.exe` (requires the WebView2 runtime, which Windows 11 includes and the installer fetches on Windows 10 if missing). Run it — the installer is **unsigned**, so Windows SmartScreen may show "Windows protected your PC". Choose **More info → Run anyway** only if you downloaded the file from this repository's Releases page. Code signing is on the [roadmap](docs/ROADMAP.md).
 3. **Linux (x86_64):** download either `Mindy_*_amd64.deb` (Debian/Ubuntu) or `Mindy_*_amd64.AppImage`.
    - **Runtime dependencies:** both packages require **WebKitGTK 4.1** (`libwebkit2gtk-4.1-0`) and a running Secret Service keyring (such as GNOME Keyring or KWallet) for stored credentials; the `.deb` declares its runtime dependencies for `apt`, while the `.AppImage` additionally requires **FUSE 2** (`libfuse2`).
+4. **macOS (Apple Silicon & Intel, universal):** download `Mindy_*_universal.dmg`, open it, and drag **Mindy** to **Applications**.
+   - **First launch (unsigned):** the `.dmg` is ad-hoc signed without an Apple Developer certificate, so Gatekeeper will block the first launch. Open **System Settings → Privacy & Security** and click **Open Anyway**, or remove the quarantine attribute in Terminal:
+     ```sh
+     xattr -dr com.apple.quarantine /Applications/Mindy.app
+     ```
 
 Releases are built by [GitHub Actions](.github/workflows/release.yml) from a tagged commit and published by the maintainer after review; see [docs/RELEASING.md](docs/RELEASING.md).
 
@@ -100,7 +105,7 @@ Gmail sign-in is only available in builds that embed a Google OAuth client, and 
 
 ### macOS
 
-Install the Xcode Command Line Tools (`xcode-select --install`), then follow the [Tauri macOS prerequisites](https://tauri.app/start/prerequisites/#macos). The credential store is the macOS Keychain. The repository only configures an NSIS (Windows) installer target, so use `npm run tauri dev` or pass a bundle target such as `npm run tauri build -- --bundles app`. macOS builds are not tested by the maintainers; reports and fixes are welcome.
+Install the Xcode Command Line Tools (`xcode-select --install`), then follow the [Tauri macOS prerequisites](https://tauri.app/start/prerequisites/#macos). The credential store is the macOS Keychain. The base config sets `nsis` as the default bundle target and [`src-tauri/tauri.macos.conf.json`](src-tauri/tauri.macos.conf.json) configures ad-hoc signing (`signingIdentity: "-"`), so use `npm run tauri dev` or pass a bundle target such as `npm run tauri build -- --bundles app,dmg`.
 
 ### Linux
 

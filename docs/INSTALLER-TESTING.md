@@ -8,6 +8,10 @@ Tauri's generated NSIS template (`src-tauri/target/release/nsis/x64/installer.ns
 
 A window handle proves only startup, not mail functionality, rendering correctness, or online-only mailbox behavior. A real Windows runner must execute the workflow to establish actual install and launch results; separate isolated-mailbox testing is needed for mail operations.
 
+## macOS DMG smoke check
+
+The `smoke-macos` job in **Installer smoke check** runs on `macos-latest` (`workflow_dispatch` only) to verify the universal `.dmg` build without tagging a release or using signing/application credentials. It adds both `aarch64-apple-darwin` and `x86_64-apple-darwin` targets, builds `--bundles app,dmg --target universal-apple-darwin` (ad-hoc signed via [`src-tauri/tauri.macos.conf.json`](../src-tauri/tauri.macos.conf.json)), mounts the resulting `.dmg` read-only with `hdiutil`, checks that `Mindy.app` is present and passes `codesign --verify --deep --strict`, detaches the volume, and uploads the `.dmg` as the `mindy-macos-dmg` artifact (kept 7 days) for manual testing on macOS.
+
 ## Related documents
 
 [Releasing](RELEASING.md) | [Architecture](ARCHITECTURE.md) | [Contributing](../CONTRIBUTING.md) | [Overview](../README.md)

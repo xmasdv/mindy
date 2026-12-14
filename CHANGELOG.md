@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **macOS build:** unsigned universal `.dmg` (Apple Silicon and Intel) with ad-hoc signing and signed updater bundle (`.app.tar.gz`).
 - **Remove or edit the previous email** when replying or forwarding: the inline reply shows **Edit original** and **Remove original**, and the compose window has a **Remove original** button. What you remove is not sent nor kept in the draft (Ctrl+Z brings it back); forwarded attachments stay unless you remove them.
 
 ## [1.2.2] - 2026-12-14
