@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { actionRows, DEFAULT_READING, keyboardRows, filterMessages, listKeyAction, parseReading, type FilterableMessage } from "./list-actions";
+import { actionRows, DEFAULT_READING, keyboardRows, filterMessages, listKeyAction, matchesQuickFilter, parseReading, type FilterableMessage } from "./list-actions";
 
 const msg = (row: number, p: Partial<FilterableMessage> = {}): FilterableMessage & { row: number } => ({ row, seen: true, flagged: false, ...p });
 const list = [msg(1, { seen: false }), msg(2, { flagged: true }), msg(3, { hasAttachments: true }), msg(4)];
 const ids = (l: { row: number }[]) => l.map((m) => m.row);
+
+describe("matchesQuickFilter", () => {
+  it("matches all, unread, flagged, and attachments", () => {
+    expect(matchesQuickFilter(msg(4), "all")).toBe(true);
+    expect(matchesQuickFilter(msg(1, { seen: false }), "unread")).toBe(true);
+    expect(matchesQuickFilter(msg(4), "unread")).toBe(false);
+    expect(matchesQuickFilter(msg(2, { flagged: true }), "flagged")).toBe(true);
+    expect(matchesQuickFilter(msg(4), "flagged")).toBe(false);
+    expect(matchesQuickFilter(msg(3, { hasAttachments: true }), "attachments")).toBe(true);
+    expect(matchesQuickFilter(msg(4), "attachments")).toBe(false);
+  });
+});
 
 describe("filterMessages", () => {
   it("returns everything for 'all'", () => expect(ids(filterMessages(list, "all"))).toEqual([1, 2, 3, 4]));
@@ -12,8 +24,9 @@ describe("filterMessages", () => {
     expect(ids(filterMessages(list, "flagged"))).toEqual([2]);
     expect(ids(filterMessages(list, "attachments"))).toEqual([3]);
   });
-  it("keeps the kept row even when it no longer matches", () => {
+  it("keeps only the explicitly kept row when it no longer matches", () => {
     expect(ids(filterMessages(list, "unread", (m) => m.row === 4))).toEqual([1, 4]);
+    expect(ids(filterMessages(list, "unread", () => false))).toEqual([1]);
   });
   it("does not mutate the input", () => {
     filterMessages(list, "flagged");

@@ -51,7 +51,12 @@ function isStrictBase64(s: string): boolean {
   if (s.length === 0 || s.length % 4 !== 0) return false;
   const pad = s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0;
   if (pad === s.length) return false;
-  return BASE64_BODY.test(s.slice(0, s.length - pad));
+  const body = s.slice(0, s.length - pad);
+  if (!BASE64_BODY.test(body)) return false;
+  const last = body[body.length - 1];
+  if (pad === 2) return "AQgw".includes(last);
+  if (pad === 1) return "AEIMQUYcgkosw048".includes(last);
+  return true;
 }
 
 /** Widest an image goes in when pasted or inserted: about the width of a mail body, so a big
@@ -149,16 +154,10 @@ export function inlineImageBytes(html: string): number {
   const seen = new Set<string>();
   let total = 0;
   for (const match of html.matchAll(/\bsrc\s*=\s*"([^"]*)"/gi)) {
-    const uri = match[1].trim();
-    const comma = uri.indexOf(",");
-    if (comma === -1) continue;
-    const meta = uri.slice(0, comma).toLowerCase();
-    if (!meta.startsWith("data:image/") || !meta.endsWith(";base64")) continue;
-    const compact = uri.slice(comma + 1).replace(/\s+/g, "");
-    if (!isStrictBase64(compact)) continue;
-    const key = `${meta},${compact}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const canonical = canonicalizeDataImageUri(match[1]);
+    if (!canonical || seen.has(canonical)) continue;
+    seen.add(canonical);
+    const compact = canonical.slice(canonical.indexOf(",") + 1);
     const padding = compact.endsWith("==") ? 2 : compact.endsWith("=") ? 1 : 0;
     total += Math.max(0, Math.floor((compact.length * 3) / 4) - padding);
   }

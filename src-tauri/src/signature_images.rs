@@ -1294,6 +1294,18 @@ mod tests {
         let mut bomb = png(10, 10);
         bomb[16..20].copy_from_slice(&10_000u32.to_be_bytes());
         bomb[20..24].copy_from_slice(&10_000u32.to_be_bytes());
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in &bomb[12..29] {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                if crc & 1 != 0 {
+                    crc = (crc >> 1) ^ 0xEDB8_8320;
+                } else {
+                    crc >>= 1;
+                }
+            }
+        }
+        bomb[29..33].copy_from_slice(&(!crc).to_be_bytes());
         let bomb_err = prepare_inline_image(&bomb, "bomb.png", BODY_IMAGE_MAX_WIDTH).unwrap_err();
         assert!(matches!(
             bomb_err,

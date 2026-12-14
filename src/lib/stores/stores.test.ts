@@ -229,7 +229,7 @@ describe("SelectionStore", () => {
     expect(s.selected).not.toBe(before);
   });
 
-  it("filters the visible rows by the quick filter but keeps the open message, and indexes them", () => {
+  it("filters the visible rows by the quick filter and keeps only keptOpenKey when it matches reader.openKey", () => {
     const list = new ListStore();
     const reader = new ReaderStore();
     const s = new SelectionStore(list, reader);
@@ -239,8 +239,12 @@ describe("SelectionStore", () => {
     s.quickFilter = "unread";
     expect(s.visibleMessages.map((m) => m.id)).toEqual([unread.id]);
     reader.openKey = read.id;
+    expect(s.visibleMessages.map((m) => m.id)).toEqual([unread.id]);
+    s.keptOpenKey = read.id;
     expect(s.visibleMessages.map((m) => m.id)).toEqual([unread.id, read.id]);
     expect(s.visibleIndex.get(read.id)).toBe(1);
+    reader.close();
+    expect(s.visibleMessages.map((m) => m.id)).toEqual([unread.id]);
   });
 });
 

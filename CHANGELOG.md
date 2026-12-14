@@ -6,12 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Quick filters no longer keep an unmatching open message visible:** switching to **Unread**, **Flagged**, or **With attachments** now hides the open message and closes the reader when it does not match the chosen filter (while keeping a message that matched when opened, such as an unread message that becomes read, until you leave it or switch filters).
+
 ### Changed
 
 - **Tab from Subject goes straight to the message body** in the reply editor and the compose window, without stopping on each formatting button. The formatting toolbar is still reachable from the keyboard with **Alt+F10** (arrow keys move between buttons, Escape returns to the text), and the signature picker moved to the compose window's footer.
 
 ### Added
 
+- **macOS build:** unsigned universal `.dmg` (Apple Silicon and Intel) with ad-hoc signing and signed updater bundle (`.app.tar.gz`).
 - **Remove or edit the previous email** when replying or forwarding: the inline reply shows **Edit original** and **Remove original**, and the compose window has a **Remove original** button. What you remove is not sent nor kept in the draft (Ctrl+Z brings it back); forwarded attachments stay unless you remove them.
 - **Paste and resize images in the message body**: paste screenshots or copied images directly into the composer (or pick them with **Insert image**); Mindy validates and optimizes them, lets you resize them inline with corner handles or **Small / Medium / Original** presets, counts inline image bytes toward the 25 MB limit, and sends them as inline MIME parts.
 - **New messages, drafts, and popped-out replies always open in their own compose window**: pressing **Compose** (<kbd>Ctrl</kbd>+<kbd>N</kbd>/<kbd>Ctrl</kbd>+<kbd>M</kbd>), choosing **Compose** from the tray, resuming a draft from **Drafts**, or clicking **Open in window** on an inline reply opens a standalone compose window instead of a modal over the app (inline replies stay inline).

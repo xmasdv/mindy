@@ -22,7 +22,7 @@ describe("release updater overlay", () => {
   });
 
   it("builds Linux deb and AppImage packages after Windows with the same overlay path", () => {
-    const linuxJob = workflow.split(/\n  linux:\n/)[1];
+    const linuxJob = workflow.split(/\n  linux:\n/)[1]?.split(/\n  macos:\n/)[0];
     expect(linuxJob).toBeDefined();
     expect(linuxJob).toMatch(/needs: \[windows\]/);
     expect(linuxJob).toMatch(/runs-on: ubuntu-22\.04/);
@@ -33,15 +33,29 @@ describe("release updater overlay", () => {
     expect(passed).toBe(written);
   });
 
-  it("uses uploadUpdaterJson in both release jobs without stale includeUpdaterJson", () => {
+  it("builds the universal macOS app and dmg last, after Windows and Linux, with the same overlay path", () => {
+    const macosJob = workflow.split(/\n  macos:\n/)[1];
+    expect(macosJob).toBeDefined();
+    // After linux too: the jobs update latest.json one at a time, never concurrently.
+    expect(macosJob).toMatch(/needs: \[windows, linux\]/);
+    expect(macosJob).toMatch(/runs-on: macos-latest/);
+    expect(macosJob).toMatch(/projectPath: \./);
+    const written = macosJob.match(/out = Path\("([^"]+)"\)/)?.[1];
+    const passed = macosJob.match(/args=--bundles app,dmg --target universal-apple-darwin --config ([^\s\\"]+)/)?.[1];
+    expect(written).toBe("src-tauri/gen/updater.conf.json");
+    expect(passed).toBe(written);
+  });
+
+  it("uses uploadUpdaterJson in every release job without stale includeUpdaterJson", () => {
     const uploadMatches = workflow.match(/uploadUpdaterJson:\s*true/g) ?? [];
-    expect(uploadMatches).toHaveLength(2);
+    expect(uploadMatches).toHaveLength(3);
     expect(workflow).not.toMatch(/includeUpdaterJson/);
   });
 
-  it("passes optional OAuth client IDs from repository variables to both release build steps", () => {
-    const [windowsJob, linuxJob] = workflow.split(/\n  linux:\n/);
-    for (const job of [windowsJob, linuxJob]) {
+  it("passes optional OAuth client IDs from repository variables to every release build step", () => {
+    const [windowsJob, rest] = workflow.split(/\n  linux:\n/);
+    const [linuxJob, macosJob] = rest.split(/\n  macos:\n/);
+    for (const job of [windowsJob, linuxJob, macosJob]) {
       expect(job).toContain("MINDY_GOOGLE_CLIENT_ID: ${{ vars.MINDY_GOOGLE_CLIENT_ID }}");
       expect(job).toContain("MINDY_GOOGLE_CLIENT_SECRET: ${{ secrets.MINDY_GOOGLE_CLIENT_SECRET }}");
       expect(job).toContain("MINDY_MICROSOFT_CLIENT_ID: ${{ vars.MINDY_MICROSOFT_CLIENT_ID }}");

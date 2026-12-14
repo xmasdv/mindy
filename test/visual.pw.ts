@@ -152,12 +152,17 @@ test.describe("composer Tab from Subject and quoted original removal", () => {
 
     await page.locator('.reader > .toolbar button[title^="Reply ("]').click();
     await expect(page.locator(".inline-composer")).toBeVisible();
+    const inlineBody = page.locator('.inline-composer [role="textbox"].prose');
+    await expect(inlineBody).toBeVisible();
+    // Wait for ComposeController.handleEditorReady's initial rAF focus to settle before moving focus to Subject.
+    await expect(inlineBody).toBeFocused();
     await page.getByRole("button", { name: "Format" }).click();
     await expect(page.getByRole("toolbar", { name: "Formatting" })).toBeVisible();
 
     const inlineSubject = page.locator(".inline-composer .subject-line");
     await inlineSubject.focus();
     await page.keyboard.press("Tab");
+    // Read at once, not retried: the body must have focus as soon as Tab is handled, not a frame later.
     const inlineFocused = await page.evaluate(() => {
       const el = document.activeElement;
       return !!el?.classList.contains("prose") && el.getAttribute("role") === "textbox";
@@ -180,9 +185,15 @@ test.describe("composer Tab from Subject and quoted original removal", () => {
     await expect(subject).toBeVisible();
     const body = composePage.getByRole("textbox", { name: "Message body" });
     await expect(body).toBeVisible();
+    // Wait for ComposeController.handleEditorReady's initial rAF focus to settle on To before moving focus to Subject.
+    await expect(composePage.getByLabel("To")).toBeFocused();
     await subject.focus();
     await composePage.keyboard.press("Tab");
-    await expect(body).toBeFocused();
+    const windowFocused = await composePage.evaluate(() => {
+      const el = document.activeElement;
+      return !!el?.classList.contains("prose") && el.getAttribute("role") === "textbox";
+    });
+    expect(windowFocused).toBe(true);
     await composePage.close();
   });
 
@@ -392,4 +403,25 @@ test("compose via Ctrl+N, Compose while inline reply is open, and inline pop-out
   await expect(poppedPage.locator('.prose')).toContainText("Handed off reply");
   await expect(page.locator(".inline-composer")).toHaveCount(0);
   await poppedPage.close();
+});
+
+test.describe("quick filter open row", () => {
+  test("hides an open read unflagged row without attachments when switching to Unread, Flagged, or With attachments", async ({ page }) => {
+    await bootMindy(page, THEMES[0]);
+    const filters = page.getByRole("group", { name: "Quick filters" });
+    const rows = page.locator('.list [role="row"]');
+    const targetSubject = "Security alert: new sign-in";
+    const targetRow = rows.filter({ hasText: targetSubject }).first();
+    const rowText = (await targetRow.innerText()).match(/sample message \d+/)?.[0];
+    expect(rowText).toBeTruthy();
+
+    await targetRow.click();
+    await expect(page.locator(".reader h2.subject")).toHaveText(targetSubject);
+
+    for (const chip of ["Unread", "Flagged", "With attachments"] as const) {
+      await filters.getByRole("button", { name: chip }).click();
+      await expect(rows.filter({ hasText: rowText! })).toHaveCount(0);
+      await expect(page.locator(".reader h2.subject")).toHaveCount(0);
+    }
+  });
 });

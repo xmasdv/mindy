@@ -88,6 +88,14 @@ describe("sanitizePastedHtml", () => {
     expect(clean).toContain('height="300"');
     expect(inlineImageBytes(clean)).toBe(7);
   });
+
+  it("drops base64 payloads with non-zero trailing padding bits", () => {
+    const html = '<p>Hi</p><img src="data:image/png;base64,AB=="><img src="data:image/png;base64,AAB=">';
+    const clean = sanitizePastedHtml(html);
+    expect(clean).toBe("<p>Hi</p>");
+    expect(inlineImageBytes(clean)).toBe(0);
+    expect(inlineImageBytes(html)).toBe(0);
+  });
 });
 
 describe("inlineImageBytes", () => {
@@ -101,5 +109,9 @@ describe("inlineImageBytes", () => {
   it("counts case-insensitive and whitespace-padded data image URIs", () => {
     const html = '<p><img src="  DATA:IMAGE/PNG;BASE64,AA\nAA  "><img src="data:image/jpeg;BASE64,AQIDBA=="></p>';
     expect(inlineImageBytes(html)).toBe(7);
+  });
+
+  it("ignores non-sendable image types such as svg+xml", () => {
+    expect(inlineImageBytes('<img src="data:image/svg+xml;base64,AAAA">')).toBe(0);
   });
 });
