@@ -94,3 +94,30 @@ export function applySignature(editor: Editor, signature: Signature | null) {
     chain.insertContentAt(found.quoteAt ?? editor.state.doc.content.size, html).run();
   }
 }
+
+/** Whether the editor document currently contains a quoted original node. */
+export function hasQuotedOriginal(editor: Editor | null | undefined): boolean {
+  if (!editor) return false;
+  let found = false;
+  editor.state.doc.forEach((node) => {
+    if (node.type.name === "quotedOriginal") found = true;
+  });
+  return found;
+}
+
+/** Removes any quotedOriginal node from the editor document (undoable via editor history). */
+export function removeQuotedOriginal(editor: Editor | null | undefined): boolean {
+  if (!editor) return false;
+  const ranges: { from: number; to: number }[] = [];
+  editor.state.doc.forEach((node, offset) => {
+    if (node.type.name === "quotedOriginal") {
+      ranges.push({ from: offset, to: offset + node.nodeSize });
+    }
+  });
+  if (ranges.length === 0) return false;
+  let chain = editor.chain();
+  for (let i = ranges.length - 1; i >= 0; i--) {
+    chain = chain.deleteRange(ranges[i]);
+  }
+  return chain.run();
+}

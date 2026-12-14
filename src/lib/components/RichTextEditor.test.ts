@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -67,5 +67,54 @@ describe("RichTextEditor image insertion", () => {
     await userEvent.setup().upload(input, file);
     expect((await screen.findByRole("alert")).textContent).toContain("does not fit in the space left");
     expect(onchange.mock.calls.some(([html]) => String(html).includes("<img"))).toBe(false);
+  });
+});
+
+describe("RichTextEditor toolbar keyboard navigation", () => {
+  it("keeps all toolbar buttons out of the forward Tab path (tabindex=-1) until Alt+F10, then uses roving tabindex with arrows and Escape", async () => {
+    const { container } = await setup();
+    const toolbar = screen.getByRole("toolbar", { name: "Formatting" });
+    const buttons = [...toolbar.querySelectorAll<HTMLButtonElement>("button")];
+    expect(buttons.length).toBeGreaterThan(2);
+    for (const btn of buttons) {
+      expect(btn.getAttribute("tabindex")).toBe("-1");
+    }
+
+    const textbox = container.querySelector<HTMLElement>("[role=textbox]")!;
+    textbox.focus();
+    await fireEvent.keyDown(textbox, { key: "F10", altKey: true });
+    await tick();
+
+    expect(document.activeElement).toBe(buttons[0]);
+    expect(buttons[0].getAttribute("tabindex")).toBe("0");
+    for (const btn of buttons.slice(1)) {
+      expect(btn.getAttribute("tabindex")).toBe("-1");
+    }
+
+    await fireEvent.keyDown(toolbar, { key: "ArrowRight" });
+    await tick();
+    expect(document.activeElement).toBe(buttons[1]);
+    expect(buttons[1].getAttribute("tabindex")).toBe("0");
+    expect(buttons[0].getAttribute("tabindex")).toBe("-1");
+
+    await fireEvent.keyDown(toolbar, { key: "End" });
+    await tick();
+    expect(document.activeElement).toBe(buttons.at(-1));
+    expect(buttons.at(-1)!.getAttribute("tabindex")).toBe("0");
+
+    await fireEvent.keyDown(toolbar, { key: "Home" });
+    await tick();
+    expect(document.activeElement).toBe(buttons[0]);
+
+    await fireEvent.keyDown(toolbar, { key: "ArrowLeft" });
+    await tick();
+    expect(document.activeElement).toBe(buttons.at(-1));
+
+    await fireEvent.keyDown(toolbar, { key: "Escape" });
+    await tick();
+    expect(document.activeElement).toBe(textbox);
+    for (const btn of buttons) {
+      expect(btn.getAttribute("tabindex")).toBe("-1");
+    }
   });
 });

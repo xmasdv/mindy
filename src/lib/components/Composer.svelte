@@ -2,6 +2,7 @@
   import { t } from "#lib/i18n";
   import { mail } from "#lib/store.svelte";
   import { ComposeController } from "#lib/compose-controller.svelte";
+  import { hasQuotedOriginal, removeQuotedOriginal } from "#lib/editor/extensions";
   import type { ComposeDraft } from "#lib/format";
   import { onMount, untrack } from "svelte";
   import ComposerDialogs from "./ComposerDialogs.svelte";
@@ -18,6 +19,10 @@
   let { draft }: { draft: ComposeDraft } = $props();
   const c = untrack(() => new ComposeController(draft, false));
   onMount(() => c.mount());
+  const hasQuote = $derived.by(() => {
+    void c.editorHtml;
+    return hasQuotedOriginal(c.editor);
+  });
 </script>
 
 {#if c.active}
@@ -60,19 +65,16 @@
           <span>{t("compose.forward.subject")}</span>
           <input class="bare subject" bind:value={c.draft.subject} />
         </label>
-        {#if mail.prefs.signatures.length}
-          <div class="row">
-            <span>{t("compose.signature")}</span>
-            <ThemedSelect label={t("compose.signature")} value={c.signatureId} options={[{ value: "", label: t("compose.noSignature") }, ...mail.prefs.signatures.map((s) => ({ value: s.id, label: s.name }))]} disabled={!c.editorReady} onchange={(v) => c.chooseSignature(v)} />
-          </div>
-        {/if}
       </div>
 
       {#if c.editorReady}
         <div class="editor-wrap">
           <RichTextEditor content={c.initialContent} label={t("compose.bodyLabel")} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)}>
             {#snippet extra()}
-              <button class="attach" type="button" onclick={() => c.attach()} title={t("compose.attachTitle")}><Icon name="paperclip" size={15} /> {t("compose.attach")}</button>
+              <button class="attach" type="button" tabindex={-1} onclick={() => c.attach()} title={t("compose.attachTitle")}><Icon name="paperclip" size={15} /> {t("compose.attach")}</button>
+              {#if hasQuote}
+                <button class="attach" type="button" tabindex={-1} onclick={() => { removeQuotedOriginal(c.editor); c.editor?.commands.focus(); }} title={t("compose.inline.removeOriginal")}><Icon name="trash" size={15} /> {t("compose.inline.removeOriginal")}</button>
+              {/if}
             {/snippet}
           </RichTextEditor>
         </div>
@@ -94,6 +96,13 @@
           {:else if c.draftStatus === "saved"}{t("compose.draftSaved")}
           {:else if c.draftStatus === "error"}<span class="warn">{t("compose.draftNotSaved")} {c.draftError}</span>{/if}
         </span>
+        {#if mail.prefs.signatures.length}
+          <!-- In the footer, after the body: it no longer sits between Subject and the text on Tab. -->
+          <span class="sig">
+            <span class="sig-label" aria-hidden="true">{t("compose.signature")}</span>
+            <ThemedSelect variant="field" label={t("compose.signature")} value={c.signatureId} options={[{ value: "", label: t("compose.noSignature") }, ...mail.prefs.signatures.map((s) => ({ value: s.id, label: s.name }))]} disabled={!c.editorReady} onchange={(v) => c.chooseSignature(v)} />
+          </span>
+        {/if}
       </footer>
 
       <ComposerDrop {c} />
@@ -210,6 +219,27 @@
   }
   .grow {
     flex: 1;
+  }
+  .hint {
+    white-space: nowrap;
+  }
+  .sig {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 220px;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+  }
+  .sig-label {
+    white-space: nowrap;
+  }
+  /* The select fills what the label leaves, never wider than the group. */
+  .sig > :global(:last-child) {
+    flex: 1;
+    min-width: 0;
+    width: auto;
   }
   .draft-status {
     min-width: 0;

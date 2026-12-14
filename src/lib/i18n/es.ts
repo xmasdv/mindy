@@ -221,6 +221,8 @@ export const es = {
   "compose.inline.originalFrom": "Mensaje original de {sender}",
   "compose.inline.originalTitle": "Mensaje original: {subject}",
   "compose.inline.showAll": "Mostrar todo",
+  "compose.inline.editOriginal": "Editar original",
+  "compose.inline.removeOriginal": "Eliminar original",
   "compose.dialog.discardDraftTitle": "¿Descartar este borrador?",
   "compose.dialog.discardMessageTitle": "¿Descartar este mensaje?",
   "compose.dialog.discardDraftMessage": "Se eliminará el borrador guardado en el servidor.",

@@ -58,6 +58,94 @@
   let linkInput = $state<HTMLInputElement>();
   let imageError = $state<string | null>(null);
   let imageInput: HTMLInputElement;
+  let toolbarEl = $state<HTMLDivElement>();
+  let toolbarFocused = $state(false);
+  let toolbarIndex = $state(0);
+
+  function toolbarButtons(): HTMLButtonElement[] {
+    if (!toolbarEl) return [];
+    return [...toolbarEl.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+  }
+
+  function syncToolbarTabindex() {
+    if (!toolbarEl) return;
+    const all = [...toolbarEl.querySelectorAll<HTMLButtonElement>("button")];
+    const enabled = all.filter((b) => !b.disabled);
+    if (enabled.length > 0 && toolbarIndex >= enabled.length) toolbarIndex = enabled.length - 1;
+    const activeBtn = toolbarFocused ? enabled[toolbarIndex] : null;
+    for (const btn of all) {
+      btn.tabIndex = btn === activeBtn ? 0 : -1;
+    }
+  }
+
+  $effect(() => {
+    void showToolbar;
+    void disabled;
+    void editor;
+    void toolbarEl;
+    syncToolbarTabindex();
+  });
+
+  function focusToolbar() {
+    const buttons = toolbarButtons();
+    if (!buttons.length) return;
+    toolbarIndex = Math.min(toolbarIndex, buttons.length - 1);
+    toolbarFocused = true;
+    syncToolbarTabindex();
+    buttons[toolbarIndex]?.focus();
+  }
+
+  function onEditorKeydown(event: KeyboardEvent) {
+    if (event.altKey && event.key === "F10" && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if (showToolbar && !disabled) {
+        event.preventDefault();
+        event.stopPropagation();
+        focusToolbar();
+      }
+    }
+  }
+
+  function onToolbarFocusIn(event: FocusEvent) {
+    const target = event.target as HTMLElement | null;
+    const buttons = toolbarButtons();
+    const idx = target ? buttons.indexOf(target as HTMLButtonElement) : -1;
+    if (idx !== -1) toolbarIndex = idx;
+    toolbarFocused = true;
+    syncToolbarTabindex();
+  }
+
+  function onToolbarFocusOut(event: FocusEvent) {
+    const next = event.relatedTarget as Node | null;
+    if (next && toolbarEl?.contains(next)) return;
+    toolbarFocused = false;
+    syncToolbarTabindex();
+  }
+
+  function onToolbarKeydown(event: KeyboardEvent) {
+    const buttons = toolbarButtons();
+    if (!buttons.length) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      toolbarFocused = false;
+      syncToolbarTabindex();
+      editor?.commands.focus();
+      (editor?.view.dom as HTMLElement | undefined)?.focus();
+      return;
+    }
+    const currentIdx = Math.max(0, buttons.indexOf(document.activeElement as HTMLButtonElement));
+    let nextIdx: number | null = null;
+    if (event.key === "ArrowRight") nextIdx = (currentIdx + 1) % buttons.length;
+    else if (event.key === "ArrowLeft") nextIdx = (currentIdx - 1 + buttons.length) % buttons.length;
+    else if (event.key === "Home") nextIdx = 0;
+    else if (event.key === "End") nextIdx = buttons.length - 1;
+    if (nextIdx === null) return;
+    event.preventDefault();
+    toolbarIndex = nextIdx;
+    toolbarFocused = true;
+    syncToolbarTabindex();
+    buttons[nextIdx]?.focus();
+  }
 
   onMount(() => {
     const ed = new Editor({
@@ -227,20 +315,22 @@
   </svg>
 {/snippet}
 
-<div class="editor" class:disabled class:flush class:hideQuote>
+<!-- svelte-ignore a11y_no_static_element_interactions -- catches Alt+F10 to move focus into the formatting toolbar -->
+<div class="editor" class:disabled class:flush class:hideQuote onkeydown={onEditorKeydown}>
   {#if showToolbar}
-  <div class="toolbar" role="toolbar" aria-label={t("editor.formatting")}>
-    <button type="button" class="icon-btn" class:active={active("bold")} aria-pressed={active("bold")} title={t("editor.boldTitle")} aria-label={t("editor.bold")} {disabled} onclick={() => run((c) => c.toggleBold())}><b>B</b></button>
-    <button type="button" class="icon-btn" class:active={active("italic")} aria-pressed={active("italic")} title={t("editor.italicTitle")} aria-label={t("editor.italic")} {disabled} onclick={() => run((c) => c.toggleItalic())}><i>I</i></button>
-    <button type="button" class="icon-btn" class:active={active("underline")} aria-pressed={active("underline")} title={t("editor.underlineTitle")} aria-label={t("editor.underline")} {disabled} onclick={() => run((c) => c.toggleUnderline())}><u>U</u></button>
-    <button type="button" class="icon-btn" class:active={active("link")} aria-pressed={active("link")} title={t("editor.link")} aria-label={t("editor.link")} {disabled} onclick={openLink}>{@render glyph("link")}</button>
+  <!-- svelte-ignore a11y_interactive_supports_focus, a11y_no_noninteractive_element_interactions -- roving tabindex is managed on the toolbar's real buttons -->
+  <div class="toolbar" role="toolbar" aria-label={t("editor.formatting")} bind:this={toolbarEl} onkeydown={onToolbarKeydown} onfocusin={onToolbarFocusIn} onfocusout={onToolbarFocusOut}>
+    <button type="button" tabindex={-1} class="icon-btn" class:active={active("bold")} aria-pressed={active("bold")} title={t("editor.boldTitle")} aria-label={t("editor.bold")} {disabled} onclick={() => run((c) => c.toggleBold())}><b>B</b></button>
+    <button type="button" tabindex={-1} class="icon-btn" class:active={active("italic")} aria-pressed={active("italic")} title={t("editor.italicTitle")} aria-label={t("editor.italic")} {disabled} onclick={() => run((c) => c.toggleItalic())}><i>I</i></button>
+    <button type="button" tabindex={-1} class="icon-btn" class:active={active("underline")} aria-pressed={active("underline")} title={t("editor.underlineTitle")} aria-label={t("editor.underline")} {disabled} onclick={() => run((c) => c.toggleUnderline())}><u>U</u></button>
+    <button type="button" tabindex={-1} class="icon-btn" class:active={active("link")} aria-pressed={active("link")} title={t("editor.link")} aria-label={t("editor.link")} {disabled} onclick={openLink}>{@render glyph("link")}</button>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" class="icon-btn" class:active={active("bulletList")} aria-pressed={active("bulletList")} title={t("editor.bulletList")} aria-label={t("editor.bulletList")} {disabled} onclick={() => run((c) => c.toggleBulletList())}>{@render glyph("bullets")}</button>
-    <button type="button" class="icon-btn" class:active={active("orderedList")} aria-pressed={active("orderedList")} title={t("editor.orderedList")} aria-label={t("editor.orderedList")} {disabled} onclick={() => run((c) => c.toggleOrderedList())}>{@render glyph("numbers")}</button>
-    <button type="button" class="icon-btn" class:active={active("blockquote")} aria-pressed={active("blockquote")} title={t("editor.quote")} aria-label={t("editor.quote")} {disabled} onclick={() => run((c) => c.toggleBlockquote())}>{@render glyph("quote")}</button>
+    <button type="button" tabindex={-1} class="icon-btn" class:active={active("bulletList")} aria-pressed={active("bulletList")} title={t("editor.bulletList")} aria-label={t("editor.bulletList")} {disabled} onclick={() => run((c) => c.toggleBulletList())}>{@render glyph("bullets")}</button>
+    <button type="button" tabindex={-1} class="icon-btn" class:active={active("orderedList")} aria-pressed={active("orderedList")} title={t("editor.orderedList")} aria-label={t("editor.orderedList")} {disabled} onclick={() => run((c) => c.toggleOrderedList())}>{@render glyph("numbers")}</button>
+    <button type="button" tabindex={-1} class="icon-btn" class:active={active("blockquote")} aria-pressed={active("blockquote")} title={t("editor.quote")} aria-label={t("editor.quote")} {disabled} onclick={() => run((c) => c.toggleBlockquote())}>{@render glyph("quote")}</button>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" class="icon-btn" title={t("editor.insertImage")} aria-label={t("editor.insertImage")} {disabled} onclick={insertImage}>{@render glyph("image")}</button>
-    <button type="button" class="icon-btn" title={t("editor.clearFormatting")} aria-label={t("editor.clearFormatting")} {disabled} onclick={() => run((c) => c.clearNodes().unsetAllMarks())}>{@render glyph("clear")}</button>
+    <button type="button" tabindex={-1} class="icon-btn" title={t("editor.insertImage")} aria-label={t("editor.insertImage")} {disabled} onclick={insertImage}>{@render glyph("image")}</button>
+    <button type="button" tabindex={-1} class="icon-btn" title={t("editor.clearFormatting")} aria-label={t("editor.clearFormatting")} {disabled} onclick={() => run((c) => c.clearNodes().unsetAllMarks())}>{@render glyph("clear")}</button>
     {#if extra}<span class="sep" aria-hidden="true"></span>{@render extra()}{/if}
   </div>
   {/if}

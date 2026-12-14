@@ -3,6 +3,7 @@
   import { mail } from "#lib/store.svelte";
   import { addressLabel, formatFullDate, type ComposeDraft } from "#lib/format";
   import { ComposeController } from "#lib/compose-controller.svelte";
+  import { hasQuotedOriginal, removeQuotedOriginal } from "#lib/editor/extensions";
   import { onMount, untrack } from "svelte";
   import ComposerDialogs from "./ComposerDialogs.svelte";
   import ComposerDrop from "./ComposerDrop.svelte";
@@ -21,7 +22,20 @@
 
   let showFormat = $state(false);
   let showOriginal = $state(false);
+  let editQuote = $state(false);
   let menu = $state<{ x: number; y: number; label: string; items: MenuItem[] } | null>(null);
+
+  const hasQuote = $derived.by(() => {
+    void c.editorHtml;
+    return hasQuotedOriginal(c.editor);
+  });
+
+  function onSubjectKeydown(event: KeyboardEvent) {
+    if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && c.editor) {
+      event.preventDefault();
+      c.editor.commands.focus();
+    }
+  }
 
   /** Moves a node into another element for as long as it lives (the reader's toolbar slot). */
   function portal(node: HTMLElement, target: HTMLElement) {
@@ -87,7 +101,7 @@
 
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the panel form only catches the composer's shortcut keys that bubble up from its fields -->
   <form class="panel" onsubmit={(e) => { e.preventDefault(); void c.send(); }} onkeydown={(e) => c.handleKeydown(e)}>
-    <input class="subject-line" bind:value={c.draft.subject} aria-label={t("compose.forward.subject")} />
+    <input class="subject-line" bind:value={c.draft.subject} aria-label={t("compose.forward.subject")} onkeydown={onSubjectKeydown} />
     {#if c.senderShown}
       <div class="rl from">
         <span class="lbl-f">{t("compose.forward.from")}:</span>
@@ -114,14 +128,19 @@
     {/if}
 
     {#if c.editorReady}
-      <RichTextEditor flush hideQuote showToolbar={showFormat} content={c.initialContent} label={t("compose.bodyLabel")} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)} />
+      <RichTextEditor flush hideQuote={!editQuote} showToolbar={showFormat} content={c.initialContent} label={t("compose.bodyLabel")} onchange={(html) => (c.editorHtml = html)} onready={(ed) => c.handleEditorReady(ed)} />
+      {#if editQuote && hasQuote}
+        <div class="orig-actions">
+          <button class="lnk" type="button" onclick={() => { removeQuotedOriginal(c.editor); c.editor?.commands.focus(); }}>{t("compose.inline.removeOriginal")}</button>
+        </div>
+      {/if}
     {:else}
       <div class="body-loading" aria-busy="true"></div>
     {/if}
 
     <ComposerNotices {c} inline />
 
-    {#if original}
+    {#if original && (!c.editorReady || hasQuote) && !editQuote}
       <section class="orig" aria-label={t("compose.inline.originalRegion")}>
         <div class="divider"><span>{t("compose.inline.originalFrom", { sender: original.sender })}</span></div>
         <div class="orig-meta">{original.date}{original.subject ? ` · ${original.subject}` : ""}</div>
@@ -136,7 +155,11 @@
         {:else}
           <div class="clamp">{original.text}</div>
         {/if}
-        <button class="lnk" type="button" aria-expanded={showOriginal} onclick={() => (showOriginal = !showOriginal)}>{showOriginal ? t("common.showLess") : t("compose.inline.showAll")}</button>
+        <div class="orig-actions">
+          <button class="lnk" type="button" aria-expanded={showOriginal} onclick={() => (showOriginal = !showOriginal)}>{showOriginal ? t("common.showLess") : t("compose.inline.showAll")}</button>
+          <button class="lnk" type="button" onclick={() => { editQuote = true; c.editor?.commands.focus(); }}>{t("compose.inline.editOriginal")}</button>
+          <button class="lnk" type="button" onclick={() => { removeQuotedOriginal(c.editor); c.editor?.commands.focus(); }}>{t("compose.inline.removeOriginal")}</button>
+        </div>
       </section>
     {/if}
 
@@ -246,7 +269,10 @@
     overflow-wrap: anywhere;
     font: inherit;
   }
-  .orig .lnk {
+  .orig-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
     margin: 6px 0 0 -6px;
   }
   /* Command bar: lives in the reader's toolbar slot while replying. */

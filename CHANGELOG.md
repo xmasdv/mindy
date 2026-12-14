@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Tab from Subject goes straight to the message body** in the reply editor and the compose window, without stopping on each formatting button. The formatting toolbar is still reachable from the keyboard with **Alt+F10** (arrow keys move between buttons, Escape returns to the text), and the signature picker moved to the compose window's footer.
+
+### Added
+
+- **Remove or edit the previous email** when replying or forwarding: the inline reply shows **Edit original** and **Remove original**, and the compose window has a **Remove original** button. What you remove is not sent nor kept in the draft (Ctrl+Z brings it back); forwarded attachments stay unless you remove them.
+
 ## [1.2.2] - 2026-12-14
 
 ### Fixed
