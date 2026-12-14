@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-14
+
+### Fixed
+
+- **In-app updater reliability & feedback:** bounded installer downloads with an explicit 3-minute timeout so stalled connections never leave **Settings → Updates** frozen indefinitely, added live download progress (percentage/bytes) and an explicit installer-launch stage (with a taskbar hint for Windows security prompts), granted `core:resources:allow-close` with defensive resource cleanup so manual **Check for updates** retries never fail on permissions, and logged failed updater steps (`check`, `download`, `install`) as closed-enum notes to `mindy.log` (#205).
+
 ## [1.2.0] - 2026-12-14
 
 ### Changed
@@ -311,7 +317,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/xmasdv/mindy/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/xmasdv/mindy/compare/v1.1.2...v1.2.0
 [1.1.2]: https://github.com/xmasdv/mindy/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/xmasdv/mindy/compare/v1.1.0...v1.1.1
