@@ -2026,7 +2026,7 @@ mod bound_tests {
         })
         .await;
         assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
-        assert_eq!(commands, ["SELECT \"INBOX\""]);
+        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\""]);
         // On the right generation the same move is one UID MOVE.
         let (result, commands) = scripted_connected(7, 10, |mut s, caps| async move {
             (
