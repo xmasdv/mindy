@@ -343,20 +343,63 @@ fn find_src_attr(html: &str) -> Option<usize> {
         .position(|w| w.eq_ignore_ascii_case(b"src=\""))
 }
 
-fn find_open_img_tag_start(s: &str) -> Option<usize> {
-    let lt = s.rfind('<')?;
-    let after = &s[lt + 1..];
-    if after.contains('>') {
-        return None;
+enum ImgTagStart {
+    Out(usize),
+    Before(usize),
+}
+
+/// Finds the start of an unclosed `<img ...` tag across `out` followed by `before`,
+/// ignoring `<` and `>` inside quoted attribute values.
+fn find_open_img_tag_start(out: &str, before: &str) -> Option<ImgTagStart> {
+    let mut quote: Option<char> = None;
+    let mut in_tag = false;
+    let mut open_tag_start: Option<usize> = None;
+    let out_len = out.len();
+    for (idx, ch) in out
+        .char_indices()
+        .chain(before.char_indices().map(|(i, c)| (out_len + i, c)))
+    {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+        } else if in_tag {
+            if ch == '"' || ch == '\'' {
+                quote = Some(ch);
+            } else if ch == '>' {
+                in_tag = false;
+                open_tag_start = None;
+            }
+        } else if ch == '<' {
+            in_tag = true;
+            open_tag_start = Some(idx);
+        }
     }
-    let is_img = after
+    let start = open_tag_start.filter(|_| in_tag)?;
+    let prefix: String = if start < out_len {
+        out[start + 1..]
+            .chars()
+            .chain(before.chars())
+            .take(4)
+            .collect()
+    } else {
+        before[start - out_len + 1..].chars().take(4).collect()
+    };
+    let is_img = prefix
         .get(..3)
         .is_some_and(|p| p.eq_ignore_ascii_case("img"))
-        && after[3..]
-            .chars()
-            .next()
+        && prefix
+            .get(3..)
+            .and_then(|s| s.chars().next())
             .is_some_and(|c| c.is_ascii_whitespace());
-    is_img.then_some(lt)
+    if !is_img {
+        return None;
+    }
+    Some(if start < out_len {
+        ImgTagStart::Out(start)
+    } else {
+        ImgTagStart::Before(start - out_len)
+    })
 }
 
 /// Replaces `data:image/...;base64,` image sources with `cid:` references and
@@ -431,18 +474,12 @@ pub fn extract_inline_images(html: &str) -> (String, Vec<InlineImage>) {
             }
             None => {
                 let after_quote = &value[uri.len() + 1..];
-                match (
-                    find_open_img_tag_start(before),
-                    (!before.contains('>'))
-                        .then(|| find_open_img_tag_start(&out))
-                        .flatten(),
-                    tag_end(after_quote),
-                ) {
-                    (Some(tag_start), _, Some(end_gt)) => {
+                match (find_open_img_tag_start(&out, before), tag_end(after_quote)) {
+                    (Some(ImgTagStart::Before(tag_start)), Some(end_gt)) => {
                         out.push_str(&before[..tag_start]);
                         rest = &after_quote[end_gt + 1..];
                     }
-                    (None, Some(out_start), Some(end_gt)) => {
+                    (Some(ImgTagStart::Out(out_start)), Some(end_gt)) => {
                         out.truncate(out_start);
                         rest = &after_quote[end_gt + 1..];
                     }
@@ -616,6 +653,16 @@ mod tests {
         let (out, images) = extract_inline_images(html);
         assert!(images.is_empty());
         assert!(!out.contains("data:"), "{out}");
+        assert_eq!(out, "<p>Hi</p><p>Bye</p>");
+    }
+
+    #[test]
+    fn extract_inline_images_removes_undecodable_img_even_with_gt_in_prior_attrs() {
+        let raw = r#"<p>Hi</p><img alt="a > b" data-src="x" src="data:image/png;base64,AB==" width="10"><p>Bye</p>"#;
+        let sanitized = crate::sanitize::sanitize_signature_html(raw);
+        assert!(!sanitized.contains("data:"), "{sanitized}");
+        let (out, images) = extract_inline_images(raw);
+        assert!(images.is_empty(), "{images:?}");
         assert_eq!(out, "<p>Hi</p><p>Bye</p>");
     }
 

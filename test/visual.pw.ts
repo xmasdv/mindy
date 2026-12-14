@@ -151,6 +151,7 @@ test.describe("composer Tab from Subject and quoted original removal", () => {
 
     await page.locator('.reader > .toolbar button[title^="Reply ("]').click();
     await expect(page.locator(".inline-composer")).toBeVisible();
+    await expect(page.locator('.inline-composer [role="textbox"].prose')).toBeVisible();
     await page.getByRole("button", { name: "Format" }).click();
     await expect(page.getByRole("toolbar", { name: "Formatting" })).toBeVisible();
 
@@ -170,6 +171,7 @@ test.describe("composer Tab from Subject and quoted original removal", () => {
     await page.getByRole("button", { name: "Compose" }).click();
     const dialog = page.getByRole("dialog", { name: "New message" });
     await expect(dialog).toBeVisible();
+    await expect(dialog.locator('[role="textbox"].prose')).toBeVisible();
     await dialog.getByLabel("Subject").focus();
     await page.keyboard.press("Tab");
     const modalFocused = await page.evaluate(() => {

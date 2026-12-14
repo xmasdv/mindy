@@ -155,7 +155,7 @@ fn cleaner(images: Images, seen_remote: Arc<AtomicBool>) -> ammonia::Builder<'st
 
 fn is_strict_base64(s: &str) -> bool {
     let bytes = s.as_bytes();
-    if bytes.is_empty() || bytes.len() % 4 != 0 {
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
         return false;
     }
     let pad = bytes.iter().rev().take_while(|&&b| b == b'=').count();
@@ -168,6 +168,7 @@ fn is_strict_base64(s: &str) -> bool {
 }
 
 fn canonicalize_data_image(trimmed: &str) -> Option<String> {
+    use base64::Engine;
     let rest = trimmed.get(5..)?;
     let (meta, payload) = rest.split_once(',')?;
     let meta_lower = meta.to_ascii_lowercase();
@@ -182,6 +183,9 @@ fn canonicalize_data_image(trimmed: &str) -> Option<String> {
     if !is_strict_base64(&compact) {
         return None;
     }
+    base64::engine::general_purpose::STANDARD
+        .decode(compact.as_bytes())
+        .ok()?;
     Some(format!("data:{mime};base64,{compact}"))
 }
 
@@ -367,6 +371,14 @@ mod tests {
         assert!(!out.contains("A=AA"), "{out}");
         assert!(!out.contains("===="), "{out}");
         assert!(out.contains(r#"src="data:image/png;base64,AAAA""#), "{out}");
+    }
+
+    #[test]
+    fn drops_data_images_with_non_zero_trailing_padding_bits() {
+        let out = sanitize_signature_html(
+            r#"<p>Hi</p><img src="data:image/png;base64,AB=="><img src="data:image/png;base64,AAB=">"#,
+        );
+        assert_eq!(out, "<p>Hi</p>");
     }
 
     #[test]
