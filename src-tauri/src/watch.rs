@@ -1957,9 +1957,15 @@ mod tests {
         let logout = at(&|c| c == "LOGOUT");
         assert!(examine < fetch && fetch < logout, "{commands:?}");
         assert!(
-            commands
-                .iter()
-                .all(|c| c != "IDLE" && c != "NOOP" && c != "CAPABILITY"),
+            commands.iter().all(|c| c != "IDLE" && c != "NOOP"),
+            "{commands:?}"
+        );
+        // Capabilities are read once, at connection start, never per check.
+        let capability = at(&|c| c == "CAPABILITY");
+        assert!(capability < examine, "{commands:?}");
+        assert_eq!(
+            commands.iter().filter(|c| *c == "CAPABILITY").count(),
+            1,
             "{commands:?}"
         );
     }
