@@ -151,13 +151,17 @@ test.describe("composer Tab from Subject and quoted original removal", () => {
 
     await page.locator('.reader > .toolbar button[title^="Reply ("]').click();
     await expect(page.locator(".inline-composer")).toBeVisible();
-    await expect(page.locator('.inline-composer [role="textbox"].prose')).toBeVisible();
+    const inlineBody = page.locator('.inline-composer [role="textbox"].prose');
+    await expect(inlineBody).toBeVisible();
+    // Wait for ComposeController.handleEditorReady's initial rAF focus to settle before moving focus to Subject.
+    await expect(inlineBody).toBeFocused();
     await page.getByRole("button", { name: "Format" }).click();
     await expect(page.getByRole("toolbar", { name: "Formatting" })).toBeVisible();
 
     const inlineSubject = page.locator(".inline-composer .subject-line");
     await inlineSubject.focus();
     await page.keyboard.press("Tab");
+    // Read at once, not retried: the body must have focus as soon as Tab is handled, not a frame later.
     const inlineFocused = await page.evaluate(() => {
       const el = document.activeElement;
       return !!el?.classList.contains("prose") && el.getAttribute("role") === "textbox";
@@ -172,6 +176,8 @@ test.describe("composer Tab from Subject and quoted original removal", () => {
     const dialog = page.getByRole("dialog", { name: "New message" });
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('[role="textbox"].prose')).toBeVisible();
+    // Wait for ComposeController.handleEditorReady's initial rAF focus to settle on To before moving focus to Subject.
+    await expect(dialog.getByLabel("To")).toBeFocused();
     await dialog.getByLabel("Subject").focus();
     await page.keyboard.press("Tab");
     const modalFocused = await page.evaluate(() => {

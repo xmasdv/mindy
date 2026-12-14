@@ -35,6 +35,8 @@
     if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && c.editor) {
       event.preventDefault();
       c.editor.commands.focus();
+      // TipTap defers its own focus to the next frame: focus the body now so typing right after Tab lands there.
+      (c.editor.view.dom as HTMLElement | undefined)?.focus();
     }
   }
 
