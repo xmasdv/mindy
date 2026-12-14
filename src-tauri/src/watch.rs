@@ -89,14 +89,12 @@ const DONE_TIMEOUT: Duration = Duration::from_secs(5);
 struct Timing {
     op: Duration,
     idle: Duration,
-    poll: Duration,
     done: Duration,
 }
 
 const TIMING: Timing = Timing {
     op: OP_TIMEOUT,
     idle: IDLE_REISSUE,
-    poll: POLL_INTERVAL,
     done: DONE_TIMEOUT,
 };
 
@@ -377,9 +375,10 @@ pub(crate) struct FolderStatusEvent {
     status: crate::model::FolderStatus,
 }
 
-/// The running watchers, one task per account. Each owns a dedicated IMAP
-/// connection; the shared command sessions are never used here, and no lock
-/// is held while a watcher waits.
+/// The running watchers, one task per account. IDLE-capable accounts hold a
+/// dedicated connection; `check_minutes` and non-IDLE accounts poll through
+/// the account's shared cached command session, and no lock is held while a
+/// watcher waits.
 pub struct Watchers {
     running: Mutex<HashMap<String, watch::Sender<bool>>>,
     /// Bumped to make every watcher check for mail now (resume from sleep).
@@ -554,11 +553,15 @@ impl IdleLearner {
 }
 
 /// What ended one pass of the watcher loop.
+#[derive(Debug, PartialEq, Eq)]
 enum Flow {
     /// Cancelled or removed: end the task.
     Stop,
     /// An interval check completed: sleep, then check again.
     Checked,
+    /// Server lacks IDLE: initial sync done on dedicated connection, switch
+    /// subsequent polls to the cached command session.
+    PollOnCommandSession,
 }
 
 /// Waits until the next interval check is due. `false` means cancelled.
@@ -651,6 +654,7 @@ async fn run(
     let mut last_seen: Option<u32> = None;
     let mut validity: Option<u32> = None;
     let mut retries = 0u32;
+    let mut poll_on_command_session = false;
     let mut learner = IdleLearner::default();
     let authserv_learner = Arc::new(Mutex::new(crate::trusted::AuthservLearner::default()));
     loop {
@@ -666,8 +670,8 @@ async fn run(
             .map(|m| Duration::from_secs(u64::from(m) * 60));
         let renew_before = learner.renew();
         let result = {
-            let mut on_new = |fresh: Vec<NewMessage>| {
-                announce_new(&app, &account, fresh);
+            let emit_new = |app: &AppHandle, account: &Account, fresh: Vec<NewMessage>| {
+                announce_new(app, account, fresh);
                 let changed = ChangedEvent {
                     account_id: account.id.clone(),
                     folder: INBOX.to_string(),
@@ -681,35 +685,69 @@ async fn run(
                 }
             };
             let mut on_state = |state: WatchState| emit_status(&app, &account.id, state);
-            let mut on_folder_status = |status: crate::model::FolderStatus| {
-                let event = FolderStatusEvent {
-                    account_id: account.id.clone(),
-                    status,
+            let emit_status_ev =
+                |app: &AppHandle, account_id: &str, status: crate::model::FolderStatus| {
+                    let event = FolderStatusEvent {
+                        account_id: account_id.to_string(),
+                        status,
+                    };
+                    if app.emit("mail:folder-status", event).is_err() {
+                        crate::logging::log_note(
+                            account_id,
+                            Stage::Watch,
+                            "could not tell the interface",
+                        );
+                    }
                 };
-                if app.emit("mail:folder-status", event).is_err() {
-                    crate::logging::log_note(
-                        &account.id,
-                        Stage::Watch,
-                        "could not tell the interface",
-                    );
-                }
-            };
-            let triage = StoreTriage {
+            let triage = Arc::new(StoreTriage {
                 app: app.clone(),
                 account_id: account.id.clone(),
                 account: account.clone(),
                 learner: Arc::clone(&authserv_learner),
-            };
+            });
             async {
-                let session =
-                    bounded(TIMING.op, "connect", app.state::<AppState>().connect(&account))
-                        .await?;
-                if every.is_some() {
-                    tokio::select! {
-                        r = check_once(session, &mut last_seen, &mut validity, TIMING, &triage, &mut retries, &mut on_new, &mut on_folder_status) => r.map(|()| Flow::Checked),
+                if every.is_some() || poll_on_command_session {
+                    let poll_state =
+                        Arc::new(tokio::sync::Mutex::new((last_seen, validity, retries)));
+                    let state = app.state::<AppState>();
+                    let outcome = tokio::select! {
+                        r = state.with_background_session(&account.id, |session| {
+                            let poll_state = Arc::clone(&poll_state);
+                            let triage = Arc::clone(&triage);
+                            let app = app.clone();
+                            let account = account.clone();
+                            Box::pin(async move {
+                                let mut st = poll_state.lock().await;
+                                let (ls, val, ret) = &mut *st;
+                                let mut on_new_cb = |m| emit_new(&app, &account, m);
+                                let mut on_status_cb = |s| emit_status_ev(&app, &account.id, s);
+                                check_once_on_session(
+                                    session,
+                                    ls,
+                                    val,
+                                    TIMING,
+                                    &*triage,
+                                    ret,
+                                    &mut on_new_cb,
+                                    &mut on_status_cb,
+                                )
+                                .await
+                            })
+                        }) => r.map(|()| Flow::Checked),
                         _ = cancel.changed() => Ok(Flow::Stop),
-                    }
+                    };
+                    (last_seen, validity, retries) = *poll_state.lock().await;
+                    outcome
                 } else {
+                    let (session, _permit) = bounded(
+                        TIMING.op,
+                        "connect",
+                        app.state::<AppState>().connect(&account),
+                    )
+                    .await?
+                    .into_parts();
+                    let mut on_new_cb = |m| emit_new(&app, &account, m);
+                    let mut on_status_cb = |s| emit_status_ev(&app, &account.id, s);
                     watch_session(
                         session,
                         SessionLoop {
@@ -720,15 +758,14 @@ async fn run(
                             wake: &mut wake,
                             learner: &mut learner,
                             timing: TIMING,
-                            triage: &triage,
+                            triage: &*triage,
                             retries: &mut retries,
-                            on_new: &mut on_new,
+                            on_new: &mut on_new_cb,
                             on_state: &mut on_state,
-                            on_folder_status: &mut on_folder_status,
+                            on_folder_status: &mut on_status_cb,
                         },
                     )
                     .await
-                    .map(|()| Flow::Stop)
                 }
             }
             .await
@@ -742,6 +779,15 @@ async fn run(
         }
         match result {
             Ok(Flow::Stop) => return,
+            Ok(Flow::PollOnCommandSession) => {
+                poll_on_command_session = true;
+                attempt = 0;
+                emit_status(&app, &account.id, WatchState::Connected);
+                if !wait_for_next_check(POLL_INTERVAL, &mut cancel, &mut wake).await {
+                    return;
+                }
+                continue;
+            }
             Ok(Flow::Checked) => {
                 attempt = 0;
                 emit_status(&app, &account.id, WatchState::Connected);
@@ -796,7 +842,7 @@ async fn examine_inbox<S: Stream>(
     last_seen: &mut Option<u32>,
     validity: &mut Option<u32>,
     op: Duration,
-) -> AppResult<(u32, Option<u32>)> {
+) -> AppResult<(u32, Option<u32>, u32)> {
     let mailbox = bounded(op, "examine", session.examine(INBOX)).await?;
     if mailbox.uid_validity.is_some() && *validity != mailbox.uid_validity {
         if validity.is_some() {
@@ -808,7 +854,11 @@ async fn examine_inbox<S: Stream>(
         Some(next) => next.saturating_sub(1),
         None => bounded(op, "baseline", imap::highest_uid(session)).await?,
     };
-    Ok((*last_seen.get_or_insert(baseline), mailbox.uid_validity))
+    Ok((
+        *last_seen.get_or_insert(baseline),
+        mailbox.uid_validity,
+        mailbox.exists,
+    ))
 }
 
 /// Queries `INBOX` unread/total counts before `EXAMINE` (RFC 3501 forbids
@@ -827,9 +877,63 @@ async fn fetch_inbox_status<S: Stream>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn check_once_on_session<S, R, N, F>(
+    session: &mut Session<S>,
+    last_seen: &mut Option<u32>,
+    validity: &mut Option<u32>,
+    timing: Timing,
+    triage: &R,
+    retries: &mut u32,
+    on_new: &mut N,
+    on_folder_status: &mut F,
+) -> AppResult<()>
+where
+    S: Stream,
+    R: Triage,
+    N: FnMut(Vec<NewMessage>),
+    F: FnMut(crate::model::FolderStatus),
+{
+    let (last, observed, exists) = examine_inbox(session, last_seen, validity, timing.op).await?;
+    if exists == 0 {
+        on_folder_status(crate::model::FolderStatus {
+            path: INBOX.to_string(),
+            unseen: 0,
+            total: 0,
+        });
+    } else if let Ok(uids) = bounded(timing.op, "unseen", session.uid_search("UNSEEN")).await {
+        on_folder_status(crate::model::FolderStatus {
+            path: INBOX.to_string(),
+            unseen: u32::try_from(uids.len()).unwrap_or(u32::MAX),
+            total: exists,
+        });
+    }
+    let authserv = triage.authserv().await;
+    let fresh = bounded(
+        timing.op,
+        "fetch",
+        imap::fetch_new(session, last, observed, authserv.as_deref()),
+    )
+    .await?;
+    triage.learn(&fresh).await;
+    if let Some(newest) = fresh.last().map(|m| m.uid) {
+        // The cursor moves only once the batch is triaged and announced.
+        let (shown, failure) = triaged(triage, session, *validity, fresh, timing.op, retries).await;
+        if let Some(shown) = shown {
+            on_new(shown);
+            *last_seen = Some(newest);
+        }
+        if let Some(e) = failure {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
 /// One interval check: examine INBOX, announce what is above `last_seen`
 /// (after the account's rules ran on it), and log out. No connection is held
 /// between checks.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn check_once<S, R, N, F>(
     mut session: Session<S>,
@@ -847,28 +951,17 @@ where
     N: FnMut(Vec<NewMessage>),
     F: FnMut(crate::model::FolderStatus),
 {
-    fetch_inbox_status(&mut session, timing.op, on_folder_status).await;
-    let (last, observed) = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
-    let authserv = triage.authserv().await;
-    let fresh = bounded(
-        timing.op,
-        "fetch",
-        imap::fetch_new(&mut session, last, observed, authserv.as_deref()),
+    check_once_on_session(
+        &mut session,
+        last_seen,
+        validity,
+        timing,
+        triage,
+        retries,
+        on_new,
+        on_folder_status,
     )
     .await?;
-    triage.learn(&fresh).await;
-    if let Some(newest) = fresh.last().map(|m| m.uid) {
-        // The cursor moves only once the batch is triaged and announced.
-        let (shown, failure) =
-            triaged(triage, &mut session, *validity, fresh, timing.op, retries).await;
-        if let Some(shown) = shown {
-            on_new(shown);
-            *last_seen = Some(newest);
-        }
-        if let Some(e) = failure {
-            return Err(e);
-        }
-    }
     let _ = tokio::time::timeout(timing.done, session.logout()).await;
     Ok(())
 }
@@ -908,7 +1001,7 @@ struct SessionLoop<'a, R, N, T, F> {
 async fn watch_session<S, R, N, T, F>(
     mut session: Session<S>,
     state: SessionLoop<'_, R, N, T, F>,
-) -> AppResult<()>
+) -> AppResult<Flow>
 where
     S: Stream,
     R: Triage,
@@ -936,7 +1029,8 @@ where
     fetch_inbox_status(&mut session, timing.op, on_folder_status).await;
     // Existing mail never notifies; after a reconnect, mail that arrived in
     // the meantime does.
-    let (mut last, observed) = examine_inbox(&mut session, last_seen, validity, timing.op).await?;
+    let (mut last, observed, _) =
+        examine_inbox(&mut session, last_seen, validity, timing.op).await?;
     *attempt = 0;
     on_state(WatchState::Connected);
     let mut connected_at = Instant::now();
@@ -965,81 +1059,73 @@ where
                 return Err(e);
             }
         }
-        on_state(WatchState::Idle);
+        if !can_idle {
+            let _ = tokio::time::timeout(timing.done, session.logout()).await;
+            return Ok(Flow::PollOnCommandSession);
+        }
 
-        if can_idle {
-            let mut handle = session.idle();
-            bounded(timing.op, "idle", handle.init()).await?;
-            let idle_started = Instant::now();
-            let renew = learner.renew().unwrap_or(timing.idle);
-            let outcome = {
-                let (wait, stop) = handle.wait_with_timeout(renew);
-                let outcome = tokio::select! {
-                    r = wait => Woken::Server(r),
-                    _ = cancel.changed() => Woken::Cancelled,
-                    _ = woken(wake) => Woken::CheckNow,
-                };
-                drop(stop);
-                outcome
+        on_state(WatchState::Idle);
+        let mut handle = session.idle();
+        bounded(timing.op, "idle", handle.init()).await?;
+        let idle_started = Instant::now();
+        let renew = learner.renew().unwrap_or(timing.idle);
+        let outcome = {
+            let (wait, stop) = handle.wait_with_timeout(renew);
+            let outcome = tokio::select! {
+                r = wait => Woken::Server(r),
+                _ = cancel.changed() => Woken::Cancelled,
+                _ = woken(wake) => Woken::CheckNow,
             };
-            match outcome {
-                Woken::Cancelled => {
-                    // Cancelled: end IDLE politely, but never hang on a dead link.
-                    if let Ok(Ok(mut s)) = tokio::time::timeout(timing.done, handle.done()).await {
-                        let _ = tokio::time::timeout(timing.done, s.logout()).await;
-                    }
-                    return Ok(());
+            drop(stop);
+            outcome
+        };
+        match outcome {
+            Woken::Cancelled => {
+                // Cancelled: end IDLE politely, but never hang on a dead link.
+                if let Ok(Ok(mut s)) = tokio::time::timeout(timing.done, handle.done()).await {
+                    let _ = tokio::time::timeout(timing.done, s.logout()).await;
                 }
-                Woken::CheckNow => {
-                    // Resume or network change: the connection may be dead.
-                    // Do not wait the full limit to find out.
-                    match tokio::time::timeout(timing.done, handle.done()).await {
-                        Ok(Ok(s)) => session = s,
-                        _ => {
-                            learner.dropped = true;
-                            return Err(AppError::network(
-                                NetCause::Reset,
-                                "the connection was lost while the computer slept",
-                            ));
-                        }
-                    }
-                    continue;
-                }
-                Woken::Server(response) => {
-                    // The wait ends with a manual interrupt only when the stream
-                    // ended: we never interrupt it before this point. That is a
-                    // closed connection, not a quiet mailbox.
-                    let closed = match response {
-                        Ok(IdleResponse::ManualInterrupt) => Some(AppError::network(
+                return Ok(Flow::Stop);
+            }
+            Woken::CheckNow => {
+                // Resume or network change: the connection may be dead.
+                // Do not wait the full limit to find out.
+                match tokio::time::timeout(timing.done, handle.done()).await {
+                    Ok(Ok(s)) => session = s,
+                    _ => {
+                        learner.dropped = true;
+                        return Err(AppError::network(
                             NetCause::Reset,
-                            "the server closed the connection (idle)",
-                        )),
-                        Err(e) => Some(AppError::from(e)),
-                        Ok(_) => None,
-                    };
-                    if let Some(error) = closed {
-                        learner.record_drop(idle_started.elapsed());
-                        return Err(error);
+                            "the connection was lost while the computer slept",
+                        ));
                     }
-                    learner.record_healthy();
                 }
+                continue;
             }
-            session = bounded(timing.op, "idle done", handle.done()).await?;
-            if learner.renew().is_some() && connected_at.elapsed() >= HEALTHY_RESET {
-                // Long and healthy: probe again whether the server still drops.
-                learner.reset();
-                connected_at = Instant::now();
-            }
-        } else {
-            tokio::select! {
-                _ = tokio::time::sleep(timing.poll) => {}
-                _ = woken(wake) => {}
-                _ = cancel.changed() => {
-                    let _ = tokio::time::timeout(timing.done, session.logout()).await;
-                    return Ok(());
+            Woken::Server(response) => {
+                // The wait ends with a manual interrupt only when the stream
+                // ended: we never interrupt it before this point. That is a
+                // closed connection, not a quiet mailbox.
+                let closed = match response {
+                    Ok(IdleResponse::ManualInterrupt) => Some(AppError::network(
+                        NetCause::Reset,
+                        "the server closed the connection (idle)",
+                    )),
+                    Err(e) => Some(AppError::from(e)),
+                    Ok(_) => None,
+                };
+                if let Some(error) = closed {
+                    learner.record_drop(idle_started.elapsed());
+                    return Err(error);
                 }
+                learner.record_healthy();
             }
-            bounded(timing.op, "noop", session.noop()).await?;
+        }
+        session = bounded(timing.op, "idle done", handle.done()).await?;
+        if learner.renew().is_some() && connected_at.elapsed() >= HEALTHY_RESET {
+            // Long and healthy: probe again whether the server still drops.
+            learner.reset();
+            connected_at = Instant::now();
         }
     }
 }
@@ -1101,7 +1187,6 @@ mod tests {
     const FAST: Timing = Timing {
         op: Duration::from_millis(300),
         idle: Duration::from_millis(100),
-        poll: Duration::from_millis(50),
         done: Duration::from_millis(300),
     };
 
@@ -1214,7 +1299,7 @@ mod tests {
     }
 
     struct Outcome {
-        result: AppResult<()>,
+        result: AppResult<Flow>,
         announced: Vec<NewMessage>,
         commands: Vec<String>,
         last_seen: Option<u32>,
@@ -1362,7 +1447,7 @@ mod tests {
         cancel_after: Duration,
         learner: &mut IdleLearner,
         check_at: Option<Duration>,
-    ) -> (AppResult<()>, Vec<String>) {
+    ) -> (AppResult<Flow>, Vec<String>) {
         let (client, server) = tokio::io::duplex(65536);
         let server = tokio::spawn(serve(server, script));
         let session = Client::new(client).login("user", "password").await.unwrap();
@@ -1406,7 +1491,7 @@ mod tests {
         (result, server.await.unwrap())
     }
 
-    async fn run_quiet(script: Script, cancel_after: Duration) -> (AppResult<()>, Vec<String>) {
+    async fn run_quiet(script: Script, cancel_after: Duration) -> (AppResult<Flow>, Vec<String>) {
         run_with(script, cancel_after, &mut IdleLearner::default(), None).await
     }
 
@@ -1435,20 +1520,30 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_quiet_server_without_idle_is_polled_each_minute_without_error() {
-        let (result, commands) = run_quiet(
+    async fn a_quiet_server_without_idle_hands_off_to_command_session_polling() {
+        let out = run_script(
             Script {
                 idle: false,
                 ..Script::new(vec![])
             },
-            Duration::from_secs(5 * 60 + 30),
+            None,
+            None,
         )
         .await;
-        assert!(result.is_ok(), "{result:?}");
-        assert_eq!(
-            commands.iter().filter(|c| *c == "NOOP").count(),
-            5,
-            "{commands:?}"
+        assert!(
+            matches!(out.result, Ok(Flow::PollOnCommandSession)),
+            "{:?}",
+            out.result
+        );
+        assert!(
+            out.commands.iter().any(|c| c == "LOGOUT"),
+            "{:?}",
+            out.commands
+        );
+        assert!(
+            !out.commands.iter().any(|c| c == "NOOP"),
+            "{:?}",
+            out.commands
         );
     }
 
@@ -1490,15 +1585,48 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_without_idle_is_polled_with_fetch_not_status() {
+        let (client, server) = tokio::io::duplex(65536);
         let script = Script {
             idle: false,
             ..Script::new(vec![vec![4], vec![5]])
         };
-        let out = run_script(script, None, None).await;
-        assert!(out.result.is_ok(), "{:?}", out.result);
-        assert_eq!(uids(&out.announced), [5]);
-        let after_examine: Vec<_> = out
-            .commands
+        let server = tokio::spawn(serve(server, script));
+        let mut session = Client::new(client).login("user", "password").await.unwrap();
+        let (mut last_seen, mut validity, mut retries) = (None, None, 0u32);
+        let mut announced = Vec::new();
+        check_once_on_session(
+            &mut session,
+            &mut last_seen,
+            &mut validity,
+            FAST,
+            &NoTriage,
+            &mut retries,
+            &mut |m| announced.extend(m),
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+        assert!(announced.is_empty());
+        assert_eq!(last_seen, Some(4));
+
+        // Reusing the same session (no LOGOUT was sent) fetches the new message.
+        check_once_on_session(
+            &mut session,
+            &mut last_seen,
+            &mut validity,
+            FAST,
+            &NoTriage,
+            &mut retries,
+            &mut |m| announced.extend(m),
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(uids(&announced), [5]);
+        drop(session);
+        let commands = server.await.unwrap();
+        assert!(!commands.iter().any(|c| c == "LOGOUT"), "{commands:?}");
+        let after_examine: Vec<_> = commands
             .iter()
             .skip_while(|c| !c.starts_with("EXAMINE"))
             .collect();
@@ -1506,9 +1634,67 @@ mod tests {
         assert!(
             after_examine
                 .iter()
-                .all(|c| !c.starts_with("STATUS") && *c != "IDLE")
+                .all(|c| *c != "IDLE" && !c.starts_with("STATUS"))
         );
-        assert!(out.commands.iter().any(|c| c == "NOOP"));
+    }
+
+    #[tokio::test]
+    async fn check_once_on_reused_session_never_sends_status_on_selected_inbox() {
+        use crate::test_support::fake_imap::{Action, Script as ImapScript};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let examined = Arc::new(AtomicBool::new(false));
+        let examined_hook = Arc::clone(&examined);
+        let (mut session, handle) = ImapScript::new()
+            .on_command(move |tag, cmd| {
+                if cmd.starts_with("EXAMINE ") {
+                    examined_hook.store(true, Ordering::SeqCst);
+                    Action::Reply(format!(
+                        "* 4 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* OK [UIDNEXT 5] next\r\n{tag} OK [READ-ONLY] done\r\n"
+                    ))
+                } else if cmd.starts_with("STATUS ") && examined_hook.load(Ordering::SeqCst) {
+                    Action::Reply(format!("{tag} BAD STATUS on selected mailbox\r\n"))
+                } else if cmd == "UID SEARCH UNSEEN" {
+                    Action::Reply(format!("* SEARCH 2 4\r\n{tag} OK search\r\n"))
+                } else if cmd.starts_with("UID FETCH ") {
+                    Action::Reply(format!("{tag} OK fetch\r\n"))
+                } else {
+                    Action::Default
+                }
+            })
+            .spawn()
+            .await;
+
+        let (mut last_seen, mut validity, mut retries) = (None, None, 0u32);
+        let mut statuses = Vec::new();
+        for _ in 0..2 {
+            check_once_on_session(
+                &mut session,
+                &mut last_seen,
+                &mut validity,
+                FAST,
+                &NoTriage,
+                &mut retries,
+                &mut |_| {},
+                &mut |st| statuses.push(st),
+            )
+            .await
+            .unwrap();
+        }
+        drop(session);
+        let commands = handle.await.unwrap();
+        let after_examine: Vec<_> = commands
+            .iter()
+            .skip_while(|c| !c.starts_with("EXAMINE "))
+            .collect();
+        assert!(
+            after_examine.iter().all(|c| !c.starts_with("STATUS ")),
+            "{commands:?}"
+        );
+        assert_eq!(statuses.len(), 2, "{statuses:?}");
+        assert_eq!(statuses[1].unseen, 2);
+        assert_eq!(statuses[1].total, 4);
     }
 
     #[tokio::test]
@@ -1548,7 +1734,7 @@ mod tests {
     }
 
     /// One connection whose idle session the server closes after `after`.
-    async fn dropped_after(learner: &mut IdleLearner, after: Duration) -> AppResult<()> {
+    async fn dropped_after(learner: &mut IdleLearner, after: Duration) -> AppResult<Flow> {
         let script = Script {
             drop_idle_after: Some(after),
             ..Script::new(vec![])
@@ -2738,7 +2924,7 @@ mod tests {
             }]
         );
 
-        // Failure path in check_once: STATUS NO does not stop EXAMINE.
+        // Failure path in watch_session: STATUS NO does not stop EXAMINE.
         let (session, handle) = ImapScript::new()
             .on_command(|tag, cmd| {
                 if cmd.starts_with("STATUS ") {
@@ -2755,17 +2941,33 @@ mod tests {
             })
             .spawn()
             .await;
-        let (mut last_seen, mut validity) = (None, None);
+        let (stop, mut cancel) = watch::channel(false);
+        let (_wake_tx, mut wake) = watch::channel(0u64);
+        let mut learner = IdleLearner::default();
+        let (mut last_seen, mut validity, mut attempt) = (None, None, 0u32);
         let mut statuses = Vec::new();
-        let result = check_once(
+        let mut on_state = |s: WatchState| {
+            if matches!(s, WatchState::Idle) {
+                let _ = stop.send(true);
+            }
+        };
+        let mut on_folder_status = |st: crate::model::FolderStatus| statuses.push(st);
+        let result = watch_session(
             session,
-            &mut last_seen,
-            &mut validity,
-            FAST,
-            &NoTriage,
-            &mut 0,
-            &mut |_| {},
-            &mut |st| statuses.push(st),
+            SessionLoop {
+                last_seen: &mut last_seen,
+                validity: &mut validity,
+                attempt: &mut attempt,
+                cancel: &mut cancel,
+                wake: &mut wake,
+                learner: &mut learner,
+                timing: FAST,
+                triage: &NoTriage,
+                retries: &mut 0,
+                on_new: &mut |_| {},
+                on_state: &mut on_state,
+                on_folder_status: &mut on_folder_status,
+            },
         )
         .await;
         assert!(result.is_ok(), "{result:?}");
