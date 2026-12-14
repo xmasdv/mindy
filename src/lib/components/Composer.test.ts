@@ -616,3 +616,86 @@ describe("Open in window after a failed send", () => {
     expect(takeHandoff()).toMatchObject({ uncertain: true });
   });
 });
+
+describe("composer Tab path and quoted original removal", () => {
+  it("keeps the signature picker out of the Subject -> body tab path in the modal composer", async () => {
+    mail.prefs.signatures = [{ id: "s1", name: "Work", html: "<p>SIG</p>" }];
+    render(Composer, { draft: emptyDraft("a") });
+    await tick();
+    const dialog = await screen.findByRole("dialog", { name: "New message", hidden: true });
+    await within(dialog).findByRole("textbox", { name: "Message body", hidden: true });
+    const focusables = [...dialog.querySelectorAll<HTMLElement>("input:not([type=hidden]), button:not(:disabled), [role=textbox]")].filter((el) => el.tabIndex >= 0);
+    const subjectIdx = focusables.indexOf(within(dialog).getByLabelText("Subject"));
+    const bodyIdx = focusables.indexOf(within(dialog).getByRole("textbox", { name: "Message body", hidden: true }));
+    expect(subjectIdx).toBeGreaterThanOrEqual(0);
+    expect(bodyIdx).toBe(subjectIdx + 1);
+  });
+
+  it("shows Remove original in the modal composer only when a quote exists, and clicking it removes data-mindy-quote", async () => {
+    const view = render(Composer, { draft: emptyDraft("a") });
+    await tick();
+    const dialogNew = await screen.findByRole("dialog", { name: "New message", hidden: true });
+    await within(dialogNew).findByRole("textbox", { name: "Message body", hidden: true });
+    expect(within(dialogNew).queryByRole("button", { name: "Remove original", hidden: true })).toBeNull();
+    view.unmount();
+
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+    render(Composer, { draft: { ...emptyDraft("a"), mode: "reply", to: "alan@example.org", quote: "<p>Old mail</p>" } });
+    const dialogReply = await screen.findByRole("dialog", { name: "Reply", hidden: true });
+    const removeBtn = await within(dialogReply).findByRole("button", { name: "Remove original", hidden: true });
+    await userEvent.setup().click(removeBtn);
+    await tick();
+    expect(within(dialogReply).queryByRole("button", { name: "Remove original", hidden: true })).toBeNull();
+
+    await userEvent.setup().click(within(dialogReply).getByRole("button", { name: "Send", hidden: true }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalled(), { timeout: 6500 });
+    const sent = send.mock.calls[0][2] as { html: string };
+    expect(sent.html).not.toContain("data-mindy-quote");
+  }, 8000);
+
+  it("inline composer Remove original hides the original section and omits data-mindy-quote while keeping forwarded attachments", async () => {
+    const send = vi.spyOn(mail, "send").mockResolvedValue(undefined);
+    vi.spyOn(mail, "withRole").mockImplementation((_id, run) => run() as never);
+    const user = userEvent.setup();
+    render(Reader);
+    mail.startCompose("forward");
+    await tick();
+    const region = await screen.findByRole("region", { name: "Forward" });
+    const orig = within(region).getByRole("region", { name: "Original message" });
+    expect(within(region).getByText("plan.pdf")).toBeTruthy();
+
+    await user.click(within(orig).getByRole("button", { name: "Remove original" }));
+    await tick();
+    expect(within(region).queryByRole("region", { name: "Original message" })).toBeNull();
+    expect(within(region).getByText("plan.pdf")).toBeTruthy();
+
+    await user.type(within(region).getByRole("combobox", { name: "To" }), "bo@example.com{Enter}");
+    const sendBtn = await vi.waitFor(() => {
+      const b = document.querySelector<HTMLButtonElement>(".cmdbar .cmd.primary");
+      if (!b || b.disabled) throw new Error("not ready");
+      return b;
+    });
+    await user.click(sendBtn);
+    await vi.waitFor(() => expect(send).toHaveBeenCalled(), { timeout: 6500 });
+    const sent = send.mock.calls[0][2] as { html: string; forward?: { indexes: number[] } };
+    expect(sent.html).not.toContain("data-mindy-quote");
+    expect(sent.forward?.indexes).toEqual([0]);
+  }, 8000);
+
+  it("inline composer Edit original reveals the quoted original in the editor and hides the read-only preview", async () => {
+    const user = userEvent.setup();
+    render(Reader);
+    mail.startCompose("reply");
+    await tick();
+    const region = await screen.findByRole("region", { name: "Reply" });
+    const orig = within(region).getByRole("region", { name: "Original message" });
+    expect(region.querySelector(".editor.hideQuote")).not.toBeNull();
+
+    await user.click(within(orig).getByRole("button", { name: "Edit original" }));
+    await tick();
+    expect(within(region).queryByRole("region", { name: "Original message" })).toBeNull();
+    expect(region.querySelector(".editor.hideQuote")).toBeNull();
+    expect(region.querySelector("[data-mindy-quote]")).not.toBeNull();
+  });
+});

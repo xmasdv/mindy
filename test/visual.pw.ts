@@ -144,6 +144,55 @@ test.describe("message list keyboard cursor ring", () => {
   });
 });
 
+test.describe("composer Tab from Subject and quoted original removal", () => {
+  test("Tab from Subject lands in the editor body in inline reply", async ({ page }) => {
+    await bootMindy(page, THEMES[0]);
+    await openSampleMessage(page);
+
+    await page.locator('.reader > .toolbar button[title^="Reply ("]').click();
+    await expect(page.locator(".inline-composer")).toBeVisible();
+    await page.getByRole("button", { name: "Format" }).click();
+    await expect(page.getByRole("toolbar", { name: "Formatting" })).toBeVisible();
+
+    const inlineSubject = page.locator(".inline-composer .subject-line");
+    await inlineSubject.focus();
+    await page.keyboard.press("Tab");
+    const inlineFocused = await page.evaluate(() => {
+      const el = document.activeElement;
+      return !!el?.classList.contains("prose") && el.getAttribute("role") === "textbox";
+    });
+    expect(inlineFocused).toBe(true);
+  });
+
+  test("Tab from Subject lands in the editor body in window Composer", async ({ page }) => {
+    await bootMindy(page, THEMES[0]);
+
+    await page.getByRole("button", { name: "Compose" }).click();
+    const dialog = page.getByRole("dialog", { name: "New message" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel("Subject").focus();
+    await page.keyboard.press("Tab");
+    const modalFocused = await page.evaluate(() => {
+      const el = document.activeElement;
+      return !!el?.closest("dialog") && !!el?.classList.contains("prose") && el.getAttribute("role") === "textbox";
+    });
+    expect(modalFocused).toBe(true);
+  });
+
+  test("clicking Remove original in inline reply removes the original section and leaves no quote in the editor", async ({ page }) => {
+    await bootMindy(page, THEMES[0]);
+    await openSampleMessage(page);
+
+    await page.locator('.reader > .toolbar button[title^="Reply ("]').click();
+    const orig = page.getByRole("region", { name: "Original message" });
+    await expect(orig).toBeVisible();
+
+    await orig.getByRole("button", { name: "Remove original" }).click();
+    await expect(orig).toBeHidden();
+    await expect(page.locator(".inline-composer [data-mindy-quote]")).toHaveCount(0);
+  });
+});
+
 for (const theme of THEMES) {
   test.describe(`theme: ${theme.name}`, () => {
     test(`inbox and reader layout (${theme.name})`, async ({ page }) => {

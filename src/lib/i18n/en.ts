@@ -224,6 +224,8 @@ export const en = {
   "compose.inline.originalFrom": "Original message from {sender}",
   "compose.inline.originalTitle": "Original message: {subject}",
   "compose.inline.showAll": "Show all",
+  "compose.inline.editOriginal": "Edit original",
+  "compose.inline.removeOriginal": "Remove original",
   "compose.dialog.discardDraftTitle": "Discard this draft?",
   "compose.dialog.discardMessageTitle": "Discard this message?",
   "compose.dialog.discardDraftMessage": "The draft saved on the server will be deleted.",
