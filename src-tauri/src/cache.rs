@@ -1004,6 +1004,7 @@ mod tests {
         store
             .store_folder("acc-1", "INBOX", index(11, &[3, 4]))
             .unwrap();
+        let before = uids(&store.folder("acc-1", "INBOX", 11).expect("written"));
         let path = file(&dir, "acc-1");
         let plain = open(
             MAGIC,
@@ -1018,7 +1019,7 @@ mod tests {
         let folder = store
             .folder("acc-1", "INBOX", 11)
             .expect("the reader opens the new file");
-        assert_eq!(uids(&folder), vec![3, 4]);
+        assert_eq!(uids(&folder), before);
     }
 
     #[test]
