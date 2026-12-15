@@ -179,7 +179,8 @@ fn opt_line(field: &str, value: Option<String>, max: usize) -> AppResult<Option<
     }
 }
 
-/// Plain email syntax check: one `@`, a local part, a dotted domain, no spaces.
+/// Plain email syntax check: one `@`, a local part, a dotted domain, no spaces
+/// and no control characters.
 pub fn valid_email(address: &str) -> bool {
     let Some((local, domain)) = address.split_once('@') else {
         return false;
@@ -191,7 +192,7 @@ pub fn valid_email(address: &str) -> bool {
         && !domain.starts_with('.')
         && !domain.ends_with('.')
         && !domain.contains('@')
-        && !address.chars().any(char::is_whitespace)
+        && !address.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 fn labeled(
@@ -291,6 +292,16 @@ mod tests {
         assert!(!valid_email("ana@example"));
         assert!(!valid_email("ana smith@example.com"));
         assert!(!valid_email("a@b@example.com"));
+    }
+
+    #[test]
+    fn email_rejects_control_characters() {
+        assert!(!valid_email("ana\u{7}@example.com"));
+        assert!(!valid_email("ana@example.com\n"));
+        assert!(!valid_email("ana@exa\rmple.com"));
+        assert!(!valid_email("ana\u{0}@example.com"));
+        assert!(!valid_email("ana\t@example.com"));
+        assert!(valid_email("ana@example.com"));
     }
 
     #[test]

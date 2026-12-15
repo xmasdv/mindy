@@ -1,0 +1,1014 @@
+//! vCard 3.0 and 4.0: a lenient reader and a writer for the address book.
+//!
+//! Both are pure: no I/O and no persistence. [`parse`] returns the cards it
+//! could keep as [`Candidate`]s, each already checked by the model, plus one
+//! [`CardError`] per card or value it dropped. Caps refuse the whole input
+//! with `AppError::TooLarge` before anything is kept. [`write`] emits CRLF
+//! lines folded at 75 octets, with the escapes the model's text needs.
+
+use base64::Engine;
+use chrono::Utc;
+
+use super::model::{self, Contact, ContactSource, LabeledValue};
+use super::photo;
+use crate::error::{AppError, AppResult};
+
+/// Largest input accepted, in bytes.
+pub const MAX_INPUT_BYTES: usize = 20 * 1024 * 1024;
+/// Largest logical line after unfolding. Sized so a photo at the photo input
+/// cap (2 MiB, about 2.8 MB as base64) still fits on one line.
+pub const MAX_LINE_BYTES: usize = 3 * 1024 * 1024;
+/// Most cards in one input.
+pub const MAX_CARDS: usize = 20_000;
+/// Most properties in one card.
+pub const MAX_PROPERTIES: usize = 500;
+/// Most parameters on one property, counted after comma lists are expanded.
+pub const MAX_PARAMS: usize = 32;
+
+const MAX_CATEGORIES: usize = 50;
+const PHONE_CHARS: usize = 64;
+const LABEL_CHARS: usize = 32;
+const FOLD_OCTETS: usize = 75;
+const PHOTO_PREFIX: &str = "data:image/jpeg;base64,";
+/// TYPE values that describe the address rather than its label.
+const IGNORED_TYPES: [&str; 3] = ["pref", "internet", "voice"];
+
+/// The vCard version to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Version {
+    V30,
+    V40,
+}
+
+/// A card the reader kept. `photo` is a `data:image/jpeg` URI, already re-encoded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidate {
+    pub contact: Contact,
+    pub photo: Option<String>,
+    /// CATEGORIES names. The importer maps them to groups.
+    pub categories: Vec<String>,
+}
+
+/// Why a card, or one of its values, was not kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardProblem {
+    /// BEGIN without END: the card is dropped.
+    MissingEnd,
+    /// No name and no valid email: the card is dropped.
+    NoName,
+    /// The card failed the model's checks: the card is dropped.
+    Invalid,
+    /// An email or phone that is not usable: that value is dropped.
+    InvalidValue,
+    /// A PHOTO that is not a supported image: the card is kept without it.
+    BadPhoto,
+    /// A PHOTO over the photo size cap: the card is kept without it.
+    PhotoTooLarge,
+}
+
+/// One problem. `card` is the 1-based position of the card in the input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardError {
+    pub card: usize,
+    pub problem: CardProblem,
+}
+
+/// The result of [`parse`]. Nothing here is persisted.
+#[derive(Debug, Default, PartialEq)]
+pub struct Parsed {
+    pub candidates: Vec<Candidate>,
+    pub errors: Vec<CardError>,
+}
+
+/// Reads every card in `text`. Lines are unfolded (CRLF or LF, then a space or
+/// tab continues the line). Unknown properties are ignored. A remote PHOTO URL
+/// is ignored, never fetched. Exceeding a cap returns `AppError::TooLarge`.
+pub fn parse(text: &str) -> AppResult<Parsed> {
+    if text.len() > MAX_INPUT_BYTES {
+        return Err(too_large("the vCard file is over 20 MB"));
+    }
+    let mut parsed = Parsed::default();
+    let mut open: Option<Card> = None;
+    let mut cards_seen = 0usize;
+    for line in unfold(text)? {
+        let Some(property) = Property::parse(&line)? else {
+            continue;
+        };
+        if is_marker(&property, "BEGIN") {
+            if let Some(card) = open.take() {
+                parsed.errors.push(CardError {
+                    card: card.index,
+                    problem: CardProblem::MissingEnd,
+                });
+            }
+            cards_seen += 1;
+            if cards_seen > MAX_CARDS {
+                return Err(too_large("the vCard file has more than 20,000 cards"));
+            }
+            open = Some(Card {
+                index: cards_seen,
+                ..Card::default()
+            });
+        } else if is_marker(&property, "END") {
+            if let Some(card) = open.take() {
+                finish(card, &mut parsed);
+            }
+        } else if let Some(card) = open.as_mut() {
+            card.add(property)?;
+        }
+    }
+    if let Some(card) = open.take() {
+        parsed.errors.push(CardError {
+            card: card.index,
+            problem: CardProblem::MissingEnd,
+        });
+    }
+    Ok(parsed)
+}
+
+/// One card to write: the contact, its photo as a `data:image/jpeg` URI, and
+/// its category names.
+pub struct WriteCard<'a> {
+    pub contact: &'a Contact,
+    pub photo: Option<&'a str>,
+    pub categories: &'a [String],
+}
+
+/// The cards in order, as CRLF lines. Text values are escaped; lines are
+/// folded at 75 octets without splitting a character.
+pub fn write(cards: &[WriteCard<'_>], version: Version) -> String {
+    let mut out = String::new();
+    for card in cards {
+        write_card(&mut out, card, version);
+    }
+    out
+}
+
+/// Parsed state of one card while its properties are read.
+#[derive(Default)]
+struct Card {
+    index: usize,
+    properties: usize,
+    full_name: Option<String>,
+    given: Option<String>,
+    family: Option<String>,
+    org: Option<String>,
+    title: Option<String>,
+    notes: Vec<String>,
+    uid: Option<String>,
+    emails: Vec<LabeledValue>,
+    phones: Vec<LabeledValue>,
+    categories: Vec<String>,
+    photo: Option<Property>,
+    invalid_value: bool,
+}
+
+impl Card {
+    fn add(&mut self, property: Property) -> AppResult<()> {
+        self.properties += 1;
+        if self.properties > MAX_PROPERTIES {
+            return Err(too_large("a vCard has more than 500 properties"));
+        }
+        if property.name == "PHOTO" {
+            if self.photo.is_none() && property.is_inline_photo() {
+                self.photo = Some(property);
+            }
+            return Ok(());
+        }
+        let value = property.value.as_str();
+        match property.name.as_str() {
+            "FN" => keep(&mut self.full_name, text_value(value)),
+            "N" => {
+                keep(&mut self.family, component(value, ';', 0));
+                keep(&mut self.given, component(value, ';', 1));
+            }
+            "ORG" => keep(&mut self.org, component(value, ';', 0)),
+            "TITLE" => keep(&mut self.title, text_value(value)),
+            "NOTE" => self.notes.extend(text_value(value)),
+            "UID" => keep(&mut self.uid, text_value(value)),
+            "EMAIL" => match text_value(value) {
+                Some(address) if model::valid_email(&address) => self.emails.push(LabeledValue {
+                    label: label(&property),
+                    value: address,
+                }),
+                Some(_) => self.invalid_value = true,
+                None => {}
+            },
+            "TEL" => match text_value(strip_ci(value.trim(), "tel:")) {
+                Some(number) if plausible_phone(&number) => self.phones.push(LabeledValue {
+                    label: label(&property),
+                    value: number,
+                }),
+                Some(_) => self.invalid_value = true,
+                None => {}
+            },
+            "CATEGORIES" => {
+                let room = MAX_CATEGORIES.saturating_sub(self.categories.len());
+                self.categories.extend(
+                    split_escaped(value, ',')
+                        .into_iter()
+                        .filter_map(text_value)
+                        .take(room),
+                );
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// Keeps the first value of a property that appears more than once.
+fn keep(slot: &mut Option<String>, value: Option<String>) {
+    if slot.is_none() {
+        *slot = value;
+    }
+}
+
+/// Turns a finished card into a candidate, or records why it was dropped.
+fn finish(card: Card, parsed: &mut Parsed) {
+    let index = card.index;
+    if card.invalid_value {
+        parsed.errors.push(CardError {
+            card: index,
+            problem: CardProblem::InvalidValue,
+        });
+    }
+    let display = card
+        .full_name
+        .clone()
+        .or_else(|| name_from_parts(card.given.as_deref(), card.family.as_deref()))
+        .unwrap_or_default();
+    if display.is_empty() && card.emails.is_empty() {
+        parsed.errors.push(CardError {
+            card: index,
+            problem: CardProblem::NoName,
+        });
+        return;
+    }
+    let photo = match card.photo.as_ref().map(photo_of) {
+        None | Some(Ok(None)) => None,
+        Some(Ok(Some(uri))) => Some(uri),
+        Some(Err(problem)) => {
+            parsed.errors.push(CardError {
+                card: index,
+                problem,
+            });
+            None
+        }
+    };
+    let contact = Contact {
+        id: model::new_id(),
+        uid: card.uid.unwrap_or_else(model::new_id),
+        display_name: display,
+        given: card.given,
+        family: card.family,
+        emails: card.emails,
+        phones: card.phones,
+        org: card.org,
+        title: card.title,
+        notes: (!card.notes.is_empty()).then(|| card.notes.join("\n")),
+        has_photo: photo.is_some(),
+        groups: Vec::new(),
+        source: ContactSource::Imported {
+            format: "vcard".into(),
+        },
+        etag: None,
+        read_only: false,
+        updated: Utc::now(),
+    };
+    match model::validate(contact) {
+        Ok(contact) => parsed.candidates.push(Candidate {
+            contact,
+            photo,
+            categories: card.categories,
+        }),
+        Err(_) => parsed.errors.push(CardError {
+            card: index,
+            problem: CardProblem::Invalid,
+        }),
+    }
+}
+
+/// Decodes a PHOTO value: an inline `data:` URI or base64 with `ENCODING=b`.
+/// Anything else (a URL, for example) is ignored and never fetched.
+fn photo_of(property: &Property) -> Result<Option<String>, CardProblem> {
+    let value = property.value.trim();
+    let encoded = if let Some(payload) = data_uri_payload(value) {
+        payload
+    } else if property.is_base64() {
+        value
+    } else {
+        return Ok(None);
+    };
+    let bytes = decode_base64(encoded).ok_or(CardProblem::BadPhoto)?;
+    match photo::prepare_contact_photo(&bytes) {
+        Ok(uri) => Ok(Some(uri)),
+        Err(AppError::TooLarge(_)) => Err(CardProblem::PhotoTooLarge),
+        Err(_) => Err(CardProblem::BadPhoto),
+    }
+}
+
+/// The base64 payload of a `data:...;base64,` URI, if the value is one.
+fn data_uri_payload(value: &str) -> Option<&str> {
+    if !value.get(..5)?.eq_ignore_ascii_case("data:") {
+        return None;
+    }
+    let at = value.to_ascii_lowercase().find(";base64,")?;
+    value.get(at + 8..)
+}
+
+fn decode_base64(encoded: &str) -> Option<Vec<u8>> {
+    let compact: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
+    base64::engine::general_purpose::STANDARD
+        .decode(compact)
+        .ok()
+}
+
+/// Joins the given and family names: "Ana Lopez". `None` when both are empty.
+fn name_from_parts(given: Option<&str>, family: Option<&str>) -> Option<String> {
+    let parts: Vec<&str> = [given, family].into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// The TYPE used as a label: the first one that is not an address flag.
+fn label(property: &Property) -> String {
+    property
+        .params
+        .iter()
+        .filter(|(key, _)| key.as_str() == "TYPE")
+        .map(|(_, value)| value.trim().to_ascii_lowercase())
+        .find(|value| !value.is_empty() && !IGNORED_TYPES.contains(&value.as_str()))
+        .map(|value| {
+            value
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(LABEL_CHARS)
+                .collect::<String>()
+        })
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "other".to_string())
+}
+
+fn plausible_phone(number: &str) -> bool {
+    number.chars().count() <= PHONE_CHARS && !number.chars().any(char::is_control)
+}
+
+fn is_marker(property: &Property, keyword: &str) -> bool {
+    property.name == keyword && property.value.trim().eq_ignore_ascii_case("VCARD")
+}
+
+/// One content line: name, parameters and the raw value.
+struct Property {
+    /// Upper case, without any group prefix.
+    name: String,
+    /// Upper-case key and one value each. Comma lists are expanded.
+    params: Vec<(String, String)>,
+    /// Raw, still escaped.
+    value: String,
+}
+
+impl Property {
+    fn parse(line: &str) -> AppResult<Option<Self>> {
+        let Some((head, value)) = split_at_value_colon(line) else {
+            return Ok(None);
+        };
+        let mut segments = split_unquoted(head, ';').into_iter();
+        let name_part = segments.next().unwrap_or_default();
+        let name = name_part
+            .rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_uppercase();
+        if name.is_empty() {
+            return Ok(None);
+        }
+        let mut params: Vec<(String, String)> = Vec::new();
+        for segment in segments {
+            if segment.is_empty() {
+                continue;
+            }
+            let (key, values) = match segment.split_once('=') {
+                Some((key, values)) => (key.trim().to_ascii_uppercase(), values),
+                // A vCard 2.1 bare parameter (`TEL;WORK:`) is a type.
+                None => ("TYPE".to_string(), segment),
+            };
+            for item in split_unquoted(values, ',') {
+                if params.len() == MAX_PARAMS {
+                    return Err(too_large("a vCard property has too many parameters"));
+                }
+                params.push((key.clone(), unquote(item).to_string()));
+            }
+        }
+        Ok(Some(Self {
+            name,
+            params,
+            value: value.to_string(),
+        }))
+    }
+
+    fn is_base64(&self) -> bool {
+        self.params.iter().any(|(key, value)| {
+            key.as_str() == "ENCODING"
+                && (value.eq_ignore_ascii_case("b") || value.eq_ignore_ascii_case("base64"))
+        })
+    }
+
+    fn is_inline_photo(&self) -> bool {
+        self.is_base64() || data_uri_payload(self.value.trim()).is_some()
+    }
+}
+
+/// Splits `NAME;PARAMS:VALUE` at the first colon outside double quotes.
+fn split_at_value_colon(line: &str) -> Option<(&str, &str)> {
+    let mut quoted = false;
+    for (index, c) in line.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            ':' if !quoted => return Some((&line[..index], &line[index + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Joins physical lines into logical ones, capping each logical line.
+fn unfold(text: &str) -> AppResult<Vec<String>> {
+    let mut lines: Vec<String> = Vec::new();
+    for raw in text.split('\n') {
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        let folded = raw.strip_prefix(' ').or_else(|| raw.strip_prefix('\t'));
+        match folded {
+            Some(rest) if !lines.is_empty() => {
+                let last = lines.len() - 1;
+                append_capped(&mut lines[last], rest)?;
+            }
+            _ if raw.is_empty() => {}
+            _ => {
+                let mut line = String::new();
+                append_capped(&mut line, raw)?;
+                lines.push(line);
+            }
+        }
+    }
+    Ok(lines)
+}
+
+fn append_capped(line: &mut String, part: &str) -> AppResult<()> {
+    if line.len() + part.len() > MAX_LINE_BYTES {
+        return Err(too_large("a vCard line is over 3 MB"));
+    }
+    line.push_str(part);
+    Ok(())
+}
+
+/// Splits at `separator` outside double quotes (parameter values).
+fn split_unquoted(text: &str, separator: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut quoted = false;
+    let mut start = 0;
+    for (index, c) in text.char_indices() {
+        if c == '"' {
+            quoted = !quoted;
+        } else if c == separator && !quoted {
+            parts.push(&text[start..index]);
+            start = index + c.len_utf8();
+        }
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+/// Splits at `separator` unless it is escaped with a backslash (text values).
+fn split_escaped(text: &str, separator: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut escaped = false;
+    let mut start = 0;
+    for (index, c) in text.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == separator {
+            parts.push(&text[start..index]);
+            start = index + c.len_utf8();
+        }
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+fn unquote(text: &str) -> &str {
+    text.strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .unwrap_or(text)
+}
+
+/// Removes a case-insensitive prefix such as `tel:`.
+fn strip_ci<'a>(value: &'a str, prefix: &str) -> &'a str {
+    match value.get(..prefix.len()) {
+        Some(head) if head.eq_ignore_ascii_case(prefix) => &value[prefix.len()..],
+        _ => value,
+    }
+}
+
+/// Unescapes a text value: `\n` and `\N` are newlines; `\,` `\;` `\\` and any
+/// other escaped character stand for themselves.
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n' | 'N') => out.push('\n'),
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
+/// A unescaped, trimmed text value; `None` when nothing is left.
+fn text_value(value: &str) -> Option<String> {
+    let unescaped = unescape(value);
+    let trimmed = unescaped.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// The `index`-th component of a structured value (N, ORG).
+fn component(value: &str, separator: char, index: usize) -> Option<String> {
+    split_escaped(value, separator)
+        .get(index)
+        .and_then(|part| text_value(part))
+}
+
+fn too_large(message: &str) -> AppError {
+    AppError::TooLarge(message.to_string())
+}
+
+fn write_card(out: &mut String, card: &WriteCard<'_>, version: Version) {
+    let contact = card.contact;
+    push_line(out, "BEGIN:VCARD");
+    push_line(
+        out,
+        match version {
+            Version::V30 => "VERSION:3.0",
+            Version::V40 => "VERSION:4.0",
+        },
+    );
+    push_line(out, &format!("FN:{}", escape(&contact.display_name)));
+    if contact.given.is_some() || contact.family.is_some() {
+        let family = escape(contact.family.as_deref().unwrap_or_default());
+        let given = escape(contact.given.as_deref().unwrap_or_default());
+        push_line(out, &format!("N:{family};{given};;;"));
+    }
+    if let Some(org) = &contact.org {
+        push_line(out, &format!("ORG:{}", escape(org)));
+    }
+    if let Some(title) = &contact.title {
+        push_line(out, &format!("TITLE:{}", escape(title)));
+    }
+    for email in &contact.emails {
+        let label = type_param(&email.label);
+        push_line(out, &format!("EMAIL;TYPE={label}:{}", escape(&email.value)));
+    }
+    for phone in &contact.phones {
+        let label = type_param(&phone.label);
+        push_line(out, &format!("TEL;TYPE={label}:{}", escape(&phone.value)));
+    }
+    if let Some(notes) = &contact.notes {
+        push_line(out, &format!("NOTE:{}", escape(notes)));
+    }
+    push_line(out, &format!("UID:{}", escape(&contact.uid)));
+    if !card.categories.is_empty() {
+        let names: Vec<String> = card.categories.iter().map(|name| escape(name)).collect();
+        push_line(out, &format!("CATEGORIES:{}", names.join(",")));
+    }
+    if let Some(uri) = card.photo {
+        write_photo(out, uri, version);
+    }
+    push_line(out, "END:VCARD");
+}
+
+/// Writes a `data:image/jpeg` URI as PHOTO: an inline data URI in 4.0,
+/// `ENCODING=b` base64 in 3.0. Anything else is skipped.
+fn write_photo(out: &mut String, uri: &str, version: Version) {
+    let Some(payload) = uri.strip_prefix(PHOTO_PREFIX) else {
+        return;
+    };
+    let plain_base64 = payload
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=');
+    if !plain_base64 {
+        return;
+    }
+    match version {
+        Version::V40 => push_line(out, &format!("PHOTO:{uri}")),
+        Version::V30 => push_line(out, &format!("PHOTO;ENCODING=b;TYPE=JPEG:{payload}")),
+    }
+}
+
+/// Escapes a text value: backslash, comma, semicolon and newline. Carriage
+/// returns become newlines; other control characters are dropped.
+fn escape(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str(r"\\"),
+            ',' => out.push_str(r"\,"),
+            ';' => out.push_str(r"\;"),
+            '\n' => out.push_str(r"\n"),
+            c if c.is_control() && c != '\t' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A TYPE parameter value: letters, digits and hyphens only.
+fn type_param(label: &str) -> String {
+    let clean: String = label
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(LABEL_CHARS)
+        .collect();
+    if clean.is_empty() {
+        "other".to_string()
+    } else {
+        clean
+    }
+}
+
+/// Appends one logical line, folded at 75 octets with CRLF and a leading space.
+/// A character is never split.
+fn push_line(out: &mut String, line: &str) {
+    let mut octets = 0;
+    for c in line.chars() {
+        let width = c.len_utf8();
+        if octets + width > FOLD_OCTETS {
+            out.push_str("\r\n ");
+            octets = 1;
+        }
+        out.push(c);
+        octets += width;
+    }
+    out.push_str("\r\n");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Contact {
+        Contact {
+            id: model::new_id(),
+            uid: "a1b2c3d4-0000-4000-8000-000000000001".into(),
+            display_name: "Ana Lopez".into(),
+            given: Some("Ana".into()),
+            family: Some("Lopez".into()),
+            emails: vec![
+                LabeledValue {
+                    label: "work".into(),
+                    value: "ana@example.com".into(),
+                },
+                LabeledValue {
+                    label: "home".into(),
+                    value: "ana.home@example.org".into(),
+                },
+            ],
+            phones: vec![
+                LabeledValue {
+                    label: "cell".into(),
+                    value: "+34 600 111 222".into(),
+                },
+                LabeledValue {
+                    label: "work".into(),
+                    value: "+34 91 000 00 00".into(),
+                },
+            ],
+            org: Some("Acme, Inc.".into()),
+            title: Some("Head of Sales; EMEA".into()),
+            notes: Some("First line\nSecond line, with \\ and ;\nThird".into()),
+            has_photo: true,
+            groups: Vec::new(),
+            source: ContactSource::Local,
+            etag: None,
+            read_only: false,
+            updated: Utc::now(),
+        }
+    }
+
+    /// A small JPEG data URI made by the photo module itself.
+    fn jpeg_uri() -> String {
+        let mut png = Vec::new();
+        let image = image::RgbaImage::from_pixel(40, 30, image::Rgba([12, 120, 200, 255]));
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        photo::prepare_contact_photo(&png).unwrap()
+    }
+
+    fn one(text: &str) -> Candidate {
+        let mut parsed = parse(text).unwrap();
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        assert_eq!(parsed.candidates.len(), 1);
+        parsed.candidates.remove(0)
+    }
+
+    fn assert_same_fields(got: &Contact, want: &Contact) {
+        assert_eq!(got.uid, want.uid);
+        assert_eq!(got.display_name, want.display_name);
+        assert_eq!(got.given, want.given);
+        assert_eq!(got.family, want.family);
+        assert_eq!(got.emails, want.emails);
+        assert_eq!(got.phones, want.phones);
+        assert_eq!(got.org, want.org);
+        assert_eq!(got.title, want.title);
+        assert_eq!(got.notes, want.notes);
+        assert_eq!(got.has_photo, want.has_photo);
+    }
+
+    fn round_trip(version: Version) {
+        let contact = sample();
+        let photo = jpeg_uri();
+        let categories = ["Friends".to_string(), "Team, North".to_string()];
+        let text = write(
+            &[WriteCard {
+                contact: &contact,
+                photo: Some(&photo),
+                categories: &categories,
+            }],
+            version,
+        );
+        assert!(text.starts_with("BEGIN:VCARD\r\n"));
+        assert!(!text.replace("\r\n", "").contains('\n'), "CRLF only");
+        match version {
+            Version::V30 => assert!(text.contains("PHOTO;ENCODING=b;TYPE=JPEG:")),
+            Version::V40 => assert!(text.contains("PHOTO:data:image/jpeg;base64,")),
+        }
+        let got = one(&text);
+        assert_same_fields(&got.contact, &contact);
+        assert_eq!(got.categories, categories);
+        assert!(
+            got.photo
+                .as_deref()
+                .is_some_and(|uri| uri.starts_with("data:image/jpeg;base64,"))
+        );
+    }
+
+    #[test]
+    fn round_trip_40_keeps_every_field() {
+        round_trip(Version::V40);
+    }
+
+    #[test]
+    fn round_trip_30_keeps_every_field_with_base64_photo() {
+        round_trip(Version::V30);
+    }
+
+    #[test]
+    fn writer_folds_at_75_octets_without_splitting_characters() {
+        let mut contact = sample();
+        contact.notes = Some("é😀".repeat(60));
+        let text = write(
+            &[WriteCard {
+                contact: &contact,
+                photo: None,
+                categories: &[],
+            }],
+            Version::V40,
+        );
+        let rows: Vec<&str> = text.split("\r\n").collect();
+        let start = rows
+            .iter()
+            .position(|row| row.starts_with("NOTE:"))
+            .unwrap();
+        let folded: Vec<&str> = rows[start..]
+            .iter()
+            .copied()
+            .take_while(|row| row.starts_with("NOTE:") || row.starts_with(' '))
+            .collect();
+        assert!(folded.len() > 1, "the note is folded");
+        for row in &folded {
+            assert!(row.len() <= 75, "{} octets", row.len());
+        }
+        let rebuilt: String = std::iter::once(folded[0].to_string())
+            .chain(folded[1..].iter().map(|row| row[1..].to_string()))
+            .collect();
+        assert_eq!(rebuilt, format!("NOTE:{}", "é😀".repeat(60)));
+    }
+
+    #[test]
+    fn writer_escapes_multi_line_note_with_exact_bytes() {
+        let mut contact = sample();
+        contact.notes = Some("first line\nsecond, with; semi\\ slash".into());
+        let text = write(
+            &[WriteCard {
+                contact: &contact,
+                photo: None,
+                categories: &[],
+            }],
+            Version::V40,
+        );
+        assert!(text.contains("\r\nNOTE:first line\\nsecond\\, with\\; semi\\\\ slash\r\n"));
+    }
+
+    #[test]
+    fn parser_decodes_every_text_escape() {
+        let text =
+            "BEGIN:VCARD\nFN:Ana\nORG:Acme\\, Inc.;Sales\nNOTE:a\\nb\\Nc\\,d\\;e\\\\f\nEND:VCARD\n";
+        let got = one(text);
+        assert_eq!(got.contact.org.as_deref(), Some("Acme, Inc."));
+        assert_eq!(got.contact.notes.as_deref(), Some("a\nb\nc,d;e\\f"));
+    }
+
+    #[test]
+    fn quoted_parameters_keep_their_separators() {
+        let text = "BEGIN:VCARD\r\nFN:Ana\r\nEMAIL;X-NOTE=\"a:b;c\";TYPE=\"work,mail\":ana@example.com\r\nEND:VCARD\r\n";
+        let got = one(text);
+        assert_eq!(got.contact.emails.len(), 1);
+        assert_eq!(got.contact.emails[0].value, "ana@example.com");
+        assert_eq!(got.contact.emails[0].label, "work,mail");
+    }
+
+    #[test]
+    fn folded_lines_unfold_with_space_and_tab() {
+        let text = "BEGIN:VCARD\nVERSION:4.0\nFN:Ana\n Lopez\nEMAIL;TYPE=work:ana\n\t@example.com\nEND:VCARD\n";
+        let got = one(text);
+        assert_eq!(got.contact.display_name, "AnaLopez");
+        assert_eq!(got.contact.emails[0].value, "ana@example.com");
+    }
+
+    #[test]
+    fn categories_split_on_unescaped_commas() {
+        let text =
+            "BEGIN:VCARD\r\nFN:Ana\r\nCATEGORIES:Friends,Team\\, North,Work\r\nEND:VCARD\r\n";
+        assert_eq!(one(text).categories, ["Friends", "Team, North", "Work"]);
+    }
+
+    #[test]
+    fn remote_photo_url_is_ignored_and_never_fetched() {
+        let text = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ana\r\nPHOTO;VALUE=uri:https://example.com/ana.jpg\r\nPHOTO:http://example.com/a.png\r\nEND:VCARD\r\n";
+        let parsed = parse(text).unwrap();
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        assert_eq!(parsed.candidates[0].photo, None);
+        assert!(!parsed.candidates[0].contact.has_photo);
+    }
+
+    #[test]
+    fn bad_photo_keeps_the_contact_without_it() {
+        // "not an image" in base64.
+        let text =
+            "BEGIN:VCARD\r\nFN:Ana\r\nPHOTO;ENCODING=b;TYPE=JPEG:bm90IGFuIGltYWdl\r\nEND:VCARD\r\n";
+        let parsed = parse(text).unwrap();
+        assert_eq!(parsed.candidates.len(), 1);
+        assert_eq!(parsed.candidates[0].photo, None);
+        assert_eq!(
+            parsed.errors,
+            [CardError {
+                card: 1,
+                problem: CardProblem::BadPhoto
+            }]
+        );
+    }
+
+    #[test]
+    fn invalid_email_is_dropped_and_reported() {
+        let text =
+            "BEGIN:VCARD\r\nFN:Ana\r\nEMAIL:not-an-email\r\nEMAIL:ana@example.com\r\nEND:VCARD\r\n";
+        let parsed = parse(text).unwrap();
+        assert_eq!(parsed.candidates[0].contact.emails.len(), 1);
+        assert_eq!(
+            parsed.errors,
+            [CardError {
+                card: 1,
+                problem: CardProblem::InvalidValue
+            }]
+        );
+    }
+
+    #[test]
+    fn card_without_name_or_email_is_reported_and_dropped() {
+        let parsed = parse("BEGIN:VCARD\r\nTEL:+34 600\r\nEND:VCARD\r\n").unwrap();
+        assert!(parsed.candidates.is_empty());
+        assert_eq!(
+            parsed.errors,
+            [CardError {
+                card: 1,
+                problem: CardProblem::NoName
+            }]
+        );
+    }
+
+    #[test]
+    fn name_comes_from_n_when_fn_is_missing() {
+        let got = one("BEGIN:VCARD\r\nN:Lopez;Ana;;;\r\nEND:VCARD\r\n");
+        assert_eq!(got.contact.display_name, "Ana Lopez");
+        assert_eq!(got.contact.family.as_deref(), Some("Lopez"));
+        assert_eq!(got.contact.given.as_deref(), Some("Ana"));
+    }
+
+    #[test]
+    fn multi_card_file_keeps_each_card_and_reports_a_missing_end() {
+        let text = "BEGIN:VCARD\r\nFN:Ana\r\nEND:VCARD\r\nBEGIN:VCARD\r\nFN:Bo\r\nEMAIL:bo@example.com\r\n";
+        let parsed = parse(text).unwrap();
+        assert_eq!(parsed.candidates.len(), 1);
+        assert_eq!(parsed.candidates[0].contact.display_name, "Ana");
+        assert_eq!(
+            parsed.errors,
+            [CardError {
+                card: 2,
+                problem: CardProblem::MissingEnd
+            }]
+        );
+    }
+
+    #[test]
+    fn unknown_properties_are_ignored() {
+        let got =
+            one("BEGIN:VCARD\r\nFN:Ana\r\nX-ANDROID-CUSTOM:whatever\r\nPRODID:x\r\nEND:VCARD\r\n");
+        assert_eq!(got.contact.display_name, "Ana");
+    }
+
+    #[test]
+    fn huge_line_is_refused() {
+        let text = format!(
+            "BEGIN:VCARD\r\nNOTE:{}\r\nEND:VCARD\r\n",
+            "a".repeat(MAX_LINE_BYTES)
+        );
+        assert!(matches!(parse(&text), Err(AppError::TooLarge(_))));
+    }
+
+    #[test]
+    fn folded_line_over_the_cap_is_refused() {
+        let fold = format!("\r\n {}", "a".repeat(70));
+        let text = format!(
+            "BEGIN:VCARD\r\nNOTE:x{}\r\nEND:VCARD\r\n",
+            fold.repeat(MAX_LINE_BYTES / 70 + 1)
+        );
+        assert!(matches!(parse(&text), Err(AppError::TooLarge(_))));
+    }
+
+    #[test]
+    fn input_over_the_total_cap_is_refused() {
+        let text = "x".repeat(MAX_INPUT_BYTES + 1);
+        assert!(matches!(parse(&text), Err(AppError::TooLarge(_))));
+    }
+
+    #[test]
+    fn too_many_cards_are_refused_and_the_cap_itself_is_kept() {
+        let card = "BEGIN:VCARD\r\nFN:Ana\r\nEND:VCARD\r\n";
+        assert!(matches!(
+            parse(&card.repeat(MAX_CARDS + 1)),
+            Err(AppError::TooLarge(_))
+        ));
+        let parsed = parse(&card.repeat(MAX_CARDS)).unwrap();
+        assert_eq!(parsed.candidates.len(), MAX_CARDS);
+    }
+
+    #[test]
+    fn too_many_properties_are_refused() {
+        let text = format!(
+            "BEGIN:VCARD\r\n{}END:VCARD\r\n",
+            "NOTE:x\r\n".repeat(MAX_PROPERTIES + 1)
+        );
+        assert!(matches!(parse(&text), Err(AppError::TooLarge(_))));
+    }
+
+    #[test]
+    fn deeply_repeated_parameters_are_refused() {
+        let repeated = format!(
+            "BEGIN:VCARD\r\nFN:Ana\r\nEMAIL{}:ana@example.com\r\nEND:VCARD\r\n",
+            ";TYPE=work".repeat(MAX_PARAMS + 1)
+        );
+        assert!(matches!(parse(&repeated), Err(AppError::TooLarge(_))));
+        let listed = format!(
+            "BEGIN:VCARD\r\nFN:Ana\r\nEMAIL;TYPE={}work:ana@example.com\r\nEND:VCARD\r\n",
+            "x,".repeat(MAX_PARAMS + 1)
+        );
+        assert!(matches!(parse(&listed), Err(AppError::TooLarge(_))));
+    }
+
+    #[test]
+    fn malformed_input_never_panics() {
+        let inputs = [
+            "",
+            ":::",
+            "BEGIN:VCARD",
+            "END:VCARD\n",
+            "\"\"\"",
+            "EMAIL;\"unclosed:x",
+            "N:;;;;;\n",
+            "BEGIN:VCARD\nPHOTO:data:image/jpeg;base64,!!!\nEND:VCARD",
+            "BEGIN:VCARD\nNOTE:\\\nEND:VCARD\n",
+            "\u{0}\u{1}\u{7f}",
+        ];
+        for text in inputs {
+            assert!(parse(text).is_ok(), "{text:?}");
+        }
+    }
+}
