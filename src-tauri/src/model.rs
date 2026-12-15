@@ -390,7 +390,7 @@ pub struct MessageSummary {
     pub in_reply_to: Option<String>,
     /// References: the root and the last ten ids when there are more than ten.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(test, ts(optional))]
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     pub references: Vec<String>,
     /// List-Id display value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -402,11 +402,11 @@ pub struct MessageSummary {
     pub list_unsubscribe: Option<String>,
     /// True when List-Unsubscribe-Post is exactly `List-Unsubscribe=One-Click`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(test, ts(optional))]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     pub list_unsubscribe_one_click: bool,
     /// Custom IMAP keywords and Gmail label names (system flags and labels excluded).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(test, ts(optional))]
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     pub keywords: Vec<String>,
     /// Gmail thread id (X-GM-THRID); not read in 2.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
