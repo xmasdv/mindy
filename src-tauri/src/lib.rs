@@ -5,6 +5,7 @@ pub mod brand_logos;
 pub mod cache;
 pub mod commands;
 pub mod compose;
+pub mod contacts;
 pub mod cross_move;
 mod css;
 pub mod drafts;

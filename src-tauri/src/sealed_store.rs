@@ -30,21 +30,52 @@ pub trait KeyProvider: Send + Sync {
     fn key(&self) -> AppResult<[u8; KEY_LEN]>;
 }
 
+/// What a [`KeychainKey`] does when its entry exists but cannot be decoded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyPolicy {
+    /// Replace the entry with a new key. The header index uses this: its files
+    /// are rebuilt from the server.
+    ReplaceUnreadable,
+    /// Create a key only when the entry is absent. An entry that exists but
+    /// cannot be decoded is an error and is never overwritten, because the
+    /// files it protects cannot be rebuilt (the address book).
+    CreateOnlyIfAbsent,
+}
+
 /// The key of one store in the OS credential store, created on first use.
 pub struct KeychainKey {
     secrets: Arc<dyn SecretStore>,
     entry: &'static str,
+    policy: KeyPolicy,
     loaded: Mutex<Option<[u8; KEY_LEN]>>,
 }
 
 impl KeychainKey {
     /// `entry` is the credential-store name of this store's key, for example `cache-key`.
+    /// Uses [`KeyPolicy::ReplaceUnreadable`].
     pub fn new(secrets: Arc<dyn SecretStore>, entry: &'static str) -> Self {
+        Self::with_policy(secrets, entry, KeyPolicy::ReplaceUnreadable)
+    }
+
+    pub fn with_policy(
+        secrets: Arc<dyn SecretStore>,
+        entry: &'static str,
+        policy: KeyPolicy,
+    ) -> Self {
         Self {
             secrets,
             entry,
+            policy,
             loaded: Mutex::new(None),
         }
+    }
+
+    /// A new random key, stored in the credential store.
+    fn create(&self) -> AppResult<[u8; KEY_LEN]> {
+        let key = random_bytes::<KEY_LEN>()?;
+        let text = base64::engine::general_purpose::STANDARD.encode(key);
+        self.secrets.set(self.entry, &text)?;
+        Ok(key)
     }
 
     /// Deletes the key from the credential store and from memory. The next
@@ -77,20 +108,20 @@ impl KeyProvider for KeychainKey {
         if let Some(key) = *loaded {
             return Ok(key);
         }
-        let stored = self
-            .secrets
-            .get(self.entry)?
-            .and_then(|text| decode_key(&text));
-        let key = match stored {
-            Some(key) => key,
-            None => {
-                // First use (or an unreadable entry): a new key. Files made
-                // with a lost key cannot be read and are rebuilt or erased.
-                let key = random_bytes::<KEY_LEN>()?;
-                let text = base64::engine::general_purpose::STANDARD.encode(key);
-                self.secrets.set(self.entry, &text)?;
-                key
-            }
+        let key = match self.secrets.get(self.entry)? {
+            Some(text) => match decode_key(&text) {
+                Some(key) => key,
+                None if self.policy == KeyPolicy::CreateOnlyIfAbsent => {
+                    return Err(AppError::Secret(format!(
+                        "the key {} is unreadable and was not replaced",
+                        self.entry
+                    )));
+                }
+                // Files made with a lost key cannot be read and are rebuilt or erased.
+                None => self.create()?,
+            },
+            // First use: a new key.
+            None => self.create()?,
         };
         *loaded = Some(key);
         Ok(key)
@@ -159,8 +190,8 @@ impl SealedStore {
 
     /// The decrypted content. A missing file is `None`. A file that cannot be
     /// authenticated (wrong key, wrong magic or AAD, tampered, or not sealed at
-    /// all) is an error and is never read as empty, so a later write cannot
-    /// silently replace it; the caller decides whether to erase it.
+    /// all) is [`AppError::Unreadable`] and is never read as empty, so a later
+    /// write cannot silently replace it; the caller decides whether to reset.
     pub fn read(&self) -> AppResult<Option<Vec<u8>>> {
         let raw = match std::fs::read(&self.path) {
             Ok(raw) => raw,
@@ -168,13 +199,18 @@ impl SealedStore {
             Err(e) => return Err(AppError::Storage(e.to_string())),
         };
         let key = self.keys.key()?;
-        match open(self.magic, &key, &self.aad, &raw) {
-            Some(plain) => Ok(Some(plain)),
-            None => Err(AppError::Storage(
-                "sealed file could not be opened (wrong key, tampered or another format)"
-                    .to_string(),
-            )),
-        }
+        open(self.magic, &key, &self.aad, &raw)
+            .map(Some)
+            .ok_or_else(|| AppError::Unreadable {
+                file: self.file_name(),
+            })
+    }
+
+    fn file_name(&self) -> String {
+        self.path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 
     /// Seals `plain` with a fresh nonce and replaces the file atomically.
@@ -333,6 +369,57 @@ mod tests {
             decode_key(&base64::engine::general_purpose::STANDARD.encode([1u8; 8])),
             None
         );
+    }
+
+    #[test]
+    fn garbled_key_entry_is_not_overwritten_under_create_only_if_absent() {
+        let secrets: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
+        secrets.set("contacts-key", "not a key").unwrap();
+        let key = KeychainKey::with_policy(
+            secrets.clone(),
+            "contacts-key",
+            KeyPolicy::CreateOnlyIfAbsent,
+        );
+        assert!(key.key().is_err());
+        assert_eq!(
+            secrets.get("contacts-key").unwrap().as_deref(),
+            Some("not a key")
+        );
+    }
+
+    #[test]
+    fn create_only_if_absent_creates_a_missing_key() {
+        let secrets: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
+        let key = KeychainKey::with_policy(
+            secrets.clone(),
+            "contacts-key",
+            KeyPolicy::CreateOnlyIfAbsent,
+        );
+        assert!(key.key().is_ok());
+        assert!(secrets.get("contacts-key").unwrap().is_some());
+    }
+
+    #[test]
+    fn replace_unreadable_policy_still_replaces_a_garbled_entry() {
+        let secrets: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
+        secrets.set("cache-key", "not a key").unwrap();
+        let key = KeychainKey::new(secrets.clone(), "cache-key");
+        assert!(key.key().is_ok());
+        assert_ne!(
+            secrets.get("cache-key").unwrap().as_deref(),
+            Some("not a key")
+        );
+    }
+
+    #[test]
+    fn a_file_that_does_not_open_is_unreadable_and_names_the_file() {
+        let dir = TempDir::new();
+        store(&dir, MAGIC_A, b"aad", 1).write(b"x").unwrap();
+        let other = store(&dir, MAGIC_A, b"other", 1);
+        assert!(matches!(
+            other.read(),
+            Err(AppError::Unreadable { file }) if file == "sealed.bin"
+        ));
     }
 
     #[test]

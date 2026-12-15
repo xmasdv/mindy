@@ -332,6 +332,17 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 - `SealedStore::erase` deletes the file; `KeychainKey::delete_entry` deletes the key. Once the key is gone, the old file cannot be opened.
 - The header index keeps its own reader (`cache.rs`), which discards an unauthenticated file and rebuilds it from the server. Its bytes are unchanged: the same `MDYC3` magic, the account id as AAD and the `cache-key` entry.
 
+## Address book storage
+
+`contacts/` (2.0, storage only; no IPC yet) keeps the address book under `<app data>/contacts/`:
+
+- `book.bin`: one sealed file (magic `MDCT1`, AAD `contacts/book`, key entry `contacts-key`) holding contacts, groups and the recipient frequency counter (`BookFile`, `version` 1).
+- `photos/<contact id>.bin`: one sealed file per photo (magic `MDCP1`, AAD `contacts/photo/<id>`, same key), holding a `data:image/jpeg` URI. Every photo is decoded and re-encoded as a fresh JPEG (fit to 256 px, flattened onto white, quality 82 with fallbacks for noisy images), so EXIF, GPS and text chunks never reach disk; the output is capped at 64 KiB. Accepted input: PNG, JPEG, GIF (first frame), WebP; SVG is refused.
+- The book key uses `KeyPolicy::CreateOnlyIfAbsent`: an entry that exists but cannot be decoded is an error and is never overwritten. The header index keeps `ReplaceUnreadable`.
+- A book that does not open is `AppError::Unreadable` (kind `storage`, detail `unreadable`). Every write refuses while it is unreadable; only `ContactStore::erase_all` removes it, on explicit user request.
+- Every mutation is one locked read-modify-write; a failed change writes nothing. A save prepares its photo before the lock, and touches the photo file only after the book is written.
+- Ids are canonical lowercase UUIDs (safe as file names). Notes keep line breaks; every other field is single-line.
+
 ## State and session model
 
 `AppState` (`state.rs`) is managed Tauri state holding the account list, one lazily opened IMAP session slot per account (a mutex-guarded `ImapSession`), cached OAuth access tokens, and the credential store behind a trait (`KeyringStore` in production, `MemoryStore` in tests). Everything in it is memory only and is rebuilt after a restart; only account settings persist (`accounts.json`), with secrets in the keychain. The header index is separate managed state (`CacheStore`). Commands never hold a global lock: they lock only the slot for the account they use. Other managed state: `TrustedSenders`, `SignatureStore`, `IdentityStore`, `NotificationSettings`, `Language` and `Watchers`.
