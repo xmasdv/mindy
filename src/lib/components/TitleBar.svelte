@@ -3,6 +3,7 @@
   import { isTauri } from "#lib/api";
   import { t } from "#lib/i18n";
   import { isMacOS } from "#lib/platform";
+  import { bottomClip } from "#lib/window-geometry";
 
   // The native frame is gone (decorations: false) on Windows/Linux. There is no separate bar: the existing pane
   // headers (sidebar brand row, list toolbar, reader toolbar) carry data-tauri-drag-region on their
@@ -23,13 +24,72 @@
     document.documentElement.setAttribute("data-window-controls", "");
     let off: (() => void) | undefined;
     let dead = false;
+    let syncSeq = 0;
+    let lastLoggedMaximized = false;
+
+    const syncGeometry = async (w: import("@tauri-apps/api/window").Window) => {
+      const seq = ++syncSeq;
+      const isMax = await w.isMaximized();
+      if (dead || seq !== syncSeq) return;
+      maximized = isMax;
+
+      const [{ currentMonitor }, { invoke }] = await Promise.all([
+        import("@tauri-apps/api/window"),
+        import("@tauri-apps/api/core"),
+      ]);
+      const [innerPosition, innerSize, scaleFactor, monitor] = await Promise.all([
+        w.innerPosition(),
+        w.innerSize(),
+        w.scaleFactor(),
+        currentMonitor(),
+      ]);
+      if (dead || seq !== syncSeq) return;
+
+      const workArea = monitor?.workArea ?? {
+        position: { x: innerPosition.x, y: innerPosition.y },
+        size: { width: innerSize.width, height: innerSize.height },
+      };
+      const innerHeightCss = window.innerHeight;
+      const dpr = window.devicePixelRatio || scaleFactor;
+      const clip = bottomClip({
+        innerPosition,
+        innerSize,
+        scaleFactor,
+        workArea,
+        innerHeightCss,
+        devicePixelRatio: dpr,
+        maximized: isMax,
+      });
+      document.documentElement.style.setProperty("--window-clip-bottom", `${clip}px`);
+
+      if (isMax !== lastLoggedMaximized) {
+        lastLoggedMaximized = isMax;
+        void invoke("log_window_metrics", {
+          metrics: {
+            innerX: innerPosition.x,
+            innerY: innerPosition.y,
+            innerWidth: innerSize.width,
+            innerHeight: innerSize.height,
+            scaleFactor,
+            workX: workArea.position.x,
+            workY: workArea.position.y,
+            workWidth: workArea.size.width,
+            workHeight: workArea.size.height,
+            innerHeightCss,
+            dpr,
+            clipBottom: clip,
+            maximized: isMax,
+          },
+        }).catch(() => {});
+      }
+    };
 
     if (isTauri) {
       void (async () => {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const w = getCurrentWindow();
-        maximized = await w.isMaximized();
-        const un = await w.onResized(async () => { maximized = await w.isMaximized(); });
+        await syncGeometry(w);
+        const un = await w.onResized(() => void syncGeometry(w));
         if (dead) { un(); return; }
         win = w;
         off = un;
@@ -39,6 +99,7 @@
     return () => {
       dead = true;
       off?.();
+      document.documentElement.style.removeProperty("--window-clip-bottom");
       document.documentElement.removeAttribute("data-window-controls");
     };
   });

@@ -1,10 +1,19 @@
 // @vitest-environment happy-dom
-import { render, screen } from "@testing-library/svelte";
+import { render, screen, waitFor, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const openExternal = vi.fn(async (_href: string) => true);
+const googleSignInAvailable = vi.fn(async () => false);
+// The Google sign-in waits until Cancel (or closing the dialog) rejects it, as the backend does.
+let rejectGoogle: ((reason: unknown) => void) | null = null;
+const addGoogleAccount = vi.fn((_hint?: string) => new Promise<never>((_resolve, reject) => { rejectGoogle = reject; }));
+const cancelSignIn = vi.fn(async () => {
+  rejectGoogle?.({ kind: "auth", detail: "cancelled", message: "the sign-in was cancelled" });
+  rejectGoogle = null;
+  return null;
+});
 const microsoftSignInAvailable = vi.fn(async () => false);
 const addMicrosoftAccount = vi.fn(async (loginHint?: string) => ({
   id: "ms-1",
@@ -23,7 +32,9 @@ vi.mock("#lib/store.svelte", () => ({
 }));
 vi.mock("#lib/api", () => ({
   api: {
-    googleSignInAvailable: vi.fn(async () => false),
+    googleSignInAvailable: () => googleSignInAvailable(),
+    addGoogleAccount: (hint?: string) => addGoogleAccount(hint),
+    cancelSignIn: () => cancelSignIn(),
     microsoftSignInAvailable: () => microsoftSignInAvailable(),
     addMicrosoftAccount: (hint?: string) => addMicrosoftAccount(hint),
     discoverMailSettings: vi.fn(async () => null),
@@ -40,6 +51,44 @@ async function choose(label: string) {
   await user.click(screen.getByRole("radio", { name: label, hidden: true }));
   return user;
 }
+
+describe("add account: Google sign-in can be cancelled", () => {
+  beforeEach(() => {
+    googleSignInAvailable.mockImplementation(async () => true);
+    cancelSignIn.mockClear();
+  });
+  afterEach(() => {
+    googleSignInAvailable.mockImplementation(async () => false);
+  });
+
+  async function startGoogleSignIn() {
+    const user = userEvent.setup();
+    const onclose = vi.fn();
+    render(AddAccountDialog, { onclose });
+    await user.click(await screen.findByRole("button", { name: "Sign in with Google" }));
+    return { user, onclose, oauth: document.querySelector(".oauth") as HTMLElement };
+  }
+
+  it("Cancel ends the waiting state, cancels the sign-in and reports no error", async () => {
+    const { user, oauth } = await startGoogleSignIn();
+    expect(within(oauth).getByText("Complete sign-in in your browser…")).toBeTruthy();
+
+    await user.click(within(oauth).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByText("Complete sign-in in your browser…")).toBeNull());
+    expect(cancelSignIn).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/cancelled/)).toBeNull();
+  });
+
+  it("closing the dialog while the browser sign-in waits cancels it", async () => {
+    const { user, onclose } = await startGoogleSignIn();
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(cancelSignIn).toHaveBeenCalledTimes(1);
+    expect(onclose).toHaveBeenCalled();
+  });
+});
 
 describe("add account: Microsoft personal accounts", () => {
   beforeEach(() => {

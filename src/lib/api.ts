@@ -110,6 +110,12 @@ export const api = {
   updateAccount: (input: AccountUpdateInput) => call<Account>("update_account", { input }),
   /** Explicitly retries an auth-paused account with a single interactive sign-in probe. */
   retryAccount: (accountId: string) => call<null>("retry_account", { accountId }),
+  /** Signs an OAuth account in again as the same address; its settings, rules and local index are kept. */
+  reauthAccount: (accountId: string) => call<null>("reauth_account", { accountId }),
+  /** Cancels the Google or Microsoft sign-in in progress (adding an account or signing in again), if any. */
+  cancelSignIn: () => call<null>("cancel_sign_in"),
+  /** The ids of the accounts whose credentials were rejected and wait for a sign-in or a retry. */
+  authPausedAccounts: () => call<string[]>("auth_paused_accounts"),
   /** `ids` must list every account once, in the new order. */
   reorderAccounts: (ids: string[]) => call<Account[]>("reorder_accounts", { ids }),
   removeAccount: (accountId: string) => call<null>("remove_account", { accountId }),

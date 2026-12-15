@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from "#lib/api";
-  import { userMessage } from "#lib/errors";
-  import { editErrors, formFromAccount, isOAuth, needsConnectionTest, passwordRequired, providerLine, toUpdate, type AccountEditForm } from "#lib/accounts-settings";
+  import { errorDetail, userMessage } from "#lib/errors";
+  import { editErrors, formFromAccount, isOAuth, needsConnectionTest, passwordRequired, providerLine, showsSignInAgain, toUpdate, type AccountEditForm } from "#lib/accounts-settings";
   import { accountColor } from "#lib/avatar";
   import { t } from "#lib/i18n";
   import { dropIds, reorderedIds } from "#lib/rules";
@@ -29,6 +29,35 @@
   let form = $state<AccountEditForm | null>(null);
   let attempted = $state(false);
   let editError = $state<string | null>(null);
+  /** Accounts whose sign-in was rejected; read when the list opens and after each sign-in. */
+  let paused = $state<string[]>([]);
+  /** The account whose browser sign-in runs now, if any. */
+  let signingIn = $state<string | null>(null);
+
+  $effect(() => {
+    void api.authPausedAccounts().then((ids) => (paused = ids)).catch(() => (paused = []));
+  });
+
+  async function signInAgain(account: Account) {
+    if (signingIn) return;
+    signingIn = account.id;
+    error = null;
+    try {
+      await api.reauthAccount(account.id);
+      paused = paused.filter((id) => id !== account.id);
+      toasts.success(t("accounts.signedInAgain"));
+      void mail.refresh();
+    } catch (e) {
+      // Cancelling is the user's own choice, so it is not reported as a failure.
+      if (errorDetail(e) !== "cancelled") error = userMessage(e);
+    } finally {
+      signingIn = null;
+    }
+  }
+
+  function cancelSignIn() {
+    void api.cancelSignIn().catch(() => {});
+  }
 
   const oauth = $derived(editing ? isOAuth(editing) : false);
   const errors = $derived(form && editing ? editErrors(form, oauth, editing) : {});
@@ -209,6 +238,14 @@
               <span class="sub">{account.email}</span>
               <span class="sub">{providerLine(account)}</span>
             </span>
+            {#if showsSignInAgain(account, paused)}
+              {#if signingIn === account.id}
+                <span class="spinner" aria-hidden="true"></span>
+                <button class="btn quiet" type="button" onclick={cancelSignIn}>{t("common.cancel")}</button>
+              {:else}
+                <button class="btn" type="button" disabled={!!signingIn || busy} onclick={() => void signInAgain(account)}>{t("accounts.signInAgain")}</button>
+              {/if}
+            {/if}
             <button class="btn quiet icon" type="button" aria-label={t("common.optionsFor", { name: account.email })} aria-haspopup="menu" disabled={busy} onclick={(e) => openMenu(e, account, index)}><Icon name="more" size={16} /></button>
           </div>
         {/snippet}

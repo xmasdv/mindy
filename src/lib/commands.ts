@@ -13,6 +13,9 @@ export const API_COMMANDS = [
   "add_microsoft_account",
   "update_account",
   "retry_account",
+  "reauth_account",
+  "cancel_sign_in",
+  "auth_paused_accounts",
   "reorder_accounts",
   "remove_account",
   "set_check_interval",
@@ -95,7 +98,7 @@ export const API_COMMANDS = [
 ] as const;
 
 /** Commands the interface invokes directly, only inside the desktop app (language, updater). */
-export const SHELL_COMMANDS = ["read_language", "set_language", "updater_configured", "log_updater_failure", "quit_app", "cancel_quit"] as const;
+export const SHELL_COMMANDS = ["read_language", "set_language", "updater_configured", "log_updater_failure", "log_window_metrics", "quit_app", "cancel_quit"] as const;
 
 export type ApiCommand = (typeof API_COMMANDS)[number];
 export type ShellCommand = (typeof SHELL_COMMANDS)[number];

@@ -35,6 +35,8 @@ The repository holds:
 | `MINDY_GOOGLE_CLIENT_ID` | Actions variable (optional) | Public Google desktop OAuth client ID for Sign in with Google; unset leaves the button hidden |
 | `MINDY_GOOGLE_CLIENT_SECRET` | Actions secret (optional) | Google desktop OAuth client secret paired with `MINDY_GOOGLE_CLIENT_ID`; unset leaves the button hidden |
 
+Setting up the Google Cloud project, the consent screen and Google's verification is described in [GOOGLE_OAUTH.md](GOOGLE_OAUTH.md).
+
 The two updater variables are required for a tag build; the OAuth variables are optional (when unset, GitHub Actions passes an empty string, which Mindy treats as unconfigured so the corresponding sign-in button stays hidden). The workflow overlays `bundle.createUpdaterArtifacts` and the updater plugin configuration at build time (`src-tauri/gen/updater.conf.json`); the checked-in base configuration intentionally has neither. `tauri-action` then uploads the signed installer, its `.sig` file and `latest.json`.
 
 The private key never enters the repository or build logs. The maintainer keeps an offline backup. **If the private key is lost, installed copies cannot accept further updates**; users would need to install a new build with a new public key manually. If it is compromised, rotate the key the same way and announce it.

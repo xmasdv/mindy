@@ -4,7 +4,7 @@
   import { t, type MessageKey } from "#lib/i18n";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { api, openExternal } from "#lib/api";
-  import { userMessage } from "#lib/errors";
+  import { errorDetail, userMessage } from "#lib/errors";
   import { isValidEmail } from "#lib/format";
   import { mail } from "#lib/store.svelte";
   import type { Account, Security } from "#lib/types";
@@ -357,7 +357,8 @@
         : await api.addMicrosoftAccount(hint);
       await finish(account);
     } catch (e) {
-      oauthError = userMessage(e);
+      // Cancelling is the user's own choice, so it is not reported as a failure.
+      if (errorDetail(e) !== "cancelled") oauthError = userMessage(e);
     } finally {
       oauthWaiting = null;
     }
@@ -368,9 +369,15 @@
     await mail.accountAdded(account);
   }
 
+  /** Ends the browser sign-in in progress (nothing is added); the waiting state then clears. */
+  function cancelOAuth() {
+    void api.cancelSignIn().catch(() => {});
+  }
+
   function requestClose() {
-    // The password form may be cancelled; an in-flight sign-in keeps running and still adds the account.
     if (submitting) return;
+    // Closing while a browser sign-in waits cancels it, so nothing runs on after the dialog.
+    if (oauthWaiting) cancelOAuth();
     onclose();
   }
 </script>
@@ -400,6 +407,7 @@
                   {/if}
                 </p>
               </div>
+              <button class="btn" type="button" onclick={cancelOAuth}>{t("common.cancel")}</button>
             </div>
           {:else}
             {#if googleAvailable}

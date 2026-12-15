@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mindy — Privacy policy</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Privacy policy</h1>
+    <p class="lead">Mindy desktop email client. Effective date: December 15, 2026.</p>
+    <nav><a href="./">Home</a><a href="https://github.com/xmasdv/mindy">Source code</a></nav>
+  </header>
+
+  <h2>Summary</h2>
+  <div class="card">
+    <ul>
+      <li>Mindy is a desktop application that runs on your computer. It connects <strong>directly</strong> to your email provider. There is no Mindy server.</li>
+      <li>The Mindy developers <strong>do not collect, receive, store, sell or share</strong> any of your data: not your email, contacts, credentials, usage or device information.</li>
+      <li>There is no telemetry, no analytics and no advertising.</li>
+      <li>Mindy is open source (MIT License), so every statement here can be checked in the <a href="https://github.com/xmasdv/mindy">source code</a>.</li>
+    </ul>
+  </div>
+
+  <h2>What data Mindy handles, and where it stays</h2>
+  <p>All processing happens on your computer. Mindy handles the following data only to provide its email features to you:</p>
+  <table>
+    <tr><th>Data</th><th>Where it lives</th></tr>
+    <tr><td>Message bodies, attachments, folder lists, search results</td><td>In memory only, while the app runs. Never written to disk unless you save or export something yourself.</td></tr>
+    <tr><td>Message headers for a faster list: sender, subject, date, read/starred/answered flags and a preview of at most 200 characters</td><td>An optional local index on your computer, encrypted with AES-256-GCM. You can turn it off and erase it in Settings → Privacy and security.</td></tr>
+    <tr><td>Passwords, app passwords and sign-in tokens (including Google OAuth tokens)</td><td>Your operating system's credential store (Windows Credential Manager, macOS Keychain, or Secret Service on Linux).</td></tr>
+    <tr><td>Account settings, signatures, sender identities, message rules, trusted senders and preferences</td><td>Local configuration files on your computer.</td></tr>
+  </table>
+  <p>Removing an account in Mindy deletes its stored credentials and local data on your computer.</p>
+
+  <h2>Network connections</h2>
+  <p>Mindy connects only to:</p>
+  <ul>
+    <li><strong>Your email provider's servers</strong> (IMAP and SMTP), to read, organize and send your mail.</li>
+    <li><strong>Google's sign-in servers</strong> (accounts.google.com, oauth2.googleapis.com, openidconnect.googleapis.com), only for Gmail accounts added with Google sign-in, to obtain and refresh access tokens.</li>
+    <li><strong>Microsoft's sign-in servers</strong> (login.microsoftonline.com), only for Microsoft accounts added with Microsoft sign-in.</li>
+    <li><strong>Mail settings discovery</strong> for the domain of an address you are adding, only while you add or edit an account.</li>
+    <li><strong>Sender logos</strong>: for messages your provider has verified, Mindy may look up the sender organization's published logo (BIMI) or website icon. Only the organization's domain is used; no message content or address is sent. You can turn this off.</li>
+    <li><strong>Remote images in a message</strong>, only after you choose to show them or for a sender you trust.</li>
+    <li><strong>GitHub</strong>, to check for Mindy updates in official builds. Updates are installed only after you confirm.</li>
+  </ul>
+  <p>The complete, technical list is in <a href="https://github.com/xmasdv/mindy/blob/main/docs/SECURITY.md#network-destinations">docs/SECURITY.md</a>.</p>
+
+  <h2>Google user data</h2>
+  <div class="card">
+    <p>When you add a Gmail account with "Sign in with Google", Mindy requests the following permission:</p>
+    <ul>
+      <li><code>https://mail.google.com/</code> — to read, organize, delete and send email in your Gmail account over the IMAP and SMTP protocols, which require this scope.</li>
+      <li><code>openid</code>, <code>email</code>, <code>profile</code> — to identify which Google account you signed in with and show its address and name in Mindy.</li>
+    </ul>
+    <p><strong>How Mindy uses this data.</strong> Google user data is used only to provide the email client features you use on your own computer: listing, reading, searching, organizing, deleting, drafting and sending your mail. The data travels only between your computer and Google.</p>
+    <p><strong>No transfer or sharing.</strong> Mindy does not transfer Google user data to the Mindy developers or to any third party, does not use it for advertising, does not sell it, and does not use it to train or improve artificial intelligence or machine learning models. No human reads your data.</p>
+    <p><strong>Storage and protection.</strong> Google OAuth refresh tokens are stored in your operating system's credential store; access tokens are kept in memory. Message content is kept in memory only, and the optional header index described above is encrypted on your disk.</p>
+    <table>
+      <tr><th>Scope</th><th>What Mindy does with it</th></tr>
+      <tr><td><code>https://mail.google.com/</code></td><td>Signs in to Gmail's IMAP and SMTP servers to list folders and messages, read messages you open, search, move, flag, archive, delete, save drafts and send mail you write.</td></tr>
+      <tr><td><code>openid</code>, <code>email</code>, <code>profile</code></td><td>Reads your Google account's email address and name once, at sign-in, to label the account in Mindy.</td></tr>
+    </table>
+    <p><strong>Data sharing.</strong> Google user data is not shared with, transferred to, or disclosed to anyone: not to the Mindy developers, not to service providers, not to advertisers. It moves only between your computer and Google's servers, over TLS.</p>
+    <p><strong>Retention and deletion.</strong> The Mindy developers retain no Google user data, because none ever reaches them. On your computer, message content is discarded when you quit Mindy; the optional encrypted header index is kept until you turn it off or erase it (Settings → Privacy and security) or remove the account; tokens are kept until you remove the account or revoke access. Removing the account in Mindy deletes its tokens and local data immediately.</p>
+    <p><strong>Revoking access.</strong> Removing the account in Mindy deletes its tokens from your computer. You can also revoke Mindy's access at any time at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
+    <p>Mindy's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+  </div>
+
+  <h2>Children</h2>
+  <p>Mindy is a general-purpose email client and does not knowingly collect any information from anyone, including children, because it collects no information at all.</p>
+
+  <h2>Changes to this policy</h2>
+  <p>Changes are published on this page and in the project's public repository, where every change is recorded. If Mindy ever starts handling data in a new way, this page will be updated before that version is released.</p>
+
+  <h2>Contact</h2>
+  <p>Questions about privacy: <a href="https://github.com/xmasdv/mindy/issues">open an issue</a> on GitHub. Security problems: please follow <a href="https://github.com/xmasdv/mindy/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+
+  <footer>Mindy — open source under the MIT License.</footer>
+</main>
+</body>
+</html>

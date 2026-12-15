@@ -50,7 +50,8 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `commands/identity.rs` | Sender identities |
 | `commands/privacy.rs` | Header index switch and erase, brand-logo switch, sender logo lookup, trusted senders |
 | `commands/settings.rs` | Language, notifications, taskbar badge |
-| `shell.rs` | Tray, autostart, `general.json`, notification clicks and settings commands; tray Quit (`quit_app` / `cancel_quit`) |
+| `shell.rs` | Tray, autostart, `general.json`, notification clicks, `log_window_metrics` diagnostics, and settings commands; tray Quit (`quit_app` / `cancel_quit`) |
+| `window_placement.rs` | `window-placement.json`: main-window normal bounds and maximized state persistence (`write_atomic`), plus multi-monitor work-area restoration (`restore_rect`) |
 | `message_ref.rs` | `MessageRef` / `FolderRef`: the one message identity (required UIDVALIDITY) |
 | `error.rs` | `AppError`, its typed causes and serialization to the UI |
 | `model.rs` | Shared serde types (camelCase) |
@@ -90,6 +91,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 |---|---|
 | `routes/+page.svelte`, `routes/+layout.svelte` | The single page and the global layout |
 | `lib/api.ts` | Typed wrappers over Tauri `invoke` |
+| `lib/window-geometry.ts` | `bottomClip`: measures maximized bottom overflow against monitor `workArea` and `innerHeight` to set `--window-clip-bottom` |
 | `lib/commands.ts` | The one list of command names (`API_COMMANDS`, `SHELL_COMMANDS`); `commands.test.ts` checks it against Rust, `api.ts`, the mock and the [command table](#command-contract) |
 | `lib/errors.ts` | Typed IPC errors and `userMessage(e)`, the only place error text lives (English and Spanish via `tr`); no string parsing |
 | `lib/types.ts` | Types mirroring `model.rs`: `MessageRef`, `FolderRef`, summaries, details, `refKey` |
@@ -141,6 +143,9 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `add_microsoft_account` | `Account` after the Microsoft browser PKCE sign-in for Outlook.com, Hotmail and Live (`loginHint?`) |
 | `update_account` | Edits name, servers, security, username and optionally the password of an account; verifies the login before saving |
 | `retry_account` | Explicitly retries an auth-paused account with a single interactive sign-in probe and wakes its watcher on success |
+| `reauth_account` | Signs an OAuth account (Google or Microsoft) in again as the same address (`accountId`): the sign-in must be that account, its refresh token is replaced, the pause and cached token are cleared and the watcher restarts. Settings, rules, signatures, identities and the local index are kept |
+| `cancel_sign_in` | Cancels the sign-in in progress (adding an account or signing in again), if any |
+| `auth_paused_accounts` | `string[]`: the ids of the accounts whose credentials were rejected and wait for a sign-in or a retry |
 | `reorder_accounts` | Saves the account order used by the sidebar, unified lists and pickers |
 | `remove_account` | Removes the account, its secret, its header index file and its watcher |
 | `set_check_interval` | `accountId, minutes \| null`: how often the account looks for new mail (1, 3, 5, 10 or automatic); restarts its watcher |
@@ -282,6 +287,7 @@ Settings files are JSON in the app config directory, written atomically through 
 | Sender identities (display name, address, Reply-To) | `identities.json` |
 | Notifications on/off and sound | `notifications.json` |
 | Keep in tray, taskbar badge | `general.json` ("Start with Windows" is the OS autostart entry, not a Mindy file) |
+| Main window position, size, and maximized state | `window-placement.json` (normal physical bounds + `maximized`, validated against current monitor work areas on startup) |
 | UI language | `language.json` (desktop); `localStorage` in the browser preview |
 | Brand-logo switch | `brand_logos.json` |
 | Theme, list density and pane position, keyboard preset, reader zoom | `localStorage` in the webview (UI preferences) |

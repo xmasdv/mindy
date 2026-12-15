@@ -10,7 +10,7 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use tokio::sync::Mutex;
 
-use crate::error::{AppError, AppResult, NetCause, invalid};
+use crate::error::{AppError, AppResult, NetCause, invalid, sign_in};
 use crate::host_guard::{
     HostGuard, Priority, SessionPermit, host_connection_cap, host_paused_error,
 };
@@ -185,6 +185,8 @@ pub struct AppState {
     /// `update_account`, `remove_account`, `retry_account`, or a manual
     /// watcher retry.
     auth_paused: std::sync::Mutex<HashSet<String>>,
+    /// Cancels the sign-in in progress (the sender of its receiver).
+    sign_in_cancel: std::sync::Mutex<Option<tokio::sync::watch::Sender<bool>>>,
 }
 
 fn auth_paused_error() -> AppError {
@@ -323,6 +325,7 @@ impl AppState {
             guard: HostGuard::default(),
             folders: Default::default(),
             auth_paused: Default::default(),
+            sign_in_cancel: Default::default(),
         }
     }
 
@@ -336,6 +339,21 @@ impl AppState {
 
     pub fn clear_auth_paused(&self, account_id: &str) {
         lock(&self.auth_paused).remove(account_id);
+    }
+
+    /// Starts a sign-in that [`cancel_sign_in`](Self::cancel_sign_in) can end.
+    /// Starting another one ends the previous one as cancelled.
+    pub fn begin_sign_in(&self) -> tokio::sync::watch::Receiver<bool> {
+        let (cancel, receiver) = tokio::sync::watch::channel(false);
+        *lock(&self.sign_in_cancel) = Some(cancel);
+        receiver
+    }
+
+    /// Cancels the sign-in in progress, if there is one.
+    pub fn cancel_sign_in(&self) {
+        if let Some(cancel) = lock(&self.sign_in_cancel).as_ref() {
+            let _ = cancel.send(true);
+        }
     }
 
     /// Keeps the folder list an account just got from its server. Ignores
@@ -666,6 +684,22 @@ impl AppState {
         *self.slot(account_id).lock().await = Some(TimedSession::from(session));
     }
 
+    /// Stores the refresh token of a fresh sign-in for an OAuth account and drops
+    /// its old access token and session and the auth pause. The account, its
+    /// settings and its local index are untouched.
+    pub async fn replace_refresh_token(
+        &self,
+        account_id: &str,
+        refresh_token: &str,
+    ) -> AppResult<()> {
+        let account = self.account(account_id).await?;
+        self.secret_store
+            .set(&account.secret_key(), refresh_token)?;
+        self.clear_auth_paused(account_id);
+        self.drop_connections(account_id).await;
+        Ok(())
+    }
+
     /// Keeps a fresh access token, such as the one from a Google sign-in.
     pub async fn cache_token(&self, account_id: &str, token: AccessToken) {
         self.tokens
@@ -686,10 +720,7 @@ impl AppState {
                 let bearer = self
                     .bearer(&account.id, || async move {
                         let refresh_token = secret.ok_or_else(|| {
-                            AppError::Auth(
-                                "Google sign-in expired; remove the account and add it again"
-                                    .into(),
-                            )
+                            AppError::sign_in(sign_in::EXPIRED, "Google sign-in expired")
                         })?;
                         oauth::refresh(&GoogleClient::from_env()?, &refresh_token).await
                     })
@@ -825,7 +856,7 @@ impl AppState {
         let credential = match self.credential(account).await {
             Ok(c) => c,
             Err(e) => {
-                if matches!(e, AppError::Auth(_)) {
+                if e.is_auth() {
                     self.mark_auth_paused(&account.id);
                 }
                 return Err(e);
@@ -870,7 +901,11 @@ impl AppState {
         let result = self.guard.run(&key, host, attempt).await;
         match &result {
             Ok(_) => self.clear_auth_paused(&account.id),
-            Err(AppError::Auth(_)) => self.mark_auth_paused(&account.id),
+            Err(e) if e.is_auth() => {
+                // A rejected access token must not be reused, as on the IMAP path.
+                self.tokens.lock().await.remove(&account.id);
+                self.mark_auth_paused(&account.id);
+            }
             Err(_) => {}
         }
         result
@@ -977,7 +1012,7 @@ impl AppState {
                 })
             }
             Err(err) => {
-                if matches!(err, AppError::Auth(_)) {
+                if err.is_auth() {
                     // A rejected access token must not be reused.
                     self.tokens.lock().await.remove(&account.id);
                     self.mark_auth_paused(&account.id);
@@ -1715,6 +1750,68 @@ mod tests {
         assert_eq!(std::fs::read(dir.0.join("accounts.json")).unwrap(), before);
         assert_eq!(state.accounts().await.len(), 1);
         assert_eq!(stuck.get("a1").unwrap().as_deref(), Some("pw"));
+    }
+
+    #[tokio::test]
+    async fn signing_in_again_replaces_the_refresh_token_and_lifts_the_pause() {
+        let dir = TempDir::new();
+        let (state, memory) = state(&dir);
+        let mut g = account("g1", "g@gmail.com");
+        g.auth = AuthMethod::GoogleOauth;
+        state.add_account(g.clone(), "old-refresh").await.unwrap();
+        state.mark_auth_paused("g1");
+        let stale = AccessToken {
+            token: "stale".into(),
+            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(600),
+        };
+        state.cache_token("g1", stale).await;
+
+        state
+            .replace_refresh_token("g1", "new-refresh")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            memory.get(&g.secret_key()).unwrap().as_deref(),
+            Some("new-refresh")
+        );
+        assert!(!state.is_auth_paused("g1"));
+        assert!(state.tokens.lock().await.get("g1").is_none());
+        assert_eq!(state.account("g1").await.unwrap().email, "g@gmail.com");
+    }
+
+    #[tokio::test]
+    async fn cancelling_the_sign_in_in_progress_wakes_its_receiver() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let mut receiver = state.begin_sign_in();
+        state.cancel_sign_in();
+        assert!(receiver.changed().await.is_ok());
+        assert!(*receiver.borrow());
+    }
+
+    #[tokio::test]
+    async fn a_rejected_smtp_login_drops_the_cached_token_and_pauses_the_account() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let mut g = account("g1", "g@gmail.com");
+        g.auth = AuthMethod::GoogleOauth;
+        state.add_account(g.clone(), "refresh").await.unwrap();
+        let token = AccessToken {
+            token: "rejected".into(),
+            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(600),
+        };
+        state.cache_token("g1", token).await;
+
+        let result = state
+            .smtp_attempt(&g, async {
+                Err::<(), _>(AppError::Auth("535 rejected".into()))
+            })
+            .await;
+
+        assert!(matches!(result, Err(AppError::Auth(_))));
+        assert!(state.is_auth_paused("g1"));
+        assert!(state.tokens.lock().await.get("g1").is_none());
     }
 
     #[tokio::test]

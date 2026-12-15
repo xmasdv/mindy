@@ -41,6 +41,7 @@ pub mod trusted;
 mod ts_bindings;
 pub mod unified;
 pub mod watch;
+pub mod window_placement;
 
 use std::sync::Arc;
 
@@ -146,6 +147,10 @@ pub fn run() {
                 tauri::WindowEvent::CloseRequested { api, .. }
                     if window.label() == shell::MAIN_WINDOW && !shell::is_exiting() =>
                 {
+                    if let Some(placement) = window.try_state::<window_placement::WindowPlacement>()
+                    {
+                        placement.flush();
+                    }
                     api.prevent_close();
                     if window
                         .try_state::<shell::GeneralSettings>()
@@ -154,6 +159,18 @@ pub fn run() {
                         let _ = window.hide();
                     } else {
                         shell::request_quit(window.app_handle());
+                    }
+                }
+                tauri::WindowEvent::Moved(pos) if window.label() == shell::MAIN_WINDOW => {
+                    if let Some(placement) = window.try_state::<window_placement::WindowPlacement>()
+                    {
+                        placement.on_moved(window.app_handle(), window, *pos);
+                    }
+                }
+                tauri::WindowEvent::Resized(size) if window.label() == shell::MAIN_WINDOW => {
+                    if let Some(placement) = window.try_state::<window_placement::WindowPlacement>()
+                    {
+                        placement.on_resized(window.app_handle(), window, *size);
                     }
                 }
                 tauri::WindowEvent::Destroyed if shell::is_compose_window(window.label()) => {
@@ -213,6 +230,11 @@ pub fn run() {
             ));
             app.manage(language::Language::new(&dir));
             app.manage(shell::GeneralSettings::new(&dir));
+            let placement = window_placement::WindowPlacement::new(&dir);
+            if let Some(main_window) = app.get_webview_window(shell::MAIN_WINDOW) {
+                placement.apply_on_startup(&main_window);
+            }
+            app.manage(placement);
             app.manage(shell::NotificationTargets::default());
             app.manage(shell::TrayState::default());
             // Clicking a desktop notification brings Mindy forward and opens its message.
@@ -245,6 +267,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             updater_configured,
             log_updater_failure,
+            shell::log_window_metrics,
             shell::get_general_settings,
             shell::set_keep_in_tray,
             shell::set_autostart,
@@ -267,6 +290,9 @@ pub fn run() {
             commands::accounts::add_microsoft_account,
             commands::accounts::update_account,
             commands::accounts::retry_account,
+            commands::accounts::reauth_account,
+            commands::accounts::cancel_sign_in,
+            commands::accounts::auth_paused_accounts,
             commands::accounts::reorder_accounts,
             commands::accounts::remove_account,
             commands::accounts::set_check_interval,
@@ -342,6 +368,9 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(placement) = app.try_state::<window_placement::WindowPlacement>() {
+                    placement.flush();
+                }
                 app.state::<state::Keepalive>().stop();
                 app.state::<watch::Watchers>().stop_all();
                 let state = app.state::<state::AppState>();

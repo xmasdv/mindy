@@ -9,13 +9,16 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
-use crate::error::{AppError, AppResult, NetCause};
+use crate::error::{AppError, AppResult, NetCause, sign_in};
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const USERINFO_URL: &str = "https://openidconnect.googleapis.com/v1/userinfo";
 const SCOPES: &str = "https://mail.google.com/ openid email profile";
+/// The Gmail permission Mindy cannot work without: IMAP and SMTP XOAUTH2 need it.
+const GMAIL_SCOPE: &str = "https://mail.google.com/";
 const MICROSOFT_AUTH_URL: &str =
     "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
 const MICROSOFT_TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
@@ -55,16 +58,22 @@ impl std::fmt::Debug for GoogleClient {
     }
 }
 
+/// The value of one client setting: the one built into this release when there is
+/// one, so an official build ignores run-time variables; dev builds read the variable.
 fn read_env(name: &str, built: Option<&'static str>) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| built.map(str::to_owned).filter(|v| !v.trim().is_empty()))
+    choose_value(built, || std::env::var(name).ok())
+}
+
+fn choose_value(built: Option<&str>, runtime: impl FnOnce() -> Option<String>) -> Option<String> {
+    match built.filter(|v| !v.trim().is_empty()) {
+        Some(value) => Some(value.to_owned()),
+        None => runtime().filter(|v| !v.trim().is_empty()),
+    }
 }
 
 impl GoogleClient {
-    /// Reads credentials from the environment at run time, falling back to
-    /// values embedded at build time.
+    /// The credentials built into this release, or (dev builds only) the
+    /// `MINDY_GOOGLE_*` variables read at run time.
     pub fn from_env() -> AppResult<Self> {
         let client_id = read_env(
             "MINDY_GOOGLE_CLIENT_ID",
@@ -95,8 +104,8 @@ pub struct MicrosoftClient {
 }
 
 impl MicrosoftClient {
-    /// Reads the client ID from the environment at run time, falling back to
-    /// the value embedded at build time.
+    /// The client ID built into this release, or (dev builds only) the
+    /// `MINDY_MICROSOFT_CLIENT_ID` variable read at run time.
     pub fn from_env() -> AppResult<Self> {
         match read_env(
             "MINDY_MICROSOFT_CLIENT_ID",
@@ -234,6 +243,12 @@ fn parse_redirect_for(
         ));
     }
     if let Some(error) = error {
+        if provider == "Google" && error == "access_denied" {
+            return Err(AppError::sign_in(
+                sign_in::ACCESS_DENIED,
+                "Google returned access_denied",
+            ));
+        }
         return Err(AppError::Auth(format!("{provider} returned {error}")));
     }
     code.filter(|c| !c.is_empty())
@@ -246,6 +261,8 @@ struct TokenResponse {
     expires_in: Option<u64>,
     refresh_token: Option<String>,
     id_token: Option<String>,
+    /// The permissions Google granted, space-separated.
+    scope: Option<String>,
 }
 
 impl std::fmt::Debug for TokenResponse {
@@ -394,10 +411,12 @@ fn http() -> AppResult<reqwest::Client> {
 }
 
 /// Runs the browser sign-in. `open_browser` opens the consent URL in the
-/// user's default browser; Mindy never sees the Google password.
+/// user's default browser; Mindy never sees the Google password. When `cancel`
+/// turns `true` (or its sender is dropped) the wait ends as `cancelled`.
 pub async fn sign_in(
     client: &GoogleClient,
     login_hint: Option<&str>,
+    cancel: &mut watch::Receiver<bool>,
     open_browser: impl FnOnce(&str) -> AppResult<()>,
 ) -> AppResult<GoogleSignIn> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -413,26 +432,54 @@ pub async fn sign_in(
     );
     open_browser(&url)?;
 
-    let code = tokio::time::timeout(SIGN_IN_TIMEOUT, receive_code(&listener, &state))
-        .await
-        .map_err(|_| AppError::Auth("Google sign-in timed out".into()))??;
+    let code = tokio::select! {
+        received = tokio::time::timeout(SIGN_IN_TIMEOUT, receive_code(&listener, &state)) => {
+            received.map_err(|_| AppError::Auth("Google sign-in timed out".into()))??
+        }
+        _ = cancelled(cancel) => {
+            return Err(AppError::sign_in(sign_in::CANCELLED, "the sign-in was cancelled"));
+        }
+    };
 
-    let tokens: TokenResponse = post_token(&[
-        ("client_id", client.client_id.as_str()),
-        ("client_secret", client.client_secret.as_str()),
-        ("code", code.as_str()),
-        ("code_verifier", pkce.verifier.as_str()),
-        ("grant_type", "authorization_code"),
-        ("redirect_uri", redirect_uri.as_str()),
-    ])
+    let tokens = exchange_google_code_at(
+        &http()?,
+        TOKEN_URL,
+        client,
+        &code,
+        &pkce.verifier,
+        &redirect_uri,
+    )
     .await?;
+    let info = fetch_user_info(&http()?, USERINFO_URL, &tokens.access_token).await?;
+    google_sign_in_from(tokens, info)
+}
+
+/// Resolves once the sign-in is cancelled, or once its canceller is gone.
+async fn cancelled(cancel: &mut watch::Receiver<bool>) {
+    loop {
+        if *cancel.borrow_and_update() {
+            return;
+        }
+        if cancel.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Builds the Google sign-in from its token answer and profile. Gmail access
+/// (the `scope`) and a refresh token are both required.
+fn google_sign_in_from(tokens: TokenResponse, info: UserInfo) -> AppResult<GoogleSignIn> {
+    let granted = tokens.scope.as_deref().unwrap_or_default();
+    if !granted.split_whitespace().any(|scope| scope == GMAIL_SCOPE) {
+        return Err(AppError::sign_in(
+            sign_in::MISSING_SCOPE,
+            "Google did not grant Gmail access",
+        ));
+    }
     let refresh_token = tokens
         .refresh_token
         .clone()
         .ok_or_else(|| AppError::Auth("Google did not return a refresh token".into()))?;
-
-    let info = fetch_user_info(&http()?, USERINFO_URL, &tokens.access_token).await?;
-
     Ok(GoogleSignIn {
         email: info.email,
         name: info.name,
@@ -443,12 +490,50 @@ pub async fn sign_in(
 
 /// Exchanges a stored refresh token for a new access token.
 pub async fn refresh(client: &GoogleClient, refresh_token: &str) -> AppResult<AccessToken> {
-    let tokens: TokenResponse = post_token(&[
-        ("client_id", client.client_id.as_str()),
-        ("client_secret", client.client_secret.as_str()),
-        ("refresh_token", refresh_token),
-        ("grant_type", "refresh_token"),
-    ])
+    refresh_google_at(&http()?, TOKEN_URL, client, refresh_token).await
+}
+
+/// Exchanges the authorization code at Google's token endpoint (`url`).
+async fn exchange_google_code_at(
+    http: &reqwest::Client,
+    url: &str,
+    client: &GoogleClient,
+    code: &str,
+    verifier: &str,
+    redirect_uri: &str,
+) -> AppResult<TokenResponse> {
+    post_token_at(
+        http,
+        url,
+        &[
+            ("client_id", client.client_id.as_str()),
+            ("client_secret", client.client_secret.as_str()),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("grant_type", "authorization_code"),
+            ("redirect_uri", redirect_uri),
+        ],
+    )
+    .await
+}
+
+/// Exchanges a stored Google refresh token at `url` for a new access token.
+async fn refresh_google_at(
+    http: &reqwest::Client,
+    url: &str,
+    client: &GoogleClient,
+    refresh_token: &str,
+) -> AppResult<AccessToken> {
+    let tokens = post_token_at(
+        http,
+        url,
+        &[
+            ("client_id", client.client_id.as_str()),
+            ("client_secret", client.client_secret.as_str()),
+            ("refresh_token", refresh_token),
+            ("grant_type", "refresh_token"),
+        ],
+    )
     .await?;
     Ok(AccessToken::from_response(&tokens))
 }
@@ -458,6 +543,7 @@ pub async fn refresh(client: &GoogleClient, refresh_token: &str) -> AppResult<Ac
 pub async fn sign_in_microsoft(
     client: &MicrosoftClient,
     login_hint: Option<&str>,
+    cancel: &mut watch::Receiver<bool>,
     open_browser: impl FnOnce(&str) -> AppResult<()>,
 ) -> AppResult<MicrosoftSignIn> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -473,12 +559,17 @@ pub async fn sign_in_microsoft(
     );
     open_browser(&url)?;
 
-    let code = tokio::time::timeout(
-        SIGN_IN_TIMEOUT,
-        receive_code_for(&listener, &state, "Microsoft"),
-    )
-    .await
-    .map_err(|_| AppError::Auth("Microsoft sign-in timed out".into()))??;
+    let code = tokio::select! {
+        received = tokio::time::timeout(
+            SIGN_IN_TIMEOUT,
+            receive_code_for(&listener, &state, "Microsoft"),
+        ) => {
+            received.map_err(|_| AppError::Auth("Microsoft sign-in timed out".into()))??
+        }
+        _ = cancelled(cancel) => {
+            return Err(AppError::sign_in(sign_in::CANCELLED, "the sign-in was cancelled"));
+        }
+    };
 
     exchange_microsoft_code(
         &http()?,
@@ -564,10 +655,6 @@ async fn refresh_microsoft_at(
     })
 }
 
-async fn post_token(form: &[(&str, &str)]) -> AppResult<TokenResponse> {
-    post_token_at(&http()?, TOKEN_URL, form).await
-}
-
 /// Sends a request and reads the whole answer under the size cap. A redirect is
 /// never followed (the client has none), so a 3xx is just a failed status.
 async fn send_capped(
@@ -601,15 +688,30 @@ async fn post_token_at_for(
 ) -> AppResult<TokenResponse> {
     let (status, body) = send_capped(client.post(url).form(form)).await?;
     if !status.is_success() {
-        let reason = if String::from_utf8_lossy(&body).contains("invalid_grant") {
-            format!("{provider} sign-in expired; sign in again")
-        } else {
-            format!("token request failed ({status})")
-        };
-        return Err(AppError::Auth(reason));
+        return Err(token_failure(provider, status, &body));
     }
     serde_json::from_slice(&body)
         .map_err(|_| AppError::Auth(format!("{provider} sent an unreadable answer")))
+}
+
+/// What a refused token request means. A revoked or expired grant needs a new
+/// sign-in; a busy or throttling token endpoint is a network failure, which must
+/// not pause the account. Any other refusal (such as `invalid_client`) is Auth.
+fn token_failure(provider: &str, status: reqwest::StatusCode, body: &[u8]) -> AppError {
+    if String::from_utf8_lossy(body).contains("invalid_grant") {
+        return if provider == "Google" {
+            AppError::sign_in(sign_in::EXPIRED, "Google sign-in expired")
+        } else {
+            AppError::Auth(format!("{provider} sign-in expired; sign in again"))
+        };
+    }
+    if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return AppError::network(
+            NetCause::Other,
+            format!("{provider} token endpoint answered {status}"),
+        );
+    }
+    AppError::Auth(format!("token request failed ({status})"))
 }
 
 async fn fetch_user_info(
@@ -805,6 +907,7 @@ mod tests {
             expires_in: Some(3600),
             refresh_token: Some("1//refresh-x".into()),
             id_token: Some("hdr.id-token-x.sig".into()),
+            scope: None,
         };
         for out in [
             format!("{client:?}"),
@@ -940,10 +1043,8 @@ mod tests {
         let expired = http_reply("400 Bad Request", "", r#"{"error":"invalid_grant"}"#);
         let (base, _) = answer_with(expired).await;
         let err = post_token_at(&loopback(), &base, &[]).await.unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "Sign-in failed: Google sign-in expired; sign in again"
-        );
+        assert_eq!(err.to_string(), "Sign-in failed: Google sign-in expired");
+        assert_eq!(err.detail().as_deref(), Some("expired"));
 
         let (base, _) = answer_with(http_reply("200 OK", "", "not json")).await;
         let err = post_token_at(&loopback(), &base, &[]).await.unwrap_err();
@@ -1169,5 +1270,226 @@ mod tests {
             "Sign-in failed: Microsoft sign-in expired; sign in again"
         );
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn google_access_denied_is_its_own_sign_in_error() {
+        let err =
+            parse_redirect("GET /?error=access_denied&state=abc HTTP/1.1", "abc").unwrap_err();
+        assert_eq!(err.detail().as_deref(), Some("access_denied"));
+        assert!(err.is_auth());
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_google_sign_in_ends_as_cancelled() {
+        let client = GoogleClient {
+            client_id: "cid".into(),
+            client_secret: "csec".into(),
+        };
+        let (cancel, mut receiver) = watch::channel(false);
+        cancel.send(true).unwrap();
+        let err = match sign_in(&client, None, &mut receiver, |_| Ok(())).await {
+            Ok(_) => panic!("a cancelled sign-in must not succeed"),
+            Err(err) => err,
+        };
+        assert_eq!(err.detail().as_deref(), Some("cancelled"));
+    }
+
+    #[test]
+    fn a_google_sign_in_needs_gmail_access_and_keeps_its_refresh_token() {
+        let info = || UserInfo {
+            email: "ana@gmail.com".into(),
+            name: Some("Ana".into()),
+        };
+        let without: TokenResponse = serde_json::from_str(
+            r#"{"access_token":"at","refresh_token":"rt","scope":"openid email profile"}"#,
+        )
+        .unwrap();
+        let err = match google_sign_in_from(without, info()) {
+            Ok(_) => panic!("a sign-in without Gmail access must be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(err.detail().as_deref(), Some("missing_scope"));
+
+        let with: TokenResponse = serde_json::from_str(
+            r#"{"access_token":"at","expires_in":3600,"refresh_token":"rt","scope":"https://mail.google.com/ openid"}"#,
+        )
+        .unwrap();
+        let signed = google_sign_in_from(with, info()).expect("accepted");
+        assert_eq!(
+            (signed.email.as_str(), signed.refresh_token.as_str()),
+            ("ana@gmail.com", "rt")
+        );
+    }
+
+    #[tokio::test]
+    async fn token_endpoint_failures_are_classified_by_what_they_mean() {
+        let form = [("grant_type", "refresh_token")];
+        // A busy or throttling endpoint is not a dead account.
+        for status in ["503 Service Unavailable", "429 Too Many Requests"] {
+            let (base, _) = answer_with(http_reply(status, "", "{}")).await;
+            let err = post_token_at(&loopback(), &base, &form).await.unwrap_err();
+            assert_eq!(err.kind(), crate::error::ErrorKind::Network, "{status}");
+        }
+        // A revoked grant needs a new sign-in: a typed expiry.
+        let (base, _) = answer_with(http_reply(
+            "400 Bad Request",
+            "",
+            r#"{"error":"invalid_grant"}"#,
+        ))
+        .await;
+        let err = post_token_at(&loopback(), &base, &form).await.unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::Auth);
+        assert_eq!(err.detail().as_deref(), Some("expired"));
+        // A rejected client is a configuration problem: Auth, without a code.
+        let (base, _) = answer_with(http_reply(
+            "401 Unauthorized",
+            "",
+            r#"{"error":"invalid_client"}"#,
+        ))
+        .await;
+        let err = post_token_at(&loopback(), &base, &form).await.unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::Auth);
+        assert_eq!(err.detail(), None);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_wait_stops_when_the_sender_is_dropped_too() {
+        let (cancel, mut receiver) = watch::channel(false);
+        drop(cancel);
+        tokio::time::timeout(Duration::from_secs(5), cancelled(&mut receiver))
+            .await
+            .expect("a dropped canceller must end the wait");
+    }
+
+    #[test]
+    fn a_built_in_client_ignores_the_run_time_override() {
+        let built = choose_value(Some("built-in"), || {
+            panic!("the run-time variable was read")
+        });
+        assert_eq!(built.as_deref(), Some("built-in"));
+        let dev = choose_value(None, || Some("from-env".to_string()));
+        assert_eq!(dev.as_deref(), Some("from-env"));
+        assert_eq!(choose_value(Some("  "), || None), None);
+    }
+
+    /// The decoded form fields of a captured request body.
+    fn form_fields(raw: &str) -> std::collections::HashMap<String, String> {
+        let body = raw.split("\r\n\r\n").nth(1).unwrap_or_default();
+        url::form_urlencoded::parse(body.as_bytes())
+            .into_owned()
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn google_code_exchange_sends_exactly_the_documented_form_fields() {
+        use crate::test_support::fake_http::{Reply, serve_recording};
+
+        let body = r#"{"access_token":"at","expires_in":3600,"refresh_token":"rt","scope":"https://mail.google.com/ openid"}"#;
+        let (base, _, requests) = serve_recording(vec![(
+            "/token",
+            Reply::ok("application/json", body.as_bytes().to_vec()),
+        )])
+        .await;
+        let client = GoogleClient {
+            client_id: "cid".into(),
+            client_secret: "csec".into(),
+        };
+        let tokens = exchange_google_code_at(
+            &loopback(),
+            &format!("{base}/token"),
+            &client,
+            "the-code",
+            "the-verifier",
+            "http://127.0.0.1:5000",
+        )
+        .await
+        .unwrap();
+        assert_eq!(tokens.refresh_token.as_deref(), Some("rt"));
+
+        let raw = requests.lock().unwrap()[0].clone();
+        assert!(raw.starts_with("POST /token "), "{raw}");
+        let fields = form_fields(&raw);
+        assert_eq!(fields.len(), 6, "{fields:?}");
+        assert_eq!(fields["client_id"], "cid");
+        assert_eq!(fields["client_secret"], "csec");
+        assert_eq!(fields["code"], "the-code");
+        assert_eq!(fields["code_verifier"], "the-verifier");
+        // The redirect is exactly the one the consent URL carried: no trailing slash.
+        assert_eq!(fields["redirect_uri"], "http://127.0.0.1:5000");
+        assert_eq!(fields["grant_type"], "authorization_code");
+    }
+
+    #[tokio::test]
+    async fn google_refresh_sends_exactly_the_documented_form_fields() {
+        use crate::test_support::fake_http::{Reply, serve_recording};
+
+        let body = r#"{"access_token":"at2","expires_in":3600}"#;
+        let (base, _, requests) = serve_recording(vec![(
+            "/token",
+            Reply::ok("application/json", body.as_bytes().to_vec()),
+        )])
+        .await;
+        let client = GoogleClient {
+            client_id: "cid".into(),
+            client_secret: "csec".into(),
+        };
+        let access = refresh_google_at(
+            &loopback(),
+            &format!("{base}/token"),
+            &client,
+            "the-refresh",
+        )
+        .await
+        .unwrap();
+        assert_eq!(access.token, "at2");
+
+        let fields = form_fields(&requests.lock().unwrap()[0]);
+        assert_eq!(fields.len(), 4, "{fields:?}");
+        assert_eq!(fields["client_id"], "cid");
+        assert_eq!(fields["client_secret"], "csec");
+        assert_eq!(fields["refresh_token"], "the-refresh");
+        assert_eq!(fields["grant_type"], "refresh_token");
+    }
+
+    #[tokio::test]
+    async fn a_google_answer_without_a_refresh_token_is_a_typed_error() {
+        use crate::test_support::fake_http::{Reply, serve};
+
+        // Google omits refresh_token when consent was not re-granted. No sign-in
+        // is returned, so the caller has nothing to store.
+        let body = r#"{"access_token":"at","expires_in":3600,"scope":"https://mail.google.com/"}"#;
+        let (base, _) = serve(vec![(
+            "/token",
+            Reply::ok("application/json", body.as_bytes().to_vec()),
+        )])
+        .await;
+        let client = GoogleClient {
+            client_id: "cid".into(),
+            client_secret: "csec".into(),
+        };
+        let tokens = exchange_google_code_at(
+            &loopback(),
+            &format!("{base}/token"),
+            &client,
+            "c",
+            "v",
+            "http://127.0.0.1:1",
+        )
+        .await
+        .unwrap();
+        let info = UserInfo {
+            email: "ana@gmail.com".into(),
+            name: None,
+        };
+        let err = match google_sign_in_from(tokens, info) {
+            Ok(_) => panic!("a sign-in without a refresh token must be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(err.kind(), crate::error::ErrorKind::Auth);
+        assert_eq!(
+            err.to_string(),
+            "Sign-in failed: Google did not return a refresh token"
+        );
     }
 }

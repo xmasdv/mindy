@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editErrors, formFromAccount, hostChanged, inOrder, needsConnectionTest, needsSmtpTest, passwordRequired, providerLine, toUpdate } from "./accounts-settings";
+import { editErrors, formFromAccount, hostChanged, inOrder, needsConnectionTest, needsSmtpTest, passwordRequired, providerLine, showsSignInAgain, toUpdate } from "./accounts-settings";
 import { setLocale } from "./locale.svelte";
 import { dropIds, reorderedIds } from "./rules";
 import type { Account } from "./types";
@@ -13,6 +13,19 @@ const account = (id: string, over: Partial<Account> = {}): Account => ({
   smtp: { host: "smtp.example.com", port: 465, security: "tls" },
   auth: "password",
   ...over,
+});
+
+describe("sign in again", () => {
+  it("is offered only for a paused OAuth account", () => {
+    const google = account("g1", { auth: "google-oauth" });
+    const microsoft = account("m1", { auth: "microsoft-oauth" });
+    const password = account("p1");
+    expect(showsSignInAgain(google, ["g1"])).toBe(true);
+    expect(showsSignInAgain(microsoft, ["m1"])).toBe(true);
+    expect(showsSignInAgain(google, [])).toBe(false);
+    expect(showsSignInAgain(password, ["p1"])).toBe(false);
+    expect(showsSignInAgain(google, ["other"])).toBe(false);
+  });
 });
 
 describe("account edit form", () => {
