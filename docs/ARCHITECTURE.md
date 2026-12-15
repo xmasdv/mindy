@@ -337,10 +337,11 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 `contacts/` (2.0, storage only; no IPC yet) keeps the address book under `<app data>/contacts/`:
 
 - `book.bin`: one sealed file (magic `MDCT1`, AAD `contacts/book`, key entry `contacts-key`) holding contacts, groups and the recipient frequency counter (`BookFile`, `version` 1).
-- `photos/<contact id>.bin`: one sealed file per photo (magic `MDCP1`, AAD `contacts/photo/<id>`, same key), holding the re-encoded `data:` URI produced by the signature-image pipeline (64 KiB cap).
+- `photos/<contact id>.bin`: one sealed file per photo (magic `MDCP1`, AAD `contacts/photo/<id>`, same key), holding a `data:image/jpeg` URI. Every photo is decoded and re-encoded as a fresh JPEG (fit to 256 px, flattened onto white, quality 82 with fallbacks for noisy images), so EXIF, GPS and text chunks never reach disk; the output is capped at 64 KiB. Accepted input: PNG, JPEG, GIF (first frame), WebP; SVG is refused.
 - The book key uses `KeyPolicy::CreateOnlyIfAbsent`: an entry that exists but cannot be decoded is an error and is never overwritten. The header index keeps `ReplaceUnreadable`.
 - A book that does not open is `AppError::Unreadable` (kind `storage`, detail `unreadable`). Every write refuses while it is unreadable; only `ContactStore::erase_all` removes it, on explicit user request.
-- Every mutation is one locked read-modify-write; a failed change writes nothing.
+- Every mutation is one locked read-modify-write; a failed change writes nothing. A save prepares its photo before the lock, and touches the photo file only after the book is written.
+- Ids are canonical lowercase UUIDs (safe as file names). Notes keep line breaks; every other field is single-line.
 
 ## State and session model
 

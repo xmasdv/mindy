@@ -36,6 +36,13 @@ pub enum PhotoChange {
     Replace(Vec<u8>),
 }
 
+/// A save's photo step, resolved before the book is written.
+enum PhotoStep {
+    Keep,
+    Remove,
+    Write(String),
+}
+
 pub struct ContactStore {
     dir: PathBuf,
     key: Arc<KeychainKey>,
@@ -80,24 +87,22 @@ impl ContactStore {
             contact.uid = model::new_id();
         }
         contact.updated = Utc::now();
-        self.mutate(|book| {
+        // The photo is prepared before anything changes: a refused photo writes nothing.
+        let step = match change {
+            PhotoChange::Keep => PhotoStep::Keep,
+            PhotoChange::Remove => PhotoStep::Remove,
+            PhotoChange::Replace(bytes) => PhotoStep::Write(photo::prepare_contact_photo(&bytes)?),
+        };
+        let saved = self.mutate(|book| {
             let position = book.contacts.iter().position(|c| c.id == contact.id);
             if position.is_none() && book.contacts.len() >= MAX_CONTACTS {
                 return Err(AppError::TooLarge("the address book is full".into()));
             }
-            contact.has_photo = match &change {
-                PhotoChange::Keep => position.is_some_and(|i| book.contacts[i].has_photo),
-                PhotoChange::Remove => false,
-                PhotoChange::Replace(_) => true,
+            contact.has_photo = match &step {
+                PhotoStep::Keep => position.is_some_and(|i| book.contacts[i].has_photo),
+                PhotoStep::Remove => false,
+                PhotoStep::Write(_) => true,
             };
-            match change {
-                PhotoChange::Keep => {}
-                PhotoChange::Remove => self.photo_file(&contact.id).erase()?,
-                PhotoChange::Replace(bytes) => {
-                    let uri = photo::prepare_contact_photo(&bytes)?;
-                    self.photo_file(&contact.id).write(uri.as_bytes())?;
-                }
-            }
             set_membership(book, &contact.id, &contact.groups)?;
             match position {
                 Some(i) => book.contacts[i] = contact.clone(),
@@ -105,7 +110,14 @@ impl ContactStore {
             }
             relink(book);
             Ok(contact)
-        })
+        })?;
+        // The file step runs only once the book is written.
+        match step {
+            PhotoStep::Keep => {}
+            PhotoStep::Remove => self.photo_file(&saved.id).erase()?,
+            PhotoStep::Write(uri) => self.photo_file(&saved.id).write(uri.as_bytes())?,
+        }
+        Ok(saved)
     }
 
     /// Removes contacts, their photos and their group memberships. Unknown ids are ignored.
@@ -166,10 +178,11 @@ impl ContactStore {
     /// times it appears in To, Cc and Bcc.
     pub fn record_sent(&self, addresses: &[String]) -> AppResult<()> {
         let now = Utc::now();
+        // Only plain addresses are counted: lowercased, at most 254 characters.
         let keys: BTreeSet<String> = addresses
             .iter()
             .map(|a| a.trim().to_lowercase())
-            .filter(|a| !a.is_empty())
+            .filter(|a| model::valid_email(a))
             .collect();
         if keys.is_empty() {
             return Ok(());
@@ -533,5 +546,154 @@ mod tests {
         assert_eq!(book.contacts.len(), 1);
         store.delete_group(&team.id).unwrap();
         assert!(find(&store.load().unwrap(), &bo.id).groups.is_empty());
+    }
+
+    fn photo_path(dir: &TempDir, id: &str) -> PathBuf {
+        dir.0
+            .join("contacts")
+            .join(PHOTO_DIR)
+            .join(format!("{id}.bin"))
+    }
+
+    #[test]
+    fn a_refused_save_with_a_photo_change_writes_nothing() {
+        let dir = TempDir::new();
+        let store = ContactStore::new(&dir.0, secrets());
+        let ana = store
+            .save_contact(
+                person("Ana", "ana@example.com"),
+                PhotoChange::Replace(png()),
+            )
+            .unwrap();
+        let book_before = std::fs::read(book_path(&dir)).unwrap();
+        let photo_before = std::fs::read(photo_path(&dir, &ana.id)).unwrap();
+        let mut edited = ana.clone();
+        edited.groups = vec![model::new_id()];
+        assert!(
+            store
+                .save_contact(edited.clone(), PhotoChange::Remove)
+                .is_err()
+        );
+        assert!(
+            store
+                .save_contact(edited.clone(), PhotoChange::Replace(png()))
+                .is_err()
+        );
+        assert!(store.save_contact(edited, PhotoChange::Keep).is_err());
+        assert_eq!(std::fs::read(book_path(&dir)).unwrap(), book_before);
+        assert_eq!(
+            std::fs::read(photo_path(&dir, &ana.id)).unwrap(),
+            photo_before
+        );
+        assert!(store.photo(&ana.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_new_contact_with_an_unknown_group_adds_no_photo_file() {
+        let dir = TempDir::new();
+        let store = ContactStore::new(&dir.0, secrets());
+        store
+            .save_contact(
+                person("Ana", "ana@example.com"),
+                PhotoChange::Replace(png()),
+            )
+            .unwrap();
+        let mut bo = person("Bo", "bo@example.com");
+        bo.id = model::new_id();
+        bo.groups = vec![model::new_id()];
+        assert!(store.save_contact(bo, PhotoChange::Replace(png())).is_err());
+        let photos = std::fs::read_dir(dir.0.join("contacts").join(PHOTO_DIR)).unwrap();
+        assert_eq!(photos.count(), 1);
+        assert_eq!(store.load().unwrap().contacts.len(), 1);
+    }
+
+    #[test]
+    fn unknown_group_refusals_write_nothing() {
+        let dir = TempDir::new();
+        let store = ContactStore::new(&dir.0, secrets());
+        let ana = store
+            .save_contact(person("Ana", "ana@example.com"), PhotoChange::Keep)
+            .unwrap();
+        let before = std::fs::read(book_path(&dir)).unwrap();
+        let ghost = Group {
+            id: String::new(),
+            name: "Ghosts".into(),
+            members: vec![ana.id.clone(), model::new_id()],
+        };
+        assert!(store.save_group(ghost).is_err());
+        let mut edited = ana.clone();
+        edited.groups = vec![model::new_id()];
+        assert!(store.save_contact(edited, PhotoChange::Keep).is_err());
+        assert_eq!(std::fs::read(book_path(&dir)).unwrap(), before);
+    }
+
+    #[test]
+    fn a_book_from_a_newer_layout_is_unreadable() {
+        let dir = TempDir::new();
+        let s = secrets();
+        let store = ContactStore::new(&dir.0, s.clone());
+        store
+            .save_contact(person("Ana", "ana@example.com"), PhotoChange::Keep)
+            .unwrap();
+        let key = Arc::new(KeychainKey::with_policy(
+            s.clone(),
+            KEY_ENTRY,
+            KeyPolicy::CreateOnlyIfAbsent,
+        ));
+        SealedStore::new(book_path(&dir), BOOK_MAGIC, BOOK_AAD, key)
+            .write(br#"{"version":2,"contacts":[],"groups":[],"frequency":{}}"#)
+            .unwrap();
+        let err = store.load().unwrap_err();
+        assert_eq!(err.detail().as_deref(), Some("unreadable"));
+        assert!(store.record_sent(&["ana@example.com".to_string()]).is_err());
+    }
+
+    #[test]
+    fn notes_keep_line_breaks_and_refuse_nul() {
+        let dir = TempDir::new();
+        let store = ContactStore::new(&dir.0, secrets());
+        let mut ana = person("Ana", "ana@example.com");
+        ana.notes = Some("Line one\r\nLine two\r\tindented\n".into());
+        let saved = store.save_contact(ana.clone(), PhotoChange::Keep).unwrap();
+        assert_eq!(
+            find(&store.load().unwrap(), &saved.id).notes.as_deref(),
+            Some("Line one\nLine two\n\tindented")
+        );
+        ana.id = saved.id.clone();
+        ana.notes = Some("bad\u{0}note".into());
+        assert!(store.save_contact(ana, PhotoChange::Keep).is_err());
+    }
+
+    #[test]
+    fn uid_etag_and_source_strings_are_capped() {
+        let dir = TempDir::new();
+        let store = ContactStore::new(&dir.0, secrets());
+        let mut long_uid = person("Ana", "ana@example.com");
+        long_uid.uid = "u".repeat(255);
+        assert!(store.save_contact(long_uid, PhotoChange::Keep).is_err());
+        let mut long_etag = person("Ana", "ana@example.com");
+        long_etag.etag = Some("e".repeat(300));
+        assert!(store.save_contact(long_etag, PhotoChange::Keep).is_err());
+        let mut bad_source = person("Ana", "ana@example.com");
+        bad_source.source = model::ContactSource::Online {
+            source_id: "line\nbreak".into(),
+        };
+        assert!(store.save_contact(bad_source, PhotoChange::Keep).is_err());
+        assert!(!book_path(&dir).exists());
+    }
+
+    #[test]
+    fn record_sent_counts_only_plain_addresses() {
+        let dir = TempDir::new();
+        let store = ContactStore::new(&dir.0, secrets());
+        let junk = [
+            "not an address".to_string(),
+            format!("{}@example.com", "a".repeat(300)),
+            "Ana@Example.com".to_string(),
+        ];
+        store.record_sent(&junk).unwrap();
+        let book = store.load().unwrap();
+        assert_eq!(book.frequency.len(), 1);
+        assert_eq!(book.frequency["ana@example.com"].sent, 1);
     }
 }

@@ -23,7 +23,8 @@ const EMAIL_CHARS: usize = 254;
 const GROUP_NAME_CHARS: usize = 80;
 const LIST_MAX: usize = 20;
 const GROUPS_PER_CONTACT: usize = 50;
-const ID_CHARS: usize = 64;
+/// Longest uid, etag, import format, source id and address kept.
+const FIELD_CHARS: usize = 254;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -132,11 +133,9 @@ pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-/// Ids are UUIDs from this module. Checking them keeps them safe as file names.
+/// Ids are canonical lowercase hyphenated UUIDs. That form is safe as a file name.
 pub fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= ID_CHARS
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    id.len() == 36 && id == id.to_ascii_lowercase() && uuid::Uuid::parse_str(id).is_ok()
 }
 
 /// Trims a single-line field and refuses control characters (CR and LF included).
@@ -149,6 +148,28 @@ fn line(field: &str, text: &str, max: usize) -> AppResult<String> {
         return Err(refused(format!("{field} contains a control character")));
     }
     Ok(text.to_string())
+}
+
+/// Notes are plain text: CRLF and CR become LF, and line breaks and tabs are
+/// kept. Any other control character (NUL included) is refused.
+fn opt_notes(value: Option<String>) -> AppResult<Option<String>> {
+    let Some(text) = value else {
+        return Ok(None);
+    };
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = text.trim();
+    if text.chars().count() > NOTES_CHARS {
+        return Err(refused(format!(
+            "notes are longer than {NOTES_CHARS} characters"
+        )));
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err(refused("notes contain a control character"));
+    }
+    Ok(Some(text.to_string()).filter(|t| !t.is_empty()))
 }
 
 fn opt_line(field: &str, value: Option<String>, max: usize) -> AppResult<Option<String>> {
@@ -221,7 +242,18 @@ pub fn validate(mut contact: Contact) -> AppResult<Contact> {
     contact.family = opt_line("family name", contact.family, NAME_CHARS)?;
     contact.org = opt_line("organisation", contact.org, NAME_CHARS)?;
     contact.title = opt_line("title", contact.title, NAME_CHARS)?;
-    contact.notes = opt_line("notes", contact.notes, NOTES_CHARS)?;
+    contact.notes = opt_notes(contact.notes)?;
+    contact.uid = line("uid", &contact.uid, FIELD_CHARS)?;
+    contact.etag = opt_line("etag", contact.etag, FIELD_CHARS)?;
+    contact.source = match contact.source {
+        ContactSource::Imported { format } => ContactSource::Imported {
+            format: line("import format", &format, FIELD_CHARS)?,
+        },
+        ContactSource::Online { source_id } => ContactSource::Online {
+            source_id: line("source id", &source_id, FIELD_CHARS)?,
+        },
+        ContactSource::Local => ContactSource::Local,
+    };
     if contact.groups.len() > GROUPS_PER_CONTACT {
         return Err(refused("a contact is in at most 50 groups"));
     }
@@ -262,23 +294,26 @@ mod tests {
     }
 
     #[test]
-    fn ids_must_be_uuid_like() {
+    fn ids_must_be_canonical_lowercase_uuids() {
         assert!(valid_id(&new_id()));
+        assert!(!valid_id(&new_id().to_uppercase()));
+        assert!(!valid_id(&format!("{{{}}}", new_id())));
+        assert!(!valid_id("a1"));
         assert!(!valid_id("../book"));
         assert!(!valid_id(""));
-        assert!(!valid_id(&"a".repeat(65)));
     }
 
     #[test]
     fn group_members_are_deduplicated_and_checked() {
+        let (a, b) = (new_id(), new_id());
         let group = Group {
             id: String::new(),
             name: " Team ".into(),
-            members: vec!["a1".into(), "a1".into(), "b2".into()],
+            members: vec![a.clone(), a.clone(), b.clone()],
         };
         let ok = validate_group(group).unwrap();
         assert_eq!(ok.name, "Team");
-        assert_eq!(ok.members, vec!["a1".to_string(), "b2".to_string()]);
+        assert_eq!(ok.members, vec![a, b]);
         let bad = Group {
             id: String::new(),
             name: "Team".into(),
