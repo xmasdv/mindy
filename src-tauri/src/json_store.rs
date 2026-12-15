@@ -221,7 +221,10 @@ mod tests {
         assert_eq!(std::fs::read(dir.0.join(&kept[0])).unwrap(), b"{not json");
         // A later write starts from the default and does not touch the kept copy.
         store
-            .update(|data| Ok(data.names.push("new".into())))
+            .update(|data| {
+                data.names.push("new".into());
+                Ok(())
+            })
             .unwrap();
         assert_eq!(std::fs::read(dir.0.join(&kept[0])).unwrap(), b"{not json");
     }
@@ -234,7 +237,14 @@ mod tests {
         let store = store(&dir);
         let err = store.read().unwrap_err();
         assert!(err.to_string().contains("newer version of Mindy"));
-        assert!(store.update(|data| Ok(data.names.clear())).is_err());
+        assert!(
+            store
+                .update(|data| {
+                    data.names.clear();
+                    Ok(())
+                })
+                .is_err()
+        );
         assert_eq!(
             std::fs::read_to_string(dir.0.join("sample.json")).unwrap(),
             raw
