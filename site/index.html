@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mindy — a fast, private desktop email client</title>
+  <meta name="description" content="Mindy is an open-source (MIT) desktop email client for people with several accounts. Your mail stays on your mail server; nothing is sent to us.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Mindy</h1>
+    <p class="lead">A fast, private, always-online desktop email client for people who juggle several accounts.</p>
+    <nav>
+      <a class="button" href="https://github.com/xmasdv/mindy/releases/latest">Download</a>
+      <a href="https://github.com/xmasdv/mindy">Source code</a>
+      <a href="https://github.com/xmasdv/mindy/blob/main/docs/USER_GUIDE.md">User guide</a>
+      <a href="privacy.html">Privacy policy</a>
+    </nav>
+  </header>
+
+  <div class="card">
+    <h2>What Mindy is</h2>
+    <p>Mindy is a desktop application for Windows, macOS and Linux that reads and sends email for your own accounts over the standard IMAP and SMTP protocols. It works with any provider: Gmail, Outlook.com, iCloud, Yahoo, Fastmail or your own server.</p>
+    <p>It is free and open source under the MIT License. Anyone can read, build and audit its code.</p>
+  </div>
+
+  <div class="card">
+    <h2>Your mail stays on your server</h2>
+    <ul>
+      <li>Mindy connects directly from your computer to your mail provider. There is no Mindy server in between, and the developers never receive your mail, your contacts or your credentials.</li>
+      <li>Message bodies and attachments are kept in memory while you read them and are gone when you quit. Nothing is uploaded anywhere.</li>
+      <li>Passwords and sign-in tokens are stored in your operating system's credential store.</li>
+      <li>No telemetry, no analytics, no ads, no tracking.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Sign in with Google</h2>
+    <p>For Gmail accounts, Mindy can use Google sign-in (OAuth 2.0) instead of an app password. Mindy asks Google for permission to access your Gmail account over IMAP and SMTP so that it can show, organize and send your mail. The permission is used only on your own computer, for the features you use. See the <a href="privacy.html">privacy policy</a> for details, including how Mindy complies with the Google API Services User Data Policy.</p>
+  </div>
+
+  <footer>
+    Mindy is an open-source project maintained on <a href="https://github.com/xmasdv/mindy">GitHub</a>. Questions or problems: <a href="https://github.com/xmasdv/mindy/issues">open an issue</a>.
+  </footer>
+</main>
+</body>
+</html>
