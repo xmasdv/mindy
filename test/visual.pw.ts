@@ -654,46 +654,64 @@ test.describe("pane edges, minimum width layout, and dialog scroll", () => {
     }
   });
 
-  test("AddAccountDialog with Server settings expanded at 900x560 keeps footer buttons visible and clickable", async ({ page }) => {
+  test("AddAccountDialog standalone from Settings and Otra cuenta server settings at 900x560 and 1280x800 keep footer visible", async ({ page }) => {
     const aire = THEMES.find((t) => t.name === "aire")!;
-    await page.setViewportSize({ width: 900, height: 560 });
-    await bootMindy(page, aire);
+    for (const vp of [{ width: 900, height: 560 }, { width: 1280, height: 800 }]) {
+      await page.setViewportSize(vp);
+      await bootMindy(page, aire);
 
-    await page.getByRole("button", { name: "Settings" }).click();
-    await page.locator("#settings-tab-accounts").click();
-    await page.getByRole("button", { name: "Add account" }).click();
-    const dialog = page.getByRole("dialog", { name: "Add account" });
-    await expect(dialog).toBeVisible();
+      await page.getByRole("button", { name: "Settings" }).click();
+      const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+      await settingsDialog.locator("#settings-tab-accounts").click();
+      await settingsDialog.getByRole("button", { name: "Add account" }).click();
 
-    await dialog.locator("details.advanced summary").click();
-    await expect(dialog.locator("details.advanced")).toHaveAttribute("open", "");
+      // Standalone: Settings closed, only one dialog open.
+      await expect(page.locator("dialog")).toHaveCount(1);
+      const dialog = page.getByRole("dialog", { name: "Which email do you want to add?" });
+      await expect(dialog).toBeVisible();
 
-    const cancelBtn = dialog.getByRole("button", { name: "Cancel" });
-    const addBtn = dialog.getByRole("button", { name: "Add account" });
-    await expect(cancelBtn).toBeVisible();
-    await expect(addBtn).toBeVisible();
+      await dialog.getByRole("button", { name: /Other account/i }).click();
+      const otherDialog = page.getByRole("dialog", { name: "Other account" });
+      await expect(otherDialog).toBeVisible();
 
-    const bounds = await dialog.evaluate((el) => {
-      const d = el.getBoundingClientRect();
-      const footer = el.querySelector("footer")!.getBoundingClientRect();
-      return { d, footer, vh: window.innerHeight };
-    });
-    expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.d.bottom + 0.5);
-    expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.vh);
+      const emailInput = otherDialog.getByLabel("Email");
+      await emailInput.fill("ada@fastmail.com");
+      await expect(otherDialog.getByText("Settings automatically detected for fastmail.com")).toBeVisible();
 
-    await cancelBtn.click();
-    await expect(dialog).toHaveCount(0);
+      await otherDialog.locator("details.compact-details summary").last().click();
+      await expect(otherDialog.locator("details.compact-details").last()).toHaveAttribute("open", "");
+
+      const cancelBtn = otherDialog.getByRole("button", { name: "Cancel" });
+      const addBtn = otherDialog.getByRole("button", { name: "Add account" });
+      await expect(cancelBtn).toBeVisible();
+      await expect(addBtn).toBeVisible();
+
+      const bounds = await otherDialog.evaluate((el) => {
+        const d = el.getBoundingClientRect();
+        const footer = el.querySelector("footer")!.getBoundingClientRect();
+        return { d, footer, vh: window.innerHeight };
+      });
+      expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.d.bottom + 0.5);
+      expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.vh);
+
+      await cancelBtn.click();
+      await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+      await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Close" }).click();
+    }
   });
 
-  test("AddAccountDialog Google (no password) chip and explainer at 900x560 in en and es-419", async ({ page }) => {
+  test("AddAccountDialog step 1 to Gmail and disclosure at 900x560 and 1280x800 in en and es-419", async ({ page }) => {
     const aire = THEMES.find((t) => t.name === "aire")!;
     const cases = [
       {
         locale: "en" as const,
         settings: "Settings",
         addAccount: "Add account",
-        chip: "Google (no password)",
-        heading: "Sign in with your Google account, no password",
+        step1Title: "Which email do you want to add?",
+        gmailSub: "With your Google account",
+        gmailTitle: "Connect Gmail",
+        whyBtn: "Why?",
+        hideBtn: "Hide",
         copyBtn: "Copy question for my AI",
         githubBtn: "View code on GitHub",
         continueBtn: "Continue with Google",
@@ -703,8 +721,11 @@ test.describe("pane edges, minimum width layout, and dialog scroll", () => {
         locale: "es-419" as const,
         settings: "Configuración",
         addAccount: "Agregar cuenta",
-        chip: "Google (sin contraseña)",
-        heading: "Entrar con tu cuenta de Google, sin contraseña",
+        step1Title: "¿Qué correo quieres agregar?",
+        gmailSub: "Con tu cuenta de Google",
+        gmailTitle: "Conectar Gmail",
+        whyBtn: "¿Por qué?",
+        hideBtn: "Ocultar",
         copyBtn: "Copiar pregunta para mi IA",
         githubBtn: "Ver el código en GitHub",
         continueBtn: "Continuar con Google",
@@ -713,36 +734,42 @@ test.describe("pane edges, minimum width layout, and dialog scroll", () => {
     ];
 
     for (const c of cases) {
-      await page.setViewportSize({ width: 900, height: 560 });
-      await bootMindy(page, aire, true, c.locale);
+      for (const vp of [{ width: 900, height: 560 }, { width: 1280, height: 800 }]) {
+        await page.setViewportSize(vp);
+        await bootMindy(page, aire, true, c.locale);
 
-      await page.getByRole("button", { name: c.settings }).click();
-      await page.locator("#settings-tab-accounts").click();
-      await page.getByRole("button", { name: c.addAccount }).click();
-      const dialog = page.getByRole("dialog", { name: c.addAccount });
-      await expect(dialog).toBeVisible();
+        await page.getByRole("button", { name: c.settings }).click();
+        const settingsDialog = page.getByRole("dialog", { name: c.settings });
+        await settingsDialog.locator("#settings-tab-accounts").click();
+        await settingsDialog.getByRole("button", { name: c.addAccount }).click();
 
-      const chip = dialog.getByRole("radio", { name: c.chip });
-      await expect(chip).toBeVisible();
-      await chip.click();
-      await expect(chip).toHaveAttribute("aria-checked", "true");
+        const step1 = page.getByRole("dialog", { name: c.step1Title });
+        await expect(step1).toBeVisible();
+        await expect(step1.getByText(c.gmailSub)).toBeVisible();
+        await step1.getByRole("button", { name: /Gmail/i }).click();
 
-      await expect(dialog.getByRole("heading", { name: c.heading })).toBeVisible();
-      await expect(dialog.getByRole("button", { name: c.copyBtn })).toBeVisible();
-      await expect(dialog.getByRole("button", { name: c.githubBtn })).toBeVisible();
+        const gmailDialog = page.getByRole("dialog", { name: c.gmailTitle });
+        await expect(gmailDialog).toBeVisible();
+        await expect(gmailDialog.getByRole("button", { name: c.continueBtn })).toBeVisible();
 
-      const continueBtn = dialog.getByRole("button", { name: c.continueBtn });
-      await expect(continueBtn).toBeVisible();
-      const bounds = await dialog.evaluate((el) => {
-        const d = el.getBoundingClientRect();
-        const footer = el.querySelector("footer")!.getBoundingClientRect();
-        return { d, footer, vh: window.innerHeight };
-      });
-      expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.d.bottom + 0.5);
-      expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.vh);
+        const why = gmailDialog.getByRole("button", { name: c.whyBtn });
+        await expect(why).toHaveAttribute("aria-expanded", "false");
+        await why.click();
+        await expect(gmailDialog.getByRole("button", { name: c.hideBtn })).toHaveAttribute("aria-expanded", "true");
+        await expect(gmailDialog.getByRole("button", { name: c.copyBtn })).toBeVisible();
+        await expect(gmailDialog.getByRole("button", { name: c.githubBtn })).toBeVisible();
 
-      await dialog.getByRole("button", { name: c.cancelBtn }).click();
-      await expect(dialog).toHaveCount(0);
+        const bounds = await gmailDialog.evaluate((el) => {
+          const d = el.getBoundingClientRect();
+          const footer = el.querySelector("footer")!.getBoundingClientRect();
+          return { d, footer, vh: window.innerHeight };
+        });
+        expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.d.bottom + 0.5);
+        expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.vh);
+
+        await gmailDialog.getByRole("button", { name: c.cancelBtn }).click();
+        await expect(page.getByRole("dialog", { name: c.settings })).toBeVisible();
+      }
     }
   });
 });

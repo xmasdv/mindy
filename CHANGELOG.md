@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- **Plain-language Google and Microsoft sign-in in Add account:** replaced the top sign-in buttons and divider with **Google (no password)** and **Outlook / Hotmail (no password)** provider chips. Selecting **Google (no password)** explains in plain, non-technical terms how browser sign-in works, what mail permissions Mindy requests, why the temporary unverified-app notice appears while Google's review is in progress, links to the privacy policy and GitHub repository, and offers a **Copy question for my AI** button.
+- **Redesigned Add account flow:** rebuilt **Add account** as a standalone two-step modal (never stacked over Settings; cancelling when opened from Settings → Accounts returns to Settings). Step 1 presents 5 provider tiles (**Gmail**, **Outlook / Hotmail**, **iCloud**, **Yahoo**, and **Other account**). Step 2 shows only what that provider needs: browser sign-in with a **Why?** disclosure for Gmail's temporary unverified-app notice (3-step walkthrough, full-access reason, server-free privacy note, **Copy question for my AI**, **View code on GitHub**, and an app-password fallback), **Continue with Microsoft** for Outlook/Hotmail, email + app password with **How do I get an app password?** disclosure and optional display name for iCloud/Yahoo, and automatic server detection (with **Advanced options** / **Server settings** expanded only when needed) for **Other account**, plus dedicated waiting, error, and **Account added!** states.
 
 ## [1.3.2] - 2026-12-15
 

@@ -267,7 +267,10 @@
 {/if}
 
 {#if mail.ui.addAccountOpen}
-  <AddAccountDialog onclose={() => mail.ui.closeAddAccount()} />
+  <AddAccountDialog onclose={(added) => {
+    const returnToSettings = mail.ui.closeAddAccount() && !added;
+    if (returnToSettings) ui.settingsOpen = true;
+  }} />
 {/if}
 
 {#if ui.settingsOpen}
