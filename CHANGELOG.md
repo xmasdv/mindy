@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-15
+
+### Added
+
+- **Sign in again** for Google and Microsoft accounts whose sign-in expired or was revoked: Settings → Accounts and the message list offer **Sign in again**, which keeps the account's rules, signatures, identities and local index (before, the only fix was removing and re-adding the account).
+- **Cancel** while Mindy waits for a Google or Microsoft sign-in in the browser; closing the dialog cancels too.
+
+### Changed
+
+- **Clear sign-in errors:** an expired sign-in, a cancelled or not-yet-allowed Google account, a missing Gmail permission and signing in with a different account each have their own message instead of "Check your credentials". A Google outage no longer pauses the account.
+- Official builds use their built-in sign-in client; environment variables can no longer replace it.
+
 ### Fixed
 
 - **Window opens where you left it:** main window position, size, and maximized state are saved to `window-placement.json` and restored safely against current monitor work areas (falling back to centered on the primary monitor when a display is disconnected or off-screen).
