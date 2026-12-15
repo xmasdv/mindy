@@ -87,6 +87,8 @@ pub fn parse(text: &str) -> AppResult<Parsed> {
     if text.len() > MAX_INPUT_BYTES {
         return Err(too_large("the vCard file is over 20 MB"));
     }
+    // Windows exports often start with a byte order mark.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut parsed = Parsed::default();
     let mut open: Option<Card> = None;
     let mut cards_seen = 0usize;
@@ -177,13 +179,13 @@ impl Card {
         }
         let value = property.value.as_str();
         match property.name.as_str() {
-            "FN" => keep(&mut self.full_name, text_value(value)),
+            "FN" => keep(&mut self.full_name, line_value(value)),
             "N" => {
                 keep(&mut self.family, component(value, ';', 0));
                 keep(&mut self.given, component(value, ';', 1));
             }
             "ORG" => keep(&mut self.org, component(value, ';', 0)),
-            "TITLE" => keep(&mut self.title, text_value(value)),
+            "TITLE" => keep(&mut self.title, line_value(value)),
             "NOTE" => self.notes.extend(text_value(value)),
             "UID" => keep(&mut self.uid, text_value(value)),
             "EMAIL" => match text_value(value) {
@@ -542,7 +544,19 @@ fn text_value(value: &str) -> Option<String> {
 fn component(value: &str, separator: char, index: usize) -> Option<String> {
     split_escaped(value, separator)
         .get(index)
-        .and_then(|part| text_value(part))
+        .and_then(|part| line_value(part))
+}
+
+/// [`text_value`] for a single-line field (FN, N, ORG, TITLE): escaped line
+/// breaks and tabs become spaces instead of making the card invalid.
+fn line_value(value: &str) -> Option<String> {
+    text_value(value).map(|v| {
+        v.split(['\n', '\r', '\t'])
+            .filter(|part| !part.trim().is_empty())
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
 }
 
 fn too_large(message: &str) -> AppError {
@@ -564,6 +578,9 @@ fn write_card(out: &mut String, card: &WriteCard<'_>, version: Version) {
         let family = escape(contact.family.as_deref().unwrap_or_default());
         let given = escape(contact.given.as_deref().unwrap_or_default());
         push_line(out, &format!("N:{family};{given};;;"));
+    } else if version == Version::V30 {
+        // vCard 3.0 requires N.
+        push_line(out, "N:;;;;");
     }
     if let Some(org) = &contact.org {
         push_line(out, &format!("ORG:{}", escape(org)));
@@ -1009,6 +1026,51 @@ mod tests {
         ];
         for text in inputs {
             assert!(parse(text).is_ok(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn utf8_bom_does_not_drop_the_first_card() {
+        assert_eq!(
+            one("\u{feff}BEGIN:VCARD\r\nFN:Ana\r\nEND:VCARD\r\n")
+                .contact
+                .display_name,
+            "Ana"
+        );
+    }
+
+    #[test]
+    fn writer_30_always_has_n() {
+        let mut c = sample();
+        c.given = None;
+        c.family = None;
+        let t = write(
+            &[WriteCard {
+                contact: &c,
+                photo: None,
+                categories: &[],
+            }],
+            Version::V30,
+        );
+        assert!(t.contains("\r\nN:;;;;\r\n"));
+    }
+
+    #[test]
+    fn escaped_line_breaks_in_single_line_fields_become_spaces() {
+        let c = one("BEGIN:VCARD\r\nFN:Ana\\nRuiz\r\nTITLE:Lead\\n\\nDev\r\nEND:VCARD\r\n").contact;
+        assert_eq!(c.display_name, "Ana Ruiz");
+        assert_eq!(c.title.as_deref(), Some("Lead Dev"));
+    }
+
+    #[test]
+    fn multibyte_garbage_never_panics() {
+        for t in [
+            "\u{e9};\u{e9}:\u{e9}",
+            "BEGIN:VCARD\nTEL:tel:\u{e9}\nEND:VCARD",
+            "BEGIN:VCARD\nPHOTO:data:\u{e9};base64,\nEND:VCARD",
+            "BEGIN:VCARD\nFN:\\\u{e9}\nEND:VCARD",
+        ] {
+            assert!(parse(t).is_ok(), "{t:?}");
         }
     }
 }
