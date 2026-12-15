@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { INVALID_CODES, errorDetail, errorKind, errorReason, errorRetryAfter, imageFailureMessage, inSentence, userMessage, type AppErrorKind } from "./errors";
+import { AUTH_MESSAGES, INVALID_CODES, errorDetail, errorKind, errorReason, errorRetryAfter, imageFailureMessage, inSentence, userMessage, type AppErrorKind } from "./errors";
 import { setLocale } from "./locale.svelte";
 import { folderRef, refKey, sameFolder, sameRef, type MessageRef } from "./types";
+
+const rustErrors = import.meta.glob("../../src-tauri/src/error.rs", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+describe("sign-in errors", () => {
+  it("words every sign-in code of the backend and nothing else", () => {
+    const module = /pub mod sign_in \{([\s\S]*?)\n\}/.exec(Object.values(rustErrors)[0] ?? "")?.[1] ?? "";
+    const codes = [...module.matchAll(/pub const \w+: &str = "(\w+)";/g)].map((m) => m[1]).sort();
+    expect(codes.length).toBeGreaterThan(0);
+    expect(Object.keys(AUTH_MESSAGES).sort()).toEqual(codes);
+  });
+});
 
 const ref = (over: Partial<MessageRef> = {}): MessageRef => ({ accountId: "a", folder: "INBOX", uidValidity: 7, uid: 42, ...over });
 

@@ -170,6 +170,18 @@ export const NETWORK_MESSAGES: Record<string, () => string> = {
   tls: () => t("error.network.tls"),
 };
 
+/**
+ * Why a sign-in failed (`auth` details, from `sign_in` in `src-tauri/src/error.rs`; a test keeps both lists identical).
+ * A cancelled sign-in and a refused consent screen share one wording.
+ */
+export const AUTH_MESSAGES: Record<string, () => string> = {
+  expired: () => t("error.auth.expired"),
+  cancelled: () => t("error.auth.denied"),
+  access_denied: () => t("error.auth.denied"),
+  missing_scope: () => t("error.auth.missing_scope"),
+  account_mismatch: () => t("error.auth.account_mismatch"),
+};
+
 /** What a server refusal needs (`refused` details: the capability the server lacks). */
 export const REFUSED_MESSAGES: Record<string, () => string> = {
   needs_uidplus: () => t("error.refused.needs_uidplus"),
@@ -266,7 +278,7 @@ export function userMessage(e: unknown): string {
     case "network":
       return worded(NETWORK_MESSAGES, detail) ?? t("error.network");
     case "auth":
-      return t("error.auth");
+      return worded(AUTH_MESSAGES, detail) ?? t("error.auth");
     case "invalid":
       return worded(INVALID_MESSAGES, detail) ?? t("error.invalid");
     case "not_found":
