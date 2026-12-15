@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Window opens where you left it:** main window position, size, and maximized state are saved to `window-placement.json` and restored safely against current monitor work areas (falling back to centered on the primary monitor when a display is disconnected or off-screen).
+- **Maximized bottom no longer hidden:** `TitleBar` measures any bottom overhang against the monitor's work area and webview height on maximize/resize and exposes `--window-clip-bottom` on `:root`.
+
 ## [1.3.0] - 2026-12-14
 
 ### Fixed
