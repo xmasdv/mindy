@@ -88,7 +88,7 @@ where
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
             Err(e) => return Err(self.unreadable(&e.to_string())),
         };
-        let header: Header = match serde_json::from_slice(&raw) {
+        let header = match serde_json::from_slice::<Header>(&raw) {
             Ok(header) if header.version >= 1 => header,
             _ => return Err(self.set_aside()),
         };
