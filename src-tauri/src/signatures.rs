@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult, invalid};
+use crate::forget::ForgetAccount;
 use crate::logging::{Stage, log_note};
 use crate::safe_http::{DestinationPolicy, PublicInternet};
 use crate::sanitize::sanitize_signature_html;
@@ -393,6 +394,12 @@ impl SignatureStore {
             self.write(&data)?;
         }
         Ok(())
+    }
+}
+
+impl ForgetAccount for SignatureStore {
+    fn forget_account(&self, account_id: &str) -> AppResult<()> {
+        SignatureStore::forget_account(self, account_id)
     }
 }
 
