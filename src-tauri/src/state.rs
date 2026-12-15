@@ -14,7 +14,7 @@ use crate::error::{AppError, AppResult, NetCause, invalid, sign_in};
 use crate::host_guard::{
     HostGuard, Priority, SessionPermit, host_connection_cap, host_paused_error,
 };
-use crate::imap::{self, Credential, ImapSession, Stream};
+use crate::imap::{self, Capabilities, Credential, ImapSession, Stream};
 use crate::keychain::SecretStore;
 use crate::model::{Account, AccountUpdate, AuthMethod, Folder};
 use crate::oauth::{self, AccessToken, GoogleClient, MicrosoftClient};
@@ -46,13 +46,15 @@ pub fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// An open IMAP session paired with its RAII per-host concurrency permit.
 pub struct PermittedSession {
     pub session: ImapSession,
+    /// Read once when this connection was opened (`imap::connect`), after sign-in.
+    pub caps: Capabilities,
     _permit: SessionPermit,
     host_key: String,
 }
 
 impl PermittedSession {
-    pub fn into_parts(self) -> (ImapSession, SessionPermit) {
-        (self.session, self._permit)
+    pub fn into_parts(self) -> (ImapSession, Capabilities, SessionPermit) {
+        (self.session, self.caps, self._permit)
     }
 }
 
@@ -72,6 +74,7 @@ impl std::ops::DerefMut for PermittedSession {
 
 struct TimedSession<S> {
     session: S,
+    caps: Capabilities,
     _permit: Option<SessionPermit>,
     host_key: String,
     last_used: tokio::time::Instant,
@@ -81,6 +84,7 @@ impl From<PermittedSession> for TimedSession<ImapSession> {
     fn from(p: PermittedSession) -> Self {
         Self {
             session: p.session,
+            caps: p.caps,
             _permit: Some(p._permit),
             host_key: p.host_key,
             last_used: tokio::time::Instant::now(),
@@ -384,9 +388,9 @@ impl AppState {
         }
         let mapping = account.special_folders.clone();
         let listed = self
-            .with_session(&account.id, |s| {
+            .with_session(&account.id, |s, caps| {
                 let mapping = mapping.clone();
-                Box::pin(async move { imap::list_folders_mapped(s, &mapping).await })
+                Box::pin(async move { imap::list_folders_mapped(s, caps, &mapping).await })
             })
             .await?;
         self.remember_folders(&account.id, &listed).await;
@@ -1003,10 +1007,11 @@ impl AppState {
             .run_after_gate(&key, &account.imap.host, &_gate, attempt)
             .await;
         match result {
-            Ok(session) => {
+            Ok((session, caps)) => {
                 self.clear_auth_paused(&account.id);
                 Ok(PermittedSession {
                     session,
+                    caps,
                     _permit: permit,
                     host_key: key,
                 })
@@ -1027,7 +1032,7 @@ impl AppState {
     /// once. Bounded by [`OP_TIMEOUT`].
     pub async fn with_session<T, F>(&self, account_id: &str, op: F) -> AppResult<T>
     where
-        F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
+        F: for<'s> FnMut(&'s mut ImapSession, &'s Capabilities) -> BoxFuture<'s, AppResult<T>>,
     {
         self.run(
             account_id,
@@ -1044,7 +1049,7 @@ impl AppState {
     /// at the per-host gate so background polling never delays interactive work.
     pub async fn with_background_session<T, F>(&self, account_id: &str, op: F) -> AppResult<T>
     where
-        F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
+        F: for<'s> FnMut(&'s mut ImapSession, &'s Capabilities) -> BoxFuture<'s, AppResult<T>>,
     {
         self.run(
             account_id,
@@ -1064,7 +1069,7 @@ impl AppState {
         op: F,
     ) -> AppResult<T>
     where
-        F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
+        F: for<'s> FnMut(&'s mut ImapSession, &'s Capabilities) -> BoxFuture<'s, AppResult<T>>,
     {
         self.run(
             account_id,
@@ -1082,7 +1087,7 @@ impl AppState {
     /// [`OP_TIMEOUT`].
     pub async fn with_session_once<T, F>(&self, account_id: &str, op: F) -> AppResult<T>
     where
-        F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
+        F: for<'s> FnMut(&'s mut ImapSession, &'s Capabilities) -> BoxFuture<'s, AppResult<T>>,
     {
         self.run(
             account_id,
@@ -1102,7 +1107,7 @@ impl AppState {
         op: F,
     ) -> AppResult<T>
     where
-        F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
+        F: for<'s> FnMut(&'s mut ImapSession, &'s Capabilities) -> BoxFuture<'s, AppResult<T>>,
     {
         self.run(account_id, op, Replay::Never, limit, Priority::Interactive)
             .await
@@ -1117,7 +1122,7 @@ impl AppState {
         priority: Priority,
     ) -> AppResult<T>
     where
-        F: for<'s> FnMut(&'s mut ImapSession) -> BoxFuture<'s, AppResult<T>>,
+        F: for<'s> FnMut(&'s mut ImapSession, &'s Capabilities) -> BoxFuture<'s, AppResult<T>>,
     {
         let account = self.account(account_id).await?;
         if self.is_auth_paused(&account.id) {
@@ -1136,7 +1141,7 @@ impl AppState {
             |s| Box::pin(async move { s.session.noop().await.map_err(AppError::from) }),
             |s| {
                 s.last_used = tokio::time::Instant::now();
-                op(&mut s.session)
+                op(&mut s.session, &s.caps)
             },
             replay,
         )
@@ -2151,12 +2156,12 @@ mod tests {
             "Account not found"
         );
         let err = state
-            .with_session("nope", |s| Box::pin(imap::list_folders(s)))
+            .with_session("nope", |s, caps| Box::pin(imap::list_folders(s, caps)))
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "Account not found");
         let err = state
-            .with_session_once("nope", |s| Box::pin(imap::list_folders(s)))
+            .with_session_once("nope", |s, caps| Box::pin(imap::list_folders(s, caps)))
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "Account not found");
@@ -2227,7 +2232,9 @@ mod tests {
         for _ in 0..10 {
             assert!(matches!(
                 state
-                    .with_session_for("a1", Duration::from_secs(5), |_| Box::pin(async { Ok(()) }))
+                    .with_session_for("a1", Duration::from_secs(5), |_, _| Box::pin(async {
+                        Ok(())
+                    }))
                     .await,
                 Err(AppError::Auth(_))
             ));
@@ -2235,7 +2242,7 @@ mod tests {
         assert!(matches!(state.connect(&acc).await, Err(AppError::Auth(_))));
         assert!(matches!(
             state
-                .with_background_session("a1", |_| Box::pin(async { Ok(()) }))
+                .with_background_session("a1", |_, _| Box::pin(async { Ok(()) }))
                 .await,
             Err(AppError::Auth(_))
         ));
@@ -2267,7 +2274,9 @@ mod tests {
         for _ in 0..10 {
             assert!(matches!(
                 state
-                    .with_session_for("a1", Duration::from_secs(5), |_| Box::pin(async { Ok(()) }))
+                    .with_session_for("a1", Duration::from_secs(5), |_, _| Box::pin(async {
+                        Ok(())
+                    }))
                     .await,
                 Err(AppError::Auth(_))
             ));
@@ -2290,7 +2299,9 @@ mod tests {
         for _ in 0..10 {
             assert!(matches!(
                 state
-                    .with_session_for("a1", Duration::from_secs(5), |_| Box::pin(async { Ok(()) }))
+                    .with_session_for("a1", Duration::from_secs(5), |_, _| Box::pin(async {
+                        Ok(())
+                    }))
                     .await,
                 Err(AppError::Auth(_))
             ));
@@ -2390,6 +2401,7 @@ mod tests {
         let permit = guard.try_acquire_session("1.2.3.4", 2).unwrap();
         let slot = Mutex::new(Some(TimedSession {
             session,
+            caps: Capabilities::default(),
             _permit: Some(permit),
             host_key: "1.2.3.4".into(),
             last_used: tokio::time::Instant::now(),
@@ -2408,6 +2420,7 @@ mod tests {
         let permit = guard.try_acquire_session("1.2.3.4", 2).unwrap();
         let slot = Mutex::new(Some(TimedSession {
             session,
+            caps: Capabilities::default(),
             _permit: Some(permit),
             host_key: "1.2.3.4".into(),
             last_used: tokio::time::Instant::now() - KEEPALIVE_INTERVAL,
@@ -2427,6 +2440,7 @@ mod tests {
         let permit = guard.try_acquire_session("1.2.3.4", 2).unwrap();
         let slot = Mutex::new(Some(TimedSession {
             session,
+            caps: Capabilities::default(),
             _permit: Some(permit),
             host_key: "1.2.3.4".into(),
             last_used: tokio::time::Instant::now() - KEEPALIVE_INTERVAL,
@@ -2477,18 +2491,21 @@ mod tests {
 
         let slot_other = Arc::new(Mutex::new(Some(TimedSession {
             session: spawn_ok().await,
+            caps: Capabilities::default(),
             _permit: Some(p_other),
             host_key: "5.6.7.8".into(),
             last_used: tokio::time::Instant::now(),
         })));
         let slot_busy = Arc::new(Mutex::new(Some(TimedSession {
             session: spawn_ok().await,
+            caps: Capabilities::default(),
             _permit: Some(p_busy),
             host_key: "1.2.3.4".into(),
             last_used: tokio::time::Instant::now(),
         })));
         let slot_idle = Arc::new(Mutex::new(Some(TimedSession {
             session: spawn_ok().await,
+            caps: Capabilities::default(),
             _permit: Some(p_idle),
             host_key: "1.2.3.4".into(),
             last_used: tokio::time::Instant::now(),

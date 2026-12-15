@@ -4,6 +4,7 @@ use async_imap::Session;
 use async_imap::types::{Fetch, Mailbox};
 use futures::TryStreamExt;
 
+use super::Capabilities;
 use super::Stream;
 use crate::error::{AppError, AppResult, Capability};
 use crate::message_ref::FolderRef;
@@ -73,12 +74,14 @@ pub(super) async fn bind<S: Stream>(
 /// The binding for removing messages by UID: UIDPLUS is checked first (a server
 /// without it is refused before anything is selected, because a plain EXPUNGE
 /// would also remove what something else marked \Deleted), then the folder is
-/// selected through the generation check. One CAPABILITY and one SELECT.
+/// selected through the generation check. One SELECT; the capabilities are the
+/// ones read when the connection was opened.
 pub async fn bind_for_removal<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &FolderRef,
 ) -> AppResult<Bound> {
-    require_uidplus(session).await?;
+    require_uidplus(caps)?;
     bind(session, folder, true, true).await
 }
 
@@ -94,8 +97,8 @@ pub(super) async fn uid_fetch_all<S: Stream>(
 /// Refuses, before anything is selected, a server that cannot remove just the
 /// chosen UIDs: without UIDPLUS a plain EXPUNGE would also remove messages
 /// something else marked \Deleted.
-async fn require_uidplus<S: Stream>(session: &mut Session<S>) -> AppResult<()> {
-    if session.capabilities().await?.has_str("UIDPLUS") {
+fn require_uidplus(caps: &Capabilities) -> AppResult<()> {
+    if caps.uidplus {
         Ok(())
     } else {
         Err(AppError::Unsupported(Capability::Uidplus))

@@ -6,7 +6,7 @@ use async_imap::Session;
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult, Capability, NetCause, invalid};
-use crate::imap::{self, MoveError, Stream, quote};
+use crate::imap::{self, Capabilities, MoveError, Stream, quote};
 use crate::model::{Address, DraftRef, MessageDetail, SpecialRole, same_mailbox};
 use crate::smtp::IDENTITY_HEADER;
 
@@ -40,9 +40,10 @@ pub struct DraftDetail {
 /// interface can ask.
 pub async fn drafts_folder_for<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     mapping: &crate::model::SpecialFolders,
 ) -> AppResult<String> {
-    let folders = imap::list_folders_mapped(session, mapping).await?;
+    let folders = imap::list_folders_mapped(session, caps, mapping).await?;
     imap::require_role(&folders, SpecialRole::Drafts).map(|f| f.path.clone())
 }
 
@@ -114,11 +115,13 @@ pub(crate) trait DraftSession: Sync {
 
     fn run_once<T, F>(&self, op: F) -> impl std::future::Future<Output = AppResult<T>> + Send
     where
-        F: for<'s> FnMut(&'s mut Session<Self::Stream>) -> SessionFuture<'s, T> + Send;
+        F: for<'s> FnMut(&'s mut Session<Self::Stream>, &'s Capabilities) -> SessionFuture<'s, T>
+            + Send;
 
     fn run_retry<T, F>(&self, op: F) -> impl std::future::Future<Output = AppResult<T>> + Send
     where
-        F: for<'s> FnMut(&'s mut Session<Self::Stream>) -> SessionFuture<'s, T> + Send;
+        F: for<'s> FnMut(&'s mut Session<Self::Stream>, &'s Capabilities) -> SessionFuture<'s, T>
+            + Send;
 }
 
 /// Inputs for [`replace_draft`].
@@ -145,10 +148,10 @@ pub(crate) async fn replace_draft<R: DraftSession>(
     let mapping = req.mapping.clone();
     let raw = req.raw.to_vec();
     let (folder, appended) = runner
-        .run_once(|s| {
+        .run_once(|s, caps| {
             let (account_id, mapping, raw) = (account_id.clone(), mapping.clone(), raw.clone());
             Box::pin(async move {
-                let folder = drafts_folder_for(s, &mapping).await?;
+                let folder = drafts_folder_for(s, caps, &mapping).await?;
                 let draft = append_draft_in(s, &folder, &account_id, &raw).await?;
                 Ok((folder, draft))
             })
@@ -160,7 +163,7 @@ pub(crate) async fn replace_draft<R: DraftSession>(
         None => {
             let message_id = req.message_id.to_owned();
             match runner
-                .run_retry(|s| {
+                .run_retry(|s, _| {
                     let (folder, account_id, message_id) =
                         (folder.clone(), account_id.clone(), message_id.clone());
                     Box::pin(
@@ -185,9 +188,9 @@ pub(crate) async fn replace_draft<R: DraftSession>(
     {
         let old = old.clone();
         previous_removed = match runner
-            .run_retry(|s| {
+            .run_retry(|s, caps| {
                 let (folder, account_id, old) = (folder.clone(), account_id.clone(), old.clone());
-                Box::pin(async move { delete_draft_in(s, &folder, &account_id, &old).await })
+                Box::pin(async move { delete_draft_in(s, caps, &folder, &account_id, &old).await })
             })
             .await
         {
@@ -211,6 +214,7 @@ pub(crate) async fn replace_draft<R: DraftSession>(
 /// mailbox generation.
 pub async fn save_draft_in<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &str,
     account_id: &str,
     raw: &[u8],
@@ -232,7 +236,7 @@ pub async fn save_draft_in<S: Stream>(
         // The new draft is stored either way. A broken connection is the
         // caller's to see (it drops the session); any other refusal is logged
         // and the old draft is reported as kept.
-        previous_removed = match delete_in(session, folder, old).await {
+        previous_removed = match delete_in(session, caps, folder, old).await {
             Ok(removed) => removed,
             Err(e @ AppError::Network(_)) => return Err(e),
             Err(e) => {
@@ -339,13 +343,14 @@ async fn find_by_message_id<S: Stream>(
 /// error: the draft would stay marked \Deleted, which must not look like success.
 async fn delete_in<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &str,
     draft: &DraftRef,
 ) -> AppResult<bool> {
     if draft.uid == 0 || !same_mailbox(&draft.folder, folder) {
         return Ok(false);
     }
-    match imap::remove_exact(session, &draft.folder_ref(), &[draft.uid]).await {
+    match imap::remove_exact(session, caps, &draft.folder_ref(), &[draft.uid]).await {
         Ok(()) => Ok(true),
         Err(MoveError::Failed(AppError::Unsupported(Capability::Uidplus))) => Ok(false),
         Err(e) => Err(e.into()),
@@ -358,6 +363,7 @@ async fn delete_in<S: Stream>(
 /// (no UIDPLUS, or another folder).
 pub async fn delete_draft_in<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &str,
     account_id: &str,
     draft: &DraftRef,
@@ -368,7 +374,7 @@ pub async fn delete_draft_in<S: Stream>(
             "That draft belongs to another account; it was kept.",
         ));
     }
-    delete_in(session, folder, draft).await
+    delete_in(session, caps, folder, draft).await
 }
 
 /// Fetches a draft from the account's Drafts folder (already resolved as
@@ -530,10 +536,20 @@ mod tests {
         script.into_imap().run(run).await
     }
 
+    /// [`transcript`] for a session opened the way the app opens one: `run` also
+    /// gets the capabilities, read once after LOGIN.
+    async fn transcript_connected<T, F, Fut>(script: Script, run: F) -> (T, Vec<String>)
+    where
+        F: FnOnce(Session<tokio::io::DuplexStream>, Capabilities) -> Fut,
+        Fut: std::future::Future<Output = (T, Session<tokio::io::DuplexStream>)>,
+    {
+        script.into_imap().run_connected(run).await
+    }
+
     /// Mirrors `state::run_on_session` over scripted `fake_imap` sessions so
     /// phased draft replacement can be tested end-to-end without Tauri `State`.
     struct ScriptedRunner {
-        slot: tokio::sync::Mutex<Option<Session<tokio::io::DuplexStream>>>,
+        slot: tokio::sync::Mutex<Option<(Session<tokio::io::DuplexStream>, Capabilities)>>,
         scripts: tokio::sync::Mutex<std::collections::VecDeque<Script>>,
         handles: tokio::sync::Mutex<Vec<tokio::task::JoinHandle<Vec<String>>>>,
     }
@@ -549,14 +565,17 @@ mod tests {
 
         async fn run<T, F>(&self, mut op: F, allow_retry: bool) -> AppResult<T>
         where
-            F: for<'s> FnMut(&'s mut Session<tokio::io::DuplexStream>) -> SessionFuture<'s, T>
+            F: for<'s> FnMut(
+                    &'s mut Session<tokio::io::DuplexStream>,
+                    &'s Capabilities,
+                ) -> SessionFuture<'s, T>
                 + Send,
         {
             let mut slot = self.slot.lock().await;
             let mut retried = false;
             loop {
-                let session = match slot.as_mut() {
-                    Some(session) => session,
+                let conn = match slot.as_mut() {
+                    Some(conn) => conn,
                     None => {
                         let script = self
                             .scripts
@@ -564,12 +583,13 @@ mod tests {
                             .await
                             .pop_front()
                             .expect("unexpected extra session");
-                        let (session, handle) = script.into_imap().spawn().await;
+                        let (mut session, handle) = script.into_imap().spawn().await;
                         self.handles.lock().await.push(handle);
-                        slot.insert(session)
+                        let caps = crate::imap::read_capabilities(&mut session).await.unwrap();
+                        slot.insert((session, caps))
                     }
                 };
-                match op(session).await {
+                match op(&mut conn.0, &conn.1).await {
                     Ok(value) => return Ok(value),
                     Err(err) if crate::state::is_connection_error(&err) => {
                         *slot = None;
@@ -604,14 +624,22 @@ mod tests {
 
         async fn run_once<T, F>(&self, op: F) -> AppResult<T>
         where
-            F: for<'s> FnMut(&'s mut Session<Self::Stream>) -> SessionFuture<'s, T> + Send,
+            F: for<'s> FnMut(
+                    &'s mut Session<Self::Stream>,
+                    &'s Capabilities,
+                ) -> SessionFuture<'s, T>
+                + Send,
         {
             self.run(op, false).await
         }
 
         async fn run_retry<T, F>(&self, op: F) -> AppResult<T>
         where
-            F: for<'s> FnMut(&'s mut Session<Self::Stream>) -> SessionFuture<'s, T> + Send,
+            F: for<'s> FnMut(
+                    &'s mut Session<Self::Stream>,
+                    &'s Capabilities,
+                ) -> SessionFuture<'s, T>
+                + Send,
         {
             self.run(op, true).await
         }
@@ -639,21 +667,26 @@ mod tests {
     /// mapping (none here), then act on it.
     async fn save_draft<S: Stream>(
         session: &mut Session<S>,
+        caps: &Capabilities,
         account_id: &str,
         raw: &[u8],
         message_id: &str,
         previous: Option<&DraftRef>,
     ) -> AppResult<DraftSaved> {
-        let folder = drafts_folder_for(session, &Default::default()).await?;
-        save_draft_in(session, &folder, account_id, raw, message_id, previous).await
+        let folder = drafts_folder_for(session, caps, &Default::default()).await?;
+        save_draft_in(
+            session, caps, &folder, account_id, raw, message_id, previous,
+        )
+        .await
     }
     async fn delete_draft<S: Stream>(
         session: &mut Session<S>,
+        caps: &Capabilities,
         account_id: &str,
         draft: &DraftRef,
     ) -> AppResult<bool> {
-        let folder = drafts_folder_for(session, &Default::default()).await?;
-        delete_draft_in(session, &folder, account_id, draft).await
+        let folder = drafts_folder_for(session, caps, &Default::default()).await?;
+        delete_draft_in(session, caps, &folder, account_id, draft).await
     }
     fn has_mutation(commands: &[String]) -> bool {
         commands
@@ -663,13 +696,14 @@ mod tests {
 
     #[tokio::test]
     async fn explicit_drafts_mapping_cannot_override_manual_trash_on_the_same_path() {
-        let (result, _) = transcript(Script::new("SPECIAL-USE"), |mut s| async move {
-            let mut mapping = crate::model::SpecialFolders::default();
-            assert!(mapping.set(crate::model::SpecialRole::Trash, Some("Entwürfe".into())));
-            assert!(mapping.set(crate::model::SpecialRole::Drafts, Some("Entwürfe".into())));
-            (drafts_folder_for(&mut s, &mapping).await, s)
-        })
-        .await;
+        let (result, _) =
+            transcript_connected(Script::new("SPECIAL-USE"), |mut s, caps| async move {
+                let mut mapping = crate::model::SpecialFolders::default();
+                assert!(mapping.set(crate::model::SpecialRole::Trash, Some("Entwürfe".into())));
+                assert!(mapping.set(crate::model::SpecialRole::Drafts, Some("Entwürfe".into())));
+                (drafts_folder_for(&mut s, &caps, &mapping).await, s)
+            })
+            .await;
         assert!(matches!(
             result,
             Err(AppError::SpecialFolderMissing(SpecialRole::Drafts))
@@ -678,12 +712,13 @@ mod tests {
 
     #[tokio::test]
     async fn drafts_cannot_be_saved_in_the_manually_mapped_trash() {
-        let (result, _) = transcript(Script::new("SPECIAL-USE"), |mut s| async move {
-            let mut mapping = crate::model::SpecialFolders::default();
-            assert!(mapping.set(crate::model::SpecialRole::Trash, Some("Entwürfe".into())));
-            (drafts_folder_for(&mut s, &mapping).await, s)
-        })
-        .await;
+        let (result, _) =
+            transcript_connected(Script::new("SPECIAL-USE"), |mut s, caps| async move {
+                let mut mapping = crate::model::SpecialFolders::default();
+                assert!(mapping.set(crate::model::SpecialRole::Trash, Some("Entwürfe".into())));
+                (drafts_folder_for(&mut s, &caps, &mapping).await, s)
+            })
+            .await;
         assert!(matches!(
             result,
             Err(AppError::SpecialFolderMissing(SpecialRole::Drafts))
@@ -692,19 +727,28 @@ mod tests {
 
     #[tokio::test]
     async fn folder_resolves_from_special_use_then_from_its_name() {
-        let (result, commands) = transcript(Script::new("SPECIAL-USE"), |mut s| async move {
-            (drafts_folder_for(&mut s, &Default::default()).await, s)
-        })
-        .await;
+        let (result, commands) =
+            transcript_connected(Script::new("SPECIAL-USE"), |mut s, caps| async move {
+                (
+                    drafts_folder_for(&mut s, &caps, &Default::default()).await,
+                    s,
+                )
+            })
+            .await;
         assert_eq!(result.unwrap(), "Entw\u{fc}rfe");
         assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
         // No \Drafts attribute: the name table still finds "Drafts".
-        let (result, _) = transcript(
+        let (result, _) = transcript_connected(
             Script {
                 list: LIST_NAME_ONLY,
                 ..Script::new("SPECIAL-USE")
             },
-            |mut s| async move { (drafts_folder_for(&mut s, &Default::default()).await, s) },
+            |mut s, caps| async move {
+                (
+                    drafts_folder_for(&mut s, &caps, &Default::default()).await,
+                    s,
+                )
+            },
         )
         .await;
         assert_eq!(result.unwrap(), "Drafts");
@@ -712,14 +756,24 @@ mod tests {
 
     #[tokio::test]
     async fn appenduid_identifies_the_new_draft_without_searching() {
-        let (result, commands) =
-            transcript(Script::new("SPECIAL-USE UIDPLUS"), |mut s| async move {
+        let (result, commands) = transcript_connected(
+            Script::new("SPECIAL-USE UIDPLUS"),
+            |mut s, caps| async move {
                 (
-                    save_draft(&mut s, "a", BODY, "abc@mindy", saved("a", 7).as_ref()).await,
+                    save_draft(
+                        &mut s,
+                        &caps,
+                        "a",
+                        BODY,
+                        "abc@mindy",
+                        saved("a", 7).as_ref(),
+                    )
+                    .await,
                     s,
                 )
-            })
-            .await;
+            },
+        )
+        .await;
         let r = result.unwrap();
         assert_eq!(
             r.draft,
@@ -738,7 +792,6 @@ mod tests {
                 "LIST \"\" * RETURN (SPECIAL-USE)",
                 "APPEND \"Entw\u{fc}rfe\" (\\Draft \\Seen) {18}",
                 "literal 18",
-                "CAPABILITY",
                 "SELECT \"Entw\u{fc}rfe\"",
                 "UID STORE 7 +FLAGS.SILENT (\\Deleted)",
                 "UID EXPUNGE 7",
@@ -753,8 +806,11 @@ mod tests {
             validity: 5,
             ..Script::new("SPECIAL-USE UIDPLUS")
         };
-        let (result, commands) = transcript(script, |mut s| async move {
-            (save_draft(&mut s, "a", BODY, "abc@mindy", None).await, s)
+        let (result, commands) = transcript_connected(script, |mut s, caps| async move {
+            (
+                save_draft(&mut s, &caps, "a", BODY, "abc@mindy", None).await,
+                s,
+            )
         })
         .await;
         let r = result.unwrap();
@@ -785,9 +841,17 @@ mod tests {
                 search_status: status,
                 ..Script::new("SPECIAL-USE UIDPLUS")
             };
-            let (result, commands) = transcript(script, |mut s| async move {
+            let (result, commands) = transcript_connected(script, |mut s, caps| async move {
                 (
-                    save_draft(&mut s, "a", BODY, "abc@mindy", saved("a", 7).as_ref()).await,
+                    save_draft(
+                        &mut s,
+                        &caps,
+                        "a",
+                        BODY,
+                        "abc@mindy",
+                        saved("a", 7).as_ref(),
+                    )
+                    .await,
                     s,
                 )
             })
@@ -804,13 +868,22 @@ mod tests {
 
     #[tokio::test]
     async fn without_uidplus_the_previous_copy_is_kept_and_nothing_is_expunged() {
-        let (result, commands) = transcript(Script::new("SPECIAL-USE"), |mut s| async move {
-            (
-                save_draft(&mut s, "a", BODY, "abc@mindy", saved("a", 7).as_ref()).await,
-                s,
-            )
-        })
-        .await;
+        let (result, commands) =
+            transcript_connected(Script::new("SPECIAL-USE"), |mut s, caps| async move {
+                (
+                    save_draft(
+                        &mut s,
+                        &caps,
+                        "a",
+                        BODY,
+                        "abc@mindy",
+                        saved("a", 7).as_ref(),
+                    )
+                    .await,
+                    s,
+                )
+            })
+            .await;
         let r = result.unwrap();
         assert_eq!(
             (r.draft.map(|d| d.uid), r.previous_removed),
@@ -822,14 +895,22 @@ mod tests {
 
     #[tokio::test]
     async fn failed_append_keeps_previous_and_is_not_repeated() {
-        let (result, commands) = transcript(
+        let (result, commands) = transcript_connected(
             Script {
                 fail: "APPEND",
                 ..Script::new("SPECIAL-USE UIDPLUS")
             },
-            |mut s| async move {
+            |mut s, caps| async move {
                 (
-                    save_draft(&mut s, "a", BODY, "abc@mindy", saved("a", 7).as_ref()).await,
+                    save_draft(
+                        &mut s,
+                        &caps,
+                        "a",
+                        BODY,
+                        "abc@mindy",
+                        saved("a", 7).as_ref(),
+                    )
+                    .await,
                     s,
                 )
             },
@@ -911,12 +992,17 @@ mod tests {
 
     #[tokio::test]
     async fn missing_drafts_folder_fails_before_append() {
-        let (result, commands) = transcript(
+        let (result, commands) = transcript_connected(
             Script {
                 list: LIST_NO_DRAFTS,
                 ..Script::new("SPECIAL-USE UIDPLUS")
             },
-            |mut s| async move { (save_draft(&mut s, "a", b"x", "abc@mindy", None).await, s) },
+            |mut s, caps| async move {
+                (
+                    save_draft(&mut s, &caps, "a", b"x", "abc@mindy", None).await,
+                    s,
+                )
+            },
         )
         .await;
         assert!(matches!(
@@ -928,25 +1014,38 @@ mod tests {
 
     #[tokio::test]
     async fn first_save_has_no_previous_to_remove() {
-        let (result, commands) =
-            transcript(Script::new("SPECIAL-USE UIDPLUS"), |mut s| async move {
-                (save_draft(&mut s, "a", b"x", "abc@mindy", None).await, s)
-            })
-            .await;
+        let (result, commands) = transcript_connected(
+            Script::new("SPECIAL-USE UIDPLUS"),
+            |mut s, caps| async move {
+                (
+                    save_draft(&mut s, &caps, "a", b"x", "abc@mindy", None).await,
+                    s,
+                )
+            },
+        )
+        .await;
         assert!(!result.unwrap().previous_removed);
         assert!(!has_mutation(&commands));
     }
 
     #[tokio::test]
     async fn a_connection_lost_while_removing_the_previous_draft_is_a_network_error() {
-        let (result, _) = transcript(
+        let (result, _) = transcript_connected(
             Script {
                 hang_up_on: "UID STORE",
                 ..Script::new("SPECIAL-USE UIDPLUS")
             },
-            |mut s| async move {
+            |mut s, caps| async move {
                 (
-                    save_draft(&mut s, "a", b"x", "abc@mindy", saved("a", 7).as_ref()).await,
+                    save_draft(
+                        &mut s,
+                        &caps,
+                        "a",
+                        b"x",
+                        "abc@mindy",
+                        saved("a", 7).as_ref(),
+                    )
+                    .await,
                     s,
                 )
             },
@@ -959,14 +1058,22 @@ mod tests {
 
     #[tokio::test]
     async fn failed_store_never_expunges_and_does_not_fail_the_save() {
-        let (result, commands) = transcript(
+        let (result, commands) = transcript_connected(
             Script {
                 fail: "UID STORE",
                 ..Script::new("SPECIAL-USE UIDPLUS")
             },
-            |mut s| async move {
+            |mut s, caps| async move {
                 (
-                    save_draft(&mut s, "a", b"x", "abc@mindy", saved("a", 7).as_ref()).await,
+                    save_draft(
+                        &mut s,
+                        &caps,
+                        "a",
+                        b"x",
+                        "abc@mindy",
+                        saved("a", 7).as_ref(),
+                    )
+                    .await,
                     s,
                 )
             },
@@ -986,14 +1093,24 @@ mod tests {
     #[tokio::test]
     async fn previous_draft_of_another_account_or_validity_is_never_deleted() {
         // Account B's save must not touch account A's UID 7.
-        let (result, commands) =
-            transcript(Script::new("SPECIAL-USE UIDPLUS"), |mut s| async move {
+        let (result, commands) = transcript_connected(
+            Script::new("SPECIAL-USE UIDPLUS"),
+            |mut s, caps| async move {
                 (
-                    save_draft(&mut s, "b", BODY, "abc@mindy", saved("a", 7).as_ref()).await,
+                    save_draft(
+                        &mut s,
+                        &caps,
+                        "b",
+                        BODY,
+                        "abc@mindy",
+                        saved("a", 7).as_ref(),
+                    )
+                    .await,
                     s,
                 )
-            })
-            .await;
+            },
+        )
+        .await;
         let r = result.unwrap();
         assert_eq!(
             (r.draft.map(|d| (d.account_id, d.uid)), r.previous_removed),
@@ -1001,14 +1118,22 @@ mod tests {
         );
         assert!(!has_mutation(&commands), "{commands:?}");
         // The folder was recreated: UIDVALIDITY differs, so UID 7 is a different message.
-        let (result, commands) = transcript(
+        let (result, commands) = transcript_connected(
             Script {
                 validity: 2,
                 ..Script::new("SPECIAL-USE UIDPLUS")
             },
-            |mut s| async move {
+            |mut s, caps| async move {
                 (
-                    save_draft(&mut s, "a", BODY, "abc@mindy", saved("a", 7).as_ref()).await,
+                    save_draft(
+                        &mut s,
+                        &caps,
+                        "a",
+                        BODY,
+                        "abc@mindy",
+                        saved("a", 7).as_ref(),
+                    )
+                    .await,
                     s,
                 )
             },
@@ -1022,12 +1147,12 @@ mod tests {
     /// sees, never a success that leaves the draft hidden but present.
     #[tokio::test]
     async fn a_refused_expunge_is_an_error_not_a_silent_success() {
-        let (result, commands) = transcript(
+        let (result, commands) = transcript_connected(
             Script {
                 fail: "UID EXPUNGE",
                 ..Script::new("SPECIAL-USE UIDPLUS")
             },
-            |mut s| async move { (delete_draft(&mut s, "a", &old("a", 7)).await, s) },
+            |mut s, caps| async move { (delete_draft(&mut s, &caps, "a", &old("a", 7)).await, s) },
         )
         .await;
         assert!(matches!(result, Err(AppError::Imap(_))), "{result:?}");
@@ -1040,37 +1165,37 @@ mod tests {
     #[tokio::test]
     async fn delete_checks_account_folder_and_validity_before_touching_anything() {
         let script = Script::new("SPECIAL-USE UIDPLUS");
-        let (result, commands) = transcript(script.clone(), |mut s| async move {
-            (delete_draft(&mut s, "a", &old("a", 7)).await, s)
+        let (result, commands) = transcript_connected(script.clone(), |mut s, caps| async move {
+            (delete_draft(&mut s, &caps, "a", &old("a", 7)).await, s)
         })
         .await;
         assert!(result.unwrap());
         assert_eq!(
             &commands[2..],
             [
-                "CAPABILITY",
                 "SELECT \"Entw\u{fc}rfe\"",
                 "UID STORE 7 +FLAGS.SILENT (\\Deleted)",
                 "UID EXPUNGE 7"
             ]
         );
-        // Same UID number, other account: refused without any command.
-        let (result, commands) = transcript(script.clone(), |mut s| async move {
+        // Same UID number, other account: refused before any command but the
+        // CAPABILITY of the connection itself.
+        let (result, commands) = transcript_connected(script.clone(), |mut s, caps| async move {
             (
-                delete_draft_in(&mut s, "Entw\u{fc}rfe", "b", &old("a", 7)).await,
+                delete_draft_in(&mut s, &caps, "Entw\u{fc}rfe", "b", &old("a", 7)).await,
                 s,
             )
         })
         .await;
         assert!(result.is_err());
-        assert!(commands.is_empty(), "{commands:?}");
+        assert_eq!(commands, ["CAPABILITY"], "{commands:?}");
         // A folder that is not this account's Drafts.
         let other = DraftRef {
             folder: "INBOX".into(),
             ..old("a", 7)
         };
-        let (result, commands) = transcript(script.clone(), |mut s| async move {
-            (delete_draft(&mut s, "a", &other).await, s)
+        let (result, commands) = transcript_connected(script.clone(), |mut s, caps| async move {
+            (delete_draft(&mut s, &caps, "a", &other).await, s)
         })
         .await;
         assert!(!result.unwrap());
@@ -1079,12 +1204,12 @@ mod tests {
             "{commands:?}"
         );
         // UIDVALIDITY changed: a typed refusal, nothing flagged or expunged.
-        let (result, commands) = transcript(
+        let (result, commands) = transcript_connected(
             Script {
                 validity: 9,
                 ..script
             },
-            |mut s| async move { (delete_draft(&mut s, "a", &old("a", 7)).await, s) },
+            |mut s, caps| async move { (delete_draft(&mut s, &caps, "a", &old("a", 7)).await, s) },
         )
         .await;
         assert_eq!(
@@ -1093,10 +1218,11 @@ mod tests {
         );
         assert!(!has_mutation(&commands), "{commands:?}");
         // Without UIDPLUS nothing is flagged or expunged.
-        let (result, commands) = transcript(Script::new("SPECIAL-USE"), |mut s| async move {
-            (delete_draft(&mut s, "a", &old("a", 7)).await, s)
-        })
-        .await;
+        let (result, commands) =
+            transcript_connected(Script::new("SPECIAL-USE"), |mut s, caps| async move {
+                (delete_draft(&mut s, &caps, "a", &old("a", 7)).await, s)
+            })
+            .await;
         assert!(!result.unwrap());
         assert!(!has_mutation(&commands));
     }

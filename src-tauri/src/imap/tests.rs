@@ -179,8 +179,8 @@ mod core_tests {
             .caps(caps)
             .list("* LIST (\\HasChildren) \"/\" \"Work\"\r\n* LIST (\\HasNoChildren) \"/\" \"Work/Notes\"\r\n* LIST (\\Sent \\HasNoChildren) \"/\" \"Special\"\r\n")
             .list_status(list_status)
-            .run(|mut session| async move {
-                let result = mutate_folder(&mut session, mutation, mapping).await;
+            .run_connected(|mut session, caps| async move {
+                let result = mutate_folder(&mut session, &caps, mutation, mapping).await;
                 (result, session)
             })
             .await
@@ -218,7 +218,7 @@ mod core_tests {
         assert_eq!(commands, ["CAPABILITY", "LIST \"\" * RETURN (SPECIAL-USE)"]);
         let (result, commands) = folder_transcript("", "OK", Mutation::Create("New")).await;
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(commands, ["LIST \"\" *", "CREATE \"New\""]);
+        assert_eq!(commands, ["CAPABILITY", "LIST \"\" *", "CREATE \"New\""]);
     }
 
     // The server records every command until the client closes the duplex stream.
@@ -228,9 +228,10 @@ mod core_tests {
             .exists(3)
             .validity(7)
             .refuse(if fail_store { "UID STORE " } else { "" })
-            .run(|mut session| async move {
+            .run_connected(|mut session, caps| async move {
                 let result = move_messages(
                     &mut session,
+                    &caps,
                     &fref("INBOX", 7),
                     &[7, 9],
                     "Archive",
@@ -303,9 +304,10 @@ mod core_tests {
             .caps("MOVE UIDPLUS")
             .exists(3)
             .validity(validity)
-            .run(|mut session| async move {
+            .run_connected(|mut session, caps| async move {
                 let result = move_messages(
                     &mut session,
+                    &caps,
                     &fref("INBOX", expected),
                     &[7],
                     "Archive",
@@ -762,9 +764,10 @@ mod special_folder_tests {
             .list(list)
             .exists(3)
             .validity(7)
-            .run(|mut session| async move {
+            .run_connected(|mut session, caps| async move {
                 let result = delete_messages(
                     &mut session,
+                    &caps,
                     &fref(folder, validity),
                     &[4, 5],
                     mapping,
@@ -1062,9 +1065,15 @@ mod special_folder_tests {
         mapping: &SpecialFolders,
     ) -> (AppResult<u32>, Vec<String>) {
         script_for(caps, TRASH_AND_WORK, 5, false)
-            .run(|mut session| async move {
-                let result =
-                    empty_folder(&mut session, &fref(folder, expected), max_uid, mapping).await;
+            .run_connected(|mut session, caps| async move {
+                let result = empty_folder(
+                    &mut session,
+                    &caps,
+                    &fref(folder, expected),
+                    max_uid,
+                    mapping,
+                )
+                .await;
                 (result, session)
             })
             .await
@@ -1327,8 +1336,8 @@ mod special_folder_tests {
         refuse_return: bool,
     ) -> (Vec<Folder>, Vec<String>) {
         script_for(caps, list, 1, refuse_return)
-            .run(|mut session| async move {
-                let folders = list_folders_mapped(&mut session, &SpecialFolders::default())
+            .run_connected(|mut session, caps| async move {
+                let folders = list_folders_mapped(&mut session, &caps, &SpecialFolders::default())
                     .await
                     .unwrap();
                 (folders, session)
@@ -1519,9 +1528,9 @@ mod special_folder_tests {
                     Action::Default
                 }
             })
-            .run(|mut session| async move {
+            .run_connected(|mut session, caps| async move {
                 let result =
-                    report_spam(&mut session, &fref(folder, validity), &[4, 5], target, spam).await;
+                    report_spam(&mut session, &caps, &fref(folder, validity), &[4, 5], target, spam).await;
                 (result, session)
             })
             .await
@@ -1649,17 +1658,8 @@ mod bound_tests {
         scripted_refusing("", validity, size, run).await
     }
 
-    /// [`scripted`] where every command starting with `refuse` is answered NO.
-    async fn scripted_refusing<T, F, Fut>(
-        refuse: &'static str,
-        validity: u32,
-        size: u32,
-        run: F,
-    ) -> (T, Vec<String>)
-    where
-        F: FnOnce(Session<DuplexStream>) -> Fut,
-        Fut: std::future::Future<Output = (T, Session<DuplexStream>)>,
-    {
+    /// The scripted server behind [`scripted`]: every command starting with `refuse` is answered NO.
+    fn script_refusing(refuse: &'static str, validity: u32, size: u32) -> ImapScript {
         ImapScript::new()
             .caps("MOVE UIDPLUS")
             .exists(3)
@@ -1684,7 +1684,45 @@ mod bound_tests {
                     Action::Default
                 }
             })
-            .run(run)
+    }
+
+    /// [`scripted`] where every command starting with `refuse` is answered NO.
+    async fn scripted_refusing<T, F, Fut>(
+        refuse: &'static str,
+        validity: u32,
+        size: u32,
+        run: F,
+    ) -> (T, Vec<String>)
+    where
+        F: FnOnce(Session<DuplexStream>) -> Fut,
+        Fut: std::future::Future<Output = (T, Session<DuplexStream>)>,
+    {
+        script_refusing(refuse, validity, size).run(run).await
+    }
+
+    /// [`scripted`] for a session opened the way the app opens one: `run` also
+    /// gets the capabilities, read once after LOGIN.
+    async fn scripted_connected<T, F, Fut>(validity: u32, size: u32, run: F) -> (T, Vec<String>)
+    where
+        F: FnOnce(Session<DuplexStream>, Capabilities) -> Fut,
+        Fut: std::future::Future<Output = (T, Session<DuplexStream>)>,
+    {
+        script_refusing("", validity, size).run_connected(run).await
+    }
+
+    /// [`scripted_refusing`] with the capabilities handed to `run`, as [`scripted_connected`].
+    async fn scripted_refusing_connected<T, F, Fut>(
+        refuse: &'static str,
+        validity: u32,
+        size: u32,
+        run: F,
+    ) -> (T, Vec<String>)
+    where
+        F: FnOnce(Session<DuplexStream>, Capabilities) -> Fut,
+        Fut: std::future::Future<Output = (T, Session<DuplexStream>)>,
+    {
+        script_refusing(refuse, validity, size)
+            .run_connected(run)
             .await
     }
 
@@ -1839,11 +1877,18 @@ mod bound_tests {
 
     #[tokio::test]
     async fn a_native_only_move_is_refused_on_another_generation_and_never_copies() {
-        let (result, commands) = scripted(8, 10, |mut s| async move {
+        let (result, commands) = scripted_connected(8, 10, |mut s, caps| async move {
             (
-                move_messages(&mut s, &folder(7), &[5], "Trash", MovePolicy::NativeOnly)
-                    .await
-                    .map_err(AppError::from),
+                move_messages(
+                    &mut s,
+                    &caps,
+                    &folder(7),
+                    &[5],
+                    "Trash",
+                    MovePolicy::NativeOnly,
+                )
+                .await
+                .map_err(AppError::from),
                 s,
             )
         })
@@ -1856,10 +1901,11 @@ mod bound_tests {
     /// surfaced as "marked deleted" (never hidden), and an exact set is used.
     #[tokio::test]
     async fn a_refused_expunge_is_surfaced_not_hidden() {
-        let (result, commands) = scripted_refusing("UID EXPUNGE", 7, 10, |mut s| async move {
-            (remove_exact(&mut s, &folder(7), &[5, 6, 9]).await, s)
-        })
-        .await;
+        let (result, commands) =
+            scripted_refusing_connected("UID EXPUNGE", 7, 10, |mut s, caps| async move {
+                (remove_exact(&mut s, &caps, &folder(7), &[5, 6, 9]).await, s)
+            })
+            .await;
         assert!(
             matches!(result, Err(MoveError::MarkedDeleted(AppError::Imap(_)))),
             "{result:?}"
@@ -1875,10 +1921,11 @@ mod bound_tests {
 
     #[tokio::test]
     async fn a_refused_store_removes_nothing_and_another_generation_is_refused_first() {
-        let (result, commands) = scripted_refusing("UID STORE", 7, 10, |mut s| async move {
-            (remove_exact(&mut s, &folder(7), &[5]).await, s)
-        })
-        .await;
+        let (result, commands) =
+            scripted_refusing_connected("UID STORE", 7, 10, |mut s, caps| async move {
+                (remove_exact(&mut s, &caps, &folder(7), &[5]).await, s)
+            })
+            .await;
         assert!(
             matches!(result, Err(MoveError::Failed(AppError::Imap(_)))),
             "{result:?}"
@@ -1887,8 +1934,8 @@ mod bound_tests {
             !commands.iter().any(|c| c.contains("EXPUNGE")),
             "{commands:?}"
         );
-        let (result, commands) = scripted(8, 10, |mut s| async move {
-            (remove_exact(&mut s, &folder(7), &[5]).await, s)
+        let (result, commands) = scripted_connected(8, 10, |mut s, caps| async move {
+            (remove_exact(&mut s, &caps, &folder(7), &[5]).await, s)
         })
         .await;
         assert!(
@@ -1900,11 +1947,9 @@ mod bound_tests {
 
     #[tokio::test]
     async fn the_role_lookup_is_one_function_and_asks_when_the_role_is_unknown() {
-        let (result, _) = scripted(
-            7,
-            10,
-            |mut s| async move { (list_folders(&mut s).await, s) },
-        )
+        let (result, _) = scripted_connected(7, 10, |mut s, caps| async move {
+            (list_folders(&mut s, &caps).await, s)
+        })
         .await;
         let folders = result.unwrap();
         assert_eq!(
@@ -1962,9 +2007,9 @@ mod bound_tests {
 
     #[tokio::test]
     async fn a_move_and_a_spam_report_are_refused_on_another_generation_before_any_uid_command() {
-        let (result, commands) = scripted(8, 10, |mut s| async move {
+        let (result, commands) = scripted_connected(8, 10, |mut s, caps| async move {
             (
-                move_messages(&mut s, &folder(7), &[5], "Trash", MovePolicy::Any)
+                move_messages(&mut s, &caps, &folder(7), &[5], "Trash", MovePolicy::Any)
                     .await
                     .map_err(AppError::from),
                 s,
@@ -1973,16 +2018,19 @@ mod bound_tests {
         .await;
         assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
         assert!(uid_commands(&commands).is_empty(), "{commands:?}");
-        let (result, commands) = scripted(8, 10, |mut s| async move {
-            (report_spam(&mut s, &folder(7), &[5], "Spam", true).await, s)
+        let (result, commands) = scripted_connected(8, 10, |mut s, caps| async move {
+            (
+                report_spam(&mut s, &caps, &folder(7), &[5], "Spam", true).await,
+                s,
+            )
         })
         .await;
         assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
-        assert_eq!(commands, ["SELECT \"INBOX\""]);
+        assert_eq!(commands, ["CAPABILITY", "SELECT \"INBOX\""]);
         // On the right generation the same move is one UID MOVE.
-        let (result, commands) = scripted(7, 10, |mut s| async move {
+        let (result, commands) = scripted_connected(7, 10, |mut s, caps| async move {
             (
-                move_messages(&mut s, &folder(7), &[5], "Trash", MovePolicy::Any)
+                move_messages(&mut s, &caps, &folder(7), &[5], "Trash", MovePolicy::Any)
                     .await
                     .map_err(AppError::from),
                 s,
@@ -2002,9 +2050,9 @@ mod bound_tests {
      {
         let mapping = &crate::model::SpecialFolders::default();
         // INBOX -> Trash is a move: bound by select_bound before UID MOVE.
-        let (result, commands) = scripted(8, 10, |mut s| async move {
+        let (result, commands) = scripted_connected(8, 10, |mut s, caps| async move {
             (
-                delete_messages(&mut s, &folder(7), &[5], mapping, false).await,
+                delete_messages(&mut s, &caps, &folder(7), &[5], mapping, false).await,
                 s,
             )
         })
@@ -2012,9 +2060,9 @@ mod bound_tests {
         assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
         assert!(uid_commands(&commands).is_empty(), "{commands:?}");
         // Inside Trash it is permanent: refused without the confirmation, nothing selected.
-        let (result, commands) = scripted(7, 10, |mut s| async move {
+        let (result, commands) = scripted_connected(7, 10, |mut s, caps| async move {
             (
-                delete_messages(&mut s, &fref("Trash", 7), &[5], mapping, false).await,
+                delete_messages(&mut s, &caps, &fref("Trash", 7), &[5], mapping, false).await,
                 s,
             )
         })
@@ -2030,9 +2078,9 @@ mod bound_tests {
             "{commands:?}"
         );
         // Confirmed, but another generation: still nothing is flagged or expunged.
-        let (result, commands) = scripted(8, 10, |mut s| async move {
+        let (result, commands) = scripted_connected(8, 10, |mut s, caps| async move {
             (
-                delete_messages(&mut s, &fref("Trash", 7), &[5], mapping, true).await,
+                delete_messages(&mut s, &caps, &fref("Trash", 7), &[5], mapping, true).await,
                 s,
             )
         })
@@ -2044,15 +2092,21 @@ mod bound_tests {
     #[tokio::test]
     async fn emptying_a_folder_is_bound_to_its_generation_and_to_the_confirmed_max_uid() {
         let mapping = &crate::model::SpecialFolders::default();
-        let (result, commands) = scripted(8, 10, |mut s| async move {
-            (empty_folder(&mut s, &fref("Trash", 7), 5, mapping).await, s)
+        let (result, commands) = scripted_connected(8, 10, |mut s, caps| async move {
+            (
+                empty_folder(&mut s, &caps, &fref("Trash", 7), 5, mapping).await,
+                s,
+            )
         })
         .await;
         assert_eq!(result.unwrap_err().kind(), ErrorKind::StaleFolder);
         assert!(uid_commands(&commands).is_empty(), "{commands:?}");
         // Only UIDs up to the confirmed maximum are searched, flagged and expunged.
-        let (result, commands) = scripted(7, 10, |mut s| async move {
-            (empty_folder(&mut s, &fref("Trash", 7), 5, mapping).await, s)
+        let (result, commands) = scripted_connected(7, 10, |mut s, caps| async move {
+            (
+                empty_folder(&mut s, &caps, &fref("Trash", 7), 5, mapping).await,
+                s,
+            )
         })
         .await;
         assert_eq!(result.unwrap(), 1);
@@ -2065,15 +2119,18 @@ mod bound_tests {
             ]
         );
         // Nothing was confirmed (an empty folder): nothing is searched or removed.
-        let (result, commands) = scripted(7, 10, |mut s| async move {
-            (empty_folder(&mut s, &fref("Trash", 7), 0, mapping).await, s)
+        let (result, commands) = scripted_connected(7, 10, |mut s, caps| async move {
+            (
+                empty_folder(&mut s, &caps, &fref("Trash", 7), 0, mapping).await,
+                s,
+            )
         })
         .await;
         assert_eq!(result.unwrap(), 0);
         assert!(uid_commands(&commands).is_empty(), "{commands:?}");
         // Only Trash and Junk can be emptied.
-        let (result, commands) = scripted(7, 10, |mut s| async move {
-            (empty_folder(&mut s, &folder(7), 5, mapping).await, s)
+        let (result, commands) = scripted_connected(7, 10, |mut s, caps| async move {
+            (empty_folder(&mut s, &caps, &folder(7), 5, mapping).await, s)
         })
         .await;
         assert_eq!(result.unwrap_err().kind(), ErrorKind::Invalid);
@@ -2103,6 +2160,57 @@ mod bound_tests {
             commands.first().map(String::as_str),
             Some("EXAMINE \"INBOX\"")
         );
+    }
+
+    #[tokio::test]
+    async fn capabilities_read_once_per_connection_across_operations() {
+        let (results, commands) = scripted_connected(7, 10, |mut s, caps| async move {
+            let moved =
+                move_messages(&mut s, &caps, &folder(7), &[5], "Trash", MovePolicy::Any).await;
+            let listed = list_folders(&mut s, &caps).await;
+            let slice = list_slice(&mut s, &caps, "INBOX", 0, 10, None, &Judge::default()).await;
+            ((moved, listed, slice), s)
+        })
+        .await;
+        let (moved, listed, slice) = results;
+        assert!(moved.is_ok());
+        assert!(listed.is_ok());
+        assert!(slice.is_ok());
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|c| c.as_str() == "CAPABILITY")
+                .count(),
+            1,
+            "{commands:?}"
+        );
+        assert!(commands.iter().any(|c| c == "UID MOVE 5 \"Trash\""));
+    }
+
+    #[tokio::test]
+    async fn reconnect_reads_capabilities_again() {
+        // Each connection reads what its own server advertises now: a new
+        // connection after a drop is a new read, not a copy of the old one.
+        let (first, first_commands) = ImapScript::new()
+            .caps("MOVE")
+            .run_connected(|s, caps| async move { ((caps.move_cmd, caps.uidplus), s) })
+            .await;
+        let (second, second_commands) = ImapScript::new()
+            .caps("UIDPLUS")
+            .run_connected(|s, caps| async move { ((caps.move_cmd, caps.uidplus), s) })
+            .await;
+        assert_eq!(first, (true, false));
+        assert_eq!(second, (false, true));
+        for commands in [&first_commands, &second_commands] {
+            assert_eq!(
+                commands
+                    .iter()
+                    .filter(|c| c.as_str() == "CAPABILITY")
+                    .count(),
+                1,
+                "{commands:?}"
+            );
+        }
     }
 }
 

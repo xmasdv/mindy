@@ -102,12 +102,12 @@ pub async fn list_messages(
     let account = state.account(&account_id).await?;
     let judge = state.judge(&account);
     let slice = state
-        .with_session(&account_id, |s| {
+        .with_session(&account_id, |s, caps| {
             let (folder, judge) = (folder.clone(), judge.clone());
             let sync = cache.handle(&account_id);
             Box::pin(async move {
                 let skip = page.saturating_mul(page_size);
-                imap::list_slice(s, &folder, skip, page_size, sync, &judge).await
+                imap::list_slice(s, caps, &folder, skip, page_size, sync, &judge).await
             })
         })
         .await?;
@@ -134,10 +134,11 @@ pub async fn list_unified_inbox(
         let offset = cursor.get(&id).copied().unwrap_or(0);
         async move {
             let slice = state
-                .with_session_for(&id, limit, |s| {
+                .with_session_for(&id, limit, |s, caps| {
                     let (sync, judge) = (cache.handle(&id), judge.clone());
                     Box::pin(async move {
-                        imap::list_slice(s, unified::INBOX, offset, page_size, sync, &judge).await
+                        imap::list_slice(s, caps, unified::INBOX, offset, page_size, sync, &judge)
+                            .await
                     })
                 })
                 .await?;
@@ -182,11 +183,18 @@ pub async fn search_unified(
         let judge = state.judge(account);
         async move {
             let hits = state
-                .with_session_for(&id, per_account, |s| {
+                .with_session_for(&id, per_account, |s, caps| {
                     let judge = judge.clone();
                     Box::pin(async move {
-                        imap::search_flag(s, unified::INBOX, criterion.keyword(), limit, &judge)
-                            .await
+                        imap::search_flag(
+                            s,
+                            caps,
+                            unified::INBOX,
+                            criterion.keyword(),
+                            limit,
+                            &judge,
+                        )
+                        .await
                     })
                 })
                 .await?;
@@ -232,10 +240,11 @@ pub async fn search_all(
         let judge = state.judge(account);
         async move {
             state
-                .with_session_for(&id, limit, |s| {
+                .with_session_for(&id, limit, |s, caps| {
                     let (id, criteria, judge) = (id.clone(), criteria.clone(), judge.clone());
                     Box::pin(async move {
-                        imap::search_account(s, &id, scope, &criteria, MAX_RESULTS, &judge).await
+                        imap::search_account(s, caps, &id, scope, &criteria, MAX_RESULTS, &judge)
+                            .await
                     })
                 })
                 .await
@@ -284,15 +293,15 @@ pub async fn search_messages(
     let query = query.trim().to_string();
     let judge = state.judge(&state.account(&account_id).await?);
     state
-        .with_session(&account_id, |s| {
+        .with_session(&account_id, |s, caps| {
             let (folder, query, judge) = (folder.clone(), query.clone(), judge.clone());
             Box::pin(async move {
                 if query.is_empty() {
                     let limit = SEARCH_LIMIT as u32;
-                    let slice = imap::list_slice(s, &folder, 0, limit, None, &judge).await?;
+                    let slice = imap::list_slice(s, caps, &folder, 0, limit, None, &judge).await?;
                     Ok(slice.into_page(&folder, 0, limit))
                 } else {
-                    imap::search(s, &folder, &query, SEARCH_LIMIT, &judge).await
+                    imap::search(s, caps, &folder, &query, SEARCH_LIMIT, &judge).await
                 }
             })
         })
@@ -312,7 +321,7 @@ pub async fn get_message(
     let allow = allow_remote_images.unwrap_or(false);
     let account = state.account(&message.account_id).await?;
     let (raw, seen, flagged) = state
-        .with_session(&message.account_id, |s| {
+        .with_session(&message.account_id, |s, _| {
             let message = message.clone();
             Box::pin(async move {
                 use async_imap::types::Flag;
@@ -367,7 +376,7 @@ pub async fn get_print_message(
     message: MessageRef,
 ) -> AppResult<MessageDetail> {
     state
-        .with_session(&message.account_id, |s| {
+        .with_session(&message.account_id, |s, _| {
             let message = message.clone();
             Box::pin(async move {
                 let raw = imap::fetch_raw(s, &message, true).await?;
@@ -389,7 +398,7 @@ pub async fn set_flag(
 ) -> AppResult<()> {
     for (folder, uids) in group_by_folder(&messages) {
         state
-            .with_session(&folder.account_id, |s| {
+            .with_session(&folder.account_id, |s, _| {
                 let (folder, uids) = (folder.clone(), uids.clone());
                 Box::pin(async move { imap::set_flag(s, &folder, &uids, flag, enabled).await })
             })
@@ -423,7 +432,7 @@ pub async fn run_toast_action(
         )),
         ToastActionKind::Flag => {
             state
-                .with_session(&target.account_id, |s| {
+                .with_session(&target.account_id, |s, _| {
                     let folder = folder.clone();
                     Box::pin(async move {
                         imap::set_flag(s, &folder, &[uid], MessageFlag::Flagged, true).await
@@ -440,10 +449,10 @@ pub async fn run_toast_action(
             let mapping = state.account(&target.account_id).await?.special_folders;
             imap::ensure_source_not_contested(&mapping, &target.folder)?;
             state
-                .with_session_once(&target.account_id, |s| {
+                .with_session_once(&target.account_id, |s, caps| {
                     let (folder, mapping) = (folder.clone(), mapping.clone());
                     Box::pin(async move {
-                        let folders = imap::list_folders_mapped(s, &mapping).await?;
+                        let folders = imap::list_folders_mapped(s, caps, &mapping).await?;
                         // The same plan as the delete command; here a message already in Trash is refused.
                         match imap::delete_plan(&folders, &folder.folder)? {
                             imap::DeletePlan::ExpungeInPlace => Err(AppError::rejected(
@@ -452,6 +461,7 @@ pub async fn run_toast_action(
                             )),
                             imap::DeletePlan::MoveTo(trash) => imap::move_messages(
                                 s,
+                                caps,
                                 &folder,
                                 &[uid],
                                 &trash,
@@ -487,10 +497,10 @@ pub async fn move_messages(
         &folder.folder,
     )?;
     state
-        .with_session_once(&folder.account_id, |s| {
+        .with_session_once(&folder.account_id, |s, caps| {
             let (folder, uids, target) = (folder.clone(), uids.clone(), target.clone());
             Box::pin(async move {
-                imap::move_messages(s, &folder, &uids, &target, imap::MovePolicy::Any)
+                imap::move_messages(s, caps, &folder, &uids, &target, imap::MovePolicy::Any)
                     .await
                     .map_err(AppError::from)
             })
@@ -530,7 +540,7 @@ pub async fn move_across_accounts(
     let mut stopped: Option<Cause> = None;
     for &uid in &uids {
         let read = state
-            .with_session(&source.account_id, |s| {
+            .with_session(&source.account_id, |s, _| {
                 let folder = source.clone();
                 Box::pin(async move { cross_move::read_source(s, &folder, uid).await })
             })
@@ -547,7 +557,7 @@ pub async fn move_across_accounts(
             }
         };
         let stored = state
-            .with_session_once(&target_account_id, |s| {
+            .with_session_once(&target_account_id, |s, _| {
                 let (folder, message) = (target_folder.clone(), message.clone());
                 Box::pin(async move { cross_move::store_copy(s, &folder, &message).await })
             })
@@ -561,9 +571,9 @@ pub async fn move_across_accounts(
             continue;
         }
         let removal = state
-            .with_session_once(&source.account_id, |s| {
+            .with_session_once(&source.account_id, |s, caps| {
                 let folder = source.clone();
-                Box::pin(async move { cross_move::remove_source(s, &folder, uid).await })
+                Box::pin(async move { cross_move::remove_source(s, caps, &folder, uid).await })
             })
             .await;
         let broken = match &removal {
@@ -604,10 +614,10 @@ pub async fn delete_messages(
     let (folder, uids) = one_folder(&messages)?;
     let mapping = state.account(&folder.account_id).await?.special_folders;
     let outcome = state
-        .with_session_once(&folder.account_id, |s| {
+        .with_session_once(&folder.account_id, |s, caps| {
             let (folder, uids, mapping) = (folder.clone(), uids.clone(), mapping.clone());
             Box::pin(async move {
-                imap::delete_messages(s, &folder, &uids, &mapping, allow_permanent).await
+                imap::delete_messages(s, caps, &folder, &uids, &mapping, allow_permanent).await
             })
         })
         .await?;
@@ -630,10 +640,10 @@ pub async fn report_spam(
     let mapping = state.account(&folder.account_id).await?.special_folders;
     imap::ensure_source_not_contested(&mapping, &folder.folder)?;
     state
-        .with_session_once(&folder.account_id, |s| {
+        .with_session_once(&folder.account_id, |s, caps| {
             let (folder, uids, mapping) = (folder.clone(), uids.clone(), mapping.clone());
             Box::pin(async move {
-                let folders = imap::list_folders_mapped(s, &mapping).await?;
+                let folders = imap::list_folders_mapped(s, caps, &mapping).await?;
                 let target = imap::spam_target(&folders, spam)?;
                 if target == folder.folder {
                     return Err(AppError::rejected(
@@ -641,7 +651,7 @@ pub async fn report_spam(
                         "The messages are already in that folder",
                     ));
                 }
-                imap::report_spam(s, &folder, &uids, &target, spam).await
+                imap::report_spam(s, caps, &folder, &uids, &target, spam).await
             })
         })
         .await?;
