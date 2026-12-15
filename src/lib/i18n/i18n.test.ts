@@ -128,4 +128,16 @@ describe("i18n formatting and Intl.PluralRules", () => {
     }
     expect(offenders).toEqual([]);
   });
+
+  it("no user-facing string contains the technical term OAuth", () => {
+    const offenders: string[] = [];
+    for (const code of Object.keys(LOCALES) as LocaleCode[]) {
+      for (const [key, entry] of Object.entries(LOCALES[code].messages)) {
+        for (const text of allStrings(entry)) {
+          if (/\boauth\b/i.test(text)) offenders.push(`${code}:${key}: "${text}"`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
 });

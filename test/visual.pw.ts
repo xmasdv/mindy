@@ -26,16 +26,16 @@ const FIXED_NOW = new Date("2026-06-15T14:00:00Z");
  * so native window controls render enabled (allowing real close-button `:hover` verification) with
  * zero changes to production code.
  */
-async function bootMindy(page: Page, theme: ThemeCase, tauriShim = true): Promise<void> {
+async function bootMindy(page: Page, theme: ThemeCase, tauriShim = true, locale: "en" | "es-419" = "en"): Promise<void> {
   await page.clock.setFixedTime(FIXED_NOW);
   if (theme.colorScheme) {
     await page.emulateMedia({ colorScheme: theme.colorScheme });
   }
   // Playwright injects init scripts into every frame, including the sandboxed about:srcdoc message iframe, which logs harmless "Blocked script execution" messages.
-  await page.addInitScript(({ selectedTheme, useTauriShim }: { selectedTheme: ThemeCase["pref"]; useTauriShim: boolean }) => {
+  await page.addInitScript(({ selectedTheme, useTauriShim, selectedLocale }: { selectedTheme: ThemeCase["pref"]; useTauriShim: boolean; selectedLocale: "en" | "es-419" }) => {
     localStorage.clear();
     localStorage.setItem("mindy.ui.theme", selectedTheme);
-    localStorage.setItem("mindy.ui.locale", "en");
+    localStorage.setItem("mindy.ui.locale", selectedLocale);
     if (!useTauriShim) return;
 
     const mockPath = "/src/lib/mock.ts";
@@ -68,7 +68,7 @@ async function bootMindy(page: Page, theme: ThemeCase, tauriShim = true): Promis
           case "updater_configured":
             return false;
           case "read_language":
-            return "en";
+            return selectedLocale;
           default: {
             const { mockInvoke } = await mockPromise;
             return await mockInvoke(cmd, args);
@@ -85,7 +85,7 @@ async function bootMindy(page: Page, theme: ThemeCase, tauriShim = true): Promis
       value: { unregisterListener: () => {} },
       configurable: true,
     });
-  }, { selectedTheme: theme.pref, useTauriShim: tauriShim });
+  }, { selectedTheme: theme.pref, useTauriShim: tauriShim, selectedLocale: locale });
 
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-palette", theme.palette);
@@ -683,5 +683,66 @@ test.describe("pane edges, minimum width layout, and dialog scroll", () => {
 
     await cancelBtn.click();
     await expect(dialog).toHaveCount(0);
+  });
+
+  test("AddAccountDialog Google (no password) chip and explainer at 900x560 in en and es-419", async ({ page }) => {
+    const aire = THEMES.find((t) => t.name === "aire")!;
+    const cases = [
+      {
+        locale: "en" as const,
+        settings: "Settings",
+        addAccount: "Add account",
+        chip: "Google (no password)",
+        heading: "Sign in with your Google account, no password",
+        copyBtn: "Copy question for my AI",
+        githubBtn: "View code on GitHub",
+        continueBtn: "Continue with Google",
+        cancelBtn: "Cancel",
+      },
+      {
+        locale: "es-419" as const,
+        settings: "Configuración",
+        addAccount: "Agregar cuenta",
+        chip: "Google (sin contraseña)",
+        heading: "Entrar con tu cuenta de Google, sin contraseña",
+        copyBtn: "Copiar pregunta para mi IA",
+        githubBtn: "Ver el código en GitHub",
+        continueBtn: "Continuar con Google",
+        cancelBtn: "Cancelar",
+      },
+    ];
+
+    for (const c of cases) {
+      await page.setViewportSize({ width: 900, height: 560 });
+      await bootMindy(page, aire, true, c.locale);
+
+      await page.getByRole("button", { name: c.settings }).click();
+      await page.locator("#settings-tab-accounts").click();
+      await page.getByRole("button", { name: c.addAccount }).click();
+      const dialog = page.getByRole("dialog", { name: c.addAccount });
+      await expect(dialog).toBeVisible();
+
+      const chip = dialog.getByRole("radio", { name: c.chip });
+      await expect(chip).toBeVisible();
+      await chip.click();
+      await expect(chip).toHaveAttribute("aria-checked", "true");
+
+      await expect(dialog.getByRole("heading", { name: c.heading })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: c.copyBtn })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: c.githubBtn })).toBeVisible();
+
+      const continueBtn = dialog.getByRole("button", { name: c.continueBtn });
+      await expect(continueBtn).toBeVisible();
+      const bounds = await dialog.evaluate((el) => {
+        const d = el.getBoundingClientRect();
+        const footer = el.querySelector("footer")!.getBoundingClientRect();
+        return { d, footer, vh: window.innerHeight };
+      });
+      expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.d.bottom + 0.5);
+      expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.vh);
+
+      await dialog.getByRole("button", { name: c.cancelBtn }).click();
+      await expect(dialog).toHaveCount(0);
+    }
   });
 });

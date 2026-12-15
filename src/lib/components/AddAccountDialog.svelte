@@ -9,10 +9,13 @@
   import { mail } from "#lib/store.svelte";
   import type { Account, Security } from "#lib/types";
   import { SERVER_FIELDS, clearAutoFilled, discoveryPatch, emailDomain, isMicrosoftPersonalDomain, lookupBlocksSubmit, patchFields, presetKeptEdits, presetPatch, type DiscoverField, type DiscoverFormValues, type LookupState } from "#lib/autodiscover";
+  import { REPO_URL } from "#lib/about";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
-  type PresetId = "gmail" | "icloud" | "yahoo" | "fastmail" | "custom";
+  const PRIVACY_URL = "https://mindy.becominds.com/privacy.html";
+
+  type PresetId = "google" | "microsoft" | "gmail" | "icloud" | "yahoo" | "fastmail" | "custom";
   interface HelpStep {
     textKey: MessageKey;
   }
@@ -138,6 +141,8 @@
   let microsoftAvailable = $state(false);
   let oauthWaiting = $state<"google" | "microsoft" | null>(null);
   let oauthError = $state<string | null>(null);
+  let copiedQuestion = $state(false);
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
   let displayName = $state("");
   let email = $state("");
@@ -162,6 +167,7 @@
   let attempted = $state(false);
 
   const preset = $derived(PRESETS.find((p) => p.id === presetId) ?? PRESETS[4]);
+  const isSignInPreset = $derived(presetId === "google" || presetId === "microsoft");
   const busy = $derived(submitting || oauthWaiting !== null);
 
   $effect(() => {
@@ -203,6 +209,13 @@
 
   function choosePreset(id: PresetId) {
     presetTouched = true;
+    if (id === "google" || id === "microsoft") {
+      cancelDiscovery();
+      discoverState = "idle";
+      keptPreset = null;
+      presetId = id;
+      return;
+    }
     if (id !== "custom") {
       // An explicit provider choice wins: no pending or later lookup may replace it.
       cancelDiscovery();
@@ -256,6 +269,7 @@
   }
 
   function onEmailBlur() {
+    if (isSignInPreset) return;
     const address = email.trim();
     if (!isValidEmail(address) || address.toLowerCase() === lastDiscovered) return;
     cancelDiscovery();
@@ -320,6 +334,10 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
+    if (presetId === "google" || presetId === "microsoft") {
+      void signInWithOAuth(presetId);
+      return;
+    }
     if (lookupPending || microsoftAccount) return;
     attempted = true;
     submitError = null;
@@ -374,8 +392,20 @@
     void api.cancelSignIn().catch(() => {});
   }
 
+  async function copyAiQuestion() {
+    try {
+      await navigator.clipboard.writeText(t("addAccount.googleSignIn.aiQuestion"));
+      copiedQuestion = true;
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => (copiedQuestion = false), 2500);
+    } catch {
+      /* clipboard unavailable */
+    }
+  }
+
   function requestClose() {
     if (submitting) return;
+    clearTimeout(copyTimer);
     // Closing while a browser sign-in waits cancels it, so nothing runs on after the dialog.
     if (oauthWaiting) cancelOAuth();
     onclose();
@@ -392,56 +422,28 @@
     </header>
 
     <div class="body" use:scrollEdge>
-      {#if googleAvailable || microsoftAvailable}
-        <section class="oauth" aria-live="polite">
-          {#if oauthWaiting}
-            <div class="waiting">
-              <span class="spinner"></span>
-              <div>
-                <strong>{t("addAccount.oauth.waitingTitle")}</strong>
-                <p class="hint">
-                  {#if oauthWaiting === "microsoft"}
-                    {t("addAccount.oauth.waitingMicrosoft")}
-                  {:else}
-                    {t("addAccount.oauth.waitingGoogle")}
-                  {/if}
-                </p>
-              </div>
-              <button class="btn" type="button" onclick={cancelOAuth}>{t("common.cancel")}</button>
-            </div>
-          {:else}
-            {#if googleAvailable}
-              <button class="btn block oauth-btn" type="button" onclick={() => void signInWithOAuth("google")} disabled={busy}>
-                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                  <path fill="#4285F4" d="M22.6 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h6a5.1 5.1 0 0 1-2.2 3.4v2.8h3.6c2-1.9 3.2-4.7 3.2-8.2z" />
-                  <path fill="#34A853" d="M12 23c3 0 5.5-1 7.4-2.7l-3.6-2.8c-1 .7-2.3 1.1-3.8 1.1-2.9 0-5.4-2-6.3-4.6H2v2.9A11 11 0 0 0 12 23z" />
-                  <path fill="#FBBC05" d="M5.7 14c-.2-.7-.4-1.3-.4-2s.1-1.4.4-2V7.1H2A11 11 0 0 0 1 12c0 1.8.4 3.4 1.2 4.9z" />
-                  <path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0 0 2 7.1L5.7 10c.9-2.6 3.4-4.6 6.3-4.6z" />
-                </svg>
-                {t("addAccount.oauth.google")}
-              </button>
-            {/if}
-            {#if microsoftAvailable}
-              <button class="btn block oauth-btn" type="button" onclick={() => void signInWithOAuth("microsoft")} disabled={busy}>
-                <svg width="16" height="16" viewBox="0 0 21 21" aria-hidden="true">
-                  <rect x="1" y="1" width="9" height="9" fill="#F25022" />
-                  <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
-                  <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
-                  <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
-                </svg>
-                {t("addAccount.oauth.microsoft")}
-              </button>
-            {/if}
-          {/if}
-          {#if oauthError}
-            <div class="alert" role="alert"><Icon name="alert" /> <span>{oauthError}</span></div>
-          {/if}
-        </section>
-        <div class="divider"><span>{t("addAccount.oauth.divider")}</span></div>
-      {/if}
-
       <form id="{uid}-form" novalidate onsubmit={submit}>
         <div class="presets" role="radiogroup" aria-label={t("addAccount.provider")}>
+          {#if googleAvailable}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={presetId === "google"}
+              class={["chip", presetId === "google" && "on"]}
+              disabled={busy}
+              onclick={() => choosePreset("google")}>{t("addAccount.googleChip")}</button
+            >
+          {/if}
+          {#if microsoftAvailable}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={presetId === "microsoft"}
+              class={["chip", presetId === "microsoft" && "on"]}
+              disabled={busy}
+              onclick={() => choosePreset("microsoft")}>{t("addAccount.microsoftChip")}</button
+            >
+          {/if}
           {#each PRESETS as p (p.id)}
             <button
               type="button"
@@ -454,20 +456,47 @@
           {/each}
         </div>
 
-        {#if keptPreset}
+        {#if oauthWaiting || oauthError}
+          <section class="oauth" aria-live="polite">
+            {#if oauthWaiting}
+              <div class="waiting">
+                <span class="spinner"></span>
+                <div>
+                  <strong>{t("addAccount.oauth.waitingTitle")}</strong>
+                  <p class="hint">
+                    {#if oauthWaiting === "microsoft"}
+                      {t("addAccount.oauth.waitingMicrosoft")}
+                    {:else}
+                      {t("addAccount.oauth.waitingGoogle")}
+                    {/if}
+                  </p>
+                </div>
+                <button class="btn" type="button" onclick={cancelOAuth}>{t("common.cancel")}</button>
+              </div>
+            {/if}
+            {#if oauthError}
+              <div class="alert" role="alert"><Icon name="alert" /> <span>{oauthError}</span></div>
+            {/if}
+          </section>
+        {/if}
+
+        {#if !isSignInPreset && keptPreset}
           {@const keptLabel = PRESETS.find((x) => x.id === keptPreset)?.label ?? ""}
           <p class="hint kept">
             {t("addAccount.keptEdits")}
             <button class="linklike" type="button" onclick={replaceWithPreset} disabled={busy}>{t("addAccount.usePreset", { provider: keptLabel })}</button>
           </p>
         {/if}
-        <div class="field">
-          <label for="acc-name">{t("common.displayName")}</label>
-          <input id="acc-name" class="input" bind:value={displayName} placeholder="Ada Lovelace" autocomplete="name" disabled={busy} />
-        </div>
+
+        {#if !isSignInPreset}
+          <div class="field">
+            <label for="acc-name">{t("common.displayName")}</label>
+            <input id="acc-name" class="input" bind:value={displayName} placeholder="Ada Lovelace" autocomplete="name" disabled={busy} />
+          </div>
+        {/if}
 
         <div class="field">
-          <label for="acc-email">{t("addAccount.email")}</label>
+          <label for="acc-email">{isSignInPreset ? t("addAccount.emailOptional") : t("addAccount.email")}</label>
           <input
             id="acc-email"
             class="input"
@@ -478,127 +507,168 @@
             placeholder="you@example.com"
             autocomplete="email"
             spellcheck="false"
-            aria-invalid={attempted && !!errors.email}
-            aria-describedby={attempted && errors.email ? "acc-email-err" : undefined}
+            aria-invalid={!isSignInPreset && attempted && !!errors.email}
+            aria-describedby={!isSignInPreset && attempted && errors.email ? "acc-email-err" : undefined}
             disabled={busy}
           />
-          {#if attempted && errors.email}<span id="acc-email-err" class="field-error"><Icon name="alert" size={14} />{errors.email}</span>{/if}
-          <span class="hint" role="status" aria-live="polite">
-            {#if discoverState === "detecting"}<span class="spinner"></span> {t("addAccount.detecting")}
-            {:else if discoverState === "found"}{t("addAccount.detected", { domain: discoverDomain })}
-            {:else if discoverState === "failed"}{t("addAccount.detectFailed")}{/if}
-          </span>
-          {#if microsoftAccount}
-            {#if microsoftAvailable}
-              <div class="alert ms-action" role="status">
-                <Icon name="alert" />
-                <div>
-                  <span>{t("addAccount.microsoftRequiresOAuth")}</span>
-                  <button class="linklike" type="button" onclick={() => void signInWithOAuth("microsoft")} disabled={busy}>
-                    {t("addAccount.oauth.microsoft")}
-                  </button>
+          {#if isSignInPreset}
+            <span class="hint">{t("addAccount.emailHintSignIn")}</span>
+          {:else}
+            {#if attempted && errors.email}<span id="acc-email-err" class="field-error"><Icon name="alert" size={14} />{errors.email}</span>{/if}
+            <span class="hint" role="status" aria-live="polite">
+              {#if discoverState === "detecting"}<span class="spinner"></span> {t("addAccount.detecting")}
+              {:else if discoverState === "found"}{t("addAccount.detected", { domain: discoverDomain })}
+              {:else if discoverState === "failed"}{t("addAccount.detectFailed")}{/if}
+            </span>
+            {#if microsoftAccount}
+              {#if microsoftAvailable}
+                <div class="alert ms-action" role="status">
+                  <Icon name="alert" />
+                  <div>
+                    <span>{t("addAccount.microsoftRequiresOAuth")}</span>
+                    <button class="linklike" type="button" onclick={() => void signInWithOAuth("microsoft")} disabled={busy}>
+                      {t("addAccount.oauth.microsoft")}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            {:else}
-              <div class="alert" role="status">
-                <Icon name="alert" />
-                <span>{t("addAccount.microsoftUnavailable")}</span>
-              </div>
+              {:else}
+                <div class="alert" role="status">
+                  <Icon name="alert" />
+                  <span>{t("addAccount.microsoftUnavailable")}</span>
+                </div>
+              {/if}
             {/if}
           {/if}
         </div>
 
-        <div class="field">
-          <label for="acc-password">{t("common.password")}</label>
-          <input
-            id="acc-password"
-            class="input"
-            type="password"
-            bind:value={password}
-            autocomplete="current-password"
-            aria-invalid={attempted && !!errors.password}
-            aria-describedby="acc-password-hint"
-            disabled={busy}
-          />
-          {#if attempted && errors.password}<span class="field-error"><Icon name="alert" size={14} />{errors.password}</span>{/if}
-          <span id="acc-password-hint" class="hint">
-            {#if preset.appPassword}
-              {t(preset.appPassword.introKey)}
-            {:else}
-              {t("addAccount.passwordDefaultHint")}
-            {/if}
-            {t("addAccount.passwordKeychainHint")}
-          </span>
-          {#if preset.appPassword}
-            {@const help = preset.appPassword}
-            {#if help.prerequisite}
-              {@const prereq = help.prerequisite}
-              <p class="hint prerequisite">
-                {t(prereq.textKey)}
-                <button type="button" class="linklike" onclick={() => void openExternal(prereq.url)}>
-                  {t(prereq.linkLabelKey)}
-                </button>
-              </p>
-            {/if}
-            <button type="button" class="linklike help-link" onclick={() => void openExternal(help.url)}>
-              {t("addAccount.appPasswordLink", { site: help.site })}
-            </button>
-            <details class="help">
-              <summary>{t("addAccount.appPasswordHow")}</summary>
+        {#if presetId === "google"}
+          {@const [noticeIntro, ...noticeSteps] = t("addAccount.googleSignIn.unverifiedNotice").split("\n")}
+          <section class="explainer" aria-labelledby="{uid}-explainer-title">
+            <h3 id="{uid}-explainer-title">{t("addAccount.googleSignIn.title")}</h3>
+            <p>{t("addAccount.googleSignIn.intro")}</p>
+            <div class="explainer-notice">
+              <p>{noticeIntro}</p>
               <ol>
-                {#each help.steps as step, i (i)}
-                  <li>{t(step.textKey)}</li>
+                {#each noticeSteps as step, i (i)}
+                  <li>{step}</li>
                 {/each}
               </ol>
-            </details>
-          {/if}
-        </div>
-
-        <details class="advanced" bind:open={advanced}>
-          <summary>{t("addAccount.serverSettings")}</summary>
-          <div class="grid">
-            <div class="field span2">
-              <label for="acc-user">{t("addAccount.username")}</label>
-              <input id="acc-user" class="input" bind:value={username} oninput={() => touch("username")} placeholder={t("addAccount.usernamePlaceholder")} spellcheck="false" disabled={busy} />
             </div>
-
-            <div class="field">
-              <label for="imap-host">{t("addAccount.imapServer")}</label>
-              <input id="imap-host" class="input" bind:value={imapHost} oninput={() => touch("imapHost")} placeholder="imap.example.com" spellcheck="false" aria-invalid={attempted && !!errors.imapHost} disabled={busy} />
-              {#if attempted && errors.imapHost}<span class="field-error">{errors.imapHost}</span>{/if}
+            <p>
+              {t("addAccount.googleSignIn.privacy")}
+              <button type="button" class="linklike" onclick={() => void openExternal(PRIVACY_URL)}>
+                {t("addAccount.googleSignIn.privacyLink")}
+              </button>
+            </p>
+            <p>{t("addAccount.googleSignIn.trustPrompt")}</p>
+            <div class="explainer-actions">
+              <button type="button" class="btn" onclick={() => void copyAiQuestion()} disabled={busy}>
+                {copiedQuestion ? t("addAccount.googleSignIn.copied") : t("addAccount.googleSignIn.copyQuestion")}
+              </button>
+              <button type="button" class="btn" onclick={() => void openExternal(REPO_URL)} disabled={busy}>
+                {t("addAccount.googleSignIn.viewCode")}
+              </button>
             </div>
-            <div class="pair">
-              <div class="field">
-                <label for="imap-port">{t("common.port")}</label>
-                <input id="imap-port" class="input num" type="number" min="1" max="65535" bind:value={imapPort} oninput={() => touch("imapPort")} aria-invalid={attempted && !!errors.imapPort} disabled={busy} />
-              </div>
-              <div class="field">
-                <label for="imap-sec">{t("common.security")}</label>
-                <ThemedSelect id="imap-sec" variant="field" label={t("common.security")} value={imapSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => { touch("imapSecurity"); imapSecurity = v as Security; }} />
-              </div>
-            </div>
-            {#if attempted && errors.imapPort}<span class="field-error span2">{errors.imapPort}</span>{/if}
-
-            <div class="field">
-              <label for="smtp-host">{t("addAccount.smtpServer")}</label>
-              <input id="smtp-host" class="input" bind:value={smtpHost} oninput={() => touch("smtpHost")} placeholder="smtp.example.com" spellcheck="false" aria-invalid={attempted && !!errors.smtpHost} disabled={busy} />
-              {#if attempted && errors.smtpHost}<span class="field-error">{errors.smtpHost}</span>{/if}
-            </div>
-            <div class="pair">
-              <div class="field">
-                <label for="smtp-port">{t("common.port")}</label>
-                <input id="smtp-port" class="input num" type="number" min="1" max="65535" bind:value={smtpPort} oninput={() => touch("smtpPort")} aria-invalid={attempted && !!errors.smtpPort} disabled={busy} />
-              </div>
-              <div class="field">
-                <label for="smtp-sec">{t("common.security")}</label>
-                <ThemedSelect id="smtp-sec" variant="field" label={t("common.security")} value={smtpSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => { touch("smtpSecurity"); smtpSecurity = v as Security; }} />
-              </div>
-            </div>
-            {#if attempted && errors.smtpPort}<span class="field-error span2">{errors.smtpPort}</span>{/if}
+          </section>
+        {:else if presetId === "microsoft"}
+          <section class="explainer" aria-labelledby="{uid}-explainer-title">
+            <h3 id="{uid}-explainer-title">{t("addAccount.microsoftSignIn.title")}</h3>
+            <p>{t("addAccount.microsoftSignIn.intro")}</p>
+            <p>{t("addAccount.microsoftSignIn.privacy")}</p>
+          </section>
+        {:else}
+          <div class="field">
+            <label for="acc-password">{t("common.password")}</label>
+            <input
+              id="acc-password"
+              class="input"
+              type="password"
+              bind:value={password}
+              autocomplete="current-password"
+              aria-invalid={attempted && !!errors.password}
+              aria-describedby="acc-password-hint"
+              disabled={busy}
+            />
+            {#if attempted && errors.password}<span class="field-error"><Icon name="alert" size={14} />{errors.password}</span>{/if}
+            <span id="acc-password-hint" class="hint">
+              {#if preset.appPassword}
+                {t(preset.appPassword.introKey)}
+              {:else}
+                {t("addAccount.passwordDefaultHint")}
+              {/if}
+              {t("addAccount.passwordKeychainHint")}
+            </span>
+            {#if preset.appPassword}
+              {@const help = preset.appPassword}
+              {#if help.prerequisite}
+                {@const prereq = help.prerequisite}
+                <p class="hint prerequisite">
+                  {t(prereq.textKey)}
+                  <button type="button" class="linklike" onclick={() => void openExternal(prereq.url)}>
+                    {t(prereq.linkLabelKey)}
+                  </button>
+                </p>
+              {/if}
+              <button type="button" class="linklike help-link" onclick={() => void openExternal(help.url)}>
+                {t("addAccount.appPasswordLink", { site: help.site })}
+              </button>
+              <details class="help">
+                <summary>{t("addAccount.appPasswordHow")}</summary>
+                <ol>
+                  {#each help.steps as step, i (i)}
+                    <li>{t(step.textKey)}</li>
+                  {/each}
+                </ol>
+              </details>
+            {/if}
           </div>
-        </details>
 
-        {#if submitError}
+          <details class="advanced" bind:open={advanced}>
+            <summary>{t("addAccount.serverSettings")}</summary>
+            <div class="grid">
+              <div class="field span2">
+                <label for="acc-user">{t("addAccount.username")}</label>
+                <input id="acc-user" class="input" bind:value={username} oninput={() => touch("username")} placeholder={t("addAccount.usernamePlaceholder")} spellcheck="false" disabled={busy} />
+              </div>
+
+              <div class="field">
+                <label for="imap-host">{t("addAccount.imapServer")}</label>
+                <input id="imap-host" class="input" bind:value={imapHost} oninput={() => touch("imapHost")} placeholder="imap.example.com" spellcheck="false" aria-invalid={attempted && !!errors.imapHost} disabled={busy} />
+                {#if attempted && errors.imapHost}<span class="field-error">{errors.imapHost}</span>{/if}
+              </div>
+              <div class="pair">
+                <div class="field">
+                  <label for="imap-port">{t("common.port")}</label>
+                  <input id="imap-port" class="input num" type="number" min="1" max="65535" bind:value={imapPort} oninput={() => touch("imapPort")} aria-invalid={attempted && !!errors.imapPort} disabled={busy} />
+                </div>
+                <div class="field">
+                  <label for="imap-sec">{t("common.security")}</label>
+                  <ThemedSelect id="imap-sec" variant="field" label={t("common.security")} value={imapSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => { touch("imapSecurity"); imapSecurity = v as Security; }} />
+                </div>
+              </div>
+              {#if attempted && errors.imapPort}<span class="field-error span2">{errors.imapPort}</span>{/if}
+
+              <div class="field">
+                <label for="smtp-host">{t("addAccount.smtpServer")}</label>
+                <input id="smtp-host" class="input" bind:value={smtpHost} oninput={() => touch("smtpHost")} placeholder="smtp.example.com" spellcheck="false" aria-invalid={attempted && !!errors.smtpHost} disabled={busy} />
+                {#if attempted && errors.smtpHost}<span class="field-error">{errors.smtpHost}</span>{/if}
+              </div>
+              <div class="pair">
+                <div class="field">
+                  <label for="smtp-port">{t("common.port")}</label>
+                  <input id="smtp-port" class="input num" type="number" min="1" max="65535" bind:value={smtpPort} oninput={() => touch("smtpPort")} aria-invalid={attempted && !!errors.smtpPort} disabled={busy} />
+                </div>
+                <div class="field">
+                  <label for="smtp-sec">{t("common.security")}</label>
+                  <ThemedSelect id="smtp-sec" variant="field" label={t("common.security")} value={smtpSecurity} options={SECURITY_OPTIONS} disabled={busy} onchange={(v) => { touch("smtpSecurity"); smtpSecurity = v as Security; }} />
+                </div>
+              </div>
+              {#if attempted && errors.smtpPort}<span class="field-error span2">{errors.smtpPort}</span>{/if}
+            </div>
+          </details>
+        {/if}
+
+        {#if !isSignInPreset && submitError}
           <div class="alert" role="alert"><Icon name="alert" /> <span>{submitError}</span></div>
         {/if}
       </form>
@@ -607,8 +677,16 @@
     <footer>
       <span class="hint lock"><Icon name="lock" size={14} /> {t("addAccount.footerNote")}</span>
       <button class="btn" type="button" onclick={requestClose} disabled={submitting}>{t("common.cancel")}</button>
-      <button class="btn primary" type="submit" form="{uid}-form" disabled={busy || lookupPending || microsoftAccount}>
-        {#if submitting}<span class="spinner"></span> {t("addAccount.connecting")}{:else}{t("common.addAccount")}{/if}
+      <button class="btn primary" type="submit" form="{uid}-form" disabled={isSignInPreset ? busy : busy || lookupPending || microsoftAccount}>
+        {#if presetId === "google"}
+          {t("addAccount.continueGoogle")}
+        {:else if presetId === "microsoft"}
+          {t("addAccount.continueMicrosoft")}
+        {:else if submitting}
+          <span class="spinner"></span> {t("addAccount.connecting")}
+        {:else}
+          {t("common.addAccount")}
+        {/if}
       </button>
     </footer>
   </div>
@@ -648,8 +726,47 @@
     flex-direction: column;
     gap: var(--space-3);
   }
-  .oauth-btn {
-    min-height: 38px;
+  .explainer {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    font-size: var(--text-md);
+    line-height: 1.5;
+  }
+  .explainer h3 {
+    margin: 0;
+    font-size: var(--text-md);
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .explainer p {
+    margin: 0;
+    color: var(--text-secondary);
+  }
+  .explainer-notice {
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--surface-base);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .explainer-notice ol {
+    margin: 0;
+    padding-left: 1.3em;
+    display: grid;
+    gap: var(--space-1);
+    color: var(--text-primary);
+  }
+  .explainer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
   .ms-action > div {
     display: flex;
@@ -676,21 +793,6 @@
   }
   .waiting .spinner {
     margin-top: 3px;
-  }
-  .divider {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    margin: var(--space-5) 0 var(--space-4);
-    color: var(--text-secondary);
-    font-size: var(--text-sm);
-  }
-  .divider::before,
-  .divider::after {
-    content: "";
-    flex: 1;
-    height: 1px;
-    background: var(--border-subtle);
   }
   form {
     display: flex;

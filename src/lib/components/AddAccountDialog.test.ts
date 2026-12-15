@@ -65,7 +65,8 @@ describe("add account: Google sign-in can be cancelled", () => {
     const user = userEvent.setup();
     const onclose = vi.fn();
     render(AddAccountDialog, { onclose });
-    await user.click(await screen.findByRole("button", { name: "Sign in with Google" }));
+    await user.click(await screen.findByRole("radio", { name: "Google (no password)", hidden: true }));
+    await user.click(screen.getByRole("button", { name: "Continue with Google", hidden: true }));
     return { user, onclose, oauth: document.querySelector(".oauth") as HTMLElement };
   }
 
@@ -100,32 +101,48 @@ describe("add account: Microsoft personal accounts", () => {
     const user = userEvent.setup();
     render(AddAccountDialog, { onclose: vi.fn() });
     await tick();
-    expect(screen.queryByRole("button", { name: "Sign in with Microsoft", hidden: true })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Outlook / Hotmail (no password)", hidden: true })).toBeNull();
     await user.type(screen.getByLabelText("Email"), "ana@hotmail.com");
     const notice = screen.getByText(/Microsoft does not allow passwords/);
     expect(notice).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add account", hidden: true }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("shows Sign in with Microsoft and replaces the unavailable notice when configured", async () => {
+  it("shows Microsoft chip and replaces the unavailable notice when configured", async () => {
     microsoftSignInAvailable.mockResolvedValue(true);
     const user = userEvent.setup();
     const onclose = vi.fn();
     render(AddAccountDialog, { onclose });
     await tick();
     await tick();
-    const topButton = screen.getByRole("button", { name: "Sign in with Microsoft", hidden: true });
-    expect(topButton).toBeTruthy();
+    const msChip = screen.getByRole("radio", { name: "Outlook / Hotmail (no password)", hidden: true });
+    expect(msChip).toBeTruthy();
 
     await user.type(screen.getByLabelText("Email"), "ana@outlook.com");
     expect(screen.queryByText(/which Mindy does not offer yet/)).toBeNull();
     expect(screen.getByText(/Microsoft requires signing in with Microsoft/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add account", hidden: true }).hasAttribute("disabled")).toBe(true);
 
-    const buttons = screen.getAllByRole("button", { name: "Sign in with Microsoft", hidden: true });
-    expect(buttons.length).toBe(2);
-    await user.click(buttons[1]);
+    await user.click(screen.getByRole("button", { name: "Sign in with Microsoft", hidden: true }));
     expect(addMicrosoftAccount).toHaveBeenCalledWith("ana@outlook.com");
+    expect(onclose).toHaveBeenCalled();
+  });
+
+  it("selecting the Microsoft chip shows a plain explainer without the Google unverified warning and passes login_hint", async () => {
+    microsoftSignInAvailable.mockResolvedValue(true);
+    const user = userEvent.setup();
+    const onclose = vi.fn();
+    render(AddAccountDialog, { onclose });
+    const msChip = await screen.findByRole("radio", { name: "Outlook / Hotmail (no password)", hidden: true });
+    await user.click(msChip);
+
+    expect(screen.getByRole("heading", { name: /Sign in with your Microsoft account/i, hidden: true })).toBeTruthy();
+    expect(screen.queryByText(/Google hasn't verified this app/i)).toBeNull();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+
+    await user.type(screen.getByLabelText(/Email/i), "ana@hotmail.com");
+    await user.click(screen.getByRole("button", { name: "Continue with Microsoft", hidden: true }));
+    expect(addMicrosoftAccount).toHaveBeenCalledWith("ana@hotmail.com");
     expect(onclose).toHaveBeenCalled();
   });
 
@@ -136,6 +153,61 @@ describe("add account: Microsoft personal accounts", () => {
     await user.type(screen.getByLabelText("Email"), "ana@example.com");
     expect(screen.queryByText(/Microsoft does not allow passwords/)).toBeNull();
     expect(screen.getByRole("button", { name: "Add account", hidden: true }).hasAttribute("disabled")).toBe(false);
+  });
+});
+
+describe("add account: Google sign-in explainer", () => {
+  beforeEach(() => {
+    googleSignInAvailable.mockImplementation(async () => true);
+    addGoogleAccount.mockClear();
+    openExternal.mockClear();
+  });
+
+  afterEach(() => {
+    googleSignInAvailable.mockImplementation(async () => false);
+  });
+
+  it("places Google (no password) first in the provider row when available and hides it when unavailable", async () => {
+    const user = userEvent.setup();
+    render(AddAccountDialog, { onclose: vi.fn() });
+    const googleChip = await screen.findByRole("radio", { name: "Google (no password)", hidden: true });
+    const radios = screen.getAllByRole("radio", { hidden: true });
+    expect(radios[0]).toBe(googleChip);
+    expect(radios.some((r) => r.textContent?.trim() === "Gmail")).toBe(true);
+    await user.click(googleChip);
+    expect(googleChip.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("replaces password fields with the plain explainer, copies the AI question, opens GitHub and Privacy Policy, and passes login_hint", async () => {
+    const user = userEvent.setup();
+    render(AddAccountDialog, { onclose: vi.fn() });
+
+    await user.type(screen.getByLabelText("Email"), "ada@gmail.com");
+    await user.click(await screen.findByRole("radio", { name: "Google (no password)", hidden: true }));
+
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Sign in with your Google account, no password", hidden: true })).toBeTruthy();
+    expect(screen.getByText(/read, compose, send, and delete your emails/i)).toBeTruthy();
+    expect(screen.getByText(/Google hasn't verified this app/i)).toBeTruthy();
+    expect(screen.getByText(/Mindy has no servers of its own/i)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Privacy policy", hidden: true }));
+    expect(openExternal).toHaveBeenCalledWith("https://mindy.becominds.com/privacy.html");
+
+    await user.click(screen.getByRole("button", { name: "View code on GitHub", hidden: true }));
+    expect(openExternal).toHaveBeenCalledWith("https://github.com/xmasdv/mindy");
+
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await user.click(screen.getByRole("button", { name: "Copy question for my AI", hidden: true }));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copied = writeText.mock.calls[0][0];
+    expect(copied).toContain("https://github.com/xmasdv/mindy");
+    expect(copied).toContain("https://mindy.becominds.com/privacy.html");
+    expect(copied).not.toContain("ada@gmail.com");
+    expect(await screen.findByText("Copied")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Continue with Google", hidden: true }));
+    expect(addGoogleAccount).toHaveBeenCalledWith("ada@gmail.com");
   });
 });
 

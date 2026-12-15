@@ -32,11 +32,11 @@ The password is saved in the system credential store (Windows Credential Manager
 
 ### Add a Gmail account with Google sign-in
 
-Available only in builds that include a Google OAuth client (see the [README](../README.md#enabling-google-sign-in-in-your-own-build)). Choose **Sign in with Google**; Mindy opens your default browser, and you return to the app when finished. A refresh token is stored in the credential store. While the app is in Google's testing mode only registered test users can sign in, and the sign-in expires after seven days.
+Available only in builds that include a Google OAuth client (see the [README](../README.md#enabling-google-sign-in-in-your-own-build)). Choose the **Google (no password)** provider chip in **Add account**. The dialog explains in plain language what happens when you sign in on Google's page, links to Mindy's privacy policy and GitHub repository (including a button to copy a review question for an AI assistant), and explains the temporary “Google hasn't verified this app” screen while Google's review is in progress. Select **Continue with Google**; Mindy opens your default browser, and you return to the app when finished. A refresh token is stored in the credential store.
 
 ### Add an Outlook.com, Hotmail or Live account with Microsoft sign-in
 
-Available in builds configured with a Microsoft OAuth client ID (`MINDY_MICROSOFT_CLIENT_ID`). Choose **Sign in with Microsoft** in Add account; Mindy opens your default browser for OAuth 2.0 + PKCE sign-in, stores the refresh token in the system credential store, and connects over IMAP/SMTP with XOAUTH2.
+Available in builds configured with a Microsoft OAuth client ID (`MINDY_MICROSOFT_CLIENT_ID`). Choose the **Outlook / Hotmail (no password)** provider chip in **Add account** and select **Continue with Microsoft**; Mindy opens your default browser for OAuth 2.0 + PKCE sign-in, stores the refresh token in the system credential store, and connects over IMAP/SMTP with XOAUTH2.
 
 ### Manage accounts (Settings → Accounts)
 

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Plain-language Google and Microsoft sign-in in Add account:** replaced the top sign-in buttons and divider with **Google (no password)** and **Outlook / Hotmail (no password)** provider chips. Selecting **Google (no password)** explains in plain, non-technical terms how browser sign-in works, what mail permissions Mindy requests, why the temporary unverified-app notice appears while Google's review is in progress, links to the privacy policy and GitHub repository, and offers a **Copy question for my AI** button.
+
 ## [1.3.2] - 2026-12-15
 
 Includes everything prepared for 1.3.1, which was not released.
