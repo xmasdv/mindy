@@ -2,6 +2,7 @@
 //! in one sealed file, one sealed file per photo, the vCard reader and writer,
 //! the export, and the settings. The commands are in `commands/contacts.rs`.
 
+pub mod decode;
 pub mod export;
 pub mod model;
 pub mod photo;
