@@ -21,6 +21,7 @@ export type ShortcutId =
   | "next"
   | "previous"
   | "open"
+  | "toggleSidebar"
   | "help";
 
 /** Which key map is active: Mindy's own, or one that mimics Outlook or Gmail. */
@@ -65,6 +66,7 @@ const build = (defs: Def[]): readonly Shortcut[] =>
 const common = {
   send: ["send", "Send message", "Composer", [c("Enter", ctrl)], ["Ctrl+Enter"], true] as Def,
   close: ["closeDialog", "Close message, composer, or dialog", "General", [c("Escape")], ["Esc"]] as Def,
+  toggleSidebar: ["toggleSidebar", "Toggle sidebar", "General", [c("\\", ctrl)], ["Ctrl+\\"]] as Def,
   help: ["help", "Keyboard shortcuts", "General", [c("/", ctrl), c("?", shift)], ["Ctrl+/", "?"]] as Def,
 };
 
@@ -83,6 +85,7 @@ export const SHORTCUTS: readonly Shortcut[] = build([
   ["refresh", "Get messages", "Navigation", [c("F5"), c("t", ctrl)], ["F5", "Ctrl+T"]],
   common.send,
   common.close,
+  common.toggleSidebar,
   common.help,
 ]);
 
@@ -104,6 +107,7 @@ const OUTLOOK: readonly Shortcut[] = build([
   ["refresh", "Get messages", "Navigation", [c("F5"), c("F9")], ["F5", "F9"]],
   common.send,
   common.close,
+  common.toggleSidebar,
   common.help,
 ]);
 
@@ -125,6 +129,7 @@ const GMAIL: readonly Shortcut[] = build([
   ["refresh", "Get messages", "Navigation", [c("F5")], ["F5"]],
   common.send,
   common.close,
+  common.toggleSidebar,
   common.help,
 ]);
 

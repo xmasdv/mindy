@@ -775,3 +775,70 @@ test.describe("pane edges, minimum width layout, and dialog scroll", () => {
     }
   });
 });
+
+test.describe("sidebar collapse and expand", () => {
+  test("collapse to rail and expand back in light and aire at 1280x800 and 900x560", async ({ page }) => {
+    for (const themeName of ["light", "aire"] as const) {
+      const theme = THEMES.find((t) => t.name === themeName)!;
+
+      // Wide viewport (1280x800): starts expanded, collapse -> rail, expand -> full sidebar.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await bootMindy(page, theme);
+      const nav = page.locator("nav.sidebar");
+      await expect(nav).not.toHaveClass(/rail/);
+
+      const wideBefore = await page.evaluate(() => ({
+        nav: document.querySelector("nav.sidebar")!.getBoundingClientRect().width,
+        list: document.querySelector(".pane")!.getBoundingClientRect().width,
+        reader: document.querySelector(".reader")!.getBoundingClientRect().width,
+      }));
+
+      await page.getByRole("button", { name: "Collapse sidebar" }).click();
+      await expect(nav).toHaveClass(/rail/);
+      await page.waitForFunction(() => document.querySelector("nav.sidebar")!.getBoundingClientRect().width <= 50);
+
+      const wideCollapsed = await page.evaluate(() => ({
+        nav: document.querySelector("nav.sidebar")!.getBoundingClientRect().width,
+        list: document.querySelector(".pane")!.getBoundingClientRect().width,
+        reader: document.querySelector(".reader")!.getBoundingClientRect().width,
+      }));
+      expect(wideCollapsed.nav).toBeLessThan(wideBefore.nav);
+      expect(wideCollapsed.list + wideCollapsed.reader).toBeGreaterThan(wideBefore.list + wideBefore.reader);
+
+      await page.getByRole("button", { name: "Expand sidebar" }).last().click();
+      await expect(nav).not.toHaveClass(/rail/);
+
+      // Narrow viewport (900x560): starts in rail, expand -> full sidebar, collapse -> rail with wider list.
+      await page.setViewportSize({ width: 900, height: 560 });
+      await bootMindy(page, theme);
+      await expect(nav).toHaveClass(/rail/);
+
+      await page.getByRole("button", { name: "Expand sidebar" }).last().click();
+      await expect(nav).not.toHaveClass(/rail/);
+      await page.waitForFunction(() => document.querySelector("nav.sidebar")!.getBoundingClientRect().width >= 180);
+
+      const narrowExpandedList = await page.locator(".pane").evaluate((el) => el.getBoundingClientRect().width);
+      await page.getByRole("button", { name: "Collapse sidebar" }).click();
+      await expect(nav).toHaveClass(/rail/);
+      await page.waitForFunction(() => document.querySelector("nav.sidebar")!.getBoundingClientRect().width <= 50);
+
+      const narrowCollapsedList = await page.locator(".pane").evaluate((el) => el.getBoundingClientRect().width);
+      expect(narrowCollapsedList).toBeGreaterThan(narrowExpandedList);
+    }
+  });
+
+  test("Spanish sidebar expanded footer and collapsed rail screenshots", async ({ page }) => {
+    test.skip(!process.env.MINDY_SIDEBAR_SHOT_DIR, "Only captures when MINDY_SIDEBAR_SHOT_DIR is set");
+    const theme = THEMES.find((t) => t.name === "light")!;
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await bootMindy(page, theme, true, "es-419");
+    await expect(page.getByRole("button", { name: "Contraer panel" })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+
+    await page.screenshot({ path: `${process.env.MINDY_SIDEBAR_SHOT_DIR}/expanded-footer-es.png` });
+    await page.getByRole("button", { name: "Contraer panel" }).click();
+    await expect(page.locator("nav.sidebar")).toHaveClass(/rail/);
+    await page.waitForFunction(() => document.querySelector("nav.sidebar")!.getBoundingClientRect().width <= 50);
+    await page.screenshot({ path: `${process.env.MINDY_SIDEBAR_SHOT_DIR}/collapsed-rail-es.png` });
+  });
+});

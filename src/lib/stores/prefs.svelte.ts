@@ -7,6 +7,15 @@ import { BADGE_KEY, parseBadgeSetting } from "../taskbar-badge";
 import type { Signature } from "../types";
 
 export const READING_KEY = "mindy.ui.reading";
+export const SIDEBAR_COLLAPSED_KEY = "mindy.ui.sidebarCollapsed";
+
+export function loadSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
 
 export function loadTaskbarBadge(): boolean {
   try {
@@ -31,6 +40,17 @@ export class PrefsStore {
   reading = $state<ReadingSettings>(loadReading());
   /** Show the unread total on the taskbar icon. */
   taskbarBadge = $state(loadTaskbarBadge());
+  /** Keep the sidebar collapsed to the icon rail even on wide windows. */
+  sidebarCollapsed = $state(loadSidebarCollapsed());
+
+  setSidebarCollapsed(collapsed: boolean) {
+    this.sidebarCollapsed = collapsed;
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(collapsed));
+    } catch {
+      /* storage unavailable */
+    }
+  }
 
   /** Saved signatures and the default signature id per account id. */
   signatures = $state<Signature[]>([]);

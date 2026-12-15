@@ -1026,6 +1026,7 @@ export const en = {
   "shortcuts.label.next": "Next message",
   "shortcuts.label.previous": "Previous message",
   "shortcuts.label.open": "Open message",
+  "shortcuts.label.toggleSidebar": "Collapse / expand sidebar",
 
   // Special folders dialog
   "specialFolders.automatic": "Automatic ({detected})",

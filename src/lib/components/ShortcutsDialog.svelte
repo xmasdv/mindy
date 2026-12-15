@@ -23,6 +23,7 @@
     next: "shortcuts.label.next",
     previous: "shortcuts.label.previous",
     open: "shortcuts.label.open",
+    toggleSidebar: "shortcuts.label.toggleSidebar",
     help: "reader.shortcutsLabel",
   };
   const GROUP_KEYS: Record<ShortcutGroup, MessageKey> = {

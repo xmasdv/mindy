@@ -20,7 +20,7 @@
   import ThemedSelect from "./ThemedSelect.svelte";
 
   const uid = $props.id();
-  let { rail = false, collapsible = false, ontoggle }: { rail?: boolean; collapsible?: boolean; ontoggle?: () => void } = $props();
+  let { rail = false, ontoggle }: { rail?: boolean; ontoggle?: () => void } = $props();
 
   let menu = $state<{ x: number; y: number; account: Account } | null>(null);
   let confirmRemove = $state<Account | null>(null);
@@ -188,16 +188,14 @@
       <button type="button" class="rail-btn" aria-label={t("sidebar.settings")} title={t("sidebar.settings")} onclick={() => (ui.settingsOpen = true)}>
         <Icon name="settings" size={17} />
       </button>
+      <button type="button" class="rail-btn" aria-label={t("sidebar.expand")} title={t("sidebar.expand")} aria-expanded="false" onclick={() => ontoggle?.()}>
+        <Icon name="panelOpen" size={17} />
+      </button>
     </div>
   {:else}
   <div class="brand" data-tauri-drag-region>
     <span class="mark" data-tauri-drag-region><Logo size={22} /></span>
     <span class="word" data-tauri-drag-region>Mindy</span>
-    {#if collapsible}
-      <button type="button" class="rail-btn small" aria-label={t("sidebar.collapse")} title={t("sidebar.collapse")} aria-expanded="true" onclick={() => ontoggle?.()}>
-        <Icon name="chevronRight" size={14} />
-      </button>
-    {/if}
   </div>
   <div class="compose-wrap">
     <button class="compose btn primary block" type="button" onclick={() => mail.startCompose("new")} title={t("sidebar.composeTitle")}>
@@ -304,8 +302,18 @@
   </div>
 
   <div class="foot">
+    <button
+      type="button"
+      class="gear"
+      aria-label={t("sidebar.collapse")}
+      title={t("sidebar.collapse")}
+      aria-expanded="true"
+      onclick={() => ontoggle?.()}
+    >
+      <Icon name="panelClose" size={16} />
+    </button>
     <button type="button" class="add" onclick={() => mail.ui.openAddAccount()}>
-      <Icon name="plus" size={15} /> {t("common.addAccount")}
+      <Icon name="plus" size={15} /> <span class="add-label">{t("common.addAccount")}</span>
     </button>
     <button
       type="button"
@@ -620,7 +628,7 @@
   .foot {
     display: flex;
     align-items: center;
-    gap: var(--space-1);
+    gap: 2px;
     padding: var(--space-2);
     border-top: 1px solid var(--nav-border);
   }
@@ -628,7 +636,7 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: 32px;
+    width: 28px;
     height: 32px;
     border: 0;
     border-radius: var(--radius-sm);
@@ -649,7 +657,9 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: 7px 10px;
+    padding: 7px 6px;
+    /* One line: the footer also holds the collapse, notifications and settings buttons. */
+    white-space: nowrap;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -657,6 +667,11 @@
     transition:
       background-color var(--dur-fast) var(--ease),
       color var(--dur-fast) var(--ease);
+  }
+  .add-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .add:hover {
     background: var(--nav-hover);
@@ -702,10 +717,6 @@
     border-radius: var(--radius-md);
     background: transparent;
     color: var(--nav-text-secondary);
-  }
-  .rail-btn.small {
-    width: 28px;
-    height: 28px;
   }
   .rail-btn:hover {
     background: var(--nav-hover);

@@ -16,6 +16,7 @@
   import { keyboardRows } from "#lib/list-actions";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
   import { mail } from "#lib/store.svelte";
+  import { loadSidebarCollapsed } from "#lib/stores/prefs.svelte";
   import { ui } from "#lib/ui.svelte";
   import { view } from "#lib/view.svelte";
   import { onMount } from "svelte";
@@ -39,8 +40,9 @@
   const MIN_READER = 360;
   let windowWidth = $state(1280);
   let navOpen = $state(false);
+  let resizing = $state(false);
   const narrow = $derived(windowWidth < NARROW_BELOW);
-  const rail = $derived(narrow && !navOpen);
+  const rail = $derived(mail.prefs.sidebarCollapsed || (narrow && !navOpen));
   const rawNavWidth = $derived(rail ? RAIL_WIDTH : sidebarWidth);
   const navWidth = $derived(
     view.pane === "right" && !rail
@@ -58,6 +60,7 @@
   const gridRows = $derived(view.pane === "bottom" ? "minmax(180px, 42%) minmax(220px, 1fr)" : "minmax(0, 1fr)");
 
   onMount(() => {
+    mail.prefs.sidebarCollapsed = loadSidebarCollapsed();
     try {
       const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "null") as { sidebar?: number; list?: number } | null;
       if (saved?.sidebar) sidebarWidth = clamp(saved.sidebar, 180, 420);
@@ -88,8 +91,20 @@
     }
   }
 
+  function toggleSidebar() {
+    if (rail) {
+      mail.prefs.setSidebarCollapsed(false);
+      if (narrow) navOpen = true;
+    } else if (narrow) {
+      navOpen = false;
+    } else {
+      mail.prefs.setSidebarCollapsed(true);
+    }
+  }
+
   function startResize(which: "sidebar" | "list", event: PointerEvent) {
     event.preventDefault();
+    resizing = true;
     const handle = event.currentTarget as HTMLElement;
     handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
@@ -100,6 +115,7 @@
       else listWidth = clamp(w, 280, 640);
     };
     const up = () => {
+      resizing = false;
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", up);
       handle.removeEventListener("pointercancel", up);
@@ -208,6 +224,9 @@
       case "help":
         ui.shortcutsOpen = true;
         break;
+      case "toggleSidebar":
+        toggleSidebar();
+        break;
       case "closeDialog":
         if (mail.reader.openKey !== null) mail.closeReader();
         break;
@@ -222,8 +241,8 @@
 {:else if !mail.accounts.items.length}
   <Welcome />
 {:else}
-  <div class="shell" style:grid-template-columns={gridColumns} style:grid-template-rows={gridRows}>
-    <div class="slot" style:grid-column="1" style:grid-row="1 / -1"><Sidebar {rail} collapsible={narrow} ontoggle={() => (navOpen = !navOpen)} /></div>
+  <div class={["shell", resizing && "resizing"]} style:grid-template-columns={gridColumns} style:grid-template-rows={gridRows}>
+    <div class="slot" style:grid-column="1" style:grid-row="1 / -1"><Sidebar {rail} ontoggle={toggleSidebar} /></div>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- a focusable window splitter (ARIA separator pattern): arrow keys resize, the pointer drags -->
     <div
       class={["splitter", rail && "off"]}
@@ -317,6 +336,15 @@
     display: grid;
     height: calc(100vh - var(--window-clip-bottom, 0px));
     overflow: hidden;
+    transition: grid-template-columns var(--dur-fast) var(--ease);
+  }
+  .shell.resizing {
+    transition: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .shell {
+      transition: none;
+    }
   }
   .shell > :global(*) {
     min-height: 0;
