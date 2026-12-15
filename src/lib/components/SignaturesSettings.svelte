@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "#lib/i18n";
+  import { scrollEdge } from "#lib/actions/scroll-edge";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { api } from "#lib/api";
   import { imageFailureMessage, userMessage } from "#lib/errors";
@@ -249,26 +250,28 @@
         <h3 id="{uid}-title">{selectedId ? t("signatures.editTitle") : t("signatures.new")}</h3>
         <span class="status" role="status" aria-live="polite">{statusText}</span>
       </header>
-      <label class="field">
-        <span class="field-label">{t("common.name")}</span>
-        <input class="input" bind:value={name} oninput={edited} placeholder={t("signatures.namePlaceholder")} maxlength="80" />
-      </label>
-      <div class="editor-box">
-        <RichTextEditor content={initialHtml} label={t("compose.signature")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES} pickImage={api.pickSignatureImage} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
-      </div>
-      {#if error}
-        <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
-      {/if}
-      {#if imageProblems.length}
-        <div class="summary" role="status">
-          <span>{t("signatures.imageProblemsNote")}</span>
-          <ul>
-            {#each imageProblems as problem, i (i)}
-              <li>{problem}</li>
-            {/each}
-          </ul>
+      <div class="sheet-body" use:scrollEdge>
+        <label class="field">
+          <span class="field-label">{t("common.name")}</span>
+          <input class="input" bind:value={name} oninput={edited} placeholder={t("signatures.namePlaceholder")} maxlength="80" />
+        </label>
+        <div class="editor-box">
+          <RichTextEditor content={initialHtml} label={t("compose.signature")} remoteImages maxImageBytes={MAX_IMAGE_BYTES} maxHtmlBytes={SIGNATURE_MAX_HTML_BYTES} pickImage={api.pickSignatureImage} onready={(e) => (editorRef = e)} onchange={(value) => { if (value !== html) { html = value; edited(); } }} />
         </div>
-      {/if}
+        {#if error}
+          <div class="alert" role="alert"><Icon name="alert" /> <span>{error}</span></div>
+        {/if}
+        {#if imageProblems.length}
+          <div class="summary" role="status">
+            <span>{t("signatures.imageProblemsNote")}</span>
+            <ul>
+              {#each imageProblems as problem, i (i)}
+                <li>{problem}</li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+      </div>
       <footer class="sheet-foot">
         <button type="button" class="btn primary" onclick={done}>{t("common.done")}</button>
       </footer>
@@ -408,14 +411,26 @@
   .sheet {
     display: flex;
     flex-direction: column;
+    flex: 1;
+    min-height: 0;
     gap: var(--space-3);
     padding: var(--space-4);
   }
   .sheet-head {
+    flex: none;
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: var(--space-3);
+  }
+  .sheet-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    --scroll-fade-bg: var(--surface-overlay);
   }
   .sheet-head h3 {
     margin: 0;
@@ -439,6 +454,7 @@
     overflow: hidden;
   }
   .sheet-foot {
+    flex: none;
     display: flex;
     justify-content: flex-end;
   }

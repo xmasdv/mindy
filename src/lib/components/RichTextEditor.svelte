@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from "#lib/api";
+  import { scrollEdge } from "#lib/actions/scroll-edge";
   import { t } from "#lib/i18n";
   import { userMessage } from "#lib/errors";
   import { Editor } from "@tiptap/core";
@@ -426,7 +427,7 @@
   {/if}
   {#if imageError}<p class="err pad" role="alert">{imageError}</p>{/if}
 
-  <div class="surface" bind:this={host}></div>
+  <div class="surface" bind:this={host} use:scrollEdge></div>
 </div>
 
 <style>
@@ -498,12 +499,16 @@
     min-height: 0;
     overflow-y: auto;
     cursor: text;
+    --scroll-fade-bg: var(--surface-base);
   }
   .flush {
     flex: none;
   }
   .flush .surface {
     overflow: visible;
+  }
+  .flush .surface::after {
+    display: none;
   }
   .flush .toolbar {
     padding: 4px 0;

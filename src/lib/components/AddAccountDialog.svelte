@@ -1,5 +1,6 @@
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
+  import { scrollEdge } from "#lib/actions/scroll-edge";
   import { t, type MessageKey } from "#lib/i18n";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { api, openExternal } from "#lib/api";
@@ -390,7 +391,7 @@
       </button>
     </header>
 
-    <div class="body">
+    <div class="body" use:scrollEdge>
       {#if googleAvailable || microsoftAvailable}
         <section class="oauth" aria-live="polite">
           {#if oauthWaiting}
@@ -439,7 +440,7 @@
         <div class="divider"><span>{t("addAccount.oauth.divider")}</span></div>
       {/if}
 
-      <form novalidate onsubmit={submit}>
+      <form id="{uid}-form" novalidate onsubmit={submit}>
         <div class="presets" role="radiogroup" aria-label={t("addAccount.provider")}>
           {#each PRESETS as p (p.id)}
             <button
@@ -600,16 +601,16 @@
         {#if submitError}
           <div class="alert" role="alert"><Icon name="alert" /> <span>{submitError}</span></div>
         {/if}
-
-        <footer>
-          <span class="hint lock"><Icon name="lock" size={14} /> {t("addAccount.footerNote")}</span>
-          <button class="btn" type="button" onclick={requestClose} disabled={submitting}>{t("common.cancel")}</button>
-          <button class="btn primary" type="submit" disabled={busy || lookupPending || microsoftAccount}>
-            {#if submitting}<span class="spinner"></span> {t("addAccount.connecting")}{:else}{t("common.addAccount")}{/if}
-          </button>
-        </footer>
       </form>
     </div>
+
+    <footer>
+      <span class="hint lock"><Icon name="lock" size={14} /> {t("addAccount.footerNote")}</span>
+      <button class="btn" type="button" onclick={requestClose} disabled={submitting}>{t("common.cancel")}</button>
+      <button class="btn primary" type="submit" form="{uid}-form" disabled={busy || lookupPending || microsoftAccount}>
+        {#if submitting}<span class="spinner"></span> {t("addAccount.connecting")}{:else}{t("common.addAccount")}{/if}
+      </button>
+    </footer>
   </div>
 </Modal>
 
@@ -617,9 +618,12 @@
   .dialog {
     display: flex;
     flex-direction: column;
-    max-height: calc(100vh - 48px);
+    flex: 1;
+    min-height: 0;
+    max-height: calc(100vh - var(--window-clip-bottom, 0px) - 48px);
   }
   header {
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -632,8 +636,12 @@
     font-family: var(--font-display);
   }
   .body {
-    padding: var(--space-2) var(--space-6) var(--space-5);
-    overflow: auto;
+    flex: 1;
+    min-height: 0;
+    padding: var(--space-2) var(--space-6) 0;
+    overflow-y: auto;
+    --scroll-fade-bg: var(--surface-overlay);
+    --scroll-fade-inset-x: var(--space-6);
   }
   .oauth {
     display: flex;
@@ -743,10 +751,12 @@
     gap: var(--space-2);
   }
   footer {
+    flex: none;
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding-top: var(--space-1);
+    padding: var(--space-3) var(--space-6) var(--space-4);
+    border-top: 1px solid var(--border-subtle);
   }
   .kept {
     margin: calc(var(--space-2) * -1) 0 0;

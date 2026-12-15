@@ -1,5 +1,6 @@
 <script lang="ts">
   import { buildFolderTree, folderLabel } from "#lib/format";
+  import { scrollEdge } from "#lib/actions/scroll-edge";
   import { t } from "#lib/i18n";
   import { canMoveToRoot, childPath, deletionMessage, deleteIfConfirmed, emptyMessage, folderLeaf, folderMenuEntries, folderNameError, hasSubfolders, moveTargets, renamedPath } from "#lib/folder-actions";
   import { api } from "#lib/api";
@@ -204,7 +205,7 @@
     </button>
   </div>
 
-  <div class="accounts">
+  <div class="accounts" use:scrollEdge>
     {#if mail.accounts.items.length}
       <h2 class="section">{t("sidebar.favorites")}</h2>
       <button type="button" style="--folder-icon: var(--folder-icon-all)" class={["item", mail.list.unified && mail.list.unifiedView === "all" && "selected"]} aria-current={mail.list.unified && mail.list.unifiedView === "all" ? "true" : undefined} onclick={() => mail.selectUnified("all")}>
@@ -399,13 +400,13 @@
 {/if}
 
 <style>
-  .folder-form { padding: var(--space-5) var(--space-6) var(--space-4); }
-  .folder-form h2 { margin: 0 0 var(--space-2); font-size: var(--text-lg); }
+  .folder-form { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: var(--space-5) var(--space-6) var(--space-4); }
+  .folder-form h2 { flex: none; margin: 0 0 var(--space-2); font-size: var(--text-lg); }
   .folder-form p { color: var(--text-secondary); }
   .folder-form .input { width: 100%; }
   .folder-hint { font-size: var(--text-sm); }
   .folder-error-text { margin: var(--space-1) 0 0; font-size: var(--text-sm); color: var(--status-danger); }
-  .folder-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
+  .folder-actions { flex: none; display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
   .sidebar {
     display: flex;
     flex-direction: column;
@@ -459,8 +460,10 @@
   .accounts {
     flex: 1;
     overflow-y: auto;
-    padding: var(--space-1) var(--space-2) var(--space-3);
+    padding: var(--space-1) var(--space-2) 0;
     scrollbar-color: var(--nav-scrollbar) transparent;
+    --scroll-fade-bg: var(--nav-bg);
+    --scroll-fade-inset-x: var(--space-2);
   }
   .section {
     margin: var(--space-3) 0 var(--space-1);

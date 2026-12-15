@@ -111,10 +111,10 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    height: min(720px, calc(100vh - 48px));
+    height: min(720px, calc(100vh - var(--window-clip-bottom, 0px) - 48px));
   }
   .composer.window {
-    height: 100vh;
+    height: calc(100vh - var(--window-clip-bottom, 0px));
     background: var(--surface-base);
   }
   .editor-wrap {

@@ -35,7 +35,7 @@
   .welcome {
     display: grid;
     place-items: center;
-    height: 100vh;
+    height: calc(100vh - var(--window-clip-bottom, 0px));
     padding: var(--space-6);
     background: var(--canvas-content);
   }

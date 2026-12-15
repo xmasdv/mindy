@@ -1,3 +1,4 @@
+import { inflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
 
 interface ThemeCase {
@@ -490,4 +491,197 @@ test("Reply from /message window opens prefilled /compose window", async ({ page
 
   await composePage.close();
   await msgPage.close();
+});
+
+test.describe("pane edges, minimum width layout, and dialog scroll", () => {
+  test("list at rest (no scrolling) reports overflow and paints the bottom fade overlay across all 6 themes", async ({ page }) => {
+    function sample1x1Rgb(png: Buffer): [number, number, number] {
+      let offset = 8;
+      const idats: Buffer[] = [];
+      while (offset < png.length) {
+        const len = png.readUInt32BE(offset);
+        const type = png.toString("ascii", offset + 4, offset + 8);
+        if (type === "IDAT") idats.push(png.subarray(offset + 8, offset + 8 + len));
+        offset += 12 + len;
+      }
+      const raw = inflateSync(Buffer.concat(idats));
+      return [raw[1], raw[2], raw[3]];
+    }
+
+    for (const theme of THEMES) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await bootMindy(page, theme);
+
+      const list = page.locator(".pane .list");
+      await expect(list).toHaveAttribute("data-can-scroll", "true");
+      await expect(list).toHaveAttribute("data-overflow-end", "true");
+
+      const afterStyle = await list.evaluate((el) => {
+        const s = getComputedStyle(el, "::after");
+        return {
+          display: s.display,
+          position: s.position,
+          opacity: s.opacity,
+          height: s.height,
+          backgroundImage: s.backgroundImage,
+        };
+      });
+      expect(afterStyle.display).toBe("block");
+      expect(afterStyle.position).toBe("sticky");
+      expect(afterStyle.opacity).toBe("1");
+      expect(parseFloat(afterStyle.height)).toBeGreaterThanOrEqual(24);
+      expect(afterStyle.backgroundImage).toContain("linear-gradient");
+
+      // Prove pixels in the bottom 30px of .list actually differ with vs without ::after,
+      // and when an opaque avatar intersects the bottom zone, verify its sampled pixel fades toward the pane bg.
+      const lr = await list.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, bottom: r.bottom };
+      });
+      const stripClip = { x: Math.round(lr.left + 12), y: Math.round(lr.bottom - 30), width: 240, height: 28 };
+      const fadedStrip = await page.screenshot({ clip: stripClip, animations: "disabled" });
+
+      const probe = await list.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const avatars = [...el.querySelectorAll(".avatar")].map((a) => a.getBoundingClientRect());
+        const hit = avatars.find((a) => a.bottom > r.bottom - 34 && a.top < r.bottom - 2);
+        if (!hit) return null;
+        return { x: Math.round(hit.left + hit.width / 2), y: Math.round(Math.min(r.bottom - 3, hit.bottom - 4)) };
+      });
+      const fadedRgb = probe ? sample1x1Rgb(await page.screenshot({ clip: { x: probe.x, y: probe.y, width: 1, height: 1 }, animations: "disabled" })) : null;
+
+      await page.evaluate(() => {
+        const st = document.createElement("style");
+        st.id = "pw-no-fade-probe";
+        st.textContent = "[data-scroll-edge]::after { opacity: 0 !important; transition: none !important; }";
+        document.head.appendChild(st);
+      });
+      const unfadedStrip = await page.screenshot({ clip: stripClip, animations: "disabled" });
+      const unfadedRgb = probe ? sample1x1Rgb(await page.screenshot({ clip: { x: probe.x, y: probe.y, width: 1, height: 1 }, animations: "disabled" })) : null;
+      await page.evaluate(() => document.getElementById("pw-no-fade-probe")?.remove());
+
+      expect(fadedStrip.equals(unfadedStrip)).toBe(false);
+      if (fadedRgb && unfadedRgb) {
+        const diff =
+          Math.abs(fadedRgb[0] - unfadedRgb[0]) +
+          Math.abs(fadedRgb[1] - unfadedRgb[1]) +
+          Math.abs(fadedRgb[2] - unfadedRgb[2]);
+        expect(diff).toBeGreaterThan(20);
+        if (theme.scheme === "light") {
+          expect(fadedRgb[0] + fadedRgb[1] + fadedRgb[2]).toBeGreaterThan(unfadedRgb[0] + unfadedRgb[1] + unfadedRgb[2]);
+        }
+      }
+    }
+  });
+
+  test("list fade in mid-scroll, ≥12px air and no fade at end, and rounded corner clearance in aire", async ({ page }) => {
+    const aire = THEMES.find((t) => t.name === "aire")!;
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await bootMindy(page, aire);
+    await openSampleMessage(page);
+
+    const list = page.locator(".pane .list");
+    await expect(list).toHaveAttribute("data-scroll-edge", "");
+    await expect(list).toHaveAttribute("data-overflow-end", "true");
+
+    // Mid-scroll keeps the fade on.
+    await list.evaluate((el) => { el.scrollTop = 120; el.dispatchEvent(new Event("scroll")); });
+    await expect(list).toHaveAttribute("data-overflow-end", "true");
+
+    // Scrolled to the end: no fade, last row fully visible with ≥12px breathing room below it.
+    await list.evaluate((el) => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event("scroll")); });
+    await expect(list).toHaveAttribute("data-overflow-end", "false");
+
+    const endMetrics = await page.evaluate(() => {
+      const listEl = document.querySelector(".pane .list")!;
+      const paneEl = document.querySelector(".pane")!;
+      const rows = listEl.querySelectorAll('[role="row"]');
+      const lastRow = rows[rows.length - 1];
+      const listRect = listEl.getBoundingClientRect();
+      const paneRect = paneEl.getBoundingClientRect();
+      const lastRect = lastRow.getBoundingClientRect();
+      const readerEl = document.querySelector(".reader")!;
+      const readerScroll = document.querySelector(".reader .scroll")!;
+      const radius = parseFloat(getComputedStyle(paneEl).borderBottomRightRadius);
+      return {
+        airBelowLastRow: listRect.bottom - lastRect.bottom,
+        lastRowBottomWithinList: lastRect.bottom <= listRect.bottom + 0.5,
+        listCornerClearance: paneRect.bottom - listRect.bottom,
+        readerCornerClearance: readerEl.getBoundingClientRect().bottom - readerScroll.getBoundingClientRect().bottom,
+        radius,
+      };
+    });
+    expect(endMetrics.lastRowBottomWithinList).toBe(true);
+    expect(endMetrics.airBelowLastRow).toBeGreaterThanOrEqual(12);
+    expect(endMetrics.radius).toBeGreaterThanOrEqual(12);
+    expect(endMetrics.listCornerClearance).toBeGreaterThanOrEqual(endMetrics.radius);
+    expect(endMetrics.readerCornerClearance).toBeGreaterThanOrEqual(endMetrics.radius);
+  });
+
+  test("900x560, 1000x560, and 1100x560 fit all panes within the viewport with sidebar expanded and message open", async ({ page }) => {
+    const aire = THEMES.find((t) => t.name === "aire")!;
+    for (const width of [900, 1000, 1100]) {
+      await page.setViewportSize({ width, height: 560 });
+      await bootMindy(page, aire);
+      await openSampleMessage(page);
+
+      // Expand the sidebar from the rail.
+      const toggleBtn = page.locator("nav.sidebar button.rail-btn").first();
+      await toggleBtn.click();
+      await expect(page.locator("nav.sidebar")).not.toHaveClass(/rail/);
+
+      const rects = await page.evaluate(() => {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const nav = document.querySelector("nav.sidebar")!.getBoundingClientRect();
+        const pane = document.querySelector(".pane")!.getBoundingClientRect();
+        const reader = document.querySelector(".reader")!.getBoundingClientRect();
+        const controls = document.querySelector(".controls")?.getBoundingClientRect() ?? null;
+        const toolbarButtons = [...document.querySelectorAll(".reader > .toolbar .tb")].map((b) => b.getBoundingClientRect());
+        return { vw, vh, nav, pane, reader, controls, toolbarButtons };
+      });
+
+      for (const box of [rects.nav, rects.pane, rects.reader]) {
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(rects.vw + 0.5);
+        expect(box.bottom).toBeLessThanOrEqual(rects.vh + 0.5);
+      }
+      if (rects.controls) {
+        for (const tb of rects.toolbarButtons) {
+          expect(tb.right).toBeLessThanOrEqual(rects.controls.left + 1);
+        }
+      }
+    }
+  });
+
+  test("AddAccountDialog with Server settings expanded at 900x560 keeps footer buttons visible and clickable", async ({ page }) => {
+    const aire = THEMES.find((t) => t.name === "aire")!;
+    await page.setViewportSize({ width: 900, height: 560 });
+    await bootMindy(page, aire);
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.locator("#settings-tab-accounts").click();
+    await page.getByRole("button", { name: "Add account" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add account" });
+    await expect(dialog).toBeVisible();
+
+    await dialog.locator("details.advanced summary").click();
+    await expect(dialog.locator("details.advanced")).toHaveAttribute("open", "");
+
+    const cancelBtn = dialog.getByRole("button", { name: "Cancel" });
+    const addBtn = dialog.getByRole("button", { name: "Add account" });
+    await expect(cancelBtn).toBeVisible();
+    await expect(addBtn).toBeVisible();
+
+    const bounds = await dialog.evaluate((el) => {
+      const d = el.getBoundingClientRect();
+      const footer = el.querySelector("footer")!.getBoundingClientRect();
+      return { d, footer, vh: window.innerHeight };
+    });
+    expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.d.bottom + 0.5);
+    expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.vh);
+
+    await cancelBtn.click();
+    await expect(dialog).toHaveCount(0);
+  });
 });

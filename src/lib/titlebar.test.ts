@@ -68,4 +68,24 @@ describe("TitleBar platform behavior", () => {
       expect(document.documentElement.hasAttribute("data-window-controls")).toBe(false);
     }
   });
+
+  it("prevents mouse clicks from focusing window control buttons while allowing keyboard focus", () => {
+    stubPlatform("Win32");
+    const { unmount } = render(TitleBar);
+
+    const bar = screen.getByRole("toolbar", { name: "Window controls" });
+    const buttons = within(bar).getAllByRole("button");
+    for (const btn of buttons) {
+      const mousedown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      btn.dispatchEvent(mousedown);
+      expect(mousedown.defaultPrevented).toBe(true);
+    }
+
+    // Keyboard focus (e.g. Tab) still works when enabled.
+    (buttons[1] as HTMLButtonElement).disabled = false;
+    buttons[1].focus();
+    expect(document.activeElement).toBe(buttons[1]);
+
+    unmount();
+  });
 });

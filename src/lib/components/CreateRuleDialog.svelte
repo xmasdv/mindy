@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { scrollEdge } from "#lib/actions/scroll-edge";
   import { api } from "#lib/api";
   import { userMessage } from "#lib/errors";
   import { t } from "#lib/i18n";
@@ -60,31 +61,33 @@
 <Modal labelledby="{uid}-title" width="460px" onrequestclose={onclose}>
   <form class="rule-dialog" onsubmit={(e) => { e.preventDefault(); void save(); }}>
     <h2 id="{uid}-title">{t("rules.quick.title")}</h2>
-    <div class="field">
-      <span class="field-label">{t("rules.quick.matchLabel")}</span>
-      <Segmented options={fieldOptions} name="rule-field" label={t("rules.quick.fieldAria")} value={field} onchange={(f) => (field = f)} />
+    <div class="body" use:scrollEdge>
+      <div class="field">
+        <span class="field-label">{t("rules.quick.matchLabel")}</span>
+        <Segmented options={fieldOptions} name="rule-field" label={t("rules.quick.fieldAria")} value={field} onchange={(f) => (field = f)} />
+      </div>
+      <p class="when">
+        {field === "fromAddress" ? t("rules.quick.ifSender") : t("rules.quick.ifRecipient")} <strong>{address}</strong>
+        {#if account}<span class="hint">· {account.email}</span>{/if}
+      </p>
+      <div class="field">
+        <label for="rule-folder">{t("rules.quick.moveTo")}</label>
+        <ThemedSelect
+          id="rule-folder"
+          variant="field"
+          label={t("rules.quick.moveTo")}
+          value={folder}
+          options={folders.map((f) => ({ value: f.path, label: ruleFolderLabel(f) }))}
+          placeholder={folders.length || !mail.accounts.foldersLoading[accountId] ? t("common.chooseFolder") : t("common.loadingFolders")}
+          disabled={busy}
+          onchange={(v) => (folder = v)}
+        />
+      </div>
+      <label class="check"><input type="checkbox" bind:checked={markRead} disabled={busy} /> <span>{t("common.markAsRead")}</span></label>
+      <label class="check"><input type="checkbox" bind:checked={applyExisting} disabled={busy} /> <span>{t("rules.quick.applyExisting")}</span></label>
+      <p class="hint note">{t("rules.quick.note")}</p>
+      {#if error}<div class="alert" role="alert">{error}</div>{/if}
     </div>
-    <p class="when">
-      {field === "fromAddress" ? t("rules.quick.ifSender") : t("rules.quick.ifRecipient")} <strong>{address}</strong>
-      {#if account}<span class="hint">· {account.email}</span>{/if}
-    </p>
-    <div class="field">
-      <label for="rule-folder">{t("rules.quick.moveTo")}</label>
-      <ThemedSelect
-        id="rule-folder"
-        variant="field"
-        label={t("rules.quick.moveTo")}
-        value={folder}
-        options={folders.map((f) => ({ value: f.path, label: ruleFolderLabel(f) }))}
-        placeholder={folders.length || !mail.accounts.foldersLoading[accountId] ? t("common.chooseFolder") : t("common.loadingFolders")}
-        disabled={busy}
-        onchange={(v) => (folder = v)}
-      />
-    </div>
-    <label class="check"><input type="checkbox" bind:checked={markRead} disabled={busy} /> <span>{t("common.markAsRead")}</span></label>
-    <label class="check"><input type="checkbox" bind:checked={applyExisting} disabled={busy} /> <span>{t("rules.quick.applyExisting")}</span></label>
-    <p class="hint note">{t("rules.quick.note")}</p>
-    {#if error}<div class="alert" role="alert">{error}</div>{/if}
     <div class="actions">
       <button class="btn" type="button" onclick={onclose} disabled={busy}>{t("common.cancel")}</button>
       <button class="btn primary" type="submit" disabled={!folder || !address || busy}>
@@ -99,13 +102,25 @@
   .rule-dialog {
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
+    flex: 1;
+    min-height: 0;
     padding: var(--space-5) var(--space-6) var(--space-4);
   }
   h2 {
-    margin: 0;
+    flex: none;
+    margin: 0 0 var(--space-3);
     font-size: var(--text-lg);
     font-weight: 600;
+  }
+  .body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding-bottom: var(--space-2);
+    --scroll-fade-bg: var(--surface-overlay);
   }
   .when {
     margin: 0;
@@ -121,6 +136,7 @@
     margin: 0;
   }
   .actions {
+    flex: none;
     display: flex;
     justify-content: flex-end;
     gap: var(--space-2);
