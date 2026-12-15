@@ -11,7 +11,8 @@ use super::mutations::is_junk_folder;
 use super::preview_fetch::attach_previews;
 use super::{Stream, decode_header_value, uid_set};
 use crate::cache::{
-    CacheSync, Delta, FlagUpdate, FolderIndex, MAX_NEW_FETCH, Presence, newest_new_uids,
+    CacheSync, Delta, FlagUpdate, FolderIndex, LIST_ID_MAX, LIST_UNSUBSCRIBE_MAX, MAX_NEW_FETCH,
+    Presence, cap_id, cap_keywords, cap_references, cut_bytes, newest_new_uids,
 };
 use crate::error::{AppError, AppResult};
 use crate::model::{
@@ -19,6 +20,7 @@ use crate::model::{
 };
 use crate::notifications::NewMessage;
 use crate::paging::offset_sequence;
+use crate::trusted::{SenderCheck, header_values};
 
 fn addresses(list: Option<&Vec<async_imap::imap_proto::Address<'_>>>) -> Vec<Address> {
     list.map(|items| {
@@ -105,12 +107,17 @@ impl Verdict {
         }
     }
 
-    /// The one sender verdict (`SenderCheck`), applied to a header block and
+    /// The one sender check (`SenderCheck`), applied to a header block and
     /// granted only for the address the interface shows (`envelope_from`).
-    pub(super) fn verified(&self, headers: &[u8], envelope_from: Option<&str>) -> bool {
-        crate::trusted::SenderCheck::from_headers(headers, self.in_junk, self.authserv.as_deref())
+    pub(super) fn check(&self, headers: &[u8], envelope_from: Option<&str>) -> SenderCheck {
+        SenderCheck::from_headers(headers, self.in_junk, self.authserv.as_deref())
             .for_displayed(envelope_from)
-            .verified()
+    }
+
+    /// The sender verdict as a bool (the listing stores `SenderCheck::state`).
+    #[cfg(test)]
+    pub(super) fn verified(&self, headers: &[u8], envelope_from: Option<&str>) -> bool {
+        self.check(headers, envelope_from).verified()
     }
 
     /// The summaries of FETCH responses, each judged by the one verdict function.
@@ -123,15 +130,94 @@ impl Verdict {
         let shown = from.first().map(|a| a.email.as_str());
         summary(
             fetch,
-            self.verified(fetch.header().unwrap_or_default(), shown),
+            &self.check(fetch.header().unwrap_or_default(), shown),
         )
     }
 }
 
-fn summary(fetch: &Fetch, sender_verified: bool) -> Option<MessageSummary> {
+/// The header facts the index keeps, read from a HEADER.FIELDS block and
+/// sanitised (see [`header_facts`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct HeaderFacts {
+    message_id: Option<String>,
+    in_reply_to: Option<String>,
+    references: Vec<String>,
+    list_id: Option<String>,
+    list_unsubscribe: Option<String>,
+    list_unsubscribe_one_click: bool,
+}
+
+/// One identifier from a header token: angle brackets stripped; `None` for an
+/// empty token, a token with quotes, stray brackets, whitespace or control
+/// characters, or one over the length cap.
+fn clean_id(token: &str) -> Option<String> {
+    let id = token.trim_start_matches('<').trim_end_matches('>');
+    let clean = !id.is_empty()
+        && !id
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>'));
+    clean.then(|| cap_id(id)).flatten()
+}
+
+/// The first value of `name`, trimmed; `None` when absent or empty.
+fn first_value(raw: &[u8], name: &str) -> Option<String> {
+    header_values(raw, name)
+        .into_iter()
+        .next()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+}
+
+/// [`first_value`] for free text (List-Id, List-Unsubscribe): `None` when the
+/// value holds a CR, LF or NUL, which is never kept.
+fn plain_value(raw: &[u8], name: &str) -> Option<String> {
+    first_value(raw, name).filter(|v| !v.chars().any(|c| matches!(c, '\r' | '\n' | '\0')))
+}
+
+/// Message-ID, In-Reply-To, References and the List headers of one message.
+/// Every value is parsed here, from the bytes the server sent, and capped.
+fn header_facts(raw: &[u8]) -> HeaderFacts {
+    let id_of = |name: &str| {
+        first_value(raw, name).and_then(|v| v.split_whitespace().next().and_then(clean_id))
+    };
+    // Each References token is cleaned alone: one bad id does not drop the rest.
+    let references = first_value(raw, "references")
+        .map(|v| {
+            v.split_whitespace()
+                .filter_map(clean_id)
+                .collect::<Vec<_>>()
+        })
+        .map(|ids| cap_references(&ids))
+        .unwrap_or_default();
+    HeaderFacts {
+        message_id: id_of("message-id"),
+        in_reply_to: id_of("in-reply-to"),
+        references,
+        list_id: plain_value(raw, "list-id").map(|v| cut_bytes(&v, LIST_ID_MAX).to_owned()),
+        list_unsubscribe: plain_value(raw, "list-unsubscribe")
+            .map(|v| cut_bytes(&v, LIST_UNSUBSCRIBE_MAX).to_owned()),
+        list_unsubscribe_one_click: plain_value(raw, "list-unsubscribe-post")
+            .is_some_and(|v| v.eq_ignore_ascii_case("List-Unsubscribe=One-Click")),
+    }
+}
+
+fn summary(fetch: &Fetch, check: &SenderCheck) -> Option<MessageSummary> {
     let uid = fetch.uid?;
     let envelope = fetch.envelope();
     let flags: Vec<Flag<'_>> = fetch.flags().collect();
+    let facts = header_facts(fetch.header().unwrap_or_default());
+    // Custom keywords from the flags, then Gmail label names (system ones are
+    // dropped by `cap_keywords`).
+    let custom = flags.iter().filter_map(|f| match f {
+        Flag::Custom(name) => Some(name.to_string()),
+        _ => None,
+    });
+    let labels = fetch
+        .gmail_labels()
+        .into_iter()
+        .flatten()
+        .map(|label| label.to_string());
+    let names: Vec<String> = custom.chain(labels).collect();
     Some(MessageSummary {
         uid,
         subject: envelope
@@ -146,18 +232,36 @@ fn summary(fetch: &Fetch, sender_verified: bool) -> Option<MessageSummary> {
         answered: flags.contains(&Flag::Answered),
         size: fetch.size.unwrap_or(0),
         preview: None,
-        sender_verified,
+        sender_verified: check.verified(),
+        message_id: facts.message_id,
+        in_reply_to: facts.in_reply_to,
+        references: facts.references,
+        list_id: facts.list_id,
+        list_unsubscribe: facts.list_unsubscribe,
+        list_unsubscribe_one_click: facts.list_unsubscribe_one_click,
+        keywords: cap_keywords(&names),
+        gm_thread_id: None,
+        sender_state: Some(check.state()),
     })
 }
 
-/// What a listing FETCHes per message. The two header fields feed the sender
-/// verdict (`From` and `Authentication-Results`); `BODY.PEEK` never sets \Seen.
-pub(super) const SUMMARY_ITEMS: &str = "(UID FLAGS ENVELOPE INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM AUTHENTICATION-RESULTS)])";
+/// What a listing FETCHes per message. The header block feeds the sender
+/// verdict (`From`, `Authentication-Results`) and the index facts (Message-ID,
+/// threading, List headers). Gmail accounts add `X-GM-LABELS` (async-imap reads
+/// it; `X-GM-THRID` has no accessor in async-imap 0.12, so it is not requested).
+/// `BODY.PEEK` never sets \Seen.
+pub(super) fn summary_items(caps: &Capabilities) -> String {
+    let gmail = if caps.gmail_ext { " X-GM-LABELS" } else { "" };
+    format!(
+        "(UID FLAGS ENVELOPE INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM AUTHENTICATION-RESULTS MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST)]{gmail})"
+    )
+}
 
 /// Newest-first messages `skip..skip + count` read from the server. Previews
 /// already in the index (`known`) are reused; only the others are fetched.
 async fn fetch_slice<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     exists: u32,
     skip: u32,
     count: u32,
@@ -168,7 +272,7 @@ async fn fetch_slice<S: Stream>(
         return Ok(Vec::new());
     };
     let fetches: Vec<Fetch> = session
-        .fetch(seq, SUMMARY_ITEMS)
+        .fetch(seq, summary_items(caps))
         .await?
         .try_collect()
         .await?;
@@ -268,7 +372,7 @@ async fn sync_index<S: Stream>(
                 .map(u32::to_string)
                 .collect::<Vec<_>>()
                 .join(",");
-            let fetches = uid_fetch_all(session, &set, SUMMARY_ITEMS).await?;
+            let fetches = uid_fetch_all(session, &set, &summary_items(caps)).await?;
             let mut fresh = verdict.summaries(&fetches);
             fresh.sort_by_key(|a| std::cmp::Reverse(a.uid));
             attach_previews(session, &mut fresh).await?;
@@ -347,7 +451,7 @@ pub async fn list_slice<S: Stream>(
     let none = std::collections::HashMap::new();
     let Some((cache, validity)) = cache.as_ref().zip(mailbox.uid_validity) else {
         // No index, or no UIDs to key it on: read from the server only.
-        let messages = fetch_slice(session, exists, skip, count, &none, &verdict).await?;
+        let messages = fetch_slice(session, caps, exists, skip, count, &none, &verdict).await?;
         return Ok(Slice {
             exists,
             uid_validity: mailbox.uid_validity,
@@ -370,7 +474,7 @@ pub async fn list_slice<S: Stream>(
         .iter()
         .filter_map(|m| m.preview.clone().map(|p| (m.uid, p)))
         .collect();
-    let messages = fetch_slice(session, exists, skip, count, &known, &verdict).await?;
+    let messages = fetch_slice(session, caps, exists, skip, count, &known, &verdict).await?;
     // Rows are added only next to what the index already holds, so it always
     // covers the newest messages without holes.
     if (skip as usize) <= index.messages.len() {
@@ -533,4 +637,67 @@ pub async fn fetch_rule_facts<S: Stream>(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLAIN_ITEMS: &str = "(UID FLAGS ENVELOPE INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM AUTHENTICATION-RESULTS MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST)])";
+    const GMAIL_ITEMS: &str = "(UID FLAGS ENVELOPE INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM AUTHENTICATION-RESULTS MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST)] X-GM-LABELS)";
+
+    /// The header block of one message holding the given header lines.
+    fn block(lines: &str) -> Vec<u8> {
+        format!("{lines}\r\n\r\n").into_bytes()
+    }
+
+    #[test]
+    fn summary_items_requests_exact_header_fields() {
+        assert_eq!(summary_items(&Capabilities::default()), PLAIN_ITEMS);
+    }
+
+    /// Gmail adds the labels only when the server advertised X-GM-EXT-1. The
+    /// thread id is not requested: async-imap 0.12 has no accessor for it.
+    #[test]
+    fn gmail_adds_labels_only_when_advertised() {
+        let gmail = Capabilities {
+            gmail_ext: true,
+            ..Default::default()
+        };
+        assert_eq!(summary_items(&gmail), GMAIL_ITEMS);
+        assert!(!summary_items(&gmail).contains("X-GM-THRID"));
+        assert_eq!(summary_items(&Capabilities::default()), PLAIN_ITEMS);
+    }
+
+    #[test]
+    fn message_id_is_sanitised() {
+        let id = |value: &str| header_facts(&block(&format!("Message-ID: {value}"))).message_id;
+        assert_eq!(id("<ok@example.com>"), Some("ok@example.com".into()));
+        assert_eq!(id("bare@example.com"), Some("bare@example.com".into()));
+        assert_eq!(id("<first@x> <second@x>"), Some("first@x".into()));
+        assert_eq!(id("\"<quoted@x>\""), None);
+        assert_eq!(id("<nul\0@x>"), None);
+        assert_eq!(id(&format!("<{}@x>", "a".repeat(300))), None);
+    }
+
+    #[test]
+    fn references_drop_only_the_unsafe_ids() {
+        let facts = header_facts(&block("References: <a@x>\t<b\0@x> <c@x>"));
+        assert_eq!(facts.references, vec!["a@x", "c@x"]);
+    }
+
+    #[test]
+    fn list_headers_are_read_and_one_click_needs_the_exact_value() {
+        let facts = header_facts(&block(
+            "List-Id: News <news.example.com>\r\nList-Unsubscribe: <https://example.com/u?t=1>\r\nList-Unsubscribe-Post: list-unsubscribe=one-click",
+        ));
+        assert_eq!(facts.list_id.as_deref(), Some("News <news.example.com>"));
+        assert_eq!(
+            facts.list_unsubscribe.as_deref(),
+            Some("<https://example.com/u?t=1>")
+        );
+        assert!(facts.list_unsubscribe_one_click);
+        let other = header_facts(&block("List-Unsubscribe-Post: One-Click-Extra"));
+        assert!(!other.list_unsubscribe_one_click);
+    }
 }

@@ -36,6 +36,7 @@ use crate::keychain::SecretStore;
 use crate::message_ref::{FolderRef, MessageRef};
 use crate::model::{Address, MessageFlag, MessageSummary};
 use crate::store::write_atomic;
+use crate::trusted::SenderState;
 
 /// Newest messages kept per folder.
 pub const FOLDER_CAP: usize = 2_000;
@@ -47,8 +48,21 @@ const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 /// Format version of the index file: a file of another version is discarded and
 /// rebuilt from the server (the index only caches what the server says).
-/// MDYC2 added `sender_verified` to the rows.
-const MAGIC: &[u8] = b"MDYC2";
+/// MDYC2 added `sender_verified` to the rows. MDYC3 adds the header fields of
+/// the 2.0 index (Message-ID, References, List headers, keywords, sender state).
+const MAGIC: &[u8] = b"MDYC3";
+/// Longest Message-ID or References entry kept; a longer one is dropped.
+const ID_MAX: usize = 255;
+/// Longest List-Id display value kept (cut on a character boundary).
+pub(crate) const LIST_ID_MAX: usize = 256;
+/// Longest List-Unsubscribe value kept (cut on a character boundary).
+pub(crate) const LIST_UNSUBSCRIBE_MAX: usize = 1024;
+/// Most References entries kept: the root and the last ten.
+pub(crate) const REFS_KEEP: usize = 10;
+/// Most custom keywords and labels kept per message.
+const KEYWORDS_MAX: usize = 16;
+/// Longest keyword or label name kept; a longer one is dropped.
+const KEYWORD_MAX: usize = 64;
 /// Credential-store entry holding the base64 index key.
 pub const KEY_ENTRY: &str = "cache-key";
 const DIR_NAME: &str = "cache";
@@ -161,6 +175,51 @@ fn open(key: &[u8; KEY_LEN], account_id: &str, file: &[u8]) -> Option<Vec<u8>> {
 
 // ---------- Index data ----------
 
+/// Cuts `text` to at most `max` bytes, on a character boundary.
+pub(crate) fn cut_bytes(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// A Message-ID or In-Reply-To value, or `None` when it is longer than the cap.
+pub(crate) fn cap_id(id: &str) -> Option<String> {
+    (id.len() <= ID_MAX).then(|| id.to_owned())
+}
+
+/// The root and the last [`REFS_KEEP`] References entries; over-long entries are dropped.
+pub(crate) fn cap_references(refs: &[String]) -> Vec<String> {
+    let kept: Vec<&String> = match refs.len() {
+        n if n <= REFS_KEEP => refs.iter().collect(),
+        n => refs
+            .first()
+            .into_iter()
+            .chain(&refs[n - REFS_KEEP..])
+            .collect(),
+    };
+    kept.into_iter()
+        .filter(|id| id.len() <= ID_MAX)
+        .cloned()
+        .collect()
+}
+
+/// Custom keywords and label names within the caps: system flags and labels
+/// (leading backslash), empty or over-long names are dropped, and at most
+/// [`KEYWORDS_MAX`] remain, in order.
+pub(crate) fn cap_keywords(words: &[String]) -> Vec<String> {
+    words
+        .iter()
+        .filter(|w| !w.is_empty() && w.len() <= KEYWORD_MAX && !w.starts_with('\\'))
+        .take(KEYWORDS_MAX)
+        .cloned()
+        .collect()
+}
+
 /// The only per-message data that reaches the disk. Anything not listed here
 /// (recipients, size, attachments, bodies) is never persisted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,9 +240,47 @@ pub struct StoredRow {
     /// The sender verdict settled when the row was listed (see `MessageSummary`).
     #[serde(default)]
     pub sender_verified: bool,
+    /// Message-ID without angle brackets, at most 255 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub message_id: Option<String>,
+    /// In-Reply-To, same rules as `message_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub in_reply_to: Option<String>,
+    /// References: the root and the last ten ids when there are more than ten.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional))]
+    pub references: Vec<String>,
+    /// List-Id display value, at most 256 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub list_id: Option<String>,
+    /// Raw List-Unsubscribe value, at most 1024 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub list_unsubscribe: Option<String>,
+    /// True when List-Unsubscribe-Post is exactly `List-Unsubscribe=One-Click`.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub list_unsubscribe_one_click: bool,
+    /// Custom keywords and Gmail label names, at most 16 of at most 64 bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional))]
+    pub keywords: Vec<String>,
+    /// Gmail thread id (X-GM-THRID); not read in 2.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub gm_thread_id: Option<u64>,
+    /// Sender state settled when the row was listed; absent means unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub sender_state: Option<SenderState>,
 }
 
 impl StoredRow {
+    /// The persisted row of a listed message, with the caps applied again so
+    /// the index never holds more than the format allows.
     pub fn from_summary(summary: &MessageSummary) -> Self {
         Self {
             uid: summary.uid,
@@ -195,6 +292,21 @@ impl StoredRow {
             answered: summary.answered,
             preview: summary.preview.clone(),
             sender_verified: summary.sender_verified,
+            message_id: summary.message_id.as_deref().and_then(cap_id),
+            in_reply_to: summary.in_reply_to.as_deref().and_then(cap_id),
+            references: cap_references(&summary.references),
+            list_id: summary
+                .list_id
+                .as_deref()
+                .map(|t| cut_bytes(t, LIST_ID_MAX).to_owned()),
+            list_unsubscribe: summary
+                .list_unsubscribe
+                .as_deref()
+                .map(|t| cut_bytes(t, LIST_UNSUBSCRIBE_MAX).to_owned()),
+            list_unsubscribe_one_click: summary.list_unsubscribe_one_click,
+            keywords: cap_keywords(&summary.keywords),
+            gm_thread_id: summary.gm_thread_id,
+            sender_state: summary.sender_state.clone(),
         }
     }
 }
@@ -773,6 +885,7 @@ mod tests {
             size: 123_456,
             preview: Some("preview text".into()),
             sender_verified: false,
+            ..Default::default()
         }
     }
 
@@ -837,6 +950,7 @@ mod tests {
                     "date",
                     "flagged",
                     "from",
+                    "listUnsubscribeOneClick",
                     "preview",
                     "seen",
                     "senderVerified",
@@ -1433,6 +1547,7 @@ mod format_tests {
             size: 0,
             preview: None,
             sender_verified: verified,
+            ..Default::default()
         }
     }
 
@@ -1467,5 +1582,126 @@ mod format_tests {
         std::fs::write(&path, file).unwrap();
         assert!(store.snapshot("acc-1", "INBOX").is_none());
         assert!(!path.exists());
+    }
+
+    /// A real MDYC2 file (the previous format, same key and nonce layout) is
+    /// discarded on read and deleted, so the index is rebuilt from the server.
+    #[test]
+    fn v2_file_is_discarded_and_rebuilt() {
+        let dir = TempDir::new();
+        let store = CacheStore::new(&dir.0, Arc::new(Key));
+        let mut index = FolderIndex::new(1);
+        index.upsert(vec![summary(1, true)], FOLDER_CAP);
+        store.store_folder("acc-1", "INBOX", index).unwrap();
+        let path = dir.0.join(DIR_NAME).join("acc-1.bin");
+        let mut file = std::fs::read(&path).unwrap();
+        file[..MAGIC.len()].copy_from_slice(b"MDYC2");
+        std::fs::write(&path, file).unwrap();
+        assert!(store.snapshot("acc-1", "INBOX").is_none());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn v3_round_trip_keeps_threading_and_list_fields() {
+        let dir = TempDir::new();
+        let store = CacheStore::new(&dir.0, keys(7));
+        let mut m = msg(1);
+        m.message_id = Some("a@example.com".into());
+        m.in_reply_to = Some("root@example.com".into());
+        m.references = vec!["root@example.com".into(), "b@example.com".into()];
+        m.list_id = Some("news <news.example.com>".into());
+        m.list_unsubscribe = Some("<https://example.com/u?t=abc>".into());
+        m.list_unsubscribe_one_click = true;
+        m.keywords = vec!["Work".into(), "$Forwarded".into()];
+        m.sender_state = Some(SenderState::Verified {
+            domain: "example.com".into(),
+        });
+        let mut index = FolderIndex::new(11);
+        index.upsert(vec![m], FOLDER_CAP);
+        store.store_folder("acc-1", "INBOX", index).unwrap();
+
+        let reopened = CacheStore::new(&dir.0, keys(7));
+        let row = reopened
+            .snapshot("acc-1", "INBOX")
+            .unwrap()
+            .messages
+            .remove(0);
+        assert_eq!(row.message_id.as_deref(), Some("a@example.com"));
+        assert_eq!(row.in_reply_to.as_deref(), Some("root@example.com"));
+        assert_eq!(row.references.len(), 2);
+        assert_eq!(row.list_id.as_deref(), Some("news <news.example.com>"));
+        assert_eq!(
+            row.list_unsubscribe.as_deref(),
+            Some("<https://example.com/u?t=abc>")
+        );
+        assert!(row.list_unsubscribe_one_click);
+        assert_eq!(row.keywords, vec!["Work", "$Forwarded"]);
+        assert_eq!(
+            row.sender_state,
+            Some(SenderState::Verified {
+                domain: "example.com".into()
+            })
+        );
+    }
+
+    /// Rows written before MDYC3 (only the old keys) load with the new fields empty.
+    #[test]
+    fn row_without_new_fields_deserialises() {
+        let old = r#"{"uid":7,"from":[],"subject":"s","date":null,"seen":true,"flagged":false,"answered":false,"senderVerified":true}"#;
+        let row: StoredRow = serde_json::from_str(old).unwrap();
+        assert_eq!(row.uid, 7);
+        assert!(row.sender_verified && row.seen);
+        assert!(row.message_id.is_none() && row.in_reply_to.is_none());
+        assert!(row.references.is_empty() && row.keywords.is_empty());
+        assert!(row.list_id.is_none() && row.list_unsubscribe.is_none());
+        assert!(!row.list_unsubscribe_one_click);
+        assert_eq!(row.gm_thread_id, None);
+        assert_eq!(row.sender_state, None);
+    }
+
+    #[test]
+    fn references_are_capped_to_last_ten() {
+        let refs: Vec<String> = (0..12).map(|i| format!("r{i}@example.com")).collect();
+        let mut m = msg(1);
+        m.references = refs.clone();
+        // The root (first) plus the last ten.
+        let mut expected = vec![refs[0].clone()];
+        expected.extend(refs[2..].iter().cloned());
+        assert_eq!(StoredRow::from_summary(&m).references, expected);
+        // Ten or fewer are kept whole.
+        m.references = refs[..10].to_vec();
+        assert_eq!(StoredRow::from_summary(&m).references, refs[..10].to_vec());
+    }
+
+    #[test]
+    fn list_unsubscribe_truncates_on_char_boundary() {
+        let mut m = msg(1);
+        // "é" takes bytes 1023 and 1024, so the 1024-byte cut falls inside it.
+        m.list_unsubscribe = Some(format!("{}é{}", "a".repeat(1023), "b".repeat(10)));
+        let kept = StoredRow::from_summary(&m).list_unsubscribe.unwrap();
+        assert_eq!(kept.len(), 1023);
+        assert!(kept.chars().all(|c| c == 'a'));
+        m.list_unsubscribe = Some("x".repeat(2000));
+        let kept = StoredRow::from_summary(&m).list_unsubscribe.unwrap();
+        assert_eq!(kept.len(), 1024);
+    }
+
+    #[test]
+    fn keywords_drop_entries_over_limit() {
+        let mut m = msg(1);
+        let mut words = vec![
+            "\\Seen".to_string(),
+            "\\Flagged".into(),
+            "k".repeat(65),
+            "Ok".into(),
+        ];
+        words.extend((0..20).map(|i| format!("tag{i}")));
+        m.keywords = words;
+        let kept = StoredRow::from_summary(&m).keywords;
+        // System flags, the over-long name and everything past sixteen are gone.
+        assert_eq!(kept.len(), 16);
+        assert_eq!(kept[0], "Ok");
+        assert_eq!(kept[1], "tag0");
+        assert!(kept.iter().all(|w| !w.starts_with('\\') && w.len() <= 64));
     }
 }

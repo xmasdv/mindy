@@ -20,7 +20,7 @@ Mindy is a fast, private, always-online, open-source (MIT) desktop email client 
 
 ## Principles
 
-- **Always online:** every mailbox operation goes to the IMAP server; full message bodies and attachments are never written to disk. The only local mail data is an optional encrypted header index with sender, subject, date, flags and a preview of at most 200 characters (on by default, erasable in Settings → Privacy and security).
+- **Always online:** every mailbox operation goes to the IMAP server; full message bodies and attachments are never written to disk. The only local mail data is an optional encrypted header index: headers only, never bodies or attachments. It holds sender, subject, date, flags, a preview of at most 200 characters, Message-ID, In-Reply-To, References, List-Id, List-Unsubscribe (with its One-Click flag), IMAP keywords and Gmail label names, and the sender state. A List-Unsubscribe value can contain a per-recipient token, so it is encrypted like the rest of the index and erased with it. The index is on by default and erasable in Settings → Privacy and security.
 - **Simple:** a small feature set done well.
 - **Private:** credentials in the OS keychain, remote content blocked, no telemetry.
 - **Open:** MIT License, public repository.
@@ -47,7 +47,7 @@ Mindy is a fast, private, always-online, open-source (MIT) desktop email client 
 | Not included | Note |
 |---|---|
 | Offline mode | Requires the network; no sync engine |
-| Local mail store | Message bodies and attachments stay on the server; search is server-side. Only the optional encrypted header index is kept locally (see the [README](../README.md#local-header-index)) |
+| Local mail store | Message bodies and attachments stay on the server; search is server-side. Only the optional encrypted header index (headers only) is kept locally (see the [README](../README.md#local-header-index)) |
 | Calendar and contacts | Not included; Google Calendar and Contacts are planned, see [ROADMAP.md](ROADMAP.md) |
 | Microsoft OAuth | Planned, see [ROADMAP.md](ROADMAP.md) |
 | AI features | Out of scope |

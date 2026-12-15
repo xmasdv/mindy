@@ -151,7 +151,7 @@ Mindy's core promise is that your mail lives on your server, not on your disk. T
 | Data | Where it lives |
 |---|---|
 | Message bodies, attachments, folder lists, search results, recipient suggestions | **Memory only.** Gone when the app exits. |
-| Message **headers** (see below): sender, subject, date, read/starred/answered flags, a sender-verified flag and a ≤ 200-character plain-text preview (no recipients, no sizes) | **Encrypted local index** (on by default): `cache/<account id>.bin` in the app data directory, newest 2,000 messages per folder. Encryption key in the OS credential store. Off and erasable in Settings → Privacy and security. |
+| Message **headers** (see below): sender, subject, date, read/starred/answered flags, a sender-verified flag, a ≤ 200-character plain-text preview, Message-ID, In-Reply-To, References, List-Id, List-Unsubscribe (and its One-Click flag), IMAP keywords and Gmail label names, and the sender state (no recipients, no sizes) | **Encrypted local index** (on by default): `cache/<account id>.bin` in the app data directory, newest 2,000 messages per folder. Encryption key in the OS credential store. Off and erasable in Settings → Privacy and security. |
 | Passwords, app passwords, OAuth refresh tokens | **OS credential store:** Windows Credential Manager, macOS Keychain, Secret Service on Linux. Never plain files. |
 | Account settings (server, port, security, username, display name, order, special-folder mapping) | `accounts.json` in the app config directory |
 | Trusted senders (email addresses) | `trusted_senders.json` |
@@ -168,7 +168,7 @@ Mindy's core promise is that your mail lives on your server, not on your disk. T
 
 ### Local header index
 
-To open folders without waiting for the server, Mindy keeps an index of **headers only**, one file per account. Per folder it stores the UIDVALIDITY and the highest UID and MODSEQ seen, plus for each of the newest 2,000 messages **exactly**: UID, sender, subject, date, the read/starred/answered flags, the sender-verified flag and the short preview. It never stores recipients, sizes, message bodies, HTML, attachment contents or attachment names, nor whether a message has attachments.
+To open folders without waiting for the server, Mindy keeps an index of **headers only**, one file per account. Per folder it stores the UIDVALIDITY and the highest UID and MODSEQ seen, plus for each of the newest 2,000 messages **exactly**: UID, sender, subject, date, the read/starred/answered flags, the sender-verified flag, the short preview, the threading and list headers (Message-ID, In-Reply-To, the last ten References, List-Id, List-Unsubscribe and whether it is One-Click), the custom IMAP keywords and Gmail label names (at most 16) and the sender state. It never stores recipients, sizes, message bodies, HTML, attachment contents or attachment names, nor whether a message has attachments. A List-Unsubscribe value can contain a per-recipient token; it is encrypted with the rest of the index and erased with it.
 
 - **Encryption:** AES-256-GCM with a random 32-byte key kept in the OS credential store (service `app.mindy.mail`, entry `cache-key`). A fresh random nonce is used for every write and the account id is authenticated with the data. Files are replaced atomically.
 - **Self-healing:** a file that is corrupt, tampered with, encrypted with another key, or a folder whose UIDVALIDITY changed is discarded and rebuilt from the server.

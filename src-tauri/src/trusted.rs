@@ -23,6 +23,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::{AppError, AppResult, invalid};
 use crate::safe_http::registrable_domain;
 use crate::store::write_atomic;
@@ -253,6 +255,22 @@ pub fn dmarc_pass(auth_results: &[String], from_domain: &str, authserv: Option<&
         })
 }
 
+/// The sender state shown in the list and the reader. It is settled from the
+/// same inputs as the sender verdict. Via and Spoofed come with issue 215.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum SenderState {
+    Verified {
+        domain: String,
+    },
+    Unverified {
+        #[serde(rename = "fromDomain")]
+        from_domain: Option<String>,
+    },
+    Unknown,
+}
+
 /// What the receiving server vouched for about one message's sender, and where
 /// the message lives. Both trust and brand logos need a pass **and** a folder
 /// that is not Junk.
@@ -263,6 +281,10 @@ pub struct SenderCheck {
     address: Option<String>,
     dmarc_pass: bool,
     in_junk: bool,
+    /// The raw message carries at least one `Authentication-Results` header.
+    has_results: bool,
+    /// The account's authserv-id is known, so results can be read at all.
+    learned: bool,
     /// What the message says about the receiving server's authserv-id, for the
     /// watcher's learning (see `authserv_sample`).
     sample: Option<(String, String)>,
@@ -276,14 +298,17 @@ impl SenderCheck {
     pub fn from_headers(raw: &[u8], in_junk: bool, authserv: Option<&str>) -> Self {
         let address = from_address(raw);
         let from_domain = from_domain(raw);
-        let dmarc_pass = from_domain.as_deref().is_some_and(|d| {
-            dmarc_pass(&header_values(raw, "authentication-results"), d, authserv)
-        });
+        let results = header_values(raw, "authentication-results");
+        let dmarc_pass = from_domain
+            .as_deref()
+            .is_some_and(|d| dmarc_pass(&results, d, authserv));
         Self {
             from_domain,
             address,
             dmarc_pass,
             in_junk,
+            has_results: !results.is_empty(),
+            learned: authserv.is_some_and(|id| !id.trim().is_empty()),
             sample: authserv_sample(raw),
         }
     }
@@ -295,6 +320,8 @@ impl SenderCheck {
             address: None,
             dmarc_pass: false,
             in_junk,
+            has_results: false,
+            learned: false,
             sample: None,
         }
     }
@@ -337,6 +364,24 @@ impl SenderCheck {
     /// `dmarc=pass` for the `From` domain and not in Junk.
     pub fn verified(&self) -> bool {
         self.dmarc_pass && !self.in_junk && self.from_domain.is_some()
+    }
+
+    /// The state for the list and reader. Junk, a message without
+    /// `Authentication-Results`, or an authserv-id not learned yet is `Unknown`;
+    /// otherwise `Verified` exactly when [`verified`](Self::verified) holds, and
+    /// `Unverified` for any other results.
+    pub fn state(&self) -> SenderState {
+        if self.in_junk || !self.has_results || !self.learned {
+            return SenderState::Unknown;
+        }
+        match self.authenticated_domain() {
+            Some(domain) => SenderState::Verified {
+                domain: domain.to_owned(),
+            },
+            None => SenderState::Unverified {
+                from_domain: self.from_domain.clone(),
+            },
+        }
     }
 }
 
@@ -1128,5 +1173,38 @@ mod tests {
         );
         assert!(store.add("ana@example.com").is_err());
         assert_eq!(std::fs::read(dir.0.join(FILE_NAME)).unwrap(), b"{not json");
+    }
+
+    /// The stored state is `Verified` exactly when the verdict is, and never
+    /// speaks about Junk, missing results, or an unlearned authserv-id.
+    #[test]
+    fn sender_state_is_verified_exactly_when_the_verdict_is() {
+        let pass = b"Authentication-Results: mx.mailhost.test; dmarc=pass header.from=example.com\r\nFrom: Ana <ana@example.com>\r\n\r\n";
+        let fail = b"Authentication-Results: mx.mailhost.test; dmarc=fail header.from=example.com\r\nFrom: Ana <ana@example.com>\r\n\r\n";
+        let check = SenderCheck::from_headers(pass, false, Some("mx.mailhost.test"));
+        assert!(check.verified());
+        assert_eq!(
+            check.state(),
+            SenderState::Verified {
+                domain: "example.com".into()
+            }
+        );
+        let failed = SenderCheck::from_headers(fail, false, Some("mx.mailhost.test"));
+        assert!(!failed.verified());
+        assert_eq!(
+            failed.state(),
+            SenderState::Unverified {
+                from_domain: Some("example.com".into())
+            }
+        );
+        assert_eq!(
+            SenderCheck::from_headers(pass, true, Some("mx.mailhost.test")).state(),
+            SenderState::Unknown
+        );
+        assert_eq!(
+            SenderCheck::from_headers(pass, false, None).state(),
+            SenderState::Unknown
+        );
+        assert_eq!(SenderCheck::unverified(false).state(), SenderState::Unknown);
     }
 }
