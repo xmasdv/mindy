@@ -130,6 +130,13 @@ pub mod sign_in {
     pub const ACCOUNT_MISMATCH: &str = "account_mismatch";
 }
 
+/// Detail codes of a `storage` error.
+pub mod storage {
+    /// A sealed file is present but cannot be opened (wrong key, tampered, or not
+    /// Mindy's). Nothing was changed; the user may reset that store explicitly.
+    pub const UNREADABLE: &str = "unreadable";
+}
+
 /// Detail codes that qualify a [`Cause`](super::Cause) beyond its kind.
 pub mod detail {
     /// The step was never tried because an earlier one stopped the batch.
@@ -322,6 +329,10 @@ pub enum AppError {
     Secret(String),
     #[error("Could not save settings: {0}")]
     Storage(String),
+    /// A sealed file is present but cannot be opened. Nothing was changed and
+    /// nothing is erased automatically. `file` is the file name, for logs.
+    #[error("{file} is unreadable and was not changed")]
+    Unreadable { file: String },
 }
 
 pub type AppResult<T> = Result<T, AppError>;
@@ -380,7 +391,9 @@ impl AppError {
             AppError::Timeout => ErrorKind::Timeout,
             AppError::BlockedAttachment(_) => ErrorKind::BlockedAttachment,
             AppError::TooLarge(_) => ErrorKind::TooLarge,
-            AppError::Secret(_) | AppError::Storage(_) => ErrorKind::Storage,
+            AppError::Secret(_) | AppError::Storage(_) | AppError::Unreadable { .. } => {
+                ErrorKind::Storage
+            }
         }
     }
 
@@ -397,6 +410,7 @@ impl AppError {
             AppError::NotFound(what) => Some((*what).to_string()),
             AppError::HostPaused { host, .. } => Some(host.clone()),
             AppError::BlockedAttachment(name) => Some(name.clone()),
+            AppError::Unreadable { .. } => Some(storage::UNREADABLE.to_string()),
             _ => None,
         }
     }
@@ -630,5 +644,20 @@ mod tests {
         assert_eq!(err.to_string(), "Sign-in failed: Google sign-in expired");
         assert!(AppError::Auth("x".into()).is_auth());
         assert!(!AppError::Timeout.is_auth());
+    }
+
+    #[test]
+    fn an_unreadable_sealed_file_is_storage_with_its_own_detail() {
+        let err = AppError::Unreadable {
+            file: "book.bin".into(),
+        };
+        let json = serde_json::to_value(&err).unwrap();
+        assert_eq!(json["kind"], "storage");
+        assert_eq!(json["detail"], "unreadable");
+        assert_eq!(
+            json["message"],
+            "book.bin is unreadable and was not changed"
+        );
+        assert!(json.get("retryAfter").is_none());
     }
 }

@@ -1979,6 +1979,7 @@ mod bound_tests {
             size: 0,
             preview: None,
             sender_verified: false,
+            ..Default::default()
         };
         let (result, _) = scripted_refusing("UID FETCH", 7, 10, |mut s| async move {
             let mut rows = vec![summary()];

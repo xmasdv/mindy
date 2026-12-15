@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult, invalid};
 pub use crate::message_ref::MessageRef;
+use crate::trusted::SenderState;
 
 /// How a mail server connection is secured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,7 +357,7 @@ pub struct Address {
     pub email: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MessageSummary {
@@ -379,6 +380,42 @@ pub struct MessageSummary {
     /// Junk. Settled once, when the listing is fetched, by `SenderCheck`.
     #[serde(default)]
     pub sender_verified: bool,
+    /// Message-ID without angle brackets, read from the header block (absent when missing or unsafe).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub message_id: Option<String>,
+    /// In-Reply-To, same rules as `message_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub in_reply_to: Option<String>,
+    /// References: the root and the last ten ids when there are more than ten.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
+    pub references: Vec<String>,
+    /// List-Id display value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub list_id: Option<String>,
+    /// Raw List-Unsubscribe value, truncated to 1024 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub list_unsubscribe: Option<String>,
+    /// True when List-Unsubscribe-Post is exactly `List-Unsubscribe=One-Click`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub list_unsubscribe_one_click: bool,
+    /// Custom IMAP keywords and Gmail label names (system flags and labels excluded).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
+    pub keywords: Vec<String>,
+    /// Gmail thread id (X-GM-THRID); not read in 2.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub gm_thread_id: Option<u64>,
+    /// The sender state settled when the listing was fetched (see `SenderState`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub sender_state: Option<SenderState>,
 }
 
 /// Unread and total message counts of a folder, from IMAP STATUS.
@@ -641,6 +678,7 @@ mod tests {
             size: 0,
             preview: None,
             sender_verified: true,
+            ..Default::default()
         };
         assert_eq!(
             serde_json::to_value(&summary).unwrap()["senderVerified"],

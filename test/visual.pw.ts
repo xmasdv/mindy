@@ -26,13 +26,13 @@ const FIXED_NOW = new Date("2026-06-15T14:00:00Z");
  * so native window controls render enabled (allowing real close-button `:hover` verification) with
  * zero changes to production code.
  */
-async function bootMindy(page: Page, theme: ThemeCase, tauriShim = true, locale = "en"): Promise<void> {
+async function bootMindy(page: Page, theme: ThemeCase, tauriShim = true, locale: "en" | "es-419" = "en"): Promise<void> {
   await page.clock.setFixedTime(FIXED_NOW);
   if (theme.colorScheme) {
     await page.emulateMedia({ colorScheme: theme.colorScheme });
   }
   // Playwright injects init scripts into every frame, including the sandboxed about:srcdoc message iframe, which logs harmless "Blocked script execution" messages.
-  await page.addInitScript(({ selectedTheme, useTauriShim, selectedLocale }: { selectedTheme: ThemeCase["pref"]; useTauriShim: boolean; selectedLocale: string }) => {
+  await page.addInitScript(({ selectedTheme, useTauriShim, selectedLocale }: { selectedTheme: ThemeCase["pref"]; useTauriShim: boolean; selectedLocale: "en" | "es-419" }) => {
     localStorage.clear();
     localStorage.setItem("mindy.ui.theme", selectedTheme);
     localStorage.setItem("mindy.ui.locale", selectedLocale);
@@ -370,6 +370,8 @@ test("compose via Ctrl+N, Compose while inline reply is open, and inline pop-out
   const body = composePage.getByRole("textbox", { name: "Message body" });
   await expect(body).toBeVisible();
 
+  // Wait for ComposeController.handleEditorReady's initial rAF focus to settle on To before moving focus to Subject.
+  await expect(composePage.getByLabel("To")).toBeFocused();
   await subject.focus();
   await composePage.keyboard.press("Tab");
   await expect(body).toBeFocused();
@@ -654,35 +656,123 @@ test.describe("pane edges, minimum width layout, and dialog scroll", () => {
     }
   });
 
-  test("AddAccountDialog with Server settings expanded at 900x560 keeps footer buttons visible and clickable", async ({ page }) => {
+  test("AddAccountDialog standalone from Settings and Otra cuenta server settings at 900x560 and 1280x800 keep footer visible", async ({ page }) => {
     const aire = THEMES.find((t) => t.name === "aire")!;
-    await page.setViewportSize({ width: 900, height: 560 });
-    await bootMindy(page, aire);
+    for (const vp of [{ width: 900, height: 560 }, { width: 1280, height: 800 }]) {
+      await page.setViewportSize(vp);
+      await bootMindy(page, aire);
 
-    await page.getByRole("button", { name: "Settings" }).click();
-    await page.locator("#settings-tab-accounts").click();
-    await page.getByRole("button", { name: "Add account" }).click();
-    const dialog = page.getByRole("dialog", { name: "Add account" });
-    await expect(dialog).toBeVisible();
+      await page.getByRole("button", { name: "Settings" }).click();
+      const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+      await settingsDialog.locator("#settings-tab-accounts").click();
+      await settingsDialog.getByRole("button", { name: "Add account" }).click();
 
-    await dialog.locator("details.advanced summary").click();
-    await expect(dialog.locator("details.advanced")).toHaveAttribute("open", "");
+      // Standalone: Settings closed, only one dialog open.
+      await expect(page.locator("dialog")).toHaveCount(1);
+      const dialog = page.getByRole("dialog", { name: "Which email do you want to add?" });
+      await expect(dialog).toBeVisible();
 
-    const cancelBtn = dialog.getByRole("button", { name: "Cancel" });
-    const addBtn = dialog.getByRole("button", { name: "Add account" });
-    await expect(cancelBtn).toBeVisible();
-    await expect(addBtn).toBeVisible();
+      await dialog.getByRole("button", { name: /Other account/i }).click();
+      const otherDialog = page.getByRole("dialog", { name: "Other account" });
+      await expect(otherDialog).toBeVisible();
 
-    const bounds = await dialog.evaluate((el) => {
-      const d = el.getBoundingClientRect();
-      const footer = el.querySelector("footer")!.getBoundingClientRect();
-      return { d, footer, vh: window.innerHeight };
-    });
-    expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.d.bottom + 0.5);
-    expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.vh);
+      const emailInput = otherDialog.getByLabel("Email");
+      await emailInput.fill("ada@fastmail.com");
+      await expect(otherDialog.getByText("Settings automatically detected for fastmail.com")).toBeVisible();
 
-    await cancelBtn.click();
-    await expect(dialog).toHaveCount(0);
+      await otherDialog.locator("details.compact-details summary").last().click();
+      await expect(otherDialog.locator("details.compact-details").last()).toHaveAttribute("open", "");
+
+      const cancelBtn = otherDialog.getByRole("button", { name: "Cancel" });
+      const addBtn = otherDialog.getByRole("button", { name: "Add account" });
+      await expect(cancelBtn).toBeVisible();
+      await expect(addBtn).toBeVisible();
+
+      const bounds = await otherDialog.evaluate((el) => {
+        const d = el.getBoundingClientRect();
+        const footer = el.querySelector("footer")!.getBoundingClientRect();
+        return { d, footer, vh: window.innerHeight };
+      });
+      expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.d.bottom + 0.5);
+      expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.vh);
+
+      await cancelBtn.click();
+      await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+      await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Close" }).click();
+    }
+  });
+
+  test("AddAccountDialog step 1 to Gmail and disclosure at 900x560 and 1280x800 in en and es-419", async ({ page }) => {
+    const aire = THEMES.find((t) => t.name === "aire")!;
+    const cases = [
+      {
+        locale: "en" as const,
+        settings: "Settings",
+        addAccount: "Add account",
+        step1Title: "Which email do you want to add?",
+        gmailSub: "With your Google account",
+        gmailTitle: "Connect Gmail",
+        whyBtn: "Why?",
+        hideBtn: "Hide",
+        copyBtn: "Copy question for my AI",
+        githubBtn: "View code on GitHub",
+        continueBtn: "Continue with Google",
+        cancelBtn: "Cancel",
+      },
+      {
+        locale: "es-419" as const,
+        settings: "Configuración",
+        addAccount: "Agregar cuenta",
+        step1Title: "¿Qué correo quieres agregar?",
+        gmailSub: "Con tu cuenta de Google",
+        gmailTitle: "Conectar Gmail",
+        whyBtn: "¿Por qué?",
+        hideBtn: "Ocultar",
+        copyBtn: "Copiar pregunta para mi IA",
+        githubBtn: "Ver el código en GitHub",
+        continueBtn: "Continuar con Google",
+        cancelBtn: "Cancelar",
+      },
+    ];
+
+    for (const c of cases) {
+      for (const vp of [{ width: 900, height: 560 }, { width: 1280, height: 800 }]) {
+        await page.setViewportSize(vp);
+        await bootMindy(page, aire, true, c.locale);
+
+        await page.getByRole("button", { name: c.settings }).click();
+        const settingsDialog = page.getByRole("dialog", { name: c.settings });
+        await settingsDialog.locator("#settings-tab-accounts").click();
+        await settingsDialog.getByRole("button", { name: c.addAccount }).click();
+
+        const step1 = page.getByRole("dialog", { name: c.step1Title });
+        await expect(step1).toBeVisible();
+        await expect(step1.getByText(c.gmailSub)).toBeVisible();
+        await step1.getByRole("button", { name: /Gmail/i }).click();
+
+        const gmailDialog = page.getByRole("dialog", { name: c.gmailTitle });
+        await expect(gmailDialog).toBeVisible();
+        await expect(gmailDialog.getByRole("button", { name: c.continueBtn })).toBeVisible();
+
+        const why = gmailDialog.getByRole("button", { name: c.whyBtn });
+        await expect(why).toHaveAttribute("aria-expanded", "false");
+        await why.click();
+        await expect(gmailDialog.getByRole("button", { name: c.hideBtn })).toHaveAttribute("aria-expanded", "true");
+        await expect(gmailDialog.getByRole("button", { name: c.copyBtn })).toBeVisible();
+        await expect(gmailDialog.getByRole("button", { name: c.githubBtn })).toBeVisible();
+
+        const bounds = await gmailDialog.evaluate((el) => {
+          const d = el.getBoundingClientRect();
+          const footer = el.querySelector("footer")!.getBoundingClientRect();
+          return { d, footer, vh: window.innerHeight };
+        });
+        expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.d.bottom + 0.5);
+        expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.vh);
+
+        await gmailDialog.getByRole("button", { name: c.cancelBtn }).click();
+        await expect(page.getByRole("dialog", { name: c.settings })).toBeVisible();
+      }
+    }
   });
 });
 

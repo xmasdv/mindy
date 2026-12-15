@@ -5,14 +5,17 @@ pub mod brand_logos;
 pub mod cache;
 pub mod commands;
 pub mod compose;
+pub mod contacts;
 pub mod cross_move;
 mod css;
 pub mod drafts;
 pub mod error;
 pub mod folder_management;
+pub mod forget;
 pub mod host_guard;
 pub mod identities;
 pub mod imap;
+pub mod json_store;
 pub mod keychain;
 pub mod language;
 pub mod logging;
@@ -25,6 +28,7 @@ pub mod preview;
 pub mod rules;
 mod safe_http;
 pub mod sanitize;
+pub mod sealed_store;
 pub mod search;
 pub mod shell;
 pub mod signature_images;
@@ -223,6 +227,12 @@ pub fn run() {
                 logging::log_error("-", logging::Stage::HeaderIndex, &e);
             }
             app.manage(header_cache);
+            // The address book (2.0 #229): sealed under its own key; its settings are plain JSON.
+            app.manage(contacts::store::ContactStore::new(
+                &app.path().app_data_dir()?,
+                secrets.clone(),
+            ));
+            app.manage(contacts::settings::store(&dir));
             app.manage(state::AppState::new(store, accounts, secrets));
             notifications::register_app_id(&app.config().identifier);
             app.manage(notifications::NotificationSettings::new(
@@ -363,6 +373,17 @@ pub fn run() {
             commands::signatures::pick_signature_image,
             commands::signatures::optimize_signatures,
             commands::signatures::set_default_signature,
+            commands::contacts::load_address_book,
+            commands::contacts::save_contact,
+            commands::contacts::delete_contacts,
+            commands::contacts::save_group,
+            commands::contacts::delete_group,
+            commands::contacts::get_contact_photo,
+            commands::contacts::record_sent,
+            commands::contacts::get_contact_settings,
+            commands::contacts::set_contact_settings,
+            commands::contacts::export_contacts,
+            commands::contacts::erase_contacts,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

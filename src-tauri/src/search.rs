@@ -195,6 +195,7 @@ mod tests {
             size: 0,
             preview: None,
             sender_verified: false,
+            ..Default::default()
         }
     }
 

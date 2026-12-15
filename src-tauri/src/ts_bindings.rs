@@ -10,7 +10,10 @@ use ts_rs::{Config, TS};
 
 use crate::autodiscover::{Discovered, Source as DiscoverSource};
 use crate::cache::{CachedPage, StoredRow};
+use crate::commands::contacts::{AddressBook, PhotoInput, VcardExported, VcardVersion};
 use crate::commands::signatures::SavedSignature;
+use crate::contacts::model::{Contact, ContactSource, Frequency, Group, LabeledValue};
+use crate::contacts::settings::ContactSettings;
 use crate::cross_move::{MoveResult, MoveStatus};
 use crate::drafts::{DraftDetail, DraftSaved};
 use crate::error::{Cause, ErrorKind};
@@ -32,6 +35,7 @@ use crate::search::{SearchFilters, SearchScope};
 use crate::shell::{GeneralView, OpenTarget};
 use crate::signature_images::{ImageFailure, ImageFailureKind, ImageReplacement, LocalImage};
 use crate::signatures::{OptimizeSummary, Signature, SignatureImageFailure, Signatures};
+use crate::trusted::SenderState;
 use crate::unified::{Criterion, UnifiedFailure, UnifiedMessage, UnifiedPage};
 use crate::watch::{ChangedEvent, FolderStatusEvent, NewMailEvent, StatusEvent, WatcherState};
 
@@ -73,6 +77,7 @@ fn render() -> String {
         // Messages, cache, unified inbox and search
         export::<Address>(&cfg),
         export::<MessageFlag>(&cfg),
+        export::<SenderState>(&cfg),
         export::<MessageSummary>(&cfg),
         export::<MessagePage>(&cfg),
         export::<StoredRow>(&cfg),
@@ -128,6 +133,17 @@ fn render() -> String {
         export::<WatcherState>(&cfg),
         export::<StatusEvent>(&cfg),
         export::<FolderStatusEvent>(&cfg),
+        // Address book (2.0 #229)
+        export::<Contact>(&cfg),
+        export::<LabeledValue>(&cfg),
+        export::<ContactSource>(&cfg),
+        export::<Group>(&cfg),
+        export::<Frequency>(&cfg),
+        export::<AddressBook>(&cfg),
+        export::<ContactSettings>(&cfg),
+        export::<PhotoInput>(&cfg),
+        export::<VcardVersion>(&cfg),
+        export::<VcardExported>(&cfg),
     ];
     format!("{HEADER}\n{}\n", decls.join("\n"))
 }

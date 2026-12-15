@@ -7,6 +7,7 @@ import { mail } from "#lib/store.svelte";
 import { SIDEBAR_COLLAPSED_KEY } from "#lib/stores/prefs.svelte";
 import { live, resetStore, rowKey, select } from "#lib/test-support";
 import { modals } from "#lib/modal-state.svelte";
+import { ui } from "#lib/ui.svelte";
 import type { Account } from "#lib/types";
 import Page from "./+page.svelte";
 
@@ -52,7 +53,14 @@ describe("the page owns the one permanent-delete confirmation", () => {
 
   it("keyboard shortcuts stay off while a Modal is open and come back when it closes", async () => {
     const user = userEvent.setup();
-    mail.accounts.items = [{ id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account];
+    mail.accounts.items = [{
+      id: "a",
+      email: "ada@example.com",
+      username: "ada@example.com",
+      displayName: "Ada",
+      imap: { host: "imap.example.com", port: 993, security: "tls" },
+      smtp: { host: "smtp.example.com", port: 465, security: "tls" },
+    } as Account];
     mail.list.messages = [live("a", "Trash", 1, 1)];
     mail.accounts.folders = { a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }] };
     const startCompose = vi.spyOn(mail, "startCompose").mockImplementation(() => {});
@@ -60,6 +68,7 @@ describe("the page owns the one permanent-delete confirmation", () => {
     select(mail, mail.list.messages.map(rowKey));
     await mail.requestDelete();
     const dialog = await screen.findByRole("alertdialog", { name: "Delete permanently?", hidden: true });
+    await tick();
     await user.keyboard("{Control>}n{/Control}");
     expect(startCompose).not.toHaveBeenCalled();
     expect(mail.ui.addAccountOpen).toBe(false);
@@ -68,6 +77,37 @@ describe("the page owns the one permanent-delete confirmation", () => {
     expect(modals.open).toBe(false);
     await user.keyboard("{Control>}n{/Control}");
     expect(startCompose).toHaveBeenCalledWith("new");
+  });
+
+  it("opening Add account from Settings closes Settings so dialogs never stack, and cancelling returns to Settings", async () => {
+    const user = userEvent.setup();
+    ui.settingsOpen = false;
+    mail.accounts.items = [{
+      id: "a",
+      email: "ada@example.com",
+      username: "ada@example.com",
+      displayName: "Ada",
+      imap: { host: "imap.example.com", port: 993, security: "tls" },
+      smtp: { host: "smtp.example.com", port: 465, security: "tls" },
+    } as Account];
+    render(Page);
+
+    ui.settingsOpen = true;
+    await tick();
+    expect(screen.getByRole("dialog", { name: "Settings", hidden: true })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Accounts", hidden: true }));
+    await user.click(screen.getByRole("button", { name: "Add account", hidden: true }));
+    await tick();
+    expect(document.querySelectorAll("dialog")).toHaveLength(1);
+    expect(screen.queryByRole("dialog", { name: "Settings", hidden: true })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Which email do you want to add?", hidden: true })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Cancel", hidden: true }));
+    await tick();
+    expect(ui.settingsOpen).toBe(true);
+    expect(screen.getByRole("dialog", { name: "Settings", hidden: true })).toBeTruthy();
+    ui.settingsOpen = false;
   });
 });
 

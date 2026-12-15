@@ -70,6 +70,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `notifications.rs` | Windows toast text, buttons and grouping; the on/off setting (`notifications.json`) |
 | `taskbar_badge.rs` | Unread count overlay on the taskbar icon |
 | `cache.rs` | Encrypted local header index: AES-256-GCM files, key provider, per-folder merge/cap, on/off setting |
+| `sealed_store.rs` | Shared AES-256-GCM sealed files: magic, AAD and a per-store key entry; read, atomic write, erase, key deletion (see [Sealed stores](#sealed-stores)) |
 | `store.rs` | `accounts.json` settings persistence; `write_atomic` shared by settings files |
 | `keychain.rs` | OS credential store access |
 | `oauth.rs` | Google OAuth 2.0 PKCE loopback flow, XOAUTH2 strings |
@@ -227,6 +228,17 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `pick_signature_image` | `{src, width, height, name} \| null`: native file dialog, optimized `data:` image |
 | `optimize_signatures` | `{updated, embedded, optimized, failed[]}`: runs the same pipeline over all saved signatures |
 | `set_default_signature` | `accountId, signatureId \| null, kind` (`new`, `reply` or `both`) |
+| `load_address_book` | `{contacts, groups, frequency}`: the book without photo bytes (`hasPhoto` says which contacts have one); `frequency` maps lowercase addresses to their counts |
+| `save_contact` | `Contact` (validated; id and uid set when new). `photo`: `{kind: "keep"}` or null keeps it, `{kind: "remove"}`, or `{kind: "upload", dataBase64}` (size-checked before decoding, re-encoded as JPEG) |
+| `delete_contacts` | Removes contacts, their photos and their group memberships |
+| `save_group` | `Group` (created when `id` is empty); every member must be a contact |
+| `delete_group` | Removes the group; its members stay in the book |
+| `get_contact_photo` | `string \| null`: the photo as a `data:` URI, for display only |
+| `record_sent` | Counts each address once per message, while counting is on. The send path does not call it yet (2.0 #229, sending slice) |
+| `get_contact_settings` | `ContactSettings {addOnReply, countRecipients}` |
+| `set_contact_settings` | Saves the settings; switching counting off clears the counts first |
+| `export_contacts` | `{written} \| null`: vCard 3.0 or 4.0 written to a file the user picks in the backend's save dialog; null when cancelled. Plaintext by design |
+| `erase_contacts` | Deletes the book, its photos and the book key; the settings are kept |
 
 ### Events (backend to UI)
 
@@ -303,11 +315,17 @@ Settings files are JSON in the app config directory, written atomically through 
 | Attachments | Only where the user chooses to save them, plus the temporary copy of "Open" (wiped at start and exit); files to send are read from their original location at send time, forwarded ones are fetched from the server and never cached |
 | Message bodies, folder lists, sessions, access tokens | Memory only; gone on exit |
 
+## Settings files and account removal
+
+- **Versioned settings (`json_store.rs`):** `JsonStore<T>` keeps a top-level `version` next to the store's fields and writes through `store::write_atomic`. A missing file reads as the default. A file that cannot be parsed is moved aside as `<name>.corrupt-<millis>` and reported, never overwritten. A file written by a newer Mindy is refused and left unchanged. Existing stores (accounts, rules, signatures, identities, trusted senders) keep their unversioned files and their current read errors.
+- **Account removal (`forget.rs`):** `ForgetAccount` is implemented by each per-account store that `remove_account` cleans (rules, signatures, identities). `forget_everywhere` calls each one once, in order, and returns the failures; `remove_account` logs them and continues. The header index (`CacheStore::remove_account`, which keeps a retry list) and the in-memory notification targets are cleaned separately.
+- **OAuth scopes (`oauth.rs`):** `authorization_url_with_scopes` and `microsoft_authorization_url_with_scopes` append extra scopes after the sign-in set. Sign-in passes none, so the consent URL is unchanged (tests pin the scope strings). Token exchange and refresh still send the sign-in scope set; a feature that adds a scope must send it there too and check the granted scopes.
+
 ## Local header index
 
 Supersedes the earlier "nothing stored locally" rule **for headers only**; bodies and attachments are still never written.
 
-- **Format** (`cache.rs`): `MDYC1` magic, a 12-byte random nonce, then the AES-256-GCM ciphertext of a JSON document `{folders: {path: {uidValidity, highestUid, highestModseq, messages: [...]}}}`. A message row (`StoredRow`) holds **only** `uid`, `from`, `subject`, `date`, `seen`, `flagged`, `answered`, `preview` and the `senderVerified` verdict; recipients, size and attachment information are never persisted (a regression test decrypts a file and checks the exact key set). The account id is bound as associated data, so a file moved to another account fails authentication. Writes go through `store::write_atomic` (temporary file, then rename).
+- **Format** (`cache.rs`): `MDYC3` magic, a 12-byte random nonce, then the AES-256-GCM ciphertext of a JSON document `{folders: {path: {uidValidity, highestUid, highestModseq, messages: [...]}}}`. A message row (`StoredRow`) holds **only** `uid`, `from`, `subject`, `date`, `seen`, `flagged`, `answered`, `preview`, the `senderVerified` verdict, and the MDYC3 header fields `messageId`, `inReplyTo`, `references`, `listId`, `listUnsubscribe`, `listUnsubscribeOneClick`, `keywords`, `gmThreadId` and `senderState`; recipients, size and attachment information are never persisted (a regression test decrypts a file and checks the exact key set). MDYC3 rows are read from the `HEADER.FIELDS` block that `imap/listing.rs` `summary_items` requests: Message-ID and In-Reply-To lose their angle brackets and any value with quotes, brackets, whitespace or control characters is dropped; References keeps the root and the last ten ids; List-Unsubscribe is cut at 1024 bytes. Gmail accounts add `X-GM-LABELS` only when they advertise `X-GM-EXT-1`; `gmThreadId` is reserved (async-imap 0.12 exposes no `X-GM-THRID` accessor, so it is not read yet). Caps are applied when a listing is read and again when a row is stored (`cache::cap_*`). The account id is bound as associated data, so a file moved to another account fails authentication. Writes go through `store::write_atomic` (temporary file, then rename).
 - **Key:** 32 random bytes from the OS, base64 in the credential store under `cache-key` (created on first use through the `SecretStore` abstraction, like passwords). Tests inject a fixed `KeyProvider` and never touch the real keychain.
 - **Discard and rebuild:** an unreadable, tampered, wrong-key or mismatched file is deleted and treated as empty; a folder whose UIDVALIDITY differs from the server's is dropped and rebuilt.
 - **Cap and bounds:** newest 2,000 messages per folder. A sync fetches envelopes of at most the newest 200 UIDs above the watermark (found with `UID SEARCH`, which returns every new UID as plain integers before the 200-envelope cap is applied; only envelopes are limited); a bigger gap rebuilds the index from the newest rows and older rows are added on demand as pages are read adjacent to what the index holds.
@@ -315,6 +333,27 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 - **Concurrency:** every read/write takes the store lock and re-reads the persisted on/off setting inside it, so no write follows a successful disable or erase (also from a second app instance). Accounts removed in this run are tombstoned so an in-flight sync cannot recreate their file. If deleting an account's file fails, the error reaches the UI, the id is recorded in `cache-pending-removal.json` and retried (failures logged) by `retain_accounts` at startup.
 - **Commands:** `cached_messages(accountId, folder)` returns the cached rows and their UIDVALIDITY (`CachedPage`) without any network access. `list_messages` and `list_unified_inbox` stay server truth: with the index on they run `imap::list_slice`, which EXAMINEs the folder, fetches only UIDs above the highest cached one (with previews), refreshes flags for the cached UID range (`UID FETCH lo:hi (UID FLAGS) (CHANGEDSINCE m)` when the server advertises CONDSTORE and a MODSEQ is known, otherwise all flags in the range), removes UIDs missing from `UID SEARCH UID lo:*`, reads the requested page from the server (reusing cached previews so only new messages need a body-prefix fetch), saves the index and returns the folder's UIDVALIDITY with the page. `set_flag`, `move_messages`, `delete_messages` and `get_message` mirror their effect into the index. `get_header_cache_enabled`, `set_header_cache_enabled` (off erases) and `clear_header_cache` serve Settings → Privacy and security; `remove_account` deletes the account's file and startup removes files of unknown accounts.
 - **Frontend:** opening a folder (or the unified views) first shows `cachedMessages`, marked "Syncing…", and replaces them with the server result. If the server fails first or the cache arrives late, the cached rows are still shown with an error banner and Retry. In the unified list, accounts that failed keep their cached rows. Cached header-index rows that carry `uidValidity` can be opened and deleted immediately (sending the row's `MessageRef`, which the backend validates with `select_bound` and refuses with `stale_folder` on generation mismatch, rolling back and reloading), while `unbound` rows without a generation remain display-only, flag/move actions still sync first, and compose still requires the fetched message detail. Unread and flagged unified views filter the cached inboxes until the server search returns.
+
+## Sealed stores
+
+`sealed_store.rs` is the one file format for encrypted local files: `MAGIC | nonce (12 random bytes, new for every write) | AES-256-GCM ciphertext and tag`. The magic names the format, the AAD binds a file to its owner (the account id for the header index, the store name for any other store), and each store has its own key entry in the credential store (`cache-key` for the header index; the 2.0 address book uses `contacts-key`). A key is created on first use and is never shared between stores, so erasing one store cannot touch another.
+
+- `SealedStore::read`: `None` for a missing file; an error for a file that does not authenticate. It never reads such a file as empty, so a later write cannot silently replace it.
+- `SealedStore::write`: seals with a fresh nonce and replaces the file atomically (`store::write_atomic`).
+- `SealedStore::erase` deletes the file; `KeychainKey::delete_entry` deletes the key. Once the key is gone, the old file cannot be opened.
+- The header index keeps its own reader (`cache.rs`), which discards an unauthenticated file and rebuilds it from the server. Its bytes are unchanged: the same `MDYC3` magic, the account id as AAD and the `cache-key` entry.
+
+## Address book storage
+
+`contacts/` (2.0) keeps the address book under `<app data>/contacts/`; `commands/contacts.rs` is its IPC. Settings are `contacts-settings.json` in the config directory (plain JSON through `JsonStore`, no personal data):
+
+- `book.bin`: one sealed file (magic `MDCT1`, AAD `contacts/book`, key entry `contacts-key`) holding contacts, groups and the recipient frequency counter (`BookFile`, `version` 1).
+- `photos/<contact id>.bin`: one sealed file per photo (magic `MDCP1`, AAD `contacts/photo/<id>`, same key), holding a `data:image/jpeg` URI. Every photo is decoded and re-encoded as a fresh JPEG (fit to 256 px, flattened onto white, quality 82 with fallbacks for noisy images), so EXIF, GPS and text chunks never reach disk; the output is capped at 64 KiB. Accepted input: PNG, JPEG, GIF (first frame), WebP; SVG is refused.
+- The book key uses `KeyPolicy::CreateOnlyIfAbsent`: an entry that exists but cannot be decoded is an error and is never overwritten. The header index keeps `ReplaceUnreadable`.
+- A book that does not open is `AppError::Unreadable` (kind `storage`, detail `unreadable`). Every write refuses while it is unreadable; only `ContactStore::erase_all` removes it, on explicit user request.
+- Every mutation is one locked read-modify-write; a failed change writes nothing. A save prepares its photo before the lock, and touches the photo file only after the book is written.
+- Ids are canonical lowercase UUIDs (safe as file names). Notes keep line breaks; every other field is single-line.
+- `contacts/vcard.rs` reads and writes vCard 3.0 and 4.0 without storing anything: unfolding, quoted parameters, escapes and inline photos are read; remote PHOTO URLs are ignored; input caps refuse oversized files with `TooLarge`; output is CRLF, folded at 75 octets, with `\`, `,`, `;` and newlines escaped.
 
 ## State and session model
 

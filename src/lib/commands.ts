@@ -95,6 +95,17 @@ export const API_COMMANDS = [
   "pick_signature_image",
   "optimize_signatures",
   "set_default_signature",
+  "load_address_book",
+  "save_contact",
+  "delete_contacts",
+  "save_group",
+  "delete_group",
+  "get_contact_photo",
+  "record_sent",
+  "get_contact_settings",
+  "set_contact_settings",
+  "export_contacts",
+  "erase_contacts",
 ] as const;
 
 /** Commands the interface invokes directly, only inside the desktop app (language, updater). */

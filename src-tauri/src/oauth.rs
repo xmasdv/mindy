@@ -153,7 +153,16 @@ pub fn xoauth2_response(user: &str, access_token: &str) -> String {
     format!("user={user}\x01auth=Bearer {access_token}\x01\x01")
 }
 
-/// The Google consent URL for the loopback flow.
+/// The sign-in scope string followed by `extra`, space-separated. With no
+/// extras it is `base` unchanged.
+fn scope_with(base: &str, extra: &[&str]) -> String {
+    std::iter::once(base)
+        .chain(extra.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The Google consent URL for the loopback flow, asking for the sign-in scopes.
 pub fn authorization_url(
     client_id: &str,
     redirect_uri: &str,
@@ -161,17 +170,35 @@ pub fn authorization_url(
     state: &str,
     login_hint: Option<&str>,
 ) -> String {
+    authorization_url_with_scopes(client_id, redirect_uri, challenge, state, login_hint, &[])
+}
+
+/// The Google consent URL with `extra` scopes after the sign-in set. Sign-in
+/// passes none, so its URL does not change. With extras, `include_granted_scopes`
+/// keeps the access already given.
+pub fn authorization_url_with_scopes(
+    client_id: &str,
+    redirect_uri: &str,
+    challenge: &str,
+    state: &str,
+    login_hint: Option<&str>,
+    extra: &[&str],
+) -> String {
+    let scope = scope_with(SCOPES, extra);
     let mut params = vec![
         ("client_id", client_id),
         ("redirect_uri", redirect_uri),
         ("response_type", "code"),
-        ("scope", SCOPES),
+        ("scope", scope.as_str()),
         ("code_challenge", challenge),
         ("code_challenge_method", "S256"),
         ("state", state),
         ("access_type", "offline"),
         ("prompt", "consent"),
     ];
+    if !extra.is_empty() {
+        params.push(("include_granted_scopes", "true"));
+    }
     if let Some(hint) = login_hint.filter(|h| !h.trim().is_empty()) {
         params.push(("login_hint", hint));
     }
@@ -181,7 +208,7 @@ pub fn authorization_url(
 }
 
 /// The Microsoft consent URL for personal accounts (`/consumers`) using the
-/// loopback PKCE flow.
+/// loopback PKCE flow, asking for the sign-in scopes.
 pub fn microsoft_authorization_url(
     client_id: &str,
     redirect_uri: &str,
@@ -189,12 +216,32 @@ pub fn microsoft_authorization_url(
     state: &str,
     login_hint: Option<&str>,
 ) -> String {
+    microsoft_authorization_url_with_scopes(
+        client_id,
+        redirect_uri,
+        challenge,
+        state,
+        login_hint,
+        &[],
+    )
+}
+
+/// The Microsoft consent URL with `extra` scopes after the sign-in set.
+pub fn microsoft_authorization_url_with_scopes(
+    client_id: &str,
+    redirect_uri: &str,
+    challenge: &str,
+    state: &str,
+    login_hint: Option<&str>,
+    extra: &[&str],
+) -> String {
+    let scope = scope_with(MICROSOFT_SCOPES, extra);
     let mut params = vec![
         ("client_id", client_id),
         ("redirect_uri", redirect_uri),
         ("response_type", "code"),
         ("response_mode", "query"),
-        ("scope", MICROSOFT_SCOPES),
+        ("scope", scope.as_str()),
         ("code_challenge", challenge),
         ("code_challenge_method", "S256"),
         ("state", state),
@@ -878,6 +925,83 @@ mod tests {
         assert_eq!(q["prompt"], "consent");
         assert_eq!(q["scope"], SCOPES);
         assert_eq!(q["login_hint"], "a@gmail.com");
+    }
+
+    /// The decoded query parameters of an authorize URL.
+    fn query_of(url: &str) -> std::collections::HashMap<String, String> {
+        url::Url::parse(url)
+            .unwrap()
+            .query_pairs()
+            .into_owned()
+            .collect()
+    }
+
+    #[test]
+    fn default_google_scope_is_unchanged_and_explicit_no_extras_is_the_same_url() {
+        let url = authorization_url("cid", "http://127.0.0.1:5000", "chal", "st", None);
+        let q = query_of(&url);
+        assert_eq!(q["scope"], "https://mail.google.com/ openid email profile");
+        assert!(!q.contains_key("include_granted_scopes"));
+        let explicit =
+            authorization_url_with_scopes("cid", "http://127.0.0.1:5000", "chal", "st", None, &[]);
+        assert_eq!(explicit, url);
+    }
+
+    #[test]
+    fn extra_google_scopes_follow_the_sign_in_set_and_keep_prior_grants() {
+        let extra = ["https://example.test/fixture.readonly"];
+        let url = authorization_url_with_scopes(
+            "cid",
+            "http://127.0.0.1:5000",
+            "chal",
+            "st",
+            Some("a@gmail.com"),
+            &extra,
+        );
+        let q = query_of(&url);
+        assert_eq!(
+            q["scope"],
+            "https://mail.google.com/ openid email profile https://example.test/fixture.readonly"
+        );
+        assert_eq!(q["include_granted_scopes"], "true");
+        assert_eq!(q["prompt"], "consent");
+        assert_eq!(q["login_hint"], "a@gmail.com");
+    }
+
+    #[test]
+    fn default_microsoft_scope_is_unchanged() {
+        let url = microsoft_authorization_url(
+            "ms-client-id",
+            "http://localhost:5001",
+            "chal-ms",
+            "st-ms",
+            None,
+        );
+        let q = query_of(&url);
+        assert_eq!(
+            q["scope"],
+            "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access openid profile email"
+        );
+        assert!(!q.contains_key("include_granted_scopes"));
+    }
+
+    #[test]
+    fn extra_microsoft_scopes_follow_the_sign_in_set() {
+        let extra = ["https://example.test/fixture.readonly"];
+        let url = microsoft_authorization_url_with_scopes(
+            "ms-client-id",
+            "http://localhost:5001",
+            "chal-ms",
+            "st-ms",
+            None,
+            &extra,
+        );
+        let q = query_of(&url);
+        assert_eq!(
+            q["scope"],
+            format!("{MICROSOFT_SCOPES} https://example.test/fixture.readonly")
+        );
+        assert!(!q.contains_key("include_granted_scopes"));
     }
 
     #[test]
