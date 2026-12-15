@@ -26,16 +26,16 @@ const FIXED_NOW = new Date("2026-06-15T14:00:00Z");
  * so native window controls render enabled (allowing real close-button `:hover` verification) with
  * zero changes to production code.
  */
-async function bootMindy(page: Page, theme: ThemeCase, tauriShim = true): Promise<void> {
+async function bootMindy(page: Page, theme: ThemeCase, tauriShim = true, locale = "en"): Promise<void> {
   await page.clock.setFixedTime(FIXED_NOW);
   if (theme.colorScheme) {
     await page.emulateMedia({ colorScheme: theme.colorScheme });
   }
   // Playwright injects init scripts into every frame, including the sandboxed about:srcdoc message iframe, which logs harmless "Blocked script execution" messages.
-  await page.addInitScript(({ selectedTheme, useTauriShim }: { selectedTheme: ThemeCase["pref"]; useTauriShim: boolean }) => {
+  await page.addInitScript(({ selectedTheme, useTauriShim, selectedLocale }: { selectedTheme: ThemeCase["pref"]; useTauriShim: boolean; selectedLocale: string }) => {
     localStorage.clear();
     localStorage.setItem("mindy.ui.theme", selectedTheme);
-    localStorage.setItem("mindy.ui.locale", "en");
+    localStorage.setItem("mindy.ui.locale", selectedLocale);
     if (!useTauriShim) return;
 
     const mockPath = "/src/lib/mock.ts";
@@ -68,7 +68,7 @@ async function bootMindy(page: Page, theme: ThemeCase, tauriShim = true): Promis
           case "updater_configured":
             return false;
           case "read_language":
-            return "en";
+            return selectedLocale;
           default: {
             const { mockInvoke } = await mockPromise;
             return await mockInvoke(cmd, args);
@@ -85,7 +85,7 @@ async function bootMindy(page: Page, theme: ThemeCase, tauriShim = true): Promis
       value: { unregisterListener: () => {} },
       configurable: true,
     });
-  }, { selectedTheme: theme.pref, useTauriShim: tauriShim });
+  }, { selectedTheme: theme.pref, useTauriShim: tauriShim, selectedLocale: locale });
 
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-palette", theme.palette);
@@ -683,5 +683,72 @@ test.describe("pane edges, minimum width layout, and dialog scroll", () => {
 
     await cancelBtn.click();
     await expect(dialog).toHaveCount(0);
+  });
+});
+
+test.describe("sidebar collapse and expand", () => {
+  test("collapse to rail and expand back in light and aire at 1280x800 and 900x560", async ({ page }) => {
+    for (const themeName of ["light", "aire"] as const) {
+      const theme = THEMES.find((t) => t.name === themeName)!;
+
+      // Wide viewport (1280x800): starts expanded, collapse -> rail, expand -> full sidebar.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await bootMindy(page, theme);
+      const nav = page.locator("nav.sidebar");
+      await expect(nav).not.toHaveClass(/rail/);
+
+      const wideBefore = await page.evaluate(() => ({
+        nav: document.querySelector("nav.sidebar")!.getBoundingClientRect().width,
+        list: document.querySelector(".pane")!.getBoundingClientRect().width,
+        reader: document.querySelector(".reader")!.getBoundingClientRect().width,
+      }));
+
+      await page.getByRole("button", { name: "Collapse sidebar" }).click();
+      await expect(nav).toHaveClass(/rail/);
+      await page.waitForFunction(() => document.querySelector("nav.sidebar")!.getBoundingClientRect().width <= 50);
+
+      const wideCollapsed = await page.evaluate(() => ({
+        nav: document.querySelector("nav.sidebar")!.getBoundingClientRect().width,
+        list: document.querySelector(".pane")!.getBoundingClientRect().width,
+        reader: document.querySelector(".reader")!.getBoundingClientRect().width,
+      }));
+      expect(wideCollapsed.nav).toBeLessThan(wideBefore.nav);
+      expect(wideCollapsed.list + wideCollapsed.reader).toBeGreaterThan(wideBefore.list + wideBefore.reader);
+
+      await page.getByRole("button", { name: "Expand sidebar" }).last().click();
+      await expect(nav).not.toHaveClass(/rail/);
+
+      // Narrow viewport (900x560): starts in rail, expand -> full sidebar, collapse -> rail with wider list.
+      await page.setViewportSize({ width: 900, height: 560 });
+      await bootMindy(page, theme);
+      await expect(nav).toHaveClass(/rail/);
+
+      await page.getByRole("button", { name: "Expand sidebar" }).last().click();
+      await expect(nav).not.toHaveClass(/rail/);
+      await page.waitForFunction(() => document.querySelector("nav.sidebar")!.getBoundingClientRect().width >= 180);
+
+      const narrowExpandedList = await page.locator(".pane").evaluate((el) => el.getBoundingClientRect().width);
+      await page.getByRole("button", { name: "Collapse sidebar" }).click();
+      await expect(nav).toHaveClass(/rail/);
+      await page.waitForFunction(() => document.querySelector("nav.sidebar")!.getBoundingClientRect().width <= 50);
+
+      const narrowCollapsedList = await page.locator(".pane").evaluate((el) => el.getBoundingClientRect().width);
+      expect(narrowCollapsedList).toBeGreaterThan(narrowExpandedList);
+    }
+  });
+
+  test("Spanish sidebar expanded footer and collapsed rail screenshots", async ({ page }) => {
+    test.skip(!process.env.MINDY_SIDEBAR_SHOT_DIR, "Only captures when MINDY_SIDEBAR_SHOT_DIR is set");
+    const theme = THEMES.find((t) => t.name === "light")!;
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await bootMindy(page, theme, true, "es-419");
+    await expect(page.getByRole("button", { name: "Contraer panel" })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+
+    await page.screenshot({ path: `${process.env.MINDY_SIDEBAR_SHOT_DIR}/expanded-footer-es.png` });
+    await page.getByRole("button", { name: "Contraer panel" }).click();
+    await expect(page.locator("nav.sidebar")).toHaveClass(/rail/);
+    await page.waitForFunction(() => document.querySelector("nav.sidebar")!.getBoundingClientRect().width <= 50);
+    await page.screenshot({ path: `${process.env.MINDY_SIDEBAR_SHOT_DIR}/collapsed-rail-es.png` });
   });
 });

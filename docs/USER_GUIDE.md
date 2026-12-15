@@ -53,7 +53,7 @@ Open the account's **options** menu in the sidebar and choose **Remove account�
 ## Navigating folders and the unified inbox
 
 - Each account shows its folders with **unread counts** from the server. Select a folder to list its messages, newest first; choose **Load more** at the bottom for older messages.
-- A full-width **Compose** button sits at the top of the sidebar, followed by **Favorites** (**All inboxes**, **Unread**, **Flagged**), then one collapsible folder tree per account, labeled with its display name (hover for the address) and showing a Gmail, Outlook or generic icon chosen from its mail server. Clicking a collapsed account expands it and opens its **Inbox** in one click; clicking an open account collapses it. Below about 1150 px of window width the sidebar shrinks to an icon rail; use the menu button at its top to expand it.
+- A full-width **Compose** button sits at the top of the sidebar, followed by **Favorites** (**All inboxes**, **Unread**, **Flagged**), then one collapsible folder tree per account, labeled with its display name (hover for the address) and showing a Gmail, Outlook or generic icon chosen from its mail server. Clicking a collapsed account expands it and opens its **Inbox** in one click; clicking an open account collapses it. Below about 1150 px of window width the sidebar shrinks to an icon rail automatically; you can also collapse or expand it at any window width with the collapse button at the bottom-left of the sidebar (or <kbd>Ctrl</kbd>+<kbd>\\</kbd>), which is remembered across restarts. Use the menu button at the top of the rail or the expand button at its bottom to restore the full sidebar.
 - **Favorites** holds virtual views across all accounts' INBOX: **Unread** and **Flagged** are searched on the server each time you open them (newest 100 per account; the cached headers are shown first while it runs), and **All inboxes** (below).
 - With two or more accounts, **All inboxes** appears and merges every account's INBOX, newest first. If one account is unreachable, Mindy reports which one and still shows the others; use **Retry**. Searching from here covers all accounts (see [Search all accounts](#search-all-accounts)).
 - **Refresh** (the refresh button, <kbd>F5</kbd> or <kbd>Ctrl</kbd>+<kbd>T</kbd>) re-reads the current folder. Use an account's **Refresh folders** option to reload its folder list.
@@ -255,6 +255,7 @@ Choose a style in **Settings → General → Keyboard**: **Mindy** (the default,
 | Navigation | Get messages (refresh) | <kbd>F5</kbd>, <kbd>Ctrl</kbd>+<kbd>T</kbd> |
 | Composer | Send message | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> |
 | General | Close message, composer or dialog | <kbd>Esc</kbd> |
+| General | Collapse / expand sidebar | <kbd>Ctrl</kbd>+<kbd>\\</kbd> |
 | General | Keyboard shortcuts help | <kbd>Ctrl</kbd>+<kbd>/</kbd>, <kbd>?</kbd> |
 
 ### Outlook style
@@ -287,7 +288,7 @@ Choose a style in **Settings → General → Keyboard**: **Mindy** (the default,
 | Search | <kbd>/</kbd> |
 | Get messages | <kbd>F5</kbd> |
 
-In every style, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends, <kbd>Esc</kbd> closes, <kbd>?</kbd> or <kbd>Ctrl</kbd>+<kbd>/</kbd> shows help, and <kbd>Shift</kbd>+<kbd>↑</kbd> / <kbd>Shift</kbd>+<kbd>↓</kbd> extends the message selection in the list. When messages are selected, <kbd>Delete</kbd> and the active style's read/unread, star/flag, archive and move shortcuts act on the whole selection even when no message is open. Single-key shortcuts (such as Gmail's letters or Outlook's <kbd>Backspace</kbd>) never fire while you type in a field or the editor, or while a dialog is open.
+In every style, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends, <kbd>Esc</kbd> closes, <kbd>Ctrl</kbd>+<kbd>\\</kbd> collapses or expands the sidebar, <kbd>?</kbd> or <kbd>Ctrl</kbd>+<kbd>/</kbd> shows help, and <kbd>Shift</kbd>+<kbd>↑</kbd> / <kbd>Shift</kbd>+<kbd>↓</kbd> extends the message selection in the list. When messages are selected, <kbd>Delete</kbd> and the active style's read/unread, star/flag, archive and move shortcuts act on the whole selection even when no message is open. Single-key shortcuts (such as Gmail's letters or Outlook's <kbd>Backspace</kbd>) never fire while you type in a field or the editor, or while a dialog is open.
 
 The source of truth is [`src/lib/shortcuts.ts`](../src/lib/shortcuts.ts). Mindy intercepts <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> and <kbd>Ctrl</kbd>+<kbd>N</kbd> so the embedded webview's reload, find and new-window defaults never run, even in styles that do not use those keys.
 

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Collapsible sidebar at any window width:** a collapse button to the left of **Add account** in the sidebar footer (and a matching expand button at the bottom of the icon rail, plus <kbd>Ctrl</kbd>+<kbd>\\</kbd>) shrinks the sidebar to the icon rail and remembers the preference across restarts while keeping automatic narrow-window collapsing intact.
+
 ## [1.3.2] - 2026-12-15
 
 Includes everything prepared for 1.3.1, which was not released.

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mail } from "#lib/store.svelte";
+import { SIDEBAR_COLLAPSED_KEY } from "#lib/stores/prefs.svelte";
 import { live, resetStore, rowKey, select } from "#lib/test-support";
 import { modals } from "#lib/modal-state.svelte";
 import type { Account } from "#lib/types";
@@ -11,7 +12,11 @@ import Page from "./+page.svelte";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
-beforeEach(() => resetStore(mail));
+beforeEach(() => {
+  localStorage.clear();
+  mail.prefs.setSidebarCollapsed(false);
+  resetStore(mail);
+});
 afterEach(cleanup);
 
 describe("the page owns the one permanent-delete confirmation", () => {
@@ -63,5 +68,103 @@ describe("the page owns the one permanent-delete confirmation", () => {
     expect(modals.open).toBe(false);
     await user.keyboard("{Control>}n{/Control}");
     expect(startCompose).toHaveBeenCalledWith("new");
+  });
+});
+
+describe("sidebar collapse preference and narrow-window rail", () => {
+  function setWindowWidth(width: number) {
+    Object.defineProperty(window, "innerWidth", { value: width, configurable: true, writable: true });
+    window.dispatchEvent(new Event("resize"));
+  }
+
+  beforeEach(() => {
+    setWindowWidth(1280);
+    mail.accounts.loaded = true;
+    mail.accounts.items = [{ id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada", imap: { host: "imap.example.com" } } as Account];
+  });
+
+  it("collapses from the footer button at wide width, persists to localStorage, and expands back clearing the pref", async () => {
+    const user = userEvent.setup();
+    render(Page);
+    await tick();
+
+    const nav = screen.getByRole("navigation", { name: "Accounts and folders" });
+    expect(nav.classList.contains("rail")).toBe(false);
+
+    // Footer collapse button sits to the left of Add account.
+    const collapseBtn = screen.getByRole("button", { name: "Collapse sidebar" });
+    const addBtn = screen.getByRole("button", { name: /Add account/i });
+    expect(collapseBtn.compareDocumentPosition(addBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(collapseBtn);
+    await tick();
+    expect(nav.classList.contains("rail")).toBe(true);
+    expect(localStorage.getItem(SIDEBAR_COLLAPSED_KEY)).toBe("true");
+    expect(mail.prefs.sidebarCollapsed).toBe(true);
+
+    // Both top and bottom expand buttons are present in the rail; clicking the bottom one expands and clears the pref.
+    const expandBtns = screen.getAllByRole("button", { name: "Expand sidebar" });
+    expect(expandBtns).toHaveLength(2);
+    await user.click(expandBtns[1]);
+    await tick();
+
+    expect(nav.classList.contains("rail")).toBe(false);
+    expect(localStorage.getItem(SIDEBAR_COLLAPSED_KEY)).toBe("false");
+    expect(mail.prefs.sidebarCollapsed).toBe(false);
+  });
+
+  it("starts in rail mode at wide width when sidebarCollapsed is persisted", async () => {
+    localStorage.setItem(SIDEBAR_COLLAPSED_KEY, "true");
+    render(Page);
+    await tick();
+
+    const nav = screen.getByRole("navigation", { name: "Accounts and folders" });
+    expect(nav.classList.contains("rail")).toBe(true);
+  });
+
+  it("keeps narrow-window auto-collapse independent of the persisted pref", async () => {
+    const user = userEvent.setup();
+    setWindowWidth(900);
+    render(Page);
+    await tick();
+
+    const nav = screen.getByRole("navigation", { name: "Accounts and folders" });
+    expect(nav.classList.contains("rail")).toBe(true);
+    expect(mail.prefs.sidebarCollapsed).toBe(false);
+
+    // Expanding in narrow mode opens it temporarily; collapsing again does not persist collapsedPref.
+    await user.click(screen.getAllByRole("button", { name: "Expand sidebar" })[0]);
+    await tick();
+    expect(nav.classList.contains("rail")).toBe(false);
+    expect(mail.prefs.sidebarCollapsed).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    await tick();
+    expect(nav.classList.contains("rail")).toBe(true);
+    expect(mail.prefs.sidebarCollapsed).toBe(false);
+
+    // Resizing back to wide width restores the expanded sidebar.
+    setWindowWidth(1280);
+    await tick();
+    expect(nav.classList.contains("rail")).toBe(false);
+  });
+
+  it("toggles the sidebar with Ctrl+\\", async () => {
+    const user = userEvent.setup();
+    render(Page);
+    await tick();
+
+    const nav = screen.getByRole("navigation", { name: "Accounts and folders" });
+    expect(nav.classList.contains("rail")).toBe(false);
+
+    await user.keyboard("{Control>}\\{/Control}");
+    await tick();
+    expect(nav.classList.contains("rail")).toBe(true);
+    expect(mail.prefs.sidebarCollapsed).toBe(true);
+
+    await user.keyboard("{Control>}\\{/Control}");
+    await tick();
+    expect(nav.classList.contains("rail")).toBe(false);
+    expect(mail.prefs.sidebarCollapsed).toBe(false);
   });
 });

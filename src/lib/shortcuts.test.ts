@@ -25,6 +25,7 @@ describe("matchShortcut", () => {
       [key("f", ctrl), "search"],
       [key("t", ctrl), "refresh"],
       [key("F5"), "refresh"],
+      [key("\\", ctrl), "toggleSidebar"],
       [key("/", ctrl), "help"],
       [key("?", { shiftKey: true }), "help"],
     ];

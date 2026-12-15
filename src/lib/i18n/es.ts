@@ -90,8 +90,8 @@ export const es = {
 
   // Sidebar & folder tree
   "sidebar.nav": "Cuentas y carpetas",
-  "sidebar.expand": "Expandir barra lateral",
-  "sidebar.collapse": "Contraer barra lateral",
+  "sidebar.expand": "Expandir panel",
+  "sidebar.collapse": "Contraer panel",
   "sidebar.compose": "Redactar",
   "sidebar.composeTitle": "Nuevo mensaje (Ctrl+N)",
   "sidebar.favorites": "Favoritos",
@@ -966,6 +966,7 @@ export const es = {
   "shortcuts.label.next": "Mensaje siguiente",
   "shortcuts.label.previous": "Mensaje anterior",
   "shortcuts.label.open": "Abrir mensaje",
+  "shortcuts.label.toggleSidebar": "Contraer / expandir panel",
 
   // Special folders dialog
   "specialFolders.automatic": "Automático ({detected})",
