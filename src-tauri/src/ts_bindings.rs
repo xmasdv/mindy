@@ -32,6 +32,7 @@ use crate::search::{SearchFilters, SearchScope};
 use crate::shell::{GeneralView, OpenTarget};
 use crate::signature_images::{ImageFailure, ImageFailureKind, ImageReplacement, LocalImage};
 use crate::signatures::{OptimizeSummary, Signature, SignatureImageFailure, Signatures};
+use crate::trusted::SenderState;
 use crate::unified::{Criterion, UnifiedFailure, UnifiedMessage, UnifiedPage};
 use crate::watch::{ChangedEvent, FolderStatusEvent, NewMailEvent, StatusEvent, WatcherState};
 
@@ -73,6 +74,7 @@ fn render() -> String {
         // Messages, cache, unified inbox and search
         export::<Address>(&cfg),
         export::<MessageFlag>(&cfg),
+        export::<SenderState>(&cfg),
         export::<MessageSummary>(&cfg),
         export::<MessagePage>(&cfg),
         export::<StoredRow>(&cfg),

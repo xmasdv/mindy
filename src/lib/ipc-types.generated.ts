@@ -62,6 +62,7 @@ export type FolderSnapshot = { count: number, uidValidity: number, maxUid: numbe
 export type FolderStatus = { path: string, unseen: number, total: number, };
 export type Address = { name: string | null, email: string, };
 export type FlagName = "seen" | "flagged" | "answered";
+export type SenderState = { "kind": "verified", domain: string, } | { "kind": "unverified", fromDomain: string | null, } | { "kind": "unknown" };
 export type MessageSummary = { uid: number, subject: string, from: Array<Address>, to: Array<Address>, 
 /**
  * RFC 3339 date, when the server reported one.
@@ -76,7 +77,43 @@ preview?: string,
  * organisation, stated by the account's authserv-id) and the folder is not
  * Junk. Settled once, when the listing is fetched, by `SenderCheck`.
  */
-senderVerified: boolean, };
+senderVerified: boolean, 
+/**
+ * Message-ID without angle brackets, read from the header block (absent when missing or unsafe).
+ */
+messageId?: string, 
+/**
+ * In-Reply-To, same rules as `message_id`.
+ */
+inReplyTo?: string, 
+/**
+ * References: the root and the last ten ids when there are more than ten.
+ */
+references?: Array<string>, 
+/**
+ * List-Id display value.
+ */
+listId?: string, 
+/**
+ * Raw List-Unsubscribe value, truncated to 1024 bytes.
+ */
+listUnsubscribe?: string, 
+/**
+ * True when List-Unsubscribe-Post is exactly `List-Unsubscribe=One-Click`.
+ */
+listUnsubscribeOneClick?: boolean, 
+/**
+ * Custom IMAP keywords and Gmail label names (system flags and labels excluded).
+ */
+keywords?: Array<string>, 
+/**
+ * Gmail thread id (X-GM-THRID); not read in 2.0.
+ */
+gmThreadId?: number, 
+/**
+ * The sender state settled when the listing was fetched (see `SenderState`).
+ */
+senderState?: SenderState, };
 export type MessagePage = { folder: string, total: number, page: number, pageSize: number, 
 /**
  * UIDVALIDITY of the folder the UIDs belong to, when the server reported it.
@@ -94,7 +131,43 @@ export type CachedRow = { uid: number, from: Array<Address>, subject: string, da
 /**
  * The sender verdict settled when the row was listed (see `MessageSummary`).
  */
-senderVerified: boolean, };
+senderVerified: boolean, 
+/**
+ * Message-ID without angle brackets, at most 255 bytes.
+ */
+messageId?: string, 
+/**
+ * In-Reply-To, same rules as `message_id`.
+ */
+inReplyTo?: string, 
+/**
+ * References: the root and the last ten ids when there are more than ten.
+ */
+references?: Array<string>, 
+/**
+ * List-Id display value, at most 256 bytes.
+ */
+listId?: string, 
+/**
+ * Raw List-Unsubscribe value, at most 1024 bytes.
+ */
+listUnsubscribe?: string, 
+/**
+ * True when List-Unsubscribe-Post is exactly `List-Unsubscribe=One-Click`.
+ */
+listUnsubscribeOneClick?: boolean, 
+/**
+ * Custom keywords and Gmail label names, at most 16 of at most 64 bytes.
+ */
+keywords?: Array<string>, 
+/**
+ * Gmail thread id (X-GM-THRID); not read in 2.0.
+ */
+gmThreadId?: number, 
+/**
+ * Sender state settled when the row was listed; absent means unknown.
+ */
+senderState?: SenderState, };
 export type CachedPage = { uidValidity: number, messages: Array<CachedRow>, };
 export type UnifiedSearchCriterion = "unseen" | "flagged";
 export type UnifiedMessage = { accountId: string, folder: string, 
@@ -115,7 +188,43 @@ preview?: string,
  * organisation, stated by the account's authserv-id) and the folder is not
  * Junk. Settled once, when the listing is fetched, by `SenderCheck`.
  */
-senderVerified: boolean, };
+senderVerified: boolean, 
+/**
+ * Message-ID without angle brackets, read from the header block (absent when missing or unsafe).
+ */
+messageId?: string, 
+/**
+ * In-Reply-To, same rules as `message_id`.
+ */
+inReplyTo?: string, 
+/**
+ * References: the root and the last ten ids when there are more than ten.
+ */
+references?: Array<string>, 
+/**
+ * List-Id display value.
+ */
+listId?: string, 
+/**
+ * Raw List-Unsubscribe value, truncated to 1024 bytes.
+ */
+listUnsubscribe?: string, 
+/**
+ * True when List-Unsubscribe-Post is exactly `List-Unsubscribe=One-Click`.
+ */
+listUnsubscribeOneClick?: boolean, 
+/**
+ * Custom IMAP keywords and Gmail label names (system flags and labels excluded).
+ */
+keywords?: Array<string>, 
+/**
+ * Gmail thread id (X-GM-THRID); not read in 2.0.
+ */
+gmThreadId?: number, 
+/**
+ * The sender state settled when the listing was fetched (see `SenderState`).
+ */
+senderState?: SenderState, };
 export type UnifiedFailure = { accountId: string, 
 /**
  * English diagnostic for logs; the interface words `kind` and `detail`.

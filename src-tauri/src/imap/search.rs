@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 
 use super::capabilities::Capabilities;
 use super::folders::list_folders_mapped;
-use super::listing::{Judge, SUMMARY_ITEMS, Verdict};
+use super::listing::{Judge, Verdict, summary_items};
 use super::preview_fetch::attach_previews;
 use super::{Stream, quote};
 use crate::error::{AppError, AppResult};
@@ -218,7 +218,7 @@ pub async fn search_flag<S: Stream>(
     judge: &Judge,
 ) -> AppResult<CriteriaHits> {
     let verdict = Verdict::resolve(session, caps, folder, judge).await?;
-    search_criteria(session, folder, keyword, limit, &verdict).await
+    search_criteria(session, caps, folder, keyword, limit, &verdict).await
 }
 
 /// Server-side search with a complete SEARCH program (built by `search::build_criteria`).
@@ -226,6 +226,7 @@ pub async fn search_flag<S: Stream>(
 /// and whether the whole folder was scanned.
 async fn search_criteria<S: Stream>(
     session: &mut Session<S>,
+    caps: &Capabilities,
     folder: &str,
     criteria: &str,
     limit: usize,
@@ -242,7 +243,7 @@ async fn search_criteria<S: Stream>(
             .collect::<Vec<_>>()
             .join(",");
         let fetches: Vec<Fetch> = session
-            .uid_fetch(set, SUMMARY_ITEMS)
+            .uid_fetch(set, summary_items(caps))
             .await?
             .try_collect()
             .await?;
@@ -279,7 +280,7 @@ pub async fn search_account<S: Stream>(
     let mut errors = Vec::new();
     for path in crate::search::folders_to_search(&folders, scope) {
         let verdict = Verdict::within(judge, &folders, &path);
-        match search_criteria(session, &path, criteria, limit, &verdict).await {
+        match search_criteria(session, caps, &path, criteria, limit, &verdict).await {
             Ok(found_hits) => hits.push(crate::search::FolderHits {
                 account_id: account_id.to_string(),
                 folder: path,
@@ -319,7 +320,7 @@ pub async fn search<S: Stream>(
             .collect::<Vec<_>>()
             .join(",");
         let fetches: Vec<Fetch> = session
-            .uid_fetch(set, SUMMARY_ITEMS)
+            .uid_fetch(set, summary_items(caps))
             .await?
             .try_collect()
             .await?;

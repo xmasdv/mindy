@@ -69,5 +69,6 @@ pub fn summary(uid: u32, subject: &str) -> MessageSummary {
         size: 0,
         preview: None,
         sender_verified: false,
+        ..Default::default()
     }
 }
