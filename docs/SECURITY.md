@@ -60,6 +60,8 @@ Links you click are opened by the system browser; Mindy does not fetch them. Nam
 | Supply chain | CI runs `cargo deny` (advisories, licenses, duplicate versions, sources; `src-tauri/deny.toml`) and builds with `--locked`; GitHub Actions are pinned by commit SHA and the signing job uses no package cache |
 | Telemetry | None |
 
+**Encrypted local files.** Every encrypted local file (the header index and, from 2.0, the address book) uses AES-256-GCM with a random nonce for every write and a key per store: `cache-key` for the header index and `contacts-key` for the address book, each generated in the OS credential store on first use. The file's purpose is bound as associated data (the account id for the index), so a file cannot be opened by another store or moved to another account. Erasing a store deletes its file and its key entry; without the key a copied file is unreadable.
+
 ## Remote images
 
 - By default the sanitizer removes every `img` whose source is not an inline `data:` image, and the reader shows a banner ("Remote images are blocked to protect your privacy.") with **Show images** (this message only) and **Always show from <sender>**.

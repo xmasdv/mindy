@@ -26,26 +26,23 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::keychain::SecretStore;
 use crate::message_ref::{FolderRef, MessageRef};
 use crate::model::{Address, MessageFlag, MessageSummary};
+use crate::sealed_store::{self, KEY_LEN, open, seal};
 use crate::store::write_atomic;
 use crate::trusted::SenderState;
+
+pub use crate::sealed_store::KeyProvider;
 
 /// Newest messages kept per folder.
 pub const FOLDER_CAP: usize = 2_000;
 /// Most messages fetched above the watermark in one sync; a bigger gap rebuilds
 /// the index from the newest ones and older rows load on demand through paging.
 pub const MAX_NEW_FETCH: usize = 200;
-const KEY_LEN: usize = 32;
-const NONCE_LEN: usize = 12;
-const TAG_LEN: usize = 16;
 /// Format version of the index file: a file of another version is discarded and
 /// rebuilt from the server (the index only caches what the server says).
 /// MDYC2 added `sender_verified` to the rows. MDYC3 adds the header fields of
@@ -71,106 +68,19 @@ const PENDING_FILE: &str = "cache-pending-removal.json";
 
 // ---------- Key ----------
 
-/// Supplies the 32-byte index key. Production reads the OS credential store;
-/// tests inject a fixed key.
-pub trait KeyProvider: Send + Sync {
-    fn key(&self) -> AppResult<[u8; KEY_LEN]>;
-}
-
-/// The key in the OS credential store, created on first use.
-pub struct KeychainKey {
-    secrets: Arc<dyn SecretStore>,
-    loaded: Mutex<Option<[u8; KEY_LEN]>>,
-}
+/// The index key in the OS credential store (entry `cache-key`), created on first use.
+pub struct KeychainKey(sealed_store::KeychainKey);
 
 impl KeychainKey {
     pub fn new(secrets: Arc<dyn SecretStore>) -> Self {
-        Self {
-            secrets,
-            loaded: Mutex::new(None),
-        }
+        Self(sealed_store::KeychainKey::new(secrets, KEY_ENTRY))
     }
-}
-
-fn decode_key(text: &str) -> Option<[u8; KEY_LEN]> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(text.trim())
-        .ok()?;
-    <[u8; KEY_LEN]>::try_from(bytes).ok()
-}
-
-fn random_bytes<const N: usize>() -> AppResult<[u8; N]> {
-    let mut bytes = [0u8; N];
-    getrandom::fill(&mut bytes).map_err(|e| AppError::Secret(format!("no random numbers: {e}")))?;
-    Ok(bytes)
 }
 
 impl KeyProvider for KeychainKey {
     fn key(&self) -> AppResult<[u8; KEY_LEN]> {
-        let mut loaded = crate::state::lock(&self.loaded);
-        if let Some(key) = *loaded {
-            return Ok(key);
-        }
-        let stored = self
-            .secrets
-            .get(KEY_ENTRY)?
-            .and_then(|text| decode_key(&text));
-        let key = match stored {
-            Some(key) => key,
-            None => {
-                // First use (or an unreadable entry): a new key. Files made
-                // with a lost key cannot be read and are rebuilt.
-                let key = random_bytes::<KEY_LEN>()?;
-                let text = base64::engine::general_purpose::STANDARD.encode(key);
-                self.secrets.set(KEY_ENTRY, &text)?;
-                key
-            }
-        };
-        *loaded = Some(key);
-        Ok(key)
+        self.0.key()
     }
-}
-
-// ---------- Encryption ----------
-
-fn seal(key: &[u8; KEY_LEN], account_id: &str, plain: &[u8]) -> AppResult<Vec<u8>> {
-    let storage = |m: &str| AppError::Storage(m.to_string());
-    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| storage("invalid index key"))?;
-    let nonce_bytes = random_bytes::<NONCE_LEN>()?;
-    let sealed = cipher
-        .encrypt(
-            &Nonce::from(nonce_bytes),
-            Payload {
-                msg: plain,
-                aad: account_id.as_bytes(),
-            },
-        )
-        .map_err(|_| storage("could not encrypt the header index"))?;
-    let mut out = Vec::with_capacity(MAGIC.len() + NONCE_LEN + sealed.len());
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&nonce_bytes);
-    out.extend_from_slice(&sealed);
-    Ok(out)
-}
-
-/// `None` for anything that is not a valid, untampered file for this account.
-fn open(key: &[u8; KEY_LEN], account_id: &str, file: &[u8]) -> Option<Vec<u8>> {
-    let rest = file.strip_prefix(MAGIC)?;
-    if rest.len() < NONCE_LEN + TAG_LEN {
-        return None;
-    }
-    let (nonce, sealed) = rest.split_at(NONCE_LEN);
-    let nonce = Nonce::try_from(nonce).ok()?;
-    let cipher = Aes256Gcm::new_from_slice(key).ok()?;
-    cipher
-        .decrypt(
-            &nonce,
-            Payload {
-                msg: sealed,
-                aad: account_id.as_bytes(),
-            },
-        )
-        .ok()
 }
 
 // ---------- Index data ----------
@@ -718,7 +628,7 @@ impl CacheStore {
             Err(e) => return Err(AppError::Storage(e.to_string())),
         };
         let key = self.inner.keys.key()?;
-        let data = open(&key, account_id, &raw)
+        let data = open(MAGIC, &key, account_id.as_bytes(), &raw)
             .and_then(|plain| serde_json::from_slice::<AccountData>(&plain).ok());
         match data {
             Some(data) => Ok(data),
@@ -753,7 +663,7 @@ impl CacheStore {
         let path = self.file_for(account_id)?;
         let key = self.inner.keys.key()?;
         let plain = serde_json::to_vec(data).map_err(|e| AppError::Storage(e.to_string()))?;
-        write_atomic(&path, &seal(&key, account_id, &plain)?)
+        write_atomic(&path, &seal(MAGIC, &key, account_id.as_bytes(), &plain)?)
     }
 
     /// The folder's index when its UIDVALIDITY still matches. A mismatch
@@ -857,7 +767,9 @@ impl CacheStore {
 mod tests {
     use super::*;
     use crate::keychain::MemoryStore;
+    use crate::sealed_store::{SealedStore, decode_key};
     use crate::test_support::TempDir;
+    use base64::Engine;
 
     /// A fresh directory under the system temp dir, removed on drop.
     struct FixedKey([u8; KEY_LEN]);
@@ -931,7 +843,7 @@ mod tests {
             .unwrap();
 
         let raw = std::fs::read(file(&dir, "acc-1")).unwrap();
-        let plain = open(&key, "acc-1", &raw).expect("decrypts with the right key");
+        let plain = open(MAGIC, &key, b"acc-1", &raw).expect("decrypts with the right key");
         let text = String::from_utf8(plain.clone()).unwrap();
         let json: serde_json::Value = serde_json::from_slice(&plain).unwrap();
         let folder = &json["folders"]["INBOX"];
@@ -1017,8 +929,8 @@ mod tests {
             .unwrap();
         let second = std::fs::read(file(&dir, "acc-1")).unwrap();
         assert_ne!(
-            first[MAGIC.len()..MAGIC.len() + NONCE_LEN],
-            second[MAGIC.len()..MAGIC.len() + NONCE_LEN]
+            first[MAGIC.len()..MAGIC.len() + crate::sealed_store::NONCE_LEN],
+            second[MAGIC.len()..MAGIC.len() + crate::sealed_store::NONCE_LEN]
         );
         let names: Vec<_> = std::fs::read_dir(dir.0.join(DIR_NAME))
             .unwrap()
@@ -1077,10 +989,36 @@ mod tests {
             .unwrap();
         let file = [MAGIC, body.as_slice()].concat();
         assert_eq!(
-            open(&[7; KEY_LEN], "acc-1", &file).as_deref(),
+            open(MAGIC, &[7; KEY_LEN], b"acc-1", &file).as_deref(),
             Some(b"sealed before aes-gcm 0.11".as_slice())
         );
-        assert_eq!(open(&[7; KEY_LEN], "acc-2", &file), None);
+        assert_eq!(open(MAGIC, &[7; KEY_LEN], b"acc-2", &file), None);
+    }
+
+    /// A file sealed by the shared module with the header index's magic and
+    /// AAD is read by the index's own reader.
+    #[test]
+    fn a_file_sealed_by_the_shared_module_is_read_by_the_index() {
+        let dir = TempDir::new();
+        let store = CacheStore::new(&dir.0, keys(7));
+        store
+            .store_folder("acc-1", "INBOX", index(11, &[3, 4]))
+            .unwrap();
+        let path = file(&dir, "acc-1");
+        let plain = open(
+            MAGIC,
+            &[7; KEY_LEN],
+            b"acc-1",
+            &std::fs::read(&path).unwrap(),
+        )
+        .expect("the index wrote it");
+        SealedStore::new(path, MAGIC, b"acc-1", keys(7))
+            .write(&plain)
+            .unwrap();
+        let folder = store
+            .folder("acc-1", "INBOX", 11)
+            .expect("the reader opens the new file");
+        assert_eq!(uids(&folder), vec![3, 4]);
     }
 
     #[test]

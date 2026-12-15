@@ -70,6 +70,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `notifications.rs` | Windows toast text, buttons and grouping; the on/off setting (`notifications.json`) |
 | `taskbar_badge.rs` | Unread count overlay on the taskbar icon |
 | `cache.rs` | Encrypted local header index: AES-256-GCM files, key provider, per-folder merge/cap, on/off setting |
+| `sealed_store.rs` | Shared AES-256-GCM sealed files: magic, AAD and a per-store key entry; read, atomic write, erase, key deletion (see [Sealed stores](#sealed-stores)) |
 | `store.rs` | `accounts.json` settings persistence; `write_atomic` shared by settings files |
 | `keychain.rs` | OS credential store access |
 | `oauth.rs` | Google OAuth 2.0 PKCE loopback flow, XOAUTH2 strings |
@@ -321,6 +322,15 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 - **Concurrency:** every read/write takes the store lock and re-reads the persisted on/off setting inside it, so no write follows a successful disable or erase (also from a second app instance). Accounts removed in this run are tombstoned so an in-flight sync cannot recreate their file. If deleting an account's file fails, the error reaches the UI, the id is recorded in `cache-pending-removal.json` and retried (failures logged) by `retain_accounts` at startup.
 - **Commands:** `cached_messages(accountId, folder)` returns the cached rows and their UIDVALIDITY (`CachedPage`) without any network access. `list_messages` and `list_unified_inbox` stay server truth: with the index on they run `imap::list_slice`, which EXAMINEs the folder, fetches only UIDs above the highest cached one (with previews), refreshes flags for the cached UID range (`UID FETCH lo:hi (UID FLAGS) (CHANGEDSINCE m)` when the server advertises CONDSTORE and a MODSEQ is known, otherwise all flags in the range), removes UIDs missing from `UID SEARCH UID lo:*`, reads the requested page from the server (reusing cached previews so only new messages need a body-prefix fetch), saves the index and returns the folder's UIDVALIDITY with the page. `set_flag`, `move_messages`, `delete_messages` and `get_message` mirror their effect into the index. `get_header_cache_enabled`, `set_header_cache_enabled` (off erases) and `clear_header_cache` serve Settings → Privacy and security; `remove_account` deletes the account's file and startup removes files of unknown accounts.
 - **Frontend:** opening a folder (or the unified views) first shows `cachedMessages`, marked "Syncing…", and replaces them with the server result. If the server fails first or the cache arrives late, the cached rows are still shown with an error banner and Retry. In the unified list, accounts that failed keep their cached rows. Cached header-index rows that carry `uidValidity` can be opened and deleted immediately (sending the row's `MessageRef`, which the backend validates with `select_bound` and refuses with `stale_folder` on generation mismatch, rolling back and reloading), while `unbound` rows without a generation remain display-only, flag/move actions still sync first, and compose still requires the fetched message detail. Unread and flagged unified views filter the cached inboxes until the server search returns.
+
+## Sealed stores
+
+`sealed_store.rs` is the one file format for encrypted local files: `MAGIC | nonce (12 random bytes, new for every write) | AES-256-GCM ciphertext and tag`. The magic names the format, the AAD binds a file to its owner (the account id for the header index, the store name for any other store), and each store has its own key entry in the credential store (`cache-key` for the header index; the 2.0 address book uses `contacts-key`). A key is created on first use and is never shared between stores, so erasing one store cannot touch another.
+
+- `SealedStore::read`: `None` for a missing file; an error for a file that does not authenticate. It never reads such a file as empty, so a later write cannot silently replace it.
+- `SealedStore::write`: seals with a fresh nonce and replaces the file atomically (`store::write_atomic`).
+- `SealedStore::erase` deletes the file; `KeychainKey::delete_entry` deletes the key. Once the key is gone, the old file cannot be opened.
+- The header index keeps its own reader (`cache.rs`), which discards an unauthenticated file and rebuilds it from the server. Its bytes are unchanged: the same `MDYC3` magic, the account id as AAD and the `cache-key` entry.
 
 ## State and session model
 
