@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [1.3.1] - 2026-12-15
+## [1.3.2] - 2026-12-15
+
+Includes everything prepared for 1.3.1, which was not released.
 
 ### Added
 
@@ -21,7 +23,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - **Window opens where you left it:** main window position, size, and maximized state are saved to `window-placement.json` and restored safely against current monitor work areas (falling back to centered on the primary monitor when a display is disconnected or off-screen).
-- **Maximized bottom no longer hidden:** `TitleBar` measures any bottom overhang against the monitor's work area and webview height on maximize/resize and exposes `--window-clip-bottom` on `:root`.
+- **Maximized bottom no longer hidden:** when the window is maximized, Mindy measures how far it reaches past the screen's usable area and shrinks the layout by exactly that much, so the bottom of each pane stays visible above the taskbar. Each maximize/restore writes the measured numbers to `mindy.log`.
+- **Breathing room at the bottom of panes:** the message list, reader, sidebar, message window, editor and dialogs fade out their last lines instead of cutting text mid-line, leave space after the last item, and their scrollbars end before the rounded corners (the down arrow is no longer clipped).
+- **Narrowest window size:** at the minimum width with the sidebar open, the reader no longer runs past the right edge and the window controls no longer cover its buttons.
+- **Dialogs scroll with their buttons always visible:** for example **Add account** with **Server settings** open on a small window.
+- Clicking the minimize/maximize/close buttons no longer leaves a blue focus ring on them; the splitter's keyboard focus ring is no longer clipped.
 
 ## [1.3.0] - 2026-12-14
 
@@ -359,7 +365,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.3.2...HEAD
+[1.3.2]: https://github.com/xmasdv/mindy/compare/v1.3.0...v1.3.2
 [1.3.0]: https://github.com/xmasdv/mindy/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/xmasdv/mindy/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/xmasdv/mindy/compare/v1.2.0...v1.2.1
