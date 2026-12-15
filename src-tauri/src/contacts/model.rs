@@ -55,6 +55,7 @@ pub struct Contact {
     pub etag: Option<String>,
     /// True for online sources until write-back (#231).
     pub read_only: bool,
+    #[cfg_attr(test, ts(type = "string"))]
     pub updated: DateTime<Utc>,
 }
 
@@ -96,6 +97,7 @@ pub struct Group {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Frequency {
     pub sent: u32,
+    #[cfg_attr(test, ts(type = "string"))]
     pub last: DateTime<Utc>,
 }
 

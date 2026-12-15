@@ -288,7 +288,9 @@ mod tests {
             PhotoChange::Replace(bytes) => assert_eq!(bytes, b"image"),
             _ => panic!("an upload replaces the photo"),
         }
-        let err = photo_change(Some(upload("!!! not base64"))).unwrap_err();
+        let Err(err) = photo_change(Some(upload("!!! not base64"))) else {
+            panic!("expected a refusal");
+        };
         assert_eq!(err.kind(), ErrorKind::Invalid);
     }
 
