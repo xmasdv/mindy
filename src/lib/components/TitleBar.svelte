@@ -46,22 +46,23 @@
   const minimize = () => void win?.minimize();
   const toggle = () => void win?.toggleMaximize();
   const close = () => void win?.close();
+  const noFocus = (event: MouseEvent) => event.preventDefault();
 </script>
 
 
 {#if !macOS}
   <div class={["controls", maximized && "max"]} role="toolbar" aria-label={t("window.controls")}>
-    <button type="button" class="ctl" disabled={!isTauri} aria-label={t("window.minimize")} onclick={minimize}>
+    <button type="button" class="ctl" disabled={!isTauri} aria-label={t("window.minimize")} onmousedown={noFocus} onclick={minimize}>
       <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
     </button>
-    <button type="button" class="ctl" disabled={!isTauri} aria-label={maximized ? t("window.restore") : t("window.maximize")} onclick={toggle}>
+    <button type="button" class="ctl" disabled={!isTauri} aria-label={maximized ? t("window.restore") : t("window.maximize")} onmousedown={noFocus} onclick={toggle}>
       {#if maximized}
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" stroke="currentColor" stroke-width="1" fill="none" /></svg>
       {:else}
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" stroke="currentColor" stroke-width="1" fill="none" /></svg>
       {/if}
     </button>
-    <button type="button" class="ctl close" disabled={!isTauri} aria-label={t("common.close")} onclick={close}>
+    <button type="button" class="ctl close" disabled={!isTauri} aria-label={t("common.close")} onmousedown={noFocus} onclick={close}>
       <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1" fill="none" /></svg>
     </button>
   </div>

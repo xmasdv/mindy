@@ -34,13 +34,26 @@
   // Below this window width the sidebar becomes an icon rail (expandable).
   const NARROW_BELOW = 1150;
   const RAIL_WIDTH = 48;
+  const MIN_SIDEBAR = 180;
+  const MIN_LIST = 260;
+  const MIN_READER = 360;
   let windowWidth = $state(1280);
   let navOpen = $state(false);
   const narrow = $derived(windowWidth < NARROW_BELOW);
   const rail = $derived(narrow && !navOpen);
-  const navWidth = $derived(rail ? RAIL_WIDTH : sidebarWidth);
+  const rawNavWidth = $derived(rail ? RAIL_WIDTH : sidebarWidth);
+  const navWidth = $derived(
+    view.pane === "right" && !rail
+      ? Math.min(rawNavWidth, Math.max(MIN_SIDEBAR, windowWidth - MIN_LIST - MIN_READER))
+      : rawNavWidth,
+  );
+  const effectiveListWidth = $derived(
+    view.pane === "right"
+      ? Math.min(listWidth, Math.max(MIN_LIST, windowWidth - navWidth - MIN_READER))
+      : listWidth,
+  );
   const gridColumns = $derived(
-    view.pane === "right" ? `${navWidth}px 0 ${listWidth}px 0 minmax(320px, 1fr)` : `${navWidth}px 0 minmax(320px, 1fr)`,
+    view.pane === "right" ? `${navWidth}px 0 ${effectiveListWidth}px 0 minmax(0, 1fr)` : `${navWidth}px 0 minmax(0, 1fr)`,
   );
   const gridRows = $derived(view.pane === "bottom" ? "minmax(180px, 42%) minmax(220px, 1fr)" : "minmax(0, 1fr)");
 
@@ -294,12 +307,12 @@
 
 <style>
   .boot {
-    height: 100vh;
+    height: calc(100vh - var(--window-clip-bottom, 0px));
     background: var(--canvas-content);
   }
   .shell {
     display: grid;
-    height: 100vh;
+    height: calc(100vh - var(--window-clip-bottom, 0px));
     overflow: hidden;
   }
   .shell > :global(*) {
@@ -354,5 +367,8 @@
   .splitter:hover::after,
   .splitter:focus-visible::after {
     background: color-mix(in srgb, var(--selection-edge) 35%, transparent);
+  }
+  .splitter:focus-visible::after {
+    box-shadow: inset 0 0 0 2px var(--border-focus);
   }
 </style>

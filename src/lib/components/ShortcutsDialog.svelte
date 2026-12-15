@@ -1,5 +1,6 @@
 <script lang="ts">
   import { shortcutsFor, type Shortcut, type ShortcutGroup, type ShortcutId } from "#lib/shortcuts";
+  import { scrollEdge } from "#lib/actions/scroll-edge";
   import { keyboard } from "#lib/keyboard.svelte";
   import { t, type MessageKey } from "#lib/i18n";
   const SHORTCUT_KEYS: Record<ShortcutId, MessageKey> = {
@@ -49,7 +50,7 @@
       <h2 id="{uid}-title">{t("reader.shortcutsLabel")}</h2>
       <button class="icon-btn" type="button" aria-label={t("common.close")} onclick={onclose}><Icon name="x" /></button>
     </header>
-    <div class="body">
+    <div class="body" use:scrollEdge>
       <p class="preset">
         {t("shortcuts.presetInfo", { preset: presetName })}
       </p>
@@ -78,9 +79,12 @@
   .dialog {
     display: flex;
     flex-direction: column;
-    max-height: calc(100vh - 96px);
+    flex: 1;
+    min-height: 0;
+    max-height: calc(100vh - var(--window-clip-bottom, 0px) - 48px);
   }
   header {
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -93,8 +97,13 @@
     font-weight: 600;
   }
   .body {
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
+    margin-bottom: var(--radius-lg);
     padding: var(--space-4) var(--space-5) var(--space-5);
+    --scroll-fade-bg: var(--surface-overlay);
+    --scroll-fade-inset-x: var(--space-5);
   }
   h3 {
     margin: var(--space-3) 0 var(--space-2);

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { addressLabel, folderLabel, formatAddress, formatFullDate, formatSize } from "#lib/format";
+  import { scrollEdge } from "#lib/actions/scroll-edge";
   import { mail } from "#lib/store.svelte";
   import { t } from "#lib/i18n";
   import { api } from "#lib/api";
@@ -225,7 +226,7 @@
       <span class="grow" data-tauri-drag-region></span>
     </div>
 
-    <div class="scroll">
+    <div class="scroll" use:scrollEdge>
       {#if mail.reader.detailError && !mail.reader.detailLoading}
         <div class="error" role="alert">
           <Icon name="alert" size={22} />
@@ -398,6 +399,7 @@
     padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
     min-height: 52px;
     border-bottom: 1px solid var(--border-subtle);
+    overflow: hidden;
   }
   .toolbar {
     container-type: inline-size;
@@ -453,6 +455,8 @@
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;
+    margin-bottom: var(--radius-pane, 0px);
+    --scroll-fade-bg: var(--surface-base);
   }
   article {
     padding: var(--space-5) 28px var(--space-8);

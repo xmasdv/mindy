@@ -3,6 +3,7 @@
   // focused with Tab) and goes away as soon as the pointer is used. `:focus-visible` alone is not
   // enough: once any key was pressed the browser keeps it on, so a later mouse click kept the ring.
   import { untrack } from "svelte";
+  import { scrollEdge } from "#lib/actions/scroll-edge";
   import { SvelteMap } from "svelte/reactivity";
   import { accountChipLabel } from "#lib/account-chip";
   import { api } from "#lib/api";
@@ -407,6 +408,7 @@
   <div
     class={["list", mail.ui.keyboardCursor && "kbd"]}
     bind:this={listEl}
+    use:scrollEdge
     bind:clientHeight={viewportHeight}
     role="grid"
     aria-label={t("messageList.gridLabel")}
@@ -547,8 +549,10 @@
     flex: 1;
     overflow-y: auto;
     outline: none;
-    padding: 0 0 var(--space-1);
+    margin-bottom: var(--radius-pane, 0px);
+    padding: 0 0 var(--space-4);
     scroll-padding-top: 28px;
+    --scroll-fade-bg: var(--pane-list-bg);
   }
   .skel-row {
     display: flex;

@@ -491,3 +491,116 @@ test("Reply from /message window opens prefilled /compose window", async ({ page
   await composePage.close();
   await msgPage.close();
 });
+
+test.describe("pane edges, minimum width layout, and dialog scroll", () => {
+  test("list fade in mid-scroll, ≥12px air and no fade at end, and rounded corner clearance in aire", async ({ page }) => {
+    const aire = THEMES.find((t) => t.name === "aire")!;
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await bootMindy(page, aire);
+    await openSampleMessage(page);
+
+    const list = page.locator(".pane .list");
+    await expect(list).toHaveAttribute("data-scroll-edge", "");
+    await expect(list).toHaveAttribute("data-overflow-end", "true");
+
+    // Mid-scroll keeps the fade on.
+    await list.evaluate((el) => { el.scrollTop = 120; el.dispatchEvent(new Event("scroll")); });
+    await expect(list).toHaveAttribute("data-overflow-end", "true");
+
+    // Scrolled to the end: no fade, last row fully visible with ≥12px breathing room below it.
+    await list.evaluate((el) => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event("scroll")); });
+    await expect(list).toHaveAttribute("data-overflow-end", "false");
+
+    const endMetrics = await page.evaluate(() => {
+      const listEl = document.querySelector(".pane .list")!;
+      const paneEl = document.querySelector(".pane")!;
+      const rows = listEl.querySelectorAll('[role="row"]');
+      const lastRow = rows[rows.length - 1];
+      const listRect = listEl.getBoundingClientRect();
+      const paneRect = paneEl.getBoundingClientRect();
+      const lastRect = lastRow.getBoundingClientRect();
+      const readerEl = document.querySelector(".reader")!;
+      const readerScroll = document.querySelector(".reader .scroll")!;
+      const radius = parseFloat(getComputedStyle(paneEl).borderBottomRightRadius);
+      return {
+        airBelowLastRow: listRect.bottom - lastRect.bottom,
+        lastRowBottomWithinList: lastRect.bottom <= listRect.bottom + 0.5,
+        listCornerClearance: paneRect.bottom - listRect.bottom,
+        readerCornerClearance: readerEl.getBoundingClientRect().bottom - readerScroll.getBoundingClientRect().bottom,
+        radius,
+      };
+    });
+    expect(endMetrics.lastRowBottomWithinList).toBe(true);
+    expect(endMetrics.airBelowLastRow).toBeGreaterThanOrEqual(12);
+    expect(endMetrics.radius).toBeGreaterThanOrEqual(12);
+    expect(endMetrics.listCornerClearance).toBeGreaterThanOrEqual(endMetrics.radius);
+    expect(endMetrics.readerCornerClearance).toBeGreaterThanOrEqual(endMetrics.radius);
+  });
+
+  test("900x560, 1000x560, and 1100x560 fit all panes within the viewport with sidebar expanded and message open", async ({ page }) => {
+    const aire = THEMES.find((t) => t.name === "aire")!;
+    for (const width of [900, 1000, 1100]) {
+      await page.setViewportSize({ width, height: 560 });
+      await bootMindy(page, aire);
+      await openSampleMessage(page);
+
+      // Expand the sidebar from the rail.
+      const toggleBtn = page.locator("nav.sidebar button.rail-btn").first();
+      await toggleBtn.click();
+      await expect(page.locator("nav.sidebar")).not.toHaveClass(/rail/);
+
+      const rects = await page.evaluate(() => {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const nav = document.querySelector("nav.sidebar")!.getBoundingClientRect();
+        const pane = document.querySelector(".pane")!.getBoundingClientRect();
+        const reader = document.querySelector(".reader")!.getBoundingClientRect();
+        const controls = document.querySelector(".controls")?.getBoundingClientRect() ?? null;
+        const toolbarButtons = [...document.querySelectorAll(".reader > .toolbar .tb")].map((b) => b.getBoundingClientRect());
+        return { vw, vh, nav, pane, reader, controls, toolbarButtons };
+      });
+
+      for (const box of [rects.nav, rects.pane, rects.reader]) {
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(rects.vw + 0.5);
+        expect(box.bottom).toBeLessThanOrEqual(rects.vh + 0.5);
+      }
+      if (rects.controls) {
+        for (const tb of rects.toolbarButtons) {
+          expect(tb.right).toBeLessThanOrEqual(rects.controls.left + 1);
+        }
+      }
+    }
+  });
+
+  test("AddAccountDialog with Server settings expanded at 900x560 keeps footer buttons visible and clickable", async ({ page }) => {
+    const aire = THEMES.find((t) => t.name === "aire")!;
+    await page.setViewportSize({ width: 900, height: 560 });
+    await bootMindy(page, aire);
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.locator("#settings-tab-accounts").click();
+    await page.getByRole("button", { name: "Add account" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add account" });
+    await expect(dialog).toBeVisible();
+
+    await dialog.locator("details.advanced summary").click();
+    await expect(dialog.locator("details.advanced")).toHaveAttribute("open", "");
+
+    const cancelBtn = dialog.getByRole("button", { name: "Cancel" });
+    const addBtn = dialog.getByRole("button", { name: "Add account" });
+    await expect(cancelBtn).toBeVisible();
+    await expect(addBtn).toBeVisible();
+
+    const bounds = await dialog.evaluate((el) => {
+      const d = el.getBoundingClientRect();
+      const footer = el.querySelector("footer")!.getBoundingClientRect();
+      return { d, footer, vh: window.innerHeight };
+    });
+    expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.d.bottom + 0.5);
+    expect(bounds.footer.bottom).toBeLessThanOrEqual(bounds.vh);
+
+    await cancelBtn.click();
+    await expect(dialog).toHaveCount(0);
+  });
+});

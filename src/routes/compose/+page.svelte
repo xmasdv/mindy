@@ -298,7 +298,7 @@
 
 <style>
   .compose-window {
-    height: 100vh;
+    height: calc(100vh - var(--window-clip-bottom, 0px));
     overflow: hidden;
     background: var(--surface-base);
   }

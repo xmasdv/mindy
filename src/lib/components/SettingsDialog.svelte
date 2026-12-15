@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t, type MessageKey } from "#lib/i18n";
+  import { scrollEdge } from "#lib/actions/scroll-edge";
   import { SETTINGS_CATEGORIES, getLastCategory, moveCategory, setLastCategory, type SettingsCategory } from "#lib/settings-nav";
   import { tick } from "svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
@@ -60,7 +61,7 @@
     <div class="layout">
       <ThemedSelect class="compact-nav" variant="field" label={t("settings.category")} value={current} options={SETTINGS_CATEGORIES.map((c) => ({ value: c, label: t(META[c].titleKey) }))} onchange={(v) => select(v as SettingsCategory)} />
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the nav only adds arrow-key movement between its real buttons -->
-      <nav class="nav" aria-label={t("settings.categories")} onkeydown={onnavkeydown}>
+      <nav class="nav" aria-label={t("settings.categories")} onkeydown={onnavkeydown} use:scrollEdge>
         {#each SETTINGS_CATEGORIES as c (c)}
           <button
             type="button"
@@ -75,7 +76,7 @@
           </button>
         {/each}
       </nav>
-      <main class="pane" aria-labelledby="settings-pane-title">
+      <main class="pane" aria-labelledby="settings-pane-title" use:scrollEdge>
         <h3 id="settings-pane-title">{t(META[current].titleKey)}</h3>
         <p class="desc">{t(META[current].descKey)}</p>
         {#if current === "accounts"}
@@ -111,9 +112,10 @@
   .dialog {
     display: flex;
     flex-direction: column;
-    height: min(620px, calc(100vh - 48px));
+    height: min(620px, calc(100vh - var(--window-clip-bottom, 0px) - 48px));
   }
   header {
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -140,9 +142,12 @@
     flex-direction: column;
     gap: 2px;
     padding: var(--space-3);
+    margin-bottom: var(--radius-lg);
     overflow-y: auto;
     border-right: 1px solid var(--border-subtle);
     background: var(--surface-sunken, var(--surface-base));
+    --scroll-fade-bg: var(--surface-sunken, var(--surface-base));
+    --scroll-fade-inset-x: var(--space-3);
   }
   .item {
     display: flex;
@@ -170,7 +175,10 @@
   }
   .pane {
     overflow-y: auto;
+    margin-bottom: var(--radius-lg);
     padding: var(--space-4) var(--space-5) var(--space-5);
+    --scroll-fade-bg: var(--surface-overlay);
+    --scroll-fade-inset-x: var(--space-5);
   }
   .pane h3 {
     margin: 0;

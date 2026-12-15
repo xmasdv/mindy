@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "#lib/i18n";
+  import { scrollEdge } from "#lib/actions/scroll-edge";
   import ThemedSelect from "./ThemedSelect.svelte";
   import { onMount } from "svelte";
   import { api } from "#lib/api";
@@ -110,10 +111,12 @@
   <Modal labelledby="{uid}-title" width="460px" onrequestclose={() => !busy && closeSheet()}>
     <form class="sheet" onsubmit={(e) => { e.preventDefault(); void save(); }}>
       <h3 id="{uid}-title">{editing ? t("identities.editTitle") : t("identities.new")}</h3>
-      <label class="field"><span class="field-label">{t("common.displayName")}</span><input class="input" bind:value={displayName} disabled={busy} /></label>
-      <label class="field"><span class="field-label">{t("identities.senderAddress")}</span><input class="input" type="email" bind:value={email} disabled={busy} /><span class="hint">{t("identities.senderAddressHint")}</span></label>
-      <label class="field"><span class="field-label">{t("identities.replyToOptional")}</span><input class="input" type="email" bind:value={replyTo} disabled={busy} /></label>
-      {#if error}<div class="alert" role="alert">{error}</div>{/if}
+      <div class="sheet-body" use:scrollEdge>
+        <label class="field"><span class="field-label">{t("common.displayName")}</span><input class="input" bind:value={displayName} disabled={busy} /></label>
+        <label class="field"><span class="field-label">{t("identities.senderAddress")}</span><input class="input" type="email" bind:value={email} disabled={busy} /><span class="hint">{t("identities.senderAddressHint")}</span></label>
+        <label class="field"><span class="field-label">{t("identities.replyToOptional")}</span><input class="input" type="email" bind:value={replyTo} disabled={busy} /></label>
+        {#if error}<div class="alert" role="alert">{error}</div>{/if}
+      </div>
       <div class="actions">
         <button class="btn" type="button" disabled={busy} onclick={closeSheet}>{t("common.cancel")}</button>
         <button class="btn primary" type="submit" disabled={busy || view.loading || !email.trim()}>{t("common.save")}</button>
@@ -141,9 +144,10 @@
   .text { display: flex; flex-direction: column; min-width: 0; }
   .title { font-weight: 600; overflow-wrap: anywhere; }
   .sub { font-size: var(--text-sm); color: var(--text-secondary); overflow-wrap: anywhere; }
-  .sheet { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); }
-  .sheet h3 { margin: 0; font-size: var(--text-lg); }
+  .sheet { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--space-3); padding: var(--space-4); }
+  .sheet h3 { flex: none; margin: 0; font-size: var(--text-lg); }
+  .sheet-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-3); --scroll-fade-bg: var(--surface-overlay); }
   .field { display: flex; flex-direction: column; gap: 4px; }
   .hint { font-size: var(--text-sm); color: var(--text-secondary); }
-  .actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+  .actions { flex: none; display: flex; justify-content: flex-end; gap: var(--space-2); }
 </style>

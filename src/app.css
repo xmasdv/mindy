@@ -39,6 +39,7 @@
   --pane-shadow: none;
   --pane-list-bg: var(--surface-subtle);
   --row-separator: none;
+  --window-clip-bottom: 0px;
 
   /* Type */
   --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system,
@@ -885,6 +886,30 @@ kbd {
   overflow-wrap: anywhere;
 }
 
+/* ---- Scroll edge fade & breathing room ---- */
+
+[data-scroll-edge]::after {
+  content: "";
+  display: block;
+  flex: none;
+  position: sticky;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: var(--scroll-fade-height, 28px);
+  margin-top: calc(-1 * var(--scroll-fade-height, 28px));
+  margin-inline: calc(-1 * var(--scroll-fade-inset-x, 0px));
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(to bottom, transparent, var(--scroll-fade-bg, var(--surface-base)));
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+[data-scroll-edge][data-overflow-end="true"]::after {
+  opacity: 1;
+}
+
 /* ---- Native dialogs ---- */
 
 dialog.modal {
@@ -894,11 +919,13 @@ dialog.modal {
   background: var(--surface-overlay);
   color: var(--text-primary);
   box-shadow: var(--overlay-shadow-modal);
-  max-height: calc(100vh - 48px);
+  max-height: calc(100vh - var(--window-clip-bottom, 0px) - 48px);
   max-width: calc(100vw - 48px);
   overflow: hidden;
 }
 dialog.modal[open] {
+  display: flex;
+  flex-direction: column;
   animation: modal-in var(--dur-med) var(--ease);
 }
 dialog.modal::backdrop {

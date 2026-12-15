@@ -2,6 +2,7 @@
   import { api } from "#lib/api";
   import { userMessage } from "#lib/errors";
   import { t } from "#lib/i18n";
+  import { scrollEdge } from "#lib/actions/scroll-edge";
   import { mail } from "#lib/store.svelte";
   import { duplicateError, mappableFolders, roleLabel, roleQuestion, SPECIAL_ROLES, withRole } from "#lib/special-folders";
   import type { Folder, SpecialFolders, SpecialFoldersInfo, SpecialRole } from "#lib/types";
@@ -79,35 +80,37 @@
   <form class="special" onsubmit={(event) => { event.preventDefault(); void save(); }}>
     <h2 id="{uid}-title">{t("specialFolders.title")}</h2>
     <p class="who">{account?.email ?? ""}</p>
-    {#if asking && focus}
-      <p class="ask" role="status">{roleQuestion(focus, account?.email ?? "")}</p>
-    {:else}
-      <p class="hint">{t("specialFolders.hint")}</p>
-    {/if}
-    {#if loadError}
-      <p class="error" role="alert">{loadError}</p>
-    {:else if !info}
-      <p class="hint">{t("common.loadingFolders")}</p>
-    {:else}
-      <div class="rows">
-        {#each SPECIAL_ROLES as role (role)}
-          <div class={["row", focus === role && "focus"]}>
-            <label for={`special-${role}`}>{roleLabel(role)}</label>
-            <ThemedSelect
-              id={`special-${role}`}
-              variant="field"
-              label={roleLabel(role)}
-              value={draft[role] ?? ""}
-              options={options(role)}
-              disabled={saving}
-              onchange={(value) => (draft = withRole(draft, role, value))}
-            />
-          </div>
-        {/each}
-      </div>
-    {/if}
-    {#if duplicate}<p class="error" role="alert">{duplicate}</p>{/if}
-    {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
+    <div class="body" use:scrollEdge>
+      {#if asking && focus}
+        <p class="ask" role="status">{roleQuestion(focus, account?.email ?? "")}</p>
+      {:else}
+        <p class="hint">{t("specialFolders.hint")}</p>
+      {/if}
+      {#if loadError}
+        <p class="error" role="alert">{loadError}</p>
+      {:else if !info}
+        <p class="hint">{t("common.loadingFolders")}</p>
+      {:else}
+        <div class="rows">
+          {#each SPECIAL_ROLES as role (role)}
+            <div class={["row", focus === role && "focus"]}>
+              <label for={`special-${role}`}>{roleLabel(role)}</label>
+              <ThemedSelect
+                id={`special-${role}`}
+                variant="field"
+                label={roleLabel(role)}
+                value={draft[role] ?? ""}
+                options={options(role)}
+                disabled={saving}
+                onchange={(value) => (draft = withRole(draft, role, value))}
+              />
+            </div>
+          {/each}
+        </div>
+      {/if}
+      {#if duplicate}<p class="error" role="alert">{duplicate}</p>{/if}
+      {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
+    </div>
     <div class="actions">
       <button class="btn" type="button" disabled={saving} onclick={() => onclose(false)}>{t("common.cancel")}</button>
       <button class="btn primary" type="submit" disabled={!canSave}>{asking ? t("specialFolders.saveAndContinue") : t("common.save")}</button>
@@ -116,14 +119,15 @@
 </Modal>
 
 <style>
-  .special { padding: var(--space-5) var(--space-6) var(--space-4); }
-  h2 { margin: 0 0 var(--space-1); font-size: var(--text-lg); }
-  .who { margin: 0 0 var(--space-3); color: var(--text-secondary); font-size: var(--text-sm); }
+  .special { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: var(--space-5) var(--space-6) var(--space-4); }
+  h2 { flex: none; margin: 0 0 var(--space-1); font-size: var(--text-lg); }
+  .who { flex: none; margin: 0 0 var(--space-3); color: var(--text-secondary); font-size: var(--text-sm); }
+  .body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: var(--space-2); --scroll-fade-bg: var(--surface-overlay); }
   .hint { color: var(--text-secondary); font-size: var(--text-sm); }
   .ask { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-subtle); }
   .error { color: var(--status-danger); font-size: var(--text-sm); }
   .rows { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
   .row { display: grid; grid-template-columns: 9rem 1fr; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-2); border-radius: var(--radius-md); }
   .row.focus { outline: 2px solid var(--border-focus); outline-offset: 0; }
-  .actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
+  .actions { flex: none; display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
 </style>

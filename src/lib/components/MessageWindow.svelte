@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { scrollEdge } from "#lib/actions/scroll-edge";
   import { api } from "#lib/api";
   import { chipKeyOpens } from "#lib/attachment-open";
   import { displayAttachmentName } from "#lib/attachment-risk";
@@ -418,7 +419,7 @@
     <span class="grow" data-tauri-drag-region></span>
   </div>
 
-  <div class="scroll">
+  <div class="scroll" use:scrollEdge>
     {#if error && !loading}
       <div class="error" role="alert">
         <Icon name="alert" size={22} />
@@ -624,6 +625,8 @@
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;
+    margin-bottom: var(--radius-pane, 0px);
+    --scroll-fade-bg: var(--surface-base);
   }
   article {
     padding: var(--space-5) 28px var(--space-8);
