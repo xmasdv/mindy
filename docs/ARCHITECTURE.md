@@ -228,6 +228,17 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `pick_signature_image` | `{src, width, height, name} \| null`: native file dialog, optimized `data:` image |
 | `optimize_signatures` | `{updated, embedded, optimized, failed[]}`: runs the same pipeline over all saved signatures |
 | `set_default_signature` | `accountId, signatureId \| null, kind` (`new`, `reply` or `both`) |
+| `load_address_book` | `{contacts, groups, frequency}`: the book without photo bytes (`hasPhoto` says which contacts have one); `frequency` maps lowercase addresses to their counts |
+| `save_contact` | `Contact` (validated; id and uid set when new). `photo`: `{kind: "keep"}` or null keeps it, `{kind: "remove"}`, or `{kind: "upload", dataBase64}` (size-checked before decoding, re-encoded as JPEG) |
+| `delete_contacts` | Removes contacts, their photos and their group memberships |
+| `save_group` | `Group` (created when `id` is empty); every member must be a contact |
+| `delete_group` | Removes the group; its members stay in the book |
+| `get_contact_photo` | `string \| null`: the photo as a `data:` URI, for display only |
+| `record_sent` | Counts each address once per message, while counting is on. The send path does not call it yet (2.0 #229, sending slice) |
+| `get_contact_settings` | `ContactSettings {addOnReply, countRecipients}` |
+| `set_contact_settings` | Saves the settings; switching counting off clears the counts first |
+| `export_contacts` | `{written} \| null`: vCard 3.0 or 4.0 written to a file the user picks in the backend's save dialog; null when cancelled. Plaintext by design |
+| `erase_contacts` | Deletes the book, its photos and the book key; the settings are kept |
 
 ### Events (backend to UI)
 
@@ -334,7 +345,7 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 
 ## Address book storage
 
-`contacts/` (2.0, storage only; no IPC yet) keeps the address book under `<app data>/contacts/`:
+`contacts/` (2.0) keeps the address book under `<app data>/contacts/`; `commands/contacts.rs` is its IPC. Settings are `contacts-settings.json` in the config directory (plain JSON through `JsonStore`, no personal data):
 
 - `book.bin`: one sealed file (magic `MDCT1`, AAD `contacts/book`, key entry `contacts-key`) holding contacts, groups and the recipient frequency counter (`BookFile`, `version` 1).
 - `photos/<contact id>.bin`: one sealed file per photo (magic `MDCP1`, AAD `contacts/photo/<id>`, same key), holding a `data:image/jpeg` URI. Every photo is decoded and re-encoded as a fresh JPEG (fit to 256 px, flattened onto white, quality 82 with fallbacks for noisy images), so EXIF, GPS and text chunks never reach disk; the output is capped at 64 KiB. Accepted input: PNG, JPEG, GIF (first frame), WebP; SVG is refused.

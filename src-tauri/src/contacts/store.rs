@@ -201,6 +201,15 @@ impl ContactStore {
         })
     }
 
+    /// Drops every recipient count. Contacts and groups are kept. Used when
+    /// the user switches counting off.
+    pub fn clear_frequency(&self) -> AppResult<()> {
+        self.mutate(|book| {
+            book.frequency.clear();
+            Ok(())
+        })
+    }
+
     /// The photo as a `data:` URI; `None` when the contact has none.
     pub fn photo(&self, id: &str) -> AppResult<Option<String>> {
         if !model::valid_id(id) {
@@ -695,5 +704,28 @@ mod tests {
         let book = store.load().unwrap();
         assert_eq!(book.frequency.len(), 1);
         assert_eq!(book.frequency["ana@example.com"].sent, 1);
+    }
+
+    #[test]
+    fn clearing_the_counts_keeps_contacts_and_groups() {
+        let dir = TempDir::new();
+        let store = ContactStore::new(&dir.0, secrets());
+        let ana = store
+            .save_contact(person("Ana", "ana@example.com"), PhotoChange::Keep)
+            .unwrap();
+        store
+            .save_group(Group {
+                id: String::new(),
+                name: "Team".into(),
+                members: vec![ana.id.clone()],
+            })
+            .unwrap();
+        store.record_sent(&["ana@example.com".to_string()]).unwrap();
+        store.clear_frequency().unwrap();
+        let book = store.load().unwrap();
+        assert!(book.frequency.is_empty());
+        assert_eq!(book.contacts.len(), 1);
+        assert_eq!(book.groups.len(), 1);
+        assert_eq!(book.groups[0].members, vec![ana.id]);
     }
 }

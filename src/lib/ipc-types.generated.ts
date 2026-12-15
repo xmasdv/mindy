@@ -402,3 +402,57 @@ export type MailChangedEvent = { accountId: string, folder: string, };
 export type WatcherState = "connected" | "idle" | "error";
 export type WatcherStatusEvent = { accountId: string, state: WatcherState, error?: string, };
 export type FolderStatusEvent = { accountId: string, status: FolderStatus, };
+export type Contact = { 
+/**
+ * Mindy id (a UUID). Photos and groups refer to it.
+ */
+id: string, 
+/**
+ * vCard UID: stable across export and re-import.
+ */
+uid: string, 
+/**
+ * Required, or the first email when empty.
+ */
+displayName: string, given: string | null, family: string | null, emails: Array<LabeledValue>, phones: Array<LabeledValue>, org: string | null, title: string | null, notes: string | null, 
+/**
+ * The photo bytes live in their own sealed file.
+ */
+hasPhoto: boolean, 
+/**
+ * Group ids. Derived from the groups' members on every save.
+ */
+groups: Array<string>, source: ContactSource, 
+/**
+ * Only for online sources (#231).
+ */
+etag: string | null, 
+/**
+ * True for online sources until write-back (#231).
+ */
+readOnly: boolean, updated: string, };
+export type LabeledValue = { 
+/**
+ * For example "work"; at most 32 characters.
+ */
+label: string, value: string, };
+export type ContactSource = { "kind": "local" } | { "kind": "imported", format: string, } | { "kind": "online", sourceId: string, };
+export type Group = { id: string, name: string, 
+/**
+ * Contact ids; at most `GROUP_MEMBERS`.
+ */
+members: Array<string>, };
+export type Frequency = { sent: number, last: string, };
+export type AddressBook = { contacts: Array<Contact>, groups: Array<Group>, frequency: Record<string, Frequency>, };
+export type ContactSettings = { 
+/**
+ * Offer to add the recipients of a reply to the address book.
+ */
+addOnReply: boolean, 
+/**
+ * Count the addresses of each sent message for suggestions. Switching it off clears the counts.
+ */
+countRecipients: boolean, };
+export type PhotoInput = { "kind": "keep" } | { "kind": "remove" } | { "kind": "upload", dataBase64: string, };
+export type VcardVersion = "3.0" | "4.0";
+export type VcardExported = { written: number, };
