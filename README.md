@@ -87,7 +87,7 @@ While you write, Mindy saves the message to the account's **Drafts** folder on t
 
 Releases are built by [GitHub Actions](.github/workflows/release.yml) from a tagged commit and published by the maintainer after review; see [docs/RELEASING.md](docs/RELEASING.md).
 
-Gmail sign-in is only available in builds that embed a Google OAuth client, and while Google verification is pending it works for registered test users only (sign-ins expire after seven days). IMAP/SMTP password accounts work everywhere.
+Official builds include **Sign in with Google**. Until Google finishes reviewing Mindy (submitted in December 2026), the first sign-in shows Google's "Google hasn't verified this app" notice: choose **Advanced → Go to Mindy (unsafe)** to continue, and at most 100 Google accounts can sign in before the review is approved. Mindy has no server: mail goes only between your computer and Google ([privacy policy](https://mindy.becominds.com/privacy.html)). IMAP/SMTP password and app-password accounts work everywhere.
 
 ## Build from source
 

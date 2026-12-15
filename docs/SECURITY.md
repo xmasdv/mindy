@@ -108,7 +108,7 @@ Official builds use the Google client ID and secret built into the release and i
 ## Known gaps
 
 - No code signing yet; Windows builds are unsigned (SmartScreen warns on install).
-- Gmail OAuth runs in Google testing mode (see [PRODUCT.md](PRODUCT.md#known-limits)).
+- Google sign-in is published but still under Google's restricted-scope review (see [PRODUCT.md](PRODUCT.md#known-limits) and [GOOGLE_OAUTH.md](GOOGLE_OAUTH.md)).
 - The Google OAuth client secret for a desktop app is not confidential by Google's model; do not treat it as a secret store.
 - The authserv-id learning rule has the residual limit described in [Authentication of the sender](#authentication-of-the-sender).
 - Limited live-server testing; no external security audit. The security-sensitive modules have had internal review only.
