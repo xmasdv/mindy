@@ -901,7 +901,11 @@ impl AppState {
         let result = self.guard.run(&key, host, attempt).await;
         match &result {
             Ok(_) => self.clear_auth_paused(&account.id),
-            Err(e) if e.is_auth() => self.mark_auth_paused(&account.id),
+            Err(e) if e.is_auth() => {
+                // A rejected access token must not be reused, as on the IMAP path.
+                self.tokens.lock().await.remove(&account.id);
+                self.mark_auth_paused(&account.id);
+            }
             Err(_) => {}
         }
         result
@@ -1784,6 +1788,30 @@ mod tests {
         state.cancel_sign_in();
         assert!(receiver.changed().await.is_ok());
         assert!(*receiver.borrow());
+    }
+
+    #[tokio::test]
+    async fn a_rejected_smtp_login_drops_the_cached_token_and_pauses_the_account() {
+        let dir = TempDir::new();
+        let (state, _) = state(&dir);
+        let mut g = account("g1", "g@gmail.com");
+        g.auth = AuthMethod::GoogleOauth;
+        state.add_account(g.clone(), "refresh").await.unwrap();
+        let token = AccessToken {
+            token: "rejected".into(),
+            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(600),
+        };
+        state.cache_token("g1", token).await;
+
+        let result = state
+            .smtp_attempt(&g, async {
+                Err::<(), _>(AppError::Auth("535 rejected".into()))
+            })
+            .await;
+
+        assert!(matches!(result, Err(AppError::Auth(_))));
+        assert!(state.is_auth_paused("g1"));
+        assert!(state.tokens.lock().await.get("g1").is_none());
     }
 
     #[tokio::test]

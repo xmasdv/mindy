@@ -58,16 +58,22 @@ impl std::fmt::Debug for GoogleClient {
     }
 }
 
+/// The value of one client setting: the one built into this release when there is
+/// one, so an official build ignores run-time variables; dev builds read the variable.
 fn read_env(name: &str, built: Option<&'static str>) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| built.map(str::to_owned).filter(|v| !v.trim().is_empty()))
+    choose_value(built, || std::env::var(name).ok())
+}
+
+fn choose_value(built: Option<&str>, runtime: impl FnOnce() -> Option<String>) -> Option<String> {
+    match built.filter(|v| !v.trim().is_empty()) {
+        Some(value) => Some(value.to_owned()),
+        None => runtime().filter(|v| !v.trim().is_empty()),
+    }
 }
 
 impl GoogleClient {
-    /// Reads credentials from the environment at run time, falling back to
-    /// values embedded at build time.
+    /// The credentials built into this release, or (dev builds only) the
+    /// `MINDY_GOOGLE_*` variables read at run time.
     pub fn from_env() -> AppResult<Self> {
         let client_id = read_env(
             "MINDY_GOOGLE_CLIENT_ID",
@@ -98,8 +104,8 @@ pub struct MicrosoftClient {
 }
 
 impl MicrosoftClient {
-    /// Reads the client ID from the environment at run time, falling back to
-    /// the value embedded at build time.
+    /// The client ID built into this release, or (dev builds only) the
+    /// `MINDY_MICROSOFT_CLIENT_ID` variable read at run time.
     pub fn from_env() -> AppResult<Self> {
         match read_env(
             "MINDY_MICROSOFT_CLIENT_ID",
@@ -435,14 +441,14 @@ pub async fn sign_in(
         }
     };
 
-    let tokens: TokenResponse = post_token(&[
-        ("client_id", client.client_id.as_str()),
-        ("client_secret", client.client_secret.as_str()),
-        ("code", code.as_str()),
-        ("code_verifier", pkce.verifier.as_str()),
-        ("grant_type", "authorization_code"),
-        ("redirect_uri", redirect_uri.as_str()),
-    ])
+    let tokens = exchange_google_code_at(
+        &http()?,
+        TOKEN_URL,
+        client,
+        &code,
+        &pkce.verifier,
+        &redirect_uri,
+    )
     .await?;
     let info = fetch_user_info(&http()?, USERINFO_URL, &tokens.access_token).await?;
     google_sign_in_from(tokens, info)
@@ -482,18 +488,52 @@ fn google_sign_in_from(tokens: TokenResponse, info: UserInfo) -> AppResult<Googl
     })
 }
 
-async fn post_token(form: &[(&str, &str)]) -> AppResult<TokenResponse> {
-    post_token_at(&http()?, TOKEN_URL, form).await
-}
-
 /// Exchanges a stored refresh token for a new access token.
 pub async fn refresh(client: &GoogleClient, refresh_token: &str) -> AppResult<AccessToken> {
-    let tokens: TokenResponse = post_token(&[
-        ("client_id", client.client_id.as_str()),
-        ("client_secret", client.client_secret.as_str()),
-        ("refresh_token", refresh_token),
-        ("grant_type", "refresh_token"),
-    ])
+    refresh_google_at(&http()?, TOKEN_URL, client, refresh_token).await
+}
+
+/// Exchanges the authorization code at Google's token endpoint (`url`).
+async fn exchange_google_code_at(
+    http: &reqwest::Client,
+    url: &str,
+    client: &GoogleClient,
+    code: &str,
+    verifier: &str,
+    redirect_uri: &str,
+) -> AppResult<TokenResponse> {
+    post_token_at(
+        http,
+        url,
+        &[
+            ("client_id", client.client_id.as_str()),
+            ("client_secret", client.client_secret.as_str()),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("grant_type", "authorization_code"),
+            ("redirect_uri", redirect_uri),
+        ],
+    )
+    .await
+}
+
+/// Exchanges a stored Google refresh token at `url` for a new access token.
+async fn refresh_google_at(
+    http: &reqwest::Client,
+    url: &str,
+    client: &GoogleClient,
+    refresh_token: &str,
+) -> AppResult<AccessToken> {
+    let tokens = post_token_at(
+        http,
+        url,
+        &[
+            ("client_id", client.client_id.as_str()),
+            ("client_secret", client.client_secret.as_str()),
+            ("refresh_token", refresh_token),
+            ("grant_type", "refresh_token"),
+        ],
+    )
     .await?;
     Ok(AccessToken::from_response(&tokens))
 }
@@ -1320,5 +1360,136 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), cancelled(&mut receiver))
             .await
             .expect("a dropped canceller must end the wait");
+    }
+
+    #[test]
+    fn a_built_in_client_ignores_the_run_time_override() {
+        let built = choose_value(Some("built-in"), || {
+            panic!("the run-time variable was read")
+        });
+        assert_eq!(built.as_deref(), Some("built-in"));
+        let dev = choose_value(None, || Some("from-env".to_string()));
+        assert_eq!(dev.as_deref(), Some("from-env"));
+        assert_eq!(choose_value(Some("  "), || None), None);
+    }
+
+    /// The decoded form fields of a captured request body.
+    fn form_fields(raw: &str) -> std::collections::HashMap<String, String> {
+        let body = raw.split("\r\n\r\n").nth(1).unwrap_or_default();
+        url::form_urlencoded::parse(body.as_bytes())
+            .into_owned()
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn google_code_exchange_sends_exactly_the_documented_form_fields() {
+        use crate::test_support::fake_http::{Reply, serve_recording};
+
+        let body = r#"{"access_token":"at","expires_in":3600,"refresh_token":"rt","scope":"https://mail.google.com/ openid"}"#;
+        let (base, _, requests) = serve_recording(vec![(
+            "/token",
+            Reply::ok("application/json", body.as_bytes().to_vec()),
+        )])
+        .await;
+        let client = GoogleClient {
+            client_id: "cid".into(),
+            client_secret: "csec".into(),
+        };
+        let tokens = exchange_google_code_at(
+            &loopback(),
+            &format!("{base}/token"),
+            &client,
+            "the-code",
+            "the-verifier",
+            "http://127.0.0.1:5000",
+        )
+        .await
+        .unwrap();
+        assert_eq!(tokens.refresh_token.as_deref(), Some("rt"));
+
+        let raw = requests.lock().unwrap()[0].clone();
+        assert!(raw.starts_with("POST /token "), "{raw}");
+        let fields = form_fields(&raw);
+        assert_eq!(fields.len(), 6, "{fields:?}");
+        assert_eq!(fields["client_id"], "cid");
+        assert_eq!(fields["client_secret"], "csec");
+        assert_eq!(fields["code"], "the-code");
+        assert_eq!(fields["code_verifier"], "the-verifier");
+        // The redirect is exactly the one the consent URL carried: no trailing slash.
+        assert_eq!(fields["redirect_uri"], "http://127.0.0.1:5000");
+        assert_eq!(fields["grant_type"], "authorization_code");
+    }
+
+    #[tokio::test]
+    async fn google_refresh_sends_exactly_the_documented_form_fields() {
+        use crate::test_support::fake_http::{Reply, serve_recording};
+
+        let body = r#"{"access_token":"at2","expires_in":3600}"#;
+        let (base, _, requests) = serve_recording(vec![(
+            "/token",
+            Reply::ok("application/json", body.as_bytes().to_vec()),
+        )])
+        .await;
+        let client = GoogleClient {
+            client_id: "cid".into(),
+            client_secret: "csec".into(),
+        };
+        let access = refresh_google_at(
+            &loopback(),
+            &format!("{base}/token"),
+            &client,
+            "the-refresh",
+        )
+        .await
+        .unwrap();
+        assert_eq!(access.token, "at2");
+
+        let fields = form_fields(&requests.lock().unwrap()[0]);
+        assert_eq!(fields.len(), 4, "{fields:?}");
+        assert_eq!(fields["client_id"], "cid");
+        assert_eq!(fields["client_secret"], "csec");
+        assert_eq!(fields["refresh_token"], "the-refresh");
+        assert_eq!(fields["grant_type"], "refresh_token");
+    }
+
+    #[tokio::test]
+    async fn a_google_answer_without_a_refresh_token_is_a_typed_error() {
+        use crate::test_support::fake_http::{Reply, serve};
+
+        // Google omits refresh_token when consent was not re-granted. No sign-in
+        // is returned, so the caller has nothing to store.
+        let body = r#"{"access_token":"at","expires_in":3600,"scope":"https://mail.google.com/"}"#;
+        let (base, _) = serve(vec![(
+            "/token",
+            Reply::ok("application/json", body.as_bytes().to_vec()),
+        )])
+        .await;
+        let client = GoogleClient {
+            client_id: "cid".into(),
+            client_secret: "csec".into(),
+        };
+        let tokens = exchange_google_code_at(
+            &loopback(),
+            &format!("{base}/token"),
+            &client,
+            "c",
+            "v",
+            "http://127.0.0.1:1",
+        )
+        .await
+        .unwrap();
+        let info = UserInfo {
+            email: "ana@gmail.com".into(),
+            name: None,
+        };
+        let err = match google_sign_in_from(tokens, info) {
+            Ok(_) => panic!("a sign-in without a refresh token must be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(err.kind(), crate::error::ErrorKind::Auth);
+        assert_eq!(
+            err.to_string(),
+            "Sign-in failed: Google did not return a refresh token"
+        );
     }
 }
