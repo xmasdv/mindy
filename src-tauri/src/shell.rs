@@ -394,12 +394,73 @@ pub struct TrayState {
     unread: AtomicU32,
 }
 
-/// Shows the main window, restores it when minimized and focuses it.
+/// Shows the main window, restores it when minimized, applies any pending
+/// initial maximize state, and focuses it.
 pub fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.show();
-        let _ = window.unminimize();
+        if window.is_minimized().unwrap_or(false) {
+            let _ = window.unminimize();
+        }
+        if app
+            .try_state::<crate::window_placement::WindowPlacement>()
+            .is_some_and(|p| p.take_pending_maximize())
+        {
+            let _ = window.maximize();
+        }
         let _ = window.set_focus();
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowMetrics {
+    pub inner_x: i32,
+    pub inner_y: i32,
+    pub inner_width: u32,
+    pub inner_height: u32,
+    pub scale_factor: f64,
+    pub work_x: i32,
+    pub work_y: i32,
+    pub work_width: u32,
+    pub work_height: u32,
+    pub inner_height_css: f64,
+    pub dpr: f64,
+    pub clip_bottom: f64,
+    pub maximized: bool,
+}
+
+/// Formats one numbers-only diagnostic line for `mindy.log` when the main
+/// window is maximized or restored.
+pub fn format_window_metrics_line(timestamp: &str, m: &WindowMetrics) -> String {
+    let ts: String = timestamp
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | ':' | '.' | '+' | 'T' | 'Z'))
+        .collect();
+    let state = if m.maximized { "maximized" } else { "restored" };
+    format!(
+        "{ts} [-] window: {state}: inner=({},{}) {}x{} scale={:.2} work=({},{}) {}x{} css_h={:.1} dpr={:.2} clip={:.1}\n",
+        m.inner_x,
+        m.inner_y,
+        m.inner_width,
+        m.inner_height,
+        m.scale_factor,
+        m.work_x,
+        m.work_y,
+        m.work_width,
+        m.work_height,
+        m.inner_height_css,
+        m.dpr,
+        m.clip_bottom,
+    )
+}
+
+#[tauri::command]
+pub fn log_window_metrics(app: AppHandle, metrics: WindowMetrics) {
+    let line = format_window_metrics_line(&chrono::Utc::now().to_rfc3339(), &metrics);
+    eprint!("mindy: {line}");
+    if let Ok(log_dir) = app.path().app_log_dir() {
+        let _ = crate::logging::append(&log_dir, &line, crate::logging::MAX_BYTES);
     }
 }
 
@@ -817,6 +878,32 @@ mod tests {
         assert_eq!(
             message_window_route(&message),
             "/message?accountId=a%2Bb%40c.com&folder=INBOX%2FSub+%26+Co&uidValidity=7&uid=42"
+        );
+    }
+
+    #[test]
+    fn window_metrics_line_formats_numbers_only() {
+        let line = format_window_metrics_line(
+            "2026-12-15T09:10:00+00:00",
+            &WindowMetrics {
+                inner_x: 0,
+                inner_y: 0,
+                inner_width: 1920,
+                inner_height: 1032,
+                scale_factor: 1.5,
+                work_x: 0,
+                work_y: 0,
+                work_width: 1920,
+                work_height: 1020,
+                inner_height_css: 688.0,
+                dpr: 1.5,
+                clip_bottom: 8.0,
+                maximized: true,
+            },
+        );
+        assert_eq!(
+            line,
+            "2026-12-15T09:10:00+00:00 [-] window: maximized: inner=(0,0) 1920x1032 scale=1.50 work=(0,0) 1920x1020 css_h=688.0 dpr=1.50 clip=8.0\n"
         );
     }
 }
