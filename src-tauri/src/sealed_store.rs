@@ -334,4 +334,16 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn short_or_magic_only_file_fails() {
+        let dir = TempDir::new();
+        let s = store(&dir, MAGIC_A, b"aad", 1);
+        std::fs::write(&s.path, MAGIC_A).unwrap();
+        assert!(s.read().is_err());
+        let mut short = MAGIC_A.to_vec();
+        short.extend_from_slice(&[0u8; NONCE_LEN + TAG_LEN - 1]);
+        std::fs::write(&s.path, short).unwrap();
+        assert!(s.read().is_err());
+    }
 }
