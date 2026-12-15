@@ -462,7 +462,7 @@ fn unfold(text: &str) -> AppResult<Vec<String>> {
             Some(rest) if !lines.is_empty() => {
                 let last = lines.len() - 1;
                 append_capped(&mut lines[last], rest)?;
-                soft_break = quoted && take_soft_break(&mut lines[last]);
+                soft_break = quoted && rest.ends_with('=') && take_soft_break(&mut lines[last]);
             }
             _ if raw.is_empty() => {}
             _ => {
@@ -1303,5 +1303,31 @@ mod tests {
             let latin = decode_quoted_printable(value, Some("ISO-8859-1"));
             assert!(latin.len() <= value.len(), "{value:?} -> {latin:?}");
         }
+    }
+
+    #[test]
+    fn non_qp_line_ending_in_equals_still_unfolds_with_the_fold_space() {
+        let got = one("BEGIN:VCARD\r\nFN:Ana\r\nNOTE:ab==\r\n cd\r\nEND:VCARD\r\n");
+        assert_eq!(got.contact.notes.as_deref(), Some("ab==cd"));
+    }
+
+    #[test]
+    fn qp_empty_continuation_keeps_a_literal_equals_and_the_next_line() {
+        let parsed =
+            parse("BEGIN:VCARD\r\nFN;ENCODING=QUOTED-PRINTABLE:a==\r\n\r\nEND:VCARD\r\n").unwrap();
+        assert_eq!(parsed.candidates.len(), 1);
+        assert_eq!(parsed.candidates[0].contact.display_name, "a=");
+    }
+
+    #[test]
+    fn huge_charset_with_many_escape_runs_is_not_quadratic() {
+        let runs = "=41x".repeat(100_000);
+        let text = format!(
+            "BEGIN:VCARD\r\nFN;CHARSET={};ENCODING=QUOTED-PRINTABLE:{runs}\r\nEND:VCARD\r\n",
+            "A".repeat(1_000_000)
+        );
+        let started = std::time::Instant::now();
+        assert!(parse(&text).is_ok());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }

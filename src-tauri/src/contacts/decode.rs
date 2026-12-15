@@ -110,7 +110,10 @@ pub fn decode_text(bytes: &[u8]) -> Decoded {
 /// The Latin-1 and Windows-1252 names use the Windows-1252 table. Any other
 /// name, and no name, means strict UTF-8 with a Windows-1252 fallback.
 pub fn decode_declared(bytes: &[u8], charset: Option<&str>) -> String {
-    let charset = charset.map(|name| name.trim().to_ascii_uppercase());
+    // A real charset name is short; a huge one would be re-uppercased per run.
+    let charset = charset
+        .filter(|name| name.len() <= 32)
+        .map(|name| name.trim().to_ascii_uppercase());
     match charset.as_deref() {
         Some("ISO-8859-1" | "ISO8859-1" | "LATIN1" | "WINDOWS-1252" | "CP1252") => {
             windows_1252_text(bytes)
@@ -128,13 +131,13 @@ fn too_large() -> AppError {
 }
 
 fn decode_utf16(bytes: &[u8], little_endian: bool, encoding: TextEncoding) -> Decoded {
-    let pairs = bytes.chunks_exact(2);
-    let odd_byte = !pairs.remainder().is_empty();
-    let units = pairs.map(|pair| {
+    let (pairs, rest) = bytes.as_chunks::<2>();
+    let odd_byte = !rest.is_empty();
+    let units = pairs.iter().map(|&pair| {
         if little_endian {
-            u16::from_le_bytes([pair[0], pair[1]])
+            u16::from_le_bytes(pair)
         } else {
-            u16::from_be_bytes([pair[0], pair[1]])
+            u16::from_be_bytes(pair)
         }
     });
     let mut text: String = char::decode_utf16(units)
