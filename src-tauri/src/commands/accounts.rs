@@ -6,6 +6,7 @@ use tauri_plugin_opener::OpenerExt;
 use super::{GMAIL_IMAP_HOST, MICROSOFT_IMAP_HOST, MICROSOFT_SMTP_HOST};
 use crate::cache::CacheStore;
 use crate::error::{AppError, AppResult, invalid, sign_in};
+use crate::forget::{ForgetAccount, forget_everywhere};
 use crate::identities::IdentityStore;
 use crate::imap::Credential;
 use crate::logging::Stage;
@@ -385,14 +386,10 @@ pub async fn remove_account(
     state.remove_account(&account_id).await?;
     watchers.stop(&account_id);
     targets.forget_account(&account_id);
-    if let Err(e) = rules.forget_account(&account_id) {
-        crate::logging::log_error(&account_id, Stage::RemoveAccount, &e);
-    }
-    if let Err(e) = signatures.forget_account(&account_id) {
-        // The account is already gone; a stale default is harmless.
-        crate::logging::log_error(&account_id, Stage::RemoveAccount, &e);
-    }
-    if let Err(e) = identities.forget_account(&account_id) {
+    // Every per-account store is called once, in this order. A failure is logged
+    // and the rest still run: the account is already gone, and a stale entry is harmless.
+    let stores: [&dyn ForgetAccount; 3] = [&*rules, &*signatures, &*identities];
+    for e in forget_everywhere(&stores, &account_id) {
         crate::logging::log_error(&account_id, Stage::RemoveAccount, &e);
     }
     // The account is already gone; only the leftover index file is reported.

@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult, invalid};
+use crate::forget::ForgetAccount;
 use crate::store::write_atomic;
 
 const FILE_NAME: &str = "identities.json";
@@ -160,6 +161,12 @@ impl IdentityStore {
             self.write(&data)?;
         }
         Ok(())
+    }
+}
+
+impl ForgetAccount for IdentityStore {
+    fn forget_account(&self, account_id: &str) -> AppResult<()> {
+        IdentityStore::forget_account(self, account_id)
     }
 }
 

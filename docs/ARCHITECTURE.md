@@ -303,6 +303,12 @@ Settings files are JSON in the app config directory, written atomically through 
 | Attachments | Only where the user chooses to save them, plus the temporary copy of "Open" (wiped at start and exit); files to send are read from their original location at send time, forwarded ones are fetched from the server and never cached |
 | Message bodies, folder lists, sessions, access tokens | Memory only; gone on exit |
 
+## Settings files and account removal
+
+- **Versioned settings (`json_store.rs`):** `JsonStore<T>` keeps a top-level `version` next to the store's fields and writes through `store::write_atomic`. A missing file reads as the default. A file that cannot be parsed is moved aside as `<name>.corrupt-<millis>` and reported, never overwritten. A file written by a newer Mindy is refused and left unchanged. Existing stores (accounts, rules, signatures, identities, trusted senders) keep their unversioned files and their current read errors.
+- **Account removal (`forget.rs`):** `ForgetAccount` is implemented by each per-account store that `remove_account` cleans (rules, signatures, identities). `forget_everywhere` calls each one once, in order, and returns the failures; `remove_account` logs them and continues. The header index (`CacheStore::remove_account`, which keeps a retry list) and the in-memory notification targets are cleaned separately.
+- **OAuth scopes (`oauth.rs`):** `authorization_url_with_scopes` and `microsoft_authorization_url_with_scopes` append extra scopes after the sign-in set. Sign-in passes none, so the consent URL is unchanged (tests pin the scope strings). Token exchange and refresh still send the sign-in scope set; a feature that adds a scope must send it there too and check the granted scopes.
+
 ## Local header index
 
 Supersedes the earlier "nothing stored locally" rule **for headers only**; bodies and attachments are still never written.

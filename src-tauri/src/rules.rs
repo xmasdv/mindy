@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::invalid as invalid_code;
 use crate::error::{AppError, AppResult, Cause};
+use crate::forget::ForgetAccount;
 use crate::imap;
 use crate::imap::{Capabilities, Stream};
 use crate::message_ref::FolderRef;
@@ -694,6 +695,12 @@ impl RuleStore {
             self.write(&entries)?;
         }
         Ok(())
+    }
+}
+
+impl ForgetAccount for RuleStore {
+    fn forget_account(&self, account_id: &str) -> AppResult<()> {
+        RuleStore::forget_account(self, account_id)
     }
 }
 
