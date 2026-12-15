@@ -1,11 +1,14 @@
 //! Shared loopback HTTP test server registered with `safe_http::test_destinations::Loopback`.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::safe_http::test_destinations::Loopback;
+
+/// Every raw request a recording server received, in arrival order.
+pub type Requests = Arc<Mutex<Vec<String>>>;
 
 #[derive(Clone)]
 pub struct Reply {
@@ -43,11 +46,22 @@ impl Reply {
 /// Starts a local HTTP server (allowed only for the calling test thread via `Loopback::allow`)
 /// and returns `(base_url, request_counter)`.
 pub async fn serve(routes: Vec<(&'static str, Reply)>) -> (String, Arc<AtomicUsize>) {
+    let (base, hits, _) = serve_recording(routes).await;
+    (base, hits)
+}
+
+/// Like [`serve`], and also keeps every request it got (head and body) so a test
+/// can assert the exact fields a client sent.
+pub async fn serve_recording(
+    routes: Vec<(&'static str, Reply)>,
+) -> (String, Arc<AtomicUsize>, Requests) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     Loopback::allow(listener.local_addr().unwrap().port());
     let base = format!("http://{}", listener.local_addr().unwrap());
     let hits = Arc::new(AtomicUsize::new(0));
     let counter = hits.clone();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let sink = requests.clone();
     tokio::spawn(async move {
         loop {
             let Ok((mut socket, _)) = listener.accept().await else {
@@ -55,10 +69,10 @@ pub async fn serve(routes: Vec<(&'static str, Reply)>) -> (String, Arc<AtomicUsi
             };
             let routes = routes.clone();
             let counter = counter.clone();
+            let sink = sink.clone();
             tokio::spawn(async move {
-                let mut buf = vec![0u8; 4096];
-                let n = socket.read(&mut buf).await.unwrap_or(0);
-                let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                let request = read_request(&mut socket).await;
+                sink.lock().unwrap().push(request.clone());
                 let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
                 counter.fetch_add(1, Ordering::SeqCst);
                 let found = routes
@@ -85,7 +99,33 @@ pub async fn serve(routes: Vec<(&'static str, Reply)>) -> (String, Arc<AtomicUsi
             });
         }
     });
-    (base, hits)
+    (base, hits, requests)
+}
+
+/// Reads one HTTP request: its head, then the `Content-Length` bytes after it.
+async fn read_request(socket: &mut tokio::net::TcpStream) -> String {
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let n = socket.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&chunk[..n]);
+        let Some(head_end) = data.windows(4).position(|w| w == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(&data[..head_end]).to_ascii_lowercase();
+        let body_len = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        if data.len() >= head_end + 4 + body_len {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&data).into_owned()
 }
 
 /// A loopback TCP listener that counts accepted connections without answering;

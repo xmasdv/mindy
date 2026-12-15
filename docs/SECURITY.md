@@ -101,6 +101,10 @@ Account autodiscovery (`autodiscover.rs`) is the one fetcher allowed to reach **
 - Operations that must not run twice (move, delete, append to Sent) are never replayed after a connection drop.
 - Mail data never reaches logs, errors shown to the interface or the network except as listed in [Network destinations](#network-destinations).
 
+## Google sign-in
+
+Official builds use the Google client ID and secret built into the release and ignore `MINDY_GOOGLE_*` run-time variables; the variables are read only in dev builds that have nothing built in. Google's token answers are checked for the Gmail scope and a refresh token before anything is stored, and a rejected IMAP or SMTP token is never reused.
+
 ## Known gaps
 
 - No code signing yet; Windows builds are unsigned (SmartScreen warns on install).

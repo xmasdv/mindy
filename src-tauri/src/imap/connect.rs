@@ -8,12 +8,34 @@ use super::{Credential, ImapSession};
 use crate::error::{AppError, AppResult, NetCause, invalid};
 use crate::model::{Account, Security};
 
-struct XOAuth2(String);
+/// The XOAUTH2 response: the token on the first challenge, then an empty response.
+/// Gmail answers a rejected token with a base64 JSON error challenge; answering it
+/// with the token again only repeats the failure. An empty response lets the
+/// server end the exchange with a clean `NO`, which is an Auth error.
+struct XOAuth2 {
+    response: String,
+    sent: bool,
+}
+
+impl XOAuth2 {
+    fn new(response: String) -> Self {
+        Self {
+            response,
+            sent: false,
+        }
+    }
+}
 
 impl Authenticator for XOAuth2 {
     type Response = String;
     fn process(&mut self, _challenge: &[u8]) -> String {
-        self.0.clone()
+        let first = !self.sent;
+        self.sent = true;
+        if first {
+            self.response.clone()
+        } else {
+            String::new()
+        }
     }
 }
 
@@ -94,7 +116,7 @@ pub(super) async fn authenticate<S: super::Stream>(
         Credential::Bearer(token) => client
             .authenticate(
                 "XOAUTH2",
-                XOAuth2(crate::oauth::xoauth2_response(username, token)),
+                XOAuth2::new(crate::oauth::xoauth2_response(username, token)),
             )
             .await
             .map_err(|(e, _)| AppError::Auth(error_text(e))),
@@ -157,5 +179,55 @@ mod tests {
         .await
         .unwrap();
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_rejected_xoauth2_token_ends_with_no_after_an_empty_response() {
+        let (client_io, server_io) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server_io);
+            let mut reader = BufReader::new(read);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let tag = line.trim_end().split_once(' ').unwrap().0.to_string();
+            write.write_all(b"+ \r\n").await.unwrap();
+
+            // The first challenge gets the token, once.
+            let mut response = String::new();
+            reader.read_line(&mut response).await.unwrap();
+            assert_ne!(response.trim_end(), "", "the token is sent first");
+
+            // Gmail's error challenge: a base64 JSON status.
+            let error = base64::engine::general_purpose::STANDARD
+                .encode(r#"{"status":"401","schemes":"Bearer"}"#);
+            write
+                .write_all(format!("+ {error}\r\n").as_bytes())
+                .await
+                .unwrap();
+
+            // The answer to the error challenge is empty, not the token again.
+            let mut answer = String::new();
+            reader.read_line(&mut answer).await.unwrap();
+            assert_eq!(answer, "\r\n", "the error challenge gets an empty response");
+            write
+                .write_all(
+                    format!("{tag} NO [AUTHENTICATIONFAILED] Invalid credentials\r\n").as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+
+        let result = authenticate(
+            Client::new(client_io),
+            "ana@gmail.com",
+            &Credential::Bearer("gm-token".into()),
+        )
+        .await;
+        server.await.unwrap();
+        let err = match result {
+            Ok(_) => panic!("a rejected token must not sign in"),
+            Err(err) => err,
+        };
+        assert!(err.is_auth(), "{err}");
     }
 }
