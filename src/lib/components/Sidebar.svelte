@@ -460,7 +460,7 @@
   .accounts {
     flex: 1;
     overflow-y: auto;
-    padding: var(--space-1) var(--space-2) var(--space-4);
+    padding: var(--space-1) var(--space-2) 0;
     scrollbar-color: var(--nav-scrollbar) transparent;
     --scroll-fade-bg: var(--nav-bg);
     --scroll-fade-inset-x: var(--space-2);

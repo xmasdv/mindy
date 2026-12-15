@@ -176,7 +176,7 @@
   .pane {
     overflow-y: auto;
     margin-bottom: var(--radius-lg);
-    padding: var(--space-4) var(--space-5) var(--space-5);
+    padding: var(--space-4) var(--space-5) 0;
     --scroll-fade-bg: var(--surface-overlay);
     --scroll-fade-inset-x: var(--space-5);
   }

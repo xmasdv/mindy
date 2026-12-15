@@ -638,7 +638,7 @@
   .body {
     flex: 1;
     min-height: 0;
-    padding: var(--space-2) var(--space-6) var(--space-5);
+    padding: var(--space-2) var(--space-6) 0;
     overflow-y: auto;
     --scroll-fade-bg: var(--surface-overlay);
     --scroll-fade-inset-x: var(--space-6);

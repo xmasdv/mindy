@@ -896,11 +896,11 @@ kbd {
   bottom: 0;
   left: 0;
   right: 0;
-  height: var(--scroll-fade-height, 28px);
+  height: var(--scroll-fade-height, 36px);
   margin-inline: calc(-1 * var(--scroll-fade-inset-x, 0px));
   pointer-events: none;
   z-index: 2;
-  background: linear-gradient(to bottom, transparent, var(--scroll-fade-bg, var(--surface-base)));
+  background: linear-gradient(to bottom, transparent 0%, var(--scroll-fade-bg, var(--surface-base)) 82%);
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease);
 }

@@ -599,7 +599,7 @@
     overflow-y: auto;
     outline: none;
     margin-bottom: var(--radius-pane, 0px);
-    padding: 0 0 var(--space-4);
+    padding: 0;
     scroll-padding-top: 28px;
     --scroll-fade-bg: var(--pane-list-bg);
   }

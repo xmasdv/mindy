@@ -1,3 +1,4 @@
+import { inflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
 
 interface ThemeCase {
@@ -493,9 +494,21 @@ test("Reply from /message window opens prefilled /compose window", async ({ page
 });
 
 test.describe("pane edges, minimum width layout, and dialog scroll", () => {
-  test("list at rest (no scrolling) reports overflow and paints the bottom fade overlay in light and aire", async ({ page }) => {
-    for (const themeName of ["light", "aire"] as const) {
-      const theme = THEMES.find((t) => t.name === themeName)!;
+  test("list at rest (no scrolling) reports overflow and paints the bottom fade overlay across all 6 themes", async ({ page }) => {
+    function sample1x1Rgb(png: Buffer): [number, number, number] {
+      let offset = 8;
+      const idats: Buffer[] = [];
+      while (offset < png.length) {
+        const len = png.readUInt32BE(offset);
+        const type = png.toString("ascii", offset + 4, offset + 8);
+        if (type === "IDAT") idats.push(png.subarray(offset + 8, offset + 8 + len));
+        offset += 12 + len;
+      }
+      const raw = inflateSync(Buffer.concat(idats));
+      return [raw[1], raw[2], raw[3]];
+    }
+
+    for (const theme of THEMES) {
       await page.setViewportSize({ width: 1280, height: 800 });
       await bootMindy(page, theme);
 
@@ -519,18 +532,45 @@ test.describe("pane edges, minimum width layout, and dialog scroll", () => {
       expect(parseFloat(afterStyle.height)).toBeGreaterThanOrEqual(24);
       expect(afterStyle.backgroundImage).toContain("linear-gradient");
 
-      const box = (await list.boundingBox())!;
-      const clip = { x: Math.round(box.x + 12), y: Math.round(box.y + box.height - 26), width: 240, height: 24 };
-      const withFade = await page.screenshot({ clip, animations: "disabled" });
+      // Prove pixels in the bottom 30px of .list actually differ with vs without ::after,
+      // and when an opaque avatar intersects the bottom zone, verify its sampled pixel fades toward the pane bg.
+      const lr = await list.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, bottom: r.bottom };
+      });
+      const stripClip = { x: Math.round(lr.left + 12), y: Math.round(lr.bottom - 30), width: 240, height: 28 };
+      const fadedStrip = await page.screenshot({ clip: stripClip, animations: "disabled" });
+
+      const probe = await list.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const avatars = [...el.querySelectorAll(".avatar")].map((a) => a.getBoundingClientRect());
+        const hit = avatars.find((a) => a.bottom > r.bottom - 34 && a.top < r.bottom - 2);
+        if (!hit) return null;
+        return { x: Math.round(hit.left + hit.width / 2), y: Math.round(Math.min(r.bottom - 3, hit.bottom - 4)) };
+      });
+      const fadedRgb = probe ? sample1x1Rgb(await page.screenshot({ clip: { x: probe.x, y: probe.y, width: 1, height: 1 }, animations: "disabled" })) : null;
+
       await page.evaluate(() => {
         const st = document.createElement("style");
         st.id = "pw-no-fade-probe";
         st.textContent = "[data-scroll-edge]::after { opacity: 0 !important; transition: none !important; }";
         document.head.appendChild(st);
       });
-      const withoutFade = await page.screenshot({ clip, animations: "disabled" });
+      const unfadedStrip = await page.screenshot({ clip: stripClip, animations: "disabled" });
+      const unfadedRgb = probe ? sample1x1Rgb(await page.screenshot({ clip: { x: probe.x, y: probe.y, width: 1, height: 1 }, animations: "disabled" })) : null;
       await page.evaluate(() => document.getElementById("pw-no-fade-probe")?.remove());
-      expect(withFade.equals(withoutFade)).toBe(false);
+
+      expect(fadedStrip.equals(unfadedStrip)).toBe(false);
+      if (fadedRgb && unfadedRgb) {
+        const diff =
+          Math.abs(fadedRgb[0] - unfadedRgb[0]) +
+          Math.abs(fadedRgb[1] - unfadedRgb[1]) +
+          Math.abs(fadedRgb[2] - unfadedRgb[2]);
+        expect(diff).toBeGreaterThan(20);
+        if (theme.scheme === "light") {
+          expect(fadedRgb[0] + fadedRgb[1] + fadedRgb[2]).toBeGreaterThan(unfadedRgb[0] + unfadedRgb[1] + unfadedRgb[2]);
+        }
+      }
     }
   });
 
