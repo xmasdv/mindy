@@ -56,7 +56,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `error.rs` | `AppError`, its typed causes and serialization to the UI |
 | `model.rs` | Shared serde types (camelCase) |
 | `state.rs` | In-memory state: accounts, cached IMAP sessions with periodic `NOOP` keepalive and idle-slot eviction, access tokens; `AppState::run`, the central operation timeout |
-| `imap.rs` | IMAP client: folders, lists, fetch, search, flags, move, delete, append, STATUS, `select_bound`, incremental sync into the header index, the sender-verified verdict at list time |
+| `imap/` | IMAP client: `connect.rs` (TLS, LOGIN/XOAUTH2), `capabilities.rs` (server capability registry and per-mailbox keyword support), `uidplus.rs` (APPENDUID and COPYUID parsing), `bound.rs` (`select_bound`), `folders.rs`, `listing.rs` (fetch, incremental sync into the header index, the sender-verified verdict at list time), `mutations.rs` (flags, move, delete, spam, Sent append), `search.rs`, `message.rs` |
 | `smtp.rs` | SMTP sending and message building (MIME tree: mixed, alternative, related) |
 | `compose.rs` | Outgoing helpers: HTML to plain text, `data:` images to `cid:` parts, attachment loading and the 25 MB limit |
 | `drafts.rs` | Server drafts: identity of a saved draft, replace-by-UID |
@@ -105,6 +105,8 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `lib/theme.svelte.ts`, `themes.ts`, `ui.svelte.ts`, `view.svelte.ts` | Theme registry and preference (light, dark, system, Brisa; `localStorage`), dialog open state, list density and pane position |
 | `lib/*.ts` (pure helpers) | Unit-tested helpers next to their `*.test.ts`: selection, list actions, folder actions, delete confirmation, attachment risk, link safety, special folders, autodiscovery, sender logos, accounts settings, identity selection, recipient suggestions, undo send, taskbar badge… |
 | `lib/components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `ComposerForm` (shared form used by `/compose`), `InlineComposer`, `RichTextEditor` (TipTap), `SettingsDialog` and one component per settings category, `AddAccountDialog`, `SpecialFoldersDialog`, `LinkWarningDialog`, `ConfirmDialog`, `Menu`, `ThemedSelect`, `Modal`, `TitleBar` (integrated window chrome: the main window has `decorations: false`; empty areas carry `data-tauri-drag-region`, double-click toggles maximize, and floating window controls sit top-right; inert in the browser preview) |
+
+**Capabilities and UIDPLUS.** `imap/capabilities.rs` defines the capability registry (`Capabilities`: MOVE, UIDPLUS, CONDSTORE, IDLE, SPECIAL-USE and the other checked extensions, read by `read_capabilities`) and `KeywordSupport`, which reads the keywords a selected mailbox accepts from its PERMANENTFLAGS. Capabilities belong to the connection; keyword support belongs to each SELECT or EXAMINE. The operations still issue their own CAPABILITY query: the registry is not yet kept on the session. `imap/uidplus.rs` reads the `APPENDUID` code (drafts, cross-account moves) and provides `uid_copy_tracked` and `uid_move_tracked`, which return the `COPYUID` mapping from source to destination UIDs. The move and copy paths do not call them yet. Each set expands up to `MAX_EXPANDED_UIDS`, and mismatched sizes give no mapping.
 
 ## Message identity and IPC contract
 
@@ -270,7 +272,7 @@ Any new content path must go through the sanitizer; the CSP alone cannot block r
 
 1. UI action calls a function in `api.ts`, which invokes a command.
 2. The command gets (or opens) the account's IMAP session from `state.rs`, using the credential from the keychain or a refreshed OAuth token.
-3. `imap.rs` performs the operation on the server; results map to `model.rs` types.
+3. `imap/` performs the operation on the server; results map to `model.rs` types.
 4. `get_message` runs HTML through `sanitize.rs` before returning, with remote images blocked unless approved for that call or the sender is trusted.
 5. The UI updates the store (`store.svelte.ts` and `src/lib/mail/*`); `MessageFrame` renders the sanitized HTML in a sandboxed iframe.
 
@@ -351,7 +353,7 @@ The composer registers send preparation before awaiting its draft save, then han
 
 ## Folder management
 
-`folder_management::prepare` validates against a fresh LIST (consistent single-character hierarchy delimiter, no control characters or wildcards `*`/`%`, no empty path segments) and refuses any path that is, or contains, `INBOX` or a mailbox the server flags with a special-use role (sent, drafts, trash, junk, archive, all). Roles come from LIST special-use attributes in `imap.rs`. Archive and junk actions in the UI move messages to the account's role folder via `move_messages`.
+`folder_management::prepare` validates against a fresh LIST (consistent single-character hierarchy delimiter, no control characters or wildcards `*`/`%`, no empty path segments) and refuses any path that is, or contains, `INBOX` or a mailbox the server flags with a special-use role (sent, drafts, trash, junk, archive, all). Roles come from LIST special-use attributes in `imap/folders.rs`. Archive and junk actions in the UI move messages to the account's role folder via `move_messages`.
 
 ## Updater trust
 

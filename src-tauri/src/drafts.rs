@@ -54,7 +54,7 @@ async fn append<S: Stream>(
     folder: &str,
     raw: &[u8],
 ) -> AppResult<Option<(u32, u32)>> {
-    append_message(
+    imap::append_message(
         session,
         folder,
         "\\Draft \\Seen",
@@ -63,110 +63,6 @@ async fn append<S: Stream>(
         "Server refused to store the draft",
     )
     .await
-}
-
-/// The manual APPEND exchange shared by drafts and cross-account moves.
-/// `flags` is the space-separated flag list (without parentheses), `date` an
-/// already formatted IMAP date-time (`dd-Mon-yyyy hh:mm:ss +zzzz`) and
-/// `refusal` the error prefix used when the server answers NO/BAD.
-pub(crate) async fn append_message<S: Stream>(
-    session: &mut Session<S>,
-    folder: &str,
-    flags: &str,
-    date: Option<&str>,
-    raw: &[u8],
-    refusal: &str,
-) -> AppResult<Option<(u32, u32)>> {
-    use async_imap::imap_proto::{Response, ResponseCode, Status, rfc4315::UidSetMember};
-    use tokio::io::AsyncWriteExt;
-
-    let date = date.map(|d| format!(" {}", quote(d))).unwrap_or_default();
-    let request = session
-        .run_command(format!(
-            "APPEND {} ({flags}){date} {{{}}}",
-            quote(folder),
-            raw.len()
-        ))
-        .await?;
-    // RFC 3501 allows untagged responses before the continuation request; they
-    // are skipped (this client keeps no state that depends on them). The literal
-    // is written only after `+`. Anything unexpected leaves the stream in an
-    // unknown state, so it is a Network error and state.rs drops the session.
-    loop {
-        let response = session
-            .read_response()
-            .await?
-            .ok_or_else(AppError::closed)?;
-        match response.parsed() {
-            Response::Continue(_) => break,
-            Response::Done {
-                tag,
-                status,
-                outcome,
-            } if tag == &request => {
-                if *status == Status::Ok {
-                    return Err(AppError::network(
-                        NetCause::Other,
-                        "server completed APPEND without asking for the message",
-                    ));
-                }
-                // NO/BAD: nothing was sent, the connection is still in sync.
-                let why = outcome.information.as_deref().unwrap_or("refused");
-                return Err(AppError::Imap(format!("{refusal}: {why}")));
-            }
-            Response::Done { .. } => {
-                return Err(AppError::network(
-                    NetCause::Other,
-                    "unexpected response from the server",
-                ));
-            }
-            Response::Data {
-                status: Status::Bye,
-                ..
-            } => return Err(AppError::closed()),
-            _ => {}
-        }
-    }
-    let stream = session.get_mut();
-    stream.write_all(raw).await?;
-    stream.write_all(b"\r\n").await?;
-    stream.flush().await?;
-    loop {
-        let response = session
-            .read_response()
-            .await?
-            .ok_or_else(AppError::closed)?;
-        match response.parsed() {
-            Response::Done {
-                tag,
-                status,
-                outcome,
-            } if tag == &request => {
-                if *status != Status::Ok {
-                    let why = outcome.information.as_deref().unwrap_or("refused");
-                    return Err(AppError::Imap(format!("{refusal}: {why}")));
-                }
-                return Ok(match &outcome.code {
-                    Some(ResponseCode::AppendUid(validity, uids)) => match uids.as_slice() {
-                        [UidSetMember::Uid(uid)] => Some((*validity, *uid)),
-                        _ => None,
-                    },
-                    _ => None,
-                });
-            }
-            Response::Done { .. } => {
-                return Err(AppError::network(
-                    NetCause::Other,
-                    "unexpected response from the server",
-                ));
-            }
-            Response::Data {
-                status: Status::Bye,
-                ..
-            } => return Err(AppError::closed()),
-            _ => {}
-        }
-    }
 }
 
 /// Appends a raw draft to the already resolved Drafts folder and returns the

@@ -4,6 +4,7 @@ use async_imap::Session;
 use async_imap::types::Flag;
 
 use super::bound::{Bound, bind, bind_for_removal, select_bound};
+use super::capabilities::KeywordSupport;
 use super::folders::{
     DeletePlan, delete_plan, ensure_source_not_contested, is_junk, list_folders_mapped,
     require_role,
@@ -278,15 +279,10 @@ pub enum SpamStep {
 /// Whether the selected mailbox lets clients set the `$Junk` / `$NotJunk`
 /// keywords: PERMANENTFLAGS lists them or `\*` (any new keyword).
 pub fn allows_junk_keywords(permanent: &[Flag<'_>]) -> JunkKeywords {
-    let wildcard = permanent.iter().any(|f| matches!(f, Flag::MayCreate));
-    let listed = |keyword: &str| {
-        permanent
-            .iter()
-            .any(|f| matches!(f, Flag::Custom(name) if name.eq_ignore_ascii_case(keyword)))
-    };
+    let keywords = KeywordSupport::from_permanent_flags(permanent);
     JunkKeywords {
-        junk: wildcard || listed("$Junk"),
-        not_junk: wildcard || listed("$NotJunk"),
+        junk: keywords.allows("$Junk"),
+        not_junk: keywords.allows("$NotJunk"),
     }
 }
 

@@ -10,6 +10,7 @@ use tokio_rustls::client::TlsStream;
 use crate::error::{AppError, AppResult};
 
 mod bound;
+mod capabilities;
 mod connect;
 mod folders;
 mod listing;
@@ -19,8 +20,10 @@ mod preview_fetch;
 mod search;
 #[cfg(test)]
 mod tests;
+mod uidplus;
 
 pub use bound::{Bound, bind_for_removal, select_bound, validity_matches};
+pub use capabilities::{Capabilities, KeywordSupport, read_capabilities};
 pub use connect::connect;
 pub use folders::{
     DeletePlan, apply_special_folders, assign_name_roles, by_role, can_empty, delete_plan,
@@ -43,6 +46,8 @@ pub use mutations::{
     set_flag, spam_plan, spam_target,
 };
 pub use search::{CriteriaHits, search, search_account, search_flag, search_uids};
+pub(crate) use uidplus::append_message;
+pub use uidplus::{CopyUid, uid_copy_tracked, uid_move_tracked};
 
 /// Transport stream accepted by every session-taking IMAP helper (real TLS or in-memory test duplex).
 pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug {}
