@@ -188,7 +188,43 @@ preview?: string,
  * organisation, stated by the account's authserv-id) and the folder is not
  * Junk. Settled once, when the listing is fetched, by `SenderCheck`.
  */
-senderVerified: boolean, };
+senderVerified: boolean, 
+/**
+ * Message-ID without angle brackets, read from the header block (absent when missing or unsafe).
+ */
+messageId?: string, 
+/**
+ * In-Reply-To, same rules as `message_id`.
+ */
+inReplyTo?: string, 
+/**
+ * References: the root and the last ten ids when there are more than ten.
+ */
+references?: Array<string>, 
+/**
+ * List-Id display value.
+ */
+listId?: string, 
+/**
+ * Raw List-Unsubscribe value, truncated to 1024 bytes.
+ */
+listUnsubscribe?: string, 
+/**
+ * True when List-Unsubscribe-Post is exactly `List-Unsubscribe=One-Click`.
+ */
+listUnsubscribeOneClick?: boolean, 
+/**
+ * Custom IMAP keywords and Gmail label names (system flags and labels excluded).
+ */
+keywords?: Array<string>, 
+/**
+ * Gmail thread id (X-GM-THRID); not read in 2.0.
+ */
+gmThreadId?: number, 
+/**
+ * The sender state settled when the listing was fetched (see `SenderState`).
+ */
+senderState?: SenderState, };
 export type UnifiedFailure = { accountId: string, 
 /**
  * English diagnostic for logs; the interface words `kind` and `detail`.
