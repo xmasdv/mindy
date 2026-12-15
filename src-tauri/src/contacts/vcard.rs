@@ -9,6 +9,7 @@
 use base64::Engine;
 use chrono::Utc;
 
+use super::decode;
 use super::model::{self, Contact, ContactSource, LabeledValue};
 use super::photo;
 use crate::error::{AppError, AppResult};
@@ -31,7 +32,8 @@ const LABEL_CHARS: usize = 32;
 const FOLD_OCTETS: usize = 75;
 const PHOTO_PREFIX: &str = "data:image/jpeg;base64,";
 /// TYPE values that describe the address rather than its label.
-const IGNORED_TYPES: [&str; 3] = ["pref", "internet", "voice"];
+/// Quoted-printable and base64 are 2.1 encodings, not labels.
+const IGNORED_TYPES: [&str; 5] = ["pref", "internet", "voice", "quoted-printable", "base64"];
 
 /// The vCard version to write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,7 +190,7 @@ impl Card {
             "TITLE" => keep(&mut self.title, line_value(value)),
             "NOTE" => self.notes.extend(text_value(value)),
             "UID" => keep(&mut self.uid, text_value(value)),
-            "EMAIL" => match text_value(value) {
+            "EMAIL" => match text_value(strip_ci(value.trim(), "mailto:")) {
                 Some(address) if model::valid_email(&address) => self.emails.push(LabeledValue {
                     label: label(&property),
                     value: address,
@@ -402,17 +404,24 @@ impl Property {
                 params.push((key.clone(), unquote(item).to_string()));
             }
         }
+        let value = if is_quoted_printable(&params) {
+            decode_quoted_printable(value, charset_of(&params))
+        } else {
+            value.to_string()
+        };
         Ok(Some(Self {
             name,
             params,
-            value: value.to_string(),
+            value,
         }))
     }
 
+    /// `ENCODING=B` or `BASE64` (3.0 and 2.1), or a bare 2.1 `BASE64`.
     fn is_base64(&self) -> bool {
-        self.params.iter().any(|(key, value)| {
-            key.as_str() == "ENCODING"
-                && (value.eq_ignore_ascii_case("b") || value.eq_ignore_ascii_case("base64"))
+        self.params.iter().any(|(key, value)| match key.as_str() {
+            "ENCODING" => value.eq_ignore_ascii_case("b") || value.eq_ignore_ascii_case("base64"),
+            "TYPE" => value.eq_ignore_ascii_case("base64"),
+            _ => false,
         })
     }
 
@@ -434,26 +443,121 @@ fn split_at_value_colon(line: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Joins physical lines into logical ones, capping each logical line.
+/// Joins physical lines into logical ones, capping each logical line. A
+/// space or tab continues a line. A quoted-printable line (2.1) that ends in
+/// `=` is a soft break: the next physical line continues it with no fold
+/// space, so it is taken as it is.
 fn unfold(text: &str) -> AppResult<Vec<String>> {
     let mut lines: Vec<String> = Vec::new();
+    let mut quoted = false;
+    let mut soft_break = false;
     for raw in text.split('\n') {
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
-        let folded = raw.strip_prefix(' ').or_else(|| raw.strip_prefix('\t'));
+        let folded = if soft_break {
+            Some(raw)
+        } else {
+            raw.strip_prefix(' ').or_else(|| raw.strip_prefix('\t'))
+        };
         match folded {
             Some(rest) if !lines.is_empty() => {
                 let last = lines.len() - 1;
                 append_capped(&mut lines[last], rest)?;
+                soft_break = quoted && take_soft_break(&mut lines[last]);
             }
             _ if raw.is_empty() => {}
             _ => {
                 let mut line = String::new();
                 append_capped(&mut line, raw)?;
+                quoted = is_quoted_printable_line(raw);
+                soft_break = quoted && take_soft_break(&mut line);
                 lines.push(line);
             }
         }
     }
     Ok(lines)
+}
+
+/// Removes the `=` that ends a quoted-printable physical line. True when it did.
+fn take_soft_break(line: &mut String) -> bool {
+    if line.ends_with('=') {
+        line.pop();
+        true
+    } else {
+        false
+    }
+}
+
+fn is_quoted_printable_line(line: &str) -> bool {
+    split_at_value_colon(line)
+        .is_some_and(|(head, _)| head.to_ascii_uppercase().contains("QUOTED-PRINTABLE"))
+}
+
+fn is_quoted_printable(params: &[(String, String)]) -> bool {
+    params.iter().any(|(key, value)| match key.as_str() {
+        // 2.1 also writes the bare `QUOTED-PRINTABLE`, which is stored as a TYPE.
+        "ENCODING" | "TYPE" => value.eq_ignore_ascii_case("QUOTED-PRINTABLE"),
+        _ => false,
+    })
+}
+
+fn charset_of(params: &[(String, String)]) -> Option<&str> {
+    params
+        .iter()
+        .find(|(key, _)| key.as_str() == "CHARSET")
+        .map(|(_, value)| value.as_str())
+}
+
+/// Decodes a quoted-printable value. Each `=XX` is one byte, and each run of
+/// escapes is decoded with `charset` (UTF-8 first, Windows-1252 otherwise).
+/// A `=` not followed by two hex digits, and a trailing `=`, stay as they are.
+/// The output is never longer than the input: an escape is three bytes and
+/// decodes to at most three, and other characters are copied unchanged.
+fn decode_quoted_printable(value: &str, charset: Option<&str>) -> String {
+    let bytes = value.as_bytes();
+    let mut out = String::with_capacity(value.len());
+    let mut run: Vec<u8> = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if let Some(byte) = escape_at(bytes, index) {
+            run.push(byte);
+            index += 3;
+            continue;
+        }
+        flush_run(&mut run, charset, &mut out);
+        let Some(next) = value.get(index..).and_then(|rest| rest.chars().next()) else {
+            break;
+        };
+        out.push(next);
+        index += next.len_utf8();
+    }
+    flush_run(&mut run, charset, &mut out);
+    out
+}
+
+/// The byte of an `=XX` escape that starts at `index`.
+fn escape_at(bytes: &[u8], index: usize) -> Option<u8> {
+    if bytes.get(index) != Some(&b'=') {
+        return None;
+    }
+    let high = hex_digit(*bytes.get(index + 1)?)?;
+    let low = hex_digit(*bytes.get(index + 2)?)?;
+    Some((high << 4) | low)
+}
+
+fn hex_digit(digit: u8) -> Option<u8> {
+    match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        b'A'..=b'F' => Some(digit - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn flush_run(run: &mut Vec<u8>, charset: Option<&str>, out: &mut String) {
+    if !run.is_empty() {
+        out.push_str(&decode::decode_declared(run.as_slice(), charset));
+        run.clear();
+    }
 }
 
 fn append_capped(line: &mut String, part: &str) -> AppResult<()> {
@@ -721,12 +825,17 @@ mod tests {
 
     /// A small JPEG data URI made by the photo module itself.
     fn jpeg_uri() -> String {
+        photo::prepare_contact_photo(&png_bytes()).unwrap()
+    }
+
+    /// A small PNG made in memory.
+    fn png_bytes() -> Vec<u8> {
         let mut png = Vec::new();
         let image = image::RgbaImage::from_pixel(40, 30, image::Rgba([12, 120, 200, 255]));
         image::DynamicImage::ImageRgba8(image)
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
-        photo::prepare_contact_photo(&png).unwrap()
+        png
     }
 
     fn one(text: &str) -> Candidate {
@@ -1071,6 +1180,128 @@ mod tests {
             "BEGIN:VCARD\nFN:\\\u{e9}\nEND:VCARD",
         ] {
             assert!(parse(t).is_ok(), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn quoted_printable_note_joins_soft_line_breaks() {
+        // The first two breaks are soft (`=` at the end); the value continues
+        // with no fold space, and the decoded `=C3=A9` is é.
+        let got = one(
+            "BEGIN:VCARD\r\nVERSION:2.1\r\nFN:Ana\r\nNOTE;ENCODING=QUOTED-PRINTABLE:Primera l=\r\ninea=\r\n y =C3=A9.\r\nEND:VCARD\r\n",
+        );
+        assert_eq!(got.contact.notes.as_deref(), Some("Primera linea y é."));
+    }
+
+    #[test]
+    fn quoted_printable_utf8_is_the_default_charset() {
+        let got = one(
+            "BEGIN:VCARD\r\nVERSION:2.1\r\nFN;QUOTED-PRINTABLE:Ana Mar=C3=ADa\r\nEND:VCARD\r\n",
+        );
+        assert_eq!(got.contact.display_name, "Ana María");
+    }
+
+    #[test]
+    fn quoted_printable_declared_charsets_use_windows_1252() {
+        let got = one(
+            "BEGIN:VCARD\r\nFN;CHARSET=ISO-8859-1;ENCODING=QUOTED-PRINTABLE:Jos=E9 Ni=F1o\r\nNOTE;CHARSET=windows-1252;ENCODING=QUOTED-PRINTABLE:Cuesta 5=80\r\nEND:VCARD\r\n",
+        );
+        assert_eq!(got.contact.display_name, "José Niño");
+        assert_eq!(got.contact.notes.as_deref(), Some("Cuesta 5€"));
+    }
+
+    #[test]
+    fn quoted_printable_without_charset_falls_back_to_windows_1252() {
+        let got = one("BEGIN:VCARD\r\nFN;ENCODING=QUOTED-PRINTABLE:Jos=E9\r\nEND:VCARD\r\n");
+        assert_eq!(got.contact.display_name, "José");
+    }
+
+    #[test]
+    fn bare_quoted_printable_and_base64_parameters_are_read() {
+        // 2.1 writes the encoding as a bare parameter: stored as TYPE.
+        let got = one(
+            "BEGIN:VCARD\r\nVERSION:2.1\r\nFN:Ana\r\nTEL;WORK;QUOTED-PRINTABLE:+34=20600\r\nEND:VCARD\r\n",
+        );
+        assert_eq!(got.contact.phones[0].value, "+34 600");
+        assert_eq!(got.contact.phones[0].label, "work");
+    }
+
+    #[test]
+    fn vcard21_base64_photo_with_bare_and_explicit_parameters() {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(png_bytes());
+        // 2.1 folds base64 at a fixed width, each continuation starts with a space.
+        let folded = encoded
+            .as_bytes()
+            .chunks(40)
+            .map(|chunk| std::str::from_utf8(chunk).unwrap())
+            .collect::<Vec<_>>()
+            .join("\r\n ");
+        let text = format!(
+            "BEGIN:VCARD\r\nVERSION:2.1\r\nFN:Ana\r\nPHOTO;JPEG;BASE64:{folded}\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:2.1\r\nFN:Bo\r\nPHOTO;ENCODING=BASE64;TYPE=PNG:{folded}\r\nEND:VCARD\r\n"
+        );
+        let parsed = parse(&text).unwrap();
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        assert_eq!(parsed.candidates.len(), 2);
+        for candidate in &parsed.candidates {
+            assert!(candidate.contact.has_photo);
+            assert!(
+                candidate
+                    .photo
+                    .as_deref()
+                    .is_some_and(|uri| uri.starts_with("data:image/jpeg;base64,"))
+            );
+        }
+    }
+
+    #[test]
+    fn mailto_prefix_is_stripped_from_email_values() {
+        let got = one(
+            "BEGIN:VCARD\r\nFN:Ana\r\nEMAIL;TYPE=work:mailto:ana@example.com\r\nEMAIL:MAILTO:bo@example.com\r\nEND:VCARD\r\n",
+        );
+        let emails: Vec<&str> = got
+            .contact
+            .emails
+            .iter()
+            .map(|e| e.value.as_str())
+            .collect();
+        assert_eq!(emails, ["ana@example.com", "bo@example.com"]);
+    }
+
+    #[test]
+    fn malformed_quoted_printable_never_panics() {
+        for text in [
+            "BEGIN:VCARD\r\nFN;ENCODING=QUOTED-PRINTABLE:=ZZ=\r\nEND:VCARD\r\n",
+            "BEGIN:VCARD\r\nFN;ENCODING=QUOTED-PRINTABLE:trailing=\r\nEND:VCARD\r\n",
+            "BEGIN:VCARD\r\nFN;ENCODING=QUOTED-PRINTABLE:=\r\nEND:VCARD\r\n",
+            "BEGIN:VCARD\r\nFN;ENCODING=QUOTED-PRINTABLE:=4\r\nEND:VCARD\r\n",
+            "BEGIN:VCARD\r\nFN;ENCODING=QUOTED-PRINTABLE:=é=\r\nEND:VCARD\r\n",
+            "BEGIN:VCARD\r\nFN;ENCODING=QUOTED-PRINTABLE:=C3\r\nEND:VCARD\r\n",
+            "BEGIN:VCARD\r\nFN;ENCODING=QUOTED-PRINTABLE:=\r\n",
+        ] {
+            assert!(parse(text).is_ok(), "{text:?}");
+        }
+        assert_eq!(decode_quoted_printable("=ZZ=", None), "=ZZ=");
+        assert_eq!(decode_quoted_printable("=4", None), "=4");
+        assert_eq!(decode_quoted_printable("=", None), "=");
+        assert_eq!(decode_quoted_printable("=é", None), "=é");
+        assert_eq!(decode_quoted_printable("=C3", None), "Ã");
+    }
+
+    #[test]
+    fn quoted_printable_output_is_never_longer_than_its_input() {
+        for value in [
+            "=C3=A9",
+            "=80=93=94",
+            "=E9=E9=E9",
+            "é=E9 =C3",
+            "=FF=FE=00=80",
+            "=C3=",
+            "=",
+        ] {
+            let out = decode_quoted_printable(value, None);
+            assert!(out.len() <= value.len(), "{value:?} -> {out:?}");
+            let latin = decode_quoted_printable(value, Some("ISO-8859-1"));
+            assert!(latin.len() <= value.len(), "{value:?} -> {latin:?}");
         }
     }
 }

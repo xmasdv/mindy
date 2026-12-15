@@ -353,7 +353,8 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 - A book that does not open is `AppError::Unreadable` (kind `storage`, detail `unreadable`). Every write refuses while it is unreadable; only `ContactStore::erase_all` removes it, on explicit user request.
 - Every mutation is one locked read-modify-write; a failed change writes nothing. A save prepares its photo before the lock, and touches the photo file only after the book is written.
 - Ids are canonical lowercase UUIDs (safe as file names). Notes keep line breaks; every other field is single-line.
-- `contacts/vcard.rs` reads and writes vCard 3.0 and 4.0 without storing anything: unfolding, quoted parameters, escapes and inline photos are read; remote PHOTO URLs are ignored; input caps refuse oversized files with `TooLarge`; output is CRLF, folded at 75 octets, with `\`, `,`, `;` and newlines escaped.
+- `contacts/decode.rs` (2.0 #230) reads an import file under the 20 MB cap, checking the size from metadata before reading, and decodes it from a BOM (UTF-8, UTF-16 LE or BE), strict UTF-8, or Windows-1252, reporting which one was used.
+- `contacts/vcard.rs` reads and writes vCard 2.1, 3.0 and 4.0 (2.1 quoted-printable and bare parameters included) without storing anything: unfolding, quoted parameters, escapes and inline photos are read; remote PHOTO URLs are ignored; input caps refuse oversized files with `TooLarge`; output is CRLF, folded at 75 octets, with `\`, `,`, `;` and newlines escaped.
 
 ## State and session model
 
