@@ -9,6 +9,7 @@
   import SectionHeader from "./settings/SectionHeader.svelte";
   import { mail } from "#lib/store.svelte";
   import { toasts } from "#lib/toast.svelte";
+  import { ui } from "#lib/ui.svelte";
   import type { Account, Security } from "#lib/types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
@@ -221,7 +222,7 @@
     {#if error}<div class="alert" role="alert">{error}</div>{/if}
     <SectionHeader title={t("accounts.yourAccounts")}>
       {#snippet actions()}
-        <button class="btn quiet" type="button" onclick={() => mail.ui.openAddAccount()}><Icon name="plus" size={14} /> {t("common.addAccount")}</button>
+        <button class="btn quiet" type="button" onclick={() => { ui.settingsOpen = false; mail.ui.openAddAccount({ returnToSettings: true }); }}><Icon name="plus" size={14} /> {t("common.addAccount")}</button>
       {/snippet}
     </SectionHeader>
     {#if mail.accounts.items.length}

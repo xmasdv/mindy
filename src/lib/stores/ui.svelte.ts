@@ -26,6 +26,7 @@ export interface SpecialDialog {
 
 export class UiStore {
   addAccountOpen = $state(false);
+  addAccountReturnToSettings = $state(false);
   /** The list cursor was last moved from the keyboard: its focus ring shows until the pointer is used. */
   keyboardCursor = $state(false);
   /** Closed when any of its rows leaves the list. */
@@ -44,12 +45,16 @@ export class UiStore {
     return this.gesture !== null;
   }
 
-  openAddAccount() {
+  openAddAccount(options?: { returnToSettings?: boolean }) {
+    this.addAccountReturnToSettings = options?.returnToSettings ?? false;
     this.addAccountOpen = true;
   }
 
   closeAddAccount() {
     this.addAccountOpen = false;
+    const shouldReturn = this.addAccountReturnToSettings;
+    this.addAccountReturnToSettings = false;
+    return shouldReturn;
   }
 
   /** Closes the row menu and the delete prompt when any row they act on is no longer in the list. */
