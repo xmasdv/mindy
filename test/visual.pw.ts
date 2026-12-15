@@ -370,6 +370,8 @@ test("compose via Ctrl+N, Compose while inline reply is open, and inline pop-out
   const body = composePage.getByRole("textbox", { name: "Message body" });
   await expect(body).toBeVisible();
 
+  // Wait for ComposeController.handleEditorReady's initial rAF focus to settle on To before moving focus to Subject.
+  await expect(composePage.getByLabel("To")).toBeFocused();
   await subject.focus();
   await composePage.keyboard.press("Tab");
   await expect(body).toBeFocused();
