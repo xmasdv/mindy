@@ -9,7 +9,8 @@
   import { moveGroups } from "#lib/move-targets";
   import { mail } from "#lib/store.svelte";
   import { theme } from "#lib/theme.svelte";
-  import { userMessage } from "#lib/errors";
+  import { errorDetail, userMessage } from "#lib/errors";
+  import { showsSignInAgain } from "#lib/accounts-settings";
   import { t } from "#lib/i18n";
   import { isActionable, rowAccountId, rowRef } from "#lib/mail/rows";
   import { openMessageInWindow, connectMessageWindows } from "#lib/message-windows";
@@ -68,9 +69,44 @@
     searchInput?.focus();
   }
 
+  /** Accounts whose sign-in was rejected, read when the list shows an error. */
+  let paused = $state<string[]>([]);
+  let reauthing = $state<string | null>(null);
+
+  $effect(() => {
+    if (!mail.list.listError && !mail.list.unifiedFailures.length) return;
+    void api.authPausedAccounts().then((ids) => (paused = ids)).catch(() => (paused = []));
+  });
+
+  /** An OAuth account with a rejected sign-in: the banner signs it in again instead of retrying it. */
+  function renewable(id: string): boolean {
+    const account = mail.accounts.find(id);
+    return !!account && showsSignInAgain(account, paused);
+  }
+
+  const renewId = $derived.by(() => {
+    const ids = mail.list.unified ? mail.list.unifiedFailures.map((f) => f.accountId) : mail.list.current ? [mail.list.current.accountId] : [];
+    return ids.find(renewable) ?? null;
+  });
+
+  async function signInAgain(accountId: string) {
+    reauthing = accountId;
+    try {
+      await api.reauthAccount(accountId);
+      paused = paused.filter((id) => id !== accountId);
+      toasts.success(t("accounts.signedInAgain"));
+    } catch (e) {
+      // Cancelling is the user's own choice, so it is not reported as a failure.
+      if (errorDetail(e) !== "cancelled") toasts.error(userMessage(e));
+    } finally {
+      reauthing = null;
+    }
+    await mail.refresh();
+  }
+
   async function retryList() {
     if (mail.list.unified) {
-      const authIds = mail.list.unifiedFailures.filter((f) => f.kind === "auth").map((f) => f.accountId);
+      const authIds = mail.list.unifiedFailures.filter((f) => f.kind === "auth" && !renewable(f.accountId)).map((f) => f.accountId);
       await Promise.allSettled(authIds.map((id) => api.retryAccount(id)));
     } else if (mail.list.current) {
       await api.retryAccount(mail.list.current.accountId).catch(() => {});
@@ -385,6 +421,19 @@
   }
 </script>
 
+{#snippet recovery()}
+  {#if renewId}
+    {#if reauthing}
+      <span class="spinner" aria-hidden="true"></span>
+      <button class="btn quiet" type="button" onclick={() => void api.cancelSignIn().catch(() => {})}>{t("common.cancel")}</button>
+    {:else}
+      <button class="btn" type="button" onclick={() => { if (renewId) void signInAgain(renewId); }}>{t("accounts.signInAgain")}</button>
+    {/if}
+  {:else}
+    <button class="btn" type="button" onclick={() => void retryList()}>{t("messageList.error.retry")}</button>
+  {/if}
+{/snippet}
+
 <svelte:window onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerCancel} onblur={() => { releaseCapture(); badge = null; mail.cancelPointerMove(); }} onkeydowncapture={onWindowKeydown} />
 
 {#if badge && mail.ui.dragRows.length}
@@ -432,7 +481,7 @@
         <Icon name="alert" size={22} />
         <p class="state-title">{t("messageList.error.title")}</p>
         <p class="state-detail">{mail.list.listError}</p>
-        <button class="btn" type="button" onclick={() => void retryList()}>{t("messageList.error.retry")}</button>
+        {@render recovery()}
       </div>
     {:else if !mail.list.current && !mail.list.unified}
       <div class="state"><p class="state-detail">{t("messageList.state.selectFolder")}</p></div>
@@ -442,7 +491,7 @@
           <Icon name="alert" size={22} />
           <p class="state-title">{t("messageList.error.title")}</p>
           <p class="state-detail">{mail.list.unifiedFailures.map((f) => `${mail.accounts.find(f.accountId)?.email || f.accountId}: ${userMessage(f)}`).join(" · ")}</p>
-          <button class="btn" type="button" onclick={() => void retryList()}>{t("messageList.error.retry")}</button>
+          {@render recovery()}
         </div>
       {:else}
         <div class="state">

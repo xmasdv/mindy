@@ -115,6 +115,21 @@ pub mod not_found {
     pub const IDENTITY: &str = "identity";
 }
 
+/// Detail codes of an `auth` error that comes from a sign-in (`AUTH_MESSAGES` in
+/// `src/lib/errors.ts`, which a test keeps in step with this list).
+pub mod sign_in {
+    /// The refresh token was revoked or expired: sign in again.
+    pub const EXPIRED: &str = "expired";
+    /// The user closed the sign-in or pressed Cancel.
+    pub const CANCELLED: &str = "cancelled";
+    /// The user (or Google's policy) refused the consent screen.
+    pub const ACCESS_DENIED: &str = "access_denied";
+    /// The granted permissions lack Gmail access, so Mindy cannot work.
+    pub const MISSING_SCOPE: &str = "missing_scope";
+    /// Re-authentication signed in with another account than the one re-authenticated.
+    pub const ACCOUNT_MISMATCH: &str = "account_mismatch";
+}
+
 /// Detail codes that qualify a [`Cause`](super::Cause) beyond its kind.
 pub mod detail {
     /// The step was never tried because an earlier one stopped the batch.
@@ -252,6 +267,9 @@ pub enum AppError {
     AccountNotFound,
     #[error("Sign-in failed: {0}")]
     Auth(String),
+    /// An `auth` error with a [`sign_in`] code the interface words.
+    #[error("Sign-in failed: {message}")]
+    SignIn { code: &'static str, message: String },
     /// The IMAP server refused a command (NO or BAD). The connection is fine.
     #[error("Mail server error: {0}")]
     Imap(String),
@@ -317,6 +335,19 @@ impl AppError {
         }
     }
 
+    /// A sign-in error with one of the [`sign_in`] codes.
+    pub fn sign_in(code: &'static str, message: impl Into<String>) -> Self {
+        AppError::SignIn {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// Whether the error is an `auth` error: rejected or missing credentials, which pause the account.
+    pub fn is_auth(&self) -> bool {
+        self.kind() == ErrorKind::Auth
+    }
+
     /// A failed connection with its typed cause.
     pub fn network(cause: NetCause, message: impl Into<String>) -> Self {
         AppError::Network(NetError {
@@ -335,7 +366,7 @@ impl AppError {
         match self {
             AppError::Invalid(_) | AppError::Rejected { .. } => ErrorKind::Invalid,
             AppError::AccountNotFound | AppError::NotFound(_) => ErrorKind::NotFound,
-            AppError::Auth(_) => ErrorKind::Auth,
+            AppError::Auth(_) | AppError::SignIn { .. } => ErrorKind::Auth,
             AppError::Imap(_)
             | AppError::Smtp(_)
             | AppError::Refused(_)
@@ -357,7 +388,9 @@ impl AppError {
     /// (role, host, file name), never a sentence.
     pub fn detail(&self) -> Option<String> {
         match self {
-            AppError::Rejected { code, .. } => Some((*code).to_string()),
+            AppError::Rejected { code, .. } | AppError::SignIn { code, .. } => {
+                Some((*code).to_string())
+            }
             AppError::Network(net) => Some(net.cause.code().to_string()),
             AppError::Unsupported(capability) => Some(capability.code().to_string()),
             AppError::SpecialFolderMissing(role) => Some(role.code().to_string()),
@@ -586,5 +619,16 @@ mod tests {
                 .as_deref(),
             Some("not_attempted")
         );
+    }
+
+    #[test]
+    fn sign_in_errors_are_auth_with_their_code_and_message() {
+        let err = AppError::sign_in(sign_in::EXPIRED, "Google sign-in expired");
+        assert_eq!(err.kind(), ErrorKind::Auth);
+        assert!(err.is_auth());
+        assert_eq!(err.detail().as_deref(), Some("expired"));
+        assert_eq!(err.to_string(), "Sign-in failed: Google sign-in expired");
+        assert!(AppError::Auth("x".into()).is_auth());
+        assert!(!AppError::Timeout.is_auth());
     }
 }

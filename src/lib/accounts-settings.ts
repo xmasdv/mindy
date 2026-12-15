@@ -19,6 +19,10 @@ export interface AccountEditForm {
 export const isOAuth = (account: Pick<Account, "auth">): boolean =>
   account.auth === "google-oauth" || account.auth === "microsoft-oauth";
 
+/** "Sign in again" is offered only for a paused OAuth account: its rejected sign-in is renewed, not retried. */
+export const showsSignInAgain = (account: Pick<Account, "id" | "auth">, paused: readonly string[]): boolean =>
+  isOAuth(account) && paused.includes(account.id);
+
 export function formFromAccount(account: Account): AccountEditForm {
   return {
     id: account.id,

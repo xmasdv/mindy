@@ -5,7 +5,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use super::{GMAIL_IMAP_HOST, MICROSOFT_IMAP_HOST, MICROSOFT_SMTP_HOST};
 use crate::cache::CacheStore;
-use crate::error::{AppError, AppResult, invalid};
+use crate::error::{AppError, AppResult, invalid, sign_in};
 use crate::identities::IdentityStore;
 use crate::imap::Credential;
 use crate::logging::Stage;
@@ -86,6 +86,13 @@ pub async fn add_password_account(
     Ok(account)
 }
 
+/// Opens a sign-in's consent URL in the user's default browser.
+fn open_consent(app: &AppHandle, url: &str) -> AppResult<()> {
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| AppError::rejected(invalid::BROWSER_OPEN, "Could not open the browser"))
+}
+
 #[tauri::command]
 pub async fn add_google_account(
     app: AppHandle,
@@ -98,12 +105,10 @@ pub async fn add_google_account(
         .as_deref()
         .map(str::trim)
         .filter(|h| !h.is_empty());
-    let signed_in = oauth::sign_in(&client, hint, |url| {
-        app.opener()
-            .open_url(url, None::<&str>)
-            .map_err(|_| AppError::rejected(invalid::BROWSER_OPEN, "Could not open the browser"))
-    })
-    .await?;
+    let mut cancel = state.begin_sign_in();
+    let signed_in =
+        oauth::sign_in(&client, hint, &mut cancel, |url| open_consent(&app, url)).await?;
+    ensure_not_cancelled(&cancel)?;
 
     let account = Account {
         id: uuid::Uuid::new_v4().to_string(),
@@ -158,12 +163,10 @@ pub async fn add_microsoft_account(
         .as_deref()
         .map(str::trim)
         .filter(|h| !h.is_empty());
-    let signed_in = oauth::sign_in_microsoft(&client, hint, |url| {
-        app.opener()
-            .open_url(url, None::<&str>)
-            .map_err(|_| AppError::rejected(invalid::BROWSER_OPEN, "Could not open the browser"))
-    })
-    .await?;
+    let mut cancel = state.begin_sign_in();
+    let signed_in =
+        oauth::sign_in_microsoft(&client, hint, &mut cancel, |url| open_consent(&app, url)).await?;
+    ensure_not_cancelled(&cancel)?;
 
     let account = Account {
         id: uuid::Uuid::new_v4().to_string(),
@@ -204,6 +207,99 @@ pub async fn add_microsoft_account(
     state.cache_session(&account.id, session).await;
     watchers.start(&app, &account.id);
     Ok(account)
+}
+
+/// Signs an OAuth account in again (Google or Microsoft), with its own address
+/// as the hint. The new sign-in must be that same account; its refresh token
+/// replaces the stored one. Settings, rules, signatures, identities and the local
+/// index are kept, and the watcher restarts.
+#[tauri::command]
+pub async fn reauth_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    watchers: State<'_, Watchers>,
+    account_id: String,
+) -> AppResult<()> {
+    let account = state.account(&account_id).await?;
+    let mut cancel = state.begin_sign_in();
+    let open = |url: &str| open_consent(&app, url);
+    let (email, refresh_token, access) = match account.auth {
+        AuthMethod::GoogleOauth => {
+            let client = GoogleClient::from_env()?;
+            let signed =
+                oauth::sign_in(&client, Some(account.email.as_str()), &mut cancel, open).await?;
+            (signed.email, signed.refresh_token, signed.access)
+        }
+        AuthMethod::MicrosoftOauth => {
+            let client = MicrosoftClient::from_env()?;
+            let signed =
+                oauth::sign_in_microsoft(&client, Some(account.email.as_str()), &mut cancel, open)
+                    .await?;
+            (signed.email, signed.refresh_token, signed.access)
+        }
+        AuthMethod::Password => {
+            return Err(AppError::Invalid(
+                "this account does not sign in with OAuth".into(),
+            ));
+        }
+    };
+    check_same_account(&account.email, &email)?;
+    // The pause would refuse the check below, and the new token is what it tests.
+    state.clear_auth_paused(&account.id);
+    let session = state
+        .connect_with(&account, &Credential::Bearer(access.token.clone()))
+        .await?;
+    ensure_not_cancelled(&cancel)?;
+    state
+        .replace_refresh_token(&account.id, &refresh_token)
+        .await?;
+    state.cache_token(&account.id, access).await;
+    state.cache_session(&account.id, session).await;
+    watchers.start(&app, &account.id);
+    Ok(())
+}
+
+/// A sign-in cancelled (or replaced by a newer one) after the browser step
+/// must not add the account or replace its token.
+fn ensure_not_cancelled(cancel: &tokio::sync::watch::Receiver<bool>) -> AppResult<()> {
+    if *cancel.borrow() || cancel.has_changed().is_err() {
+        return Err(AppError::sign_in(
+            sign_in::CANCELLED,
+            "the sign-in was cancelled",
+        ));
+    }
+    Ok(())
+}
+
+/// The re-authenticated address must be the account's own, ignoring case.
+fn check_same_account(expected: &str, signed_in: &str) -> AppResult<()> {
+    if expected.trim().eq_ignore_ascii_case(signed_in.trim()) {
+        Ok(())
+    } else {
+        Err(AppError::sign_in(
+            sign_in::ACCOUNT_MISMATCH,
+            "signed in with another account",
+        ))
+    }
+}
+
+/// Ends the sign-in in progress (adding an account or signing in again), if any.
+#[tauri::command]
+pub fn cancel_sign_in(state: State<'_, AppState>) {
+    state.cancel_sign_in();
+}
+
+/// The ids of the accounts whose credentials were rejected and that wait for a
+/// new sign-in or a retry.
+#[tauri::command]
+pub async fn auth_paused_accounts(state: State<'_, AppState>) -> AppResult<Vec<String>> {
+    Ok(state
+        .accounts()
+        .await
+        .into_iter()
+        .filter(|account| state.is_auth_paused(&account.id))
+        .map(|account| account.id)
+        .collect())
 }
 
 /// Chooses how often an account looks for new mail (`None` = automatic,
@@ -304,4 +400,31 @@ pub async fn remove_account(
         crate::logging::log_error(&account_id, Stage::RemoveAccount, &e);
         AppError::Storage(format!("The account was removed, but {e}"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signing_in_again_needs_the_same_address_in_any_case() {
+        assert!(check_same_account("Ana@Gmail.com", "ana@gmail.com").is_ok());
+        let err = check_same_account("ana@gmail.com", "bea@gmail.com").unwrap_err();
+        assert_eq!(err.detail().as_deref(), Some("account_mismatch"));
+        assert!(err.to_string().contains("another account"));
+    }
+
+    #[test]
+    fn a_cancelled_or_replaced_sign_in_stores_nothing() {
+        let (live, receiver) = tokio::sync::watch::channel(false);
+        assert!(ensure_not_cancelled(&receiver).is_ok());
+        live.send(true).unwrap();
+        let err = ensure_not_cancelled(&receiver).unwrap_err();
+        assert_eq!(err.detail().as_deref(), Some(sign_in::CANCELLED));
+        // A newer sign-in replaces (drops) the sender of this one.
+        let (replaced, receiver) = tokio::sync::watch::channel(false);
+        drop(replaced);
+        let err = ensure_not_cancelled(&receiver).unwrap_err();
+        assert_eq!(err.detail().as_deref(), Some(sign_in::CANCELLED));
+    }
 }

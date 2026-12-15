@@ -592,7 +592,7 @@ async fn wait_after_error(
     cancel: &mut watch::Receiver<bool>,
     wake: &mut watch::Receiver<u64>,
 ) -> bool {
-    if matches!(error, AppError::Auth(_)) {
+    if error.is_auth() {
         wake.borrow_and_update();
         return tokio::select! {
             _ = woken(wake) => true,
@@ -801,7 +801,7 @@ async fn run(
             Err(e) => {
                 // A closed idle connection is routine: reconnect quietly and
                 // only speak up when it keeps happening or cannot recover.
-                let is_auth = matches!(e, AppError::Auth(_));
+                let is_auth = e.is_auth();
                 let e_wait = e.retry_after();
                 let quiet = !is_auth && learner.take_dropped();
                 let text = e.to_string();
