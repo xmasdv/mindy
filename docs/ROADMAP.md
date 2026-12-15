@@ -29,7 +29,6 @@ Implemented and documented in the [user guide](USER_GUIDE.md):
 
 - **Live-server testing** against Gmail, Fastmail, iCloud, Outlook IMAP and self-hosted servers (Dovecot, Cyrus) and fixes for protocol edge cases. Community help with unusual servers is especially valuable.
 - **Signed releases:** Windows Authenticode signing so SmartScreen stops warning (see [RELEASING.md](RELEASING.md)).
-- **Google OAuth verification** to lift the 100-test-user and 7-day refresh-token limits.
 - **macOS and Linux builds** in CI and official bundles (today they can be built from source but the repository only configures the Windows NSIS target and CI runs on Windows).
 - Independent external review of the security-sensitive modules.
 - **AMSI pre-scan** of saved attachments (1.0 hands files to the Windows Attachment Manager; the AMSI pre-scan was deferred).
@@ -38,18 +37,21 @@ Implemented and documented in the [user guide](USER_GUIDE.md):
 
 - **Google verification** of Sign in with Google (submitted December 2026). Sign in again, Cancel and clear sign-in errors shipped in 1.3.2.
 - **Google Calendar** (view and respond to invitations, basic agenda) via Google OAuth.
-- **Google Contacts**, including **contact photos**, feeding recipient suggestions and sender avatars. Contacts would be fetched on demand and held in memory, consistent with the always-online model.
+- **Contacts first (2.0, plan [#236](https://github.com/xmasdv/mindy/issues/236)):** the owner moved contacts ahead of the other 2.0 work.
+  1. **Address book** ([#229](https://github.com/xmasdv/mindy/issues/229)): saved contacts and groups, stored locally, encrypted with a key in the OS credential store, erasable and exportable to vCard; recipient suggestions (address book first, then recent addresses); a contact card from the sender avatar; contact photos.
+  2. **Import** ([#230](https://github.com/xmasdv/mindy/issues/230)): vCard, CSV from Google, Outlook and Thunderbird, Thunderbird profiles, and addresses collected from Sent.
+  3. **Online contacts** ([#231](https://github.com/xmasdv/mindy/issues/231)): Google Contacts, Microsoft contacts and CardDAV (iCloud, Fastmail, Nextcloud), read-only at first. Google Contacts waits for the current Google verification, because it adds a new permission that Google reviews again.
 - **Microsoft OAuth** (Outlook, Microsoft 365).
 - Richer unified views (other folders) and conversation threading, subject to design review.
 
-All Google Calendar and Contacts work depends on a Google Cloud OAuth client and verification for sensitive scopes. See [Gmail testing-mode limits in PRODUCT.md](PRODUCT.md#known-limits).
+Google Calendar and Google Contacts need new Google permissions, each reviewed by Google (see [PRODUCT.md](PRODUCT.md#known-limits)).
 
 ## Phase 4: Later
 
 - Keyboard-first command palette.
 - Additional UI languages (requires a catalog design change, see [TRANSLATING.md](TRANSLATING.md#adding-a-new-language)).
 - Offline reading of message bodies, **only** with an explicit privacy design and opt-in.
-- CalDAV/CardDAV for non-Google calendars and contacts, if there is demand.
+- CalDAV for non-Google calendars, if there is demand.
 
 ## Not planned
 
