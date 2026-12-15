@@ -28,6 +28,7 @@ const FIELD_CHARS: usize = 254;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Contact {
     /// Mindy id (a UUID). Photos and groups refer to it.
     pub id: String,
@@ -54,18 +55,20 @@ pub struct Contact {
     pub etag: Option<String>,
     /// True for online sources until write-back (#231).
     pub read_only: bool,
+    #[cfg_attr(test, ts(type = "string"))]
     pub updated: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum ContactSource {
     Local,
-    /// `format` is "vcard" or a later importer's name (#230).
+    // `format` is "vcard" or a later importer's name (#230).
     Imported {
         format: String,
     },
-    /// The source record lives in its own file (#231).
+    // The source record lives in its own file (#231).
     Online {
         #[serde(rename = "sourceId")]
         source_id: String,
@@ -73,6 +76,7 @@ pub enum ContactSource {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct LabeledValue {
     /// For example "work"; at most 32 characters.
     pub label: String,
@@ -80,6 +84,7 @@ pub struct LabeledValue {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Group {
     pub id: String,
     pub name: String,
@@ -89,8 +94,10 @@ pub struct Group {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Frequency {
     pub sent: u32,
+    #[cfg_attr(test, ts(type = "string"))]
     pub last: DateTime<Utc>,
 }
 

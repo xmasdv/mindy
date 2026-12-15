@@ -1,0 +1,385 @@
+//! The address book (2.0 #229): contacts, groups, photos, recipient counts,
+//! settings, vCard export and erase. Contacts are named by their Mindy id; no
+//! command names a message, and no command sends mail. Photos are never sent
+//! back in a list: `get_contact_photo` returns one on demand.
+
+use std::collections::BTreeMap;
+
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::contacts::export;
+use crate::contacts::model::{Contact, Frequency, Group, MAX_CONTACTS};
+use crate::contacts::photo::PHOTO_INPUT_BYTES;
+use crate::contacts::settings::{ContactSettings, SettingsStore};
+use crate::contacts::store::{ContactStore, PhotoChange};
+use crate::contacts::vcard::Version;
+use crate::error::{AppError, AppResult};
+
+/// The whole book, without photo bytes. `hasPhoto` says which contacts have one.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct AddressBook {
+    pub contacts: Vec<Contact>,
+    pub groups: Vec<Group>,
+    #[cfg_attr(test, ts(type = "Record<string, Frequency>"))]
+    pub frequency: BTreeMap<String, Frequency>,
+}
+
+/// What `save_contact` does with the photo. Omitted means keep.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum PhotoInput {
+    Keep,
+    Remove,
+    Upload {
+        #[serde(rename = "dataBase64")]
+        data_base64: String,
+    },
+}
+
+/// The vCard versions the export writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum VcardVersion {
+    #[serde(rename = "3.0")]
+    V30,
+    #[serde(rename = "4.0")]
+    V40,
+}
+
+impl From<VcardVersion> for Version {
+    fn from(version: VcardVersion) -> Self {
+        match version {
+            VcardVersion::V30 => Version::V30,
+            VcardVersion::V40 => Version::V40,
+        }
+    }
+}
+
+/// The result of an export that was saved.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct VcardExported {
+    pub written: u32,
+}
+
+#[tauri::command]
+pub async fn load_address_book(book: State<'_, ContactStore>) -> AppResult<AddressBook> {
+    let book = book.load()?;
+    Ok(AddressBook {
+        contacts: book.contacts,
+        groups: book.groups,
+        frequency: book.frequency,
+    })
+}
+
+/// Adds or replaces a contact. The photo is checked before anything is written.
+#[tauri::command]
+pub async fn save_contact(
+    book: State<'_, ContactStore>,
+    contact: Contact,
+    photo: Option<PhotoInput>,
+) -> AppResult<Contact> {
+    book.save_contact(contact, photo_change(photo)?)
+}
+
+#[tauri::command]
+pub async fn delete_contacts(book: State<'_, ContactStore>, ids: Vec<String>) -> AppResult<()> {
+    if ids.len() > MAX_CONTACTS {
+        return Err(AppError::TooLarge("too many contacts".into()));
+    }
+    book.delete_contacts(&ids)
+}
+
+#[tauri::command]
+pub async fn save_group(book: State<'_, ContactStore>, group: Group) -> AppResult<Group> {
+    book.save_group(group)
+}
+
+#[tauri::command]
+pub async fn delete_group(book: State<'_, ContactStore>, id: String) -> AppResult<()> {
+    book.delete_group(&id)
+}
+
+/// The photo as a `data:` URI, for display only; `null` when there is none.
+#[tauri::command]
+pub async fn get_contact_photo(
+    book: State<'_, ContactStore>,
+    id: String,
+) -> AppResult<Option<String>> {
+    book.photo(&id)
+}
+
+/// Counts one sent message's addresses while counting is on. Not called by the
+/// send path until the sending slice of #229 wires it in.
+#[tauri::command]
+pub async fn record_sent(
+    book: State<'_, ContactStore>,
+    store: State<'_, SettingsStore>,
+    addresses: Vec<String>,
+) -> AppResult<()> {
+    count_sent(&book, &store, &addresses)
+}
+
+/// Counts only while the setting is on: switching it off stops counting.
+fn count_sent(book: &ContactStore, store: &SettingsStore, addresses: &[String]) -> AppResult<()> {
+    if !store.read()?.count_recipients {
+        return Ok(());
+    }
+    book.record_sent(addresses)
+}
+
+#[tauri::command]
+pub async fn get_contact_settings(store: State<'_, SettingsStore>) -> AppResult<ContactSettings> {
+    store.read()
+}
+
+#[tauri::command]
+pub async fn set_contact_settings(
+    book: State<'_, ContactStore>,
+    store: State<'_, SettingsStore>,
+    settings: ContactSettings,
+) -> AppResult<()> {
+    apply_settings(&book, &store, settings)
+}
+
+/// Saves the settings. Switching the recipient count off clears the counts
+/// first, so a failed clear leaves the setting as it was.
+fn apply_settings(
+    book: &ContactStore,
+    store: &SettingsStore,
+    next: ContactSettings,
+) -> AppResult<()> {
+    let before = store.read()?;
+    if before.count_recipients && !next.count_recipients {
+        book.clear_frequency()?;
+    }
+    store.update(|current| {
+        *current = next;
+        Ok(())
+    })
+}
+
+/// Opens the save dialog in the backend (the webview never names a path), then
+/// writes the text to the chosen file. `None` when the dialog is cancelled.
+/// The file is plaintext by design: the user asked for it.
+#[tauri::command]
+pub async fn export_contacts(
+    app: AppHandle,
+    book: State<'_, ContactStore>,
+    ids: Option<Vec<String>>,
+    version: VcardVersion,
+) -> AppResult<Option<VcardExported>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_file_name("contacts.vcf")
+        .add_filter("vCard", &["vcf"])
+        .save_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    let Some(picked) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|_| AppError::Invalid("the save location is not a file path".into()))?;
+    let loaded = book.load()?;
+    let (text, written) =
+        export::vcard_text(&loaded, ids.as_deref(), version.into(), |id| book.photo(id))?;
+    crate::store::write_atomic(&path, text.as_bytes())?;
+    Ok(Some(VcardExported {
+        written: u32::try_from(written).unwrap_or(u32::MAX),
+    }))
+}
+
+/// Deletes the book, every photo and the book key. Settings are kept (they
+/// hold no personal data).
+#[tauri::command]
+pub async fn erase_contacts(book: State<'_, ContactStore>) -> AppResult<()> {
+    book.erase_all()
+}
+
+/// The photo change of a save. Upload text is size-checked before decoding.
+fn photo_change(photo: Option<PhotoInput>) -> AppResult<PhotoChange> {
+    Ok(match photo {
+        None | Some(PhotoInput::Keep) => PhotoChange::Keep,
+        Some(PhotoInput::Remove) => PhotoChange::Remove,
+        Some(PhotoInput::Upload { data_base64 }) => {
+            PhotoChange::Replace(decode_photo(&data_base64)?)
+        }
+    })
+}
+
+fn decode_photo(data_base64: &str) -> AppResult<Vec<u8>> {
+    if data_base64.len() > PHOTO_INPUT_BYTES.div_ceil(3) * 4 {
+        return Err(AppError::TooLarge("the photo is too large".into()));
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(data_base64)
+        .map_err(|_| AppError::Invalid("the photo is not valid base64".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use chrono::Utc;
+
+    use super::*;
+    use crate::contacts::model::{self, ContactSource, LabeledValue};
+    use crate::error::ErrorKind;
+    use crate::keychain::MemoryStore;
+    use crate::test_support::TempDir;
+
+    fn person(email: &str) -> Contact {
+        Contact {
+            id: String::new(),
+            uid: String::new(),
+            display_name: email.into(),
+            given: None,
+            family: None,
+            emails: vec![LabeledValue {
+                label: "work".into(),
+                value: email.into(),
+            }],
+            phones: Vec::new(),
+            org: None,
+            title: None,
+            notes: None,
+            has_photo: false,
+            groups: Vec::new(),
+            source: ContactSource::Local,
+            etag: None,
+            read_only: false,
+            updated: Utc::now(),
+        }
+    }
+
+    fn book_in(dir: &TempDir) -> ContactStore {
+        ContactStore::new(&dir.0, Arc::new(MemoryStore::default()))
+    }
+
+    #[test]
+    fn a_missing_photo_or_keep_keeps_the_stored_photo() {
+        assert!(matches!(photo_change(None).unwrap(), PhotoChange::Keep));
+        assert!(matches!(
+            photo_change(Some(PhotoInput::Keep)).unwrap(),
+            PhotoChange::Keep
+        ));
+        assert!(matches!(
+            photo_change(Some(PhotoInput::Remove)).unwrap(),
+            PhotoChange::Remove
+        ));
+    }
+
+    #[test]
+    fn an_upload_is_decoded_and_bad_text_is_refused() {
+        let upload = |text: &str| PhotoInput::Upload {
+            data_base64: text.into(),
+        };
+        let encoded = base64::engine::general_purpose::STANDARD.encode(b"image");
+        match photo_change(Some(upload(&encoded))).unwrap() {
+            PhotoChange::Replace(bytes) => assert_eq!(bytes, b"image"),
+            _ => panic!("an upload replaces the photo"),
+        }
+        let Err(err) = photo_change(Some(upload("!!! not base64"))) else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(err.kind(), ErrorKind::Invalid);
+    }
+
+    #[test]
+    fn an_upload_longer_than_the_input_limit_is_refused_before_decoding() {
+        let too_long = "A".repeat(PHOTO_INPUT_BYTES.div_ceil(3) * 4 + 4);
+        let err = decode_photo(&too_long).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::TooLarge);
+    }
+
+    #[test]
+    fn switching_counting_off_clears_the_counts_and_keeps_the_book() {
+        let dir = TempDir::new();
+        let book = book_in(&dir);
+        let settings = crate::contacts::settings::store(&dir.0);
+        book.save_contact(person("ana@example.com"), PhotoChange::Keep)
+            .unwrap();
+        book.record_sent(&["ana@example.com".to_string()]).unwrap();
+
+        apply_settings(
+            &book,
+            &settings,
+            ContactSettings {
+                add_on_reply: true,
+                count_recipients: false,
+            },
+        )
+        .unwrap();
+
+        let loaded = book.load().unwrap();
+        assert!(loaded.frequency.is_empty());
+        assert_eq!(loaded.contacts.len(), 1);
+        let saved = settings.read().unwrap();
+        assert!(saved.add_on_reply);
+        assert!(!saved.count_recipients);
+    }
+
+    #[test]
+    fn counting_stops_while_the_setting_is_off() {
+        let dir = TempDir::new();
+        let book = book_in(&dir);
+        let settings = crate::contacts::settings::store(&dir.0);
+        count_sent(&book, &settings, &["ana@example.com".to_string()]).unwrap();
+        assert_eq!(book.load().unwrap().frequency.len(), 1);
+        settings
+            .update(|current| {
+                current.count_recipients = false;
+                Ok(())
+            })
+            .unwrap();
+        count_sent(&book, &settings, &["bo@example.com".to_string()]).unwrap();
+        let counts = book.load().unwrap().frequency;
+        assert_eq!(counts.len(), 1);
+        assert!(counts.contains_key("ana@example.com"));
+    }
+
+    #[test]
+    fn a_refused_clear_leaves_the_setting_as_it_was() {
+        let dir = TempDir::new();
+        let book = book_in(&dir);
+        let settings = crate::contacts::settings::store(&dir.0);
+        std::fs::write(dir.0.join("contacts-settings.json"), b"{}").unwrap();
+        // An unreadable book: the clear is refused, so the setting must not change.
+        std::fs::create_dir_all(dir.0.join("contacts")).unwrap();
+        std::fs::write(dir.0.join("contacts").join("book.bin"), b"garbage").unwrap();
+        let before = settings.read().unwrap();
+        let next = ContactSettings {
+            add_on_reply: before.add_on_reply,
+            count_recipients: false,
+        };
+        assert!(apply_settings(&book, &settings, next).is_err());
+        assert!(settings.read().unwrap().count_recipients);
+    }
+
+    #[test]
+    fn the_export_version_maps_to_the_writer_version() {
+        assert_eq!(Version::from(VcardVersion::V30), Version::V30);
+        assert_eq!(Version::from(VcardVersion::V40), Version::V40);
+    }
+
+    #[test]
+    fn a_valid_id_names_a_contact_and_an_invalid_one_is_refused() {
+        let dir = TempDir::new();
+        let book = book_in(&dir);
+        let saved = book
+            .save_contact(person("ana@example.com"), PhotoChange::Keep)
+            .unwrap();
+        assert!(model::valid_id(&saved.id));
+        assert!(book.photo("../escape").is_err());
+        assert_eq!(book.photo(&saved.id).unwrap(), None);
+    }
+}

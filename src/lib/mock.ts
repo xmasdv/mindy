@@ -24,6 +24,7 @@ import type {
   SpecialFolders,
   UnifiedPage,
 } from "./types";
+import type { Contact, ContactSettings, Group, PhotoInput } from "./ipc-types.generated";
 import { applyMapping, SPECIAL_ROLES } from "./special-folders";
 
 type Args = Record<string, unknown>;
@@ -312,6 +313,116 @@ function refOf(accountId: string, folder: string, uid: number): MessageRef {
 }
 
 let headerCacheEnabled = true;
+
+// Browser preview only: the address book in memory, following the backend's rules (contacts/model.rs,
+// contacts/store.rs, commands/contacts.rs) in outline. Photos are kept apart and never sent with the list.
+const bookContacts: Contact[] = [];
+const bookGroups: Group[] = [];
+const bookPhotos = new Map<string, string>();
+const bookFrequency = new Map<string, { sent: number; last: string }>();
+let bookSettings: ContactSettings = { addOnReply: false, countRecipients: true };
+const BOOK_MAX_CONTACTS = 10_000;
+const BOOK_MAX_GROUPS = 200;
+const BOOK_GROUP_MEMBERS = 500;
+
+/** Trims a single-line field and refuses control characters (CR and LF included). */
+function bookLine(value: string, max: number): string {
+  const text = value.trim();
+  if (/[\u0000-\u001f\u007f]/.test(text)) throw appError("invalid", "a field contains a control character");
+  if (text.length > max) throw appError("invalid", `a field is longer than ${max} characters`);
+  return text;
+}
+
+/** Plain address syntax as the backend's `valid_email`: one `@`, a dotted domain, no spaces or control characters. */
+function previewEmail(value: string): boolean {
+  const at = value.indexOf("@");
+  const domain = value.slice(at + 1);
+  return (
+    at > 0 &&
+    value.length <= 254 &&
+    !value.includes("@", at + 1) &&
+    !/[\s\u0000-\u001f\u007f]/.test(value) &&
+    domain.includes(".") &&
+    !domain.startsWith(".") &&
+    !domain.endsWith(".")
+  );
+}
+
+/** Recomputes every contact's group ids from the groups' members. */
+function relinkBook() {
+  for (const contact of bookContacts) {
+    contact.groups = bookGroups.filter((g) => g.members.includes(contact.id)).map((g) => g.id);
+  }
+}
+
+/** Validates everything first; a refused contact changes nothing. */
+function savePreviewContact(input: Contact, photo: PhotoInput | null): Contact {
+  const emails = input.emails.map((e) => ({ label: bookLine(e.label, 32) || "other", value: bookLine(e.value, 254) }));
+  if (emails.some((e) => !previewEmail(e.value))) throw appError("invalid", "an address is not valid");
+  if (emails.length > 20) throw appError("invalid", "a contact has at most 20 addresses");
+  const displayName = bookLine(input.displayName, 200) || emails[0]?.value || "";
+  if (!displayName) throw appError("invalid", "a contact needs a name or an email address");
+  if (input.groups.some((id) => !bookGroups.some((g) => g.id === id))) throw appError("invalid", "a group does not exist");
+  const existing = bookContacts.find((c) => c.id === input.id);
+  if (!existing && bookContacts.length >= BOOK_MAX_CONTACTS) throw appError("too_large", "the address book is full");
+  const optional = (value: string | null) => (value === null ? null : bookLine(value, 200) || null);
+  let hasPhoto = existing?.hasPhoto ?? false;
+  let uri: string | null = null;
+  if (photo?.kind === "upload") {
+    try {
+      atob(photo.dataBase64);
+    } catch {
+      throw appError("invalid", "the photo is not valid base64");
+    }
+    uri = `data:image/jpeg;base64,${photo.dataBase64}`;
+    hasPhoto = true;
+  } else if (photo?.kind === "remove") hasPhoto = false;
+  const id = existing?.id ?? (input.id || crypto.randomUUID());
+  const saved: Contact = {
+    ...input,
+    id,
+    uid: input.uid || crypto.randomUUID(),
+    displayName,
+    given: optional(input.given),
+    family: optional(input.family),
+    emails,
+    phones: input.phones.map((p) => ({ label: bookLine(p.label, 32) || "other", value: bookLine(p.value, 64) })),
+    org: optional(input.org),
+    title: optional(input.title),
+    notes: input.notes?.trim() || null,
+    hasPhoto,
+    groups: input.groups,
+    updated: new Date().toISOString(),
+  };
+  const index = bookContacts.findIndex((c) => c.id === id);
+  if (index < 0) bookContacts.push(saved);
+  else bookContacts[index] = saved;
+  if (uri) bookPhotos.set(id, uri);
+  else if (photo?.kind === "remove") bookPhotos.delete(id);
+  for (const group of bookGroups) {
+    group.members = group.members.filter((m) => m !== id);
+    if (saved.groups.includes(group.id)) group.members.push(id);
+  }
+  relinkBook();
+  return structuredClone(saved);
+}
+
+/** Validates everything first; a member must be a contact in the book. */
+function savePreviewGroup(input: Group): Group {
+  const name = bookLine(input.name, 80);
+  if (!name) throw appError("invalid", "a group needs a name");
+  const members = [...new Set(input.members)];
+  if (members.length > BOOK_GROUP_MEMBERS) throw appError("invalid", "a group has at most 500 members");
+  if (members.some((m) => !bookContacts.some((c) => c.id === m))) throw appError("invalid", "a group member is not in the address book");
+  const saved: Group = { id: input.id || crypto.randomUUID(), name, members };
+  const index = bookGroups.findIndex((g) => g.id === saved.id);
+  if (index < 0) {
+    if (bookGroups.length >= BOOK_MAX_GROUPS) throw appError("too_large", "there are too many groups");
+    bookGroups.push(saved);
+  } else bookGroups[index] = saved;
+  relinkBook();
+  return structuredClone(saved);
+}
 
 /** Removes the draft only when it is exactly this account's message in this folder generation. */
 function removeDraft(accountId: string, ref: DraftRef | null | undefined): boolean {
@@ -1038,6 +1149,57 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     case "save_attachment":
       return `C:\\Users\\demo\\Downloads\\attachment-${String(args.index)}`;
+    case "load_address_book":
+      return {
+        contacts: structuredClone(bookContacts),
+        groups: structuredClone(bookGroups),
+        frequency: Object.fromEntries(bookFrequency),
+      };
+    case "save_contact":
+      return savePreviewContact(args.contact as Contact, (args.photo ?? null) as PhotoInput | null);
+    case "delete_contacts": {
+      const ids = args.ids as string[];
+      for (const id of ids) bookPhotos.delete(id);
+      bookContacts.splice(0, bookContacts.length, ...bookContacts.filter((c) => !ids.includes(c.id)));
+      for (const group of bookGroups) group.members = group.members.filter((m) => !ids.includes(m));
+      relinkBook();
+      return null;
+    }
+    case "save_group":
+      return savePreviewGroup(args.group as Group);
+    case "delete_group": {
+      const index = bookGroups.findIndex((g) => g.id === str(args, "id"));
+      if (index >= 0) bookGroups.splice(index, 1);
+      relinkBook();
+      return null;
+    }
+    case "get_contact_photo":
+      return bookPhotos.get(str(args, "id")) ?? null;
+    case "record_sent": {
+      // Counts only while the setting is on; each address once per message.
+      if (!bookSettings.countRecipients) return null;
+      const now = new Date().toISOString();
+      const keys = new Set((args.addresses as string[]).map((a) => a.trim().toLowerCase()).filter((a) => previewEmail(a)));
+      for (const key of keys) bookFrequency.set(key, { sent: (bookFrequency.get(key)?.sent ?? 0) + 1, last: now });
+      return null;
+    }
+    case "get_contact_settings":
+      return { ...bookSettings };
+    case "set_contact_settings": {
+      const next = args.settings as ContactSettings;
+      if (bookSettings.countRecipients && !next.countRecipients) bookFrequency.clear();
+      bookSettings = { addOnReply: next.addOnReply, countRecipients: next.countRecipients };
+      return null;
+    }
+    case "export_contacts":
+      // A browser preview has no native save dialog: treat it as cancelled, like export_message.
+      return null;
+    case "erase_contacts":
+      bookContacts.splice(0, bookContacts.length);
+      bookGroups.splice(0, bookGroups.length);
+      bookPhotos.clear();
+      bookFrequency.clear();
+      return null;
     default:
       throw appError("invalid", `Unknown command: ${command}`);
   }

@@ -5,6 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DiscoveredSettings } from "./autodiscover";
 import type { ApiCommand } from "./commands";
 import type { DeleteOutcome } from "./delete-confirm";
+import type { AddressBook, Contact, ContactSettings, Group, PhotoInput, VcardExported, VcardVersion } from "./ipc-types.generated";
 import type {
   Account,
   Identity,
@@ -253,6 +254,23 @@ export const api = {
   optimizeSignatures: () => call<OptimizeSummary>("optimize_signatures"),
   setDefaultSignature: (accountId: string, signatureId: string | null, kind: SignatureDefaultKind) =>
     call<null>("set_default_signature", { accountId, signatureId, kind }),
+  /** The address book without photo bytes; `hasPhoto` says which contacts have one. */
+  loadAddressBook: () => call<AddressBook>("load_address_book"),
+  /** `photo` null or `{ kind: "keep" }` keeps the stored photo. Returns the saved contact (id and uid set when new). */
+  saveContact: (contact: Contact, photo: PhotoInput | null) => call<Contact>("save_contact", { contact, photo }),
+  deleteContacts: (ids: string[]) => call<null>("delete_contacts", { ids }),
+  saveGroup: (group: Group) => call<Group>("save_group", { group }),
+  deleteGroup: (id: string) => call<null>("delete_group", { id }),
+  /** The photo as a data: URI, for display only; null when the contact has none. */
+  getContactPhoto: (id: string) => call<string | null>("get_contact_photo", { id }),
+  /** Counts one sent message's addresses, while counting is on. Call only after a successful send. */
+  recordSent: (addresses: string[]) => call<null>("record_sent", { addresses }),
+  getContactSettings: () => call<ContactSettings>("get_contact_settings"),
+  setContactSettings: (settings: ContactSettings) => call<null>("set_contact_settings", { settings }),
+  /** `ids` null exports the whole book. The save dialog opens in the backend; null when cancelled. */
+  exportContacts: (ids: string[] | null, version: VcardVersion) => call<VcardExported | null>("export_contacts", { ids, version }),
+  /** Deletes the whole address book and its key. Settings are kept. */
+  eraseContacts: () => call<null>("erase_contacts"),
 };
 
 /** Subscribes to backend mail events (IDLE watchers). A no-op outside Tauri. */
