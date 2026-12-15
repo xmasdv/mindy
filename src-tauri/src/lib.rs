@@ -27,6 +27,7 @@ pub mod preview;
 pub mod rules;
 mod safe_http;
 pub mod sanitize;
+pub mod sealed_store;
 pub mod search;
 pub mod shell;
 pub mod signature_images;
