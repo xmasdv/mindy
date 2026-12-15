@@ -209,12 +209,18 @@ pub(crate) fn cap_references(refs: &[String]) -> Vec<String> {
 }
 
 /// Custom keywords and label names within the caps: system flags and labels
-/// (leading backslash), empty or over-long names are dropped, and at most
+/// (leading backslash), empty or over-long names and names holding control
+/// characters are dropped, and at most
 /// [`KEYWORDS_MAX`] remain, in order.
 pub(crate) fn cap_keywords(words: &[String]) -> Vec<String> {
     words
         .iter()
-        .filter(|w| !w.is_empty() && w.len() <= KEYWORD_MAX && !w.starts_with('\\'))
+        .filter(|w| {
+            !w.is_empty()
+                && w.len() <= KEYWORD_MAX
+                && !w.starts_with('\\')
+                && !w.chars().any(char::is_control)
+        })
         .take(KEYWORDS_MAX)
         .cloned()
         .collect()
@@ -1694,12 +1700,13 @@ mod format_tests {
             "\\Seen".to_string(),
             "\\Flagged".into(),
             "k".repeat(65),
+            "bad\u{7}".into(),
             "Ok".into(),
         ];
         words.extend((0..20).map(|i| format!("tag{i}")));
         m.keywords = words;
         let kept = StoredRow::from_summary(&m).keywords;
-        // System flags, the over-long name and everything past sixteen are gone.
+        // System flags, the over-long name, the control character and everything past sixteen are gone.
         assert_eq!(kept.len(), 16);
         assert_eq!(kept[0], "Ok");
         assert_eq!(kept[1], "tag0");

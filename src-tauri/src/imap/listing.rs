@@ -148,9 +148,13 @@ struct HeaderFacts {
 }
 
 /// One identifier from a header token: angle brackets stripped; `None` for an
-/// empty token, a token with quotes, stray brackets, whitespace or control
-/// characters, or one over the length cap.
+/// empty token, a token with quotes, unbalanced or stray brackets (so a split
+/// `<a b@x>` keeps nothing), whitespace or control characters, or one over the
+/// length cap.
 fn clean_id(token: &str) -> Option<String> {
+    if token.starts_with('<') != token.ends_with('>') {
+        return None;
+    }
     let id = token.trim_start_matches('<').trim_end_matches('>');
     let clean = !id.is_empty()
         && !id
@@ -169,9 +173,9 @@ fn first_value(raw: &[u8], name: &str) -> Option<String> {
 }
 
 /// [`first_value`] for free text (List-Id, List-Unsubscribe): `None` when the
-/// value holds a CR, LF or NUL, which is never kept.
+/// value holds a control character other than tab (CR, LF, NUL, BEL...), which is never kept.
 fn plain_value(raw: &[u8], name: &str) -> Option<String> {
-    first_value(raw, name).filter(|v| !v.chars().any(|c| matches!(c, '\r' | '\n' | '\0')))
+    first_value(raw, name).filter(|v| !v.chars().any(|c| c.is_control() && c != '\t'))
 }
 
 /// Message-ID, In-Reply-To, References and the List headers of one message.
@@ -197,7 +201,7 @@ fn header_facts(raw: &[u8]) -> HeaderFacts {
         list_unsubscribe: plain_value(raw, "list-unsubscribe")
             .map(|v| cut_bytes(&v, LIST_UNSUBSCRIBE_MAX).to_owned()),
         list_unsubscribe_one_click: plain_value(raw, "list-unsubscribe-post")
-            .is_some_and(|v| v.eq_ignore_ascii_case("List-Unsubscribe=One-Click")),
+            .is_some_and(|v| v == "List-Unsubscribe=One-Click"),
     }
 }
 
@@ -689,7 +693,7 @@ mod tests {
     #[test]
     fn list_headers_are_read_and_one_click_needs_the_exact_value() {
         let facts = header_facts(&block(
-            "List-Id: News <news.example.com>\r\nList-Unsubscribe: <https://example.com/u?t=1>\r\nList-Unsubscribe-Post: list-unsubscribe=one-click",
+            "List-Id: News <news.example.com>\r\nList-Unsubscribe: <https://example.com/u?t=1>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click",
         ));
         assert_eq!(facts.list_id.as_deref(), Some("News <news.example.com>"));
         assert_eq!(
@@ -699,5 +703,16 @@ mod tests {
         assert!(facts.list_unsubscribe_one_click);
         let other = header_facts(&block("List-Unsubscribe-Post: One-Click-Extra"));
         assert!(!other.list_unsubscribe_one_click);
+        // RFC 8058 names the exact value: another case is not one-click.
+        let lower = header_facts(&block("List-Unsubscribe-Post: list-unsubscribe=one-click"));
+        assert!(!lower.list_unsubscribe_one_click);
+        let bell = header_facts(&block("List-Id: News\x07 <news.example.com>"));
+        assert_eq!(bell.list_id, None);
+    }
+
+    #[test]
+    fn message_id_split_by_whitespace_keeps_nothing() {
+        let facts = header_facts(&block("Message-ID: <a b@example.com>"));
+        assert_eq!(facts.message_id, None);
     }
 }
