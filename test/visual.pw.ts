@@ -493,6 +493,47 @@ test("Reply from /message window opens prefilled /compose window", async ({ page
 });
 
 test.describe("pane edges, minimum width layout, and dialog scroll", () => {
+  test("list at rest (no scrolling) reports overflow and paints the bottom fade overlay in light and aire", async ({ page }) => {
+    for (const themeName of ["light", "aire"] as const) {
+      const theme = THEMES.find((t) => t.name === themeName)!;
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await bootMindy(page, theme);
+
+      const list = page.locator(".pane .list");
+      await expect(list).toHaveAttribute("data-can-scroll", "true");
+      await expect(list).toHaveAttribute("data-overflow-end", "true");
+
+      const afterStyle = await list.evaluate((el) => {
+        const s = getComputedStyle(el, "::after");
+        return {
+          display: s.display,
+          position: s.position,
+          opacity: s.opacity,
+          height: s.height,
+          backgroundImage: s.backgroundImage,
+        };
+      });
+      expect(afterStyle.display).toBe("block");
+      expect(afterStyle.position).toBe("sticky");
+      expect(afterStyle.opacity).toBe("1");
+      expect(parseFloat(afterStyle.height)).toBeGreaterThanOrEqual(24);
+      expect(afterStyle.backgroundImage).toContain("linear-gradient");
+
+      const box = (await list.boundingBox())!;
+      const clip = { x: Math.round(box.x + 12), y: Math.round(box.y + box.height - 26), width: 240, height: 24 };
+      const withFade = await page.screenshot({ clip, animations: "disabled" });
+      await page.evaluate(() => {
+        const st = document.createElement("style");
+        st.id = "pw-no-fade-probe";
+        st.textContent = "[data-scroll-edge]::after { opacity: 0 !important; transition: none !important; }";
+        document.head.appendChild(st);
+      });
+      const withoutFade = await page.screenshot({ clip, animations: "disabled" });
+      await page.evaluate(() => document.getElementById("pw-no-fade-probe")?.remove());
+      expect(withFade.equals(withoutFade)).toBe(false);
+    }
+  });
+
   test("list fade in mid-scroll, ≥12px air and no fade at end, and rounded corner clearance in aire", async ({ page }) => {
     const aire = THEMES.find((t) => t.name === "aire")!;
     await page.setViewportSize({ width: 1280, height: 560 });

@@ -890,20 +890,23 @@ kbd {
 
 [data-scroll-edge]::after {
   content: "";
-  display: block;
+  display: none;
   flex: none;
   position: sticky;
   bottom: 0;
   left: 0;
   right: 0;
   height: var(--scroll-fade-height, 28px);
-  margin-top: calc(-1 * var(--scroll-fade-height, 28px));
   margin-inline: calc(-1 * var(--scroll-fade-inset-x, 0px));
   pointer-events: none;
   z-index: 2;
   background: linear-gradient(to bottom, transparent, var(--scroll-fade-bg, var(--surface-base)));
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease);
+}
+
+[data-scroll-edge][data-can-scroll="true"]::after {
+  display: block;
 }
 
 [data-scroll-edge][data-overflow-end="true"]::after {

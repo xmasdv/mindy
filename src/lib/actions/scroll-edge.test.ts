@@ -24,6 +24,7 @@ describe("scrollEdge", () => {
     const { el } = makeScroller({ scrollHeight: 300, clientHeight: 300, scrollTop: 0 });
     const handle = scrollEdge(el);
     expect(el.hasAttribute("data-scroll-edge")).toBe(true);
+    expect(el.getAttribute("data-can-scroll")).toBe("false");
     expect(el.getAttribute("data-overflow-end")).toBe("false");
     handle?.destroy?.();
     el.remove();
@@ -32,6 +33,7 @@ describe("scrollEdge", () => {
   it("reports overflow in the middle and clears when scrolled to the end", () => {
     const { el, setScrollTop } = makeScroller({ scrollHeight: 600, clientHeight: 200, scrollTop: 0 });
     const handle = scrollEdge(el);
+    expect(el.getAttribute("data-can-scroll")).toBe("true");
     expect(el.getAttribute("data-overflow-end")).toBe("true");
 
     setScrollTop(150);
@@ -50,6 +52,7 @@ describe("scrollEdge", () => {
 
     handle?.destroy?.();
     expect(el.hasAttribute("data-scroll-edge")).toBe(false);
+    expect(el.hasAttribute("data-can-scroll")).toBe(false);
     expect(el.hasAttribute("data-overflow-end")).toBe(false);
     el.remove();
   });
