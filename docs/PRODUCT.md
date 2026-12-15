@@ -54,7 +54,7 @@ Mindy is a fast, private, always-online, open-source (MIT) desktop email client 
 
 ## Known limits
 
-- **Gmail OAuth is in Google testing mode:** at most 100 test users, and users must sign in again every 7 days until Google verification completes.
+- **Google sign-in is under Google review:** until it is approved, the first sign-in shows Google's "hasn't verified this app" notice (Advanced → Go to Mindy) and at most 100 Google accounts can sign in. An expired or revoked sign-in is fixed with **Sign in again**.
 - **Remote images are blocked** by default; approve them per message or per trusted sender.
 - **The Windows installer is not Authenticode-signed,** so SmartScreen warns on install.
 - Live-server coverage is still limited; expect rough edges with unusual IMAP servers.

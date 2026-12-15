@@ -36,7 +36,7 @@ Implemented and documented in the [user guide](USER_GUIDE.md):
 
 ## Phase 3: Next
 
-- **Gmail OAuth polish** and account re-authentication prompts when a token expires.
+- **Google verification** of Sign in with Google (submitted December 2026). Sign in again, Cancel and clear sign-in errors shipped in 1.3.2.
 - **Google Calendar** (view and respond to invitations, basic agenda) via Google OAuth.
 - **Google Contacts**, including **contact photos**, feeding recipient suggestions and sender avatars. Contacts would be fetched on demand and held in memory, consistent with the always-online model.
 - **Microsoft OAuth** (Outlook, Microsoft 365).
