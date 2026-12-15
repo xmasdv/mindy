@@ -801,7 +801,7 @@ async fn run(
             Err(e) => {
                 // A closed idle connection is routine: reconnect quietly and
                 // only speak up when it keeps happening or cannot recover.
-                let is_auth = matches!(e, AppError::Auth(_));
+                let is_auth = e.is_auth();
                 let e_wait = e.retry_after();
                 let quiet = !is_auth && learner.take_dropped();
                 let text = e.to_string();

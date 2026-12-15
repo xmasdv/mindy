@@ -1275,7 +1275,7 @@ mod tests {
             r#"{"access_token":"at","expires_in":3600,"refresh_token":"rt","scope":"https://mail.google.com/ openid"}"#,
         )
         .unwrap();
-        let signed = google_sign_in_from(with, info()).ok().expect("accepted");
+        let signed = google_sign_in_from(with, info()).expect("accepted");
         assert_eq!(
             (signed.email.as_str(), signed.refresh_token.as_str()),
             ("ana@gmail.com", "rt")

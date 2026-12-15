@@ -108,6 +108,7 @@ pub async fn add_google_account(
     let mut cancel = state.begin_sign_in();
     let signed_in =
         oauth::sign_in(&client, hint, &mut cancel, |url| open_consent(&app, url)).await?;
+    ensure_not_cancelled(&cancel)?;
 
     let account = Account {
         id: uuid::Uuid::new_v4().to_string(),
@@ -165,6 +166,7 @@ pub async fn add_microsoft_account(
     let mut cancel = state.begin_sign_in();
     let signed_in =
         oauth::sign_in_microsoft(&client, hint, &mut cancel, |url| open_consent(&app, url)).await?;
+    ensure_not_cancelled(&cancel)?;
 
     let account = Account {
         id: uuid::Uuid::new_v4().to_string(),
@@ -247,12 +249,25 @@ pub async fn reauth_account(
     let session = state
         .connect_with(&account, &Credential::Bearer(access.token.clone()))
         .await?;
+    ensure_not_cancelled(&cancel)?;
     state
         .replace_refresh_token(&account.id, &refresh_token)
         .await?;
     state.cache_token(&account.id, access).await;
     state.cache_session(&account.id, session).await;
     watchers.start(&app, &account.id);
+    Ok(())
+}
+
+/// A sign-in cancelled (or replaced by a newer one) after the browser step
+/// must not add the account or replace its token.
+fn ensure_not_cancelled(cancel: &tokio::sync::watch::Receiver<bool>) -> AppResult<()> {
+    if *cancel.borrow() || cancel.has_changed().is_err() {
+        return Err(AppError::sign_in(
+            sign_in::CANCELLED,
+            "the sign-in was cancelled",
+        ));
+    }
     Ok(())
 }
 
@@ -397,5 +412,19 @@ mod tests {
         let err = check_same_account("ana@gmail.com", "bea@gmail.com").unwrap_err();
         assert_eq!(err.detail().as_deref(), Some("account_mismatch"));
         assert!(err.to_string().contains("another account"));
+    }
+
+    #[test]
+    fn a_cancelled_or_replaced_sign_in_stores_nothing() {
+        let (live, receiver) = tokio::sync::watch::channel(false);
+        assert!(ensure_not_cancelled(&receiver).is_ok());
+        live.send(true).unwrap();
+        let err = ensure_not_cancelled(&receiver).unwrap_err();
+        assert_eq!(err.detail().as_deref(), Some(sign_in::CANCELLED));
+        // A newer sign-in replaces (drops) the sender of this one.
+        let (replaced, receiver) = tokio::sync::watch::channel(false);
+        drop(replaced);
+        let err = ensure_not_cancelled(&receiver).unwrap_err();
+        assert_eq!(err.detail().as_deref(), Some(sign_in::CANCELLED));
     }
 }
