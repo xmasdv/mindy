@@ -273,19 +273,20 @@
   .acct {
     flex: 0 1 auto;
     min-width: 0;
-    max-width: 96px;
+    max-width: 140px;
     display: inline-flex;
     align-items: center;
-    padding: 0 7px;
-    height: 16px;
-    border-radius: 999px;
+    padding: 0 6px;
+    height: 18px;
+    /* Shaped like a small button: flat fill, square-ish corners, no outline. */
+    border-radius: var(--radius-sm);
     font-size: var(--text-xs);
     font-weight: 600;
-    line-height: 16px;
-    /* Translucent tint works on any row background (hover, selected); text mixes toward the primary text color for AA in light and dark. */
-    background: color-mix(in srgb, var(--chip) 18%, transparent);
-    color: color-mix(in srgb, var(--chip) 30%, var(--text-primary));
-    border: 1px solid color-mix(in srgb, var(--chip) 35%, transparent);
+    line-height: 18px;
+    /* Solid account color with white text, like a button (the palette keeps white text readable). */
+    background: var(--chip);
+    color: var(--avatar-text);
+    border: 0;
   }
   .acct-text {
     min-width: 0;

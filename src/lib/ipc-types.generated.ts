@@ -67,7 +67,7 @@ export type MessageSummary = { uid: number, subject: string, from: Array<Address
 /**
  * RFC 3339 date, when the server reported one.
  */
-date: string | null, seen: boolean, flagged: boolean, answered: boolean, size: number, 
+date: string | null, seen: boolean, flagged: boolean, answered: boolean, hasAttachments: boolean, size: number, 
 /**
  * Plain-text snippet of the body (≤ 200 chars); absent when it could not be fetched.
  */
@@ -178,7 +178,7 @@ uidValidity: number | null, uid: number, subject: string, from: Array<Address>, 
 /**
  * RFC 3339 date, when the server reported one.
  */
-date: string | null, seen: boolean, flagged: boolean, answered: boolean, size: number, 
+date: string | null, seen: boolean, flagged: boolean, answered: boolean, hasAttachments: boolean, size: number, 
 /**
  * Plain-text snippet of the body (≤ 200 chars); absent when it could not be fetched.
  */

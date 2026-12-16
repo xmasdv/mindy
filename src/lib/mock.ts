@@ -222,6 +222,7 @@ function makeMessages(folder: string, count: number): MockMessage[] {
       seen: i > 6 && i % 5 !== 0,
       flagged: i % 9 === 2,
       answered: i % 11 === 3,
+      hasAttachments: uid % 4 === 0,
       size: 2048 + i * 13,
       senderVerified: i % 3 !== 0,
       messageId: `<mock-${uid}@example.com>`,
@@ -703,10 +704,10 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "cached_messages": {
       const rows = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).map(summary);
-      // Like the real index: no recipients and no size.
+      // Like the real index: no recipients, no size and no attachment metadata.
       return {
         uidValidity: MOCK_UID_VALIDITY,
-        messages: rows.map(({ to: _to, size: _size, ...row }) => row),
+        messages: rows.map(({ to: _to, size: _size, hasAttachments: _has, ...row }) => row),
       };
     }
     case "get_header_cache_enabled":
@@ -769,7 +770,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         const sample = (uid: number, subject: string, days: number) => {
           const m = {
             uid, subject, from: [{ name: "Carlos Méndez", email: "carlos.mendez@acme.example" }], to: [{ name: "Ada Lovelace", email: "ada@example.com" }],
-            cc: [], date: new Date(Date.now() - days * 86_400_000).toISOString(), seen: true, flagged: false, answered: false, size: 2048,
+            cc: [], date: new Date(Date.now() - days * 86_400_000).toISOString(), seen: true, flagged: false, answered: false, hasAttachments: false, size: 2048,
             senderVerified: true, text: "Sample message for the contacts screens.", messageId: `<sample-${uid}@preview.example>`, html: "",
           } satisfies MockMessage;
           return { ...summary(m), accountId: accounts[0].id, folder: "INBOX", uidValidity: MOCK_UID_VALIDITY };
@@ -1056,6 +1057,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         seen: true,
         flagged: false,
         answered: false,
+        hasAttachments: false,
         senderVerified: false,
         size: html.length,
         messageId: `<mock-draft-${uid}@example.com>`,

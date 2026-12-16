@@ -350,6 +350,22 @@ describe("quick filters and list keys", () => {
     expect(mail.list.total).toBe(4);
   });
 
+  it("filters unified rows across accounts for unread, flagged, and attachments", () => {
+    mail.list.unified = true;
+    mail.list.current = null;
+    mail.list.messages = [
+      live("a", "INBOX", 10, 5, { seen: false, flagged: false, hasAttachments: true }),
+      live("b", "INBOX", 20, 7, { seen: true, flagged: true, hasAttachments: false }),
+      live("b", "INBOX", 21, 7, { seen: true, flagged: false, hasAttachments: true }),
+    ];
+    mail.setQuickFilter("attachments");
+    expect(mail.selection.visibleMessages.map((m) => uidOfRow(m))).toEqual([10, 21]);
+    mail.setQuickFilter("unread");
+    expect(mail.selection.visibleMessages.map((m) => uidOfRow(m))).toEqual([10]);
+    mail.setQuickFilter("flagged");
+    expect(mail.selection.visibleMessages.map((m) => uidOfRow(m))).toEqual([20]);
+  });
+
   it("hides an open non-matching message and closes the reader when switching to unread, flagged, or attachments (owner's case)", async () => {
     // Only the open read, unflagged, attachment-free message is loaded.
     const onlyRead = live("a", "INBOX", 4, 5, { seen: true, flagged: false, hasAttachments: false });

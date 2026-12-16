@@ -33,6 +33,7 @@ const row = (uid: number, over: Partial<ServerRow> = {}): ServerRow => ({
   seen: true,
   flagged: false,
   answered: false,
+  hasAttachments: false,
   size: 1,
   senderVerified: false,
   ...over,
