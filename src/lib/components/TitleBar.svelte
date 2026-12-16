@@ -33,17 +33,26 @@
       if (dead || seq !== syncSeq) return;
       maximized = isMax;
 
-      const [{ currentMonitor }, { invoke }] = await Promise.all([
-        import("@tauri-apps/api/window"),
-        import("@tauri-apps/api/core"),
-      ]);
-      const [innerPosition, innerSize, scaleFactor, monitor] = await Promise.all([
-        w.innerPosition(),
-        w.innerSize(),
-        w.scaleFactor(),
-        currentMonitor(),
-      ]);
+      // The bottom-clip measure is best effort: when the window APIs are unavailable (browser
+      // preview) or fail, the layout keeps its full height and the window controls keep working.
+      let measured;
+      try {
+        const [{ currentMonitor }, { invoke }] = await Promise.all([
+          import("@tauri-apps/api/window"),
+          import("@tauri-apps/api/core"),
+        ]);
+        const [innerPosition, innerSize, scaleFactor, monitor] = await Promise.all([
+          w.innerPosition(),
+          w.innerSize(),
+          w.scaleFactor(),
+          currentMonitor(),
+        ]);
+        measured = { invoke, innerPosition, innerSize, scaleFactor, monitor };
+      } catch {
+        return;
+      }
       if (dead || seq !== syncSeq) return;
+      const { invoke, innerPosition, innerSize, scaleFactor, monitor } = measured;
 
       const workArea = monitor?.workArea ?? {
         position: { x: innerPosition.x, y: innerPosition.y },
@@ -88,11 +97,12 @@
       void (async () => {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const w = getCurrentWindow();
-        await syncGeometry(w);
-        const un = await w.onResized(() => void syncGeometry(w));
-        if (dead) { un(); return; }
+        // The controls work as soon as the window is known, whatever the geometry measure does.
         win = w;
+        const un = await w.onResized(() => void syncGeometry(w).catch(() => {}));
+        if (dead) { un(); return; }
         off = un;
+        await syncGeometry(w).catch(() => {});
       })();
     }
 
