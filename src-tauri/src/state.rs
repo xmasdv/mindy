@@ -3,7 +3,7 @@
 //! Everything here lives in memory. Only account settings are written to
 //! disk, through [`AccountStore`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -187,14 +187,21 @@ pub struct AppState {
     /// `HostGuard`, or the network — including unified refreshes and opening
     /// the account's own folder. Only explicit user actions lift the pause:
     /// `update_account`, `remove_account`, `retry_account`, or a manual
-    /// watcher retry.
-    auth_paused: std::sync::Mutex<HashSet<String>>,
+    /// watcher retry. The boolean records whether the pause came from a
+    /// bare-NO password rejection (`true`, so the watcher may re-probe on a
+    /// slow 5/15/60-min backoff) or an explicit auth failure (`false`, parked).
+    auth_paused: std::sync::Mutex<HashMap<String, bool>>,
     /// Cancels the sign-in in progress (the sender of its receiver).
     sign_in_cancel: std::sync::Mutex<Option<tokio::sync::watch::Sender<bool>>>,
 }
 
-fn auth_paused_error() -> AppError {
-    AppError::Auth("Authentication paused after rejected credentials".into())
+fn auth_paused_error(retryable: bool) -> AppError {
+    let msg = "Authentication paused after rejected credentials".to_owned();
+    if retryable {
+        AppError::AuthRetryable(msg)
+    } else {
+        AppError::Auth(msg)
+    }
 }
 
 /// Errors after which a cached session is broken. Server refusals (NO/BAD)
@@ -334,11 +341,19 @@ impl AppState {
     }
 
     pub fn is_auth_paused(&self, account_id: &str) -> bool {
-        lock(&self.auth_paused).contains(account_id)
+        lock(&self.auth_paused).contains_key(account_id)
+    }
+
+    pub fn is_auth_paused_retryable(&self, account_id: &str) -> Option<bool> {
+        lock(&self.auth_paused).get(account_id).copied()
     }
 
     pub fn mark_auth_paused(&self, account_id: &str) {
-        lock(&self.auth_paused).insert(account_id.to_owned());
+        self.mark_auth_paused_with(account_id, false);
+    }
+
+    pub fn mark_auth_paused_with(&self, account_id: &str, retryable: bool) {
+        lock(&self.auth_paused).insert(account_id.to_owned(), retryable);
     }
 
     pub fn clear_auth_paused(&self, account_id: &str) {
@@ -833,7 +848,7 @@ impl AppState {
     /// subsequent automatic calls make zero network attempts.
     pub async fn retry_account(&self, account_id: &str) -> AppResult<()> {
         let account = self.account(account_id).await?;
-        let was_paused = self.is_auth_paused(&account.id);
+        let prev_retryable = self.is_auth_paused_retryable(&account.id);
         self.clear_auth_paused(&account.id);
         match self.connect_interactive(&account).await {
             Ok(session) => {
@@ -841,8 +856,10 @@ impl AppState {
                 Ok(())
             }
             Err(e) => {
-                if was_paused {
-                    self.mark_auth_paused(&account.id);
+                if e.is_auth() {
+                    self.mark_auth_paused_with(&account.id, e.is_auth_retryable());
+                } else if let Some(retryable) = prev_retryable {
+                    self.mark_auth_paused_with(&account.id, retryable);
                 }
                 Err(e)
             }
@@ -851,15 +868,18 @@ impl AppState {
 
     /// Probes a background connection for an account whose auth pause was
     /// scheduled for automatic retry (bare-NO password rejection). Re-arms the
-    /// pause on failure so other callers stay quiet.
+    /// pause on failure so other callers stay quiet, preserving the previous
+    /// retryable flag if the re-probe fails with a non-auth error.
     pub async fn connect_for_auth_retry(&self, account: &Account) -> AppResult<PermittedSession> {
-        let was_paused = self.is_auth_paused(&account.id);
+        let prev_retryable = self.is_auth_paused_retryable(&account.id);
         self.clear_auth_paused(&account.id);
         match self.connect(account).await {
             Ok(session) => Ok(session),
             Err(e) => {
-                if was_paused {
-                    self.mark_auth_paused(&account.id);
+                if e.is_auth() {
+                    self.mark_auth_paused_with(&account.id, e.is_auth_retryable());
+                } else if let Some(retryable) = prev_retryable {
+                    self.mark_auth_paused_with(&account.id, retryable);
                 }
                 Err(e)
             }
@@ -880,14 +900,14 @@ impl AppState {
         account: &Account,
         priority: Priority,
     ) -> AppResult<PermittedSession> {
-        if self.is_auth_paused(&account.id) {
-            return Err(auth_paused_error());
+        if let Some(retryable) = self.is_auth_paused_retryable(&account.id) {
+            return Err(auth_paused_error(retryable));
         }
         let credential = match self.credential(account).await {
             Ok(c) => c,
             Err(e) => {
                 if e.is_auth() {
-                    self.mark_auth_paused(&account.id);
+                    self.mark_auth_paused_with(&account.id, e.is_auth_retryable());
                 }
                 return Err(e);
             }
@@ -923,8 +943,8 @@ impl AppState {
         account: &Account,
         attempt: impl std::future::Future<Output = AppResult<T>>,
     ) -> AppResult<T> {
-        if self.is_auth_paused(&account.id) {
-            return Err(auth_paused_error());
+        if let Some(retryable) = self.is_auth_paused_retryable(&account.id) {
+            return Err(auth_paused_error(retryable));
         }
         let host = account.smtp.host.trim();
         let key = format!("smtp:{}", Self::host_key(host, account.smtp.port).await);
@@ -934,7 +954,7 @@ impl AppState {
             Err(e) if e.is_auth() => {
                 // A rejected access token must not be reused, as on the IMAP path.
                 self.tokens.lock().await.remove(&account.id);
-                self.mark_auth_paused(&account.id);
+                self.mark_auth_paused_with(&account.id, e.is_auth_retryable());
             }
             Err(_) => {}
         }
@@ -974,8 +994,8 @@ impl AppState {
         credential: &Credential,
         priority: Priority,
     ) -> AppResult<PermittedSession> {
-        if self.is_auth_paused(&account.id) {
-            return Err(auth_paused_error());
+        if let Some(retryable) = self.is_auth_paused_retryable(&account.id) {
+            return Err(auth_paused_error(retryable));
         }
         let key = Self::host_key(&account.imap.host, account.imap.port).await;
         let target_host = account.imap.host.trim();
@@ -1046,7 +1066,7 @@ impl AppState {
                 if err.is_auth() {
                     // A rejected access token must not be reused.
                     self.tokens.lock().await.remove(&account.id);
-                    self.mark_auth_paused(&account.id);
+                    self.mark_auth_paused_with(&account.id, err.is_auth_retryable());
                 }
                 Err(err)
             }
@@ -1151,8 +1171,8 @@ impl AppState {
         F: for<'s> FnMut(&'s mut ImapSession, &'s Capabilities) -> BoxFuture<'s, AppResult<T>>,
     {
         let account = self.account(account_id).await?;
-        if self.is_auth_paused(&account.id) {
-            return Err(auth_paused_error());
+        if let Some(retryable) = self.is_auth_paused_retryable(&account.id) {
+            return Err(auth_paused_error(retryable));
         }
         let slot = self.slot(account_id);
         run_bounded(
@@ -2368,6 +2388,38 @@ mod tests {
         assert!(!state.is_auth_paused("a1"));
 
         accept_task.abort();
+    }
+
+    #[tokio::test]
+    async fn retryable_auth_pause_survives_interactive_pause_and_transient_reprobe_errors() {
+        let dir = TempDir::new("auth-retryable-flag");
+        let store = AccountStore::new(dir.path().join("accounts.json"));
+        let mut acc = crate::test_support::fixtures::account("a1", "ana@example.com");
+        acc.imap = ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 1,
+            security: Security::StartTls,
+        };
+        let secrets = Arc::new(MemoryStore::default());
+        let state = AppState::new(store, Vec::new(), secrets);
+        state.add_account(acc.clone(), "pw").await.unwrap();
+
+        // Interactive bare-NO pauses with retryable = true so the watcher still schedules re-probes.
+        state.mark_auth_paused_with("a1", true);
+        assert_eq!(state.is_auth_paused_retryable("a1"), Some(true));
+        let err = state.connect(&acc).await.err().expect("paused");
+        assert!(err.is_auth());
+        assert!(err.is_auth_retryable());
+
+        // A transient non-auth error during a scheduled re-probe keeps retryable = true.
+        let _ = state.connect_for_auth_retry(&acc).await;
+        assert_eq!(state.is_auth_paused_retryable("a1"), Some(true));
+
+        // Explicit non-retryable auth failure flips the flag to false.
+        state.mark_auth_paused_with("a1", false);
+        let err = state.connect(&acc).await.err().expect("paused");
+        assert!(err.is_auth());
+        assert!(!err.is_auth_retryable());
     }
 
     #[tokio::test(start_paused = true)]

@@ -153,7 +153,7 @@ struct AccountDraftSession<'a> {
 }
 
 impl drafts::DraftSession for AccountDraftSession<'_> {
-    type Stream = tokio_rustls::client::TlsStream<tokio::net::TcpStream>;
+    type Stream = crate::imap::ImapStream;
 
     async fn run_once<T, F>(&self, op: F) -> AppResult<T>
     where

@@ -16,6 +16,7 @@ mod folders;
 mod listing;
 mod message;
 mod mutations;
+mod peek;
 mod preview_fetch;
 mod search;
 #[cfg(test)]
@@ -49,11 +50,14 @@ pub use search::{CriteriaHits, search, search_account, search_flag, search_uids}
 pub(crate) use uidplus::append_message;
 pub use uidplus::{CopyUid, uid_copy_tracked, uid_move_tracked};
 
+pub use peek::PeekStream;
+
 /// Transport stream accepted by every session-taking IMAP helper (real TLS or in-memory test duplex).
 pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug> Stream for T {}
 
-pub type ImapSession = Session<TlsStream<TcpStream>>;
+pub type ImapStream = PeekStream<TlsStream<TcpStream>>;
+pub type ImapSession = Session<ImapStream>;
 
 /// What an account signs in with, resolved from the credential store.
 pub enum Credential {

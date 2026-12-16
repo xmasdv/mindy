@@ -5,6 +5,7 @@ use async_imap::{Authenticator, Client};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 
+use super::peek::{PeekHandle, PeekStream};
 use super::{Capabilities, Credential, ImapSession, read_capabilities};
 use crate::error::{AppError, AppResult, NetCause, invalid};
 use crate::model::{Account, Security};
@@ -90,7 +91,7 @@ pub async fn connect(
         Security::StartTls => {
             let mut plain = Client::new(tcp);
             let greeting = plain.read_response().await?.ok_or_else(AppError::closed)?;
-            if let Err((err, kind, code)) = check_greeting(&greeting) {
+            if let Err((err, kind, code)) = check_greeting(greeting.parsed()) {
                 crate::logging::log_login(&account.id, kind, code);
                 return Err(err);
             }
@@ -99,59 +100,75 @@ pub async fn connect(
         }
     };
 
-    let mut client = Client::new(stream);
+    let (peek_stream, peek) = PeekStream::new(stream);
+    let mut client = Client::new(peek_stream);
     // The greeting arrives once per connection: right after the TLS handshake
     // for implicit TLS, but before STARTTLS (already read above) otherwise. A
     // server never sends a second one after the upgrade, so waiting for it
     // would hang until the connect limit.
     if greeting_follows_handshake(&account.imap.security) {
         let greeting = client.read_response().await?.ok_or_else(AppError::closed)?;
-        if let Err((err, kind, code)) = check_greeting(&greeting) {
+        if let Err((err, kind, code)) = check_greeting(greeting.parsed()) {
+            peek.stop();
             crate::logging::log_login(&account.id, kind, code);
             return Err(err);
         }
     }
 
-    let mut session = match authenticate_classified(client, &account.username, credential).await {
-        Ok(session) => session,
-        Err((err, kind, code)) => {
-            crate::logging::log_login(&account.id, kind, code);
-            return Err(err);
-        }
-    };
+    let mut session =
+        match authenticate_with_peek(client, &account.username, credential, Some(&peek)).await {
+            Ok(session) => session,
+            Err((err, kind, code)) => {
+                crate::logging::log_login(&account.id, kind, code);
+                return Err(err);
+            }
+        };
     let caps = read_capabilities(&mut session).await?;
     Ok((session, caps))
 }
 
 /// Signs in on an already-upgraded IMAP client using password `LOGIN` or
 /// `AUTHENTICATE XOAUTH2`.
+#[cfg(test)]
 pub(super) async fn authenticate<S: super::Stream>(
     client: Client<S>,
     username: &str,
     credential: &Credential,
 ) -> AppResult<async_imap::Session<S>> {
-    authenticate_classified(client, username, credential)
+    authenticate_with_peek(client, username, credential, None)
         .await
         .map_err(|(err, _, _)| err)
 }
 
-async fn authenticate_classified<S: super::Stream>(
+async fn authenticate_with_peek<S: super::Stream>(
     client: Client<S>,
     username: &str,
     credential: &Credential,
+    peek: Option<&PeekHandle>,
 ) -> Result<async_imap::Session<S>, (AppError, &'static str, &'static str)> {
-    match credential {
-        Credential::Password(password) => client
-            .login(username, password)
-            .await
-            .map_err(|(e, _)| classify_login_error(e, true)),
-        Credential::Bearer(token) => client
-            .authenticate(
-                "XOAUTH2",
-                XOAuth2::new(crate::oauth::xoauth2_response(username, token)),
-            )
-            .await
-            .map_err(|(e, _)| classify_login_error(e, false)),
+    let (res, is_password) = match credential {
+        Credential::Password(password) => (client.login(username, password).await, true),
+        Credential::Bearer(token) => (
+            client
+                .authenticate(
+                    "XOAUTH2",
+                    XOAuth2::new(crate::oauth::xoauth2_response(username, token)),
+                )
+                .await,
+            false,
+        ),
+    };
+    match res {
+        Ok(session) => {
+            if let Some(handle) = peek {
+                handle.stop();
+            }
+            Ok(session)
+        }
+        Err((e, _)) => {
+            let captured = peek.map(PeekHandle::take_text);
+            Err(classify_login_error(e, is_password, captured.as_deref()))
+        }
     }
 }
 
@@ -162,9 +179,9 @@ pub(super) fn greeting_follows_handshake(security: &Security) -> bool {
 }
 
 pub(super) fn check_greeting(
-    response: &async_imap::types::ResponseData,
+    response: &Response<'_>,
 ) -> Result<(), (AppError, &'static str, &'static str)> {
-    match response.parsed() {
+    match response {
         Response::Data {
             status: Status::Bye,
             ..
@@ -212,12 +229,38 @@ fn extract_response_code(msg: &str) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
+fn captured_response_code(captured: &str) -> Option<&str> {
+    for line in captured.lines().rev() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((tag, rest)) = trimmed.split_once(' ') else {
+            continue;
+        };
+        if tag == "*" || tag == "+" {
+            continue;
+        }
+        let Some((status, after_status)) = rest.trim_start().split_once(' ') else {
+            continue;
+        };
+        if status.eq_ignore_ascii_case("NO") || status.eq_ignore_ascii_case("BAD") {
+            return extract_response_code(after_status);
+        }
+    }
+    None
+}
+
 fn classify_response_message(
     msg: String,
     is_no: bool,
     is_password: bool,
+    captured: Option<&str>,
 ) -> (AppError, &'static str, &'static str) {
-    if let Some(code) = extract_response_code(&msg) {
+    let code = captured
+        .and_then(captured_response_code)
+        .or_else(|| extract_response_code(&msg));
+    if let Some(code) = code {
         if code.eq_ignore_ascii_case("AUTHENTICATIONFAILED") {
             return (AppError::Auth(msg), "auth", "AUTHENTICATIONFAILED");
         }
@@ -230,6 +273,9 @@ fn classify_response_message(
         if code.eq_ignore_ascii_case("PRIVACYREQUIRED") {
             return (AppError::Auth(msg), "auth", "PRIVACYREQUIRED");
         }
+        if code.eq_ignore_ascii_case("CONTACTADMIN") {
+            return (AppError::Auth(msg), "auth", "CONTACTADMIN");
+        }
         if code.eq_ignore_ascii_case("UNAVAILABLE") {
             return (AppError::Busy(msg), "busy", "UNAVAILABLE");
         }
@@ -241,9 +287,6 @@ fn classify_response_message(
         }
         if code.eq_ignore_ascii_case("SERVERBUG") {
             return (AppError::Busy(msg), "busy", "SERVERBUG");
-        }
-        if code.eq_ignore_ascii_case("CONTACTADMIN") {
-            return (AppError::Busy(msg), "busy", "CONTACTADMIN");
         }
         if code.eq_ignore_ascii_case("CLOSED") {
             return (AppError::network(NetCause::Reset, msg), "network", "CLOSED");
@@ -264,11 +307,12 @@ fn classify_response_message(
 fn classify_login_error(
     err: async_imap::error::Error,
     is_password: bool,
+    captured: Option<&str>,
 ) -> (AppError, &'static str, &'static str) {
     use async_imap::error::Error;
     match err {
-        Error::No(msg) => classify_response_message(msg, true, is_password),
-        Error::Bad(msg) => classify_response_message(msg, false, is_password),
+        Error::No(msg) => classify_response_message(msg, true, is_password, captured),
+        Error::Bad(msg) => classify_response_message(msg, false, is_password, captured),
         Error::Io(e) => (AppError::from(e), "network", "IO"),
         Error::ConnectionLost => (
             AppError::from(Error::ConnectionLost),
@@ -388,16 +432,19 @@ mod tests {
             });
             let mut client = Client::new(client_io);
             let resp = client.read_response().await.unwrap().unwrap();
-            let (err, kind, _) = check_greeting(&resp).unwrap_err();
+            let (err, kind, _) = check_greeting(resp.parsed()).unwrap_err();
             server.await.unwrap();
             assert!(!err.is_auth(), "{err}");
             assert_eq!(kind, "network");
         }
     }
 
-    #[tokio::test]
-    async fn login_classifies_unavailable_auth_failed_bare_no_and_io() {
-        // 1. NO [UNAVAILABLE] -> transient Busy (not Auth)
+    async fn run_login_reply(
+        reply_suffix: &str,
+        cred: &Credential,
+    ) -> (AppError, &'static str, &'static str) {
+        let suffix = reply_suffix.to_owned();
+        let is_oauth = matches!(cred, Credential::Bearer(_));
         let (client_io, server_io) = tokio::io::duplex(4096);
         let server = tokio::spawn(async move {
             let (read, mut write) = tokio::io::split(server_io);
@@ -405,91 +452,126 @@ mod tests {
             let mut line = String::new();
             reader.read_line(&mut line).await.unwrap();
             let tag = line.trim_end().split_once(' ').unwrap().0.to_string();
+            if is_oauth {
+                write.write_all(b"+ \r\n").await.unwrap();
+                let mut auth_line = String::new();
+                reader.read_line(&mut auth_line).await.unwrap();
+            }
             write
-                .write_all(
-                    format!("{tag} NO [UNAVAILABLE] Maximum number of connections from user+IP exceeded\r\n")
-                        .as_bytes(),
-                )
+                .write_all(format!("{tag} {suffix}\r\n").as_bytes())
                 .await
                 .unwrap();
         });
-        let (err, kind, code) = authenticate_classified(
-            Client::new(client_io),
+        let (peek_stream, peek) = PeekStream::new(client_io);
+        let outcome = authenticate_with_peek(
+            Client::new(peek_stream),
             "ana@example.com",
-            &Credential::Password("pw".into()),
+            cred,
+            Some(&peek),
         )
         .await
         .unwrap_err();
         server.await.unwrap();
+        outcome
+    }
+
+    #[tokio::test]
+    async fn login_classifies_codes_bare_no_and_network_errors() {
+        let pw = Credential::Password("super-secret-pw".into());
+
+        // 1. NO [UNAVAILABLE] -> transient Busy (not Auth)
+        let (err, kind, code) = run_login_reply(
+            "NO [UNAVAILABLE] Maximum number of connections from user+IP exceeded",
+            &pw,
+        )
+        .await;
         assert!(!err.is_auth(), "{err}");
         assert!(matches!(err, AppError::Busy(_)));
         assert_eq!(err.detail().as_deref(), Some("server_busy"));
         assert_eq!((kind, code), ("busy", "UNAVAILABLE"));
 
         // 2. NO [AUTHENTICATIONFAILED] -> non-retryable Auth
-        let (client_io, server_io) = tokio::io::duplex(4096);
-        let server = tokio::spawn(async move {
-            let (read, mut write) = tokio::io::split(server_io);
-            let mut reader = BufReader::new(read);
-            let mut line = String::new();
-            reader.read_line(&mut line).await.unwrap();
-            let tag = line.trim_end().split_once(' ').unwrap().0.to_string();
-            write
-                .write_all(
-                    format!("{tag} NO [AUTHENTICATIONFAILED] Invalid credentials\r\n").as_bytes(),
-                )
-                .await
-                .unwrap();
-        });
-        let (err, kind, code) = authenticate_classified(
-            Client::new(client_io),
-            "ana@example.com",
-            &Credential::Password("pw".into()),
-        )
-        .await
-        .unwrap_err();
-        server.await.unwrap();
+        let (err, kind, code) =
+            run_login_reply("NO [AUTHENTICATIONFAILED] Invalid credentials", &pw).await;
         assert!(err.is_auth());
         assert!(!err.is_auth_retryable());
         assert_eq!((kind, code), ("auth", "AUTHENTICATIONFAILED"));
 
-        // 3. Bare NO -> retryable Auth
-        let (client_io, server_io) = tokio::io::duplex(4096);
-        let server = tokio::spawn(async move {
-            let (read, mut write) = tokio::io::split(server_io);
-            let mut reader = BufReader::new(read);
-            let mut line = String::new();
-            reader.read_line(&mut line).await.unwrap();
-            let tag = line.trim_end().split_once(' ').unwrap().0.to_string();
-            write
-                .write_all(format!("{tag} NO Authentication failed\r\n").as_bytes())
-                .await
-                .unwrap();
-        });
-        let (err, kind, code) = authenticate_classified(
-            Client::new(client_io),
-            "ana@example.com",
-            &Credential::Password("pw".into()),
-        )
-        .await
-        .unwrap_err();
-        server.await.unwrap();
+        // 3. NO [CONTACTADMIN] -> non-retryable Auth (admin action needed)
+        let (err, kind, code) =
+            run_login_reply("NO [CONTACTADMIN] Account locked by administrator", &pw).await;
+        assert!(err.is_auth());
+        assert!(!err.is_auth_retryable());
+        assert_eq!((kind, code), ("auth", "CONTACTADMIN"));
+
+        // 4. Bare NO on password -> retryable Auth
+        let (err, kind, code) = run_login_reply("NO Authentication failed", &pw).await;
         assert!(err.is_auth());
         assert!(err.is_auth_retryable());
         assert_eq!((kind, code), ("auth", "NO"));
 
-        // 4. Dropped stream during LOGIN -> Network (not Auth)
+        // 5. Bare NO on OAuth -> non-retryable Auth (Sign in again)
+        let bearer = Credential::Bearer("gm-token".into());
+        let (err, kind, code) = run_login_reply("NO Authentication failed", &bearer).await;
+        assert!(err.is_auth());
+        assert!(!err.is_auth_retryable());
+        assert_eq!((kind, code), ("auth", "NO"));
+
+        // 6. Dropped stream during LOGIN -> Network (not Auth)
         let (client_io, server_io) = tokio::io::duplex(4096);
         drop(server_io);
-        let (err, kind, _) = authenticate_classified(
-            Client::new(client_io),
+        let (peek_stream, peek) = PeekStream::new(client_io);
+        let (err, kind, _) = authenticate_with_peek(
+            Client::new(peek_stream),
             "ana@example.com",
-            &Credential::Password("pw".into()),
+            &pw,
+            Some(&peek),
         )
         .await
         .unwrap_err();
         assert!(!err.is_auth(), "{err}");
         assert!(matches!(err, AppError::Network(_)), "{err:?}");
         assert_eq!(kind, "network");
+
+        // 7. Direct ConnectionLost and Parse errors during LOGIN -> Network (owner's case)
+        let (err, kind, code) =
+            classify_login_error(async_imap::error::Error::ConnectionLost, true, None);
+        assert!(!err.is_auth(), "{err}");
+        assert!(matches!(err, AppError::Network(_)), "{err:?}");
+        assert_eq!((kind, code), ("network", "CONNECTION_LOST"));
+
+        let parse_err = async_imap::error::ParseError::Unexpected("* garbage".into());
+        let (err, kind, code) =
+            classify_login_error(async_imap::error::Error::Parse(parse_err), true, None);
+        assert!(!err.is_auth(), "{err}");
+        assert!(matches!(err, AppError::Network(_)), "{err:?}");
+        assert_eq!((kind, code), ("network", "PARSE"));
+    }
+
+    #[tokio::test]
+    async fn peek_stream_clears_buffer_after_login_and_never_records_writes() {
+        let (client_io, server_io) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server_io);
+            let mut reader = BufReader::new(read);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let tag = line.trim_end().split_once(' ').unwrap().0.to_string();
+            write
+                .write_all(format!("{tag} OK LOGIN completed\r\n").as_bytes())
+                .await
+                .unwrap();
+        });
+        let (peek_stream, peek) = PeekStream::new(client_io);
+        let _session = authenticate_with_peek(
+            Client::new(peek_stream),
+            "ana@example.com",
+            &Credential::Password("never-recorded-password".into()),
+            Some(&peek),
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(peek.take_text(), "");
     }
 }
