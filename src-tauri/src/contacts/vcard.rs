@@ -49,6 +49,8 @@ pub struct Candidate {
     pub photo: Option<String>,
     /// CATEGORIES names. The importer maps them to groups.
     pub categories: Vec<String>,
+    /// The 1-based position of the card in the input.
+    pub card: usize,
 }
 
 /// Why a card, or one of its values, was not kept.
@@ -347,6 +349,7 @@ fn finish(card: Card, parsed: &mut Parsed) {
             contact,
             photo,
             categories: card.categories,
+            card: index,
         }),
         Err(_) => parsed.errors.push(CardError {
             card: index,

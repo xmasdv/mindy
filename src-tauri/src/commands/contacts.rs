@@ -3,7 +3,7 @@
 //! command names a message, and no command sends mail. Photos are never sent
 //! back in a list: `get_contact_photo` returns one on demand.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,8 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::contacts::export;
+use crate::contacts::import::{self, DuplicateAction, ImportPreview, ImportSummary, RowDecision};
+use crate::contacts::import_session::ImportSessions;
 use crate::contacts::model::{Contact, Frequency, Group, MAX_CONTACTS};
 use crate::contacts::photo::PHOTO_INPUT_BYTES;
 use crate::contacts::settings::{ContactSettings, SettingsStore};
@@ -270,6 +272,87 @@ pub async fn export_contacts(
     Ok(Some(VcardExported {
         written: u32::try_from(written).unwrap_or(u32::MAX),
     }))
+}
+
+/// Opens the file dialog in the backend (vCard or CSV; the webview never names a
+/// file), reads and parses the file, and keeps its rows for [`commit_import`].
+/// Returns the preview, or `None` when the dialog is cancelled. Nothing is
+/// written to the book here.
+#[tauri::command]
+pub async fn start_import(
+    app: AppHandle,
+    book: State<'_, ContactStore>,
+    sessions: State<'_, ImportSessions>,
+) -> AppResult<Option<ImportPreview>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("Contactos", &["vcf", "csv"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    let Some(picked) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| AppError::Storage(e.to_string()))?;
+    let parsed = tokio::task::spawn_blocking(move || {
+        let text = import::read_text(&path)?;
+        import::parse_text(&text)
+    })
+    .await
+    .map_err(|e| AppError::Storage(e.to_string()))??;
+    // The preview's counts come from a copy of the book, so they match a commit with the default choice.
+    let mut scratch = book.load()?;
+    let applied = import::apply(&mut scratch, &parsed.rows, |_| DuplicateAction::Merge)?;
+    let id = crate::contacts::model::new_id();
+    let preview = import::preview(id.clone(), parsed.format, &parsed.rows, &applied);
+    sessions.insert(id, parsed.rows);
+    Ok(Some(preview))
+}
+
+/// Writes an open import: one locked book write (all or nothing), then its
+/// photos. `default_action` applies to every duplicate; `overrides` changes single
+/// rows. The session is closed on success and kept on failure, so a retry works.
+#[tauri::command]
+pub async fn commit_import(
+    book: State<'_, ContactStore>,
+    sessions: State<'_, ImportSessions>,
+    import_id: String,
+    default_action: DuplicateAction,
+    overrides: Vec<RowDecision>,
+) -> AppResult<ImportSummary> {
+    let pending = sessions.take(&import_id)?;
+    let decisions: HashMap<usize, DuplicateAction> = overrides
+        .iter()
+        .map(|decision| (decision.index as usize, decision.action))
+        .collect();
+    let written = book.apply_import(|store_book| {
+        import::apply(store_book, &pending.rows, |row| {
+            decisions.get(&row).copied().unwrap_or(default_action)
+        })
+    });
+    match written {
+        Ok(applied) => {
+            let photos_failed = book.store_photos(&applied.photos);
+            Ok(import::summary(&pending.rows, &applied, photos_failed))
+        }
+        Err(error) => {
+            sessions.restore(import_id, pending);
+            Err(error)
+        }
+    }
+}
+
+/// Drops an open import without writing anything. An unknown id is ignored.
+#[tauri::command]
+pub async fn cancel_import(
+    sessions: State<'_, ImportSessions>,
+    import_id: String,
+) -> AppResult<()> {
+    sessions.cancel(&import_id);
+    Ok(())
 }
 
 /// Deletes the book, every photo and the book key. Settings are kept (they

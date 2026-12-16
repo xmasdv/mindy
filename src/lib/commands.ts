@@ -108,6 +108,9 @@ export const API_COMMANDS = [
   "export_contacts",
   "erase_contacts",
   "open_contacts_window",
+  "start_import",
+  "commit_import",
+  "cancel_import",
 ] as const;
 
 /** Commands the interface invokes directly, only inside the desktop app (language, updater). */

@@ -511,3 +511,56 @@ defaultCountry: string, };
 export type PhotoInput = { "kind": "keep" } | { "kind": "remove" } | { "kind": "upload", dataBase64: string, };
 export type VcardVersion = "3.0" | "4.0";
 export type VcardExported = { written: number, };
+export type ImportFormat = "vcard" | "google" | "outlook";
+export type ProblemCode = "missing_end" | "no_name" | "invalid_value" | "invalid" | "bad_photo" | "photo_too_large";
+export type DuplicateAction = "merge" | "skip" | "keep_both";
+export type RowStatus = "new" | "duplicate" | "dropped";
+export type PreviewRow = { 
+/**
+ * Position in the import: the key of a per-row decision.
+ */
+index: number, 
+/**
+ * The card number (vCard) or the line (CSV) in the file.
+ */
+line: number, status: RowStatus, problem: ProblemCode | null, name: string, email: string | null, 
+/**
+ * The existing contact a duplicate matches.
+ */
+matches: string | null, };
+export type ImportPreview = { 
+/**
+ * Opaque: names the session that holds the rows until commit or cancel.
+ */
+importId: string, format: ImportFormat, 
+/**
+ * Every card or row read, kept or dropped.
+ */
+total: number, 
+/**
+ * Rows that would be new contacts with the default choice.
+ */
+newCount: number, 
+/**
+ * Rows that match an existing contact (or an earlier row of the file).
+ */
+duplicateCount: number, 
+/**
+ * Rows with a problem, kept or dropped.
+ */
+problemCount: number, rows: Array<PreviewRow>, 
+/**
+ * True when `rows` stops at [`PREVIEW_ROWS`].
+ */
+rowsTruncated: boolean, };
+export type RowProblem = { line: number, problem: ProblemCode, };
+export type RowDecision = { index: number, action: DuplicateAction, };
+export type ImportSummary = { imported: number, merged: number, skipped: number, 
+/**
+ * The rows that were not imported, up to [`PROBLEM_LIST`].
+ */
+failed: Array<RowProblem>, failedCount: number, 
+/**
+ * Photos that could not be stored. Their contacts were still written, without a photo.
+ */
+photosFailed: number, };

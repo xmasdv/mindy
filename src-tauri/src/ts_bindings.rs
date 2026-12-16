@@ -12,6 +12,10 @@ use crate::autodiscover::{Discovered, Source as DiscoverSource};
 use crate::cache::{CachedPage, StoredRow};
 use crate::commands::contacts::{AddressBook, PhotoInput, VcardExported, VcardVersion};
 use crate::commands::signatures::SavedSignature;
+use crate::contacts::import::{
+    DuplicateAction, ImportFormat, ImportPreview, ImportSummary, PreviewRow, ProblemCode,
+    RowDecision, RowProblem, RowStatus,
+};
 use crate::contacts::model::{
     Contact, ContactSource, Frequency, Group, LabeledValue, PostalAddress, RelatedPerson,
 };
@@ -148,6 +152,16 @@ fn render() -> String {
         export::<PhotoInput>(&cfg),
         export::<VcardVersion>(&cfg),
         export::<VcardExported>(&cfg),
+        // Import (2.0 #230)
+        export::<ImportFormat>(&cfg),
+        export::<ProblemCode>(&cfg),
+        export::<DuplicateAction>(&cfg),
+        export::<RowStatus>(&cfg),
+        export::<PreviewRow>(&cfg),
+        export::<ImportPreview>(&cfg),
+        export::<RowProblem>(&cfg),
+        export::<RowDecision>(&cfg),
+        export::<ImportSummary>(&cfg),
     ];
     format!("{HEADER}\n{}\n", decls.join("\n"))
 }

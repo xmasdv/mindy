@@ -17,6 +17,7 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import ContactDetail, { type RecentMail } from "./ContactDetail.svelte";
   import ContactEditor from "./ContactEditor.svelte";
+  import ImportWizard from "./ImportWizard.svelte";
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
 
@@ -34,6 +35,8 @@
   let resetBusy = $state(false);
   let moreMenu = $state<{ x: number; y: number } | null>(null);
   let exporting = $state(false);
+  /** The import wizard takes the view's place while it is open (it is not a stacked dialog). */
+  let importing = $state(false);
   let recent = $state<RecentMail[] | null>(null);
 
   const country = $derived(contacts.settings.defaultCountry);
@@ -168,7 +171,7 @@
 
   /** Typing with focus on the page or on the list starts a search; "/" only moves focus there. */
   function typeToSearch(event: KeyboardEvent) {
-    if (resetting || contacts.editor || !searchEl || !rootEl) return;
+    if (importing || resetting || contacts.editor || !searchEl || !rootEl) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key.length !== 1) return;
     const target = event.target as HTMLElement | null;
@@ -206,6 +209,7 @@
   }
 
   const moreItems: MenuItem[] = [
+    { label: t("contacts.import.menu"), icon: "upload", run: () => (importing = true) },
     { label: t("contacts.export.v40"), icon: "download", run: () => void exportAll("4.0") },
     { label: t("contacts.export.v30"), icon: "download", run: () => void exportAll("3.0") },
     { label: t("contacts.reset.action"), icon: "trash", danger: true, separator: true, run: () => (resetting = true) },
@@ -250,7 +254,9 @@
 <svelte:window onkeydown={typeToSearch} />
 
 <div class="contacts" bind:this={rootEl}>
-  {#if failure}
+  {#if importing}
+    <ImportWizard onclose={() => (importing = false)} />
+  {:else if failure}
     <div class="notice" role="alert">
       <Icon name="alert" size={22} />
       <p class="title">{t("contacts.unreadable.title")}</p>
@@ -308,6 +314,7 @@
             <p class="title">{t("contacts.empty.title")}</p>
             <p class="body">{t("contacts.empty.body")}</p>
             <button class="btn primary" type="button" onclick={() => contacts.openEditor(null)}><Icon name="plus" size={14} /> {t("contacts.new")}</button>
+            <button class="btn" type="button" onclick={() => (importing = true)}><Icon name="upload" size={14} /> {t("contacts.import.menu")}</button>
           </div>
         {:else if flat.length === 0}
           <div class="empty">

@@ -11,6 +11,7 @@ import { en } from "../src/lib/i18n/en";
 import { es } from "../src/lib/i18n/es";
 
 const OUT_DIR = "/tmp/mindy-shots4";
+const IMPORT_OUT_DIR = "/tmp/mindy-shots5";
 const LOCALE = process.env.SHOTS_LANG === "es" ? "es" : "en";
 /** The app's own locale values (en, es-419), and the catalogue the labels are read from. */
 const APP_LOCALE = LOCALE === "es" ? "es-419" : "en";
@@ -330,6 +331,39 @@ test.describe("contacts design round 1 screenshots", () => {
       await shot(empty, "08-empty-state");
       await empty.close();
       await win.close();
+    });
+  }
+});
+
+// Import wizard (2.0 #230-3a): the three steps, in the contacts window, light and dark. Writes to
+// /tmp/mindy-shots5/<locale>/ as 12-import-step1, 13-import-preview and 14-import-summary.
+test.describe("contacts import wizard screenshots", () => {
+  test.skip(!process.env.SHOTS, "owner screenshots: run with SHOTS=1");
+
+  for (const scheme of ["light", "dark"] as const) {
+    test(`contacts import wizard (${LOCALE}, ${scheme})`, async ({ page }) => {
+      test.setTimeout(180_000);
+      const dir = join(IMPORT_OUT_DIR, LOCALE);
+      mkdirSync(dir, { recursive: true });
+      const shot = (name: string) => page.screenshot({ path: join(dir, `${name}-${scheme}.png`) });
+
+      // 12: the first step, with the two export guides and the one button.
+      await boot(page, scheme, "/contacts");
+      await page.locator(".contacts .toolbar").getByRole("button", { name: L("contacts.action.more") }).click();
+      await page.getByRole("menuitem", { name: L("contacts.import.menu") }).click();
+      await expect(page.getByRole("heading", { level: 2, name: L("contacts.import.title") })).toBeVisible();
+      await shot("12-import-step1");
+
+      // 13: the preview of the sample export: three new rows, two duplicates of seeded contacts, two problems.
+      await page.getByRole("button", { name: L("contacts.import.chooseFile") }).click();
+      await expect(page.getByText(L("contacts.import.counts", { new: "3", duplicates: "2", problems: "2" }))).toBeVisible();
+      await expect(page.getByRole("radiogroup", { name: L("contacts.import.duplicates.label") })).toBeVisible();
+      await shot("13-import-preview");
+
+      // 14: the summary after the import of five contacts (three new and two merged).
+      await page.getByRole("button", { name: L("contacts.import.importCount", { count: "5" }) }).click();
+      await expect(page.getByText(L("contacts.import.summary.title"))).toBeVisible();
+      await shot("14-import-summary");
     });
   }
 });
