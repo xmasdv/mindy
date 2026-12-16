@@ -33,6 +33,7 @@ const row = (uid: number, over: Partial<ServerRow> = {}): ServerRow => ({
   seen: true,
   flagged: false,
   answered: false,
+  hasAttachments: false,
   size: 1,
   senderVerified: false,
   ...over,
@@ -41,7 +42,7 @@ const row = (uid: number, over: Partial<ServerRow> = {}): ServerRow => ({
 /** What `cached_messages` returns: only the persisted fields, with the UIDVALIDITY. */
 const cachedPage = (rows: ServerRow[], uidValidity = 1): CachedPage => ({
   uidValidity,
-  messages: rows.map(({ to: _to, size: _size, hasAttachments: _has, ...r }) => r),
+  messages: rows.map(({ to: _to, size: _size, ...r }) => r),
 });
 
 const serverPage = (messages: ServerRow[], total = messages.length): MessagePage => ({

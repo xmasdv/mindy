@@ -234,6 +234,7 @@ fn summary(fetch: &Fetch, check: &SenderCheck) -> Option<MessageSummary> {
         seen: flags.contains(&Flag::Seen),
         flagged: flags.contains(&Flag::Flagged),
         answered: flags.contains(&Flag::Answered),
+        has_attachments: false,
         size: fetch.size.unwrap_or(0),
         preview: None,
         sender_verified: check.verified(),
@@ -269,7 +270,7 @@ async fn fetch_slice<S: Stream>(
     exists: u32,
     skip: u32,
     count: u32,
-    known: &std::collections::HashMap<u32, String>,
+    known: &std::collections::HashMap<u32, (String, bool)>,
     verdict: &Verdict,
 ) -> AppResult<Vec<MessageSummary>> {
     let Some(seq) = offset_sequence(exists, skip, count) else {
@@ -285,7 +286,10 @@ async fn fetch_slice<S: Stream>(
         .into_iter()
         .partition(|m| known.contains_key(&m.uid));
     for m in &mut have {
-        m.preview = known.get(&m.uid).cloned();
+        if let Some((preview, has_attachments)) = known.get(&m.uid) {
+            m.preview = Some(preview.clone());
+            m.has_attachments = *has_attachments;
+        }
     }
     attach_previews(session, &mut missing).await?;
     have.extend(missing);
@@ -473,10 +477,10 @@ pub async fn list_slice<S: Stream>(
         None => empty_index(validity, &mailbox),
     };
 
-    let known: std::collections::HashMap<u32, String> = index
+    let known: std::collections::HashMap<u32, (String, bool)> = index
         .messages
         .iter()
-        .filter_map(|m| m.preview.clone().map(|p| (m.uid, p)))
+        .filter_map(|m| m.preview.clone().map(|p| (m.uid, (p, m.has_attachments))))
         .collect();
     let messages = fetch_slice(session, caps, exists, skip, count, &known, &verdict).await?;
     // Rows are added only next to what the index already holds, so it always

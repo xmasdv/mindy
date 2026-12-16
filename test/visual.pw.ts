@@ -427,6 +427,31 @@ test.describe("quick filter open row", () => {
       await expect(page.locator(".reader h2.subject")).toHaveCount(0);
     }
   });
+
+  test("With attachments shows matching messages in both unified and single-folder views", async ({ page }) => {
+    await bootMindy(page, THEMES[0]);
+    const filters = page.getByRole("group", { name: "Quick filters" });
+    const rows = page.locator('.list [role="row"]');
+
+    // Unified inbox (default view): clicking "With attachments" keeps attachment rows visible.
+    const totalUnified = await rows.count();
+    expect(totalUnified).toBeGreaterThan(0);
+    await filters.getByRole("button", { name: "With attachments" }).click();
+    const unifiedWithAttachments = await rows.count();
+    expect(unifiedWithAttachments).toBeGreaterThan(0);
+    expect(unifiedWithAttachments).toBeLessThan(totalUnified);
+
+    // Switch to a single account's Inbox and verify "With attachments" also shows attachment rows.
+    await filters.getByRole("button", { name: "All" }).click();
+    await page.getByRole("treeitem", { name: /Inbox/i }).first().click();
+    await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+    const totalFolder = await rows.count();
+    expect(totalFolder).toBeGreaterThan(0);
+    await filters.getByRole("button", { name: "With attachments" }).click();
+    const folderWithAttachments = await rows.count();
+    expect(folderWithAttachments).toBeGreaterThan(0);
+    expect(folderWithAttachments).toBeLessThan(totalFolder);
+  });
 });
 
 test("single-click opens side reader and double-click opens message in /message window", async ({ page, context }) => {

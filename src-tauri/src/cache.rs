@@ -47,7 +47,8 @@ pub const MAX_NEW_FETCH: usize = 200;
 /// rebuilt from the server (the index only caches what the server says).
 /// MDYC2 added `sender_verified` to the rows. MDYC3 adds the header fields of
 /// the 2.0 index (Message-ID, References, List headers, keywords, sender state).
-const MAGIC: &[u8] = b"MDYC3";
+/// MDYC4 adds `has_attachments` to the rows.
+const MAGIC: &[u8] = b"MDYC4";
 /// Longest Message-ID or References entry kept; a longer one is dropped.
 const ID_MAX: usize = 255;
 /// Longest List-Id display value kept (cut on a character boundary).
@@ -150,6 +151,8 @@ pub struct StoredRow {
     pub seen: bool,
     pub flagged: bool,
     pub answered: bool,
+    #[serde(default)]
+    pub has_attachments: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub preview: Option<String>,
@@ -206,6 +209,7 @@ impl StoredRow {
             seen: summary.seen,
             flagged: summary.flagged,
             answered: summary.answered,
+            has_attachments: summary.has_attachments,
             preview: summary.preview.clone(),
             sender_verified: summary.sender_verified,
             message_id: summary.message_id.as_deref().and_then(cap_id),
@@ -1590,6 +1594,40 @@ mod format_tests {
         );
     }
 
+    /// A real MDYC3 file (the previous format, same key and nonce layout) is
+    /// discarded on read and deleted, so the index is rebuilt from the server.
+    #[test]
+    fn v3_file_is_discarded_and_rebuilt() {
+        let dir = TempDir::new();
+        let store = CacheStore::new(&dir.0, Arc::new(Key));
+        let mut index = FolderIndex::new(1);
+        index.upsert(vec![summary(1, true)], FOLDER_CAP);
+        store.store_folder("acc-1", "INBOX", index).unwrap();
+        let path = dir.0.join(DIR_NAME).join("acc-1.bin");
+        let mut file = std::fs::read(&path).unwrap();
+        file[..MAGIC.len()].copy_from_slice(b"MDYC3");
+        std::fs::write(&path, file).unwrap();
+        assert!(store.snapshot("acc-1", "INBOX").is_none());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn v4_round_trip_keeps_has_attachments() {
+        let dir = TempDir::new();
+        let store = CacheStore::new(&dir.0, keys(7));
+        let mut with_att = msg(1);
+        with_att.has_attachments = true;
+        let plain = msg(2);
+        let mut index = FolderIndex::new(11);
+        index.upsert(vec![with_att, plain], FOLDER_CAP);
+        store.store_folder("acc-1", "INBOX", index).unwrap();
+
+        let reopened = CacheStore::new(&dir.0, keys(7));
+        let rows = reopened.snapshot("acc-1", "INBOX").unwrap().messages;
+        assert!(rows[0].has_attachments);
+        assert!(!rows[1].has_attachments);
+    }
+
     /// Rows written before MDYC3 (only the old keys) load with the new fields empty.
     #[test]
     fn row_without_new_fields_deserialises() {
@@ -1597,6 +1635,7 @@ mod format_tests {
         let row: StoredRow = serde_json::from_str(old).unwrap();
         assert_eq!(row.uid, 7);
         assert!(row.sender_verified && row.seen);
+        assert!(!row.has_attachments);
         assert!(row.message_id.is_none() && row.in_reply_to.is_none());
         assert!(row.references.is_empty() && row.keywords.is_empty());
         assert!(row.list_id.is_none() && row.list_unsubscribe.is_none());

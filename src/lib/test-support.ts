@@ -9,7 +9,7 @@ export const ref = (accountId: string, folder: string, uid: number, uidValidity 
 
 /** A row as the server sends it: no identity yet (a folder list) or with its own location (unified lists). */
 export function raw(uid: number, extra: Partial<ServerRow> = {}): ServerRow {
-  return { uid, subject: `Message ${uid}`, from: [], to: [], date: null, seen: false, flagged: false, answered: false, size: 0, senderVerified: false, ...extra };
+  return { uid, subject: `Message ${uid}`, from: [], to: [], date: null, seen: false, flagged: false, answered: false, hasAttachments: false, size: 0, senderVerified: false, ...extra };
 }
 
 /** A unified-list row as the server sends it (carries its own account, folder and generation). */
@@ -27,7 +27,7 @@ export function live(accountId: string, folder: string, uid: number, uidValidity
 
 /** A header-index row: display-only until the server list replaces it. */
 export function cachedRow(accountId: string, folder: string, uid: number, uidValidity = 1, extra: Partial<ServerRow> = {}): ListRow {
-  const { uid: _uid, to: _to, size: _size, hasAttachments: _has, ...fields } = raw(uid, extra);
+  const { uid: _uid, to: _to, size: _size, ...fields } = raw(uid, extra);
   return indexRows({ uidValidity, messages: [{ uid, ...fields }] }, accountId, folder)[0];
 }
 

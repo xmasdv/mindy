@@ -370,6 +370,9 @@ pub struct MessageSummary {
     pub seen: bool,
     pub flagged: bool,
     pub answered: bool,
+    // True when the message has at least one non-inline attachment (from BODYSTRUCTURE).
+    #[serde(default)]
+    pub has_attachments: bool,
     pub size: u32,
     /// Plain-text snippet of the body (≤ 200 chars); absent when it could not be fetched.
     #[serde(skip_serializing_if = "Option::is_none")]

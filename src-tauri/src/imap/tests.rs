@@ -1,6 +1,6 @@
 use super::connect::greeting_follows_handshake;
 use super::listing::Verdict;
-use super::preview_fetch::{attach_previews, part_node, unless_refused};
+use super::preview_fetch::{attach_attachments, attach_previews, part_node, unless_refused};
 use super::search::keep_newest;
 use super::*;
 
@@ -2431,5 +2431,44 @@ mod sender_verdict_tests {
             matches!(res, Err(AppError::Network(_))),
             "expected Network error on slice drop, got {res:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn attach_attachments_classifies_mixed_inline_and_plain_bodystructures() {
+        let bs_reply = |tag: &str| {
+            format!(
+                concat!(
+                    "* 1 FETCH (UID 10 BODYSTRUCTURE ((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 13 1)(\"APPLICATION\" \"PDF\" (\"NAME\" \"doc.pdf\") NIL NIL \"BASE64\" 1024 NIL (\"ATTACHMENT\" (\"FILENAME\" \"doc.pdf\"))) \"MIXED\"))\r\n",
+                    "* 2 FETCH (UID 11 BODYSTRUCTURE ((\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 40 2)(\"IMAGE\" \"PNG\" NIL \"<cid1@x>\" NIL \"BASE64\" 512 NIL (\"INLINE\" NIL)) \"RELATED\"))\r\n",
+                    "* 3 FETCH (UID 12 BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 13 1))\r\n",
+                    "{tag} OK fetch\r\n"
+                ),
+                tag = tag
+            )
+        };
+        let (res, _) = ImapScript::new()
+            .on_command(move |tag, cmd| {
+                if cmd.contains("BODYSTRUCTURE") {
+                    Action::Reply(bs_reply(tag))
+                } else {
+                    Action::Default
+                }
+            })
+            .run(|mut s| async move {
+                let mut msgs = vec![
+                    summary(10, "Mixed"),
+                    summary(11, "Inline"),
+                    summary(12, "Plain"),
+                ];
+                let r = super::attach_attachments(&mut s, &mut msgs)
+                    .await
+                    .map(|()| msgs);
+                (r, s)
+            })
+            .await;
+        let msgs = res.unwrap();
+        assert!(msgs[0].has_attachments);
+        assert!(!msgs[1].has_attachments);
+        assert!(!msgs[2].has_attachments);
     }
 }

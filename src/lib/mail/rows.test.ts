@@ -39,7 +39,7 @@ describe("row identity", () => {
   });
 
   it("an index row has the id of the live row of the same message, so the server list replaces it in place", () => {
-    const [i] = indexRows({ uidValidity: 5, messages: [{ uid: 4, subject: "s", from: [], date: null, seen: true, flagged: false, answered: false, senderVerified: true }] }, "a", "INBOX");
+    const [i] = indexRows({ uidValidity: 5, messages: [{ uid: 4, subject: "s", from: [], date: null, seen: true, flagged: false, answered: false, hasAttachments: false, senderVerified: true }] }, "a", "INBOX");
     expect(i).toMatchObject({ state: "display", source: "index", to: [], size: 0, senderVerified: true });
     expect(i.id).toBe(live("a", "INBOX", 4, 5).id);
   });

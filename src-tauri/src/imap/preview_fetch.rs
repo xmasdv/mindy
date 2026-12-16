@@ -44,6 +44,11 @@ pub(super) fn part_node(
                 .disposition
                 .as_ref()
                 .is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment")),
+            inline: common
+                .disposition
+                .as_ref()
+                .is_some_and(|d| d.ty.eq_ignore_ascii_case("inline")),
+            has_cid: other.id.is_some(),
         }
     }
     match bs {
@@ -169,12 +174,68 @@ pub(super) fn unless_refused<T>(result: AppResult<T>) -> AppResult<Option<T>> {
     }
 }
 
-/// Fills in `preview` for each message. One batched `FETCH BODYSTRUCTURE`
-/// picks the best text part of every message (text/plain, else text/html;
-/// never attachments or encrypted mail); then a bounded slice of exactly that
-/// part is fetched per distinct section, decoded and cleaned to text. A
-/// message with nothing safe to show gets `Some("")` (so the index does not
-/// ask again); a message the server did not answer for keeps `None`.
+/// Fetches `BODYSTRUCTURE` in one batched `UID FETCH` for `messages` and
+/// returns each answered UID's parsed [`PartNode`], or `None` if the server
+/// refused `BODYSTRUCTURE`.
+async fn fetch_bodystructures<S: Stream>(
+    session: &mut Session<S>,
+    messages: &[MessageSummary],
+) -> AppResult<Option<std::collections::HashMap<u32, crate::preview::PartNode>>> {
+    use async_imap::imap_proto::AttributeValue;
+    let uids: Vec<u32> = messages.iter().map(|m| m.uid).collect();
+    let set = uid_set(&uids)?;
+    let mut nodes = std::collections::HashMap::new();
+    let Some(()) = unless_refused(
+        uid_fetch_checked(session, &set, "(UID BODYSTRUCTURE)", |attrs| {
+            let mut uid = None;
+            let mut node = None;
+            for attr in attrs {
+                match attr {
+                    AttributeValue::Uid(u) => uid = Some(*u),
+                    AttributeValue::BodyStructure(bs) => {
+                        node = Some(part_node(bs));
+                    }
+                    _ => {}
+                }
+            }
+            if let (Some(uid), Some(node)) = (uid, node) {
+                nodes.insert(uid, node);
+            }
+        })
+        .await,
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(nodes))
+}
+
+/// Fills in `has_attachments` for each message using one batched `FETCH BODYSTRUCTURE`
+/// without downloading any body slices.
+pub(super) async fn attach_attachments<S: Stream>(
+    session: &mut Session<S>,
+    messages: &mut [MessageSummary],
+) -> AppResult<()> {
+    if messages.is_empty() {
+        return Ok(());
+    }
+    let Some(nodes) = fetch_bodystructures(session, messages).await? else {
+        return Ok(());
+    };
+    for m in messages {
+        if let Some(node) = nodes.get(&m.uid) {
+            m.has_attachments = crate::preview::has_attachments(node);
+        }
+    }
+    Ok(())
+}
+
+/// Fills in `has_attachments` and `preview` for each message. One batched
+/// `FETCH BODYSTRUCTURE` picks the best text part of every message (text/plain,
+/// else text/html; never attachments or encrypted mail); then a bounded slice of
+/// exactly that part is fetched per distinct section, decoded and cleaned to
+/// text. A message with nothing safe to show gets `Some("")` (so the index
+/// does not ask again); a message the server did not answer for keeps `None`.
 /// `BODY.PEEK` never sets \Seen and nothing is stored but the snippet. A server
 /// refusal leaves the previews unknown; a broken connection is an error.
 pub(super) async fn attach_previews<S: Stream>(
@@ -182,35 +243,20 @@ pub(super) async fn attach_previews<S: Stream>(
     messages: &mut [MessageSummary],
 ) -> AppResult<()> {
     use crate::preview::{Candidate, PART_SLICE_BYTES, PART_SLICE_RETRY_BYTES, preview_from_slice};
-    use async_imap::imap_proto::AttributeValue;
     if messages.is_empty() {
         return Ok(());
     }
-    let uids: Vec<u32> = messages.iter().map(|m| m.uid).collect();
-    let set = uid_set(&uids)?;
-    let mut plan: std::collections::HashMap<u32, Vec<Candidate>> = std::collections::HashMap::new();
-    let Some(()) = unless_refused(
-        uid_fetch_checked(session, &set, "(UID BODYSTRUCTURE)", |attrs| {
-            let mut uid = None;
-            let mut candidates = None;
-            for attr in attrs {
-                match attr {
-                    AttributeValue::Uid(u) => uid = Some(*u),
-                    AttributeValue::BodyStructure(bs) => {
-                        candidates = Some(crate::preview::candidates(&part_node(bs)));
-                    }
-                    _ => {}
-                }
-            }
-            if let (Some(uid), Some(candidates)) = (uid, candidates) {
-                plan.insert(uid, candidates);
-            }
-        })
-        .await,
-    )?
-    else {
+    let Some(nodes) = fetch_bodystructures(session, messages).await? else {
         return Ok(());
     };
+    let mut has_attachments: std::collections::HashMap<u32, bool> =
+        std::collections::HashMap::with_capacity(nodes.len());
+    let mut plan: std::collections::HashMap<u32, Vec<Candidate>> =
+        std::collections::HashMap::with_capacity(nodes.len());
+    for (uid, node) in &nodes {
+        has_attachments.insert(*uid, crate::preview::has_attachments(node));
+        plan.insert(*uid, crate::preview::candidates(node));
+    }
 
     // Messages with no safe text part are settled now; the others once a slice answers.
     let mut result: std::collections::HashMap<u32, String> = plan
@@ -257,6 +303,9 @@ pub(super) async fn attach_previews<S: Stream>(
         }
     }
     for m in messages {
+        if let Some(has) = has_attachments.get(&m.uid) {
+            m.has_attachments = *has;
+        }
         m.preview = result.remove(&m.uid);
     }
     Ok(())
