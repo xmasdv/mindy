@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-16
+
+On first start after updating, Mindy rebuilds its encrypted local header index once from the server (the index format changed).
+
 ### Added
 
 - **Collapsible sidebar at any window width:** a collapse button to the left of **Add account** in the sidebar footer (and a matching expand button at the bottom of the icon rail, plus <kbd>Ctrl</kbd>+<kbd>\\</kbd>) shrinks the sidebar to the icon rail and remembers the preference across restarts while keeping automatic narrow-window collapsing intact.
@@ -16,7 +20,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- Accounts no longer show 'check your credentials' when the server is only busy or limiting connections; Retry really reconnects.
+- **No more false "check your credentials":** a connection dropped during sign-in, a server that is busy or limiting connections, and a temporary sign-in failure are no longer treated as a wrong password; they retry on their own. A rejected password is re-checked after 5, 15 and 60 minutes instead of blocking the account until restart, an account locked by its provider stays paused, and every **Retry** button really reconnects. `mindy.log` records the server's reason code (never the password).
+- **Account chips in the unified views** show the name you gave the account (for example "Subastas España" instead of the address), in the account's solid color.
+- The window's minimize, maximize and close buttons keep working even if measuring the maximized window fails.
 - **"With attachments" quick filter in single-folder and unified views:** message summaries now determine `hasAttachments` from IMAP `BODYSTRUCTURE` during listing and search (ignoring inline images and signatures, and without persisting attachment metadata in the local header index) so filtering by **With attachments** works in single-folder and unified views without opening each message first.
 
 ### Contacts
@@ -390,7 +396,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.3.2...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/xmasdv/mindy/compare/v1.3.2...v1.4.0
 [1.3.2]: https://github.com/xmasdv/mindy/compare/v1.3.0...v1.3.2
 [1.3.0]: https://github.com/xmasdv/mindy/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/xmasdv/mindy/compare/v1.2.1...v1.2.2
