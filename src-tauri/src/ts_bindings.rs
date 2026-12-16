@@ -12,7 +12,9 @@ use crate::autodiscover::{Discovered, Source as DiscoverSource};
 use crate::cache::{CachedPage, StoredRow};
 use crate::commands::contacts::{AddressBook, PhotoInput, VcardExported, VcardVersion};
 use crate::commands::signatures::SavedSignature;
-use crate::contacts::model::{Contact, ContactSource, Frequency, Group, LabeledValue};
+use crate::contacts::model::{
+    Contact, ContactSource, Frequency, Group, LabeledValue, PostalAddress, RelatedPerson,
+};
 use crate::contacts::settings::ContactSettings;
 use crate::cross_move::{MoveResult, MoveStatus};
 use crate::drafts::{DraftDetail, DraftSaved};
@@ -136,6 +138,8 @@ fn render() -> String {
         // Address book (2.0 #229)
         export::<Contact>(&cfg),
         export::<LabeledValue>(&cfg),
+        export::<PostalAddress>(&cfg),
+        export::<RelatedPerson>(&cfg),
         export::<ContactSource>(&cfg),
         export::<Group>(&cfg),
         export::<Frequency>(&cfg),

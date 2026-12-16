@@ -270,3 +270,6 @@ class MailStore {
 
 export type { MailStore };
 export const mail = new MailStore();
+
+// Address book (2.0 #229): the store is the composition point for the contacts view, the card and the recipient list.
+export { contacts } from "./stores/contacts.svelte";

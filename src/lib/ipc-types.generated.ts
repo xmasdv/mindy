@@ -430,12 +430,62 @@ etag: string | null,
 /**
  * True for online sources until write-back (#231).
  */
-readOnly: boolean, updated: string, };
+readOnly: boolean, 
+/**
+ * Starred by the user (Favorites). Local to the book until sync (#231).
+ */
+favorite: boolean, 
+/**
+ * NICKNAME, at most 200 characters.
+ */
+nickname?: string, 
+/**
+ * `YYYY-MM-DD`, or `--MM-DD` when the year is not known.
+ */
+birthday?: string, 
+/**
+ * Same form as `birthday`.
+ */
+anniversary?: string, 
+/**
+ * The second component of ORG.
+ */
+department?: string, 
+/**
+ * ADR, at most 20.
+ */
+addresses?: Array<PostalAddress>, 
+/**
+ * URL, at most 20; http or https only.
+ */
+websites?: Array<LabeledValue>, 
+/**
+ * IMPP (Teams, Skype and the like), at most 20. `label` is the service.
+ */
+handles?: Array<LabeledValue>, 
+/**
+ * RELATED, at most 20.
+ */
+related?: Array<RelatedPerson>, updated: string, };
 export type LabeledValue = { 
 /**
  * For example "work"; at most 32 characters.
  */
 label: string, value: string, };
+export type PostalAddress = { 
+/**
+ * For example "home" or "work"; at most 32 characters.
+ */
+label: string, street?: string, city?: string, region?: string, postalCode?: string, country?: string, };
+export type RelatedPerson = { 
+/**
+ * For example "spouse" or "manager"; at most 32 characters.
+ */
+label: string, 
+/**
+ * At most 200 characters.
+ */
+name: string, };
 export type ContactSource = { "kind": "local" } | { "kind": "imported", format: string, } | { "kind": "online", sourceId: string, };
 export type Group = { id: string, name: string, 
 /**
@@ -452,7 +502,12 @@ addOnReply: boolean,
 /**
  * Count the addresses of each sent message for suggestions. Switching it off clears the counts.
  */
-countRecipients: boolean, };
+countRecipients: boolean, 
+/**
+ * ISO 3166 code (two capital letters) for phone numbers without a country,
+ * used by the WhatsApp and tel: links. Argentina by default.
+ */
+defaultCountry: string, };
 export type PhotoInput = { "kind": "keep" } | { "kind": "remove" } | { "kind": "upload", dataBase64: string, };
 export type VcardVersion = "3.0" | "4.0";
 export type VcardExported = { written: number, };

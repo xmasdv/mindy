@@ -11,6 +11,7 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { resetSenderLogos } from "#lib/sender-logo.svelte";
   import { filterSenders } from "#lib/trusted-senders";
+  import { contacts } from "#lib/stores/contacts.svelte";
 
   let enabled = $state<boolean | null>(null);
   let busy = $state(false);
@@ -47,6 +48,37 @@
   }
   let query = $state("");
   let confirmingAll = $state(false);
+  let confirmingContacts = $state(false);
+  let contactsBusy = $state(false);
+
+  onMount(() => {
+    contacts.loadSettings().catch((e) => toasts.error(t("contacts.settingsFailed", { reason: userMessage(e) })));
+  });
+
+  async function setCounting(count: boolean) {
+    contactsBusy = true;
+    try {
+      await contacts.setSettings({ ...contacts.settings, countRecipients: count });
+    } catch (e) {
+      toasts.error(t("contacts.settingsFailed", { reason: userMessage(e) }));
+    } finally {
+      contactsBusy = false;
+    }
+  }
+
+  /** Deletes every contact and the book's key. Also the explicit "reset" when the book cannot be read. */
+  async function eraseContacts() {
+    contactsBusy = true;
+    try {
+      await contacts.erase();
+      toasts.success(t("contacts.reset.done"));
+      confirmingContacts = false;
+    } catch (e) {
+      toasts.error(t("contacts.reset.failed", { reason: userMessage(e) }));
+    } finally {
+      contactsBusy = false;
+    }
+  }
 
   const visible = $derived(filterSenders(mail.reader.trustedSenders, query));
 
@@ -179,6 +211,34 @@
     <button class="btn small" type="button" disabled={busy || enabled === null} onclick={() => (confirming = true)}>{t("privacy.eraseIndex")}</button>
   </Row>
 </Card>
+
+<Card title={t("contacts.privacy.title")}>
+  {#if contacts.failure}
+    <Row label={t("contacts.unreadable.title")} hint={contacts.failure.detail === "unreadable" ? t("contacts.unreadable.body") : contacts.failure.message}>
+      {#if contacts.failure.detail === "unreadable"}
+        <button class="btn small danger" type="button" disabled={contactsBusy} onclick={() => (confirmingContacts = true)}>{t("contacts.reset.action")}</button>
+      {/if}
+    </Row>
+  {/if}
+  <Row interactive label={t("contacts.privacy.countLabel")} hint={t("contacts.privacy.countHint")}>
+    <Switch checked={contacts.settings.countRecipients} disabled={contactsBusy} label={t("contacts.privacy.countLabel")} onchange={setCounting} />
+  </Row>
+  <Row label={t("contacts.privacy.eraseLabel")} hint={t("contacts.privacy.eraseHint")}>
+    <button class="btn small" type="button" disabled={contactsBusy} onclick={() => (confirmingContacts = true)}>{t("contacts.privacy.eraseAction")}</button>
+  </Row>
+</Card>
+
+{#if confirmingContacts}
+  <ConfirmDialog
+    title={t("contacts.privacy.eraseTitle")}
+    message={t("contacts.privacy.eraseMessage")}
+    confirmLabel={t("contacts.privacy.eraseConfirm")}
+    danger
+    busy={contactsBusy}
+    onconfirm={eraseContacts}
+    oncancel={() => (confirmingContacts = false)}
+  />
+{/if}
 
 {#if confirmingAll}
   <ConfirmDialog

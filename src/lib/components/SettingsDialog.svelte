@@ -6,6 +6,7 @@
   import ThemedSelect from "./ThemedSelect.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
+  import PhoneCountrySettings from "./PhoneCountrySettings.svelte";
   import SignaturesSettings from "./SignaturesSettings.svelte";
   import IdentitiesSettings from "./IdentitiesSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
@@ -93,6 +94,7 @@
           <div class="stack">
             <SignaturesSettings />
             <IdentitiesSettings />
+            <PhoneCountrySettings />
           </div>
         {:else if current === "rules"}
           <RulesSettings />

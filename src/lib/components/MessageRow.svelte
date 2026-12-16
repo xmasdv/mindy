@@ -10,6 +10,7 @@
   import type { ListRow } from "#lib/types";
   import Icon from "./Icon.svelte";
   import SenderAvatar from "./SenderAvatar.svelte";
+  import { contacts } from "#lib/stores/contacts.svelte";
 
   interface Props {
     message: ListRow;
@@ -75,7 +76,12 @@
   {/if}
   <div class="content">
   <div class="line1">
-    <span class="from">{sender()}</span>
+    {#if !showRecipients && person}
+      <!-- The sender's name opens their card; the press does not select the row. -->
+      <button class="from from-btn" type="button" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); contacts.openCard(person, e.currentTarget as HTMLElement, e.detail === 0); }}>{sender()}</button>
+    {:else}
+      <span class="from">{sender()}</span>
+    {/if}
     {#if m.answered}<span class="answered" title={t("messageList.row.replied")}><Icon name="reply" size={12} label={t("messageList.row.replied")} /></span>{/if}
     {#if account}<span class="acct" title={account.email} style:--chip={accountColor(account.id)}><span class="acct-text" aria-hidden="true">{account.label}</span><span class="sr-only">{account.email}</span></span>{/if}
     <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
@@ -229,6 +235,17 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--row-text, var(--text-primary));
+  }
+  .from-btn {
+    font: inherit;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+  }
+  .from-btn:hover {
+    text-decoration: underline;
   }
   .answered {
     color: var(--row-muted, var(--text-secondary));

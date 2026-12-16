@@ -22,12 +22,23 @@
   import InlineComposer from "./InlineComposer.svelte";
   import { avatarHue, initials } from "#lib/reader-avatar";
   import SenderAvatar from "./SenderAvatar.svelte";
+  import { contacts } from "#lib/stores/contacts.svelte";
 
   const detail = $derived(mail.reader.detail);
   const summary = $derived(mail.list.find(mail.reader.openKey));
   // The header is the list row until the detail arrives; the detail then supplies the same fields.
   const head = $derived(detail ?? (mail.reader.detailLoading ? summary : undefined));
   const headFrom = $derived(head?.from[0]);
+  // The sender's contact photo, fetched only for a verified sender (SenderAvatar shows it under the same rule).
+  let headPhoto = $state<string | null>(null);
+  $effect(() => {
+    const email = headFrom?.email ?? "";
+    const verified = summary?.senderVerified ?? false;
+    let live = true;
+    headPhoto = null;
+    if (email && verified) void contacts.photoForEmail(email).then((found) => { if (live) headPhoto = found; });
+    return () => { live = false; };
+  });
   const imagesBlocked = $derived(detail?.remoteImages === "blocked");
   const openRole = $derived.by(() => {
     const loc = mail.activeLocation;
@@ -178,10 +189,11 @@
     } finally { actionBusy = false; }
   }
 
-  function people(list: Address[]) {
-    return list.map(formatAddress).join(", ");
-  }
 </script>
+
+{#snippet people(list: Address[])}
+  {#each list as entry, i (i)}{#if i}, {/if}<button class="person" type="button" onclick={(e) => contacts.openCard(entry, e.currentTarget as HTMLElement, e.detail === 0)}>{formatAddress(entry)}</button>{/each}
+{/snippet}
 
 <section class="reader" aria-label={t("reader.section")}>
   {#if mail.reader.openKey === null}
@@ -194,7 +206,7 @@
         <li><kbd>J</kbd> <kbd>K</kbd> {t("reader.shortcut.move")}</li>
         <li><kbd>Enter</kbd> {t("reader.shortcut.open")}</li>
         <li><kbd>Ctrl</kbd>+<kbd>N</kbd> {t("reader.shortcut.compose")}</li>
-        <li><kbd>Ctrl</kbd>+<kbd>K</kbd> {t("reader.shortcut.search")}</li>
+        <li><kbd>Ctrl</kbd>+<kbd>K</kbd> {t("reader.shortcut.contacts")}</li>
         <li><kbd>?</kbd> {t("reader.shortcut.all")}</li>
       </ul>
     </div>
@@ -241,17 +253,21 @@
           <h2 class="subject">{head.subject || t("message.noSubject")}</h2>
           <div class="meta">
             <div class="from-row">
-              <SenderAvatar email={headFrom?.email ?? ""} verified={summary?.senderVerified ?? false} label={initials(headFrom)} background="hsl({avatarHue(headFrom)} 45% 42%)" size={40} />
+              <SenderAvatar email={headFrom?.email ?? ""} verified={summary?.senderVerified ?? false} label={initials(headFrom)} background="hsl({avatarHue(headFrom)} 45% 42%)" size={40} photo={headPhoto} />
               <div class="who">
                 <div class="from-line">
-                  <span class="from-name">{addressLabel(headFrom) || t("common.unknownSender")}</span>
+                  {#if headFrom}
+                    <button class="from-name" type="button" onclick={(e) => contacts.openCard(headFrom, e.currentTarget as HTMLElement, e.detail === 0)}>{addressLabel(headFrom) || t("common.unknownSender")}</button>
+                  {:else}
+                    <span class="from-name">{t("common.unknownSender")}</span>
+                  {/if}
                   {#if headFrom?.name}<span class="from-email">&lt;{headFrom.email}&gt;</span>{/if}
                 </div>
                 {#if detail}
                 <dl class={["recipients", showAllRecipients && "all"]}>
-                  {#if detail.to.length}<dt>{t("reader.to")}</dt><dd>{people(detail.to)}</dd>{/if}
-                  {#if detail.cc.length}<dt>Cc</dt><dd>{people(detail.cc)}</dd>{/if}
-                  {#if detail.replyTo.length}<dt>{t("reader.replyTo")}</dt><dd>{people(detail.replyTo)}</dd>{/if}
+                  {#if detail.to.length}<dt>{t("reader.to")}</dt><dd>{@render people(detail.to)}</dd>{/if}
+                  {#if detail.cc.length}<dt>Cc</dt><dd>{@render people(detail.cc)}</dd>{/if}
+                  {#if detail.replyTo.length}<dt>{t("reader.replyTo")}</dt><dd>{@render people(detail.replyTo)}</dd>{/if}
                 </dl>
                 {#if detail.to.length + detail.cc.length > 2}
                   <button class="toggle" type="button" onclick={() => (showAllRecipients = !showAllRecipients)}>
@@ -489,7 +505,30 @@
     gap: 6px;
   }
   .from-name {
+    font: inherit;
     font-weight: 600;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .person {
+    font: inherit;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .person:hover {
+    text-decoration: underline;
+  }
+  .from-name:hover {
+    text-decoration: underline;
   }
   .from-email {
     color: var(--text-secondary);

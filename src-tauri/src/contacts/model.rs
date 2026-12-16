@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
@@ -21,7 +21,8 @@ const LABEL_CHARS: usize = 32;
 const PHONE_CHARS: usize = 64;
 const EMAIL_CHARS: usize = 254;
 const GROUP_NAME_CHARS: usize = 80;
-const LIST_MAX: usize = 20;
+/// Most entries in any list field (emails, phones, addresses, handles, related people…).
+pub const LIST_MAX: usize = 20;
 const GROUPS_PER_CONTACT: usize = 50;
 /// Longest uid, etag, import format, source id and address kept.
 const FIELD_CHARS: usize = 254;
@@ -55,8 +56,78 @@ pub struct Contact {
     pub etag: Option<String>,
     /// True for online sources until write-back (#231).
     pub read_only: bool,
+    /// Starred by the user (Favorites). Local to the book until sync (#231).
+    #[serde(default)]
+    pub favorite: bool,
+    /// NICKNAME, at most 200 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub nickname: Option<String>,
+    /// `YYYY-MM-DD`, or `--MM-DD` when the year is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub birthday: Option<String>,
+    /// Same form as `birthday`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub anniversary: Option<String>,
+    /// The second component of ORG.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub department: Option<String>,
+    /// ADR, at most 20.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PostalAddress>>", optional))]
+    pub addresses: Vec<PostalAddress>,
+    /// URL, at most 20; http or https only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<LabeledValue>>", optional))]
+    pub websites: Vec<LabeledValue>,
+    /// IMPP (Teams, Skype and the like), at most 20. `label` is the service.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<LabeledValue>>", optional))]
+    pub handles: Vec<LabeledValue>,
+    /// RELATED, at most 20.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<RelatedPerson>>", optional))]
+    pub related: Vec<RelatedPerson>,
     #[cfg_attr(test, ts(type = "string"))]
     pub updated: DateTime<Utc>,
+}
+
+/// A postal address (ADR). Every part is optional; a `label` such as "home" names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PostalAddress {
+    /// For example "home" or "work"; at most 32 characters.
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub street: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub city: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub region: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub postal_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub country: Option<String>,
+}
+
+/// A related person (RELATED): a relation such as "spouse" and a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RelatedPerson {
+    /// For example "spouse" or "manager"; at most 32 characters.
+    pub label: String,
+    /// At most 200 characters.
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,6 +304,109 @@ fn labeled(
     Ok(out)
 }
 
+/// Whether `text` is a birthday-style date: `YYYY-MM-DD`, or `--MM-DD` when the year is not known,
+/// and a real calendar day (the year 2000 is a leap year, so `--02-29` is kept).
+pub fn is_date(text: &str) -> bool {
+    let full = text.len() == 10 && NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok();
+    let yearless = text.len() == 7
+        && text.starts_with("--")
+        && NaiveDate::parse_from_str(&format!("2000-{}", &text[2..]), "%Y-%m-%d").is_ok();
+    full || yearless
+}
+
+/// A birthday or anniversary, trimmed and checked by [`is_date`].
+fn opt_date(field: &str, value: Option<String>) -> AppResult<Option<String>> {
+    let Some(text) = value
+        .map(|v| v.trim().to_string())
+        .filter(|t| !t.is_empty())
+    else {
+        return Ok(None);
+    };
+    if is_date(&text) {
+        return Ok(Some(text));
+    }
+    Err(refused(format!(
+        "{field} is not a date (YYYY-MM-DD or --MM-DD)"
+    )))
+}
+
+/// Postal addresses: each part trimmed and checked; an address with no part is dropped.
+fn postal_addresses(values: Vec<PostalAddress>) -> AppResult<Vec<PostalAddress>> {
+    let mut out = Vec::new();
+    for item in values {
+        let label = line("address label", &item.label, LABEL_CHARS)?;
+        let address = PostalAddress {
+            label: if label.is_empty() {
+                "other".to_string()
+            } else {
+                label
+            },
+            street: opt_line("street", item.street, NAME_CHARS)?,
+            city: opt_line("city", item.city, NAME_CHARS)?,
+            region: opt_line("region", item.region, NAME_CHARS)?,
+            postal_code: opt_line("postal code", item.postal_code, LABEL_CHARS)?,
+            country: opt_line("country", item.country, NAME_CHARS)?,
+        };
+        let empty = address.street.is_none()
+            && address.city.is_none()
+            && address.region.is_none()
+            && address.postal_code.is_none()
+            && address.country.is_none();
+        if !empty {
+            out.push(address);
+        }
+    }
+    if out.len() > LIST_MAX {
+        return Err(refused(format!(
+            "a contact has at most {LIST_MAX} addresses"
+        )));
+    }
+    Ok(out)
+}
+
+/// Web addresses: an http or https address with a host, no spaces.
+fn websites(values: Vec<LabeledValue>) -> AppResult<Vec<LabeledValue>> {
+    let kept = labeled("website", values, FIELD_CHARS, false)?;
+    if kept.iter().any(|w| !is_web_address(&w.value)) {
+        return Err(refused("a website must start with http:// or https://"));
+    }
+    Ok(kept)
+}
+
+/// Whether `value` is an http or https address with a host and no spaces.
+pub fn is_web_address(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    (lower.starts_with("https://") || lower.starts_with("http://"))
+        && value.len() > "https://".len()
+        && !value.chars().any(char::is_whitespace)
+}
+
+/// Related people: a name is required; an entry without one is dropped.
+fn related_people(values: Vec<RelatedPerson>) -> AppResult<Vec<RelatedPerson>> {
+    let mut out = Vec::new();
+    for item in values {
+        let name = line("related name", &item.name, NAME_CHARS)?;
+        if name.is_empty() {
+            continue;
+        }
+        let label = line("related label", &item.label, LABEL_CHARS)?;
+        out.push(RelatedPerson {
+            label: if label.is_empty() {
+                "other".to_string()
+            } else {
+                label
+            },
+            name,
+        });
+    }
+    if out.len() > LIST_MAX {
+        return Err(refused(format!(
+            "a contact has at most {LIST_MAX} related people"
+        )));
+    }
+    Ok(out)
+}
+
 /// Trims and checks a contact; the result is what gets stored. Ids, uid and
 /// `updated` are the store's business.
 pub fn validate(mut contact: Contact) -> AppResult<Contact> {
@@ -251,6 +425,14 @@ pub fn validate(mut contact: Contact) -> AppResult<Contact> {
     contact.org = opt_line("organisation", contact.org, NAME_CHARS)?;
     contact.title = opt_line("title", contact.title, NAME_CHARS)?;
     contact.notes = opt_notes(contact.notes)?;
+    contact.nickname = opt_line("nickname", contact.nickname, NAME_CHARS)?;
+    contact.department = opt_line("department", contact.department, NAME_CHARS)?;
+    contact.birthday = opt_date("birthday", contact.birthday)?;
+    contact.anniversary = opt_date("anniversary", contact.anniversary)?;
+    contact.addresses = postal_addresses(contact.addresses)?;
+    contact.websites = websites(contact.websites)?;
+    contact.handles = labeled("handle", contact.handles, FIELD_CHARS, false)?;
+    contact.related = related_people(contact.related)?;
     contact.uid = line("uid", &contact.uid, FIELD_CHARS)?;
     contact.etag = opt_line("etag", contact.etag, FIELD_CHARS)?;
     contact.source = match contact.source {
@@ -338,5 +520,155 @@ mod tests {
             members: vec!["x/y".into()],
         };
         assert!(validate_group(bad).is_err());
+    }
+    fn sample() -> Contact {
+        Contact {
+            id: String::new(),
+            uid: String::new(),
+            display_name: "Ana".into(),
+            given: None,
+            family: None,
+            emails: vec![LabeledValue {
+                label: "work".into(),
+                value: "ana@example.com".into(),
+            }],
+            phones: Vec::new(),
+            org: None,
+            title: None,
+            notes: None,
+            has_photo: false,
+            groups: Vec::new(),
+            source: ContactSource::Local,
+            etag: None,
+            read_only: false,
+            favorite: false,
+            nickname: None,
+            birthday: None,
+            anniversary: None,
+            department: None,
+            addresses: Vec::new(),
+            websites: Vec::new(),
+            handles: Vec::new(),
+            related: Vec::new(),
+            updated: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn the_new_text_fields_are_trimmed_and_kept() {
+        let mut c = sample();
+        c.nickname = Some("  Charlie ".into());
+        c.department = Some("Compras".into());
+        c.birthday = Some(" 1990-05-14 ".into());
+        c.anniversary = Some("--02-29".into());
+        let ok = validate(c).unwrap();
+        assert_eq!(ok.nickname.as_deref(), Some("Charlie"));
+        assert_eq!(ok.department.as_deref(), Some("Compras"));
+        assert_eq!(ok.birthday.as_deref(), Some("1990-05-14"));
+        assert_eq!(ok.anniversary.as_deref(), Some("--02-29"));
+    }
+
+    #[test]
+    fn a_birthday_must_be_a_real_calendar_day() {
+        for bad in [
+            "1990-02-30",
+            "1990-5-4",
+            "--13-01",
+            "1990/05/14",
+            "--02-30",
+            "today",
+        ] {
+            let mut c = sample();
+            c.birthday = Some(bad.into());
+            assert!(validate(c).is_err(), "{bad} should be refused");
+        }
+        let mut c = sample();
+        c.anniversary = Some("--02-29".into());
+        assert!(validate(c).is_ok(), "the year is unknown: Feb 29 is a day");
+    }
+
+    #[test]
+    fn an_address_with_no_part_is_dropped_and_the_rest_is_kept() {
+        let mut c = sample();
+        c.addresses = vec![
+            PostalAddress {
+                label: "home".into(),
+                street: None,
+                city: None,
+                region: None,
+                postal_code: None,
+                country: None,
+            },
+            PostalAddress {
+                label: "work".into(),
+                street: Some("Av. Corrientes 123".into()),
+                city: Some("Buenos Aires".into()),
+                region: None,
+                postal_code: Some("C1043".into()),
+                country: Some("Argentina".into()),
+            },
+        ];
+        let ok = validate(c).unwrap();
+        assert_eq!(ok.addresses.len(), 1);
+        assert_eq!(ok.addresses[0].label, "work");
+        assert_eq!(ok.addresses[0].city.as_deref(), Some("Buenos Aires"));
+    }
+
+    #[test]
+    fn a_website_must_be_an_http_or_https_address() {
+        let mut c = sample();
+        c.websites = vec![LabeledValue {
+            label: "work".into(),
+            value: "https://acme.example".into(),
+        }];
+        assert!(validate(c.clone()).is_ok());
+        c.websites = vec![LabeledValue {
+            label: "work".into(),
+            value: "javascript:alert(1)".into(),
+        }];
+        assert!(validate(c.clone()).is_err());
+        c.websites = vec![LabeledValue {
+            label: "work".into(),
+            value: "ftp://acme.example".into(),
+        }];
+        assert!(validate(c).is_err());
+    }
+
+    #[test]
+    fn a_control_character_in_a_new_field_is_refused() {
+        let mut c = sample();
+        c.nickname = Some("Char\nlie".into());
+        assert!(validate(c).is_err());
+        let mut c = sample();
+        c.related = vec![RelatedPerson {
+            label: "spouse".into(),
+            name: "Lu\u{7}".into(),
+        }];
+        assert!(validate(c).is_err());
+    }
+
+    #[test]
+    fn a_related_person_without_a_name_is_dropped_and_a_list_is_capped() {
+        let mut c = sample();
+        c.related = vec![RelatedPerson {
+            label: "spouse".into(),
+            name: "  ".into(),
+        }];
+        assert!(validate(c.clone()).unwrap().related.is_empty());
+        c.related = (0..21)
+            .map(|i| RelatedPerson {
+                label: "friend".into(),
+                name: format!("Person {i}"),
+            })
+            .collect();
+        assert!(validate(c).is_err());
+        let mut c = sample();
+        c.handles = (0..21)
+            .map(|i| LabeledValue {
+                label: "teams".into(),
+                value: format!("user{i}@acme.example"),
+            })
+            .collect();
+        assert!(validate(c).is_err());
     }
 }

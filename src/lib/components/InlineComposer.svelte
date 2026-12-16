@@ -21,6 +21,15 @@
   const c = untrack(() => new ComposeController(draft, true));
   onMount(() => c.mount());
 
+  // While this composer is open, a contact card can add its address to To ("Agregar al mensaje").
+  $effect(() => {
+    mail.composer.setRecipientAdder((address) => {
+      const present = c.draft.to.split(",").map((part) => part.trim().toLowerCase());
+      if (!present.includes(address.trim().toLowerCase())) c.draft.to = [c.draft.to.trim(), address].filter(Boolean).join(", ");
+    });
+    return () => mail.composer.setRecipientAdder(null);
+  });
+
   let showFormat = $state(false);
   let showOriginal = $state(false);
   let editQuote = $state(false);

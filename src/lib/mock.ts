@@ -321,7 +321,7 @@ const bookContacts: Contact[] = [];
 const bookGroups: Group[] = [];
 const bookPhotos = new Map<string, string>();
 const bookFrequency = new Map<string, { sent: number; last: string }>();
-let bookSettings: ContactSettings = { addOnReply: false, countRecipients: true };
+let bookSettings: ContactSettings = { addOnReply: false, countRecipients: true, defaultCountry: "AR" };
 const BOOK_MAX_CONTACTS = 10_000;
 const BOOK_MAX_GROUPS = 200;
 const BOOK_GROUP_MEMBERS = 500;
@@ -367,6 +367,15 @@ function savePreviewContact(input: Contact, photo: PhotoInput | null): Contact {
   const existing = bookContacts.find((c) => c.id === input.id);
   if (!existing && bookContacts.length >= BOOK_MAX_CONTACTS) throw appError("too_large", "the address book is full");
   const optional = (value: string | null) => (value === null ? null : bookLine(value, 200) || null);
+  // Birthday and anniversary: YYYY-MM-DD or --MM-DD (the backend also checks the calendar day).
+  const day = (value: string | undefined) => {
+    const text = value?.trim() ?? "";
+    if (!text) return undefined;
+    if (!/^(\d{4}-\d{2}-\d{2}|--\d{2}-\d{2})$/.test(text)) throw appError("invalid", "a date must be YYYY-MM-DD or --MM-DD");
+    return text;
+  };
+  const labeledList = (items: { label: string; value: string }[] | undefined, max: number) =>
+    (items ?? []).slice(0, max).map((item) => ({ label: bookLine(item.label, 32) || "other", value: bookLine(item.value, 254) }));
   let hasPhoto = existing?.hasPhoto ?? false;
   let uri: string | null = null;
   if (photo?.kind === "upload") {
@@ -391,6 +400,24 @@ function savePreviewContact(input: Contact, photo: PhotoInput | null): Contact {
     org: optional(input.org),
     title: optional(input.title),
     notes: input.notes?.trim() || null,
+    nickname: optional(input.nickname ?? null) ?? undefined,
+    department: optional(input.department ?? null) ?? undefined,
+    birthday: day(input.birthday),
+    anniversary: day(input.anniversary),
+    addresses: (input.addresses ?? []).slice(0, 20).map((a) => ({
+      label: bookLine(a.label, 32) || "other",
+      street: optional(a.street ?? null) ?? undefined,
+      city: optional(a.city ?? null) ?? undefined,
+      region: optional(a.region ?? null) ?? undefined,
+      postalCode: optional(a.postalCode ?? null) ?? undefined,
+      country: optional(a.country ?? null) ?? undefined,
+    })),
+    websites: (input.websites ?? []).slice(0, 20).map((w) => {
+      if (!/^https?:\/\/\S+$/i.test(w.value.trim())) throw appError("invalid", "a website must start with http:// or https://");
+      return { label: bookLine(w.label, 32) || "other", value: w.value.trim() };
+    }),
+    handles: labeledList(input.handles, 20),
+    related: (input.related ?? []).slice(0, 20).map((r) => ({ label: bookLine(r.label, 32) || "other", name: bookLine(r.name, 200) })).filter((r) => r.name),
     hasPhoto,
     groups: input.groups,
     updated: new Date().toISOString(),
@@ -673,6 +700,20 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const since = filters.since ? new Date(`${filters.since}T00:00:00`).getTime() : null;
       if (!q && !from && since === null && !filters.hasAttachments && !filters.unread) throw appError("invalid", "Type something to search for or choose a filter.", "search_empty");
       if (since !== null && Number.isNaN(since)) throw appError("invalid", "The date filter must look like 2025-07-01.", "search_date");
+      // Preview only: the contacts screens show "Recent emails" for Carlos Méndez. These messages exist only for
+      // his address, so the inbox the visual suite reads is unchanged.
+      if (q === "carlos.mendez@acme.example" && accounts[0]) {
+        const sample = (uid: number, subject: string, days: number) => {
+          const m = {
+            uid, subject, from: [{ name: "Carlos Méndez", email: "carlos.mendez@acme.example" }], to: [{ name: "Ada Lovelace", email: "ada@example.com" }],
+            cc: [], date: new Date(Date.now() - days * 86_400_000).toISOString(), seen: true, flagged: false, answered: false, size: 2048,
+            senderVerified: true, text: "Sample message for the contacts screens.", messageId: `<sample-${uid}@preview.example>`, html: "",
+          } satisfies MockMessage;
+          return { ...summary(m), accountId: accounts[0].id, folder: "INBOX", uidValidity: MOCK_UID_VALIDITY };
+        };
+        const rows = [sample(9003, "Cierre del trimestre: planilla de compras", 2), sample(9002, "Re: Presupuesto 2027", 9), sample(9001, "Reunión del martes", 21)];
+        return { messages: rows, cursor: null, failures: [], total: rows.length } satisfies UnifiedPage;
+      }
       const folders = scope === "all"
         ? foldersFor().filter((f) => f.selectable && f.role !== "trash" && f.role !== "junk").map((f) => f.path)
         : ["INBOX"];
@@ -1177,6 +1218,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "get_contact_photo":
       return bookPhotos.get(str(args, "id")) ?? null;
+    case "pick_contact_photo":
+      // The preview has no file dialog; the editor shows the cancelled case.
+      return null;
     case "record_sent": {
       // Counts only while the setting is on; each address once per message.
       if (!bookSettings.countRecipients) return null;
@@ -1190,12 +1234,16 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "set_contact_settings": {
       const next = args.settings as ContactSettings;
       if (bookSettings.countRecipients && !next.countRecipients) bookFrequency.clear();
-      bookSettings = { addOnReply: next.addOnReply, countRecipients: next.countRecipients };
+      bookSettings = { addOnReply: next.addOnReply, countRecipients: next.countRecipients, defaultCountry: next.defaultCountry };
       return null;
     }
     case "export_contacts":
       // A browser preview has no native save dialog: treat it as cancelled, like export_message.
       return null;
+    case "open_contacts_window":
+      // The preview has no second window: the contacts route opens in a tab.
+      if (typeof window !== "undefined" && typeof window.open === "function") window.open("/contacts", "_blank", "noopener");
+      return "contacts";
     case "erase_contacts":
       bookContacts.splice(0, bookContacts.length);
       bookGroups.splice(0, bookGroups.length);

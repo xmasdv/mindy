@@ -8,6 +8,7 @@
   import { toasts } from "#lib/toast.svelte";
   import { mail } from "#lib/store.svelte";
   import { ui } from "#lib/ui.svelte";
+  import { contacts } from "#lib/stores/contacts.svelte";
   import type { Account, Folder, FolderSnapshot } from "#lib/types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import FolderTree from "./FolderTree.svelte";
@@ -161,6 +162,9 @@
       <button type="button" class="rail-btn primary" aria-label={t("sidebar.compose")} title={t("sidebar.composeTitle")} onclick={() => mail.startCompose("new")}>
         <Icon name="compose" size={18} />
       </button>
+      <button type="button" class="rail-btn" aria-label={t("contacts.window.open")} title={t("contacts.window.openTitle")} onclick={() => void contacts.openWindow()}>
+        <Icon name="user" size={18} />
+      </button>
       <div class="rail-sep"></div>
       <button type="button" class={["rail-btn", mail.list.unified && mail.list.unifiedView === "all" && "selected"]} aria-label={t("sidebar.allInboxes")} title={t("sidebar.allInboxes")} onclick={() => mail.selectUnified("all")}>
         <Icon name="inbox" size={18} />
@@ -198,9 +202,14 @@
     <span class="word" data-tauri-drag-region>Mindy</span>
   </div>
   <div class="compose-wrap">
-    <button class="compose btn primary block" type="button" onclick={() => mail.startCompose("new")} title={t("sidebar.composeTitle")}>
-      <Icon name="compose" size={16} /> {t("sidebar.compose")}
-    </button>
+    <div class="compose-row">
+      <button class="compose btn primary block" type="button" onclick={() => mail.startCompose("new")} title={t("sidebar.composeTitle")}>
+        <Icon name="compose" size={16} /> {t("sidebar.compose")}
+      </button>
+      <button class="people btn" type="button" aria-label={t("contacts.window.open")} title={t("contacts.window.openTitle")} onclick={() => void contacts.openWindow()}>
+        <Icon name="user" size={16} />
+      </button>
+    </div>
   </div>
 
   <div class="accounts" use:scrollEdge>
@@ -452,6 +461,22 @@
   }
   .compose-wrap {
     padding: 0 var(--space-3) var(--space-2);
+  }
+  .compose-row {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .compose-row .compose {
+    flex: 1;
+    min-width: 0;
+  }
+  .people {
+    flex: none;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    display: grid;
+    place-items: center;
   }
   .compose {
     min-height: 36px;
