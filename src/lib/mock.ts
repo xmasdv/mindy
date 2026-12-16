@@ -24,7 +24,7 @@ import type {
   SpecialFolders,
   UnifiedPage,
 } from "./types";
-import type { Contact, ContactSettings, Group, PhotoInput } from "./ipc-types.generated";
+import type { Contact, ContactSettings, DuplicateAction, Group, ImportPreview, ImportSummary, PhotoInput, PreviewRow, ProblemCode, RowDecision, RowProblem, RowStatus } from "./ipc-types.generated";
 import { applyMapping, SPECIAL_ROLES } from "./special-folders";
 
 type Args = Record<string, unknown>;
@@ -459,6 +459,70 @@ function removeDraft(accountId: string, ref: DraftRef | null | undefined): boole
   store.set(`${accountId}|Drafts`, list.filter((m) => m.uid !== ref.uid));
   draftExtras.delete(ref.uid);
   return true;
+}
+
+/** Browser preview only: the rows of the sample import the last preview showed, for its commit. */
+let sampleImportRows: PreviewRow[] = [];
+
+/** Browser preview only: a sample Google export. A row with `dupOf` matches the book's contact of that index, when there is one. */
+const SAMPLE_IMPORT: { name: string; email: string | null; dupOf?: number; problem?: ProblemCode }[] = [
+  { name: "Lucía Fernández", email: "lucia.fernandez@example.com" },
+  { name: "Ana García", email: "ana.garcia@acme.example", dupOf: 0 },
+  { name: "Tomás Ibarra", email: null, problem: "invalid_value" },
+  { name: "Susana Ruiz", email: "susana.ruiz@mail.example", dupOf: 1 },
+  { name: "", email: null, problem: "no_name" },
+  { name: "Martín Gómez", email: "martin.gomez@example.com" },
+];
+
+function sampleImport(): ImportPreview {
+  sampleImportRows = SAMPLE_IMPORT.map((row, index) => {
+    const existing = row.dupOf !== undefined ? bookContacts[row.dupOf] : undefined;
+    const status: RowStatus = row.problem === "no_name" ? "dropped" : existing ? "duplicate" : "new";
+    return {
+      index,
+      line: index + 2,
+      status,
+      problem: row.problem ?? null,
+      name: row.name,
+      email: row.email,
+      matches: existing?.displayName ?? null,
+    };
+  });
+  const count = (status: RowStatus) => sampleImportRows.filter((row) => row.status === status).length;
+  return {
+    importId: "preview-import",
+    format: "google",
+    total: sampleImportRows.length,
+    newCount: count("new"),
+    duplicateCount: count("duplicate"),
+    problemCount: sampleImportRows.filter((row) => row.problem !== null).length,
+    rows: sampleImportRows,
+    rowsTruncated: false,
+  };
+}
+
+/** Same arithmetic as the backend's commit: a duplicate takes its own choice, else the default. */
+function commitSampleImport(args: Args): ImportSummary {
+  const defaultAction = (args.defaultAction ?? "merge") as DuplicateAction;
+  const overrides = new Map(((args.overrides ?? []) as RowDecision[]).map((d) => [d.index, d.action]));
+  let imported = 0;
+  let merged = 0;
+  let skipped = 0;
+  const failed: RowProblem[] = [];
+  for (const row of sampleImportRows) {
+    if (row.status === "dropped") {
+      failed.push({ line: row.line, problem: row.problem ?? "invalid" });
+    } else if (row.status === "new") {
+      imported += 1;
+    } else {
+      const action = overrides.get(row.index) ?? defaultAction;
+      if (action === "merge") merged += 1;
+      else if (action === "skip") skipped += 1;
+      else imported += 1;
+    }
+  }
+  sampleImportRows = [];
+  return { imported, merged, skipped, failed, failedCount: failed.length, photosFailed: 0 };
 }
 
 export async function mockInvoke(command: string, args: Args): Promise<unknown> {
@@ -1237,6 +1301,14 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "export_contacts":
       // A browser preview has no native save dialog: treat it as cancelled, like export_message.
+      return null;
+    case "start_import":
+      // No file dialog in the preview: a sample file shows the wizard's steps and rows.
+      return sampleImport();
+    case "commit_import":
+      return commitSampleImport(args);
+    case "cancel_import":
+      sampleImportRows = [];
       return null;
     case "open_contacts_window":
       // The preview has no second window: the contacts route opens in a tab.
