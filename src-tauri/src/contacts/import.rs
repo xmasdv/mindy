@@ -21,7 +21,7 @@ use super::csv::{self, Record};
 use super::decode;
 use super::model::{
     self, BookFile, Contact, ContactSource, GROUP_MEMBERS, Group, LIST_MAX, LabeledValue,
-    MAX_CONTACTS, MAX_GROUPS, NOTES_CHARS,
+    MAX_CONTACTS, MAX_GROUPS, NOTES_CHARS, PostalAddress, RelatedPerson,
 };
 use super::vcard::{self, Candidate, CardProblem};
 use crate::error::{AppError, AppResult, invalid};
@@ -33,6 +33,10 @@ pub const PROBLEM_LIST: usize = 500;
 
 const LABEL_CHARS: usize = 32;
 const GROUP_NAME_CHARS: usize = 80;
+/// Longest name, part of an address, or relation name kept from a file.
+const NAME_CHARS: usize = 200;
+/// Longest web address kept from a file.
+const WEB_CHARS: usize = 254;
 /// Groups one contact may be in. The model refuses more, so the import stops here.
 const MAX_GROUPS_PER_CONTACT: usize = 50;
 
@@ -63,6 +67,8 @@ pub enum ProblemCode {
     BadPhoto,
     /// A photo over the size limit: the contact is kept without it.
     PhotoTooLarge,
+    /// A birthday that is not a date in the file's form: the contact is kept without it.
+    BadBirthday,
 }
 
 /// What to do with a row that matches an existing contact.
@@ -321,6 +327,19 @@ struct Slot {
     fixed_label: &'static str,
 }
 
+/// The columns of one postal address. `fixed_label` names it when the row has no label column.
+#[derive(Debug, Default)]
+struct AddressCols {
+    label: Option<usize>,
+    fixed_label: &'static str,
+    formatted: Option<usize>,
+    street: Option<usize>,
+    city: Option<usize>,
+    region: Option<usize>,
+    postal: Option<usize>,
+    country: Option<usize>,
+}
+
 #[derive(Debug, Default)]
 struct Columns {
     given: Option<usize>,
@@ -335,6 +354,9 @@ struct Columns {
     groups: Option<usize>,
     emails: Vec<Slot>,
     phones: Vec<Slot>,
+    addresses: Vec<AddressCols>,
+    websites: Vec<Slot>,
+    relations: Vec<Slot>,
 }
 
 impl Columns {
@@ -356,6 +378,9 @@ impl Columns {
                 groups: position(names, "labels"),
                 emails: numbered(names, "e-mail "),
                 phones: numbered(names, "phone "),
+                addresses: numbered_addresses(names),
+                websites: numbered(names, "website "),
+                relations: numbered(names, "relation "),
             },
             _ => Self {
                 given: position(names, "first name"),
@@ -366,7 +391,7 @@ impl Columns {
                 title: position(names, "job title"),
                 notes: position(names, "notes"),
                 nickname: None,
-                birthday: None,
+                birthday: position(names, "birthday"),
                 groups: position(names, "categories"),
                 emails: fixed_slots(
                     names,
@@ -387,6 +412,28 @@ impl Columns {
                         ("other phone", "other"),
                     ],
                 ),
+                addresses: vec![
+                    AddressCols {
+                        fixed_label: "work",
+                        street: position(names, "business street"),
+                        city: position(names, "business city"),
+                        region: position(names, "business state"),
+                        postal: position(names, "business postal code"),
+                        country: first_of(names, &["business country/region", "business country"]),
+                        ..AddressCols::default()
+                    },
+                    AddressCols {
+                        fixed_label: "home",
+                        street: position(names, "home street"),
+                        city: position(names, "home city"),
+                        region: position(names, "home state"),
+                        postal: position(names, "home postal code"),
+                        country: first_of(names, &["home country/region", "home country"]),
+                        ..AddressCols::default()
+                    },
+                ],
+                websites: fixed_slots(names, &[("web page", "other")]),
+                relations: Vec::new(),
             },
         }
     }
@@ -484,7 +531,16 @@ fn csv_row(format: ImportFormat, columns: &Columns, record: &Record) -> Row {
     }
 
     let (categories, starred) = group_names(format, &text(record, columns.groups));
-    let birthday = text(record, columns.birthday);
+    let mut invalid_value = invalid_email;
+    let websites = websites_of(record, &columns.websites, &mut invalid_value);
+    let addresses = columns
+        .addresses
+        .iter()
+        .filter_map(|cols| address_of(record, cols))
+        .take(LIST_MAX)
+        .collect();
+    let related = related_of(record, &columns.relations);
+    let (birthday, birthday_unreadable) = birthday_of(format, &text(record, columns.birthday));
     let contact = Contact {
         id: model::new_id(),
         uid: model::new_id(),
@@ -505,17 +561,22 @@ fn csv_row(format: ImportFormat, columns: &Columns, record: &Record) -> Row {
         read_only: false,
         favorite: starred,
         nickname: opt(text(record, columns.nickname)),
-        // A birthday in another form is left out, not guessed at.
-        birthday: Some(birthday).filter(|b| model::is_date(b)),
+        birthday,
         anniversary: None,
         department: opt(text(record, columns.department)),
-        addresses: Vec::new(),
-        websites: Vec::new(),
+        addresses,
+        websites,
         handles: Vec::new(),
-        related: Vec::new(),
+        related,
         updated: Utc::now(),
     };
-    let problem = invalid_email.then_some(ProblemCode::InvalidValue);
+    let problem = if invalid_value {
+        Some(ProblemCode::InvalidValue)
+    } else if birthday_unreadable {
+        Some(ProblemCode::BadBirthday)
+    } else {
+        None
+    };
     match model::validate(contact) {
         Ok(contact) => Row {
             line,
@@ -533,6 +594,169 @@ fn csv_row(format: ImportFormat, columns: &Columns, record: &Record) -> Row {
             problem: Some(ProblemCode::Invalid),
         },
     }
+}
+
+/// The columns of Google's numbered `Address N - …` headers, in header order.
+fn numbered_addresses(names: &[String]) -> Vec<AddressCols> {
+    numbers(names, "address ")
+        .into_iter()
+        .map(|number| {
+            let column = |part: &str| position(names, &format!("address {number} - {part}"));
+            AddressCols {
+                label: column("label").or_else(|| column("type")),
+                fixed_label: "other",
+                formatted: column("formatted"),
+                street: column("street"),
+                city: column("city"),
+                region: column("region"),
+                postal: column("postal code"),
+                country: column("country"),
+            }
+        })
+        .collect()
+}
+
+/// The distinct numbers `N` of the headers `<prefix>N - …`, in header order.
+fn numbers(names: &[String], prefix: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        let Some(rest) = name.strip_prefix(prefix) else {
+            continue;
+        };
+        let Some((number, _)) = rest.split_once(" - ") else {
+            continue;
+        };
+        let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        if digits && !out.iter().any(|known| known == number) {
+            out.push(number.to_string());
+        }
+    }
+    out
+}
+
+/// The postal address of one row, or `None` when none of its parts is filled in. A row with no
+/// parts takes its formatted address as the street.
+fn address_of(record: &Record, cols: &AddressCols) -> Option<PostalAddress> {
+    let slot = Slot {
+        value: 0,
+        label: cols.label,
+        fixed_label: cols.fixed_label,
+    };
+    let mut address = PostalAddress {
+        label: slot_label(record, &slot),
+        street: part(record, cols.street, NAME_CHARS),
+        city: part(record, cols.city, NAME_CHARS),
+        region: part(record, cols.region, NAME_CHARS),
+        postal_code: part(record, cols.postal, LABEL_CHARS),
+        country: part(record, cols.country, NAME_CHARS),
+    };
+    if !has_part(&address) {
+        address.street = part(record, cols.formatted, NAME_CHARS);
+    }
+    let usable = has_part(&address);
+    usable.then_some(address)
+}
+
+fn has_part(address: &PostalAddress) -> bool {
+    [
+        &address.street,
+        &address.city,
+        &address.region,
+        &address.postal_code,
+        &address.country,
+    ]
+    .into_iter()
+    .any(Option::is_some)
+}
+
+/// One cell as a single line of at most `max` characters: line breaks become ", " and control
+/// characters are dropped.
+fn one_line(raw: &str, max: usize) -> String {
+    raw.split(['\r', '\n'])
+        .map(|line| {
+            line.chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+        .chars()
+        .take(max)
+        .collect()
+}
+
+fn part(record: &Record, column: Option<usize>, max: usize) -> Option<String> {
+    let value = one_line(record.cell(column), max);
+    (!value.is_empty()).then_some(value)
+}
+
+/// The web addresses of a row. One that is not http or https, or is too long, is left out and marks the row.
+fn websites_of(record: &Record, slots: &[Slot], invalid: &mut bool) -> Vec<LabeledValue> {
+    let mut out: Vec<LabeledValue> = Vec::new();
+    for slot in slots {
+        for value in split_values(record.cell(Some(slot.value))) {
+            if !model::is_web_address(&value) || value.chars().count() > WEB_CHARS {
+                *invalid = true;
+                continue;
+            }
+            if out.iter().any(|known| known.value == value) {
+                continue;
+            }
+            out.push(LabeledValue {
+                label: slot_label(record, slot),
+                value,
+            });
+        }
+    }
+    out.truncate(LIST_MAX);
+    out
+}
+
+/// The related people of a row: a relation label and a name, cut to 200 characters.
+fn related_of(record: &Record, slots: &[Slot]) -> Vec<RelatedPerson> {
+    let mut out: Vec<RelatedPerson> = Vec::new();
+    for slot in slots {
+        for name in split_values(record.cell(Some(slot.value))) {
+            out.push(RelatedPerson {
+                label: slot_label(record, slot),
+                name: one_line(&name, NAME_CHARS),
+            });
+        }
+    }
+    out.truncate(LIST_MAX);
+    out
+}
+
+/// The birthday of a row as `YYYY-MM-DD` or `--MM-DD`, and whether a non-empty value could not be
+/// read. Outlook's English exports write `M/D/YYYY` (month first); any other form is unreadable.
+fn birthday_of(format: ImportFormat, raw: &str) -> (Option<String>, bool) {
+    if raw.is_empty() {
+        return (None, false);
+    }
+    let read = match format {
+        ImportFormat::Outlook => us_date(raw),
+        _ => model::is_date(raw).then(|| raw.to_string()),
+    };
+    let unreadable = read.is_none();
+    (read, unreadable)
+}
+
+/// `M/D/YYYY` as `YYYY-MM-DD`, when it is a real calendar date in that order.
+fn us_date(raw: &str) -> Option<String> {
+    let parts: Vec<&str> = raw.split('/').collect();
+    let (month, day, year) = match parts.as_slice() {
+        [month, day, year] => (*month, *day, *year),
+        _ => return None,
+    };
+    let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    if year.len() != 4 || ![month, day, year].into_iter().all(digits) {
+        return None;
+    }
+    let iso = format!("{year}-{month:0>2}-{day:0>2}");
+    model::is_date(&iso).then_some(iso)
 }
 
 fn text(record: &Record, column: Option<usize>) -> String {
@@ -1255,5 +1479,141 @@ mod tests {
         assert_eq!(done.imported, 1);
         assert_eq!(done.failed_count, 1);
         assert_eq!(done.failed[0].problem, ProblemCode::NoName);
+    }
+
+    fn csv_with(header: &str, row: &str) -> String {
+        format!("{header}\n{row}\n")
+    }
+
+    #[test]
+    fn google_addresses_map_their_parts_and_a_formatted_only_address_becomes_the_street() {
+        let text = csv_with(
+            "First Name,E-mail 1 - Value,Address 1 - Type,Address 1 - Street,Address 1 - City,Address 1 - Region,Address 1 - Postal Code,Address 1 - Country,Address 2 - Formatted",
+            "Ana,ana@x.example,Home,Av. Corrientes 123,Buenos Aires,CABA,C1043,Argentina,\"Calle 9\nLa Plata\"",
+        );
+        let parsed = parse_text(&text).expect("parses");
+        let contact = &parsed.rows[0].candidate.as_ref().expect("kept").contact;
+        assert_eq!(contact.addresses.len(), 2);
+        assert_eq!(
+            contact.addresses[0],
+            PostalAddress {
+                label: "home".into(),
+                street: Some("Av. Corrientes 123".into()),
+                city: Some("Buenos Aires".into()),
+                region: Some("CABA".into()),
+                postal_code: Some("C1043".into()),
+                country: Some("Argentina".into()),
+            }
+        );
+        assert_eq!(contact.addresses[1].label, "other");
+        assert_eq!(
+            contact.addresses[1].street.as_deref(),
+            Some("Calle 9, La Plata")
+        );
+        assert_eq!(contact.addresses[1].city, None);
+    }
+
+    #[test]
+    fn google_nickname_birthday_website_and_relation_map_to_their_fields() {
+        let text = csv_with(
+            "First Name,E-mail 1 - Value,Nickname,Birthday,Website 1 - Label,Website 1 - Value,Relation 1 - Type,Relation 1 - Value",
+            "Ana,ana@x.example,Anita,1980-05-14,Blog,https://ana.example,spouse,Juan Pérez",
+        );
+        let parsed = parse_text(&text).expect("parses");
+        let row = &parsed.rows[0];
+        let contact = &row.candidate.as_ref().expect("kept").contact;
+        assert_eq!(contact.nickname.as_deref(), Some("Anita"));
+        assert_eq!(contact.birthday.as_deref(), Some("1980-05-14"));
+        assert_eq!(
+            contact.websites,
+            vec![LabeledValue {
+                label: "blog".into(),
+                value: "https://ana.example".into(),
+            }]
+        );
+        assert_eq!(
+            contact.related,
+            vec![RelatedPerson {
+                label: "spouse".into(),
+                name: "Juan Pérez".into(),
+            }]
+        );
+        assert_eq!(row.problem, None);
+    }
+
+    #[test]
+    fn a_google_birthday_without_a_year_is_kept_and_another_form_is_a_row_problem() {
+        let header = "First Name,E-mail 1 - Value,Birthday";
+        let kept = parse_text(&csv_with(header, "Ana,ana@x.example,--05-14")).expect("parses");
+        let kept_contact = &kept.rows[0].candidate.as_ref().expect("kept").contact;
+        assert_eq!(kept_contact.birthday.as_deref(), Some("--05-14"));
+
+        let wrong = parse_text(&csv_with(header, "Ana,ana@x.example,14/05/1980")).expect("parses");
+        let row = &wrong.rows[0];
+        assert!(
+            row.candidate
+                .as_ref()
+                .expect("kept")
+                .contact
+                .birthday
+                .is_none()
+        );
+        assert_eq!(row.problem, Some(ProblemCode::BadBirthday));
+    }
+
+    #[test]
+    fn a_website_without_http_is_left_out_and_marks_the_row() {
+        let text = csv_with(
+            "First Name,E-mail 1 - Value,Website 1 - Value",
+            "Ana,ana@x.example,www.ana.example",
+        );
+        let parsed = parse_text(&text).expect("parses");
+        let row = &parsed.rows[0];
+        let contact = &row.candidate.as_ref().expect("kept").contact;
+        assert!(contact.websites.is_empty());
+        assert_eq!(row.problem, Some(ProblemCode::InvalidValue));
+    }
+
+    #[test]
+    fn outlook_business_and_home_addresses_web_page_and_birthday_map() {
+        let text = csv_with(
+            "First Name,E-mail Address,Business Street,Business City,Business State,Business Postal Code,Business Country/Region,Home Street,Home City,Web Page,Birthday",
+            "Ana,ana@x.example,Av. 1,La Plata,BA,1900,Argentina,Calle 2,Quilmes,https://ana.example,3/4/1980",
+        );
+        let parsed = parse_text(&text).expect("parses");
+        let row = &parsed.rows[0];
+        let contact = &row.candidate.as_ref().expect("kept").contact;
+        assert_eq!(contact.addresses.len(), 2);
+        assert_eq!(contact.addresses[0].label, "work");
+        assert_eq!(contact.addresses[0].postal_code.as_deref(), Some("1900"));
+        assert_eq!(contact.addresses[0].country.as_deref(), Some("Argentina"));
+        assert_eq!(contact.addresses[1].label, "home");
+        assert_eq!(contact.addresses[1].city.as_deref(), Some("Quilmes"));
+        assert_eq!(contact.websites[0].value, "https://ana.example");
+        assert_eq!(contact.birthday.as_deref(), Some("1980-03-04"));
+        assert_eq!(row.problem, None);
+    }
+
+    #[test]
+    fn an_outlook_birthday_is_month_first_and_one_that_is_not_a_date_in_that_order_is_a_row_problem()
+     {
+        let text = "First Name,E-mail Address,Birthday\n\
+                    Ana,ana@x.example,12/25/1975\n\
+                    Bea,bea@x.example,25/12/1975\n\
+                    Cora,cora@x.example,2/30/1980\n";
+        let parsed = parse_text(text).expect("parses");
+        let birthdays: Vec<Option<String>> = parsed
+            .rows
+            .iter()
+            .map(|row| {
+                row.candidate
+                    .as_ref()
+                    .and_then(|c| c.contact.birthday.clone())
+            })
+            .collect();
+        assert_eq!(birthdays, vec![Some("1975-12-25".into()), None, None]);
+        assert_eq!(parsed.rows[0].problem, None);
+        assert_eq!(parsed.rows[1].problem, Some(ProblemCode::BadBirthday));
+        assert_eq!(parsed.rows[2].problem, Some(ProblemCode::BadBirthday));
     }
 }

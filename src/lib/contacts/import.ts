@@ -82,6 +82,7 @@ const PROBLEM_KEYS: Record<ProblemCode, MessageKey> = {
   invalid: "contacts.import.problem.invalid",
   bad_photo: "contacts.import.problem.bad_photo",
   photo_too_large: "contacts.import.problem.photo_too_large",
+  bad_birthday: "contacts.import.problem.bad_birthday",
 };
 
 /** What a problem means for the row, in plain words. */

@@ -137,7 +137,7 @@
 
 <svelte:window onkeydown={onkeydown} />
 
-<section class="wizard" aria-label={t("contacts.import.wizard")} aria-busy={busy !== null}>
+<section class={["wizard", step === "source" && "narrow"]} aria-label={t("contacts.import.wizard")} aria-busy={busy !== null}>
   <header class="head">
     <h2 class="title">{t("contacts.import.title")}</h2>
     <button class="icon-btn" type="button" aria-label={t("contacts.import.close")} title={t("contacts.import.close")} onclick={cancel}>
@@ -150,26 +150,37 @@
   {/if}
 
   {#if step === "source"}
-    <div class="body">
-      <p class="intro">{t("contacts.import.intro")}</p>
-      <div class="sources">
-        <section class="source" aria-labelledby="import-google">
-          <h3 id="import-google">{t("contacts.import.source.google")}</h3>
-          <p>{t("contacts.import.source.googleSteps")}</p>
+    <div class="body intro-body">
+      <p class="reassure"><Icon name="lock" size={14} /> {t("contacts.import.reassure")}</p>
+      <div class="providers">
+        <section class="provider" aria-labelledby="import-google">
+          <h3 id="import-google"><Icon name="users" size={16} /> {t("contacts.import.source.google")}</h3>
+          <ol class="steps">
+            <li>{t("contacts.import.google.step1")}</li>
+            <li>{t("contacts.import.google.step2")}</li>
+            <li>{t("contacts.import.google.step3")}</li>
+          </ol>
         </section>
-        <section class="source" aria-labelledby="import-outlook">
-          <h3 id="import-outlook">{t("contacts.import.source.outlook")}</h3>
-          <p>{t("contacts.import.source.outlookSteps")}</p>
+        <section class="provider" aria-labelledby="import-outlook">
+          <h3 id="import-outlook"><Icon name="mail" size={16} /> {t("contacts.import.source.outlook")}</h3>
+          <ol class="steps">
+            <li>{t("contacts.import.outlook.step1")}</li>
+            <li>{t("contacts.import.outlook.step2")}</li>
+            <li>{t("contacts.import.outlook.step3")}</li>
+          </ol>
         </section>
       </div>
-      <p class="limits">{t("contacts.import.limits")}</p>
+      <div class="dropzone">
+        <span class="drop-icon" aria-hidden="true"><Icon name="upload" size={26} /></span>
+        <p class="drop-title">{t("contacts.import.dropTitle")}</p>
+        <button class="btn primary" type="button" disabled={busy !== null} onclick={chooseFile}>
+          {busy === "choose" ? t("contacts.import.choosing") : t("contacts.import.chooseFile")}
+        </button>
+      </div>
+      <p class="fine">{t("contacts.import.limits")}</p>
     </div>
     <footer class="foot">
       <button class="btn" type="button" onclick={cancel}>{t("contacts.import.cancel")}</button>
-      <button class="btn primary" type="button" disabled={busy !== null} onclick={chooseFile}>
-        <Icon name="upload" size={14} />
-        {busy === "choose" ? t("contacts.import.choosing") : t("contacts.import.chooseFile")}
-      </button>
     </footer>
   {:else if step === "preview" && preview && chips}
     <div class="body">
@@ -243,7 +254,7 @@
     <div class="body summary">
       <h3 class="title">{t("contacts.import.summary.title")}</h3>
       <ul class="stats">
-        <li class={["stat", "ok"]}><span class="n">{summary.imported}</span><span class="l">{t("contacts.import.summary.imported")}</span></li>
+        <li class="stat ok"><span class="n">{summary.imported}</span><span class="l">{t("contacts.import.summary.imported")}</span></li>
         <li class="stat"><span class="n">{summary.merged}</span><span class="l">{t("contacts.import.summary.merged")}</span></li>
         <li class="stat"><span class="n">{summary.skipped}</span><span class="l">{t("contacts.import.summary.skipped")}</span></li>
         <li class={["stat", summary.failedCount > 0 && "warn"]}><span class="n">{summary.failedCount}</span><span class="l">{t("contacts.import.summary.failed")}</span></li>
@@ -253,9 +264,15 @@
       {/if}
       {#if summary.failed.length > 0}
         <h4>{t("contacts.import.summary.failedList")}</h4>
-        <ul class="failed" use:scrollEdge>
+        <ul class="rows" use:scrollEdge>
           {#each summary.failed as failed (failed.line)}
-            <li><span class="place">{t(placeKey(format), { line: failed.line })}</span> {t(problemKey(failed.problem))}</li>
+            <li class="row dropped">
+              <Avatar name="?" email="" size={32} />
+              <span class="who">
+                <span class="name">{t(placeKey(format), { line: failed.line })}</span>
+                <span class="problem">{t(problemKey(failed.problem))}</span>
+              </span>
+            </li>
           {/each}
         </ul>
       {/if}
@@ -279,16 +296,29 @@
     box-sizing: border-box;
     color: var(--text-primary);
   }
+  /* The first step is a centred column, so its content does not stretch across a wide window. */
+  .wizard.narrow { width: 100%; max-width: 640px; margin-inline: auto; }
   .head { display: flex; align-items: center; justify-content: space-between; }
   .title { margin: 0; font-size: var(--text-md); font-weight: 600; }
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); overflow: hidden; }
-  .intro, .limits, .note, .counts { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
+  .intro, .note, .counts { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
   .counts { color: var(--text-primary); font-weight: 600; }
-  .sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }
-  .source { padding: var(--space-3); border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--surface-raised); }
-  .source h3 { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: 600; }
-  .source p { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); line-height: 1.5; }
   .alert { margin: 0; padding: var(--space-2) var(--space-3); border-radius: 8px; background: var(--surface-raised); color: var(--text-primary); font-size: var(--text-sm); }
+
+  /* Step 1: a reassurance line, two provider cards, and the drop-zone-style panel with the file button. */
+  .intro-body { overflow: auto; justify-content: center; gap: var(--space-4); }
+  .reassure { display: flex; align-items: center; justify-content: center; gap: var(--space-2); margin: 0; font-size: var(--text-md); color: var(--text-secondary); text-align: center; }
+  .providers { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-3); }
+  .provider { padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface-raised); }
+  .provider h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); font-size: var(--text-md); font-weight: 600; color: var(--text-primary); }
+  .steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-3); counter-reset: step; }
+  .steps li { counter-increment: step; display: flex; align-items: flex-start; gap: var(--space-3); font-size: var(--text-md); line-height: 1.4; color: var(--text-secondary); }
+  .steps li::before { content: counter(step); flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--surface-sunken); color: var(--text-primary); font-size: var(--text-sm); font-weight: 600; }
+  .dropzone { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-6) var(--space-4); border: 1.5px dashed var(--border-strong); border-radius: 14px; background: var(--surface-sunken); text-align: center; }
+  .drop-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--surface-raised); color: var(--selection-edge); }
+  .drop-title { margin: 0; font-size: var(--text-lg); font-weight: 600; color: var(--text-primary); }
+  .fine { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); text-align: center; }
+
   .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
   .chips { display: flex; gap: var(--space-1); flex-wrap: wrap; }
   .chip { border: 1px solid var(--border-default); border-radius: 999px; padding: 3px 10px; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--text-sm); cursor: pointer; }
@@ -300,7 +330,8 @@
   .choice { border: 0; background: transparent; padding: 4px 10px; font: inherit; font-size: var(--text-sm); color: var(--text-secondary); cursor: pointer; }
   .choice + .choice { border-inline-start: 1px solid var(--border-default); }
   .choice[aria-checked="true"] { background: var(--selection-rest); color: var(--text-primary); font-weight: 600; }
-  .rows, .failed { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: auto; }
+  /* The preview list and the summary's list of rows that were not imported share these row styles. */
+  .rows { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: auto; }
   .row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-1); border-bottom: 1px solid var(--border-subtle); }
   .row.dropped { opacity: 0.7; }
   .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -313,13 +344,14 @@
   .foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
   .progress { flex: 1; height: 3px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--selection-edge), transparent); background-size: 200% 100%; animation: sweep 1.2s linear infinite; }
   @keyframes sweep { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+  /* The summary sits a little below the middle of the pane; its list takes only the room it needs. */
+  .summary { justify-content: center; overflow: auto; }
+  .summary .rows { flex: 0 1 auto; max-height: 50%; }
+  .summary h4 { margin: var(--space-2) 0 0; font-size: var(--text-sm); font-weight: 600; }
   .summary .stats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--space-2); }
   .summary .stat { display: flex; flex-direction: column; gap: 2px; padding: var(--space-3); border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--surface-raised); }
   .summary .stat .n { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-primary); }
   .summary .stat .l { font-size: var(--text-sm); color: var(--text-secondary); }
   .summary .stat.ok .n { color: var(--selection-edge); }
-  .summary .note { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
-  .summary h4 { margin: var(--space-2) 0 0; font-size: var(--text-sm); font-weight: 600; }
-  .summary .failed li { font-size: var(--text-sm); padding: 2px 0; color: var(--text-secondary); }
-  .summary .place { font-weight: 600; color: var(--text-primary); }
 </style>

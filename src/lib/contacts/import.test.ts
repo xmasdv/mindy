@@ -89,5 +89,6 @@ describe("messages", () => {
     expect(statusKey("dropped")).toBe("contacts.import.status.dropped");
     expect(problemKey("no_name")).toBe("contacts.import.problem.no_name");
     expect(problemKey("photo_too_large")).toBe("contacts.import.problem.photo_too_large");
+    expect(problemKey("bad_birthday")).toBe("contacts.import.problem.bad_birthday");
   });
 });

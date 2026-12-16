@@ -16,7 +16,7 @@ pub const MAX_COLUMNS: usize = 200;
 pub const MAX_CELL_BYTES: usize = 64 * 1024;
 
 /// The delimiters the sniffer chooses between, in tie-break order.
-const DELIMITERS: [u8; 3] = [b',', b';', b'\t'];
+const DELIMITERS: [u8; 3] = *b",;\t";
 
 /// One record: its 1-based physical line and its cells.
 #[derive(Debug, Clone, PartialEq, Eq)]

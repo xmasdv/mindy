@@ -61,7 +61,7 @@ describe("the source step", () => {
     expect(screen.getByText("Google Contacts")).toBeTruthy();
     expect(screen.getByText("Outlook")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Choose file" })).toBeTruthy();
-    expect(screen.getByText(/Mindy reads the file on this computer/)).toBeTruthy();
+    expect(screen.getByText(/Mindy reads the file on your computer/)).toBeTruthy();
   });
 
   it("a cancelled dialog keeps the source step and writes nothing", async () => {
