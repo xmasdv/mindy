@@ -23,6 +23,9 @@ use crate::error::{AppError, AppResult};
 /// The label of the contacts window: one at a time, so a second request focuses the first.
 pub const CONTACTS_WINDOW: &str = "contacts";
 
+/// The message for a picked file that cannot be read. The OS error text is left out: it can name the user's paths.
+const FILE_NOT_OPENED: &str = "the file could not be opened";
+
 /// Opens the contacts window (route `/contacts`), or focuses it when it is already open.
 /// Returns its label.
 #[tauri::command]
@@ -164,21 +167,21 @@ pub async fn pick_contact_photo(app: AppHandle) -> AppResult<Option<String>> {
     };
     let path = picked
         .into_path()
-        .map_err(|e| AppError::Storage(e.to_string()))?;
+        .map_err(|_| AppError::Storage(FILE_NOT_OPENED.into()))?;
     tokio::task::spawn_blocking(move || -> AppResult<Option<String>> {
         let size = std::fs::metadata(&path)
-            .map_err(|e| AppError::Storage(e.to_string()))?
+            .map_err(|_| AppError::Storage(FILE_NOT_OPENED.into()))?
             .len();
         if size > PHOTO_INPUT_BYTES as u64 {
             return Err(AppError::TooLarge("the photo is over 2 MB".into()));
         }
-        let bytes = std::fs::read(&path).map_err(|e| AppError::Storage(e.to_string()))?;
+        let bytes = std::fs::read(&path).map_err(|_| AppError::Storage(FILE_NOT_OPENED.into()))?;
         Ok(Some(
             base64::engine::general_purpose::STANDARD.encode(bytes),
         ))
     })
     .await
-    .map_err(|e| AppError::Storage(e.to_string()))?
+    .map_err(|_| AppError::Storage(FILE_NOT_OPENED.into()))?
 }
 
 /// The photo as a `data:` URI, for display only; `null` when there is none.
@@ -296,13 +299,13 @@ pub async fn start_import(
     };
     let path = picked
         .into_path()
-        .map_err(|e| AppError::Storage(e.to_string()))?;
+        .map_err(|_| AppError::Storage(FILE_NOT_OPENED.into()))?;
     let parsed = tokio::task::spawn_blocking(move || {
         let text = import::read_text(&path)?;
         import::parse_text(&text)
     })
     .await
-    .map_err(|e| AppError::Storage(e.to_string()))??;
+    .map_err(|_| AppError::Storage("the import stopped unexpectedly".into()))??;
     // The preview's counts come from a copy of the book, so they match a commit with the default choice.
     let mut scratch = book.load()?;
     let applied = import::apply(&mut scratch, &parsed.rows, |_| DuplicateAction::Merge)?;
@@ -328,10 +331,13 @@ pub async fn commit_import(
         .iter()
         .map(|decision| (decision.index as usize, decision.action))
         .collect();
+    // The overrides are checked against the apply result inside the locked write: a refused one writes nothing.
     let written = book.apply_import(|store_book| {
-        import::apply(store_book, &pending.rows, |row| {
+        let applied = import::apply(store_book, &pending.rows, |row| {
             decisions.get(&row).copied().unwrap_or(default_action)
-        })
+        })?;
+        import::check_overrides(&pending.rows, &applied, &overrides)?;
+        Ok(applied)
     });
     match written {
         Ok(applied) => {

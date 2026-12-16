@@ -6,7 +6,7 @@ Phases are ordered by dependency, not dates. Items in later phases are intention
 |---|---|---|
 | 1.0 | Current | Usable, safe-by-default, always-online multi-account IMAP client |
 | 2. Hardening | Next (1.1: code-signing certificate) | Trust, distribution and real-world testing |
-| 3. Next features | Planned | Google Calendar and Contacts (with contact photos), more providers |
+| 3. Next features | In progress | Contacts (address book and import ship in the next release; online sync next), Google Calendar, more providers |
 | 4. Later | Ideas | Unscheduled |
 
 ## Released in 1.0
@@ -38,8 +38,8 @@ Implemented and documented in the [user guide](USER_GUIDE.md):
 - **Google verification** of Sign in with Google (submitted December 2026). Sign in again, Cancel and clear sign-in errors shipped in 1.3.2.
 - **Google Calendar** (view and respond to invitations, basic agenda) via Google OAuth.
 - **Contacts first (2.0, plan [#236](https://github.com/xmasdv/mindy/issues/236)):** the owner moved contacts ahead of the other 2.0 work.
-  1. **Address book** ([#229](https://github.com/xmasdv/mindy/issues/229)): saved contacts and groups, stored locally, encrypted with a key in the OS credential store, erasable and exportable to vCard; recipient suggestions (address book first, then recent addresses); a contact card from the sender avatar; contact photos.
-  2. **Import** ([#230](https://github.com/xmasdv/mindy/issues/230)): vCard, CSV from Google, Outlook and Thunderbird, Thunderbird profiles, and addresses collected from Sent.
+  1. **Address book** ([#229](https://github.com/xmasdv/mindy/issues/229)), **done for the next release:** a Contacts window (button next to Compose, Ctrl+K), contact cards from any name, write/call/Teams/Meet/WhatsApp actions, favorites, groups, photos, recipient suggestions; stored locally, encrypted, erasable and exportable to vCard.
+  2. **Import** ([#230](https://github.com/xmasdv/mindy/issues/230)): vCard and Google/Outlook CSV with duplicate handling, **done for the next release**. Still planned: Thunderbird profiles and addresses collected from Sent.
   3. **Online contacts** ([#231](https://github.com/xmasdv/mindy/issues/231)): Google Contacts, Microsoft contacts and CardDAV (iCloud, Fastmail, Nextcloud), read-only at first. Google Contacts waits for the current Google verification, because it adds a new permission that Google reviews again.
 - **Microsoft OAuth** (Outlook, Microsoft 365).
 - Richer unified views (other folders) and conversation threading, subject to design review.
