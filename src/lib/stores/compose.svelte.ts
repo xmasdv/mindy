@@ -78,6 +78,20 @@ export class ComposeStore {
     this.inlineCloser = closer;
   }
 
+  /** Registered by the open inline composer: appends an address to its To field. Null when no composer is open. */
+  private recipientAdder: ((address: string) => void) | null = null;
+
+  setRecipientAdder(adder: ((address: string) => void) | null) {
+    this.recipientAdder = adder;
+  }
+
+  /** Adds an address to the To field of the open inline composer. False when no composer is open. */
+  addRecipient(address: string): boolean {
+    if (!this.recipientAdder) return false;
+    this.recipientAdder(address);
+    return true;
+  }
+
   /** Saves and closes the inline composer; false when it must stay open. True when there is none. */
   async closeInline(): Promise<boolean> {
     return this.inlineCloser ? this.inlineCloser() : true;

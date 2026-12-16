@@ -13,6 +13,14 @@ const key = (k: string, mods: Partial<KeyLike> = {}): KeyLike => ({
 });
 
 describe("matchShortcut", () => {
+  it("opens the contacts window with Ctrl+K in every preset, and Ctrl+F still searches", () => {
+    for (const preset of ["mindy", "outlook", "gmail"] as const) {
+      expect(matchShortcut(key("k", { ctrlKey: true }), idle, preset)?.id).toBe("contacts");
+      expect(matchShortcut(key("k", { ctrlKey: true }), idle, preset)?.run).toBe(true);
+    }
+    expect(matchShortcut(key("f", { ctrlKey: true }), idle, "mindy")?.id).toBe("search");
+  });
+
   it("maps the ctrl shortcuts", () => {
     const ctrl = { ctrlKey: true };
     const cases: [KeyLike, string][] = [
@@ -21,7 +29,7 @@ describe("matchShortcut", () => {
       [key("r", ctrl), "reply"],
       [key("R", { ...ctrl, shiftKey: true }), "replyAll"],
       [key("l", ctrl), "forward"],
-      [key("k", ctrl), "search"],
+      [key("k", ctrl), "contacts"],
       [key("f", ctrl), "search"],
       [key("t", ctrl), "refresh"],
       [key("F5"), "refresh"],

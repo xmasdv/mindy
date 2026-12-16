@@ -10,7 +10,7 @@ use base64::Engine;
 use chrono::Utc;
 
 use super::decode;
-use super::model::{self, Contact, ContactSource, LabeledValue};
+use super::model::{self, Contact, ContactSource, LabeledValue, PostalAddress, RelatedPerson};
 use super::photo;
 use crate::error::{AppError, AppResult};
 
@@ -165,6 +165,15 @@ struct Card {
     categories: Vec<String>,
     photo: Option<Property>,
     invalid_value: bool,
+    nickname: Option<String>,
+    department: Option<String>,
+    birthday: Option<String>,
+    anniversary: Option<String>,
+    addresses: Vec<PostalAddress>,
+    websites: Vec<LabeledValue>,
+    handles: Vec<LabeledValue>,
+    related: Vec<RelatedPerson>,
+    favorite: bool,
 }
 
 impl Card {
@@ -186,7 +195,51 @@ impl Card {
                 keep(&mut self.family, component(value, ';', 0));
                 keep(&mut self.given, component(value, ';', 1));
             }
-            "ORG" => keep(&mut self.org, component(value, ';', 0)),
+            "ORG" => {
+                keep(&mut self.org, component(value, ';', 0));
+                keep(&mut self.department, component(value, ';', 1));
+            }
+            "NICKNAME" => keep(&mut self.nickname, line_value(value)),
+            "BDAY" => keep(&mut self.birthday, date_of(value)),
+            "ANNIVERSARY" => keep(&mut self.anniversary, date_of(value)),
+            "ADR" => {
+                if let Some(address) = postal_address(&property) {
+                    push_capped(&mut self.addresses, address);
+                }
+            }
+            "URL" => {
+                let url = value.trim();
+                if model::is_web_address(url) {
+                    push_capped(
+                        &mut self.websites,
+                        LabeledValue {
+                            label: label(&property),
+                            value: url.to_string(),
+                        },
+                    );
+                }
+            }
+            "IMPP" => {
+                if let Some(handle) = handle_of(&property) {
+                    push_capped(&mut self.handles, handle);
+                }
+            }
+            "RELATED" => {
+                // A URI relation (urn:uuid:…) names no one: only a text name is kept.
+                let name =
+                    text_value(value).filter(|name| !name.to_ascii_lowercase().starts_with("urn:"));
+                if let Some(name) = name {
+                    let name: String = name.chars().take(200).collect();
+                    push_capped(
+                        &mut self.related,
+                        RelatedPerson {
+                            label: label(&property),
+                            name,
+                        },
+                    );
+                }
+            }
+            "X-MINDY-FAVORITE" => self.favorite = value.trim() == "1",
             "TITLE" => keep(&mut self.title, line_value(value)),
             "NOTE" => self.notes.extend(text_value(value)),
             "UID" => keep(&mut self.uid, text_value(value)),
@@ -278,6 +331,15 @@ fn finish(card: Card, parsed: &mut Parsed) {
         },
         etag: None,
         read_only: false,
+        favorite: card.favorite,
+        nickname: card.nickname,
+        birthday: card.birthday,
+        anniversary: card.anniversary,
+        department: card.department,
+        addresses: card.addresses,
+        websites: card.websites,
+        handles: card.handles,
+        related: card.related,
         updated: Utc::now(),
     };
     match model::validate(contact) {
@@ -332,6 +394,91 @@ fn decode_base64(encoded: &str) -> Option<Vec<u8>> {
 fn name_from_parts(given: Option<&str>, family: Option<&str>) -> Option<String> {
     let parts: Vec<&str> = [given, family].into_iter().flatten().collect();
     (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// Adds to a list, up to the model's cap. Extra entries are skipped, not refused: the card is kept.
+fn push_capped<T>(list: &mut Vec<T>, item: T) {
+    if list.len() < model::LIST_MAX {
+        list.push(item);
+    }
+}
+
+/// A BDAY or ANNIVERSARY value as `YYYY-MM-DD` or `--MM-DD`. Accepts the basic form (`19900514`,
+/// `--0514`) and drops a time part; anything that is not a real day is ignored, not refused.
+fn date_of(value: &str) -> Option<String> {
+    let text = value
+        .trim()
+        .split(['T', 't'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    let compact: String = text.chars().filter(|c| *c != '-').collect();
+    let digits = compact.chars().all(|c| c.is_ascii_digit());
+    let normal = if text.starts_with("--") && compact.len() == 4 && digits {
+        format!("--{}-{}", &compact[..2], &compact[2..])
+    } else if !text.starts_with("--") && compact.len() == 8 && digits {
+        format!("{}-{}-{}", &compact[..4], &compact[4..6], &compact[6..])
+    } else {
+        return None;
+    };
+    model::is_date(&normal).then_some(normal)
+}
+
+/// An ADR value: PO box; extended address; street; locality; region; postal code; country.
+/// The address is kept when one of the parts it names is not empty.
+fn postal_address(property: &Property) -> Option<PostalAddress> {
+    let value = property.value.as_str();
+    let address = PostalAddress {
+        label: label(property),
+        street: component(value, ';', 2),
+        city: component(value, ';', 3),
+        region: component(value, ';', 4),
+        postal_code: component(value, ';', 5),
+        country: component(value, ';', 6),
+    };
+    let empty = address.street.is_none()
+        && address.city.is_none()
+        && address.region.is_none()
+        && address.postal_code.is_none()
+        && address.country.is_none();
+    (!empty).then_some(address)
+}
+
+/// An IMPP value (`teams:name`, `xmpp:name@host`, or a bare name). The scheme is dropped; the
+/// service is the X-SERVICE-TYPE parameter, `other` when there is none.
+fn handle_of(property: &Property) -> Option<LabeledValue> {
+    let raw = text_value(property.value.trim())?;
+    let value = match raw.split_once(':') {
+        Some((scheme, rest))
+            if !scheme.is_empty()
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '+')
+                && !rest.is_empty() =>
+        {
+            rest.to_string()
+        }
+        _ => raw.to_string(),
+    };
+    let service = property
+        .params
+        .iter()
+        .find(|(key, _)| key.as_str() == "X-SERVICE-TYPE")
+        .map(|(_, value)| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(LABEL_CHARS)
+                .collect::<String>()
+        })
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "other".to_string());
+    Some(LabeledValue {
+        label: service,
+        value,
+    })
 }
 
 /// The TYPE used as a label: the first one that is not an address flag.
@@ -686,8 +833,15 @@ fn write_card(out: &mut String, card: &WriteCard<'_>, version: Version) {
         // vCard 3.0 requires N.
         push_line(out, "N:;;;;");
     }
-    if let Some(org) = &contact.org {
-        push_line(out, &format!("ORG:{}", escape(org)));
+    if let Some(nickname) = &contact.nickname {
+        push_line(out, &format!("NICKNAME:{}", escape(nickname)));
+    }
+    if contact.org.is_some() || contact.department.is_some() {
+        let org = escape(contact.org.as_deref().unwrap_or_default());
+        match &contact.department {
+            Some(department) => push_line(out, &format!("ORG:{org};{}", escape(department))),
+            None => push_line(out, &format!("ORG:{org}")),
+        }
     }
     if let Some(title) = &contact.title {
         push_line(out, &format!("TITLE:{}", escape(title)));
@@ -700,10 +854,59 @@ fn write_card(out: &mut String, card: &WriteCard<'_>, version: Version) {
         let label = type_param(&phone.label);
         push_line(out, &format!("TEL;TYPE={label}:{}", escape(&phone.value)));
     }
+    for address in &contact.addresses {
+        let part = |value: &Option<String>| escape(value.as_deref().unwrap_or_default());
+        let line = format!(
+            "ADR;TYPE={}:;;{};{};{};{};{}",
+            type_param(&address.label),
+            part(&address.street),
+            part(&address.city),
+            part(&address.region),
+            part(&address.postal_code),
+            part(&address.country),
+        );
+        push_line(out, &line);
+    }
+    if let Some(birthday) = &contact.birthday {
+        push_line(out, &format!("BDAY:{birthday}"));
+    }
+    if let Some(anniversary) = &contact.anniversary {
+        push_line(out, &format!("ANNIVERSARY:{anniversary}"));
+    }
+    for website in &contact.websites {
+        // A URI is written as it is: escaping would change its commas and semicolons.
+        push_line(
+            out,
+            &format!("URL;TYPE={}:{}", type_param(&website.label), website.value),
+        );
+    }
+    for handle in &contact.handles {
+        push_line(
+            out,
+            &format!(
+                "IMPP;X-SERVICE-TYPE={}:{}",
+                type_param(&handle.label),
+                escape(&handle.value)
+            ),
+        );
+    }
+    for related in &contact.related {
+        push_line(
+            out,
+            &format!(
+                "RELATED;TYPE={}:{}",
+                type_param(&related.label),
+                escape(&related.name)
+            ),
+        );
+    }
     if let Some(notes) = &contact.notes {
         push_line(out, &format!("NOTE:{}", escape(notes)));
     }
     push_line(out, &format!("UID:{}", escape(&contact.uid)));
+    if contact.favorite {
+        push_line(out, "X-MINDY-FAVORITE:1");
+    }
     if !card.categories.is_empty() {
         let names: Vec<String> = card.categories.iter().map(|name| escape(name)).collect();
         push_line(out, &format!("CATEGORIES:{}", names.join(",")));
@@ -819,6 +1022,15 @@ mod tests {
             source: ContactSource::Local,
             etag: None,
             read_only: false,
+            favorite: true,
+            nickname: None,
+            birthday: None,
+            anniversary: None,
+            department: None,
+            addresses: Vec::new(),
+            websites: Vec::new(),
+            handles: Vec::new(),
+            related: Vec::new(),
             updated: Utc::now(),
         }
     }
@@ -856,6 +1068,7 @@ mod tests {
         assert_eq!(got.title, want.title);
         assert_eq!(got.notes, want.notes);
         assert_eq!(got.has_photo, want.has_photo);
+        assert_eq!(got.favorite, want.favorite);
     }
 
     fn round_trip(version: Version) {
@@ -884,6 +1097,33 @@ mod tests {
                 .as_deref()
                 .is_some_and(|uri| uri.starts_with("data:image/jpeg;base64,"))
         );
+    }
+
+    #[test]
+    fn favorite_is_written_only_when_starred_and_read_back() {
+        let mut contact = sample();
+        contact.favorite = false;
+        let plain = write(
+            &[WriteCard {
+                contact: &contact,
+                photo: None,
+                categories: &[],
+            }],
+            Version::V40,
+        );
+        assert!(!plain.contains("X-MINDY-FAVORITE"));
+        assert!(!one(&plain).contact.favorite);
+        contact.favorite = true;
+        let starred = write(
+            &[WriteCard {
+                contact: &contact,
+                photo: None,
+                categories: &[],
+            }],
+            Version::V30,
+        );
+        assert!(starred.contains("X-MINDY-FAVORITE:1\r\n"));
+        assert!(one(&starred).contact.favorite);
     }
 
     #[test]
@@ -1329,5 +1569,133 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(parse(&text).is_ok());
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    fn rich_contact() -> Contact {
+        let mut contact = sample();
+        contact.nickname = Some("Charlie".into());
+        contact.department = Some("Compras".into());
+        contact.birthday = Some("1990-05-14".into());
+        contact.anniversary = Some("--02-29".into());
+        contact.addresses = vec![PostalAddress {
+            label: "home".into(),
+            street: Some("Av. Corrientes 123, 4º".into()),
+            city: Some("Buenos Aires".into()),
+            region: None,
+            postal_code: Some("C1043".into()),
+            country: Some("Argentina".into()),
+        }];
+        contact.websites = vec![LabeledValue {
+            label: "work".into(),
+            value: "https://acme.example/a,b;c".into(),
+        }];
+        contact.handles = vec![LabeledValue {
+            label: "teams".into(),
+            value: "ana@acme.example".into(),
+        }];
+        contact.related = vec![RelatedPerson {
+            label: "spouse".into(),
+            name: "Luis; Lopez, jr".into(),
+        }];
+        contact
+    }
+
+    fn round_trip_new_fields(version: Version) {
+        let contact = rich_contact();
+        let text = write(
+            &[WriteCard {
+                contact: &contact,
+                photo: None,
+                categories: &[],
+            }],
+            version,
+        );
+        let got = one(&text).contact;
+        assert_eq!(got.nickname, contact.nickname);
+        assert_eq!(got.department, contact.department);
+        assert_eq!(got.birthday, contact.birthday);
+        assert_eq!(got.anniversary, contact.anniversary);
+        assert_eq!(got.addresses, contact.addresses);
+        assert_eq!(got.websites, contact.websites);
+        assert_eq!(got.handles, contact.handles);
+        assert_eq!(got.related, contact.related);
+        assert_eq!(got.org, contact.org);
+    }
+
+    #[test]
+    fn round_trip_40_keeps_the_new_fields() {
+        round_trip_new_fields(Version::V40);
+    }
+
+    #[test]
+    fn round_trip_30_keeps_the_new_fields() {
+        round_trip_new_fields(Version::V30);
+    }
+
+    #[test]
+    fn org_department_address_and_web_are_read_from_their_parts() {
+        let text = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ana\r\nORG:Acme;Ventas\r\n\
+ADR;TYPE=WORK:;;Calle 1;Córdoba;;5000;Argentina\r\nURL:http://ana.example\r\n\
+URL:ftp://no.example\r\nEND:VCARD\r\n";
+        let got = one(text).contact;
+        assert_eq!(got.org.as_deref(), Some("Acme"));
+        assert_eq!(got.department.as_deref(), Some("Ventas"));
+        assert_eq!(
+            got.addresses,
+            vec![PostalAddress {
+                label: "work".into(),
+                street: Some("Calle 1".into()),
+                city: Some("Córdoba".into()),
+                region: None,
+                postal_code: Some("5000".into()),
+                country: Some("Argentina".into()),
+            }]
+        );
+        assert_eq!(
+            got.websites,
+            vec![LabeledValue {
+                label: "other".into(),
+                value: "http://ana.example".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn impp_scheme_is_dropped_and_its_service_is_kept() {
+        let text = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ana\r\n\
+IMPP;X-SERVICE-TYPE=Skype:skype:ana.skype\r\nEND:VCARD\r\n";
+        let got = one(text).contact;
+        assert_eq!(
+            got.handles,
+            vec![LabeledValue {
+                label: "skype".into(),
+                value: "ana.skype".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_urn_relation_names_no_one_and_is_ignored() {
+        let text = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ana\r\n\
+RELATED;TYPE=friend:urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6\r\nEND:VCARD\r\n";
+        assert!(one(text).contact.related.is_empty());
+    }
+
+    #[test]
+    fn an_impossible_birthday_is_ignored_and_the_card_is_kept() {
+        let text = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ana\r\nEMAIL:ana@example.com\r\n\
+BDAY:1990-02-30\r\nEND:VCARD\r\n";
+        let got = one(text).contact;
+        assert_eq!(got.birthday, None);
+        assert_eq!(got.display_name, "Ana");
+    }
+
+    #[test]
+    fn the_basic_birthday_form_is_normalised() {
+        let text = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ana\r\nBDAY:19900514\r\n\
+ANNIVERSARY:--0229\r\nEND:VCARD\r\n";
+        let got = one(text).contact;
+        assert_eq!(got.birthday.as_deref(), Some("1990-05-14"));
+        assert_eq!(got.anniversary.as_deref(), Some("--02-29"));
     }
 }

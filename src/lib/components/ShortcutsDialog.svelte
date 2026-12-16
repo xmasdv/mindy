@@ -24,6 +24,7 @@
     previous: "shortcuts.label.previous",
     open: "shortcuts.label.open",
     toggleSidebar: "shortcuts.label.toggleSidebar",
+    contacts: "contacts.window.open",
     help: "reader.shortcutsLabel",
   };
   const GROUP_KEYS: Record<ShortcutGroup, MessageKey> = {

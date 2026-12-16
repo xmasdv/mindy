@@ -92,6 +92,15 @@ mod tests {
             source: ContactSource::Local,
             etag: None,
             read_only: false,
+            favorite: false,
+            nickname: None,
+            birthday: None,
+            anniversary: None,
+            department: None,
+            addresses: Vec::new(),
+            websites: Vec::new(),
+            handles: Vec::new(),
+            related: Vec::new(),
             updated: Utc::now(),
         }
     }
