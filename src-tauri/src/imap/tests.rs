@@ -2455,6 +2455,11 @@ mod sender_verdict_tests {
                 }
             })
             .run(|mut s| async move {
+                let summary = |uid: u32, subject: &str| MessageSummary {
+                    uid,
+                    subject: subject.to_string(),
+                    ..Default::default()
+                };
                 let mut msgs = vec![
                     summary(10, "Mixed"),
                     summary(11, "Inline"),
