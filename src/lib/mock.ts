@@ -706,7 +706,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         const sample = (uid: number, subject: string, days: number) => {
           const m = {
             uid, subject, from: [{ name: "Carlos Méndez", email: "carlos.mendez@acme.example" }], to: [{ name: "Ada Lovelace", email: "ada@example.com" }],
-            cc: [], date: new Date(Date.now() - days * 86_400_000).toISOString(), seen: true, flagged: false, answered: false, size: 2048,
+            cc: [], date: new Date(Date.now() - days * 86_400_000).toISOString(), seen: true, flagged: false, answered: false, hasAttachments: false, size: 2048,
             senderVerified: true, text: "Sample message for the contacts screens.", messageId: `<sample-${uid}@preview.example>`, html: "",
           } satisfies MockMessage;
           return { ...summary(m), accountId: accounts[0].id, folder: "INBOX", uidValidity: MOCK_UID_VALIDITY };
