@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from "#lib/api";
   import { folderLabel } from "#lib/format";
   import { t, tp } from "#lib/i18n";
   import { userMessage } from "#lib/errors";
@@ -51,6 +52,16 @@
       ? Math.max(1, Math.ceil(primaryFailure.retryAfter / 60))
       : null,
   );
+
+  async function retryBar() {
+    if (mail.list.unified) {
+      const ids = [...new Set(mail.list.unifiedFailures.map((f) => f.accountId))];
+      await Promise.allSettled(ids.map((id) => api.retryAccount(id)));
+    } else if (mail.list.current) {
+      await api.retryAccount(mail.list.current.accountId).catch(() => {});
+    }
+    await mail.refresh();
+  }
 
   function editAccounts() {
     setLastCategory("accounts");
@@ -146,7 +157,7 @@
       .join(", ")}: {#if primaryFailure.kind === "auth"}{t("messageList.bar.checkPassword")}
       <button class="link" type="button" onclick={editAccounts}>{t("common.edit")}</button>
     {:else}{userMessage(primaryFailure)}{#if retryMinutes !== null} · {t("messageList.bar.nextAttemptIn", { minutes: retryMinutes })}{/if}
-      <button class="link" type="button" onclick={() => mail.refresh()}>{t("messageList.bar.retry")}</button>
+      <button class="link" type="button" onclick={() => void retryBar()}>{t("messageList.bar.retry")}</button>
     {/if}
   </div>
 {/if}
@@ -154,7 +165,7 @@
 {#if mail.list.syncError}
   <div class="banner" role="alert">
     {t("messageList.bar.syncFailed")} {mail.list.syncError}
-    <button class="link" type="button" onclick={() => mail.refresh()}>{t("messageList.bar.retry")}</button>
+    <button class="link" type="button" onclick={() => void retryBar()}>{t("messageList.bar.retry")}</button>
   </div>
 {/if}
 

@@ -27,6 +27,7 @@ pub const MAX_BYTES: u64 = 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     Watch,
+    Login,
     Rules,
     Host,
     Notification,
@@ -46,8 +47,9 @@ pub enum Stage {
 
 impl Stage {
     /// Every stage, for tests that check the names are well formed.
-    pub const ALL: [Stage; 16] = [
+    pub const ALL: [Stage; 17] = [
         Stage::Watch,
+        Stage::Login,
         Stage::Rules,
         Stage::Host,
         Stage::Notification,
@@ -69,6 +71,7 @@ impl Stage {
     pub const fn name(self) -> &'static str {
         match self {
             Stage::Watch => "watch",
+            Stage::Login => "login",
             Stage::Rules => "rules",
             Stage::Host => "host",
             Stage::Notification => "notification",
@@ -95,6 +98,11 @@ pub enum Outcome {
     Error(ErrorKind),
     /// A rule problem; the reason is that of the failure that caused it, if any.
     Problem(ProblemKind, Option<ErrorKind>),
+    /// A classified login failure: kind (`auth`, `busy`, `network`, `refused`) and response code.
+    Login {
+        kind: &'static str,
+        code: &'static str,
+    },
     Note,
 }
 
@@ -152,6 +160,7 @@ pub fn format_line(timestamp: &str, account_id: &str, stage: Stage, outcome: Out
     let (kind, reason) = match outcome {
         Outcome::Error(kind) => (code_of(kind), reason_of(kind)),
         Outcome::Problem(kind, cause) => (code_of(kind), cause.map_or("unclassified", reason_of)),
+        Outcome::Login { kind, code } => (kind.to_string(), code),
         Outcome::Note => ("note".to_string(), "unclassified"),
     };
     let timestamp: String = timestamp
@@ -207,6 +216,11 @@ pub fn log_note(account_id: &str, stage: Stage, _note: &'static str) {
     write(account_id, stage, Outcome::Note);
 }
 
+/// Records a classified login failure using only closed kind and response-code constants.
+pub fn log_login(account_id: &str, kind: &'static str, code: &'static str) {
+    write(account_id, Stage::Login, Outcome::Login { kind, code });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +246,18 @@ mod tests {
         assert_eq!(
             format_line("T", "-", Stage::Tray, Outcome::Note),
             "T [-] tray: note: unclassified\n"
+        );
+        assert_eq!(
+            format_line(
+                "T",
+                "acc1",
+                Stage::Login,
+                Outcome::Login {
+                    kind: "busy",
+                    code: "UNAVAILABLE",
+                },
+            ),
+            "T [acc1] login: busy: UNAVAILABLE\n"
         );
     }
 

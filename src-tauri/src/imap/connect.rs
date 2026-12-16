@@ -1,5 +1,6 @@
 //! IMAP connection setup, TLS wrapping, keepalive and authentication.
 
+use async_imap::imap_proto::{Response, Status};
 use async_imap::{Authenticator, Client};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
@@ -88,7 +89,11 @@ pub async fn connect(
         Security::Tls => tls_wrap(host, tcp).await?,
         Security::StartTls => {
             let mut plain = Client::new(tcp);
-            plain.read_response().await?.ok_or_else(AppError::closed)?;
+            let greeting = plain.read_response().await?.ok_or_else(AppError::closed)?;
+            if let Err((err, kind, code)) = check_greeting(&greeting) {
+                crate::logging::log_login(&account.id, kind, code);
+                return Err(err);
+            }
             plain.run_command_and_check_ok("STARTTLS", None).await?;
             tls_wrap(host, plain.into_inner()).await?
         }
@@ -100,10 +105,20 @@ pub async fn connect(
     // server never sends a second one after the upgrade, so waiting for it
     // would hang until the connect limit.
     if greeting_follows_handshake(&account.imap.security) {
-        client.read_response().await?.ok_or_else(AppError::closed)?;
+        let greeting = client.read_response().await?.ok_or_else(AppError::closed)?;
+        if let Err((err, kind, code)) = check_greeting(&greeting) {
+            crate::logging::log_login(&account.id, kind, code);
+            return Err(err);
+        }
     }
 
-    let mut session = authenticate(client, &account.username, credential).await?;
+    let mut session = match authenticate_classified(client, &account.username, credential).await {
+        Ok(session) => session,
+        Err((err, kind, code)) => {
+            crate::logging::log_login(&account.id, kind, code);
+            return Err(err);
+        }
+    };
     let caps = read_capabilities(&mut session).await?;
     Ok((session, caps))
 }
@@ -115,18 +130,28 @@ pub(super) async fn authenticate<S: super::Stream>(
     username: &str,
     credential: &Credential,
 ) -> AppResult<async_imap::Session<S>> {
+    authenticate_classified(client, username, credential)
+        .await
+        .map_err(|(err, _, _)| err)
+}
+
+async fn authenticate_classified<S: super::Stream>(
+    client: Client<S>,
+    username: &str,
+    credential: &Credential,
+) -> Result<async_imap::Session<S>, (AppError, &'static str, &'static str)> {
     match credential {
         Credential::Password(password) => client
             .login(username, password)
             .await
-            .map_err(|(e, _)| AppError::Auth(error_text(e))),
+            .map_err(|(e, _)| classify_login_error(e, true)),
         Credential::Bearer(token) => client
             .authenticate(
                 "XOAUTH2",
                 XOAuth2::new(crate::oauth::xoauth2_response(username, token)),
             )
             .await
-            .map_err(|(e, _)| AppError::Auth(error_text(e))),
+            .map_err(|(e, _)| classify_login_error(e, false)),
     }
 }
 
@@ -136,10 +161,122 @@ pub(super) fn greeting_follows_handshake(security: &Security) -> bool {
     matches!(security, Security::Tls)
 }
 
-fn error_text(err: async_imap::error::Error) -> String {
+pub(super) fn check_greeting(
+    response: &async_imap::types::ResponseData,
+) -> Result<(), (AppError, &'static str, &'static str)> {
+    match response.parsed() {
+        Response::Data {
+            status: Status::Bye,
+            ..
+        } => Err((AppError::closed(), "network", "BYE")),
+        Response::Data {
+            status: Status::No,
+            outcome,
+            ..
+        } => Err((
+            AppError::network(
+                NetCause::Reset,
+                outcome
+                    .information
+                    .as_deref()
+                    .unwrap_or("server refused connection"),
+            ),
+            "network",
+            "NO",
+        )),
+        Response::Data {
+            status: Status::Bad,
+            outcome,
+            ..
+        } => Err((
+            AppError::network(
+                NetCause::Reset,
+                outcome
+                    .information
+                    .as_deref()
+                    .unwrap_or("server rejected greeting"),
+            ),
+            "network",
+            "BAD",
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn extract_response_code(msg: &str) -> Option<&str> {
+    let rest = msg.trim_start().strip_prefix('[')?;
+    let end = rest.find(']')?;
+    rest[..end]
+        .split_whitespace()
+        .next()
+        .filter(|s| !s.is_empty())
+}
+
+fn classify_response_message(
+    msg: String,
+    is_no: bool,
+    is_password: bool,
+) -> (AppError, &'static str, &'static str) {
+    if let Some(code) = extract_response_code(&msg) {
+        if code.eq_ignore_ascii_case("AUTHENTICATIONFAILED") {
+            return (AppError::Auth(msg), "auth", "AUTHENTICATIONFAILED");
+        }
+        if code.eq_ignore_ascii_case("AUTHORIZATIONFAILED") {
+            return (AppError::Auth(msg), "auth", "AUTHORIZATIONFAILED");
+        }
+        if code.eq_ignore_ascii_case("EXPIRED") {
+            return (AppError::Auth(msg), "auth", "EXPIRED");
+        }
+        if code.eq_ignore_ascii_case("PRIVACYREQUIRED") {
+            return (AppError::Auth(msg), "auth", "PRIVACYREQUIRED");
+        }
+        if code.eq_ignore_ascii_case("UNAVAILABLE") {
+            return (AppError::Busy(msg), "busy", "UNAVAILABLE");
+        }
+        if code.eq_ignore_ascii_case("LIMIT") {
+            return (AppError::Busy(msg), "busy", "LIMIT");
+        }
+        if code.eq_ignore_ascii_case("INUSE") {
+            return (AppError::Busy(msg), "busy", "INUSE");
+        }
+        if code.eq_ignore_ascii_case("SERVERBUG") {
+            return (AppError::Busy(msg), "busy", "SERVERBUG");
+        }
+        if code.eq_ignore_ascii_case("CONTACTADMIN") {
+            return (AppError::Busy(msg), "busy", "CONTACTADMIN");
+        }
+        if code.eq_ignore_ascii_case("CLOSED") {
+            return (AppError::network(NetCause::Reset, msg), "network", "CLOSED");
+        }
+    }
+    if is_no {
+        let err = if is_password {
+            AppError::AuthRetryable(msg)
+        } else {
+            AppError::Auth(msg)
+        };
+        (err, "auth", "NO")
+    } else {
+        (AppError::Imap(msg), "refused", "BAD")
+    }
+}
+
+fn classify_login_error(
+    err: async_imap::error::Error,
+    is_password: bool,
+) -> (AppError, &'static str, &'static str) {
+    use async_imap::error::Error;
     match err {
-        async_imap::error::Error::No(m) | async_imap::error::Error::Bad(m) => m,
-        other => other.to_string(),
+        Error::No(msg) => classify_response_message(msg, true, is_password),
+        Error::Bad(msg) => classify_response_message(msg, false, is_password),
+        Error::Io(e) => (AppError::from(e), "network", "IO"),
+        Error::ConnectionLost => (
+            AppError::from(Error::ConnectionLost),
+            "network",
+            "CONNECTION_LOST",
+        ),
+        Error::Parse(e) => (AppError::from(Error::Parse(e)), "network", "PARSE"),
+        other => (AppError::from(other), "refused", "OTHER"),
     }
 }
 
@@ -236,5 +373,123 @@ mod tests {
             Err(err) => err,
         };
         assert!(err.is_auth(), "{err}");
+    }
+
+    #[tokio::test]
+    async fn greeting_bye_and_no_are_not_auth() {
+        for greeting in [
+            b"* BYE [UNAVAILABLE] Maximum number of connections exceeded\r\n".as_slice(),
+            b"* NO Temporary server issue\r\n".as_slice(),
+        ] {
+            let (client_io, server_io) = tokio::io::duplex(4096);
+            let server = tokio::spawn(async move {
+                let (_read, mut write) = tokio::io::split(server_io);
+                write.write_all(greeting).await.unwrap();
+            });
+            let mut client = Client::new(client_io);
+            let resp = client.read_response().await.unwrap().unwrap();
+            let (err, kind, _) = check_greeting(&resp).unwrap_err();
+            server.await.unwrap();
+            assert!(!err.is_auth(), "{err}");
+            assert_eq!(kind, "network");
+        }
+    }
+
+    #[tokio::test]
+    async fn login_classifies_unavailable_auth_failed_bare_no_and_io() {
+        // 1. NO [UNAVAILABLE] -> transient Busy (not Auth)
+        let (client_io, server_io) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server_io);
+            let mut reader = BufReader::new(read);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let tag = line.trim_end().split_once(' ').unwrap().0.to_string();
+            write
+                .write_all(
+                    format!("{tag} NO [UNAVAILABLE] Maximum number of connections from user+IP exceeded\r\n")
+                        .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let (err, kind, code) = authenticate_classified(
+            Client::new(client_io),
+            "ana@example.com",
+            &Credential::Password("pw".into()),
+        )
+        .await
+        .unwrap_err();
+        server.await.unwrap();
+        assert!(!err.is_auth(), "{err}");
+        assert!(matches!(err, AppError::Busy(_)));
+        assert_eq!(err.detail().as_deref(), Some("server_busy"));
+        assert_eq!((kind, code), ("busy", "UNAVAILABLE"));
+
+        // 2. NO [AUTHENTICATIONFAILED] -> non-retryable Auth
+        let (client_io, server_io) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server_io);
+            let mut reader = BufReader::new(read);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let tag = line.trim_end().split_once(' ').unwrap().0.to_string();
+            write
+                .write_all(
+                    format!("{tag} NO [AUTHENTICATIONFAILED] Invalid credentials\r\n").as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let (err, kind, code) = authenticate_classified(
+            Client::new(client_io),
+            "ana@example.com",
+            &Credential::Password("pw".into()),
+        )
+        .await
+        .unwrap_err();
+        server.await.unwrap();
+        assert!(err.is_auth());
+        assert!(!err.is_auth_retryable());
+        assert_eq!((kind, code), ("auth", "AUTHENTICATIONFAILED"));
+
+        // 3. Bare NO -> retryable Auth
+        let (client_io, server_io) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server_io);
+            let mut reader = BufReader::new(read);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let tag = line.trim_end().split_once(' ').unwrap().0.to_string();
+            write
+                .write_all(format!("{tag} NO Authentication failed\r\n").as_bytes())
+                .await
+                .unwrap();
+        });
+        let (err, kind, code) = authenticate_classified(
+            Client::new(client_io),
+            "ana@example.com",
+            &Credential::Password("pw".into()),
+        )
+        .await
+        .unwrap_err();
+        server.await.unwrap();
+        assert!(err.is_auth());
+        assert!(err.is_auth_retryable());
+        assert_eq!((kind, code), ("auth", "NO"));
+
+        // 4. Dropped stream during LOGIN -> Network (not Auth)
+        let (client_io, server_io) = tokio::io::duplex(4096);
+        drop(server_io);
+        let (err, kind, _) = authenticate_classified(
+            Client::new(client_io),
+            "ana@example.com",
+            &Credential::Password("pw".into()),
+        )
+        .await
+        .unwrap_err();
+        assert!(!err.is_auth(), "{err}");
+        assert!(matches!(err, AppError::Network(_)), "{err:?}");
+        assert_eq!(kind, "network");
     }
 }

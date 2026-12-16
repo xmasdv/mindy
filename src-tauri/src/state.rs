@@ -849,6 +849,32 @@ impl AppState {
         }
     }
 
+    /// Probes a background connection for an account whose auth pause was
+    /// scheduled for automatic retry (bare-NO password rejection). Re-arms the
+    /// pause on failure so other callers stay quiet.
+    pub async fn connect_for_auth_retry(&self, account: &Account) -> AppResult<PermittedSession> {
+        let was_paused = self.is_auth_paused(&account.id);
+        self.clear_auth_paused(&account.id);
+        match self.connect(account).await {
+            Ok(session) => Ok(session),
+            Err(e) => {
+                if was_paused {
+                    self.mark_auth_paused(&account.id);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Probes a background connection and caches the session on success, for
+    /// polling watchers recovering from a retryable auth pause.
+    pub async fn retry_auth_pause_background(&self, account_id: &str) -> AppResult<()> {
+        let account = self.account(account_id).await?;
+        let session = self.connect_for_auth_retry(&account).await?;
+        self.cache_session(&account.id, session).await;
+        Ok(())
+    }
+
     async fn connect_for(
         &self,
         account: &Account,

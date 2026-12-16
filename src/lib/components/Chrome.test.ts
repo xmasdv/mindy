@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "#lib/api";
 import { mail } from "#lib/store.svelte";
 import { view } from "#lib/view.svelte";
 import { live, refOfRow, resetStore, rowKey, select } from "#lib/test-support";
@@ -15,7 +16,7 @@ import TitleBar from "./TitleBar.svelte";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
-const account = { id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada" } as Account;
+const account = { id: "a", email: "ada@example.com", username: "ada@example.com", displayName: "Ada", imap: { host: "imap.example.com" } } as Account;
 const detail = {
   accountId: "a", folder: "INBOX", uidValidity: 1, uid: 3, subject: "Plan", from: [{ name: "Alan", email: "alan@example.org" }], to: [], cc: [], replyTo: [],
   date: null, messageId: "<m@x>", references: [], html: "<p>Hi</p>", text: "Hi", attachments: [], remoteImages: "none",
@@ -31,6 +32,7 @@ function openMessage() {
 }
 
 beforeEach(() => {
+  vi.restoreAllMocks();
   resetStore(mail);
   openMessage();
 });
@@ -118,5 +120,50 @@ describe("selection toolbar", () => {
     } finally {
       mail.selection.batchBusy = false;
     }
+  });
+});
+
+describe("retry buttons", () => {
+  it("Sidebar folder-error Retry calls api.retryAccount before mail.loadFolders", async () => {
+    const order: string[] = [];
+    const retryAccount = vi.spyOn(api, "retryAccount").mockImplementation(async () => {
+      order.push("retryAccount");
+      return null;
+    });
+    const loadFolders = vi.spyOn(mail, "loadFolders").mockImplementation(async () => {
+      order.push("loadFolders");
+      return [];
+    });
+    mail.accounts.items = [account];
+    mail.accounts.expanded = { a: true };
+    mail.accounts.foldersError = { a: "Sign-in failed. Check your credentials." };
+
+    render(Sidebar);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+    await vi.waitFor(() => expect(loadFolders).toHaveBeenCalledWith("a"));
+    expect(retryAccount).toHaveBeenCalledWith("a");
+    expect(order).toEqual(["retryAccount", "loadFolders"]);
+  });
+
+  it("MessageList error Retry calls api.retryAccount before mail.refresh", async () => {
+    const order: string[] = [];
+    const retryAccount = vi.spyOn(api, "retryAccount").mockImplementation(async () => {
+      order.push("retryAccount");
+      return null;
+    });
+    const refresh = vi.spyOn(mail, "refresh").mockImplementation(async () => {
+      order.push("refresh");
+    });
+    mail.accounts.items = [account];
+    mail.list.unified = false;
+    mail.list.current = { accountId: "a", folder: "INBOX" };
+    mail.list.messages = [];
+    mail.list.listError = "Sign-in failed. Check your credentials.";
+
+    render(MessageList);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(retryAccount).toHaveBeenCalledWith("a");
+    expect(order).toEqual(["retryAccount", "refresh"]);
   });
 });

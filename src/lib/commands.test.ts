@@ -182,7 +182,7 @@ describe("typed error details", () => {
     const causes = [...(/fn code\(self\) -> &'static str \{\s*match self \{\s*NetCause::[\s\S]*?\}\s*\}/.exec(errorRs)?.[0] ?? "").matchAll(/=> "(\w+)"/g)].map((m) => m[1]);
     expect(Object.keys(NETWORK_MESSAGES).sort()).toEqual(causes.filter((c) => c !== "other").sort());
     const capabilities = [...errorRs.matchAll(/Capability::\w+ => "(needs_\w+)"/g)].map((m) => m[1]);
-    expect(Object.keys(REFUSED_MESSAGES).sort()).toEqual(capabilities.sort());
+    expect(Object.keys(REFUSED_MESSAGES).sort()).toEqual([...capabilities, ...rustCodes("refused")].sort());
   });
   it("words every blocked-attachment reason in both languages", () => {
     expect(Object.keys(BLOCKED_MESSAGES).sort()).toEqual(["antivirus", "dangerous_type", "policy", "undeletable", "unverified", "windows"]);

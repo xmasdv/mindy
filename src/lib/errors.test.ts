@@ -67,9 +67,11 @@ describe("typed errors", () => {
     setLocale("es-419");
     expect(userMessage({ kind: "network", detail: "reset" })).toBe("Se interrumpió la conexión con el servidor. Inténtalo de nuevo.");
     expect(userMessage({ kind: "refused", detail: "needs_uidplus" })).toContain("UIDPLUS");
+    expect(userMessage({ kind: "refused", detail: "server_busy" })).toContain("ocupado");
     expect(userMessage({ kind: "blocked_attachment", detail: "antivirus" })).toBe("Tu antivirus bloqueó este archivo.");
     expect(userMessage({ kind: "unknown", detail: "not_attempted" })).toBe("No se intentó porque un paso anterior se detuvo.");
     setLocale("en");
+    expect(userMessage({ kind: "refused", detail: "server_busy" })).toContain("busy");
     expect(userMessage({ kind: "update_failed", detail: "install" })).toBe("The update could not be installed.");
   });
   it("words every signature image failure, with the http:// note", () => {
