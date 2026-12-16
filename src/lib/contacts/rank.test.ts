@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AddressBook, Contact, Group } from "../ipc-types.generated";
-import { contactMatches, fold, groupAddresses, initialsOf, matchedAddress, rankRecipients, searchContacts } from "./rank";
+import { contactMatches, findNameMatches, fold, groupAddresses, initialsOf, matchedAddress, rankRecipients, searchContacts } from "./rank";
 
 function contact(id: string, displayName: string, extra: Partial<Contact> = {}): Contact {
   return {
@@ -125,6 +125,32 @@ describe("people with many addresses", () => {
   it("suggests every address when the name is typed", () => {
     const book: AddressBook = { contacts: [manyMails()], groups: [], frequency: {} };
     expect(rankRecipients(book, "méndez", [])).toHaveLength(10);
+  });
+});
+
+describe("findNameMatches", () => {
+  it("matches by normalized full name (case, accents, comma-reversed, and given+family)", () => {
+    const liliana = contact("l1", "Liliana Sánchez", { emails: [{ label: "personal", value: "lili@gmail.example" }] });
+    const split = contact("l2", "J. Pérez", { given: "Juan", family: "Pérez", emails: [{ label: "work", value: "jp@x.example" }] });
+    const book = [liliana, split];
+    expect(findNameMatches(book, "Liliana Sanchez").map((c) => c.id)).toEqual(["l1"]);
+    expect(findNameMatches(book, "Sanchez, Liliana").map((c) => c.id)).toEqual(["l1"]);
+    expect(findNameMatches(book, "Juan Perez").map((c) => c.id)).toEqual(["l2"]);
+  });
+
+  it("ignores single-word, email-like, and generic sender names to avoid false positives", () => {
+    const book = [
+      contact("c1", "Info"),
+      contact("c2", "Carlos"),
+      contact("c3", "No Reply"),
+      contact("c4", "Atención al Cliente"),
+    ];
+    expect(findNameMatches(book, "Info")).toEqual([]);
+    expect(findNameMatches(book, "Carlos")).toEqual([]);
+    expect(findNameMatches(book, "No Reply")).toEqual([]);
+    expect(findNameMatches(book, "Atencion al Cliente")).toEqual([]);
+    expect(findNameMatches(book, "liliana@dvdistribuidora.com.ar")).toEqual([]);
+    expect(findNameMatches(book, "")).toEqual([]);
   });
 });
 

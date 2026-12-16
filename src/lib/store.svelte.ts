@@ -15,6 +15,7 @@ import type { ComposeDraft } from "./format";
 import { t } from "#lib/i18n";
 import type {
   Account,
+  Address,
   Folder,
   FolderSnapshot,
   ForwardAttachments,
@@ -240,6 +241,7 @@ class MailStore {
   // ---------- Compose ----------
 
   startCompose(mode: "new" | "reply" | "replyAll" | "forward") { compose.startCompose(this, mode); }
+  composeTo(address: Address) { compose.composeTo(this, address); }
   composeFor(key: string, mode: "reply" | "replyAll" | "forward") { return compose.composeFor(this, key, mode); }
   popOutCompose(draft: ComposeDraft, handoff: ComposeHandoff) { return compose.popOutCompose(this, draft, handoff); }
   closeCompose() { compose.closeCompose(this); }

@@ -8,10 +8,10 @@ import { isSendPending } from "../pending-registry";
 import { isClosing } from "../pending-send";
 import { clearComposeWindow, findWindowEditingDraft, openComposeWithHandoff, setComposeWindowDraft } from "../compose-windows";
 import type { ComposeHandoff } from "../compose-handoff";
-import { forwardDraft, replyDraft, type ComposeDraft } from "../format";
+import { emptyDraft, formatAddress, forwardDraft, replyDraft, type ComposeDraft } from "../format";
 import { RolePromptCancelled } from "../special-folders";
 import { afterAcceptedSend } from "../contacts/after-send";
-import { refKey, refOf, sameRef, type Account, type DraftRef, type ForwardAttachments, type SpecialRole } from "../types";
+import { refKey, refOf, sameRef, type Account, type Address, type DraftRef, type ForwardAttachments, type SpecialRole } from "../types";
 import type { AccountsStore } from "../stores/accounts.svelte";
 import type { ComposeStore, UnsentMessage } from "../stores/compose.svelte";
 import type { ListStore } from "../stores/list.svelte";
@@ -53,6 +53,18 @@ export function startCompose(s: ComposeContext, mode: "new" | "reply" | "replyAl
   const detail = s.reader.detail;
   if (!detail) return;
   s.composer.openInline(mode === "forward" ? forwardDraft(account, detail) : replyDraft(account, detail, mode === "replyAll"));
+}
+
+/** Opens a standalone compose window pre-addressed to `address` without touching the inline reply composer. */
+export function composeTo(s: ComposeContext, address: Address) {
+  if (isClosing()) return;
+  const account = s.activeAccount ?? s.currentAccount ?? s.accounts.items[0];
+  if (!account) {
+    toasts.error(t("contacts.card.noAccount"));
+    return;
+  }
+  const draft = { ...emptyDraft(account.id), to: formatAddress(address) };
+  void openComposeWithHandoff({ draft, handoff: null }).catch((e) => toasts.error(userMessage(e)));
 }
 
 /** Opens a row if needed, then starts a reply/forward on it (context menu on a row that is not open). */

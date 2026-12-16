@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, openExternal } from "#lib/api";
+import { mail } from "#lib/store.svelte";
 import type { Contact } from "#lib/ipc-types.generated";
 import { contacts } from "#lib/stores/contacts.svelte";
 import ContactDetail from "./ContactDetail.svelte";
@@ -63,6 +64,14 @@ describe("ContactDetail actions", () => {
     expect(screen.queryByRole("button", { name: "Call" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     expect(within(screen.getByRole("menu", { name: "More actions" })).getByRole("menuitem", { name: "Add to contacts" })).toBeTruthy();
+  });
+
+  it("writes through a standalone compose window when not remote instead of openInline", async () => {
+    const composeTo = vi.spyOn(mail, "composeTo").mockImplementation(() => {});
+    render(ContactDetail, { props: { address, contact: person(), recent: [] } });
+    await fireEvent.click(screen.getByRole("button", { name: "Write" }));
+    expect(composeTo).toHaveBeenCalledWith(address);
+    expect(mail.composer.inlineOpen).toBe(false);
   });
 });
 

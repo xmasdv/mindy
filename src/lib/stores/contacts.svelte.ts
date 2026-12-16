@@ -8,6 +8,7 @@ import { toasts } from "../toast.svelte";
 import type { AddressBook, Contact, ContactSettings, Group, PhotoInput, VcardVersion } from "../ipc-types.generated";
 import type { Address } from "../types";
 import { DEFAULT_PHONE_COUNTRY } from "../contacts/phone";
+import { contactNameKeys, normalizedPersonNameVariants } from "../contacts/rank";
 
 /** Why the book could not be read. `detail` "unreadable" means the sealed file is there but cannot be opened. */
 export interface BookFailure {
@@ -47,6 +48,19 @@ export class ContactsStore {
       for (const entry of contact.emails) {
         const key = entry.value.trim().toLowerCase();
         if (!map.has(key)) map.set(key, contact);
+      }
+    }
+    return map;
+  });
+
+  /** Normalized full name to contacts that share it, so name-match lookups stay O(1) on large books. */
+  readonly byName = $derived.by(() => {
+    const map = new SvelteMap<string, Contact[]>();
+    for (const contact of this.book.contacts) {
+      for (const key of contactNameKeys(contact)) {
+        const list = map.get(key);
+        if (list) list.push(contact);
+        else map.set(key, [contact]);
       }
     }
     return map;
@@ -228,6 +242,23 @@ export class ContactsStore {
   /** Contacts whose address is the given one, if the book has it. */
   contactFor(email: string): Contact | undefined {
     return this.byEmail.get(email.trim().toLowerCase());
+  }
+
+  /** Existing contacts matching a sender's normalized full name when their email is not yet in the book. */
+  contactsByName(name: string | null | undefined): Contact[] {
+    const variants = normalizedPersonNameVariants(name);
+    if (!variants.length) return [];
+    const seen = new SvelteSet<string>();
+    const matches: Contact[] = [];
+    for (const variant of variants) {
+      for (const contact of this.byName.get(variant) ?? []) {
+        if (!seen.has(contact.id)) {
+          seen.add(contact.id);
+          matches.push(contact);
+        }
+      }
+    }
+    return matches;
   }
 }
 

@@ -28,7 +28,7 @@ export const WINDOW_HANDOFF_TIMEOUT_MS = 10_000;
 
 export interface ComposeWindowInit {
   draft: ComposeDraft;
-  handoff: ComposeHandoff;
+  handoff: ComposeHandoff | null;
 }
 
 export interface PopoutRequestPayload {
@@ -365,7 +365,7 @@ export async function openComposeWithHandoff(
           finish(new Error(ack.reason || t("compose.error.popoutTimeout")));
           return;
         }
-        if (init.handoff.saved) setComposeWindowDraft(ack.windowLabel, init.handoff.saved);
+        if (init.handoff?.saved) setComposeWindowDraft(ack.windowLabel, init.handoff.saved);
         finish(undefined, ack.windowLabel);
       }),
     ]).then(

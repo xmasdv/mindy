@@ -19,7 +19,6 @@
   import { contacts } from "#lib/stores/contacts.svelte";
   import ContactCardHost from "#lib/components/ContactCardHost.svelte";
   import { onContactsAction, watchContactsWindow } from "#lib/contacts/window-bridge";
-  import { emptyDraft, formatAddress } from "#lib/format";
   import { loadSidebarCollapsed } from "#lib/stores/prefs.svelte";
   import { ui } from "#lib/ui.svelte";
   import { view } from "#lib/view.svelte";
@@ -90,8 +89,7 @@
         mail.search(action.address.email);
         return;
       }
-      const account = mail.activeAccount ?? mail.currentAccount ?? mail.accounts.items[0];
-      if (account) mail.composer.openInline({ ...emptyDraft(account.id), to: formatAddress(action.address) });
+      mail.composeTo(action.address);
     });
     return () => {
       void shell.then((off) => off());

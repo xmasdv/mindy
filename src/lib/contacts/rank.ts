@@ -9,6 +9,64 @@ export function fold(text: string): string {
   return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 }
 
+const GENERIC_SENDER_NAMES = new Set([
+  "no reply",
+  "do not reply",
+  "customer service",
+  "customer support",
+  "atencion al cliente",
+  "servicio al cliente",
+  "mesa de ayuda",
+  "help desk",
+  "support team",
+  "equipo de soporte",
+]);
+
+function normalizePersonPhrase(raw: string): string | null {
+  const cleaned = fold(raw.replace(/^["'\s]+|["'\s]+$/g, ""))
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned || GENERIC_SENDER_NAMES.has(cleaned)) return null;
+  const tokens = cleaned.split(" ").filter(Boolean);
+  // Require at least two real words so single first names or generic labels ("Info", "Carlos") never false-match.
+  if (tokens.length < 2 || tokens.filter((word) => word.length >= 2).length < 2) return null;
+  return cleaned;
+}
+
+/** Normalized full-name forms for a person header or contact name, including "Last, First" swapped to "First Last". */
+export function normalizedPersonNameVariants(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const trimmed = raw.trim().replace(/^["']+|["']+$/g, "").trim();
+  if (!trimmed || trimmed.includes("@")) return [];
+  const variants = new Set<string>();
+  const direct = normalizePersonPhrase(trimmed);
+  if (direct) variants.add(direct);
+  const commaParts = trimmed.split(",").map((part) => part.trim()).filter(Boolean);
+  if (commaParts.length === 2) {
+    const swapped = normalizePersonPhrase(`${commaParts[1]} ${commaParts[0]}`);
+    if (swapped) variants.add(swapped);
+  }
+  return [...variants];
+}
+
+/** Normalized full-name keys a contact can match on: its display name plus given + family when both are filled. */
+export function contactNameKeys(contact: Contact): string[] {
+  const keys = new Set<string>(normalizedPersonNameVariants(contact.displayName));
+  if (contact.given?.trim() && contact.family?.trim()) {
+    for (const variant of normalizedPersonNameVariants(`${contact.given} ${contact.family}`)) keys.add(variant);
+  }
+  return [...keys];
+}
+
+/** Existing contacts whose normalized full name matches `name` (empty for single-word, generic, or email-like names). */
+export function findNameMatches(contacts: readonly Contact[], name: string | null | undefined): Contact[] {
+  const variants = normalizedPersonNameVariants(name);
+  if (!variants.length) return [];
+  const wanted = new Set(variants);
+  return contacts.filter((contact) => contactNameKeys(contact).some((key) => wanted.has(key)));
+}
+
 /** The fields a contact is found by: name, organisation and every address and phone. */
 function searchFields(contact: Contact): string[] {
   return [contact.displayName, contact.given, contact.family, contact.org, ...contact.emails.map((e) => e.value), ...contact.phones.map((p) => p.value)]
