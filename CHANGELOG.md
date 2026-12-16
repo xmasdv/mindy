@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-16
+
+### Fixed
+
+- **Contacts window after importing large address books:** contacts with duplicate emails, phone numbers, or notes no longer trigger a `500 Internal Error` screen, and large address books (thousands of contacts) now open and scroll smoothly without stalling on the loading skeleton.
+- **Contacts loading layout and window recovery:** the loading skeleton now fills the full width of the Contacts window, unexpected errors in any window keep the title bar and show a **Reload** button instead of a bare error page, and the Contacts window closes cleanly when quitting Mindy.
+
 ## [1.4.0] - 2026-12-16
 
 On first start after updating, Mindy rebuilds its encrypted local header index once from the server (the index format changed).
@@ -396,7 +403,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/xmasdv/mindy/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/xmasdv/mindy/compare/v1.3.2...v1.4.0
 [1.3.2]: https://github.com/xmasdv/mindy/compare/v1.3.0...v1.3.2
 [1.3.0]: https://github.com/xmasdv/mindy/compare/v1.2.2...v1.3.0
