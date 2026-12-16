@@ -70,6 +70,8 @@ pub enum PartNode {
         encoding: String,
         octets: u32,
         attachment: bool,
+        inline: bool,
+        has_cid: bool,
     },
 }
 
@@ -135,6 +137,7 @@ fn walk(
             encoding,
             octets,
             attachment,
+            ..
         } => {
             if *attachment || *octets == 0 || !ty.eq_ignore_ascii_case("text") {
                 return;
@@ -157,6 +160,66 @@ fn walk(
                     encoding: encoding.to_ascii_lowercase(),
                 });
             }
+        }
+    }
+}
+
+/// True when the MIME tree contains at least one non-inline attachment.
+/// Body parts (`text/plain`, `text/html` unless marked `Content-Disposition:
+/// attachment`), inline images (`multipart/related`, `inline`, or `Content-ID`),
+/// S/MIME & PGP signatures inside `multipart/signed`, and `multipart/encrypted`
+/// payloads do not count.
+pub fn has_attachments(root: &PartNode) -> bool {
+    walk_attachments(root, false, false)
+}
+
+fn walk_attachments(node: &PartNode, in_related: bool, in_signed: bool) -> bool {
+    match node {
+        PartNode::Multipart {
+            subtype,
+            attachment,
+            children,
+        } => {
+            if *attachment {
+                return true;
+            }
+            if subtype.eq_ignore_ascii_case("encrypted") {
+                return false;
+            }
+            let related = in_related || subtype.eq_ignore_ascii_case("related");
+            let signed = in_signed || subtype.eq_ignore_ascii_case("signed");
+            children
+                .iter()
+                .any(|child| walk_attachments(child, related, signed))
+        }
+        PartNode::Leaf {
+            ty,
+            subtype,
+            attachment,
+            inline,
+            has_cid,
+            ..
+        } => {
+            if *attachment {
+                return true;
+            }
+            if ty.eq_ignore_ascii_case("text")
+                && (subtype.eq_ignore_ascii_case("plain") || subtype.eq_ignore_ascii_case("html"))
+            {
+                return false;
+            }
+            if in_signed
+                && ty.eq_ignore_ascii_case("application")
+                && (subtype.eq_ignore_ascii_case("pgp-signature")
+                    || subtype.eq_ignore_ascii_case("pkcs7-signature")
+                    || subtype.eq_ignore_ascii_case("x-pkcs7-signature"))
+            {
+                return false;
+            }
+            if (in_related || *inline || *has_cid) && ty.eq_ignore_ascii_case("image") {
+                return false;
+            }
+            true
         }
     }
 }
@@ -596,6 +659,21 @@ mod tests {
             encoding: encoding.into(),
             octets,
             attachment,
+            inline: false,
+            has_cid: false,
+        }
+    }
+
+    fn inline_image(subtype: &str, inline: bool, has_cid: bool) -> PartNode {
+        PartNode::Leaf {
+            ty: "image".into(),
+            subtype: subtype.into(),
+            charset: None,
+            encoding: "base64".into(),
+            octets: 512,
+            attachment: false,
+            inline,
+            has_cid,
         }
     }
 
@@ -844,5 +922,66 @@ mod tests {
             clean_preview(&format!("Content-Type: text/plain\r\n\r\n{blob}")),
             ""
         );
+    }
+
+    #[test]
+    fn has_attachments_detects_mixed_attachments_and_ignores_inline_and_plain() {
+        let plain = leaf("text", "plain", "7bit", 20, false);
+        assert!(!has_attachments(&plain));
+
+        let alt = multi(
+            "alternative",
+            vec![
+                leaf("text", "plain", "7bit", 20, false),
+                leaf("text", "html", "7bit", 40, false),
+            ],
+        );
+        assert!(!has_attachments(&alt));
+
+        let related_inline = multi(
+            "related",
+            vec![
+                leaf("text", "html", "7bit", 40, false),
+                inline_image("png", false, true),
+                inline_image("jpeg", true, false),
+            ],
+        );
+        assert!(!has_attachments(&related_inline));
+
+        let mixed_with_explicit = multi(
+            "mixed",
+            vec![
+                leaf("text", "plain", "7bit", 20, false),
+                leaf("application", "pdf", "base64", 1024, true),
+            ],
+        );
+        assert!(has_attachments(&mixed_with_explicit));
+
+        let mixed_without_disposition = multi(
+            "mixed",
+            vec![
+                leaf("text", "plain", "7bit", 20, false),
+                leaf("application", "pdf", "base64", 1024, false),
+            ],
+        );
+        assert!(has_attachments(&mixed_without_disposition));
+
+        let signed = multi(
+            "signed",
+            vec![
+                leaf("text", "plain", "7bit", 20, false),
+                leaf("application", "pgp-signature", "7bit", 200, false),
+            ],
+        );
+        assert!(!has_attachments(&signed));
+
+        let encrypted = multi(
+            "encrypted",
+            vec![
+                leaf("application", "pgp-encrypted", "7bit", 11, false),
+                leaf("application", "octet-stream", "7bit", 500, false),
+            ],
+        );
+        assert!(!has_attachments(&encrypted));
     }
 }

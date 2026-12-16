@@ -35,7 +35,7 @@ describe("unified views", () => {
   ] as const)("opens the %s view through the unified search", async (view, title) => {
     const list = vi.spyOn(api, "listMessages");
     const search = vi.spyOn(api, "searchUnified").mockResolvedValue(page([
-      { uid: 1, subject: "x", from: [], to: [], date: null, seen: false, flagged: true, answered: false, size: 1, senderVerified: false, uidValidity: 1, accountId: "a", folder: "INBOX" },
+      { uid: 1, subject: "x", from: [], to: [], date: null, seen: false, flagged: true, answered: false, hasAttachments: false, size: 1, senderVerified: false, uidValidity: 1, accountId: "a", folder: "INBOX" },
     ]));
     await mail.selectUnified(view);
     expect(search).toHaveBeenCalledWith(view);

@@ -82,11 +82,8 @@ export type {
 /** The special-folder roles the user may map by hand (keys of Rust `SpecialFolders`). */
 export type SpecialRole = keyof SpecialFolders;
 
-/** A row of a folder page, as the backend sends it plus the UI-only attachment flag. */
-export type ServerRow = MessageSummary & {
-  /** Known only after the message was opened (never stored in the local index). */
-  hasAttachments?: boolean;
-};
+/** A row of a folder page, as the backend sends it. */
+export type ServerRow = MessageSummary;
 
 /**
  * What every message row shows, whatever its source. The row's identity is NOT here: a server row
@@ -95,10 +92,8 @@ export type ServerRow = MessageSummary & {
  */
 export type RowFields = Omit<ServerRow, "uid">;
 
-/** A row of a unified list or search, as the backend sends it plus the UI-only attachment flag. */
-export type UnifiedRow = UnifiedMessage & {
-  hasAttachments?: boolean;
-};
+/** A row of a unified list or search, as the backend sends it. */
+export type UnifiedRow = UnifiedMessage;
 
 /** One page of a folder listing with UI-only row metadata (`hasAttachments`). */
 export type MessagePage = Omit<GeneratedMessagePage, "messages"> & {

@@ -228,6 +228,19 @@ mod tests {
         assert_eq!(ids(&merged), ["a:5", "b:9"]);
     }
 
+    #[test]
+    fn merge_preserves_has_attachments() {
+        let mut a1 = msg(1, Some("2025-07-02T10:00:00+00:00"));
+        a1.has_attachments = true;
+        let b1 = msg(2, Some("2025-07-01T10:00:00+00:00"));
+        let merged = merge(
+            vec![page("a", 0, 1, vec![a1]), page("b", 0, 1, vec![b1])],
+            10,
+        );
+        assert!(merged.messages[0].summary.has_attachments);
+        assert!(!merged.messages[1].summary.has_attachments);
+    }
+
     fn msg(uid: u32, date: Option<&str>) -> MessageSummary {
         MessageSummary {
             uid,

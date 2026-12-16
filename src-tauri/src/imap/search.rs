@@ -9,7 +9,7 @@ use std::cmp::Reverse;
 use super::capabilities::Capabilities;
 use super::folders::list_folders_mapped;
 use super::listing::{Judge, Verdict, summary_items};
-use super::preview_fetch::attach_previews;
+use super::preview_fetch::{attach_attachments, attach_previews};
 use super::{Stream, quote};
 use crate::error::{AppError, AppResult};
 use crate::model::{MessagePage, MessageSummary};
@@ -249,6 +249,7 @@ async fn search_criteria<S: Stream>(
             .await?;
         messages = verdict.summaries(&fetches);
         messages.sort_by_key(|a| std::cmp::Reverse(a.uid));
+        attach_attachments(session, &mut messages).await?;
     }
     Ok(CriteriaHits {
         found: outcome.found,

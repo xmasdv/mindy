@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Accounts no longer show 'check your credentials' when the server is only busy or limiting connections; Retry really reconnects.
+- **"With attachments" quick filter in single-folder and unified views:** message summaries now determine `hasAttachments` from IMAP `BODYSTRUCTURE` during listing and search (ignoring inline images and signatures, and without persisting attachment metadata in the local header index) so filtering by **With attachments** works in single-folder and unified views without opening each message first.
 
 ## [1.3.2] - 2026-12-15
 

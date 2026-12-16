@@ -12,9 +12,11 @@ describe("accountChipLabel", () => {
     const a = acc("1", " ", "ana@corp.com");
     expect(accountChipLabel(a, [a, acc("2", "Casa", "luis@gmail.com")])).toBe("ana");
   });
-  it("falls back when the name is too long", () => {
-    const a = acc("1", "Una cuenta con nombre larguísimo", "ana@corp.com");
-    expect(accountChipLabel(a, [a])).toBe("ana");
+  it("keeps the name the owner gave the account, however long (the chip truncates it visually)", () => {
+    const a = acc("1", "Subastas España", "scsubastas.365@gmail.com");
+    expect(accountChipLabel(a, [a, acc("2", "Casa", "ana@gmail.com")])).toBe("Subastas España");
+    const b = acc("3", "Una cuenta con nombre larguísimo", "ana@corp.com");
+    expect(accountChipLabel(b, [b])).toBe("Una cuenta con nombre larguísimo");
   });
   it("two accounts with the same display name fall back to email parts", () => {
     const a = acc("1", "Chris", "chris@gmail.com");

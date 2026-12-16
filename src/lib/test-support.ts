@@ -9,7 +9,7 @@ export const ref = (accountId: string, folder: string, uid: number, uidValidity 
 
 /** A row as the server sends it: no identity yet (a folder list) or with its own location (unified lists). */
 export function raw(uid: number, extra: Partial<ServerRow> = {}): ServerRow {
-  return { uid, subject: `Message ${uid}`, from: [], to: [], date: null, seen: false, flagged: false, answered: false, size: 0, senderVerified: false, ...extra };
+  return { uid, subject: `Message ${uid}`, from: [], to: [], date: null, seen: false, flagged: false, answered: false, hasAttachments: false, size: 0, senderVerified: false, ...extra };
 }
 
 /** A unified-list row as the server sends it (carries its own account, folder and generation). */

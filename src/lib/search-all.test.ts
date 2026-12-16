@@ -49,7 +49,7 @@ describe("filter model", () => {
 });
 
 const row = (accountId: string, uid: number, folder = "INBOX") => ({
-  uid, subject: "x", from: [], to: [], date: null, seen: false, flagged: false, answered: false, size: 1, senderVerified: false, accountId, folder, uidValidity: 7,
+  uid, subject: "x", from: [], to: [], date: null, seen: false, flagged: false, answered: false, hasAttachments: false, size: 1, senderVerified: false, accountId, folder, uidValidity: 7,
 });
 const page = (messages: UnifiedPage["messages"] = [], failures: UnifiedPage["failures"] = []): UnifiedPage => ({ messages, cursor: null, failures, total: messages.length });
 

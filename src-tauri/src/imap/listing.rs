@@ -8,7 +8,7 @@ use super::bound::uid_fetch_all;
 use super::capabilities::Capabilities;
 use super::folders::is_junk;
 use super::mutations::is_junk_folder;
-use super::preview_fetch::attach_previews;
+use super::preview_fetch::{attach_attachments, attach_previews};
 use super::{Stream, decode_header_value, uid_set};
 use crate::cache::{
     CacheSync, Delta, FlagUpdate, FolderIndex, LIST_ID_MAX, LIST_UNSUBSCRIBE_MAX, MAX_NEW_FETCH,
@@ -234,6 +234,7 @@ fn summary(fetch: &Fetch, check: &SenderCheck) -> Option<MessageSummary> {
         seen: flags.contains(&Flag::Seen),
         flagged: flags.contains(&Flag::Flagged),
         answered: flags.contains(&Flag::Answered),
+        has_attachments: false,
         size: fetch.size.unwrap_or(0),
         preview: None,
         sender_verified: check.verified(),
@@ -287,6 +288,7 @@ async fn fetch_slice<S: Stream>(
     for m in &mut have {
         m.preview = known.get(&m.uid).cloned();
     }
+    attach_attachments(session, &mut have).await?;
     attach_previews(session, &mut missing).await?;
     have.extend(missing);
     have.sort_by_key(|a| std::cmp::Reverse(a.uid));
