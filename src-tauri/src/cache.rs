@@ -872,6 +872,7 @@ mod tests {
                     "date",
                     "flagged",
                     "from",
+                    "hasAttachments",
                     "listUnsubscribeOneClick",
                     "preview",
                     "seen",
@@ -1624,8 +1625,10 @@ mod format_tests {
 
         let reopened = CacheStore::new(&dir.0, keys(7));
         let rows = reopened.snapshot("acc-1", "INBOX").unwrap().messages;
-        assert!(rows[0].has_attachments);
-        assert!(!rows[1].has_attachments);
+        // Rows are newest (highest UID) first.
+        let by_uid = |uid: u32| rows.iter().find(|r| r.uid == uid).unwrap();
+        assert!(by_uid(1).has_attachments);
+        assert!(!by_uid(2).has_attachments);
     }
 
     /// Rows written before MDYC3 (only the old keys) load with the new fields empty.
