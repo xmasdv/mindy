@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { t, tp } from "#lib/i18n";
   import { contacts } from "#lib/stores/contacts.svelte";
   import { matchedAddress, primaryAddress, searchContacts } from "#lib/contacts/rank";
-  import { listSections, highlightSegments, recentFrom, type ListSection } from "#lib/contacts/list";
+  import { flattenSections, listSections, highlightSegments, recentFrom, type ListSection } from "#lib/contacts/list";
+  import { layoutOffsets, OVERSCAN_ITEMS, scrollTopToReveal, visibleRange, windowSections } from "#lib/virtual-list";
   import { phoneEntries } from "#lib/contacts/actions";
   import { announceContactsWindow, onContactsAction, sendContactsAction } from "#lib/contacts/window-bridge";
   import { api, openCallLink } from "#lib/api";
@@ -31,6 +33,9 @@
   let selectedId = $state<string | null>(null);
   let searchEl = $state<HTMLInputElement>();
   let rootEl = $state<HTMLElement>();
+  let listEl = $state<HTMLUListElement>();
+  let viewportHeight = $state(0);
+  let scrollTop = $state(0);
   let resetting = $state(false);
   let resetBusy = $state(false);
   let moreMenu = $state<{ x: number; y: number } | null>(null);
@@ -38,6 +43,11 @@
   /** The import wizard takes the view's place while it is open (it is not a stacked dialog). */
   let importing = $state(false);
   let recent = $state<RecentMail[] | null>(null);
+
+  const ROW_HEIGHT = 50;
+  const GROUP_HEIGHT = 26;
+  const NO_HEIGHTS: ReadonlyMap<string, number> = new Map();
+  let measured = $state.raw<ReadonlyMap<string, number>>(NO_HEIGHTS);
 
   const country = $derived(contacts.settings.defaultCountry);
   const shown = $derived(searchContacts(contacts.book.contacts, query));
@@ -47,8 +57,18 @@
       ? [{ key: "results", kind: "letter", rows: shown }]
       : listSections(contacts.book.contacts, { favorites: contacts.favorites, frequency: contacts.book.frequency }),
   );
-  /** Every row in the order the arrows walk them (a favourite also appears in its letter; the arrows walk both). */
-  const flat = $derived(sections.flatMap((section) => section.rows.map((row) => ({ row, section: section.key }))));
+  const items = $derived(flattenSections(sections, sectionTitle));
+  /** Every row in the order the arrows walk them, with its index inside `items` for off-screen reveal. */
+  const flat = $derived.by(() => {
+    const rows: { row: Contact; itemIndex: number }[] = [];
+    items.forEach((item, itemIndex) => {
+      if (item.kind === "row") rows.push({ row: item.row, itemIndex });
+    });
+    return rows;
+  });
+  const offsets = $derived(layoutOffsets(items, measured, { row: ROW_HEIGHT, group: query.trim() ? 0 : GROUP_HEIGHT }));
+  const range = $derived(visibleRange(offsets, scrollTop, viewportHeight, OVERSCAN_ITEMS));
+  const windowed = $derived(windowSections(items, offsets, range.start, range.end));
   const index = $derived(Math.min(cursor, Math.max(flat.length - 1, 0)));
   const selected = $derived(contacts.book.contacts.find((c) => c.id === selectedId) ?? flat[index]?.row ?? null);
   const selectedAddress = $derived(selected ? primaryAddress(selected) : null);
@@ -62,8 +82,59 @@
   });
 
   $effect(() => {
-    // Keep the active row in view while arrows move through a long list.
-    if (flat.length) document.getElementById(`${uid}-row-${index}`)?.scrollIntoView({ block: "nearest" });
+    const el = listEl;
+    if (!el) return;
+    viewportHeight = el.clientHeight;
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      viewportHeight = el.clientHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    // Measure rendered rows and sticky headers so spacers stay accurate for contacts with or without emails.
+    void windowed;
+    const el = listEl;
+    if (!el) return;
+    const current = untrack(() => measured);
+    const found = new SvelteMap<string, number>();
+    const record = (key: string, node: Element | null | undefined) => {
+      const height = node?.getBoundingClientRect().height ?? 0;
+      if (height > 0 && current.get(key) !== height) found.set(key, height);
+    };
+    const heads = el.querySelectorAll<HTMLElement>("li.letter");
+    windowed.sections.forEach((section, i) => {
+      if (!query.trim()) record(section.group.key, heads[i]);
+      for (const item of section.rows) record(item.key, document.getElementById(`${uid}-row-${item.rowIndex - 1}`));
+    });
+    if (found.size) measured = new SvelteMap([...current, ...found]);
+  });
+
+  $effect(() => {
+    // Reset scroll position when a new search starts so results begin at the top.
+    void query;
+    scrollTop = 0;
+    if (listEl) listEl.scrollTop = 0;
+  });
+
+  $effect(() => {
+    // Keep the active row in view while arrows move through a long virtualized list.
+    if (!flat.length) return;
+    const rowEl = document.getElementById(`${uid}-row-${index}`);
+    if (rowEl) {
+      rowEl.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const el = listEl;
+    const entry = flat[index];
+    if (!el || !entry) return;
+    const top = scrollTopToReveal(offsets, entry.itemIndex, el.scrollTop, el.clientHeight, query.trim() ? 0 : GROUP_HEIGHT);
+    if (top !== el.scrollTop) {
+      el.scrollTop = top;
+      scrollTop = el.scrollTop;
+    }
   });
 
   // The latest mail from the selected person, read from the account's cache through the search (not from the
@@ -242,13 +313,6 @@
     if (section.kind === "frequent") return t("contacts.group.frequent");
     return section.key;
   }
-
-  /** Where a row sits in the flat order, so the arrows and the highlighted row agree. */
-  function flatIndex(sectionIndex: number, rowIndex: number): number {
-    let at = rowIndex;
-    for (let s = 0; s < sectionIndex; s++) at += sections[s].rows.length;
-    return at;
-  }
 </script>
 
 <svelte:window onkeydown={typeToSearch} />
@@ -295,7 +359,7 @@
       <button class="icon-btn" type="button" aria-label={t("contacts.action.more")} title={t("contacts.action.more")} aria-haspopup="menu" disabled={exporting} onclick={(e) => (moreMenu = { x: e.clientX, y: e.clientY })}><Icon name="more" size={18} /></button>
     </div>
 
-    <div class={["panes", (!contacts.loaded || contacts.book.contacts.length === 0) && "solo"]}>
+    <div class={["panes", contacts.loaded && contacts.book.contacts.length === 0 && "solo"]}>
       <div class="list-pane">
         {#if !contacts.loaded}
           <ul class="list skeleton" aria-label={t("contacts.loading")} aria-busy="true">
@@ -329,20 +393,31 @@
           </div>
         {:else}
           <p class="count" aria-live="polite">{query ? tp("contacts.count.matching", shown.length) : tp("contacts.count.all", contacts.book.contacts.length)}</p>
-          <ul id="{uid}-list" class="list" role="listbox" aria-label={t("contacts.listLabel")} use:scrollEdge>
-            {#each sections as section, s (section.key)}
+          <ul
+            bind:this={listEl}
+            id="{uid}-list"
+            class="list"
+            role="listbox"
+            aria-label={t("contacts.listLabel")}
+            onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)}
+            use:scrollEdge
+          >
+            {#if windowed.leading > 0}<li class="spacer" role="presentation" style:height="{windowed.leading}px" aria-hidden="true"></li>{/if}
+            {#each windowed.sections as section (section.group.key)}
               {#if !query}
-                <li class="letter" role="presentation" aria-hidden="true">{sectionTitle(section)}</li>
+                <li class="letter" role="presentation" aria-hidden="true">{section.group.label}</li>
               {/if}
-              {#each section.rows as row, r (section.key + row.id)}
-                {@const at = flatIndex(s, r)}
+              {#if section.padBefore > 0}<li class="spacer" role="presentation" style:height="{section.padBefore}px" aria-hidden="true"></li>{/if}
+              {#each section.rows as item (item.key)}
+                {@const row = item.row}
+                {@const at = item.rowIndex - 1}
                 {@const address = primaryAddress(row)}
                 {@const isSelected = row.id === selected?.id && at === index}
                 <!-- svelte-ignore a11y_click_events_have_key_events -- the search field owns the keyboard (arrows move, Enter selects) -->
                 <li id="{uid}-row-{at}" role="option" aria-selected={isSelected} class={["row", isSelected && "selected"]} onclick={() => choose(at)}>
                   <Avatar name={row.displayName} email={address?.email ?? ""} size={32} contact={row} />
                   <span class="who">
-                    <span class="name">{#each highlightSegments(row.displayName, query) as seg, k (k)}{#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}{#if contacts.isFavorite(row.id)}<Icon name="star" size={11} filled />{/if}</span>
+                    <span class="name">{#each highlightSegments(row.displayName, query) as seg, k (k)}{#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}{#if row.favorite}<Icon name="star" size={11} filled />{/if}</span>
                     {#if address}<span class="mail"><span class="addr">{#each highlightSegments(shownMail(row, query)?.email ?? address.email, query) as seg, k (k)}{#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}</span>{#if row.emails.length > 1}<span class="more">{t("contacts.more.emails", { n: row.emails.length - 1 })}</span>{/if}</span>{/if}
                   </span>
                   <span class="quick">
@@ -351,7 +426,9 @@
                   </span>
                 </li>
               {/each}
+              {#if section.padAfter > 0}<li class="spacer" role="presentation" style:height="{section.padAfter}px" aria-hidden="true"></li>{/if}
             {/each}
+            {#if windowed.trailing > 0}<li class="spacer" role="presentation" style:height="{windowed.trailing}px" aria-hidden="true"></li>{/if}
           </ul>
         {/if}
       </div>
@@ -420,7 +497,8 @@
   .panes.solo .detail-pane { display: none; }
   .list-pane { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; }
   .count { margin: 0; padding: 0 2px; font-size: var(--text-xs); color: var(--text-secondary); }
-  .list { list-style: none; margin: 0; padding: 0 0 var(--space-2); flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-base); }
+  .list { list-style: none; margin: 0; padding: 0 0 var(--space-2); width: 100%; box-sizing: border-box; flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-base); }
+  .spacer { margin: 0; padding: 0; pointer-events: none; }
   /* Sticky letter headers: they stay on top while their rows scroll under them. */
   .letter { position: sticky; top: 0; z-index: 1; padding: 6px 12px 4px; background: var(--surface-subtle); font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.04em; color: var(--text-secondary); text-transform: uppercase; }
   .row { position: relative; display: flex; align-items: center; gap: var(--space-3); padding: 6px 10px; min-width: 0; cursor: pointer; transition: background var(--dur-fast) var(--ease); }

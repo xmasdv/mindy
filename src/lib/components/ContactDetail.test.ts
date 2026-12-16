@@ -96,6 +96,39 @@ describe("ContactDetail fields", () => {
     expect(screen.getByRole("heading", { name: /Personal/ })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: /More/ })).toBeNull();
   });
+
+  it("renders without crashing when imported contact fields contain duplicate values", () => {
+    const duplicate = person({
+      emails: [
+        { label: "work", value: "carlos@acme.example" },
+        { label: "home", value: "carlos@acme.example" },
+      ],
+      phones: [
+        { label: "mobile", value: "+54 11 4555-0101" },
+        { label: "work", value: "+54 11 4555-0101" },
+      ],
+      websites: [
+        { label: "work", value: "https://acme.example" },
+        { label: "home", value: "https://acme.example" },
+      ],
+      addresses: [
+        { label: "work", street: "Av. Corrientes 123", city: "CABA", region: "", postalCode: "", country: "AR" },
+        { label: "work", street: "Av. Corrientes 123", city: "CABA", region: "", postalCode: "", country: "AR" },
+      ],
+      handles: [
+        { label: "teams", value: "@carlos" },
+        { label: "teams", value: "@carlos" },
+      ],
+      related: [
+        { label: "spouse", name: "Ana" },
+        { label: "spouse", name: "Ana" },
+      ],
+    });
+    render(ContactDetail, { props: { address, contact: duplicate, recent: [] } });
+    expect(screen.getAllByText("carlos@acme.example")).toHaveLength(2);
+    expect(screen.getAllByText("+54 11 4555-0101")).toHaveLength(2);
+    expect(screen.getAllByText("https://acme.example")).toHaveLength(2);
+  });
 });
 
 describe("ContactDetail favourites and recent mail", () => {

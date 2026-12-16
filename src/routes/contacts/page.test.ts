@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { cleanup, render, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import contactsCaps from "../../../src-tauri/capabilities/contacts.json";
+import layoutSource from "../+layout.svelte?raw";
 import { api } from "#lib/api";
 import type { AddressBook, Contact } from "#lib/ipc-types.generated";
 import { contacts } from "#lib/stores/contacts.svelte";
@@ -35,5 +37,13 @@ describe("the contacts window route", () => {
     expect(screen.getByRole("combobox", { name: "Search contacts" })).toBeTruthy();
     expect(screen.getByRole("listbox", { name: "Contacts" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Ana García" })).toBeTruthy();
+  });
+
+  it("grants window destroy capability so onCloseRequested can close the contacts window", () => {
+    expect(contactsCaps.permissions).toContain("core:window:allow-destroy");
+  });
+
+  it("guards updater startup in +layout.svelte away from /contacts", () => {
+    expect(layoutSource).toContain('!window.location.pathname.startsWith("/contacts")');
   });
 });

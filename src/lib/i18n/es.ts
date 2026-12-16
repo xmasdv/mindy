@@ -1358,4 +1358,7 @@ export const es = {
   "search.suggestions": "Sugerencias",
   "search.contacts": "Contactos",
   "search.messages": "Mensajes",
+  "error.page.title": "Algo salió mal",
+  "error.page.body": "Esta ventana encontró un error inesperado. Recárgala para intentarlo de nuevo.",
+  "error.page.reload": "Recargar",
 } as const satisfies Catalogue;

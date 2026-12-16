@@ -158,10 +158,11 @@ describe("ContactsView states", () => {
     expect(contacts.editor).toEqual({ id: null, prefill: null });
   });
 
-  it("shows skeleton rows while the book loads", () => {
+  it("shows skeleton rows while the book loads without collapsing the list pane", () => {
     contacts.loaded = false;
-    render(ContactsView);
+    const { container } = render(ContactsView);
     expect(screen.getByRole("list", { name: "Loading contacts…" }).getAttribute("aria-busy")).toBe("true");
+    expect(container.querySelector(".panes")?.classList.contains("solo")).toBe(false);
   });
 
   it("opens the editor in the pane when a contact is edited, not in a dialog", async () => {
@@ -196,6 +197,31 @@ describe("ContactsView with many addresses", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].querySelector(".name")?.textContent).toContain("Carlos Méndez");
     expect(rows[0].querySelector(".mail")?.textContent).toBe("carlos7@acme.example+9");
+  });
+});
+
+describe("ContactsView with a large imported book", () => {
+  it("virtualizes 2,024 contacts so only the visible slice mounts and does not fetch offscreen photos", () => {
+    const photoSpy = vi.spyOn(api, "getContactPhoto").mockResolvedValue(null);
+    const large: Contact[] = Array.from({ length: 2024 }, (_, i) =>
+      contact(`c-${i}`, `Contact ${String(i).padStart(4, "0")}`, `c${i}@example.test`, {
+        hasPhoto: true,
+        phones:
+          i === 0
+            ? [
+                { label: "mobile", value: "+54 11 4555-0101" },
+                { label: "work", value: "+54 11 4555-0101" },
+              ]
+            : [],
+      }),
+    );
+    setBook({ contacts: large, groups: [], frequency: {} });
+    render(ContactsView);
+    const renderedRows = screen.getAllByRole("option");
+    expect(renderedRows.length).toBeGreaterThan(0);
+    expect(renderedRows.length).toBeLessThan(80);
+    expect(photoSpy.mock.calls.length).toBeLessThan(80);
+    expect(screen.getByText("2024 contacts")).toBeTruthy();
   });
 });
 

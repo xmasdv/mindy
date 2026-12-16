@@ -287,10 +287,10 @@
   {#if contact}
     <section class="group" aria-labelledby="g-contact">
       <h3 id="g-contact"><Icon name="card" size={14} /> {t("contacts.section.contact")}</h3>
-      {#each contact.emails as email, i (email.value)}
+      {#each contact.emails as email, i (i)}
         {@render field(labelOf(email.label), email.value, { copy: true, write: { name: contact.displayName, email: email.value }, principal: i === 0 && contact.emails.length > 1 })}
       {/each}
-      {#each contact.phones as phone (phone.value)}
+      {#each contact.phones as phone, i (i)}
         {@render field(labelOf(phone.label), displayPhone(phone.value, country), { copy: true, copyValue: phone.value, call: normalizedCall(phone.value), whatsapp: normalizedWhatsapp(phone.value) })}
       {/each}
     </section>
@@ -299,7 +299,7 @@
   {#if work.length}
     <section class="group" aria-labelledby="g-work">
       <h3 id="g-work"><Icon name="briefcase" size={14} /> {t("contacts.section.work")}</h3>
-      {#each work as row (row.label)}{@render field(row.label, row.value, { copy: true })}{/each}
+      {#each work as row, i (i)}{@render field(row.label, row.value, { copy: true })}{/each}
     </section>
   {/if}
 
@@ -315,7 +315,7 @@
   {#if more.length || contact?.notes}
     <section class="group" aria-labelledby="g-more">
       <h3 id="g-more"><Icon name="more" size={14} /> {t("contacts.section.more")}</h3>
-      {#each more as row (row.label + row.value)}{@render field(row.label, row.value, { copy: true })}{/each}
+      {#each more as row, i (i)}{@render field(row.label, row.value, { copy: true })}{/each}
       {#if contact?.notes}{@render field(t("contacts.card.notes"), contact.notes, { note: true })}{/if}
     </section>
   {/if}
@@ -329,7 +329,7 @@
         <p class="none">{t("contacts.recent.none")}</p>
       {:else}
         <ul class="mails">
-          {#each recent as item (item.id)}
+          {#each recent as item, i (`${item.id}:${i}`)}
             <li><button type="button" class="mail" onclick={() => item.open()}>
               <span class="subject">{item.subject || t("message.noSubject")}</span>
               {#if item.date}<span class="date">{new Date(item.date).toLocaleDateString(currentLocale(), { day: "numeric", month: "short" })}</span>{/if}

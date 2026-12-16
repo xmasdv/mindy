@@ -281,7 +281,7 @@
       {#if summary.failed.length > 0}
         <h4>{t("contacts.import.summary.failedList")}</h4>
         <ul class="rows" use:scrollEdge>
-          {#each summary.failed as failed (failed.line)}
+          {#each summary.failed as failed, i (`${failed.line}:${i}`)}
             <li class="row dropped">
               <Avatar name="?" email="" size={32} />
               <span class="who">
