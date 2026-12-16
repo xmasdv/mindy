@@ -1,6 +1,7 @@
 // The address-book list: sections (favourites, frequent, A–Z), an accent-insensitive sort, and the
 // highlight of the text a search matched. Pure: no store, no DOM, no IPC.
 import type { Contact, Frequency } from "../ipc-types.generated";
+import type { VirtualItem } from "../virtual-list";
 import { fold } from "./rank";
 
 export interface ListSection {
@@ -63,6 +64,23 @@ export function listSections(contacts: Contact[], options: { favorites: readonly
   const keys = [...letters.keys()].sort((a, b) => (a === "#" ? 1 : b === "#" ? -1 : a.localeCompare(b)));
   for (const key of keys) sections.push({ key, kind: "letter", rows: letters.get(key) ?? [] });
   return sections;
+}
+
+/**
+ * Flattens contact sections into virtual-list items. Row keys include the section key because a favourite or
+ * frequent contact also appears under its letter section.
+ */
+export function flattenSections(sections: readonly ListSection[], titleOf: (section: ListSection) => string): VirtualItem<Contact>[] {
+  const items: VirtualItem<Contact>[] = [];
+  let rowIndex = 0;
+  for (const section of sections) {
+    items.push({ kind: "group", key: `group:${section.key}`, label: titleOf(section) });
+    for (const row of section.rows) {
+      rowIndex += 1;
+      items.push({ kind: "row", key: `row:${section.key}:${row.id}`, row, rowIndex });
+    }
+  }
+  return items;
 }
 
 export interface Segment {

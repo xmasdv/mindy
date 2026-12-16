@@ -1,6 +1,6 @@
 // The address book in memory. Loaded once (and after every change), kept in memory only: never in
 // localStorage or prefs. The backend answers without photo bytes; a photo is fetched on demand and cached here.
-import { SvelteMap } from "svelte/reactivity";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { api } from "../api";
 import { t } from "../i18n";
 import { errorDetail, userMessage } from "../errors";
@@ -31,7 +31,7 @@ export interface EditorState {
 }
 
 export class ContactsStore {
-  book = $state<AddressBook>(EMPTY_BOOK);
+  book = $state.raw<AddressBook>(EMPTY_BOOK);
   settings = $state<ContactSettings>({ addOnReply: false, countRecipients: true, defaultCountry: DEFAULT_PHONE_COUNTRY });
   /** The floating card of one person, anchored next to what was clicked (null when closed). */
   card = $state<CardState | null>(null);
@@ -52,14 +52,21 @@ export class ContactsStore {
     return map;
   });
 
+  /** Favourite contact ids, indexed once per book change so row checks stay O(1). */
+  readonly #favoriteIds = $derived.by(() => {
+    const ids = new SvelteSet<string>();
+    for (const contact of this.book.contacts) {
+      if (contact.favorite) ids.add(contact.id);
+    }
+    return ids;
+  });
+
+  /** Favourite contacts, by Mindy id: read from the book's `favorite` field, so both windows agree after a reload. */
+  readonly favorites = $derived([...this.#favoriteIds]);
+
   #photos = new SvelteMap<string, Promise<string | null>>();
   #reading: Promise<void> | null = null;
   #leaveGuard: ((leave: () => void) => void) | null = null;
-
-  /** Favourite contacts, by Mindy id: read from the book's `favorite` field, so both windows agree after a reload. */
-  get favorites(): string[] {
-    return this.book.contacts.filter((contact) => contact.favorite).map((contact) => contact.id);
-  }
 
   /** Loads the book unless it is loaded or loading. */
   ensureLoaded(): Promise<void> {
@@ -147,7 +154,7 @@ export class ContactsStore {
   }
 
   isFavorite(id: string): boolean {
-    return this.book.contacts.some((contact) => contact.id === id && contact.favorite);
+    return this.#favoriteIds.has(id);
   }
 
   /**

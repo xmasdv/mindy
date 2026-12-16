@@ -1361,6 +1361,9 @@ export const en = {
   "search.suggestions": "Suggestions",
   "search.contacts": "Contacts",
   "search.messages": "Messages",
+  "error.page.title": "Something went wrong",
+  "error.page.body": "This window ran into an unexpected error. Reload it to try again.",
+  "error.page.reload": "Reload",
 } as const satisfies Record<string, MessageEntry>;
 
 export type AnyMessageKey = keyof typeof en;
