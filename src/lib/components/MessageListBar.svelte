@@ -184,7 +184,7 @@
               {#each messageHits as row, j (row.id)}
                 <button class={["hit", hitIndex === contactHits.length + j && "active"]} type="button" onmouseenter={() => (hitIndex = contactHits.length + j)} onclick={() => { query = ""; focusedSearch = false; void mail.open(row.id); }}>
                   <span class="hit-name">{row.subject || t("message.noSubject")}</span>
-                  <span class="hit-sub">{senderLabel(row.from)}</span>
+                  <span class="hit-sub">{senderLabel(contacts.resolveAddresses(row.from))}</span>
                 </button>
               {/each}
             </div>

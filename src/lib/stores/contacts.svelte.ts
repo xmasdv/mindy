@@ -9,6 +9,7 @@ import type { AddressBook, Contact, ContactSettings, Group, PhotoInput, VcardVer
 import type { Address } from "../types";
 import { DEFAULT_PHONE_COUNTRY } from "../contacts/phone";
 import { contactNameKeys, normalizedPersonNameVariants } from "../contacts/rank";
+import { notifyContactsChanged, onContactsChanged } from "../contacts/window-bridge";
 
 /** Why the book could not be read. `detail` "unreadable" means the sealed file is there but cannot be opened. */
 export interface BookFailure {
@@ -113,6 +114,7 @@ export class ContactsStore {
     const saved = await api.saveContact(contact, photo);
     this.#photos.delete(saved.id);
     await this.load();
+    notifyContactsChanged();
     return saved;
   }
 
@@ -120,17 +122,22 @@ export class ContactsStore {
     await api.deleteContacts(ids);
     for (const id of ids) this.#photos.delete(id);
     await this.load();
+    notifyContactsChanged();
   }
 
   /**
-   * Reloads the book whenever this window gains focus, so a favourite or an edit made in the other window shows
-   * here. Returns a function that stops listening.
+   * Reloads the book whenever this window gains focus or another window edits the book, so edits and
+   * favourites show live across windows. Returns a function that stops listening.
    */
   watchFocus(): () => void {
     if (typeof window === "undefined") return () => {};
     const onfocus = () => void this.load();
     window.addEventListener("focus", onfocus);
-    return () => window.removeEventListener("focus", onfocus);
+    const stopChanged = onContactsChanged(() => void this.load());
+    return () => {
+      window.removeEventListener("focus", onfocus);
+      stopChanged();
+    };
   }
 
   /** The editor registers how it leaves its form: it asks about unsaved changes first (null when none is open). */
@@ -218,6 +225,7 @@ export class ContactsStore {
     await api.eraseContacts();
     this.#photos.clear();
     await this.load();
+    notifyContactsChanged();
   }
 
   exportVcf(ids: string[] | null, version: VcardVersion) {
@@ -242,6 +250,17 @@ export class ContactsStore {
   /** Contacts whose address is the given one, if the book has it. */
   contactFor(email: string): Contact | undefined {
     return this.byEmail.get(email.trim().toLowerCase());
+  }
+
+  /** Replaces an address's display name with the saved contact's name when the email is in the book. */
+  resolveAddress(address: Address): Address {
+    const saved = this.contactFor(address.email)?.displayName.trim();
+    return saved ? { name: saved, email: address.email } : address;
+  }
+
+  /** Resolves every address in a list against the address book. */
+  resolveAddresses(list: readonly Address[]): Address[] {
+    return list.map((entry) => this.resolveAddress(entry));
   }
 
   /** Existing contacts matching a sender's normalized full name when their email is not yet in the book. */

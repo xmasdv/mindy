@@ -54,4 +54,31 @@ describe("ContactsStore", () => {
     await store.photoFor("c1");
     expect(photo).toHaveBeenCalledTimes(2);
   });
+
+  it("resolves an address to the saved contact's display name (case-insensitively) and falls back when absent or blank", () => {
+    const store = new ContactsStore();
+    store.book = {
+      ...EMPTY,
+      contacts: [
+        { ...contact, id: "l1", displayName: "Lucas San Miguel", emails: [{ label: "work", value: "lucas@ddv.com.ar" }] },
+        { ...contact, id: "b1", displayName: "   ", emails: [{ label: "work", value: "blank@example.com" }] },
+      ],
+    };
+    expect(store.resolveAddress({ name: null, email: "LUCAS@ddv.com.ar" })).toEqual({
+      name: "Lucas San Miguel",
+      email: "LUCAS@ddv.com.ar",
+    });
+    expect(store.resolveAddress({ name: "Old Header Name", email: "lucas@ddv.com.ar" })).toEqual({
+      name: "Lucas San Miguel",
+      email: "lucas@ddv.com.ar",
+    });
+    expect(store.resolveAddress({ name: "Keep Me", email: "blank@example.com" })).toEqual({
+      name: "Keep Me",
+      email: "blank@example.com",
+    });
+    expect(store.resolveAddress({ name: null, email: "unknown@example.com" })).toEqual({
+      name: null,
+      email: "unknown@example.com",
+    });
+  });
 });

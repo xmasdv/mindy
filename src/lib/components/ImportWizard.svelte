@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from "#lib/api";
   import { scrollEdge } from "#lib/actions/scroll-edge";
+  import { notifyContactsChanged } from "#lib/contacts/window-bridge";
   import { t } from "#lib/i18n";
   import { userMessage } from "#lib/errors";
   import {
@@ -89,6 +90,7 @@
       preview = null;
       step = "summary";
       void contacts.load();
+      notifyContactsChanged();
     } catch (e) {
       failure = t("contacts.import.failed", { reason: userMessage(e) });
     } finally {
