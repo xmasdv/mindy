@@ -256,7 +256,7 @@
   .acct {
     flex: 0 1 auto;
     min-width: 0;
-    max-width: 96px;
+    max-width: 140px;
     display: inline-flex;
     align-items: center;
     padding: 0 6px;
@@ -266,9 +266,9 @@
     font-size: var(--text-xs);
     font-weight: 600;
     line-height: 18px;
-    /* Opaque flat tint (no see-through blending with the row behind it); text mixes toward the primary text color for AA in light and dark. */
-    background: color-mix(in srgb, var(--chip) 16%, var(--surface-raised));
-    color: color-mix(in srgb, var(--chip) 30%, var(--text-primary));
+    /* Solid account color with white text, like a button (the palette keeps white text readable). */
+    background: var(--chip);
+    color: var(--avatar-text);
     border: 0;
   }
   .acct-text {
