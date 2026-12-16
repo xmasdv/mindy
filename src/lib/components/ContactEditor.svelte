@@ -63,9 +63,15 @@
     if (websites.length) filled.push("websites");
     if (handles.length) filled.push("handles");
     if (related.length) filled.push("related");
+    const extraEmail =
+      original &&
+      prefill?.email &&
+      !original.emails.some((e) => e.value.trim().toLowerCase() === prefill.email.trim().toLowerCase())
+        ? [{ label: "work", value: prefill.email.trim() }]
+        : [];
     return {
       displayName: original?.displayName ?? prefill?.name ?? "",
-      emails: original?.emails.map((e) => ({ ...e })) ?? [{ label: "work", value: prefill?.email ?? "" }],
+      emails: original ? [...original.emails.map((e) => ({ ...e })), ...extraEmail] : [{ label: "work", value: prefill?.email ?? "" }],
       phones: original?.phones.map((p) => ({ ...p })) ?? [],
       org: original?.org ?? "",
       title: original?.title ?? "",

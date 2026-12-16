@@ -1,7 +1,6 @@
 <script lang="ts">
   import { t, tp } from "#lib/i18n";
   import { mail } from "#lib/store.svelte";
-  import { emptyDraft, formatAddress } from "#lib/format";
   import { currentLocale } from "#lib/locale.svelte";
   import { cardActions, type CardAction, type PhoneEntry } from "#lib/contacts/actions";
   import { displayPhone, normalizePhone, telUrl, whatsappUrl } from "#lib/contacts/phone";
@@ -114,17 +113,12 @@
     if (primary) writeTo(primary);
   }
 
-  /** A new message to one address of the person: the open account (main window), or the main window (contacts window). */
+  /** A new message to one address of the person: a standalone compose window (or handed to the main window). */
   function writeTo(to: Address) {
     if (remote) {
       sendContactsAction({ kind: "write", address: to });
     } else {
-      const account = mail.activeAccount ?? mail.currentAccount ?? mail.accounts.items[0];
-      if (!account) {
-        toasts.error(t("contacts.card.noAccount"));
-        return;
-      }
-      mail.composer.openInline({ ...emptyDraft(account.id), to: formatAddress(to) });
+      mail.composeTo(to);
     }
     done();
   }

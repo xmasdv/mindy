@@ -178,5 +178,23 @@ describe("ContactEditor unsaved changes", () => {
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
     expect(save.mock.calls[0][0].phones).toEqual([{ label: "home", value: "+54 11 4444-0199" }]);
   });
+
+  it("appends a prefilled email when editing an existing contact and avoids duplicating an existing one", async () => {
+    const save = vi.spyOn(api, "saveContact").mockImplementation(async (contact) => contact);
+    render(ContactEditor, {
+      props: {
+        inline: true,
+        contactId: "a1",
+        prefill: { name: "Ana García", email: "ana.nueva@acme.example" },
+        onclose: () => {},
+      },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0][0].emails).toEqual([
+      { label: "work", value: "ana@acme.example" },
+      { label: "work", value: "ana.nueva@acme.example" },
+    ]);
+  });
 });
 

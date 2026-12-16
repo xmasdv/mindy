@@ -8,7 +8,7 @@ import { ReaderStore } from "../stores/reader.svelte";
 import { UiStore } from "../stores/ui.svelte";
 import { toasts } from "../toast.svelte";
 import type { Account, DraftRef } from "../types";
-import { resumeDraft, startCompose, type ComposeContext } from "./compose";
+import { composeTo, resumeDraft, startCompose, type ComposeContext } from "./compose";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
@@ -130,5 +130,26 @@ describe("resumeDraft across compose windows", () => {
     expect(findWindowEditingDraft(draft)).toBe("compose-8");
     expect(getDraft).not.toHaveBeenCalled();
     clearComposeWindows();
+  });
+});
+
+describe("composeTo", () => {
+  it("opens a standalone compose window pre-addressed to the recipient without touching inlineOpen", async () => {
+    const ctx = makeContext();
+    const composeWindows = await import("../compose-windows");
+    const handoff = vi.spyOn(composeWindows, "openComposeWithHandoff").mockResolvedValue("compose-9");
+
+    composeTo(ctx, { name: "Liliana Sanchez", email: "liliana@dvdistribuidora.com.ar" });
+
+    expect(handoff).toHaveBeenCalledWith({
+      draft: expect.objectContaining({
+        accountId: "acc-1",
+        mode: "new",
+        to: "Liliana Sanchez <liliana@dvdistribuidora.com.ar>",
+      }),
+      handoff: null,
+    });
+    expect(ctx.composer.inlineOpen).toBe(false);
+    expect(ctx.composer.draft).toBeNull();
   });
 });

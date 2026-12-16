@@ -3,7 +3,7 @@
   import { t } from "#lib/i18n";
   import { mail } from "#lib/store.svelte";
   import { contacts } from "#lib/stores/contacts.svelte";
-  import { emptyDraft, formatAddress } from "#lib/format";
+  import { formatAddress } from "#lib/format";
   import { cardActions, teamsLinks, MEET_NEW, type CardAction, type PhoneEntry } from "#lib/contacts/actions";
   import { displayPhone } from "#lib/contacts/phone";
   import { dismissOnOutside, placeInViewport } from "#lib/popup";
@@ -30,6 +30,8 @@
 
   const address = $derived(card.address);
   const contact = $derived(contacts.contactFor(address.email) ?? null);
+  const nameMatches = $derived(contact ? [] : contacts.contactsByName(address.name));
+  const editableMatches = $derived(nameMatches.filter((c) => !c.readOnly));
   const name = $derived(contact?.displayName || address.name || address.email);
   const country = $derived(contacts.settings.defaultCountry);
   const actions = $derived(cardActions({ address, contact, country }));
@@ -83,14 +85,9 @@
     onclose();
   }
 
-  /** A new message to the person. Not offered while a composer is open (that draft is not replaced). */
+  /** A new message to the person in a standalone compose window. Not offered while an inline reply is open. */
   function write() {
-    const account = mail.activeAccount ?? mail.currentAccount ?? mail.accounts.items[0];
-    if (!account) {
-      toasts.error(t("contacts.card.noAccount"));
-      return;
-    }
-    mail.composer.openInline({ ...emptyDraft(account.id), to: formatAddress(address) });
+    mail.composeTo(address);
     done();
   }
 
@@ -127,6 +124,24 @@
 
   function addContact() {
     contacts.openEditor(null, address);
+  }
+
+  function addToExisting(contactId: string) {
+    contacts.openEditor(contactId, address);
+  }
+
+  function pickExistingMatch(event: MouseEvent) {
+    openMenu(
+      event,
+      editableMatches.map((match) => {
+        const primary = match.emails[0]?.value;
+        return {
+          label: primary ? `${match.displayName} (${primary})` : match.displayName,
+          run: () => addToExisting(match.id),
+        };
+      }),
+      t("contacts.card.addToExistingPick"),
+    );
   }
 
   /** Opens the contacts window on this person (or on the address, when it is not in the book). */
@@ -166,15 +181,29 @@
     {/if}
   </div>
 
-  {#if !contact}<p class="hint">{t("contacts.card.notInBook")}</p>{/if}
+  {#if !contact && nameMatches.length === 1}
+    <p class="hint">{t("contacts.card.nameMatchOne", { name: nameMatches[0].displayName })}</p>
+  {:else if !contact && nameMatches.length > 1}
+    <p class="hint">{t("contacts.card.nameMatchMany", { n: nameMatches.length, name: address.name || nameMatches[0].displayName })}</p>
+  {:else if !contact}
+    <p class="hint">{t("contacts.card.notInBook")}</p>
+  {/if}
 
   <footer>
     {#if composing}
       <button class="link" type="button" onclick={addToMessage}><Icon name="plus" size={13} /> {t("contacts.card.addToMessage")}</button>
-    {:else if !contact}
+    {/if}
+    {#if contact}
+      <button class="link end" type="button" onclick={fullRecord}>{t("contacts.card.openRecord")} <Icon name="chevronRight" size={13} /></button>
+    {:else if editableMatches.length === 1}
+      <button class="link" type="button" onclick={() => addToExisting(editableMatches[0].id)}><Icon name="plus" size={13} /> {t("contacts.card.addToExisting", { name: editableMatches[0].displayName })}</button>
+      <button class="link end" type="button" onclick={addContact}>{t("contacts.card.newContact")}</button>
+    {:else if editableMatches.length > 1}
+      <button class="link" type="button" aria-haspopup="menu" onclick={pickExistingMatch}><Icon name="plus" size={13} /> {t("contacts.card.addToExistingPick")}</button>
+      <button class="link end" type="button" onclick={addContact}>{t("contacts.card.newContact")}</button>
+    {:else}
       <button class="link" type="button" onclick={addContact}><Icon name="plus" size={13} /> {t("contacts.card.add")}</button>
     {/if}
-    <button class="link end" type="button" onclick={fullRecord}>{t("contacts.card.openRecord")} <Icon name="chevronRight" size={13} /></button>
   </footer>
 </div>
 
@@ -219,7 +248,7 @@
   .round.primary:hover { background: var(--action-primary-hover); }
   .round:focus-visible, .link:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
   .hint { margin-top: var(--space-2); }
-  footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border-subtle); }
+  footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border-subtle); }
   .link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; color: var(--text-link); font: inherit; font-size: var(--text-sm); cursor: pointer; }
   .link:hover { text-decoration: underline; }
   .end { margin-left: auto; }

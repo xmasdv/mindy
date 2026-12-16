@@ -93,4 +93,66 @@ describe("ContactCard", () => {
     expect(screen.getByRole("menu", { name: "Video call" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Meet" })).toBeTruthy();
   });
+
+  it("writes through a standalone compose window and never leaves an inline composer stuck open", async () => {
+    const composeTo = vi.spyOn(mail, "composeTo").mockImplementation(() => {});
+    const onclose = vi.fn();
+    render(ContactCard, { props: { card: card(), onclose } });
+    await fireEvent.click(screen.getByRole("button", { name: "Write" }));
+    expect(composeTo).toHaveBeenCalledWith({ name: "Carlos Méndez", email: "carlos@acme.example" });
+    expect(mail.composer.inlineOpen).toBe(false);
+    expect(onclose).toHaveBeenCalledOnce();
+  });
+
+  it("hides Open full record for an unknown sender and keeps Add to contacts reachable even while composing", () => {
+    mail.composer.openInline(emptyDraft("acc-1"));
+    const unknown = { address: { name: "Nuevo Usuario", email: "nuevo@example.com" }, anchor: null, keyboard: false };
+    render(ContactCard, { props: { card: unknown, onclose: () => {} } });
+    expect(screen.queryByRole("button", { name: "Open full record" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add to message" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add to contacts" })).toBeTruthy();
+  });
+
+  it("recognizes an existing contact by normalized name when the email is new and offers adding the address to it", async () => {
+    const liliana: Contact = {
+      ...carlos,
+      id: "c-liliana",
+      uid: "u-liliana",
+      displayName: "Liliana Sánchez",
+      emails: [{ label: "personal", value: "lili@gmail.example" }],
+    };
+    contacts.book = { contacts: [carlos, liliana], groups: [], frequency: {} };
+    const openEditor = vi.spyOn(contacts, "openEditor");
+    const sender = {
+      address: { name: "Liliana Sanchez", email: "liliana@dvdistribuidora.com.ar" },
+      anchor: null,
+      keyboard: false,
+    };
+    render(ContactCard, { props: { card: sender, onclose: () => {} } });
+    expect(screen.queryByRole("button", { name: "Open full record" })).toBeNull();
+    expect(screen.getByText(/Liliana Sánchez.*another address/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New contact" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Add to Liliana Sánchez" }));
+    expect(openEditor).toHaveBeenCalledWith("c-liliana", sender.address);
+  });
+
+  it("offers a disambiguation menu when multiple contacts share the sender's name", async () => {
+    const l1: Contact = { ...carlos, id: "l1", uid: "u-l1", displayName: "Liliana Sánchez", emails: [{ label: "work", value: "l1@a.example" }] };
+    const l2: Contact = { ...carlos, id: "l2", uid: "u-l2", displayName: "Liliana Sanchez", emails: [{ label: "work", value: "l2@b.example" }] };
+    contacts.book = { contacts: [l1, l2], groups: [], frequency: {} };
+    const openEditor = vi.spyOn(contacts, "openEditor");
+    const sender = {
+      address: { name: "Liliana Sanchez", email: "liliana@dvdistribuidora.com.ar" },
+      anchor: null,
+      keyboard: false,
+    };
+    render(ContactCard, { props: { card: sender, onclose: () => {} } });
+    expect(screen.queryByRole("button", { name: "Open full record" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Add to existing" }));
+    const menu = screen.getByRole("menu", { name: "Add to existing" });
+    expect(menu.textContent).toContain("l1@a.example");
+    expect(menu.textContent).toContain("l2@b.example");
+    await fireEvent.click(screen.getByRole("menuitem", { name: /l2@b\.example/ }));
+    expect(openEditor).toHaveBeenCalledWith("l2", sender.address);
+  });
 });
