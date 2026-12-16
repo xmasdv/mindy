@@ -8,7 +8,7 @@
   import { displayPhone } from "#lib/contacts/phone";
   import { dismissOnOutside, placeInViewport } from "#lib/popup";
   import { openCallLink, openExternal } from "#lib/api";
-  import { sendContactsAction } from "#lib/contacts/window-bridge";
+  import { sendWhenContactsReady } from "#lib/contacts/window-bridge";
   import { toasts } from "#lib/toast.svelte";
   import type { CardState } from "#lib/stores/contacts.svelte";
   import Avatar from "./Avatar.svelte";
@@ -133,8 +133,8 @@
   async function fullRecord() {
     done();
     await contacts.openWindow();
-    // The window may still be starting: it listens for this once it is mounted.
-    setTimeout(() => sendContactsAction({ kind: "show", address }), 400);
+    // Held until the window announces that it is listening (at once when it is already open).
+    sendWhenContactsReady({ kind: "show", address });
   }
 
   const role = $derived([contact?.title, contact?.org].filter(Boolean).join(" · "));

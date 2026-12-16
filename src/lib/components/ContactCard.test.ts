@@ -1,3 +1,4 @@
+import { tick } from "svelte";
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,11 +78,12 @@ describe("ContactCard", () => {
 
   it("takes focus when it was opened from the keyboard, and not when it was opened with the mouse", async () => {
     const { unmount } = render(ContactCard, { props: { card: card({ keyboard: true }), onclose: () => {} } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("Write");
+    // Focus moves after the card's first tick: wait for that state, not for a timer.
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Write"));
     unmount();
     render(ContactCard, { props: { card: card({ keyboard: false }), onclose: () => {} } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
+    await tick();
     expect(document.activeElement?.getAttribute("aria-label")).not.toBe("Write");
   });
 

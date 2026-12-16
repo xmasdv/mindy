@@ -7,7 +7,7 @@
   import { mail } from "#lib/store.svelte";
   import { contacts } from "#lib/stores/contacts.svelte";
   import { highlightSegments } from "#lib/contacts/list";
-  import { sendContactsAction } from "#lib/contacts/window-bridge";
+  import { sendWhenContactsReady } from "#lib/contacts/window-bridge";
   import Avatar from "./Avatar.svelte";
   import { matchedAddress, matchingRows, searchContacts } from "#lib/contacts/rank";
   import { activeFilterCount, MAX_SEARCH_RESULTS, type SearchOptions } from "#lib/search-all";
@@ -56,8 +56,8 @@
   async function showAllContacts() {
     focusedSearch = false;
     await contacts.openWindow();
-    // The window may still be starting: it listens for the search once it is mounted.
-    setTimeout(() => sendContactsAction({ kind: "search", query }), 400);
+    // Held until the window announces that it is listening (at once when it is already open).
+    sendWhenContactsReady({ kind: "search", query });
   }
 
   const folder = $derived(mail.currentFolder);

@@ -18,7 +18,7 @@
   import { mail } from "#lib/store.svelte";
   import { contacts } from "#lib/stores/contacts.svelte";
   import ContactCardHost from "#lib/components/ContactCardHost.svelte";
-  import { onContactsAction } from "#lib/contacts/window-bridge";
+  import { onContactsAction, watchContactsWindow } from "#lib/contacts/window-bridge";
   import { emptyDraft, formatAddress } from "#lib/format";
   import { loadSidebarCollapsed } from "#lib/stores/prefs.svelte";
   import { ui } from "#lib/ui.svelte";
@@ -81,6 +81,8 @@
     // Tray and notification clicks; cleaned up if the page is torn down.
     const shell = connectShell(mail);
     // The contacts window asks this window to write to an address or to search its mail.
+    // Learns when the contacts window is listening, so actions sent to it are not lost.
+    const stopWatchingContacts = watchContactsWindow();
     const offContacts = onContactsAction((action) => {
       // "show" and "search" are for the contacts window; this window only acts on write and searchMail.
       if (action.kind === "show" || action.kind === "search") return;
@@ -94,6 +96,7 @@
     return () => {
       void shell.then((off) => off());
       offContacts();
+      stopWatchingContacts();
       stopContactsFocus();
     };
   });

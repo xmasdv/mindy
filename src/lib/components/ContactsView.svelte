@@ -5,7 +5,7 @@
   import { matchedAddress, primaryAddress, searchContacts } from "#lib/contacts/rank";
   import { listSections, highlightSegments, recentFrom, type ListSection } from "#lib/contacts/list";
   import { phoneEntries } from "#lib/contacts/actions";
-  import { onContactsAction, sendContactsAction } from "#lib/contacts/window-bridge";
+  import { announceContactsWindow, onContactsAction, sendContactsAction } from "#lib/contacts/window-bridge";
   import { api, openCallLink } from "#lib/api";
   import { defaultOptions, toFilters } from "#lib/search-all";
   import { scrollEdge } from "#lib/actions/scroll-edge";
@@ -98,8 +98,15 @@
   });
 
   onMount(() => {
-    // The main window sends the search it was asked for, or the person picked from its floating card.
-    return onContactsAction((action) => {
+    // Listening before the window announces itself: the main window's pending action goes out on `ready`.
+    let alive = true;
+    const onleave = () => announceContactsWindow("gone");
+    window.addEventListener("pagehide", onleave);
+    // The book is loaded first, so a person asked for is found; then the window is ready.
+    void contacts.ensureLoaded().finally(() => {
+      if (alive) announceContactsWindow("ready");
+    });
+    const stop = onContactsAction((action) => {
       if (action.kind === "search") {
         query = action.query;
         cursor = 0;
@@ -119,6 +126,12 @@
         }
       }
     });
+    return () => {
+      alive = false;
+      stop();
+      window.removeEventListener("pagehide", onleave);
+      onleave();
+    };
   });
 
   /** Selects the row at `i`. Another person while a form has unsaved changes waits for the dialog's answer. */
