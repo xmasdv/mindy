@@ -12,7 +12,7 @@ vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: ()
 function contact(id: string, name: string, email: string): Contact {
   return {
     id, uid: `u-${id}`, displayName: name, given: null, family: null, emails: [{ label: "work", value: email }], phones: [], org: null, title: null,
-    notes: null, hasPhoto: false, groups: [], source: { kind: "local" }, etag: null, readOnly: false, updated: "2026-12-01T00:00:00Z",
+    notes: null, hasPhoto: false, groups: [], source: { kind: "local" }, etag: null, readOnly: false, favorite: false, updated: "2026-12-01T00:00:00Z",
   };
 }
 

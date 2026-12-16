@@ -385,6 +385,7 @@ pub fn run() {
             commands::contacts::set_contact_settings,
             commands::contacts::export_contacts,
             commands::contacts::erase_contacts,
+            commands::contacts::open_contacts_window,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -22,10 +22,7 @@
   import InlineComposer from "./InlineComposer.svelte";
   import { avatarHue, initials } from "#lib/reader-avatar";
   import SenderAvatar from "./SenderAvatar.svelte";
-  import ContactCard from "./ContactCard.svelte";
-  import ContactEditor from "./ContactEditor.svelte";
   import { contacts } from "#lib/stores/contacts.svelte";
-  import type { Address as Sender } from "#lib/types";
 
   const detail = $derived(mail.reader.detail);
   const summary = $derived(mail.list.find(mail.reader.openKey));
@@ -34,8 +31,6 @@
   const headFrom = $derived(head?.from[0]);
   // The sender's contact photo, fetched only for a verified sender (SenderAvatar shows it under the same rule).
   let headPhoto = $state<string | null>(null);
-  let senderCard = $state(false);
-  let contactEditor = $state<{ id: string | null; prefill: Sender | null } | null>(null);
   $effect(() => {
     const email = headFrom?.email ?? "";
     const verified = summary?.senderVerified ?? false;
@@ -194,10 +189,11 @@
     } finally { actionBusy = false; }
   }
 
-  function people(list: Address[]) {
-    return list.map(formatAddress).join(", ");
-  }
 </script>
+
+{#snippet people(list: Address[])}
+  {#each list as entry, i (i)}{#if i}, {/if}<button class="person" type="button" onclick={(e) => contacts.openCard(entry, e.currentTarget as HTMLElement, e.detail === 0)}>{formatAddress(entry)}</button>{/each}
+{/snippet}
 
 <section class="reader" aria-label={t("reader.section")}>
   {#if mail.reader.openKey === null}
@@ -210,7 +206,7 @@
         <li><kbd>J</kbd> <kbd>K</kbd> {t("reader.shortcut.move")}</li>
         <li><kbd>Enter</kbd> {t("reader.shortcut.open")}</li>
         <li><kbd>Ctrl</kbd>+<kbd>N</kbd> {t("reader.shortcut.compose")}</li>
-        <li><kbd>Ctrl</kbd>+<kbd>K</kbd> {t("reader.shortcut.search")}</li>
+        <li><kbd>Ctrl</kbd>+<kbd>K</kbd> {t("reader.shortcut.contacts")}</li>
         <li><kbd>?</kbd> {t("reader.shortcut.all")}</li>
       </ul>
     </div>
@@ -261,7 +257,7 @@
               <div class="who">
                 <div class="from-line">
                   {#if headFrom}
-                    <button class="from-name" type="button" onclick={() => (senderCard = true)}>{addressLabel(headFrom) || t("common.unknownSender")}</button>
+                    <button class="from-name" type="button" onclick={(e) => contacts.openCard(headFrom, e.currentTarget as HTMLElement, e.detail === 0)}>{addressLabel(headFrom) || t("common.unknownSender")}</button>
                   {:else}
                     <span class="from-name">{t("common.unknownSender")}</span>
                   {/if}
@@ -269,9 +265,9 @@
                 </div>
                 {#if detail}
                 <dl class={["recipients", showAllRecipients && "all"]}>
-                  {#if detail.to.length}<dt>{t("reader.to")}</dt><dd>{people(detail.to)}</dd>{/if}
-                  {#if detail.cc.length}<dt>Cc</dt><dd>{people(detail.cc)}</dd>{/if}
-                  {#if detail.replyTo.length}<dt>{t("reader.replyTo")}</dt><dd>{people(detail.replyTo)}</dd>{/if}
+                  {#if detail.to.length}<dt>{t("reader.to")}</dt><dd>{@render people(detail.to)}</dd>{/if}
+                  {#if detail.cc.length}<dt>Cc</dt><dd>{@render people(detail.cc)}</dd>{/if}
+                  {#if detail.replyTo.length}<dt>{t("reader.replyTo")}</dt><dd>{@render people(detail.replyTo)}</dd>{/if}
                 </dl>
                 {#if detail.to.length + detail.cc.length > 2}
                   <button class="toggle" type="button" onclick={() => (showAllRecipients = !showAllRecipients)}>
@@ -365,20 +361,6 @@
 
 {#if menu}
   <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.live ? moveTargets : menu.items} onclose={() => (menu = null)} />
-{/if}
-
-{#if senderCard && headFrom}
-  <ContactCard
-    contact={contacts.contactFor(headFrom.email) ?? null}
-    address={headFrom}
-    onclose={() => (senderCard = false)}
-    onedit={() => { const found = contacts.contactFor(headFrom.email); senderCard = false; if (found) contactEditor = { id: found.id, prefill: null }; }}
-    onadd={(address) => { senderCard = false; contactEditor = { id: null, prefill: address }; }}
-  />
-{/if}
-
-{#if contactEditor}
-  <ContactEditor contactId={contactEditor.id} prefill={contactEditor.prefill} onclose={() => (contactEditor = null)} />
 {/if}
 
 <style>
@@ -531,6 +513,19 @@
     color: inherit;
     text-align: left;
     cursor: pointer;
+  }
+  .person {
+    font: inherit;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .person:hover {
+    text-decoration: underline;
   }
   .from-name:hover {
     text-decoration: underline;

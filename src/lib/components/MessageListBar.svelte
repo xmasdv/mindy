@@ -1,10 +1,15 @@
 <script lang="ts">
-  import { folderLabel } from "#lib/format";
+  import { folderLabel, senderLabel } from "#lib/format";
   import { t, tp } from "#lib/i18n";
   import { userMessage } from "#lib/errors";
   import { QUICK_FILTERS, type QuickFilter } from "#lib/list-actions";
   import { setLastCategory } from "#lib/settings-nav";
   import { mail } from "#lib/store.svelte";
+  import { contacts } from "#lib/stores/contacts.svelte";
+  import { highlightSegments } from "#lib/contacts/list";
+  import { sendContactsAction } from "#lib/contacts/window-bridge";
+  import Avatar from "./Avatar.svelte";
+  import { matchedAddress, matchingRows, searchContacts } from "#lib/contacts/rank";
   import { activeFilterCount, MAX_SEARCH_RESULTS, type SearchOptions } from "#lib/search-all";
   import type { SearchScope } from "#lib/types";
   import { ui } from "#lib/ui.svelte";
@@ -35,6 +40,25 @@
   }: Props = $props();
 
   let searchBox = $state<HTMLDivElement>();
+  let focusedSearch = $state(false);
+  const uid = $props.id();
+  const contactHits = $derived(query.trim() ? searchContacts(contacts.book.contacts, query).slice(0, 5) : []);
+  const messageHits = $derived(query.trim() ? matchingRows(mail.list.messages, query).slice(0, 5) : []);
+  /** The dropdown's rows in keyboard order: contacts first, then messages. -1 means none is highlighted. */
+  let hitIndex = $state(-1);
+  const dropdownOpen = $derived(focusedSearch && (contactHits.length > 0 || messageHits.length > 0));
+  $effect(() => {
+    void query;
+    hitIndex = -1;
+  });
+
+  /** Opens the contacts window on everything typed (it shows every match, not the five of this list). */
+  async function showAllContacts() {
+    focusedSearch = false;
+    await contacts.openWindow();
+    // The window may still be starting: it listens for the search once it is mounted.
+    setTimeout(() => sendContactsAction({ kind: "search", query }), 400);
+  }
 
   const folder = $derived(mail.currentFolder);
   const filterCount = $derived(mail.list.unified ? activeFilterCount(options) : mail.selection.quickFilter === "all" ? 0 : 1);
@@ -61,10 +85,25 @@
     if (filtersOpen && !searchBox?.contains(event.target as Node)) filtersOpen = false;
   }
 
+  /** ↑/↓ walk the dropdown (contacts, then messages); Enter opens the highlighted row, or searches. */
   function onSearchKey(event: KeyboardEvent) {
-    if (event.key === "Enter") {
+    const count = contactHits.length + messageHits.length;
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && dropdownOpen) {
       event.preventDefault();
-      onsearch();
+      hitIndex = event.key === "ArrowDown" ? Math.min(hitIndex + 1, count - 1) : Math.max(hitIndex - 1, -1);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (dropdownOpen && hitIndex >= 0 && hitIndex < contactHits.length) {
+        const address = matchedAddress(contactHits[hitIndex], query);
+        if (address) contacts.openCard(address, searchBox?.querySelector<HTMLElement>(`[data-hit="${hitIndex}"]`) ?? null, true);
+      } else if (dropdownOpen && hitIndex >= contactHits.length) {
+        const row = messageHits[hitIndex - contactHits.length];
+        query = "";
+        focusedSearch = false;
+        void mail.open(row.id);
+      } else {
+        onsearch();
+      }
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -94,6 +133,8 @@
           spellcheck="false"
           disabled={!mail.list.current && !mail.list.unified}
           onkeydown={onSearchKey}
+          onfocus={() => (focusedSearch = true)}
+          onblur={() => (focusedSearch = false)}
         />
         {#if query || mail.list.searchActive}
           <button class="clear" type="button" aria-label={t("messageList.clearSearch")} onclick={onclear}><Icon name="x" size={14} /></button>
@@ -101,6 +142,44 @@
           <kbd aria-hidden="true">/</kbd>
         {/if}
       </div>
+      {#if focusedSearch && (contactHits.length || messageHits.length)}
+        <!-- While typing: the address book first, then the messages already in this list (no server call). -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- the buttons inside are the keyboard path; the press handler only keeps the search field focused -->
+        <div class="suggest" role="region" aria-label={t("search.suggestions")} onmousedown={(e) => e.preventDefault()}>
+          {#if contactHits.length}
+            <div class="group" role="group" aria-labelledby="{uid}-contacts">
+              <div class="group-head">
+                <h3 id="{uid}-contacts">{t("search.contacts")}</h3>
+                <button class="all" type="button" onclick={() => void showAllContacts()}>{t("search.seeAll")}</button>
+              </div>
+              {#each contactHits as person, i (person.id)}
+                {@const address = matchedAddress(person, query)}
+                <button class={["hit", "person", hitIndex === i && "active"]} type="button" data-hit={i} onmouseenter={() => (hitIndex = i)} onclick={(e) => { if (address) contacts.openCard(address, e.currentTarget, e.detail === 0); }} disabled={!address}>
+                  <Avatar name={person.displayName} email={address?.email ?? ""} size={26} contact={person} />
+                  <span class="who">
+                    <span class="hit-name">{#each highlightSegments(person.displayName, query) as seg, k (k)}{#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}</span>
+                    {#if address}<span class="hit-sub">{#each highlightSegments(address.email, query) as seg, k (k)}{#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}</span>{/if}
+                  </span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+          {#if messageHits.length}
+            <div class="group" role="group" aria-labelledby="{uid}-messages">
+              <div class="group-head">
+                <h3 id="{uid}-messages">{t("search.messages")}</h3>
+                <button class="all" type="button" onclick={() => { focusedSearch = false; onsearch(); }}>{t("search.seeAll")}</button>
+              </div>
+              {#each messageHits as row, j (row.id)}
+                <button class={["hit", hitIndex === contactHits.length + j && "active"]} type="button" onmouseenter={() => (hitIndex = contactHits.length + j)} onclick={() => { query = ""; focusedSearch = false; void mail.open(row.id); }}>
+                  <span class="hit-name">{row.subject || t("message.noSubject")}</span>
+                  <span class="hit-sub">{senderLabel(row.from)}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
       {#if mail.list.unified && filtersOpen}
         <SearchFilters bind:options onsearch={onsearch} onreset={onreset} onscope={onscope} onclose={() => (filtersOpen = false)} />
       {:else if !mail.list.unified && filtersOpen}
@@ -220,6 +299,68 @@
     50% {
       opacity: 0.35;
     }
+  }
+  .searchbox {
+    position: relative;
+  }
+  .suggest {
+    position: absolute;
+    top: calc(100% + 4px);
+    /* Hangs from the field's right edge, so it stays inside the list column next to the reader. */
+    right: 0;
+    width: 300px;
+    max-width: calc(100vw - 32px);
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    max-height: 360px;
+    overflow-y: auto;
+    padding: var(--space-1) 0;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised, var(--surface-base));
+  }
+  .suggest h3 {
+    margin: var(--space-2) 0 var(--space-1);
+    font-size: var(--text-xs, var(--text-sm));
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+  .group-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 0 var(--space-3); }
+  .all { padding: 0; border: 0; background: transparent; color: var(--text-link); font: inherit; font-size: var(--text-xs); cursor: pointer; }
+  .all:hover { text-decoration: underline; }
+  .hit { width: 100%; box-sizing: border-box; }
+  .hit.person { flex-direction: row; align-items: center; gap: var(--space-3); }
+  .hit .who { display: flex; flex-direction: column; min-width: 0; }
+  .hit mark { background: var(--selection-active); color: inherit; border-radius: 2px; }
+  .hit {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+    padding: 6px var(--space-3);
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .hit:hover:not(:disabled),
+  .hit.active,
+  .hit:focus-visible {
+    background: var(--selection-rest);
+  }
+  .hit { transition: background var(--dur-fast) var(--ease); }
+  .hit-name, .hit-sub {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hit-sub {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
   }
   .searchbox {
     position: relative;

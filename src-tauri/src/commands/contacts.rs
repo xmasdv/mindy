@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::contacts::export;
@@ -17,6 +17,44 @@ use crate::contacts::settings::{ContactSettings, SettingsStore};
 use crate::contacts::store::{ContactStore, PhotoChange};
 use crate::contacts::vcard::Version;
 use crate::error::{AppError, AppResult};
+
+/// The label of the contacts window: one at a time, so a second request focuses the first.
+pub const CONTACTS_WINDOW: &str = "contacts";
+
+/// Opens the contacts window (route `/contacts`), or focuses it when it is already open.
+/// Returns its label.
+#[tauri::command]
+pub async fn open_contacts_window(app: AppHandle) -> AppResult<String> {
+    if let Some(window) = app.get_webview_window(CONTACTS_WINDOW) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        return Ok(CONTACTS_WINDOW.to_string());
+    }
+    let builder = tauri::WebviewWindowBuilder::new(
+        &app,
+        CONTACTS_WINDOW,
+        tauri::WebviewUrl::App("/contacts".into()),
+    )
+    .title("Mindy")
+    .transparent(true)
+    .resizable(true)
+    .inner_size(1040.0, 680.0)
+    .min_inner_size(720.0, 480.0)
+    .center()
+    .visible(true);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .decorations(true)
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false);
+    builder
+        .build()
+        .map_err(|e| AppError::Storage(e.to_string()))?;
+    Ok(CONTACTS_WINDOW.to_string())
+}
 
 /// The whole book, without photo bytes. `hasPhoto` says which contacts have one.
 #[derive(Debug, Serialize)]
@@ -190,6 +228,7 @@ fn apply_settings(
     store: &SettingsStore,
     next: ContactSettings,
 ) -> AppResult<()> {
+    crate::contacts::settings::validate(&next)?;
     let before = store.read()?;
     if before.count_recipients && !next.count_recipients {
         book.clear_frequency()?;
@@ -292,6 +331,15 @@ mod tests {
             source: ContactSource::Local,
             etag: None,
             read_only: false,
+            favorite: false,
+            nickname: None,
+            birthday: None,
+            anniversary: None,
+            department: None,
+            addresses: Vec::new(),
+            websites: Vec::new(),
+            handles: Vec::new(),
+            related: Vec::new(),
             updated: Utc::now(),
         }
     }
@@ -351,6 +399,7 @@ mod tests {
             ContactSettings {
                 add_on_reply: true,
                 count_recipients: false,
+                default_country: "AR".into(),
             },
         )
         .unwrap();
@@ -395,6 +444,7 @@ mod tests {
         let next = ContactSettings {
             add_on_reply: before.add_on_reply,
             count_recipients: false,
+            default_country: before.default_country.clone(),
         };
         assert!(apply_settings(&book, &settings, next).is_err());
         assert!(settings.read().unwrap().count_recipients);

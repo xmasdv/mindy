@@ -12,7 +12,7 @@ vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: ()
 function contact(id: string, displayName: string, email: string, extra: Partial<Contact> = {}): Contact {
   return {
     id, uid: `u-${id}`, displayName, given: null, family: null, emails: [{ label: "work", value: email }], phones: [], org: null, title: null,
-    notes: null, hasPhoto: false, groups: [], source: { kind: "local" }, etag: null, readOnly: false, updated: "2026-12-01T00:00:00Z", ...extra,
+    notes: null, hasPhoto: false, groups: [], source: { kind: "local" }, etag: null, readOnly: false, favorite: false, updated: "2026-12-01T00:00:00Z", ...extra,
   };
 }
 
@@ -34,7 +34,9 @@ function setBook(book: AddressBook, failure: typeof contacts.failure = null) {
 
 beforeEach(() => {
   setBook(BOOK);
+  contacts.settings = { addOnReply: false, countRecipients: true, defaultCountry: "AR" };
   vi.spyOn(api, "loadAddressBook").mockResolvedValue(BOOK);
+  vi.spyOn(api, "searchAll").mockResolvedValue({ messages: [], next: null } as never);
 });
 
 afterEach(() => {
@@ -43,85 +45,157 @@ afterEach(() => {
   setBook({ contacts: [], groups: [], frequency: {} });
 });
 
-const rowNames = () => screen.queryAllByRole("option").map((o) => o.querySelector(".name")?.textContent);
+const rowNames = () => screen.queryAllByRole("option").map((o) => o.querySelector(".name")?.textContent?.trim());
+const headers = (container: HTMLElement) => [...container.querySelectorAll(".letter")].map((h) => h.textContent?.trim());
 
-describe("ContactsView", () => {
-  it("focuses the search field and filters the list as you type, ignoring accents", async () => {
+/** The owner's case: one person with ten addresses; the first one is the principal address. */
+const TEN_MAILS = Array.from({ length: 10 }, (_, i) => ({ label: "work", value: `carlos${i}@acme.example` }));
+const withTen = () => contact("9", "Carlos Méndez", "carlos0@acme.example", { emails: TEN_MAILS });
+
+describe("ContactsView list", () => {
+  it("groups the list under letter headers, with accents folded (Núñez sits under N)", () => {
+    const { container } = render(ContactsView);
+    expect(headers(container)).toEqual(["A", "N", "S"]);
+    expect(rowNames()).toEqual(["Ana García", "Núñez Pablo", "Susana Ruiz"]);
+  });
+
+  it("puts Favorites and Frequent first, and lists them under their letter too", () => {
+    contacts.book = {
+      ...BOOK,
+      contacts: BOOK.contacts.map((c) => (c.id === "3" ? { ...c, favorite: true } : c)),
+      frequency: { "ana@acme.example": { sent: 5, last: "2026-12-01T00:00:00Z" } },
+    };
+    const { container } = render(ContactsView);
+    expect(headers(container)).toEqual(["Favorites", "Frequent", "A", "N", "S"]);
+    expect(rowNames()).toEqual(["Núñez Pablo", "Ana García", "Ana García", "Núñez Pablo", "Susana Ruiz"]);
+  });
+
+  it("asks before selecting another person while the open form has unsaved changes", async () => {
+    const user = userEvent.setup();
+    render(ContactsView);
+    await user.click(screen.getByRole("option", { name: /Ana García/ }));
+    await user.click(screen.getAllByRole("button", { name: "More actions" }).at(-1) as HTMLElement);
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "!");
+    await user.click(screen.getByRole("option", { name: /Susana Ruiz/ }));
+    const ask = screen.getByRole("alertdialog", { name: "Save changes?" });
+    expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Ana García!");
+    await user.click(within(ask).getByRole("button", { name: "Discard" }));
+    expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("selects another person at once when nothing is unsaved", async () => {
+    const user = userEvent.setup();
+    render(ContactsView);
+    await user.click(screen.getByRole("option", { name: /Ana García/ }));
+    await user.click(screen.getAllByRole("button", { name: "More actions" }).at(-1) as HTMLElement);
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    await user.click(screen.getByRole("option", { name: /Susana Ruiz/ }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull();
+  });
+
+  it("highlights the matched text while searching, without letter headers", async () => {
+    const user = userEvent.setup();
+    const { container } = render(ContactsView);
+    await user.type(screen.getByRole("combobox", { name: "Search contacts" }), "nunez");
+    expect(headers(container)).toEqual([]);
+    expect(rowNames()).toEqual(["Núñez Pablo"]);
+    expect(container.querySelector(".name mark")?.textContent).toBe("Núñez");
+  });
+});
+
+describe("ContactsView keyboard", () => {
+  it("focuses the search, moves with the arrows, selects with Enter and shows the person on the right", async () => {
     const user = userEvent.setup();
     render(ContactsView);
     const search = screen.getByRole("combobox", { name: "Search contacts" });
-    await vi.waitFor(() => expect(document.activeElement).toBe(search));
-    expect(rowNames()).toEqual(["Ana García", "Núñez Pablo", "Susana Ruiz"]);
-    await user.type(search, "nunez");
-    expect(rowNames()).toEqual(["Núñez Pablo"]);
+    await user.click(search);
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("heading", { level: 2, name: "Núñez Pablo" })).toBeTruthy();
   });
 
-  it("Arrow keys move the highlighted row, Enter opens its card, Escape clears the search", async () => {
+  it("starts a search with the slash key without typing the slash into the field", async () => {
+    const user = userEvent.setup();
+    render(ContactsView);
+    (document.activeElement as HTMLElement | null)?.blur();
+    await user.keyboard("/");
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Search contacts" }));
+  });
+
+  it("clears the search with Escape", async () => {
     const user = userEvent.setup();
     render(ContactsView);
     const search = screen.getByRole("combobox", { name: "Search contacts" });
     await user.type(search, "ana");
-    expect(rowNames()).toEqual(["Ana García", "Susana Ruiz"]);
-    await user.keyboard("{ArrowDown}");
-    expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
-    await user.keyboard("{ArrowDown}{ArrowDown}");
-    expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
-    await user.keyboard("{ArrowUp}{Enter}");
-    const card = await screen.findByRole("dialog", { name: "Ana García" });
-    expect(within(card).getByText("ana@acme.example")).toBeTruthy();
-  });
-
-  it("Escape clears a typed search and leaves the list showing everyone", async () => {
-    const user = userEvent.setup();
-    render(ContactsView);
-    const search = screen.getByRole("combobox", { name: "Search contacts" }) as HTMLInputElement;
-    await user.type(search, "zzz");
-    expect(screen.getByText(/No contacts match/)).toBeTruthy();
     await user.keyboard("{Escape}");
-    expect(search.value).toBe("");
+    expect((search as HTMLInputElement).value).toBe("");
     expect(rowNames()).toHaveLength(3);
-  });
-
-  it("typing with focus off the fields starts a search", async () => {
-    const user = userEvent.setup();
-    render(ContactsView);
-    const search = screen.getByRole("combobox", { name: "Search contacts" }) as HTMLInputElement;
-    (document.activeElement as HTMLElement | null)?.blur();
-    await user.keyboard("nu");
-    expect(search.value).toBe("nu");
-    expect(document.activeElement).toBe(search);
-    expect(rowNames()).toEqual(["Núñez Pablo"]);
-  });
-
-  it("explains an empty book and offers no list", () => {
-    setBook({ contacts: [], groups: [], frequency: {} });
-    render(ContactsView);
-    expect(screen.getByText("No contacts yet")).toBeTruthy();
-    expect(screen.queryByRole("listbox")).toBeNull();
-  });
-
-  it("explains a search with no match and clears it from there", async () => {
-    const user = userEvent.setup();
-    render(ContactsView);
-    await user.type(screen.getByRole("combobox", { name: "Search contacts" }), "zzz");
-    expect(screen.getByText("No contacts match “zzz”")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(rowNames()).toHaveLength(3);
-  });
-
-  it("shows an unreadable book as an error with an explicit reset that asks first", async () => {
-    const user = userEvent.setup();
-    const erase = vi.spyOn(api, "eraseContacts").mockResolvedValue(null);
-    setBook({ contacts: [], groups: [], frequency: {} }, { detail: "unreadable", message: "unreadable" });
-    render(ContactsView);
-    expect(screen.getByRole("alert").textContent).toContain("can't be opened");
-    await user.click(screen.getByRole("button", { name: "Reset contacts" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Reset contacts?" });
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(erase).not.toHaveBeenCalled();
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Reset contacts" }));
-    await user.click(within(await screen.findByRole("alertdialog", { name: "Reset contacts?" })).getByRole("button", { name: "Reset contacts" }));
-    expect(erase).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("ContactsView states", () => {
+  it("explains a search with no match and clears it from there", async () => {
+    const user = userEvent.setup();
+    const { container } = render(ContactsView);
+    await user.type(screen.getByRole("combobox", { name: "Search contacts" }), "zzz");
+    expect(screen.getByText("No contacts match “zzz”")).toBeTruthy();
+    const empty = container.querySelector(".empty") as HTMLElement;
+    await user.click(within(empty).getByRole("button", { name: "Clear search" }));
+    expect(rowNames()).toHaveLength(3);
+  });
+
+  it("shows an illustrated empty book with one action to add a contact", async () => {
+    setBook({ contacts: [], groups: [], frequency: {} });
+    const user = userEvent.setup();
+    render(ContactsView);
+    expect(screen.getByText("No contacts yet")).toBeTruthy();
+    const empty = document.querySelector(".empty") as HTMLElement;
+    await user.click(within(empty).getByRole("button", { name: "New contact" }));
+    expect(contacts.editor).toEqual({ id: null, prefill: null });
+  });
+
+  it("shows skeleton rows while the book loads", () => {
+    contacts.loaded = false;
+    render(ContactsView);
+    expect(screen.getByRole("list", { name: "Loading contacts…" }).getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("opens the editor in the pane when a contact is edited, not in a dialog", async () => {
+    contacts.openEditor("1");
+    const { container } = render(ContactsView);
+    expect(container.querySelector(".detail-pane form.editor.inline")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("ContactsView with many addresses", () => {
+  it("shows the principal address and +9 on the row of a person with ten", () => {
+    setBook({ ...BOOK, contacts: [...BOOK.contacts, withTen()] });
+    render(ContactsView);
+    const row = screen.getByRole("option", { name: /Carlos Méndez/ });
+    expect(within(row).getByText("carlos0@acme.example")).toBeTruthy();
+    expect(within(row).getByText("+9")).toBeTruthy();
+  });
+
+  it("does not add a count to a person with one address", () => {
+    render(ContactsView);
+    const row = screen.getByRole("option", { name: /Ana García/ });
+    expect(row.querySelector(".more")).toBeNull();
+  });
+
+  it("finds the person by a secondary address and shows that address on the row", async () => {
+    const user = userEvent.setup();
+    setBook({ ...BOOK, contacts: [...BOOK.contacts, withTen()] });
+    const { container } = render(ContactsView);
+    await user.type(screen.getByRole("combobox", { name: "Search contacts" }), "carlos7");
+    const rows = container.querySelectorAll<HTMLElement>("li.row");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].querySelector(".name")?.textContent).toContain("Carlos Méndez");
+    expect(rows[0].querySelector(".mail")?.textContent).toBe("carlos7@acme.example+9");
+  });
+});
+

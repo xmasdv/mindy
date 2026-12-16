@@ -16,6 +16,10 @@
   import { keyboardRows } from "#lib/list-actions";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
   import { mail } from "#lib/store.svelte";
+  import { contacts } from "#lib/stores/contacts.svelte";
+  import ContactCardHost from "#lib/components/ContactCardHost.svelte";
+  import { onContactsAction } from "#lib/contacts/window-bridge";
+  import { emptyDraft, formatAddress } from "#lib/format";
   import { loadSidebarCollapsed } from "#lib/stores/prefs.svelte";
   import { ui } from "#lib/ui.svelte";
   import { view } from "#lib/view.svelte";
@@ -69,9 +73,29 @@
       /* ignore malformed preferences */
     }
     void mail.init();
+    void contacts.loadSettings().catch(() => {});
+    // The address book feeds the recipient list and the top search ("Contacts" while typing).
+    void contacts.ensureLoaded();
+    // Favourites and edits made in the contacts window show here after this window regains focus.
+    const stopContactsFocus = contacts.watchFocus();
     // Tray and notification clicks; cleaned up if the page is torn down.
     const shell = connectShell(mail);
-    return () => void shell.then((off) => off());
+    // The contacts window asks this window to write to an address or to search its mail.
+    const offContacts = onContactsAction((action) => {
+      // "show" and "search" are for the contacts window; this window only acts on write and searchMail.
+      if (action.kind === "show" || action.kind === "search") return;
+      if (action.kind === "searchMail") {
+        mail.search(action.address.email);
+        return;
+      }
+      const account = mail.activeAccount ?? mail.currentAccount ?? mail.accounts.items[0];
+      if (account) mail.composer.openInline({ ...emptyDraft(account.id), to: formatAddress(action.address) });
+    });
+    return () => {
+      void shell.then((off) => off());
+      offContacts();
+      stopContactsFocus();
+    };
   });
 
   // The tray tooltip shows the unread total across inboxes.
@@ -227,6 +251,9 @@
       case "toggleSidebar":
         toggleSidebar();
         break;
+      case "contacts":
+        void contacts.openWindow();
+        break;
       case "closeDialog":
         if (mail.reader.openKey !== null) mail.closeReader();
         break;
@@ -305,6 +332,8 @@
 {#if ui.shortcutsOpen}
   <ShortcutsDialog onclose={() => (ui.shortcutsOpen = false)} />
 {/if}
+
+<ContactCardHost />
 
 {#if mail.ui.specialDialog}
   {#key mail.ui.specialDialog}

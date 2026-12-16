@@ -6,6 +6,7 @@
   import ThemedSelect from "./ThemedSelect.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
+  import PhoneCountrySettings from "./PhoneCountrySettings.svelte";
   import SignaturesSettings from "./SignaturesSettings.svelte";
   import IdentitiesSettings from "./IdentitiesSettings.svelte";
   import UpdateSettings from "./UpdateSettings.svelte";
@@ -17,7 +18,6 @@
   import PrivacySettings from "./PrivacySettings.svelte";
   import RulesSettings from "./RulesSettings.svelte";
   import AccountsSettings from "./AccountsSettings.svelte";
-  import ContactsSettings from "./ContactsSettings.svelte";
 
   /** Optional category to open; otherwise the last one used this session. */
   const uid = $props.id();
@@ -33,7 +33,6 @@
     reading: { icon: "mail", titleKey: "settings.cat.reading", descKey: "settings.cat.readingDesc" },
     notifications: { icon: "bell", titleKey: "settings.cat.notifications", descKey: "settings.cat.notificationsDesc" },
     composing: { icon: "compose", titleKey: "settings.cat.composing", descKey: "settings.cat.composingDesc" },
-    contacts: { icon: "user", titleKey: "contacts.cat.title", descKey: "contacts.cat.desc" },
     rules: { icon: "move", titleKey: "settings.cat.rules", descKey: "settings.cat.rulesDesc" },
     privacy: { icon: "lock", titleKey: "settings.cat.privacy", descKey: "settings.cat.privacyDesc" },
     updates: { icon: "download", titleKey: "settings.cat.updates", descKey: "settings.cat.updatesDesc" },
@@ -95,9 +94,8 @@
           <div class="stack">
             <SignaturesSettings />
             <IdentitiesSettings />
+            <PhoneCountrySettings />
           </div>
-        {:else if current === "contacts"}
-          <ContactsSettings />
         {:else if current === "rules"}
           <RulesSettings />
         {:else if current === "privacy"}

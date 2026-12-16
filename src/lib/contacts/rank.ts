@@ -51,6 +51,25 @@ export function primaryAddress(contact: Contact): Address | null {
   return email ? { name: contact.displayName, email } : null;
 }
 
+/**
+ * The address a search result shows: the principal one, unless the query matched only a secondary address (then
+ * that one, so the person found by it is recognisable). A name match keeps the principal address.
+ */
+export function matchedAddress(contact: Contact, query: string): Address | null {
+  const principal = primaryAddress(contact);
+  const q = fold(query);
+  if (!principal || !q || fold(contact.displayName).includes(q) || fold(principal.email).includes(q)) return principal;
+  const hit = contact.emails.find((entry) => entry.value.trim() && fold(entry.value).includes(q));
+  return hit ? { name: contact.displayName, email: hit.value.trim() } : principal;
+}
+
+/** The rows whose subject or sender (name or address) contains the query, accent-insensitive. Used on rows already loaded. */
+export function matchingRows<T extends { subject: string; from: Address[] }>(rows: T[], query: string): T[] {
+  const q = fold(query);
+  if (!q) return [];
+  return rows.filter((row) => fold(row.subject).includes(q) || row.from.some((a) => fold(`${a.name ?? ""} ${a.email}`).includes(q)));
+}
+
 /** Every member of a group that has an address, as recipients. */
 export function groupAddresses(book: AddressBook, group: Group): Address[] {
   return group.members

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { AddressBook, Contact, Group } from "../ipc-types.generated";
-import { contactMatches, fold, groupAddresses, initialsOf, rankRecipients, searchContacts } from "./rank";
+import { contactMatches, fold, groupAddresses, initialsOf, matchedAddress, rankRecipients, searchContacts } from "./rank";
 
 function contact(id: string, displayName: string, extra: Partial<Contact> = {}): Contact {
   return {
     id, uid: `uid-${id}`, displayName, given: null, family: null, emails: [], phones: [], org: null, title: null,
-    notes: null, hasPhoto: false, groups: [], source: { kind: "local" }, etag: null, readOnly: false, updated: "2026-12-01T00:00:00Z",
+    notes: null, hasPhoto: false, groups: [], source: { kind: "local" }, etag: null, readOnly: false, favorite: false, updated: "2026-12-01T00:00:00Z",
     ...extra,
   };
 }
@@ -92,3 +92,39 @@ describe("initialsOf", () => {
     expect(initialsOf("", "bea@x.example")).toBe("B");
   });
 });
+
+/** A person with ten addresses (the owner's case): carlos0 is the principal one, the rest are secondary. */
+function manyMails(): Contact {
+  const labels = ["work", "home", "other"];
+  return contact("many", "Carlos Méndez", {
+    emails: Array.from({ length: 10 }, (_, i) => ({ label: labels[i % 3], value: `carlos${i}@acme.example` })),
+  });
+}
+
+describe("people with many addresses", () => {
+  it("finds the person by any of their ten addresses", () => {
+    const book = [contact("other", "Ana"), manyMails()];
+    expect(searchContacts(book, "carlos7@acme.example").map((c) => c.id)).toEqual(["many"]);
+    expect(searchContacts(book, "CARLOS9").map((c) => c.id)).toEqual(["many"]);
+  });
+
+  it("shows the matched address when only a secondary one matches, the principal one otherwise", () => {
+    const person = manyMails();
+    expect(matchedAddress(person, "carlos7")).toEqual({ name: "Carlos Méndez", email: "carlos7@acme.example" });
+    expect(matchedAddress(person, "carlos0")).toEqual({ name: "Carlos Méndez", email: "carlos0@acme.example" });
+    expect(matchedAddress(person, "méndez")).toEqual({ name: "Carlos Méndez", email: "carlos0@acme.example" });
+    expect(matchedAddress(person, "")).toEqual({ name: "Carlos Méndez", email: "carlos0@acme.example" });
+  });
+
+  it("suggests only the address that matched, not all ten", () => {
+    const book: AddressBook = { contacts: [manyMails()], groups: [], frequency: {} };
+    const suggestions = rankRecipients(book, "carlos7", []);
+    expect(suggestions).toEqual([{ kind: "contact", address: { name: "Carlos Méndez", email: "carlos7@acme.example" } }]);
+  });
+
+  it("suggests every address when the name is typed", () => {
+    const book: AddressBook = { contacts: [manyMails()], groups: [], frequency: {} };
+    expect(rankRecipients(book, "méndez", [])).toHaveLength(10);
+  });
+});
+

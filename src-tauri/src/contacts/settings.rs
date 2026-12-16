@@ -11,6 +11,8 @@ use crate::json_store::JsonStore;
 pub const SETTINGS_FILE: &str = "contacts-settings.json";
 /// The layout this build reads and writes.
 pub const SETTINGS_VERSION: u32 = 1;
+/// The country for phone numbers written without one (Argentina, the owner's default).
+pub const DEFAULT_COUNTRY: &str = "AR";
 
 /// The store the app manages.
 pub type SettingsStore = JsonStore<ContactSettings>;
@@ -23,6 +25,9 @@ pub struct ContactSettings {
     pub add_on_reply: bool,
     /// Count the addresses of each sent message for suggestions. Switching it off clears the counts.
     pub count_recipients: bool,
+    /// ISO 3166 code (two capital letters) for phone numbers without a country,
+    /// used by the WhatsApp and tel: links. Argentina by default.
+    pub default_country: String,
 }
 
 impl Default for ContactSettings {
@@ -30,8 +35,20 @@ impl Default for ContactSettings {
         Self {
             add_on_reply: false,
             count_recipients: true,
+            default_country: DEFAULT_COUNTRY.to_string(),
         }
     }
+}
+
+/// Refuses a country code that is not two capital letters. The interface offers only known codes.
+pub fn validate(settings: &ContactSettings) -> crate::error::AppResult<()> {
+    let code = &settings.default_country;
+    if code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase()) {
+        return Ok(());
+    }
+    Err(crate::error::AppError::Invalid(
+        "the default country is not a two-letter code".into(),
+    ))
 }
 
 /// The settings file in `dir` (the app config directory).
@@ -51,6 +68,33 @@ mod tests {
         assert_eq!(settings, ContactSettings::default());
         assert!(!settings.add_on_reply);
         assert!(settings.count_recipients);
+    }
+
+    #[test]
+    fn the_default_country_is_argentina_and_an_old_file_reads_it() {
+        let dir = TempDir::new();
+        std::fs::write(
+            dir.0.join(SETTINGS_FILE),
+            br#"{"version": 1, "addOnReply": true, "countRecipients": false}"#,
+        )
+        .unwrap();
+        let settings = store(&dir.0).read().unwrap();
+        assert_eq!(settings.default_country, "AR");
+        assert!(settings.add_on_reply);
+    }
+
+    #[test]
+    fn only_two_capital_letters_are_a_country() {
+        let mut settings = ContactSettings::default();
+        assert!(validate(&settings).is_ok());
+        settings.default_country = "es".into();
+        assert!(validate(&settings).is_err());
+        settings.default_country = "ESP".into();
+        assert!(validate(&settings).is_err());
+        settings.default_country = "E1".into();
+        assert!(validate(&settings).is_err());
+        settings.default_country = "".into();
+        assert!(validate(&settings).is_err());
     }
 
     #[test]

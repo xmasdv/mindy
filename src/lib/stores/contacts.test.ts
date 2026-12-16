@@ -6,7 +6,7 @@ import { ContactsStore } from "./contacts.svelte";
 const EMPTY: AddressBook = { contacts: [], groups: [], frequency: {} };
 const contact: Contact = {
   id: "c1", uid: "u1", displayName: "Ana", given: null, family: null, emails: [{ label: "work", value: "Ana@Acme.example" }], phones: [],
-  org: null, title: null, notes: null, hasPhoto: true, groups: [], source: { kind: "local" }, etag: null, readOnly: false, updated: "2026-12-01T00:00:00Z",
+  org: null, title: null, notes: null, hasPhoto: true, groups: [], source: { kind: "local" }, etag: null, readOnly: false, favorite: false, updated: "2026-12-01T00:00:00Z",
 };
 
 afterEach(() => vi.restoreAllMocks());
