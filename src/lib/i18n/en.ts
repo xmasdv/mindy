@@ -589,6 +589,7 @@ export const en = {
   "error.refused.needs_move": "This server doesn't support moving messages between folders.",
   "error.refused.needs_move_or_uidplus": "This server supports neither MOVE nor UIDPLUS, so Mindy can't move messages safely.",
   "error.refused.needs_special_use": "This server doesn't say which folder is which, so choose the special folders yourself.",
+  "error.refused.server_busy": "The server is busy or has too many open connections. Retrying shortly.",
 
   // Errors: not_found details
   "error.notFound.message": "That message no longer exists.",

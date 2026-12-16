@@ -586,6 +586,7 @@ export const es = {
   "error.refused.needs_move": "Este servidor no admite mover mensajes entre carpetas.",
   "error.refused.needs_move_or_uidplus": "Este servidor no admite MOVE ni UIDPLUS, así que Mindy no puede mover mensajes con seguridad.",
   "error.refused.needs_special_use": "Este servidor no indica qué carpeta es cada una; elige tú las carpetas especiales.",
+  "error.refused.server_busy": "El servidor está ocupado o tiene demasiadas conexiones abiertas. Se reintentará en breve.",
 
   // Errors: not_found details
   "error.notFound.message": "Ese mensaje ya no existe.",

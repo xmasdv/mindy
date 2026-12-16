@@ -193,6 +193,7 @@ export const REFUSED_MESSAGES: Record<string, () => string> = {
   needs_move: () => t("error.refused.needs_move"),
   needs_move_or_uidplus: () => t("error.refused.needs_move_or_uidplus"),
   needs_special_use: () => t("error.refused.needs_special_use"),
+  server_busy: () => t("error.refused.server_busy"),
 };
 
 /** What no longer exists (`not_found` details). */

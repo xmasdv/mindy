@@ -36,6 +36,17 @@ pub fn backoff_delay(attempt: u32) -> Duration {
     Duration::from_secs(secs).min(BACKOFF_CAP)
 }
 
+/// How long to wait before automatically retrying a bare-NO password failure:
+/// 5 min, 15 min, 60 min (and 60 min thereafter), while keeping `auth_paused`
+/// active between probes to protect from account lockouts.
+pub fn auth_backoff_delay(attempt: u32) -> Duration {
+    match attempt {
+        0 => Duration::from_secs(5 * 60),
+        1 => Duration::from_secs(15 * 60),
+        _ => Duration::from_secs(60 * 60),
+    }
+}
+
 /// How long a watcher sleeps while its server is paused by the host guard:
 /// until the pause ends, but at most [`BUDGET_POLL`] (10 minutes), the way
 /// interval-mode watchers poll.
@@ -601,6 +612,15 @@ async fn wait_after_error(
 ) -> bool {
     if error.is_auth() {
         wake.borrow_and_update();
+        if error.is_auth_retryable() {
+            let delay = auth_backoff_delay(*attempt);
+            *attempt = attempt.saturating_add(1);
+            return tokio::select! {
+                _ = tokio::time::sleep(delay) => true,
+                _ = woken(wake) => true,
+                _ = cancel.changed() => false,
+            };
+        }
         return tokio::select! {
             _ = woken(wake) => true,
             _ = cancel.changed() => false,
@@ -662,6 +682,7 @@ async fn run(
     let mut validity: Option<u32> = None;
     let mut retries = 0u32;
     let mut poll_on_command_session = false;
+    let mut auth_retry_pending = false;
     let mut learner = IdleLearner::default();
     let authserv_learner = Arc::new(Mutex::new(crate::trusted::AuthservLearner::default()));
     loop {
@@ -713,10 +734,16 @@ async fn run(
                 learner: Arc::clone(&authserv_learner),
             });
             async {
+                let retrying_auth = std::mem::take(&mut auth_retry_pending);
                 if every.is_some() || poll_on_command_session {
+                    let state = app.state::<AppState>();
+                    if retrying_auth
+                        && let Err(e) = state.retry_auth_pause_background(&account.id).await
+                    {
+                        return Err(e);
+                    }
                     let poll_state =
                         Arc::new(tokio::sync::Mutex::new((last_seen, validity, retries)));
-                    let state = app.state::<AppState>();
                     let outcome = tokio::select! {
                         r = state.with_background_session(&account.id, |session, caps| {
                             let poll_state = Arc::clone(&poll_state);
@@ -747,12 +774,21 @@ async fn run(
                     (last_seen, validity, retries) = *poll_state.lock().await;
                     outcome
                 } else {
-                    let (session, caps, _permit) = bounded(
-                        TIMING.op,
-                        "connect",
-                        app.state::<AppState>().connect(&account),
-                    )
-                    .await?
+                    let (session, caps, _permit) = if retrying_auth {
+                        bounded(
+                            TIMING.op,
+                            "connect",
+                            app.state::<AppState>().connect_for_auth_retry(&account),
+                        )
+                        .await?
+                    } else {
+                        bounded(
+                            TIMING.op,
+                            "connect",
+                            app.state::<AppState>().connect(&account),
+                        )
+                        .await?
+                    }
                     .into_parts();
                     let mut on_new_cb = |m| emit_new(&app, &account, m);
                     let mut on_status_cb = |s| emit_status_ev(&app, &account.id, s);
@@ -811,6 +847,7 @@ async fn run(
                 // A closed idle connection is routine: reconnect quietly and
                 // only speak up when it keeps happening or cannot recover.
                 let is_auth = e.is_auth();
+                auth_retry_pending = e.is_auth_retryable();
                 let e_wait = e.retry_after();
                 let quiet = !is_auth && learner.take_dropped();
                 let text = e.to_string();
@@ -2148,6 +2185,14 @@ mod tests {
         assert_eq!(secs, [2, 4, 8, 16, 32, 64, 128, 256, 300, 300]);
         assert_eq!(backoff_delay(1000), BACKOFF_CAP);
         assert_eq!(backoff_delay(u32::MAX), BACKOFF_CAP);
+    }
+
+    #[test]
+    fn auth_backoff_waits_5_15_and_60_minutes() {
+        let mins: Vec<u64> = (0..5)
+            .map(|a| auth_backoff_delay(a).as_secs() / 60)
+            .collect();
+        assert_eq!(mins, [5, 15, 60, 60, 60]);
     }
 
     /// Applies fixed rules, as the store-backed triage does (same `RuleEnv`, with the account's mapping).

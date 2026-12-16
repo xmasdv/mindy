@@ -343,8 +343,9 @@ fn classify_smtp_error(
         return AppError::Timeout;
     }
     if let Some(code) = status {
-        // 454 temporary auth failure, 530 auth required, 534 mechanism too weak, 535 bad credentials, 538 encryption required.
-        return if matches!(code, 454 | 530 | 534 | 535 | 538) {
+        // 530 auth required, 534 mechanism too weak, 535 bad credentials, 538 encryption required.
+        // 454 is a temporary auth failure and stays a transient Smtp error so it never pauses the account.
+        return if matches!(code, 530 | 534 | 535 | 538) {
             AppError::Auth(message)
         } else {
             AppError::Smtp(message)
@@ -974,7 +975,6 @@ mod tests {
 
         // Auth-related SMTP status codes map to AppError::Auth.
         for reply in [
-            "454 4.7.0 Temporary auth failure\r\n",
             "530 5.7.0 Authentication required\r\n",
             "534 5.7.9 Mechanism too weak\r\n",
             "535 5.7.8 Bad credentials\r\n",
@@ -986,6 +986,17 @@ mod tests {
                 "expected Auth for {reply:?}, got {err:?}"
             );
         }
+
+        // Transient SMTP 454 maps to AppError::Smtp (not Auth).
+        let err_454 = run_against(
+            "220 localhost ESMTP\r\n",
+            Some("454 4.7.0 Temporary auth failure\r\n"),
+        )
+        .await;
+        assert!(
+            matches!(err_454, AppError::Smtp(_)),
+            "expected Smtp for 454, got {err_454:?}"
+        );
 
         // Non-auth SMTP status codes map to AppError::Smtp.
         for greeting in [

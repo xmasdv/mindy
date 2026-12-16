@@ -120,6 +120,11 @@ pub mod not_found {
     pub const IDENTITY: &str = "identity";
 }
 
+/// Detail codes of `refused` errors beyond capability requirements.
+pub mod refused {
+    pub const SERVER_BUSY: &str = "server_busy";
+}
+
 /// Detail codes of an `auth` error that comes from a sign-in (`AUTH_MESSAGES` in
 /// `src/lib/errors.ts`, which a test keeps in step with this list).
 pub mod sign_in {
@@ -279,12 +284,19 @@ pub enum AppError {
     AccountNotFound,
     #[error("Sign-in failed: {0}")]
     Auth(String),
+    /// A bare-NO password failure that may be transient; pauses the account but
+    /// allows the watcher to retry on a slow backoff.
+    #[error("Sign-in failed: {0}")]
+    AuthRetryable(String),
     /// An `auth` error with a [`sign_in`] code the interface words.
     #[error("Sign-in failed: {message}")]
     SignIn { code: &'static str, message: String },
     /// The IMAP server refused a command (NO or BAD). The connection is fine.
     #[error("Mail server error: {0}")]
     Imap(String),
+    /// The server reported a temporary busy/limit condition (e.g. `[UNAVAILABLE]`).
+    #[error("Mail server busy: {0}")]
+    Busy(String),
     #[error("Sending failed: {0}")]
     Smtp(String),
     /// The connection failed or broke; the session must not be reused.
@@ -364,6 +376,12 @@ impl AppError {
         self.kind() == ErrorKind::Auth
     }
 
+    /// Whether an `auth` error came from a bare-NO password rejection that may
+    /// recover on its own with slow backoff.
+    pub fn is_auth_retryable(&self) -> bool {
+        matches!(self, AppError::AuthRetryable(_))
+    }
+
     /// A failed connection with its typed cause.
     pub fn network(cause: NetCause, message: impl Into<String>) -> Self {
         AppError::Network(NetError {
@@ -382,8 +400,11 @@ impl AppError {
         match self {
             AppError::Invalid(_) | AppError::Rejected { .. } => ErrorKind::Invalid,
             AppError::AccountNotFound | AppError::NotFound(_) => ErrorKind::NotFound,
-            AppError::Auth(_) | AppError::SignIn { .. } => ErrorKind::Auth,
+            AppError::Auth(_) | AppError::AuthRetryable(_) | AppError::SignIn { .. } => {
+                ErrorKind::Auth
+            }
             AppError::Imap(_)
+            | AppError::Busy(_)
             | AppError::Smtp(_)
             | AppError::Refused(_)
             | AppError::Unsupported(_) => ErrorKind::Refused,
@@ -410,6 +431,7 @@ impl AppError {
                 Some((*code).to_string())
             }
             AppError::Network(net) => Some(net.cause.code().to_string()),
+            AppError::Busy(_) => Some(refused::SERVER_BUSY.to_string()),
             AppError::Unsupported(capability) => Some(capability.code().to_string()),
             AppError::SpecialFolderMissing(role) => Some(role.code().to_string()),
             AppError::NotFound(what) => Some((*what).to_string()),

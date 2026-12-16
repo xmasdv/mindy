@@ -97,8 +97,15 @@ describe("unified failure banner", () => {
     expect(getLastCategory()).toBe("accounts");
   });
 
-  it("shows retry timing in minutes alongside Retry on non-auth backoff failures", async () => {
-    const refresh = vi.spyOn(mail, "refresh").mockResolvedValue();
+  it("shows retry timing in minutes alongside Retry on non-auth backoff failures and calls retryAccount before refresh", async () => {
+    const order: string[] = [];
+    const retryAccount = vi.spyOn(api, "retryAccount").mockImplementation(async () => {
+      order.push("retryAccount");
+      return null;
+    });
+    const refresh = vi.spyOn(mail, "refresh").mockImplementation(async () => {
+      order.push("refresh");
+    });
     mail.list.unified = true;
     mail.list.unifiedFailures = [{ accountId: "a", kind: "host_paused", detail: "mail.example.com", error: "paused", retryAfter: 120 }];
 
@@ -107,7 +114,9 @@ describe("unified failure banner", () => {
     expect(alert.textContent).toContain("Next attempt in 2 min");
     const retryBtn = screen.getByRole("button", { name: "Retry" });
     await fireEvent.click(retryBtn);
-    expect(refresh).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(retryAccount).toHaveBeenCalledWith("a");
+    expect(order).toEqual(["retryAccount", "refresh"]);
 
     cleanup();
     locale.value = "es-419";
@@ -115,5 +124,25 @@ describe("unified failure banner", () => {
     const esAlert = screen.getByRole("alert");
     expect(esAlert.textContent).toContain("Próximo intento en 2 min");
     expect(screen.getByRole("button", { name: "Reintentar" })).toBeTruthy();
+  });
+
+  it("calls retryAccount before refresh when retrying syncError", async () => {
+    const order: string[] = [];
+    const retryAccount = vi.spyOn(api, "retryAccount").mockImplementation(async () => {
+      order.push("retryAccount");
+      return null;
+    });
+    const refresh = vi.spyOn(mail, "refresh").mockImplementation(async () => {
+      order.push("refresh");
+    });
+    mail.list.unified = false;
+    mail.list.current = { accountId: "a", folder: "INBOX" };
+    mail.list.syncError = "Connection failed";
+
+    renderBar();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(retryAccount).toHaveBeenCalledWith("a");
+    expect(order).toEqual(["retryAccount", "refresh"]);
   });
 });

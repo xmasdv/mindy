@@ -23,6 +23,11 @@
   const uid = $props.id();
   let { rail = false, ontoggle }: { rail?: boolean; ontoggle?: () => void } = $props();
 
+  async function retryFolders(accountId: string) {
+    await api.retryAccount(accountId).catch(() => {});
+    await mail.loadFolders(accountId);
+  }
+
   let menu = $state<{ x: number; y: number; account: Account } | null>(null);
   let confirmRemove = $state<Account | null>(null);
   let removing = $state(false);
@@ -287,7 +292,7 @@
             {:else if mail.accounts.foldersError[account.id]}
               <div class="folder-error">
                 <span>{mail.accounts.foldersError[account.id]}</span>
-                <button type="button" class="link" onclick={() => mail.loadFolders(account.id)}>{t("common.retry")}</button>
+                <button type="button" class="link" onclick={() => void retryFolders(account.id)}>{t("common.retry")}</button>
               </div>
             {:else if folders}
               <FolderTree
