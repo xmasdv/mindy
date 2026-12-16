@@ -235,7 +235,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `delete_group` | Removes the group; its members stay in the book |
 | `get_contact_photo` | `string \| null`: the photo as a `data:` URI, for display only |
 | `pick_contact_photo` | `string \| null`: base64 of the image file picked in the backend's open dialog, for `save_contact`'s upload; null when cancelled |
-| `record_sent` | Counts each address once per message, while counting is on. The send path does not call it yet (2.0 #229, sending slice) |
+| `record_sent` | Counts each address once per message, while counting is on. Called once the server accepts a message: `mail/compose.ts` hands the To, Cc and Bcc addresses to `contacts/after-send.ts`, which calls it and then reloads the book. Nothing is called for undo, a failed send or a draft |
 | `get_contact_settings` | `ContactSettings {addOnReply, countRecipients, defaultCountry}`; `defaultCountry` is the ISO code used for phone numbers without a country (Argentina by default) |
 | `set_contact_settings` | Saves the settings; switching counting off clears the counts first |
 | `export_contacts` | `{written} \| null`: vCard 3.0 or 4.0 written to a file the user picks in the backend's save dialog; null when cancelled. Plaintext by design |
@@ -353,12 +353,13 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 `contacts/` (2.0) keeps the address book under `<app data>/contacts/`; `commands/contacts.rs` is its IPC. Settings are `contacts-settings.json` in the config directory (plain JSON through `JsonStore`, no personal data):
 
 - `book.bin`: one sealed file (magic `MDCT1`, AAD `contacts/book`, key entry `contacts-key`) holding contacts, groups and the recipient frequency counter (`BookFile`, `version` 1).
-- `photos/<contact id>.bin`: one sealed file per photo (magic `MDCP1`, AAD `contacts/photo/<id>`, same key), holding a `data:image/jpeg` URI. Every photo is decoded and re-encoded as a fresh JPEG (fit to 256 px, flattened onto white, quality 82 with fallbacks for noisy images), so EXIF, GPS and text chunks never reach disk; the output is capped at 64 KiB. Accepted input: PNG, JPEG, GIF (first frame), WebP; SVG is refused.
+- `photos/<contact id>.bin`: one sealed file per photo (magic `MDCP1`, AAD `contacts/photo/<id>`, same key), holding a `data:image/jpeg` URI. Every photo is decoded, turned upright from its JPEG EXIF Orientation (read by a small bounded parser in `photo.rs`, applied to the pixels before fitting), and re-encoded as a fresh JPEG (fit to 256 px, flattened onto white, quality 82 with fallbacks for noisy images), so EXIF, GPS and text chunks never reach disk; the output is capped at 64 KiB. Accepted input: PNG, JPEG, GIF (first frame), WebP; SVG is refused.
 - The book key uses `KeyPolicy::CreateOnlyIfAbsent`: an entry that exists but cannot be decoded is an error and is never overwritten. The header index keeps `ReplaceUnreadable`.
 - A book that does not open is `AppError::Unreadable` (kind `storage`, detail `unreadable`). Every write refuses while it is unreadable; only `ContactStore::erase_all` removes it, on explicit user request.
 - Every mutation is one locked read-modify-write; a failed change writes nothing. A save prepares its photo before the lock, and touches the photo file only after the book is written.
 - Ids are canonical lowercase UUIDs (safe as file names). Notes keep line breaks; every other field is single-line.
 - `contacts/decode.rs` (2.0 #230) reads an import file under the 20 MB cap, checking the size from metadata before reading, and decodes it from a BOM (UTF-8, UTF-16 LE or BE), strict UTF-8, or Windows-1252, reporting which one was used.
+- `contacts/import.rs` `check_overrides` refuses a row choice that is out of range, repeated, or not a duplicate in the run. It runs on the apply result inside the locked book write, so a refused commit writes nothing (`import_override`).
 - `contacts/vcard.rs` reads and writes vCard 2.1, 3.0 and 4.0 (2.1 quoted-printable and bare parameters included) without storing anything: unfolding, quoted parameters, escapes and inline photos are read; remote PHOTO URLs are ignored; input caps refuse oversized files with `TooLarge`; output is CRLF, folded at 75 octets, with `\`, `,`, `;` and newlines escaped.
 
 ## State and session model

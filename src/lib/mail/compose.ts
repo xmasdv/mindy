@@ -10,6 +10,7 @@ import { clearComposeWindow, findWindowEditingDraft, openComposeWithHandoff, set
 import type { ComposeHandoff } from "../compose-handoff";
 import { forwardDraft, replyDraft, type ComposeDraft } from "../format";
 import { RolePromptCancelled } from "../special-folders";
+import { afterAcceptedSend } from "../contacts/after-send";
 import { refKey, refOf, sameRef, type Account, type DraftRef, type ForwardAttachments, type SpecialRole } from "../types";
 import type { AccountsStore } from "../stores/accounts.svelte";
 import type { ComposeStore, UnsentMessage } from "../stores/compose.svelte";
@@ -149,6 +150,14 @@ export async function send(
     source,
   });
   toasts.success(t("mail.compose.sent"));
+  // Only here: the server accepted the message. Undo and failures never reach this line.
+  void afterAcceptedSend({
+    to: recipients.to,
+    cc: recipients.cc,
+    bcc: recipients.bcc,
+    reply: draft.mode === "reply" || draft.mode === "replyAll",
+    own: s.accounts.items.filter((a) => a.id === draft.accountId).map((a) => a.email),
+  });
   if (saved !== null) void s.draftsChanged(draft.accountId);
   // The list shows "replied" only when the server stored the flag, and only on the message that was answered.
   if (source && sent.answered === "stored") {

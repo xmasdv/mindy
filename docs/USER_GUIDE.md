@@ -91,7 +91,7 @@ Where a sender has a brand logo, Mindy shows it instead of the initials in the m
 
 ## Searching
 
-Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd> or <kbd>/</kbd>, type a query, and press **Enter**. The search runs on the server in the current folder and shows the newest 100 matches. **Clear search** (the × button) returns to the folder. In **All inboxes** (and the Unread and Flagged views) the same box searches **all your accounts at once**; see [Search all accounts](#search-all-accounts).
+Press <kbd>Ctrl</kbd>+<kbd>F</kbd> or <kbd>/</kbd> (in Outlook style, <kbd>Ctrl</kbd>+<kbd>E</kbd>), type a query, and press **Enter**. While you type, matching people from your [contacts](#contacts) appear first, then matching messages already in the list. The search runs on the server in the current folder and shows the newest 100 matches. **Clear search** (the × button) returns to the folder. In **All inboxes** (and the Unread and Flagged views) the same box searches **all your accounts at once**; see [Search all accounts](#search-all-accounts).
 
 ### Search all accounts
 
@@ -106,6 +106,70 @@ Click **Filters** next to the box to narrow the search (filters can also be used
 - **Unread**.
 
 If one account cannot be searched, Mindy says which one and still shows the others; use **Retry**. **Clear search** (×) returns to **All inboxes**.
+
+## Contacts
+
+Mindy keeps an **address book** on this computer. It holds the people you add, not your mail, and nothing in it is uploaded. Open it with the **Contacts** button next to **New message** in the sidebar, or press <kbd>Ctrl</kbd>+<kbd>K</kbd>. It opens in its own window, which you can move to another screen.
+
+### Find a person
+
+Type in the search box at the top of the window. It matches name, email, company and phone, and the list narrows as you type. Use the **Favorites** and **Frequent** groups at the top to reach people quickly.
+
+### Open a card from any name
+
+Click a name or address in the message list, the reader or the search results and a small card opens next to it. Press <kbd>Esc</kbd> or click outside it to close. The card has these actions, and only the ones that apply to that person are shown:
+
+- **Write**: starts a new message to the address. If the person has more than one email, **Write** shows a menu so you can choose which one.
+- **Call**: opens the phone number with your phone app (a `tel:` link). Shown when the person has a phone number.
+- **Video call**: opens a Microsoft Teams chat or call with the address, or a new Google Meet, in your browser.
+- **WhatsApp**: opens a WhatsApp chat in your browser. Mindy reads a phone number without a country code as a number in your **default country** (**Settings → Composing → Default country for phone numbers**, Argentina by default); numbers that are not valid are not linked.
+- **See all their emails**: searches the server for messages from or to that person.
+- **Add to contacts**: shown only when the person is not in your address book yet.
+
+### Several emails, phones and favorites
+
+A contact can have up to 20 emails and 20 phone numbers. The first email is the **principal** address: Mindy uses it when you write to the person without choosing one, and the list shows it with a "+N" for the others. Click **Add to favorites** (the star) to put someone in **Favorites**; favorites also appear under their letter. Favorites are stored with the contact on this computer only.
+
+### Create and edit a contact
+
+Click **New contact** (+) in the Contacts window, or **Add to contacts** on a card. Fill in the fields you need; **Add email**, **Add phone** and **Add field** add more (nickname, birthday, addresses, websites and others). The first email in the list is the principal address. To change a contact, select it, click **Edit** and then **Save**. If you select another contact while the current one has changes, Mindy asks **Save changes?**, with **Save**, **Discard** and **Cancel**.
+
+A photo is picked from a file (PNG, JPEG, GIF or WebP, up to 2 MB). Mindy turns it upright, reduces it to 256 pixels and stores it as a small JPEG without its metadata (the location, camera data and other EXIF information are removed). A contact's photo is shown in lists only for a sender that Mindy verified; for anyone else, the initials are shown.
+
+To remove a contact, open it and click **Delete contact**. Only the contact is removed from this computer; your messages are not affected.
+
+### Suggestions when you write
+
+When you type a recipient in **To**, **Cc** or **Bcc**, Mindy suggests people from your contacts first, then the addresses you used in this session. Contacts you write to most come first. Mindy counts the addresses of messages you send, on this computer, to rank those suggestions. Turn the counting off in **Settings → Privacy and security → Contacts → Count how often I write to people**; turning it off also clears the counts.
+
+### Offer to add people when you reply
+
+This is **off by default**. Turn it on in **Settings → Composing → Offer to add contacts when replying**. After a reply or reply-all is sent, if it went to people who are not in your contacts, Mindy shows a notice: one person (**Add {name} to your contacts?**) or several (**Add 3 people to your contacts?**). Click **Add** to open the contact editor, or, for several people, untick anyone you do not want and save the rest. The message has already been sent; this step does not change it.
+
+### Import contacts from Google, Outlook or a file
+
+1. Open **Contacts** and click **More actions** (the ⋯ button), then **Import contacts**.
+2. Click **Choose file** and pick a `.vcf` (vCard) or `.csv` file. Mindy reads the file on your computer and sends nothing. It accepts files up to 20 MB and 20,000 contacts.
+3. Check the preview. The counts show **New**, **Duplicates** and **Problems** (rows Mindy could not read, such as an email that is not valid). Use **Show** to filter the rows. Nothing has been written yet.
+4. For a contact that already exists, choose what to do: **Merge** fills in blank fields and adds new emails and groups without overwriting what you have; **Skip** leaves the existing contact as it is; **Add anyway** creates a second contact. The choice applies to every duplicate, and you can change any single row.
+5. Click **Import** (with the number of contacts). The summary shows what was added, merged, skipped and not imported.
+
+To get the file, export from the service first: in **Google Contacts**, choose **Export** and then **Google CSV** or **vCard**; in **Outlook**, use the contacts export to **CSV** (on the web, **People → Manage → Export contacts**; in the desktop app, **File → Open & Export → Import/Export**). Menus change over time; choose the CSV or vCard option.
+
+### Export contacts
+
+**More actions** (⋯) → **Export vCard 4.0** or **Export vCard 3.0** saves every contact to a `.vcf` file that you choose. Version 3.0 is for older programs. The file is **plain text**: anyone who opens it can read the names, emails, phones and notes, so store it with care.
+
+### Delete all contacts, or reset
+
+**Settings → Privacy and security → Contacts → Delete all contacts** removes every contact, group and recipient count, and the key that opens the address book. It cannot be undone, so export first if you may need the contacts again. **Reset contacts** (in **More actions** and in the same settings section) does the same. Use it when Mindy says that the address book cannot be opened: Mindy never deletes contacts on its own, so an unreadable book stays as it is until you reset it.
+
+### Privacy
+
+- The address book is encrypted with AES-256-GCM. Its key is kept in your operating system's credential store under its own entry (`contacts-key`), separate from the key of the header index. Without that key, a copy of the file cannot be read.
+- Nothing is sent to a server, to Google, to Microsoft or to any other service by Mindy. The only links Mindy opens are the ones you click: the Teams, Google Meet and WhatsApp links, and `tel:` numbers.
+- If the key is lost (for example after reinstalling the operating system), the address book cannot be opened. Export a vCard now and then to keep a copy.
+- Contacts are not synced with Google or Microsoft yet; see [Not available yet](#not-available-yet).
 
 ## Writing messages
 
@@ -251,7 +315,8 @@ Choose a style in **Settings → General → Keyboard**: **Mindy** (the default,
 | Navigation | Next message | <kbd>↓</kbd>, <kbd>J</kbd> |
 | Navigation | Previous message | <kbd>↑</kbd>, <kbd>K</kbd> |
 | Navigation | Open message | <kbd>Enter</kbd> |
-| Navigation | Search | <kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>Ctrl</kbd>+<kbd>F</kbd>, <kbd>/</kbd> |
+| Navigation | Search | <kbd>Ctrl</kbd>+<kbd>F</kbd>, <kbd>/</kbd> |
+| Navigation | Open contacts | <kbd>Ctrl</kbd>+<kbd>K</kbd> |
 | Navigation | Get messages (refresh) | <kbd>F5</kbd>, <kbd>Ctrl</kbd>+<kbd>T</kbd> |
 | Composer | Send message | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> |
 | General | Close message, composer or dialog | <kbd>Esc</kbd> |
@@ -269,6 +334,7 @@ Choose a style in **Settings → General → Keyboard**: **Mindy** (the default,
 | Move to… (opens the Move menu on the current message) | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> |
 | Flag / unflag | <kbd>Insert</kbd> |
 | Search | <kbd>Ctrl</kbd>+<kbd>E</kbd> |
+| Open contacts | <kbd>Ctrl</kbd>+<kbd>K</kbd> |
 | Next / previous / open | <kbd>↓</kbd> / <kbd>↑</kbd> / <kbd>Enter</kbd> |
 | Get messages | <kbd>F5</kbd>, <kbd>F9</kbd> |
 
@@ -286,6 +352,7 @@ Choose a style in **Settings → General → Keyboard**: **Mindy** (the default,
 | Next / previous | <kbd>J</kbd>, <kbd>↓</kbd> / <kbd>K</kbd>, <kbd>↑</kbd> |
 | Open message | <kbd>O</kbd>, <kbd>Enter</kbd> |
 | Search | <kbd>/</kbd> |
+| Open contacts | <kbd>Ctrl</kbd>+<kbd>K</kbd> |
 | Get messages | <kbd>F5</kbd> |
 
 In every style, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends, <kbd>Esc</kbd> closes, <kbd>Ctrl</kbd>+<kbd>\\</kbd> collapses or expands the sidebar, <kbd>?</kbd> or <kbd>Ctrl</kbd>+<kbd>/</kbd> shows help, and <kbd>Shift</kbd>+<kbd>↑</kbd> / <kbd>Shift</kbd>+<kbd>↓</kbd> extends the message selection in the list. When messages are selected, <kbd>Delete</kbd> and the active style's read/unread, star/flag, archive and move shortcuts act on the whole selection even when no message is open. Single-key shortcuts (such as Gmail's letters or Outlook's <kbd>Backspace</kbd>) never fire while you type in a field or the editor, or while a dialog is open.
@@ -322,6 +389,6 @@ For bugs, [open an issue](https://github.com/xmasdv/mindy/issues/new/choose) and
 
 These are on the [roadmap](ROADMAP.md) but **not implemented**:
 
-- Google Calendar and Google Contacts, including contact photos.
+- Google Calendar, and syncing contacts with Google or Microsoft. The address book is local only for now (see [Contacts](#contacts)).
 - Signed Windows installers and a published automatic update channel.
 - Offline reading of message bodies or attachments (only the encrypted header index is stored locally, by design).

@@ -505,6 +505,21 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_file_that_is_gone_reads_as_no_photo() {
+        let dir = TempDir::new();
+        let store = ContactStore::new(&dir.0, secrets());
+        let ana = store
+            .save_contact(
+                person("Ana", "ana@example.com"),
+                PhotoChange::Replace(png()),
+            )
+            .unwrap();
+        assert!(ana.has_photo);
+        std::fs::remove_file(photo_path(&dir, &ana.id)).unwrap();
+        assert_eq!(store.photo(&ana.id).unwrap(), None);
+    }
+
+    #[test]
     fn photo_round_trip_and_aad_swap_is_rejected() {
         let dir = TempDir::new();
         let store = ContactStore::new(&dir.0, secrets());

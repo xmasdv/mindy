@@ -22,6 +22,19 @@ Mindy is a fast, private, always-online, open-source (MIT) desktop email client 
 
 - **Always online:** every mailbox operation goes to the IMAP server; full message bodies and attachments are never written to disk. The only local mail data is an optional encrypted header index: headers only, never bodies or attachments. It holds sender, subject, date, flags, a preview of at most 200 characters, Message-ID, In-Reply-To, References, List-Id, List-Unsubscribe (with its One-Click flag), IMAP keywords and Gmail label names, and the sender state. A List-Unsubscribe value can contain a per-recipient token, so it is encrypted like the rest of the index and erased with it. The index is on by default and erasable in Settings → Privacy and security.
 - **Simple:** a small feature set done well.
+
+## Data on disk
+
+Everything Mindy keeps on the computer, and how it is protected. Nothing is uploaded: no local file is sent to a server or a service.
+
+| Data | Where | Protection | Erased by |
+|---|---|---|---|
+| Header index (headers only, see above) | One encrypted file per account in the app data folder | AES-256-GCM; key `cache-key` in the OS credential store | Settings → Privacy and security → Erase local index, or removing the account |
+| Address book: contacts, groups, favorites, notes, and recipient counts while counting is on | `contacts/book.bin` in the app data folder | AES-256-GCM; key `contacts-key`, separate from the index key | Delete all contacts, or Reset contacts |
+| Contact photos | `contacts/photos/<id>.bin`, one encrypted file each | The same key as the address book; re-encoded as a JPEG of at most 64 KB with metadata removed | The same as the address book |
+| Preferences (default phone country, add-on-reply switch, counting switch) | `contacts-settings.json` in the settings folder | Plain JSON; holds no personal data | Not personal data, so not erased with the book |
+
+An export to vCard writes a plain `.vcf` file to a place you choose; that file is not encrypted. Mail bodies and attachments are never written to disk.
 - **Private:** credentials in the OS keychain, remote content blocked, no telemetry.
 - **Open:** MIT License, public repository.
 
@@ -38,7 +51,8 @@ Mindy is a fast, private, always-online, open-source (MIT) desktop email client 
 | Signatures | Several named HTML signatures, a default per account, a picker in the composer |
 | Triage | Flags (read, starred, answered), move, delete (to Trash; permanent when already in Trash) |
 | Attachments | Save to a user-chosen path; attach files when composing (25 MB total); forwards carry the original's attachments |
-| Productivity | Sender identities, undo send (five seconds), in-memory recipient suggestions, multi-select with move, archive and junk, folder create/rename/delete, print/PDF and `.eml` export |
+| Contacts | A local address book, encrypted and erasable: search, a card from any name with Write, Call, Video call, WhatsApp and see-all-mail actions, favorites, several emails and phones, groups, photos, import from vCard and Google or Outlook CSV files with a preview, vCard 3.0 and 4.0 export, recipient suggestions in To, Cc and Bcc, and an offer to add the people a reply went to (off by default) |
+| Productivity | Sender identities, undo send (five seconds), recipient suggestions from the address book and this session, multi-select with move, archive and junk, folder create/rename/delete, print/PDF and `.eml` export |
 | Appearance and language | Light, dark and system themes; English and Español (Latinoamérica) |
 | Updates | Opt-in signed updater, inactive unless a trusted key and HTTPS endpoint are embedded |
 
@@ -48,7 +62,7 @@ Mindy is a fast, private, always-online, open-source (MIT) desktop email client 
 |---|---|
 | Offline mode | Requires the network; no sync engine |
 | Local mail store | Message bodies and attachments stay on the server; search is server-side. Only the optional encrypted header index (headers only) is kept locally (see the [README](../README.md#local-header-index)) |
-| Calendar and contacts | Not included; Google Calendar and Contacts are planned, see [ROADMAP.md](ROADMAP.md) |
+| Calendar and contact sync | Calendar is not included. The address book is local only; syncing contacts with Google or Microsoft is planned, see [ROADMAP.md](ROADMAP.md) |
 | Microsoft OAuth | Planned, see [ROADMAP.md](ROADMAP.md) |
 | AI features | Out of scope |
 

@@ -16,6 +16,7 @@
     type ImportFilter,
   } from "#lib/contacts/import";
   import { contacts } from "#lib/stores/contacts.svelte";
+  import { isTabStop, onRadioKey } from "#lib/contacts/radio";
   import type { DuplicateAction, ImportFormat, ImportPreview, ImportSummary, PreviewRow } from "#lib/ipc-types.generated";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
@@ -197,8 +198,15 @@
         <div class="default">
           <span class="label" id="import-default-label">{t("contacts.import.duplicates.label")}</span>
           <div class="choices" role="radiogroup" aria-labelledby="import-default-label">
-            {#each DUPLICATE_ACTIONS as action (action)}
-              <button class="choice" type="button" role="radio" aria-checked={defaultAction === action} onclick={() => (defaultAction = action)}>{t(CHOICE_KEYS[action])}</button>
+            {#each DUPLICATE_ACTIONS as action, i (action)}
+              <button
+                class="choice"
+                type="button"
+                role="radio"
+                aria-checked={defaultAction === action}
+                tabindex={isTabStop(action, defaultAction, DUPLICATE_ACTIONS, i) ? 0 : -1}
+                onclick={() => (defaultAction = action)}
+                onkeydown={(event) => onRadioKey(event, DUPLICATE_ACTIONS, defaultAction, (next) => (defaultAction = next))}>{t(CHOICE_KEYS[action])}</button>
             {/each}
           </div>
         </div>
@@ -206,6 +214,7 @@
 
       <ul class="rows" aria-label={t("contacts.import.title")} use:scrollEdge>
         {#each shown as row (row.index)}
+          {@const choice = actionFor(row, defaultAction, overrides)}
           <li class={["row", row.status === "dropped" && "dropped"]}>
             <Avatar name={initials(row)} email={row.email ?? ""} size={32} />
             <span class="who">
@@ -220,8 +229,15 @@
             </span>
             {#if row.status === "duplicate"}
               <span class="choices small" role="radiogroup" aria-label={t("contacts.import.rowChoice")}>
-                {#each DUPLICATE_ACTIONS as action (action)}
-                  <button class="choice" type="button" role="radio" aria-checked={actionFor(row, defaultAction, overrides) === action} onclick={() => setChoice(row.index, action)}>{t(CHOICE_KEYS[action])}</button>
+                {#each DUPLICATE_ACTIONS as action, i (action)}
+                  <button
+                    class="choice"
+                    type="button"
+                    role="radio"
+                    aria-checked={choice === action}
+                    tabindex={isTabStop(action, choice, DUPLICATE_ACTIONS, i) ? 0 : -1}
+                    onclick={() => setChoice(row.index, action)}
+                    onkeydown={(event) => onRadioKey(event, DUPLICATE_ACTIONS, choice, (next) => setChoice(row.index, next))}>{t(CHOICE_KEYS[action])}</button>
                 {/each}
               </span>
             {:else}

@@ -14,6 +14,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Redesigned Add account flow:** rebuilt **Add account** as a standalone two-step modal (never stacked over Settings; cancelling when opened from Settings → Accounts returns to Settings). Step 1 presents 5 provider tiles (**Gmail**, **Outlook / Hotmail**, **iCloud**, **Yahoo**, and **Other account**). Step 2 shows only what that provider needs: browser sign-in with a **Why?** disclosure for Gmail's temporary unverified-app notice (3-step walkthrough, full-access reason, server-free privacy note, **Copy question for my AI**, **View code on GitHub**, and an app-password fallback), **Continue with Microsoft** for Outlook/Hotmail, email + app password with **How do I get an app password?** disclosure and optional display name for iCloud/Yahoo, and automatic server detection (with **Advanced options** / **Server settings** expanded only when needed) for **Other account**, plus dedicated waiting, error, and **Account added!** states.
 
+### Contacts
+
+- **Address book:** a new **Contacts** window, opened with the people button next to **New message** or with <kbd>Ctrl</kbd>+<kbd>K</kbd>. Contacts are stored encrypted on this computer, with their own key, and nothing is uploaded.
+- **Find and open people:** search by name, email, company or phone. Click any name or address in a message for a card with **Write**, **Call**, **Video call** (Teams or Google Meet), **WhatsApp** and **See all their emails**.
+- **Edit:** several emails and phone numbers per contact, favorites, groups and photos (turned upright and reduced). Mindy asks before it drops unsaved changes.
+- **Suggestions:** recipient suggestions in To, Cc and Bcc list your contacts first, ranked by how often you write to them. Counting can be turned off in **Settings → Privacy and security**.
+- **Offer to add people after a reply:** off by default. Turn it on in **Settings → Composing**; after a reply, Mindy offers to add the people who are not in your contacts.
+- **Import** vCard (`.vcf`) and Google or Outlook CSV files, with a preview and a choice for duplicates (merge, skip or add anyway). Nothing is written until you confirm.
+- **Export** your contacts as vCard 4.0 or 3.0. The file is plain text.
+- **Delete all contacts** and **Reset contacts** in **Settings → Privacy and security** remove the address book and its key.
+- Search stays on <kbd>Ctrl</kbd>+<kbd>F</kbd> and <kbd>/</kbd> (Outlook style: <kbd>Ctrl</kbd>+<kbd>E</kbd>). Contacts are not synced with Google or Microsoft yet.
+
 ## [1.3.2] - 2026-12-15
 
 Includes everything prepared for 1.3.1, which was not released.
