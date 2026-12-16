@@ -10,7 +10,10 @@ import { isTauri } from "../api";
 import type { Address } from "../types";
 
 export const CONTACTS_ACTION_EVENT = "contacts:action";
+export const CONTACTS_CHANGED_EVENT = "contacts:changed";
 const CHANNEL = "mindy-contacts";
+const CHANGED_CHANNEL = "mindy-contacts-changed";
+const WINDOW_TOKEN = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 /** How long an action waits for the contacts window to announce that it is listening. */
 export const READY_TIMEOUT_MS = 5000;
 
@@ -138,4 +141,41 @@ export function resetContactsWindowState(): void {
   if (pending) clearTimeout(pending.timer);
   pending = null;
   open = false;
+}
+
+/** Announces to other windows that the address book changed on disk, so their lists update live. */
+export function notifyContactsChanged(): void {
+  const payload = { sender: WINDOW_TOKEN };
+  if (isTauri) {
+    void emit(CONTACTS_CHANGED_EVENT, payload);
+  } else if (typeof BroadcastChannel !== "undefined") {
+    const channel = new BroadcastChannel(CHANGED_CHANNEL);
+    channel.postMessage(payload);
+    channel.close();
+  }
+}
+
+/** Runs `handler` whenever another window notifies that the address book changed. */
+export function onContactsChanged(handler: () => void): () => void {
+  const accept = (value: unknown) => {
+    if (!value || typeof value !== "object") return;
+    if ((value as { sender?: unknown }).sender === WINDOW_TOKEN) return;
+    handler();
+  };
+  if (isTauri) {
+    let off: (() => void) | undefined;
+    let stopped = false;
+    void listen<unknown>(CONTACTS_CHANGED_EVENT, (event) => accept(event.payload)).then((unlisten) => {
+      if (stopped) unlisten();
+      else off = unlisten;
+    });
+    return () => {
+      stopped = true;
+      off?.();
+    };
+  }
+  if (typeof BroadcastChannel === "undefined") return () => {};
+  const channel = new BroadcastChannel(CHANGED_CHANNEL);
+  channel.onmessage = (event: MessageEvent<unknown>) => accept(event.data);
+  return () => channel.close();
 }

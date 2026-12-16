@@ -35,11 +35,14 @@
   }
   let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, onpress, onchoose, onopenwindow, oncontext, ontoggleflag }: Props = $props();
 
-  const person = $derived(showRecipients ? m.to[0] : m.from[0]);
+  const person = $derived.by(() => {
+    const raw = showRecipients ? m.to[0] : m.from[0];
+    return raw ? contacts.resolveAddress(raw) : undefined;
+  });
 
   function sender() {
-    if (showRecipients) return m.to.length ? t("messageList.row.toRecipients", { addresses: addressListLabel(m.to) }) : t("messageList.row.noRecipients");
-    return senderLabel(m.from) || t("messageList.row.noSender");
+    if (showRecipients) return m.to.length ? t("messageList.row.toRecipients", { addresses: addressListLabel(contacts.resolveAddresses(m.to)) }) : t("messageList.row.noRecipients");
+    return senderLabel(contacts.resolveAddresses(m.from)) || t("messageList.row.noSender");
   }
 </script>
 

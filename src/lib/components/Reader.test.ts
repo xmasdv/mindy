@@ -157,4 +157,59 @@ describe("Reader header while the body loads (S5)", () => {
     expect(container.querySelector("iframe")).not.toBeNull();
     unmount();
   });
+
+  it("shows the saved contact display name and initials in the reader header and recipients live", async () => {
+    const { contacts } = await import("#lib/stores/contacts.svelte");
+    const row = live("a", "INBOX", 22, 1, {
+      seen: true,
+      subject: "Cobro",
+      from: [{ name: null, email: "lucas@ddv.com.ar" }],
+      date,
+    });
+    mail.accounts.items = [account];
+    mail.list.current = { accountId: "a", folder: "INBOX" };
+    mail.list.messages = [row];
+    mail.reader.openKey = rowKey(row);
+    mail.reader.openRef = refOfRow(row);
+    mail.reader.detail = {
+      ...detailFor(22, "<p>Hola</p>"),
+      from: [{ name: null, email: "lucas@ddv.com.ar" }],
+      to: [{ name: null, email: "lucas@ddv.com.ar" }],
+      date,
+    } as MessageDetail;
+    mail.reader.detailLoading = false;
+    contacts.book = {
+      contacts: [
+        {
+          id: "l1",
+          uid: "u-l1",
+          displayName: "Lucas San Miguel",
+          given: null,
+          family: null,
+          emails: [{ label: "work", value: "lucas@ddv.com.ar" }],
+          phones: [],
+          org: null,
+          title: null,
+          notes: null,
+          hasPhoto: false,
+          groups: [],
+          source: { kind: "local" },
+          etag: null,
+          readOnly: false,
+          favorite: false,
+          updated: "2026-12-16T00:00:00Z",
+        },
+      ],
+      groups: [],
+      frequency: {},
+    };
+
+    const { container, unmount } = render(Reader);
+    expect(container.querySelector(".from-name")?.textContent).toBe("Lucas San Miguel");
+    expect(container.querySelector(".from-email")?.textContent).toBe("<lucas@ddv.com.ar>");
+    expect(container.querySelector(".avatar")?.textContent?.trim()).toBe("LM");
+    expect(container.querySelector(".recipients dd")?.textContent).toContain("Lucas San Miguel <lucas@ddv.com.ar>");
+    contacts.book = { contacts: [], groups: [], frequency: {} };
+    unmount();
+  });
 });

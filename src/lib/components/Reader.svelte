@@ -28,7 +28,7 @@
   const summary = $derived(mail.list.find(mail.reader.openKey));
   // The header is the list row until the detail arrives; the detail then supplies the same fields.
   const head = $derived(detail ?? (mail.reader.detailLoading ? summary : undefined));
-  const headFrom = $derived(head?.from[0]);
+  const headFrom = $derived(head?.from[0] ? contacts.resolveAddress(head.from[0]) : undefined);
   // The sender's contact photo, fetched only for a verified sender (SenderAvatar shows it under the same rule).
   let headPhoto = $state<string | null>(null);
   $effect(() => {
@@ -192,7 +192,7 @@
 </script>
 
 {#snippet people(list: Address[])}
-  {#each list as entry, i (i)}{#if i}, {/if}<button class="person" type="button" onclick={(e) => contacts.openCard(entry, e.currentTarget as HTMLElement, e.detail === 0)}>{formatAddress(entry)}</button>{/each}
+  {#each list as entry, i (i)}{@const resolved = contacts.resolveAddress(entry)}{#if i}, {/if}<button class="person" type="button" onclick={(e) => contacts.openCard(entry, e.currentTarget as HTMLElement, e.detail === 0)}>{formatAddress(resolved)}</button>{/each}
 {/snippet}
 
 <section class="reader" aria-label={t("reader.section")}>

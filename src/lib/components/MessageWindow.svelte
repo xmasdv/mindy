@@ -14,6 +14,7 @@
   import { avatarHue, initials } from "#lib/reader-avatar";
   import { canOfferImages, spamActions } from "#lib/spam";
   import { mail } from "#lib/store.svelte";
+  import { contacts } from "#lib/stores/contacts.svelte";
   import { theme } from "#lib/theme.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { refOf, type Address, type AttachmentInfo, type MessageDetail, type MessageRef } from "#lib/types";
@@ -58,7 +59,7 @@
     return f ? folderLabel(f) : ref.folder;
   });
 
-  const headFrom = $derived(detail?.from[0]);
+  const headFrom = $derived(detail?.from[0] ? contacts.resolveAddress(detail.from[0]) : undefined);
   const imagesBlocked = $derived(detail?.remoteImages === "blocked");
   const imagesOffered = $derived(canOfferImages(openRole));
   const spam = $derived(spamActions([openRole]));
@@ -145,6 +146,8 @@
   }
 
   onMount(() => {
+    void contacts.ensureLoaded();
+    const stopContacts = contacts.watchFocus();
     void (async () => {
       await mail.loadAccounts();
       void mail.loadFolders(ref.accountId);
@@ -153,6 +156,7 @@
     return () => {
       alive = false;
       clearTimeout(readTimer);
+      stopContacts();
     };
   });
 
@@ -394,7 +398,7 @@
   }
 
   function people(list: Address[]) {
-    return list.map(formatAddress).join(", ");
+    return contacts.resolveAddresses(list).map(formatAddress).join(", ");
   }
 </script>
 
