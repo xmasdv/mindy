@@ -84,3 +84,20 @@ describe("the sender logo is asked for only when it can be shown", () => {
     expect(ask).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("SenderAvatar contact photo", () => {
+  const photo = "data:image/jpeg;base64,AAAA";
+
+  it("shows the contact photo for a verified sender, before the initials", () => {
+    const { container } = render(SenderAvatar, { email: "ana@acme.example", verified: true, label: "AG", background: "hsl(10 45% 42%)", photo });
+    const img = container.querySelector("img.photo") as HTMLImageElement | null;
+    expect(img?.getAttribute("src")).toBe(photo);
+    expect(container.textContent).not.toContain("AG");
+  });
+
+  it("never shows the photo for an unverified sender: initials instead", () => {
+    const { container } = render(SenderAvatar, { email: "boss@acme.example", verified: false, label: "BO", background: "hsl(10 45% 42%)", photo });
+    expect(container.querySelector("img.photo")).toBeNull();
+    expect(container.textContent).toContain("BO");
+  });
+});

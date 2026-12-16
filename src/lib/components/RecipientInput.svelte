@@ -1,20 +1,33 @@
 <script lang="ts">
-  import { t } from "#lib/i18n";
+  import { t, tp } from "#lib/i18n";
   import { tick } from "svelte";
-  import { suggestionsForAccount, insertSuggestion, recipientRange } from "#lib/recipient-suggestions";
+  import { insertSuggestion, insertAddresses, recipientRange } from "#lib/recipient-suggestions";
+  import { rankRecipients, type Suggestion } from "#lib/contacts/rank";
+  import { contacts } from "#lib/stores/contacts.svelte";
   import type { Address } from "#lib/types";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
 
   let { label, id, value = $bindable(), input = $bindable(), memory, accountId, disabled = false, placeholder = "", oncommit }: {
     label: string; id: string; value: string; input?: HTMLInputElement; memory: Record<string, Address[]>; accountId: string; disabled?: boolean; placeholder?: string; oncommit?: () => void;
   } = $props();
+  /** A group this big is inserted only after the user confirms. */
+  const CONFIRM_ABOVE = 50;
   const listId = $derived(`recipients-${id}`);
   let focused = $state(false);
   let dismissed = $state(false);
   let cursor = $state(0);
   let active = $state(0);
+  let askFor = $state<Extract<Suggestion, { kind: "group" }> | null>(null);
+
+  $effect(() => {
+    void contacts.ensureLoaded();
+  });
+
+  // Address book first, then the addresses this session has written to (the existing memory).
   const matches = $derived.by(() => {
     const [start, end] = recipientRange(value, cursor);
-    return suggestionsForAccount(memory, accountId, value.slice(start, end)).slice(0, 8);
+    const recent = Object.hasOwn(memory, accountId) ? memory[accountId] : [];
+    return rankRecipients(contacts.book, value.slice(start, end), recent).slice(0, 8);
   });
   const open = $derived(focused && !dismissed && matches.length > 0 && !disabled);
 
@@ -23,8 +36,9 @@
     dismissed = false;
     active = 0;
   }
-  async function choose(address: Address) {
-    const result = insertSuggestion(value, cursor, address);
+
+  /** Puts the chosen text in the field and moves the caret after it. */
+  async function place(result: { value: string; cursor: number }) {
     value = result.value;
     dismissed = true;
     await tick();
@@ -33,6 +47,23 @@
     cursor = result.cursor;
     oncommit?.();
   }
+
+  async function choose(suggestion: Suggestion) {
+    if (suggestion.kind === "group") {
+      if (suggestion.members.length > CONFIRM_ABOVE) {
+        askFor = suggestion;
+        return;
+      }
+      return insertGroup(suggestion);
+    }
+    await place(insertSuggestion(value, cursor, suggestion.address));
+  }
+
+  function insertGroup(group: Extract<Suggestion, { kind: "group" }>) {
+    askFor = null;
+    return place(insertAddresses(value, cursor, group.members));
+  }
+
   function keydown(event: KeyboardEvent) {
     if (!open) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -47,20 +78,38 @@
       dismissed = true;
     }
   }
+
+  function rowKey(s: Suggestion): string {
+    return s.kind === "group" ? `group:${s.group.id}` : `mail:${s.address.email}`;
+  }
 </script>
 
 <div class="recipient-input">
   <input bind:this={input} bind:value {disabled} {placeholder} aria-label={label} role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls={listId} aria-activedescendant={open ? `${listId}-${active}` : undefined} spellcheck="false" autocomplete="off" onfocus={() => { focused = true; update(); }} onblur={() => (focused = false)} oninput={update} onclick={update} onkeyup={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") update(); }} onkeydown={keydown} />
   {#if open}
     <ul id={listId} role="listbox" aria-label={t("compose.recipientSuggestions", { label })}>
-      {#each matches as address, i (address.email)}
-        <li id={`${listId}-${i}`} role="option" aria-selected={i === active} onpointerdown={(event) => { event.preventDefault(); void choose(address); }}>
-          {#if address.name}<strong class="name">{address.name}</strong>{/if}<span class="address">{address.email}</span>
+      {#each matches as suggestion, i (rowKey(suggestion))}
+        <li id={`${listId}-${i}`} role="option" aria-selected={i === active} onpointerdown={(event) => { event.preventDefault(); void choose(suggestion); }}>
+          {#if suggestion.kind === "group"}
+            <strong class="name">{suggestion.group.name}</strong><span class="address">{tp("contacts.recipients.members", suggestion.members.length)}</span>
+          {:else}
+            {#if suggestion.address.name}<strong class="name">{suggestion.address.name}</strong>{/if}<span class="address">{suggestion.address.email}</span>
+          {/if}
         </li>
       {/each}
     </ul>
   {/if}
 </div>
+
+{#if askFor}
+  <ConfirmDialog
+    title={t("contacts.recipients.bigGroupTitle", { name: askFor.group.name })}
+    message={tp("contacts.recipients.bigGroupMessage", askFor.members.length)}
+    confirmLabel={t("contacts.recipients.insertAll")}
+    onconfirm={() => askFor && insertGroup(askFor)}
+    oncancel={() => (askFor = null)}
+  />
+{/if}
 
 <style>
   .recipient-input { position: relative; flex: 1; min-width: 0; }

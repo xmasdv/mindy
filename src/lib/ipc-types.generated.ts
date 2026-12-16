@@ -430,12 +430,62 @@ etag: string | null,
 /**
  * True for online sources until write-back (#231).
  */
-readOnly: boolean, updated: string, };
+readOnly: boolean, 
+/**
+ * Starred by the user (Favorites). Local to the book until sync (#231).
+ */
+favorite: boolean, 
+/**
+ * NICKNAME, at most 200 characters.
+ */
+nickname?: string, 
+/**
+ * `YYYY-MM-DD`, or `--MM-DD` when the year is not known.
+ */
+birthday?: string, 
+/**
+ * Same form as `birthday`.
+ */
+anniversary?: string, 
+/**
+ * The second component of ORG.
+ */
+department?: string, 
+/**
+ * ADR, at most 20.
+ */
+addresses?: Array<PostalAddress>, 
+/**
+ * URL, at most 20; http or https only.
+ */
+websites?: Array<LabeledValue>, 
+/**
+ * IMPP (Teams, Skype and the like), at most 20. `label` is the service.
+ */
+handles?: Array<LabeledValue>, 
+/**
+ * RELATED, at most 20.
+ */
+related?: Array<RelatedPerson>, updated: string, };
 export type LabeledValue = { 
 /**
  * For example "work"; at most 32 characters.
  */
 label: string, value: string, };
+export type PostalAddress = { 
+/**
+ * For example "home" or "work"; at most 32 characters.
+ */
+label: string, street?: string, city?: string, region?: string, postalCode?: string, country?: string, };
+export type RelatedPerson = { 
+/**
+ * For example "spouse" or "manager"; at most 32 characters.
+ */
+label: string, 
+/**
+ * At most 200 characters.
+ */
+name: string, };
 export type ContactSource = { "kind": "local" } | { "kind": "imported", format: string, } | { "kind": "online", sourceId: string, };
 export type Group = { id: string, name: string, 
 /**
@@ -452,7 +502,65 @@ addOnReply: boolean,
 /**
  * Count the addresses of each sent message for suggestions. Switching it off clears the counts.
  */
-countRecipients: boolean, };
+countRecipients: boolean, 
+/**
+ * ISO 3166 code (two capital letters) for phone numbers without a country,
+ * used by the WhatsApp and tel: links. Argentina by default.
+ */
+defaultCountry: string, };
 export type PhotoInput = { "kind": "keep" } | { "kind": "remove" } | { "kind": "upload", dataBase64: string, };
 export type VcardVersion = "3.0" | "4.0";
 export type VcardExported = { written: number, };
+export type ImportFormat = "vcard" | "google" | "outlook";
+export type ProblemCode = "missing_end" | "no_name" | "invalid_value" | "invalid" | "bad_photo" | "photo_too_large" | "bad_birthday";
+export type DuplicateAction = "merge" | "skip" | "keep_both";
+export type RowStatus = "new" | "duplicate" | "dropped";
+export type PreviewRow = { 
+/**
+ * Position in the import: the key of a per-row decision.
+ */
+index: number, 
+/**
+ * The card number (vCard) or the line (CSV) in the file.
+ */
+line: number, status: RowStatus, problem: ProblemCode | null, name: string, email: string | null, 
+/**
+ * The existing contact a duplicate matches.
+ */
+matches: string | null, };
+export type ImportPreview = { 
+/**
+ * Opaque: names the session that holds the rows until commit or cancel.
+ */
+importId: string, format: ImportFormat, 
+/**
+ * Every card or row read, kept or dropped.
+ */
+total: number, 
+/**
+ * Rows that would be new contacts with the default choice.
+ */
+newCount: number, 
+/**
+ * Rows that match an existing contact (or an earlier row of the file).
+ */
+duplicateCount: number, 
+/**
+ * Rows with a problem, kept or dropped.
+ */
+problemCount: number, rows: Array<PreviewRow>, 
+/**
+ * True when `rows` stops at [`PREVIEW_ROWS`].
+ */
+rowsTruncated: boolean, };
+export type RowProblem = { line: number, problem: ProblemCode, };
+export type RowDecision = { index: number, action: DuplicateAction, };
+export type ImportSummary = { imported: number, merged: number, skipped: number, 
+/**
+ * The rows that were not imported, up to [`PROBLEM_LIST`].
+ */
+failed: Array<RowProblem>, failedCount: number, 
+/**
+ * Photos that could not be stored. Their contacts were still written, without a photo.
+ */
+photosFailed: number, };

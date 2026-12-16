@@ -85,6 +85,10 @@ pub mod invalid {
     pub const CHECK_MINUTES: &str = "check_minutes";
     pub const RULE_NOT_FOUND: &str = "rule_not_found";
     pub const IDENTITY_NOT_FOUND: &str = "identity_not_found";
+    pub const IMPORT_FORMAT: &str = "import_format";
+    pub const IMPORT_EMPTY: &str = "import_empty";
+    pub const IMPORT_UNREADABLE: &str = "import_unreadable";
+    pub const IMPORT_EXPIRED: &str = "import_expired";
     pub const SENDER_INVALID: &str = "sender_invalid";
     pub const RECIPIENT_INVALID: &str = "recipient_invalid";
     pub const RECIPIENT_REQUIRED: &str = "recipient_required";

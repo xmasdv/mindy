@@ -22,6 +22,7 @@ export type ShortcutId =
   | "previous"
   | "open"
   | "toggleSidebar"
+  | "contacts"
   | "help";
 
 /** Which key map is active: Mindy's own, or one that mimics Outlook or Gmail. */
@@ -81,7 +82,8 @@ export const SHORTCUTS: readonly Shortcut[] = build([
   ["next", "Next message", "Navigation", [c("ArrowDown"), c("j")], ["↓", "J"]],
   ["previous", "Previous message", "Navigation", [c("ArrowUp"), c("k")], ["↑", "K"]],
   ["open", "Open message", "Navigation", [c("Enter")], ["Enter"]],
-  ["search", "Search", "Navigation", [c("k", ctrl), c("f", ctrl), c("/")], ["Ctrl+K", "Ctrl+F", "/"]],
+  ["search", "Search", "Navigation", [c("f", ctrl), c("/")], ["Ctrl+F", "/"]],
+  ["contacts", "Open contacts", "Navigation", [c("k", ctrl)], ["Ctrl+K"]],
   ["refresh", "Get messages", "Navigation", [c("F5"), c("t", ctrl)], ["F5", "Ctrl+T"]],
   common.send,
   common.close,
@@ -104,6 +106,7 @@ const OUTLOOK: readonly Shortcut[] = build([
   ["previous", "Previous message", "Navigation", [c("ArrowUp")], ["↑"]],
   ["open", "Open message", "Navigation", [c("Enter")], ["Enter"]],
   ["search", "Search", "Navigation", [c("e", ctrl)], ["Ctrl+E"]],
+  ["contacts", "Open contacts", "Navigation", [c("k", ctrl)], ["Ctrl+K"]],
   ["refresh", "Get messages", "Navigation", [c("F5"), c("F9")], ["F5", "F9"]],
   common.send,
   common.close,
@@ -126,6 +129,7 @@ const GMAIL: readonly Shortcut[] = build([
   ["previous", "Previous message", "Navigation", [c("k"), c("ArrowUp")], ["K", "↑"]],
   ["open", "Open message", "Navigation", [c("o"), c("Enter")], ["O", "Enter"]],
   ["search", "Search", "Navigation", [c("/")], ["/"]],
+  ["contacts", "Open contacts", "Navigation", [c("k", ctrl)], ["Ctrl+K"]],
   ["refresh", "Get messages", "Navigation", [c("F5")], ["F5"]],
   common.send,
   common.close,

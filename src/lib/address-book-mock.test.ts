@@ -39,7 +39,7 @@ function draft(email: string, name = email): Contact {
     groups: [],
     source: { kind: "local" },
     etag: null,
-    readOnly: false,
+    readOnly: false, favorite: false,
     updated: new Date().toISOString(),
   };
 }
@@ -101,12 +101,12 @@ describe("address book (browser preview)", () => {
     await call("record_sent", { addresses: ["ana@example.com", "ANA@example.com", "bo@example.com"] });
     expect((await call<AddressBook>("load_address_book")).frequency["ana@example.com"].sent).toBe(1);
     const settings = await call<ContactSettings>("get_contact_settings");
-    expect(settings).toEqual({ addOnReply: false, countRecipients: true });
-    await call("set_contact_settings", { settings: { addOnReply: true, countRecipients: false } });
+    expect(settings).toEqual({ addOnReply: false, countRecipients: true, defaultCountry: "AR" });
+    await call("set_contact_settings", { settings: { addOnReply: true, countRecipients: false, defaultCountry: "AR" } });
     expect((await call<AddressBook>("load_address_book")).frequency).toEqual({});
     await call("record_sent", { addresses: ["bo@example.com"] });
     expect((await call<AddressBook>("load_address_book")).frequency).toEqual({});
-    expect(await call<ContactSettings>("get_contact_settings")).toEqual({ addOnReply: true, countRecipients: false });
+    expect(await call<ContactSettings>("get_contact_settings")).toEqual({ addOnReply: true, countRecipients: false, defaultCountry: "AR" });
   });
 
   it("answers the export without a file (no native dialog in the preview) and erases the book", async () => {

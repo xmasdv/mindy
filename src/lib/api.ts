@@ -5,7 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DiscoveredSettings } from "./autodiscover";
 import type { ApiCommand } from "./commands";
 import type { DeleteOutcome } from "./delete-confirm";
-import type { AddressBook, Contact, ContactSettings, Group, PhotoInput, VcardExported, VcardVersion } from "./ipc-types.generated";
+import type { AddressBook, Contact, ContactSettings, DuplicateAction, Group, ImportPreview, ImportSummary, PhotoInput, RowDecision, VcardExported, VcardVersion } from "./ipc-types.generated";
 import type {
   Account,
   Identity,
@@ -263,6 +263,8 @@ export const api = {
   deleteGroup: (id: string) => call<null>("delete_group", { id }),
   /** The photo as a data: URI, for display only; null when the contact has none. */
   getContactPhoto: (id: string) => call<string | null>("get_contact_photo", { id }),
+  /** Opens the image dialog in the backend; base64 of the picked file (for `PhotoInput` upload), null when cancelled. */
+  pickContactPhoto: () => call<string | null>("pick_contact_photo"),
   /** Counts one sent message's addresses, while counting is on. Call only after a successful send. */
   recordSent: (addresses: string[]) => call<null>("record_sent", { addresses }),
   getContactSettings: () => call<ContactSettings>("get_contact_settings"),
@@ -271,6 +273,14 @@ export const api = {
   exportContacts: (ids: string[] | null, version: VcardVersion) => call<VcardExported | null>("export_contacts", { ids, version }),
   /** Deletes the whole address book and its key. Settings are kept. */
   eraseContacts: () => call<null>("erase_contacts"),
+  /** Opens the contacts window, or focuses it when open. In the browser preview it opens the /contacts route in a tab. */
+  openContactsWindow: () => call<string>("open_contacts_window"),
+  /** Opens the file dialog in the backend (vCard or CSV) and reads the file; null when cancelled. Nothing is written yet. */
+  startImport: () => call<ImportPreview | null>("start_import"),
+  /** Writes an open import in one step. `defaultAction` applies to duplicates; `overrides` changes single rows. */
+  commitImport: (importId: string, defaultAction: DuplicateAction, overrides: RowDecision[]) => call<ImportSummary>("commit_import", { importId, defaultAction, overrides }),
+  /** Drops an open import without writing anything. */
+  cancelImport: (importId: string) => call<null>("cancel_import", { importId }),
 };
 
 /** Subscribes to backend mail events (IDLE watchers). A no-op outside Tauri. */
@@ -306,6 +316,17 @@ export async function onShellEvents(handlers: {
 }
 
 const EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+/** Open a tel: link for a normalised number (`+` and digits only). Anything else is ignored. */
+export async function openCallLink(href: string): Promise<boolean> {
+  if (!/^tel:\+\d{6,15}$/.test(href)) return false;
+  if (isTauri) {
+    await openUrl(href);
+  } else {
+    window.location.href = href;
+  }
+  return true;
+}
 
 /** Open an http(s)/mailto link in the system handler. Other schemes are ignored. */
 export async function openExternal(href: string): Promise<boolean> {

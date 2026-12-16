@@ -120,6 +120,27 @@ impl ContactStore {
         Ok(saved)
     }
 
+    /// Runs an import's edits as one locked read-modify-write. The book is written
+    /// only when `apply` returns `Ok`, so a refused row leaves the book unchanged.
+    pub fn apply_import<R>(
+        &self,
+        apply: impl FnOnce(&mut BookFile) -> AppResult<R>,
+    ) -> AppResult<R> {
+        self.mutate(apply)
+    }
+
+    /// Stores the photos of contacts an import wrote, after the book is written.
+    /// Returns how many could not be stored; the contacts themselves are kept.
+    pub fn store_photos(&self, photos: &[(String, String)]) -> u32 {
+        let mut failed = 0u32;
+        for (id, uri) in photos {
+            if self.photo_file(id).write(uri.as_bytes()).is_err() {
+                failed = failed.saturating_add(1);
+            }
+        }
+        failed
+    }
+
     /// Removes contacts, their photos and their group memberships. Unknown ids are ignored.
     pub fn delete_contacts(&self, ids: &[String]) -> AppResult<()> {
         self.mutate(|book| {
@@ -360,6 +381,15 @@ mod tests {
             source: model::ContactSource::Local,
             etag: None,
             read_only: false,
+            favorite: false,
+            nickname: None,
+            birthday: None,
+            anniversary: None,
+            department: None,
+            addresses: Vec::new(),
+            websites: Vec::new(),
+            handles: Vec::new(),
+            related: Vec::new(),
             updated: Utc::now(),
         }
     }
@@ -727,5 +757,33 @@ mod tests {
         assert_eq!(book.contacts.len(), 1);
         assert_eq!(book.groups.len(), 1);
         assert_eq!(book.groups[0].members, vec![ana.id]);
+    }
+
+    #[test]
+    fn an_import_that_fails_writes_nothing_and_one_that_succeeds_writes_all() {
+        let dir = TempDir::new();
+        let store = ContactStore::new(&dir.0, secrets());
+        store
+            .save_contact(person("Ana", "ana@example.com"), PhotoChange::Keep)
+            .expect("saves");
+        let before = store.load().expect("loads");
+
+        let refused = store.apply_import(|book| {
+            book.contacts.push(person("Bea", "bea@example.com"));
+            Err::<(), AppError>(AppError::Invalid("refused".into()))
+        });
+        assert!(refused.is_err());
+        assert_eq!(
+            store.load().expect("loads"),
+            before,
+            "a refused import changes nothing"
+        );
+
+        let written = store.apply_import(|book| {
+            book.contacts.push(person("Bea", "bea@example.com"));
+            Ok(())
+        });
+        assert!(written.is_ok());
+        assert_eq!(store.load().expect("loads").contacts.len(), 2);
     }
 }

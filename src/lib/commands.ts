@@ -101,11 +101,16 @@ export const API_COMMANDS = [
   "save_group",
   "delete_group",
   "get_contact_photo",
+  "pick_contact_photo",
   "record_sent",
   "get_contact_settings",
   "set_contact_settings",
   "export_contacts",
   "erase_contacts",
+  "open_contacts_window",
+  "start_import",
+  "commit_import",
+  "cancel_import",
 ] as const;
 
 /** Commands the interface invokes directly, only inside the desktop app (language, updater). */

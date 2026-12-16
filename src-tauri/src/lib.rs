@@ -233,6 +233,7 @@ pub fn run() {
                 secrets.clone(),
             ));
             app.manage(contacts::settings::store(&dir));
+            app.manage(contacts::import_session::ImportSessions::default());
             app.manage(state::AppState::new(store, accounts, secrets));
             notifications::register_app_id(&app.config().identifier);
             app.manage(notifications::NotificationSettings::new(
@@ -379,11 +380,16 @@ pub fn run() {
             commands::contacts::save_group,
             commands::contacts::delete_group,
             commands::contacts::get_contact_photo,
+            commands::contacts::pick_contact_photo,
             commands::contacts::record_sent,
             commands::contacts::get_contact_settings,
             commands::contacts::set_contact_settings,
             commands::contacts::export_contacts,
             commands::contacts::erase_contacts,
+            commands::contacts::open_contacts_window,
+            commands::contacts::start_import,
+            commands::contacts::commit_import,
+            commands::contacts::cancel_import,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

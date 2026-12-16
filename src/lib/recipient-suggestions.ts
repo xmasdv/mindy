@@ -1,4 +1,4 @@
-import { formatAddress, isValidEmail } from "./format";
+import { formatAddressList, isValidEmail } from "./format";
 import type { Address } from "./types";
 
 /** Locate the comma-separated entry containing the caret, respecting quoted names. */
@@ -35,10 +35,16 @@ export function suggestionsForAccount(memory: Record<string, Address[]>, account
   return filterSuggestions(Object.hasOwn(memory, accountId) ? memory[accountId] : [], query);
 }
 
+/** Inserts one address in place of the entry under the caret. */
 export function insertSuggestion(value: string, cursor: number, address: Address): { value: string; cursor: number } {
+  return insertAddresses(value, cursor, [address]);
+}
+
+/** Inserts several addresses (a group's members) in place of the entry under the caret. */
+export function insertAddresses(value: string, cursor: number, addresses: Address[]): { value: string; cursor: number } {
   const [start, end] = recipientRange(value, cursor);
   const leading = value.slice(start, end).match(/^\s*/)?.[0] ?? "";
   const trailing = value.slice(start, end).match(/\s*$/)?.[0] ?? "";
-  const replacement = leading + formatAddress(address);
+  const replacement = leading + formatAddressList(addresses);
   return { value: value.slice(0, start) + replacement + trailing + value.slice(end), cursor: start + replacement.length };
 }

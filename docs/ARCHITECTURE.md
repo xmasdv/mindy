@@ -234,11 +234,16 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `save_group` | `Group` (created when `id` is empty); every member must be a contact |
 | `delete_group` | Removes the group; its members stay in the book |
 | `get_contact_photo` | `string \| null`: the photo as a `data:` URI, for display only |
+| `pick_contact_photo` | `string \| null`: base64 of the image file picked in the backend's open dialog, for `save_contact`'s upload; null when cancelled |
 | `record_sent` | Counts each address once per message, while counting is on. The send path does not call it yet (2.0 #229, sending slice) |
-| `get_contact_settings` | `ContactSettings {addOnReply, countRecipients}` |
+| `get_contact_settings` | `ContactSettings {addOnReply, countRecipients, defaultCountry}`; `defaultCountry` is the ISO code used for phone numbers without a country (Argentina by default) |
 | `set_contact_settings` | Saves the settings; switching counting off clears the counts first |
 | `export_contacts` | `{written} \| null`: vCard 3.0 or 4.0 written to a file the user picks in the backend's save dialog; null when cancelled. Plaintext by design |
 | `erase_contacts` | Deletes the book, its photos and the book key; the settings are kept |
+| `open_contacts_window` | Opens the contacts window (label `contacts`, route `/contacts`, capability `contacts.json`), or focuses it when open; returns the label |
+| `start_import` | `ImportPreview \| null`: the backend's file dialog (vCard `.vcf` or CSV); reads the file (size checked from metadata, then decoded), parses it (vCard, or Google and Outlook CSV by header), and keeps the rows in memory under an opaque `importId` (30 minutes, at most 3). Writes nothing; null when cancelled |
+| `commit_import` | `{importId, defaultAction, overrides}` → `ImportSummary`: one locked book write (all or nothing) that merges, skips or adds each duplicate (default `merge`; `overrides` change single rows), then stores the photos. The session closes on success and is kept on failure |
+| `cancel_import` | `{importId}`: drops an open import without writing anything; an unknown id is ignored |
 
 ### Events (backend to UI)
 
