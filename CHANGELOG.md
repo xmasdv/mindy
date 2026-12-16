@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-16
+
+### Fixed
+
+- **Write from Contacts and contact cards:** clicking **Write** in the Contacts window or on a contact card now opens a standalone compose window pre-addressed to that person instead of leaving an invisible inline draft in the main window.
+- **Contact cards for unknown addresses:** **Open full record** is no longer shown for people who are not in your address book, and **Add to contacts** stays reachable even while an inline reply is open.
+- **Existing contacts with another address:** when a sender's email is not in your contacts yet, Mindy checks for matching names in your address book and offers to add the new address to the existing contact (with a picker when multiple contacts share the name) alongside **New contact**.
+
 ## [1.4.1] - 2026-12-16
 
 ### Fixed
@@ -403,7 +411,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/xmasdv/mindy/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/xmasdv/mindy/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/xmasdv/mindy/compare/v1.3.2...v1.4.0
 [1.3.2]: https://github.com/xmasdv/mindy/compare/v1.3.0...v1.3.2
