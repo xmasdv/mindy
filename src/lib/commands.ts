@@ -101,6 +101,7 @@ export const API_COMMANDS = [
   "save_group",
   "delete_group",
   "get_contact_photo",
+  "pick_contact_photo",
   "record_sent",
   "get_contact_settings",
   "set_contact_settings",

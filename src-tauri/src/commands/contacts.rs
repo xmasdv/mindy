@@ -106,6 +106,41 @@ pub async fn delete_group(book: State<'_, ContactStore>, id: String) -> AppResul
     book.delete_group(&id)
 }
 
+/// Opens the image dialog in the backend (the webview never names a path) and
+/// returns the picked file as base64, the form `save_contact` takes as an upload.
+/// The size is checked before the file is read; `save_contact` decodes and
+/// re-encodes it. `None` when the dialog is cancelled.
+#[tauri::command]
+pub async fn pick_contact_photo(app: AppHandle) -> AppResult<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    let Some(picked) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| AppError::Storage(e.to_string()))?;
+    tokio::task::spawn_blocking(move || -> AppResult<Option<String>> {
+        let size = std::fs::metadata(&path)
+            .map_err(|e| AppError::Storage(e.to_string()))?
+            .len();
+        if size > PHOTO_INPUT_BYTES as u64 {
+            return Err(AppError::TooLarge("the photo is over 2 MB".into()));
+        }
+        let bytes = std::fs::read(&path).map_err(|e| AppError::Storage(e.to_string()))?;
+        Ok(Some(
+            base64::engine::general_purpose::STANDARD.encode(bytes),
+        ))
+    })
+    .await
+    .map_err(|e| AppError::Storage(e.to_string()))?
+}
+
 /// The photo as a `data:` URI, for display only; `null` when there is none.
 #[tauri::command]
 pub async fn get_contact_photo(

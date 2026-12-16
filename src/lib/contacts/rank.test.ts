@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import type { AddressBook, Contact, Group } from "../ipc-types.generated";
+import { contactMatches, fold, groupAddresses, initialsOf, rankRecipients, searchContacts } from "./rank";
+
+function contact(id: string, displayName: string, extra: Partial<Contact> = {}): Contact {
+  return {
+    id, uid: `uid-${id}`, displayName, given: null, family: null, emails: [], phones: [], org: null, title: null,
+    notes: null, hasPhoto: false, groups: [], source: { kind: "local" }, etag: null, readOnly: false, updated: "2026-12-01T00:00:00Z",
+    ...extra,
+  };
+}
+
+const ana = contact("1", "Ana García", { emails: [{ label: "work", value: "ana@acme.example" }], org: "ACME S.A.", phones: [{ label: "mobile", value: "+54 11 4555-0101" }] });
+const susana = contact("2", "Susana Ruiz", { emails: [{ label: "home", value: "susana@mail.example" }] });
+const nunez = contact("3", "Núñez Pablo", { emails: [{ label: "work", value: "pablo@nunez.example" }], notes: "secreto de sala" });
+const grace = contact("4", "Grace Hopper", { emails: [{ label: "work", value: "grace@navy.example" }] });
+const book = (contacts: Contact[], groups: Group[] = [], frequency: AddressBook["frequency"] = {}): AddressBook => ({ contacts, groups, frequency });
+
+describe("fold", () => {
+  it("lowercases and drops accents", () => {
+    expect(fold("Núñez ÁLVARO")).toBe("nunez alvaro");
+  });
+});
+
+describe("searchContacts", () => {
+  const all = [susana, nunez, ana, grace];
+
+  it("finds a contact by name, any address, organisation or phone, ignoring case and accents", () => {
+    expect(searchContacts(all, "ana").map((c) => c.displayName)).toEqual(["Ana García", "Susana Ruiz"]);
+    expect(searchContacts(all, "PABLO@NUNEZ").map((c) => c.id)).toEqual(["3"]);
+    expect(searchContacts(all, "nunez").map((c) => c.id)).toEqual(["3"]);
+    expect(searchContacts(all, "núñez").map((c) => c.id)).toEqual(["3"]);
+    expect(searchContacts(all, "acme").map((c) => c.id)).toEqual(["1"]);
+    expect(searchContacts(all, "4555-0101").map((c) => c.id)).toEqual(["1"]);
+    expect(searchContacts(all, "navy.example").map((c) => c.id)).toEqual(["4"]);
+  });
+
+  it("does not search notes", () => {
+    expect(contactMatches(nunez, "secreto")).toBe(false);
+  });
+
+  it("lists every contact by name when the query is empty", () => {
+    expect(searchContacts(all, "  ").map((c) => c.displayName)).toEqual(["Ana García", "Grace Hopper", "Núñez Pablo", "Susana Ruiz"]);
+  });
+
+  it("puts names that start with the query first", () => {
+    const sofia = contact("5", "Sofía Ana Torres");
+    expect(searchContacts([sofia, susana, ana], "ana").map((c) => c.id)).toEqual(["1", "5", "2"]);
+  });
+});
+
+describe("rankRecipients", () => {
+  const frequent = contact("10", "Ana Pérez", { emails: [{ label: "work", value: "ana@x.example" }] });
+  const other = contact("11", "Anabel Ruiz", { emails: [{ label: "work", value: "anabel@x.example" }] });
+  const team: Group = { id: "g1", name: "Ana's team", members: ["10", "11"] };
+
+  it("ranks book addresses before session recents, with the group after the contacts", () => {
+    const result = rankRecipients(
+      book([other, frequent], [team], { "ana@x.example": { sent: 3, last: "2026-12-10T00:00:00Z" } }),
+      "ana",
+      [{ name: "Ana Old", email: "ana.old@elsewhere.example" }],
+    );
+    expect(result.map((s) => (s.kind === "group" ? `group:${s.group.name}` : s.address.email))).toEqual([
+      "ana@x.example",
+      "anabel@x.example",
+      "group:Ana's team",
+      "ana.old@elsewhere.example",
+    ]);
+  });
+
+  it("gives a group its members as recipients, and skips a member without an address", () => {
+    const noMail = contact("12", "Sin correo");
+    const group: Group = { id: "g2", name: "Equipo", members: ["10", "12"] };
+    expect(groupAddresses(book([frequent, noMail], [group]), group)).toEqual([{ name: "Ana Pérez", email: "ana@x.example" }]);
+  });
+
+  it("shows an address once, from the book rather than the session", () => {
+    const result = rankRecipients(book([frequent]), "ana@x", [{ name: "Ana Recent", email: "ANA@x.example" }]);
+    expect(result).toHaveLength(1);
+    expect(result[0].kind).toBe("contact");
+  });
+
+  it("returns nothing for an empty fragment", () => {
+    expect(rankRecipients(book([frequent]), "  ", [])).toEqual([]);
+  });
+});
+
+describe("initialsOf", () => {
+  it("uses the first and last word, or one letter, or the fallback", () => {
+    expect(initialsOf("ana maría García", "x")).toBe("AG");
+    expect(initialsOf("grace", "x")).toBe("G");
+    expect(initialsOf("", "bea@x.example")).toBe("B");
+  });
+});

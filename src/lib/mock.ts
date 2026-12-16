@@ -1175,6 +1175,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "get_contact_photo":
       return bookPhotos.get(str(args, "id")) ?? null;
+    case "pick_contact_photo":
+      // The preview has no file dialog; the editor shows the cancelled case.
+      return null;
     case "record_sent": {
       // Counts only while the setting is on; each address once per message.
       if (!bookSettings.countRecipients) return null;

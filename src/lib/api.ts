@@ -263,6 +263,8 @@ export const api = {
   deleteGroup: (id: string) => call<null>("delete_group", { id }),
   /** The photo as a data: URI, for display only; null when the contact has none. */
   getContactPhoto: (id: string) => call<string | null>("get_contact_photo", { id }),
+  /** Opens the image dialog in the backend; base64 of the picked file (for `PhotoInput` upload), null when cancelled. */
+  pickContactPhoto: () => call<string | null>("pick_contact_photo"),
   /** Counts one sent message's addresses, while counting is on. Call only after a successful send. */
   recordSent: (addresses: string[]) => call<null>("record_sent", { addresses }),
   getContactSettings: () => call<ContactSettings>("get_contact_settings"),

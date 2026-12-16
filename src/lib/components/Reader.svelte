@@ -22,12 +22,28 @@
   import InlineComposer from "./InlineComposer.svelte";
   import { avatarHue, initials } from "#lib/reader-avatar";
   import SenderAvatar from "./SenderAvatar.svelte";
+  import ContactCard from "./ContactCard.svelte";
+  import ContactEditor from "./ContactEditor.svelte";
+  import { contacts } from "#lib/stores/contacts.svelte";
+  import type { Address as Sender } from "#lib/types";
 
   const detail = $derived(mail.reader.detail);
   const summary = $derived(mail.list.find(mail.reader.openKey));
   // The header is the list row until the detail arrives; the detail then supplies the same fields.
   const head = $derived(detail ?? (mail.reader.detailLoading ? summary : undefined));
   const headFrom = $derived(head?.from[0]);
+  // The sender's contact photo, fetched only for a verified sender (SenderAvatar shows it under the same rule).
+  let headPhoto = $state<string | null>(null);
+  let senderCard = $state(false);
+  let contactEditor = $state<{ id: string | null; prefill: Sender | null } | null>(null);
+  $effect(() => {
+    const email = headFrom?.email ?? "";
+    const verified = summary?.senderVerified ?? false;
+    let live = true;
+    headPhoto = null;
+    if (email && verified) void contacts.photoForEmail(email).then((found) => { if (live) headPhoto = found; });
+    return () => { live = false; };
+  });
   const imagesBlocked = $derived(detail?.remoteImages === "blocked");
   const openRole = $derived.by(() => {
     const loc = mail.activeLocation;
@@ -241,10 +257,14 @@
           <h2 class="subject">{head.subject || t("message.noSubject")}</h2>
           <div class="meta">
             <div class="from-row">
-              <SenderAvatar email={headFrom?.email ?? ""} verified={summary?.senderVerified ?? false} label={initials(headFrom)} background="hsl({avatarHue(headFrom)} 45% 42%)" size={40} />
+              <SenderAvatar email={headFrom?.email ?? ""} verified={summary?.senderVerified ?? false} label={initials(headFrom)} background="hsl({avatarHue(headFrom)} 45% 42%)" size={40} photo={headPhoto} />
               <div class="who">
                 <div class="from-line">
-                  <span class="from-name">{addressLabel(headFrom) || t("common.unknownSender")}</span>
+                  {#if headFrom}
+                    <button class="from-name" type="button" onclick={() => (senderCard = true)}>{addressLabel(headFrom) || t("common.unknownSender")}</button>
+                  {:else}
+                    <span class="from-name">{t("common.unknownSender")}</span>
+                  {/if}
                   {#if headFrom?.name}<span class="from-email">&lt;{headFrom.email}&gt;</span>{/if}
                 </div>
                 {#if detail}
@@ -345,6 +365,20 @@
 
 {#if menu}
   <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.live ? moveTargets : menu.items} onclose={() => (menu = null)} />
+{/if}
+
+{#if senderCard && headFrom}
+  <ContactCard
+    contact={contacts.contactFor(headFrom.email) ?? null}
+    address={headFrom}
+    onclose={() => (senderCard = false)}
+    onedit={() => { const found = contacts.contactFor(headFrom.email); senderCard = false; if (found) contactEditor = { id: found.id, prefill: null }; }}
+    onadd={(address) => { senderCard = false; contactEditor = { id: null, prefill: address }; }}
+  />
+{/if}
+
+{#if contactEditor}
+  <ContactEditor contactId={contactEditor.id} prefill={contactEditor.prefill} onclose={() => (contactEditor = null)} />
 {/if}
 
 <style>
@@ -489,7 +523,17 @@
     gap: 6px;
   }
   .from-name {
+    font: inherit;
     font-weight: 600;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .from-name:hover {
+    text-decoration: underline;
   }
   .from-email {
     color: var(--text-secondary);
