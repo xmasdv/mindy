@@ -1,7 +1,7 @@
 {
   "name": "mindy",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Fast, private, always-online open-source desktop email client for people who juggle several accounts.",
   "repository": {
     "type": "git",
