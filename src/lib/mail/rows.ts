@@ -32,10 +32,10 @@ export function unifiedRows(rows: UnifiedRow[]): ListRow[] {
   return rows.map(({ uid, accountId, folder, uidValidity, ...fields }) => build(fields, uid, { accountId, folder, uidValidity }, "server"));
 }
 
-/** Rows of the header index: display-only (the index keeps no recipients or size). */
+/** Rows of the header index: display-only (the index keeps no recipients, size or attachments). */
 export function indexRows(page: CachedPage | null, accountId: string, folder: string): ListRow[] {
   const where: RowContext = { accountId, folder, uidValidity: page?.uidValidity ?? null };
-  return (page?.messages ?? []).map(({ uid, ...fields }) => build({ to: [], size: 0, ...fields }, uid, where, "index"));
+  return (page?.messages ?? []).map(({ uid, ...fields }) => build({ to: [], size: 0, hasAttachments: false, ...fields }, uid, where, "index"));
 }
 
 /** The one rule: a row actions may target is live (it has the identity of a message). */

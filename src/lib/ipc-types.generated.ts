@@ -127,7 +127,7 @@ matches?: number,
  * Whether a search scanned the entire folder (`false` when stopped at the window or scan cap).
  */
 complete?: boolean, };
-export type CachedRow = { uid: number, from: Array<Address>, subject: string, date: string | null, seen: boolean, flagged: boolean, answered: boolean, hasAttachments: boolean, preview?: string, 
+export type CachedRow = { uid: number, from: Array<Address>, subject: string, date: string | null, seen: boolean, flagged: boolean, answered: boolean, preview?: string, 
 /**
  * The sender verdict settled when the row was listed (see `MessageSummary`).
  */

@@ -8,7 +8,7 @@ use super::bound::uid_fetch_all;
 use super::capabilities::Capabilities;
 use super::folders::is_junk;
 use super::mutations::is_junk_folder;
-use super::preview_fetch::attach_previews;
+use super::preview_fetch::{attach_attachments, attach_previews};
 use super::{Stream, decode_header_value, uid_set};
 use crate::cache::{
     CacheSync, Delta, FlagUpdate, FolderIndex, LIST_ID_MAX, LIST_UNSUBSCRIBE_MAX, MAX_NEW_FETCH,
@@ -270,7 +270,7 @@ async fn fetch_slice<S: Stream>(
     exists: u32,
     skip: u32,
     count: u32,
-    known: &std::collections::HashMap<u32, (String, bool)>,
+    known: &std::collections::HashMap<u32, String>,
     verdict: &Verdict,
 ) -> AppResult<Vec<MessageSummary>> {
     let Some(seq) = offset_sequence(exists, skip, count) else {
@@ -286,11 +286,9 @@ async fn fetch_slice<S: Stream>(
         .into_iter()
         .partition(|m| known.contains_key(&m.uid));
     for m in &mut have {
-        if let Some((preview, has_attachments)) = known.get(&m.uid) {
-            m.preview = Some(preview.clone());
-            m.has_attachments = *has_attachments;
-        }
+        m.preview = known.get(&m.uid).cloned();
     }
+    attach_attachments(session, &mut have).await?;
     attach_previews(session, &mut missing).await?;
     have.extend(missing);
     have.sort_by_key(|a| std::cmp::Reverse(a.uid));
@@ -477,10 +475,10 @@ pub async fn list_slice<S: Stream>(
         None => empty_index(validity, &mailbox),
     };
 
-    let known: std::collections::HashMap<u32, (String, bool)> = index
+    let known: std::collections::HashMap<u32, String> = index
         .messages
         .iter()
-        .filter_map(|m| m.preview.clone().map(|p| (m.uid, (p, m.has_attachments))))
+        .filter_map(|m| m.preview.clone().map(|p| (m.uid, p)))
         .collect();
     let messages = fetch_slice(session, caps, exists, skip, count, &known, &verdict).await?;
     // Rows are added only next to what the index already holds, so it always

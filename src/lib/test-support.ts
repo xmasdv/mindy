@@ -27,7 +27,7 @@ export function live(accountId: string, folder: string, uid: number, uidValidity
 
 /** A header-index row: display-only until the server list replaces it. */
 export function cachedRow(accountId: string, folder: string, uid: number, uidValidity = 1, extra: Partial<ServerRow> = {}): ListRow {
-  const { uid: _uid, to: _to, size: _size, ...fields } = raw(uid, extra);
+  const { uid: _uid, to: _to, size: _size, hasAttachments: _has, ...fields } = raw(uid, extra);
   return indexRows({ uidValidity, messages: [{ uid, ...fields }] }, accountId, folder)[0];
 }
 

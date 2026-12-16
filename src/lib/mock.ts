@@ -613,10 +613,10 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "cached_messages": {
       const rows = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).map(summary);
-      // Like the real index: no recipients and no size.
+      // Like the real index: no recipients, no size and no attachment metadata.
       return {
         uidValidity: MOCK_UID_VALIDITY,
-        messages: rows.map(({ to: _to, size: _size, ...row }) => row),
+        messages: rows.map(({ to: _to, size: _size, hasAttachments: _has, ...row }) => row),
       };
     }
     case "get_header_cache_enabled":
