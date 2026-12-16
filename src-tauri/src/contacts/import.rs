@@ -206,9 +206,10 @@ pub struct Applied {
 
 /// Reads and decodes an import file. The size is checked before it is read.
 pub fn read_text(path: &Path) -> AppResult<String> {
+    // The OS error text is not sent to the webview: it can name the user's paths.
     let bytes = decode::read_bounded(path).map_err(|error| match error {
         AppError::TooLarge(_) => error,
-        _ => AppError::rejected(invalid::IMPORT_UNREADABLE, error.to_string()),
+        _ => AppError::rejected(invalid::IMPORT_UNREADABLE, "the file could not be read"),
     })?;
     Ok(decode::decode_text(&bytes).text)
 }
@@ -494,8 +495,12 @@ fn csv_row(format: ImportFormat, columns: &Columns, record: &Record) -> Row {
 
     let mut invalid_email = false;
     let mut emails: Vec<LabeledValue> = Vec::new();
-    for slot in &columns.emails {
+    'slots: for slot in &columns.emails {
         for address in split_values(record.cell(Some(slot.value))) {
+            // Past the list cap the row fails validation anyway: stop here, so the dedupe below never runs over a huge cell.
+            if emails.len() > LIST_MAX {
+                break 'slots;
+            }
             if !model::valid_email(&address) {
                 invalid_email = true;
                 continue;
@@ -696,8 +701,11 @@ fn part(record: &Record, column: Option<usize>, max: usize) -> Option<String> {
 /// The web addresses of a row. One that is not http or https, or is too long, is left out and marks the row.
 fn websites_of(record: &Record, slots: &[Slot], invalid: &mut bool) -> Vec<LabeledValue> {
     let mut out: Vec<LabeledValue> = Vec::new();
-    for slot in slots {
+    'slots: for slot in slots {
         for value in split_values(record.cell(Some(slot.value))) {
+            if out.len() > LIST_MAX {
+                break 'slots;
+            }
             if !model::is_web_address(&value) || value.chars().count() > WEB_CHARS {
                 *invalid = true;
                 continue;
@@ -897,6 +905,31 @@ impl MatchIndex {
             .iter()
             .find_map(|email| self.by_email.get(&email_key(&email.value)).copied())
     }
+}
+
+/// Refuses row choices that cannot apply: an index past the file, the same row chosen twice, or a row
+/// that is not a duplicate in this run (it is imported as new, so a choice for it would do nothing).
+/// Called on the result of [`apply`], so the caller drops the book copy when this fails.
+pub fn check_overrides(
+    rows: &[Row],
+    applied: &Applied,
+    overrides: &[RowDecision],
+) -> AppResult<()> {
+    let mut seen = HashSet::new();
+    for decision in overrides {
+        let index = decision.index as usize;
+        let duplicate = matches!(
+            applied.outcomes.get(index),
+            Some(Some(Outcome::Merged(_) | Outcome::Skipped(_)))
+        );
+        if index >= rows.len() || !duplicate || !seen.insert(index) {
+            return Err(AppError::rejected(
+                invalid::IMPORT_OVERRIDE,
+                "a row choice does not match a duplicate in this import",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Writes the rows into `book`. Each row matches an existing contact (or a
@@ -1438,6 +1471,54 @@ mod tests {
         let (_, _) = run(&mut book, &text, DuplicateAction::Merge);
         assert_eq!(book.groups.len(), 1, "no second group for the same name");
         assert_eq!(book.groups[0].members.len(), 1);
+    }
+
+    #[test]
+    fn an_override_that_is_not_a_duplicate_or_is_out_of_range_is_refused() {
+        let mut book = book_with(vec![contact("Ana", Some("ana@x.example"))]);
+        let text = google("Ana,Lopez,,,ana@x.example,,,,,,\nBo,Ruiz,,,bo@x.example,,,,,,\n");
+        let (parsed, applied) = run(&mut book, &text, DuplicateAction::Merge);
+        let new_row = [RowDecision {
+            index: 1,
+            action: DuplicateAction::Skip,
+        }];
+        let past_the_file = [RowDecision {
+            index: 7,
+            action: DuplicateAction::Skip,
+        }];
+        let twice = [
+            RowDecision {
+                index: 0,
+                action: DuplicateAction::Skip,
+            },
+            RowDecision {
+                index: 0,
+                action: DuplicateAction::Merge,
+            },
+        ];
+        for overrides in [&new_row[..], &past_the_file[..], &twice[..]] {
+            let error = check_overrides(&parsed.rows, &applied, overrides).unwrap_err();
+            assert_eq!(code_of(&error), Some(invalid::IMPORT_OVERRIDE));
+        }
+        let duplicate = [RowDecision {
+            index: 0,
+            action: DuplicateAction::Skip,
+        }];
+        assert!(check_overrides(&parsed.rows, &applied, &duplicate).is_ok());
+    }
+
+    #[test]
+    fn a_cell_with_many_emails_never_yields_more_than_the_cap() {
+        let many = (0..25)
+            .map(|i| format!("p{i}@x.example"))
+            .collect::<Vec<_>>()
+            .join(" ::: ");
+        let parsed = parse_text(&google(&format!("Ana,Lopez,,,{many},,,,,,\n"))).expect("parses");
+        assert!(parsed.rows.iter().all(|row| {
+            row.candidate
+                .as_ref()
+                .is_none_or(|c| c.contact.emails.len() <= LIST_MAX)
+        }));
     }
 
     #[test]

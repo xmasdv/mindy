@@ -122,8 +122,9 @@ pub fn decode_declared(bytes: &[u8], charset: Option<&str>) -> String {
     }
 }
 
-fn unreadable(error: std::io::Error) -> AppError {
-    AppError::Invalid(format!("the file could not be read: {error}"))
+/// The OS error text is not kept in the message: it can name the user's paths.
+fn unreadable(_error: std::io::Error) -> AppError {
+    AppError::Invalid("the file could not be read".into())
 }
 
 fn too_large() -> AppError {

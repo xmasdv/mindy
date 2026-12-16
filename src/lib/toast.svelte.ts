@@ -88,6 +88,15 @@ class Toasts {
     return this.show("success", message);
   }
 
+  /** A message with one action button that the user may take; it leaves on its own after `timeout`. */
+  offer(message: string, action: ToastAction, timeout = 8000) {
+    const id = this.nextId++;
+    this.items.push({ id, kind: "info", message, action: { label: action.label, run: () => { this.dismiss(id); action.run(); } } });
+    if (this.items.length > 4) this.dismiss(this.items[0].id);
+    setTimeout(() => this.dismiss(id), timeout);
+    return id;
+  }
+
   info(message: string) {
     return this.show("info", message);
   }

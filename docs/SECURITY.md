@@ -18,7 +18,7 @@ Mindy handles mailbox content and account credentials while rendering untrusted 
 
 ## Network destinations
 
-This is the one canonical list of where Mindy connects. [README](../README.md#privacy-model) and [ARCHITECTURE](ARCHITECTURE.md) link here and do not restate it. Anything not listed is not contacted: there is no telemetry, no analytics, no Gravatar, no remote font or script. A change that adds a destination must add it here in the same pull request (see the [review checklist](#security-review-checklist)).
+This is the one canonical list of where Mindy connects. [README](../README.md#privacy-model) and [ARCHITECTURE](ARCHITECTURE.md) link here and do not restate it. Links that open in your browser or phone app only when you click them (the contact-card links in [Address book](#address-book)) are not requests of Mindy's own and are not listed. Anything not listed is not contacted: there is no telemetry, no analytics, no Gravatar, no remote font or script. A change that adds a destination must add it here in the same pull request (see the [review checklist](#security-review-checklist)).
 
 | Destination | When | What is sent | Guard |
 |---|---|---|---|
@@ -60,7 +60,7 @@ Links you click are opened by the system browser; Mindy does not fetch them. Nam
 | Supply chain | CI runs `cargo deny` (advisories, licenses, duplicate versions, sources; `src-tauri/deny.toml`) and builds with `--locked`; GitHub Actions are pinned by commit SHA and the signing job uses no package cache |
 | Telemetry | None |
 
-**Encrypted local files.** Every encrypted local file (the header index and, from 2.0, the address book) uses AES-256-GCM with a random nonce for every write and a key per store: `cache-key` for the header index and `contacts-key` for the address book, each generated in the OS credential store on first use. The file's purpose is bound as associated data (the account id for the index), so a file cannot be opened by another store or moved to another account. Turning the header index off deletes its files (the index is rebuilt from the server); deleting the address book will also delete its key entry, after which a copied file is unreadable.
+**Encrypted local files.** Every encrypted local file (the header index and, from 2.0, the address book) uses AES-256-GCM with a random nonce for every write and a key per store: `cache-key` for the header index and `contacts-key` for the address book, each generated in the OS credential store on first use. The file's purpose is bound as associated data (the account id for the index), so a file cannot be opened by another store or moved to another account. Turning the header index off deletes its files (the index is rebuilt from the server); deleting the address book will also delete its key entry, after which a copied file is unreadable. The address book's key is created only when its entry is absent: an entry that exists but cannot be used is an error and is never overwritten (`KeyPolicy::CreateOnlyIfAbsent`).
 
 ## Remote images
 
@@ -94,6 +94,21 @@ The list, reader and desktop notifications show a sender's logo instead of initi
 ## Autodiscovery
 
 Account autodiscovery (`autodiscover.rs`) is the one fetcher allowed to reach **private** addresses (the `safe_http::AnyNetwork` destination policy): a company's mail domain may legitimately resolve to an intranet host. It still pins the connection, is https only, follows no redirects and caps the size; the hosts are derived from the address you typed, never from a message. The TLS probes of the guessing step are plain TCP connects to the candidate mail ports followed by a TLS handshake with hostname verification; no credentials are sent.
+
+## Address book
+
+The address book (contacts, groups, favorites, photos and recipient counts) is local and encrypted. Nothing in it is sent anywhere by Mindy; it makes no network request of its own.
+
+- **Storage:** `contacts/book.bin` (magic `MDCT1`, associated data `contacts/book`) and one `contacts/photos/<id>.bin` per photo (magic `MDCP1`, associated data `contacts/photo/<id>`). Both are AES-256-GCM under the `contacts-key` entry. Each file is bound to its purpose, so a photo file cannot be opened as the book, or moved to another contact.
+- **Key policy:** the key is created only when its entry is absent. An entry that exists but cannot be used is an error and is never overwritten. A book that cannot be opened is reported as unreadable (`storage`, detail `unreadable`), and Mindy never erases it on its own. Only the user's explicit **Reset contacts** or **Delete all contacts** removes the book and the key.
+- **Photos:** input over 2 MB is refused before it is decoded. Only PNG, JPEG, GIF (first frame) and WebP are accepted; SVG and other formats are refused. The photo is turned upright from its EXIF orientation, reduced to 256 px and re-encoded as a JPEG, so no metadata reaches disk; the output is capped at 64 KiB. Photos are never fetched from a link found in a message.
+- **Where a photo shows:** only for a sender Mindy verified (`senderVerified`). A spoofed "boss@" message shows initials, never the boss's photo.
+- **External links:** Call, WhatsApp, Teams and Meet open in the system handler, and only for links Mindy builds from validated data: `tel:+<digits>` (the number normalised to E.164, and `openCallLink` accepts only that form), `https://wa.me/<digits>`, Teams links with the address percent-encoded, and `https://meet.google.com/new`. `openExternal` opens only `http`, `https` and `mailto`. A number that is not valid gets no link.
+- **Import bounds:** a file is checked by size before it is read (20 MB). It is decoded from a byte-order mark, UTF-8, UTF-16 or Windows-1252. Rows, cells and lists are capped (20 emails, 20 phones, LIST_MAX for each list), and a cell's values are capped before deduplication. A preview is kept in memory for 30 minutes, at most three at once. A commit is all or nothing, and a row choice that does not match a duplicate is refused with the typed code `import_override`.
+- **Messages:** the import and the photo picker report a file that cannot be read with a fixed message, without OS error text, which can name the user's paths. The typed codes are kept.
+- **Counting:** the recipient counter stores the addresses you sent to, locally, only while counting is on. The backend stops counting when the switch is off, and turning it off clears the counts.
+- **Export:** a vCard export is plain text by design. The save dialog opens in the backend, and the webview never supplies a path.
+- **Send path:** the add-on-reply offer and the counts run only after the server accepted the message. Undo and failures never reach them, and they never change the send.
 
 ## Invariants
 

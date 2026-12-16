@@ -6,6 +6,7 @@
   import ThemedSelect from "./ThemedSelect.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
+  import AddOnReplySettings from "./AddOnReplySettings.svelte";
   import PhoneCountrySettings from "./PhoneCountrySettings.svelte";
   import SignaturesSettings from "./SignaturesSettings.svelte";
   import IdentitiesSettings from "./IdentitiesSettings.svelte";
@@ -95,6 +96,7 @@
             <SignaturesSettings />
             <IdentitiesSettings />
             <PhoneCountrySettings />
+            <AddOnReplySettings />
           </div>
         {:else if current === "rules"}
           <RulesSettings />

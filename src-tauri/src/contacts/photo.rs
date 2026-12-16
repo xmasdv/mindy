@@ -48,6 +48,15 @@ pub fn prepare_contact_photo(bytes: &[u8]) -> AppResult<String> {
     let decoded = image::load_from_memory_with_format(bytes, format).map_err(|_| {
         AppError::rejected(invalid::IMAGE_UNREADABLE, "the image cannot be decoded")
     })?;
+    // The stored pixels must be upright: the re-encoded JPEG drops the EXIF tag that says how to turn them.
+    let decoded = oriented(
+        decoded,
+        if format == ImageFormat::Jpeg {
+            orientation(bytes)
+        } else {
+            1
+        },
+    );
     let fitted = if decoded.width() > PHOTO_EDGE || decoded.height() > PHOTO_EDGE {
         decoded.thumbnail(PHOTO_EDGE, PHOTO_EDGE)
     } else {
@@ -64,6 +73,109 @@ pub fn prepare_contact_photo(bytes: &[u8]) -> AppResult<String> {
     Err(AppError::TooLarge(
         "the photo is over 64 KB after resizing".into(),
     ))
+}
+
+/// Applies an EXIF orientation (1 to 8) to the pixels. 1, or any other value, leaves them as they are.
+fn oriented(image: DynamicImage, orientation: u8) -> DynamicImage {
+    match orientation {
+        2 => image.fliph(),
+        3 => image.rotate180(),
+        4 => image.flipv(),
+        5 => image.rotate90().fliph(),
+        6 => image.rotate90(),
+        7 => image.fliph().rotate90(),
+        8 => image.rotate270(),
+        _ => image,
+    }
+}
+
+/// The EXIF Orientation of a JPEG, 1 when there is none or it cannot be read.
+/// Reads only the APP1 "Exif" segment and its IFD0; every offset is bounds-checked.
+fn orientation(bytes: &[u8]) -> u8 {
+    exif_orientation(bytes)
+        .filter(|value| (1..=8).contains(value))
+        .unwrap_or(1)
+}
+
+/// Segments read before giving up: the tag sits in the first few markers of a camera JPEG.
+const MAX_SEGMENTS: usize = 64;
+
+fn exif_orientation(bytes: &[u8]) -> Option<u8> {
+    if !bytes.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut pos = 2usize;
+    for _ in 0..MAX_SEGMENTS {
+        if *bytes.get(pos)? != 0xFF {
+            return None;
+        }
+        let marker = *bytes.get(pos + 1)?;
+        if marker == 0xFF {
+            // Fill byte before a marker.
+            pos += 1;
+            continue;
+        }
+        // Start of scan or end of image: the pixel data follows, and no EXIF comes after it.
+        if marker == 0xDA || marker == 0xD9 {
+            return None;
+        }
+        let length = usize::from(u16::from_be_bytes([
+            *bytes.get(pos + 2)?,
+            *bytes.get(pos + 3)?,
+        ]));
+        if length < 2 {
+            return None;
+        }
+        let body = bytes.get(pos + 4..pos + 2 + length)?;
+        if marker == 0xE1 && body.starts_with(b"Exif\0\0") {
+            return tiff_orientation(&body[6..]);
+        }
+        pos += 2 + length;
+    }
+    None
+}
+
+/// The Orientation tag (0x0112) of IFD0 in a TIFF block, when it is a SHORT.
+fn tiff_orientation(tiff: &[u8]) -> Option<u8> {
+    let little = match tiff.get(..2)? {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    let u16_at = |at: usize| -> Option<u16> {
+        let pair: [u8; 2] = tiff.get(at..at.saturating_add(2))?.try_into().ok()?;
+        Some(if little {
+            u16::from_le_bytes(pair)
+        } else {
+            u16::from_be_bytes(pair)
+        })
+    };
+    let u32_at = |at: usize| -> Option<u32> {
+        let quad: [u8; 4] = tiff.get(at..at.saturating_add(4))?.try_into().ok()?;
+        Some(if little {
+            u32::from_le_bytes(quad)
+        } else {
+            u32::from_be_bytes(quad)
+        })
+    };
+    if u16_at(2)? != 42 {
+        return None;
+    }
+    let ifd = usize::try_from(u32_at(4)?).ok()?;
+    let count = usize::from(u16_at(ifd)?);
+    for index in 0..count {
+        // Each entry is 12 bytes: tag, type, count, then the value (or an offset to it).
+        let entry = ifd.saturating_add(2 + index * 12);
+        if u16_at(entry)? != 0x0112 {
+            continue;
+        }
+        // A SHORT of one value sits in the first two bytes of the value field.
+        if u16_at(entry.saturating_add(2))? != 3 {
+            return None;
+        }
+        return u8::try_from(u16_at(entry.saturating_add(8))?).ok();
+    }
+    None
 }
 
 fn unsupported() -> AppError {
@@ -144,6 +256,86 @@ mod tests {
 
     fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         haystack.windows(needle.len()).any(|w| w == needle)
+    }
+
+    /// A JPEG with an APP1 "Exif" segment whose IFD0 holds one SHORT Orientation entry.
+    fn jpeg_with_orientation(source: &RgbImage, value: u16) -> Vec<u8> {
+        let plain = encode_jpeg(source, 100).unwrap();
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(b"MM\0*\0\0\0\x08");
+        tiff.extend_from_slice(&1u16.to_be_bytes());
+        tiff.extend_from_slice(&0x0112u16.to_be_bytes());
+        tiff.extend_from_slice(&3u16.to_be_bytes());
+        tiff.extend_from_slice(&1u32.to_be_bytes());
+        tiff.extend_from_slice(&value.to_be_bytes());
+        tiff.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        let mut body = b"Exif\0\0".to_vec();
+        body.extend_from_slice(&tiff);
+        let length = u16::try_from(body.len() + 2).unwrap();
+        let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+        out.extend_from_slice(&length.to_be_bytes());
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&plain[2..]);
+        out
+    }
+
+    /// 40 px wide, 20 px tall: the left half red, the right half blue.
+    fn split_source() -> RgbImage {
+        RgbImage::from_fn(40, 20, |x, _| {
+            if x < 20 {
+                image::Rgb([220, 20, 20])
+            } else {
+                image::Rgb([20, 20, 220])
+            }
+        })
+    }
+
+    fn is_red(pixel: &image::Rgb<u8>) -> bool {
+        pixel[0] > 150 && pixel[2] < 100
+    }
+
+    fn is_blue(pixel: &image::Rgb<u8>) -> bool {
+        pixel[2] > 150 && pixel[0] < 100
+    }
+
+    fn decoded_payload(input: &[u8]) -> image::RgbImage {
+        let uri = prepare_contact_photo(input).unwrap();
+        image::load_from_memory(&payload(&uri).unwrap())
+            .unwrap()
+            .to_rgb8()
+    }
+
+    #[test]
+    fn orientation_six_turns_the_pixels_clockwise() {
+        let decoded = decoded_payload(&jpeg_with_orientation(&split_source(), 6));
+        assert_eq!((decoded.width(), decoded.height()), (20, 40));
+        // The red (left) half moves to the top when turned 90 degrees clockwise.
+        assert!(is_red(decoded.get_pixel(10, 5)));
+        assert!(is_blue(decoded.get_pixel(10, 35)));
+    }
+
+    #[test]
+    fn orientation_eight_turns_the_pixels_counter_clockwise() {
+        let decoded = decoded_payload(&jpeg_with_orientation(&split_source(), 8));
+        assert_eq!((decoded.width(), decoded.height()), (20, 40));
+        assert!(is_blue(decoded.get_pixel(10, 5)));
+        assert!(is_red(decoded.get_pixel(10, 35)));
+    }
+
+    #[test]
+    fn a_jpeg_without_an_orientation_keeps_its_shape() {
+        let plain = encode_jpeg(&split_source(), 100).unwrap();
+        let decoded = decoded_payload(&plain);
+        assert_eq!((decoded.width(), decoded.height()), (40, 20));
+        assert!(is_red(decoded.get_pixel(5, 10)));
+    }
+
+    #[test]
+    fn a_truncated_exif_segment_reads_as_no_orientation() {
+        let mut input = jpeg_with_orientation(&split_source(), 6);
+        // Cut inside the APP1 segment: the reader stops at the bounds and falls back to 1.
+        input.truncate(30);
+        assert_eq!(orientation(&input), 1);
     }
 
     /// A small JPEG with an APP1 "Exif" segment after the SOI marker.

@@ -18,6 +18,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **"With attachments" quick filter in single-folder and unified views:** message summaries now determine `hasAttachments` from IMAP `BODYSTRUCTURE` during listing and search (ignoring inline images and signatures, and without persisting attachment metadata in the local header index) so filtering by **With attachments** works in single-folder and unified views without opening each message first.
 
+### Contacts
+
+- **Address book:** a new **Contacts** window, opened with the people button next to **New message** or with <kbd>Ctrl</kbd>+<kbd>K</kbd>. Contacts are stored encrypted on this computer, with their own key, and nothing is uploaded.
+- **Find and open people:** search by name, email, company or phone. Click any name or address in a message for a card with **Write**, **Call**, **Video call** (Teams or Google Meet), **WhatsApp** and **See all their emails**.
+- **Edit:** several emails and phone numbers per contact, favorites, groups and photos (turned upright and reduced). Mindy asks before it drops unsaved changes.
+- **Suggestions:** recipient suggestions in To, Cc and Bcc list your contacts first, ranked by how often you write to them. Counting can be turned off in **Settings → Privacy and security**.
+- **Offer to add people after a reply:** off by default. Turn it on in **Settings → Composing**; after a reply, Mindy offers to add the people who are not in your contacts.
+- **Import** vCard (`.vcf`) and Google or Outlook CSV files, with a preview and a choice for duplicates (merge, skip or add anyway). Nothing is written until you confirm.
+- **Export** your contacts as vCard 4.0 or 3.0. The file is plain text.
+- **Delete all contacts** and **Reset contacts** in **Settings → Privacy and security** remove the address book and its key.
+- Search stays on <kbd>Ctrl</kbd>+<kbd>F</kbd> and <kbd>/</kbd> (Outlook style: <kbd>Ctrl</kbd>+<kbd>E</kbd>). Contacts are not synced with Google or Microsoft yet.
+
 ## [1.3.2] - 2026-12-15
 
 Includes everything prepared for 1.3.1, which was not released.

@@ -50,9 +50,19 @@ impl ImportSessions {
         Ok(sessions.remove(position).1)
     }
 
-    /// Puts a session back after a commit failed, so the user can try again.
+    /// Puts a session back after a commit failed, so the user can try again. Other previews may have
+    /// been opened meanwhile, so the cap holds here too: the oldest goes first. An expired one is dropped.
     pub fn restore(&self, id: String, pending: Pending) {
-        crate::state::lock(&self.sessions).push((id, pending));
+        let now = Instant::now();
+        let mut sessions = crate::state::lock(&self.sessions);
+        sessions.retain(|(_, kept)| !is_expired(kept.created, now));
+        if is_expired(pending.created, now) {
+            return;
+        }
+        while sessions.len() >= MAX_SESSIONS {
+            sessions.remove(0);
+        }
+        sessions.push((id, pending));
     }
 
     /// Drops a session. An unknown id is ignored.
@@ -91,6 +101,23 @@ mod tests {
         let pending = sessions.take("a").expect("open");
         assert!(sessions.take("a").is_err());
         sessions.restore("a".into(), pending);
+        assert!(sessions.take("a").is_ok());
+    }
+
+    #[test]
+    fn restore_keeps_the_cap_when_other_previews_opened_meanwhile() {
+        let sessions = ImportSessions::default();
+        for id in ["a", "b", "c"] {
+            sessions.insert(id.into(), rows());
+        }
+        let pending = sessions.take("a").expect("open");
+        sessions.insert("d".into(), rows());
+        sessions.restore("a".into(), pending);
+        assert_eq!(crate::state::lock(&sessions.sessions).len(), MAX_SESSIONS);
+        assert!(
+            sessions.take("b").is_err(),
+            "the oldest of the kept ones went"
+        );
         assert!(sessions.take("a").is_ok());
     }
 

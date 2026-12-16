@@ -50,7 +50,8 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Attachments | Attach files with a picker or drag and drop, up to 25 MB per message. Opening or saving cleans unsafe filenames and checks dangerous extensions across all platforms (including Linux and macOS); on Windows, opening runs an in-memory **AMSI** content scan before writing to disk and marks files with Mark-of-the-Web. |
 | Signatures and identities | Several named HTML signatures with inline images, a default per account, and sender aliases with optional Reply-To. |
 | Undo send | Sending waits five seconds before SMTP is contacted; undo or close the composer to cancel. |
-| Recipient suggestions | To, Cc and Bcc suggest addresses from messages loaded this session (memory only). |
+| Recipient suggestions | To, Cc and Bcc suggest your contacts first, then addresses from messages loaded this session (memory only). |
+| Contacts | A local address book, encrypted with its own key and erasable: search; a card from any name with Write, Call, Teams or Meet video and WhatsApp links; favorites; several emails and phones; groups; photos; import from vCard and Google or Outlook CSV files after a preview; vCard 3.0 and 4.0 export. After a reply, Mindy can offer to add the people it wrote to (off by default). |
 | Triage | Flags, mouse and keyboard multi-select (`Shift+Up` / `Shift+Down`, with `Delete`, read, star, archive and move shortcuts acting on the whole selection even with no message open), move, drag and drop to folders (also across accounts), archive, **Report spam / Not spam**, delete (to Trash; permanent deletes always ask for confirmation). |
 | Rules | Message rules applied by Mindy while it is open; drag-to-reorder with live preview in Settings → Rules. |
 | Sender logos | Brand logos (BIMI and site icon) cached per domain, with initials as fallback; can be turned off. |
@@ -60,7 +61,7 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Shortcuts | Several keyboard presets. Press <kbd>?</kbd> in the app. |
 | Updates | Signed updater: official releases check for new versions and install only after you confirm. Builds without a trusted public key and HTTPS endpoint have no update source. |
 
-Planned, **not** implemented yet: Google Calendar and Contacts (including contact photos), code-signed (Authenticode) installers. See the [roadmap](docs/ROADMAP.md).
+Planned, **not** implemented yet: Google Calendar, syncing contacts with Google and Microsoft, code-signed (Authenticode) installers. See the [roadmap](docs/ROADMAP.md).
 
 ## Server drafts
 
@@ -150,7 +151,9 @@ Mindy's core promise is that your mail lives on your server, not on your disk. T
 
 | Data | Where it lives |
 |---|---|
-| Message bodies, attachments, folder lists, search results, recipient suggestions | **Memory only.** Gone when the app exits. |
+| Message bodies, attachments, folder lists, search results, recipient suggestions from this session | **Memory only.** Gone when the app exits. |
+| Address book: contacts, groups, favorites, notes and recipient counts (while counting is on), and one photo per contact | Encrypted in `contacts/` in the app data directory: `book.bin` and one `.bin` file per photo, with its own key `contacts-key` in the OS credential store, separate from the header index key. Erasable in Settings → Privacy and security → Contacts (**Delete all contacts**). Nothing is uploaded. |
+| Add-on-reply and counting switches | `contacts-settings.json` (no personal data) |
 | Message **headers** (see below): sender, subject, date, read/starred/answered flags, a sender-verified flag, a ≤ 200-character plain-text preview, Message-ID, In-Reply-To, References, List-Id, List-Unsubscribe (and its One-Click flag), IMAP keywords and Gmail label names, and the sender state (no recipients, no sizes) | **Encrypted local index** (on by default): `cache/<account id>.bin` in the app data directory, newest 2,000 messages per folder. Encryption key in the OS credential store. Off and erasable in Settings → Privacy and security. |
 | Passwords, app passwords, OAuth refresh tokens | **OS credential store:** Windows Credential Manager, macOS Keychain, Secret Service on Linux. Never plain files. |
 | Account settings (server, port, security, username, display name, order, special-folder mapping) | `accounts.json` in the app config directory |
@@ -162,7 +165,7 @@ Mindy's core promise is that your mail lives on your server, not on your disk. T
 | Keep Mindy in the tray when closed, taskbar badge | `general.json` ("Start with Windows" is the OS autostart entry, not a Mindy file) |
 | Language | `language.json` (desktop) or browser local storage (UI preview) |
 | Theme | Webview `localStorage` |
-| Attachments, exported `.eml`, PDFs | Written only where you choose in a save dialog |
+| Attachments, exported `.eml`, PDFs, exported vCard (`.vcf`, plain text) | Written only where you choose in a save dialog |
 | Header index on/off | `cache-settings.json` in the app data directory |
 | Sender brand logos (encrypted index and images; erasable in Settings → Privacy and security) and their on/off setting | `%LOCALAPPDATA%\app.mindy.mail\logos\`, `brand_logos.json` |
 
@@ -176,6 +179,10 @@ To open folders without waiting for the server, Mindy keeps an index of **header
 - **One writer:** Mindy is single-instance (`tauri-plugin-single-instance`): launching it again brings the running window forward (a `--minimized` login launch stays quiet) and the second process exits, so only one process ever writes the index.
 - **Control:** Settings → Privacy and security has a switch (**Keep an encrypted local index of headers**, on by default) and **Erase local index**. Turning it off deletes every file and stops all writing: the setting is persisted and re-checked under a lock before every write, so nothing is written after it returns, even by a second running instance. Removing an account deletes its file; if that fails, Mindy tells you, records the file and retries (and logs failures) at the next start.
 - **Limits:** the index protects against casual reading of files, not against malware running as your user that can also read your credential store. Use full-disk encryption for stronger protection of a lost device.
+
+### Address book
+
+The address book keeps the people you add (names, emails, phones, notes, favorites and groups) in one encrypted file, `contacts/book.bin`, and each contact photo in its own encrypted file. It has its own key in the OS credential store (`contacts-key`), so erasing it never touches the header index, and erasing the header index never touches it. **Settings → Privacy and security → Contacts → Delete all contacts** removes the files and the key; a copy of the files without the key cannot be read. An export to vCard (`.vcf`) is a plain-text file, so keep it as carefully as the contacts themselves. Counting how often you write to people, which ranks suggestions, can be turned off, and turning it off clears the counts.
 
 Mindy sends no telemetry. Besides your own mail servers it contacts only the hosts in the canonical list of [network destinations](docs/SECURITY.md#network-destinations) (Google and Microsoft sign-in, account autodiscovery, brand-logo and BIMI lookups, signature images, approved remote images and the updater), each with its guard. The full threat model is in [docs/SECURITY.md](docs/SECURITY.md); to report a vulnerability privately, read [SECURITY.md](SECURITY.md).
 

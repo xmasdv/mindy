@@ -142,6 +142,7 @@ const INVALID_MESSAGES: Record<string, () => string> = {
   import_empty: () => t("error.invalid.import_empty"),
   import_unreadable: () => t("error.invalid.import_unreadable"),
   import_expired: () => t("error.invalid.import_expired"),
+  import_override: () => t("error.invalid.import_override"),
   sender_invalid: () => t("error.invalid.sender_invalid"),
   recipient_invalid: () => t("error.invalid.recipient_invalid"),
   recipient_required: () => t("error.invalid.recipient_required"),
