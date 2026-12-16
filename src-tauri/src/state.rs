@@ -2392,16 +2392,14 @@ mod tests {
 
     #[tokio::test]
     async fn retryable_auth_pause_survives_interactive_pause_and_transient_reprobe_errors() {
-        let dir = TempDir::new("auth-retryable-flag");
-        let store = AccountStore::new(dir.path().join("accounts.json"));
-        let mut acc = crate::test_support::fixtures::account("a1", "ana@example.com");
+        let dir = TempDir::new();
+        let mut acc = account("a1", "ana@example.com");
         acc.imap = ServerConfig {
             host: "127.0.0.1".into(),
             port: 1,
             security: Security::StartTls,
         };
-        let secrets = Arc::new(MemoryStore::default());
-        let state = AppState::new(store, Vec::new(), secrets);
+        let (state, _) = state(&dir);
         state.add_account(acc.clone(), "pw").await.unwrap();
 
         // Interactive bare-NO pauses with retryable = true so the watcher still schedules re-probes.
