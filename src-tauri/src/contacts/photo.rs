@@ -92,10 +92,9 @@ fn oriented(image: DynamicImage, orientation: u8) -> DynamicImage {
 /// The EXIF Orientation of a JPEG, 1 when there is none or it cannot be read.
 /// Reads only the APP1 "Exif" segment and its IFD0; every offset is bounds-checked.
 fn orientation(bytes: &[u8]) -> u8 {
-    match exif_orientation(bytes) {
-        Some(value @ 1..=8) => value,
-        _ => 1,
-    }
+    exif_orientation(bytes)
+        .filter(|value| (1..=8).contains(value))
+        .unwrap_or(1)
 }
 
 /// Segments read before giving up: the tag sits in the first few markers of a camera JPEG.
