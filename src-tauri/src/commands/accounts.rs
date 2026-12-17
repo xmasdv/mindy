@@ -9,6 +9,7 @@ use crate::error::{AppError, AppResult, invalid, sign_in};
 use crate::forget::{ForgetAccount, forget_everywhere};
 use crate::identities::IdentityStore;
 use crate::imap::Credential;
+use crate::language::Language;
 use crate::logging::Stage;
 use crate::model::{
     Account, AccountUpdate, AuthMethod, NewPasswordAccount, Security, ServerConfig,
@@ -99,6 +100,7 @@ pub async fn add_google_account(
     app: AppHandle,
     state: State<'_, AppState>,
     watchers: State<'_, Watchers>,
+    language: State<'_, Language>,
     login_hint: Option<String>,
 ) -> AppResult<Account> {
     let client = GoogleClient::from_env()?;
@@ -107,8 +109,10 @@ pub async fn add_google_account(
         .map(str::trim)
         .filter(|h| !h.is_empty());
     let mut cancel = state.begin_sign_in();
-    let signed_in =
-        oauth::sign_in(&client, hint, &mut cancel, |url| open_consent(&app, url)).await?;
+    let signed_in = oauth::sign_in(&client, hint, language.read(), &mut cancel, |url| {
+        open_consent(&app, url)
+    })
+    .await?;
     ensure_not_cancelled(&cancel)?;
 
     let account = Account {
@@ -157,6 +161,7 @@ pub async fn add_microsoft_account(
     app: AppHandle,
     state: State<'_, AppState>,
     watchers: State<'_, Watchers>,
+    language: State<'_, Language>,
     login_hint: Option<String>,
 ) -> AppResult<Account> {
     let client = MicrosoftClient::from_env()?;
@@ -165,8 +170,10 @@ pub async fn add_microsoft_account(
         .map(str::trim)
         .filter(|h| !h.is_empty());
     let mut cancel = state.begin_sign_in();
-    let signed_in =
-        oauth::sign_in_microsoft(&client, hint, &mut cancel, |url| open_consent(&app, url)).await?;
+    let signed_in = oauth::sign_in_microsoft(&client, hint, language.read(), &mut cancel, |url| {
+        open_consent(&app, url)
+    })
+    .await?;
     ensure_not_cancelled(&cancel)?;
 
     let account = Account {
@@ -219,23 +226,36 @@ pub async fn reauth_account(
     app: AppHandle,
     state: State<'_, AppState>,
     watchers: State<'_, Watchers>,
+    language: State<'_, Language>,
     account_id: String,
 ) -> AppResult<()> {
     let account = state.account(&account_id).await?;
     let mut cancel = state.begin_sign_in();
+    let locale = language.read();
     let open = |url: &str| open_consent(&app, url);
     let (email, refresh_token, access) = match account.auth {
         AuthMethod::GoogleOauth => {
             let client = GoogleClient::from_env()?;
-            let signed =
-                oauth::sign_in(&client, Some(account.email.as_str()), &mut cancel, open).await?;
+            let signed = oauth::sign_in(
+                &client,
+                Some(account.email.as_str()),
+                locale,
+                &mut cancel,
+                open,
+            )
+            .await?;
             (signed.email, signed.refresh_token, signed.access)
         }
         AuthMethod::MicrosoftOauth => {
             let client = MicrosoftClient::from_env()?;
-            let signed =
-                oauth::sign_in_microsoft(&client, Some(account.email.as_str()), &mut cancel, open)
-                    .await?;
+            let signed = oauth::sign_in_microsoft(
+                &client,
+                Some(account.email.as_str()),
+                locale,
+                &mut cancel,
+                open,
+            )
+            .await?;
             (signed.email, signed.refresh_token, signed.access)
         }
         AuthMethod::Password => {

@@ -12,6 +12,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::error::{AppError, AppResult, NetCause, sign_in};
+use crate::language::Locale;
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -463,6 +464,7 @@ fn http() -> AppResult<reqwest::Client> {
 pub async fn sign_in(
     client: &GoogleClient,
     login_hint: Option<&str>,
+    locale: Locale,
     cancel: &mut watch::Receiver<bool>,
     open_browser: impl FnOnce(&str) -> AppResult<()>,
 ) -> AppResult<GoogleSignIn> {
@@ -480,7 +482,10 @@ pub async fn sign_in(
     open_browser(&url)?;
 
     let code = tokio::select! {
-        received = tokio::time::timeout(SIGN_IN_TIMEOUT, receive_code(&listener, &state)) => {
+        received = tokio::time::timeout(
+            SIGN_IN_TIMEOUT,
+            receive_code_for(&listener, &state, "Google", locale),
+        ) => {
             received.map_err(|_| AppError::Auth("Google sign-in timed out".into()))??
         }
         _ = cancelled(cancel) => {
@@ -590,6 +595,7 @@ async fn refresh_google_at(
 pub async fn sign_in_microsoft(
     client: &MicrosoftClient,
     login_hint: Option<&str>,
+    locale: Locale,
     cancel: &mut watch::Receiver<bool>,
     open_browser: impl FnOnce(&str) -> AppResult<()>,
 ) -> AppResult<MicrosoftSignIn> {
@@ -609,7 +615,7 @@ pub async fn sign_in_microsoft(
     let code = tokio::select! {
         received = tokio::time::timeout(
             SIGN_IN_TIMEOUT,
-            receive_code_for(&listener, &state, "Microsoft"),
+            receive_code_for(&listener, &state, "Microsoft", locale),
         ) => {
             received.map_err(|_| AppError::Auth("Microsoft sign-in timed out".into()))??
         }
@@ -791,16 +797,18 @@ fn request_state(request_line: &str) -> Option<String> {
 /// Waits for the browser redirect carrying this sign-in's `state`. Stray
 /// requests (favicons, other states, idle or broken connections) are
 /// answered or dropped and the wait goes on.
+#[cfg(test)]
 async fn receive_code(listener: &TcpListener, state: &str) -> AppResult<String> {
-    receive_code_within_for(listener, state, REQUEST_READ_TIMEOUT, "Google").await
+    receive_code_within_for(listener, state, REQUEST_READ_TIMEOUT, "Google", Locale::En).await
 }
 
 async fn receive_code_for(
     listener: &TcpListener,
     state: &str,
     provider: &str,
+    locale: Locale,
 ) -> AppResult<String> {
-    receive_code_within_for(listener, state, REQUEST_READ_TIMEOUT, provider).await
+    receive_code_within_for(listener, state, REQUEST_READ_TIMEOUT, provider, locale).await
 }
 
 #[cfg(test)]
@@ -809,7 +817,31 @@ async fn receive_code_within(
     state: &str,
     read_timeout: Duration,
 ) -> AppResult<String> {
-    receive_code_within_for(listener, state, read_timeout, "Google").await
+    receive_code_within_for(listener, state, read_timeout, "Google", Locale::En).await
+}
+
+fn callback_html(ok: bool, locale: Locale) -> String {
+    let (lang, heading, message) = match (locale, ok) {
+        (Locale::En, true) => (
+            "en",
+            "Mindy is signed in.",
+            "You can close this window and return to Mindy.",
+        ),
+        (Locale::En, false) => ("en", "Sign-in failed.", "Return to Mindy and try again."),
+        (Locale::Es419, true) => (
+            "es",
+            "Sesión iniciada en Mindy.",
+            "Ya puedes cerrar esta ventana y volver a Mindy.",
+        ),
+        (Locale::Es419, false) => (
+            "es",
+            "No se pudo iniciar sesión.",
+            "Vuelve a Mindy e inténtalo de nuevo.",
+        ),
+    };
+    format!(
+        "<!doctype html><html lang=\"{lang}\"><meta charset=utf-8><title>Mindy</title><body style=\"font-family:system-ui;padding:40px\"><h2>{heading}</h2><p>{message}</p></body></html>"
+    )
 }
 
 async fn receive_code_within_for(
@@ -817,6 +849,7 @@ async fn receive_code_within_for(
     state: &str,
     read_timeout: Duration,
     provider: &str,
+    locale: Locale,
 ) -> AppResult<String> {
     loop {
         let (mut stream, _) = listener.accept().await?;
@@ -845,15 +878,7 @@ async fn receive_code_within_for(
             continue;
         }
         let result = parse_redirect_for(&line, state, provider);
-        let page = match &result {
-            Ok(_) => {
-                "<h2>Mindy is signed in.</h2><p>You can close this window and return to Mindy.</p>"
-            }
-            Err(_) => "<h2>Sign-in failed.</h2><p>Return to Mindy and try again.</p>",
-        };
-        let body = format!(
-            "<!doctype html><meta charset=utf-8><title>Mindy</title><body style=\"font-family:system-ui;padding:40px\">{page}</body>"
-        );
+        let body = callback_html(result.is_ok(), locale);
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             body.len(),
@@ -1412,11 +1437,25 @@ mod tests {
         };
         let (cancel, mut receiver) = watch::channel(false);
         cancel.send(true).unwrap();
-        let err = match sign_in(&client, None, &mut receiver, |_| Ok(())).await {
+        let err = match sign_in(&client, None, Locale::En, &mut receiver, |_| Ok(())).await {
             Ok(_) => panic!("a cancelled sign-in must not succeed"),
             Err(err) => err,
         };
         assert_eq!(err.detail().as_deref(), Some("cancelled"));
+    }
+
+    #[test]
+    fn callback_html_localizes_success_and_error_pages() {
+        let es_ok = callback_html(true, Locale::Es419);
+        assert!(es_ok.contains("lang=\"es\""));
+        assert!(es_ok.contains("Sesión iniciada en Mindy."));
+        let es_err = callback_html(false, Locale::Es419);
+        assert!(es_err.contains("No se pudo iniciar sesión."));
+        let en_ok = callback_html(true, Locale::En);
+        assert!(en_ok.contains("lang=\"en\""));
+        assert!(en_ok.contains("Mindy is signed in."));
+        let en_err = callback_html(false, Locale::En);
+        assert!(en_err.contains("Sign-in failed."));
     }
 
     #[test]

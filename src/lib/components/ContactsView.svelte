@@ -39,6 +39,7 @@
   let resetting = $state(false);
   let resetBusy = $state(false);
   let moreMenu = $state<{ x: number; y: number } | null>(null);
+  let confirmingExport = $state<VcardVersion | null>(null);
   let exporting = $state(false);
   /** The import wizard takes the view's place while it is open (it is not a stacked dialog). */
   let importing = $state(false);
@@ -272,6 +273,7 @@
     try {
       const result = await contacts.exportVcf(null, version);
       if (result) toasts.success(tp("contacts.export.done", result.written));
+      confirmingExport = null;
     } catch (e) {
       toasts.error(t("contacts.export.failed", { reason: userMessage(e) }));
     } finally {
@@ -281,8 +283,8 @@
 
   const moreItems: MenuItem[] = [
     { label: t("contacts.import.menu"), icon: "upload", run: () => (importing = true) },
-    { label: t("contacts.export.v40"), icon: "download", run: () => void exportAll("4.0") },
-    { label: t("contacts.export.v30"), icon: "download", run: () => void exportAll("3.0") },
+    { label: t("contacts.export.v40"), icon: "download", run: () => (confirmingExport = "4.0") },
+    { label: t("contacts.export.v30"), icon: "download", run: () => (confirmingExport = "3.0") },
     { label: t("contacts.reset.action"), icon: "trash", danger: true, separator: true, run: () => (resetting = true) },
   ];
 
@@ -459,6 +461,18 @@
 
 {#if moreMenu}
   <Menu x={moreMenu.x} y={moreMenu.y} label={t("contacts.action.more")} items={moreItems} onclose={() => (moreMenu = null)} />
+{/if}
+
+{#if confirmingExport}
+  {@const version = confirmingExport}
+  <ConfirmDialog
+    title={`${t("contacts.export.action")} (${version === "4.0" ? t("contacts.export.v40") : t("contacts.export.v30")})`}
+    message={t("contacts.export.hint")}
+    confirmLabel={t("contacts.export.action")}
+    busy={exporting}
+    onconfirm={() => void exportAll(version)}
+    oncancel={() => (confirmingExport = null)}
+  />
 {/if}
 
 {#if resetting}
