@@ -109,13 +109,13 @@ describe("shell events", () => {
 });
 
 describe("general settings", () => {
-  const before = { keepInTray: true, autostart: false };
+  const before = { keepInTray: true, autostart: false, conversations: false };
 
   it("applies a change once the backend accepted it", async () => {
     const save = vi.fn().mockResolvedValue(null);
     const result = await applyGeneralSetting(before, "autostart", true, save);
     expect(save).toHaveBeenCalledWith(true);
-    expect(result).toEqual({ settings: { keepInTray: true, autostart: true }, error: null });
+    expect(result).toEqual({ settings: { keepInTray: true, autostart: true, conversations: false }, error: null });
     expect(before.autostart).toBe(false);
   });
 
@@ -127,14 +127,15 @@ describe("general settings", () => {
 });
 
 describe("browser preview backend", () => {
-  it("defaults to keeping Mindy in the tray and not starting with Windows", async () => {
-    expect(await mockInvoke("get_general_settings", {})).toEqual({ keepInTray: true, autostart: false });
+  it("defaults to keeping Mindy in the tray, not starting with Windows, and conversations off", async () => {
+    expect(await mockInvoke("get_general_settings", {})).toEqual({ keepInTray: true, autostart: false, conversations: false });
   });
 
   it("remembers the changed preferences and accepts the tray unread count", async () => {
     await mockInvoke("set_keep_in_tray", { enabled: false });
     await mockInvoke("set_autostart", { enabled: true });
+    await mockInvoke("set_conversations", { enabled: true });
     expect(await mockInvoke("set_tray_unread", { count: 3 })).toBeNull();
-    expect(await mockInvoke("get_general_settings", {})).toEqual({ keepInTray: false, autostart: true });
+    expect(await mockInvoke("get_general_settings", {})).toEqual({ keepInTray: false, autostart: true, conversations: true });
   });
 });

@@ -200,7 +200,7 @@ const draftExtras = new Map<number, { bcc: Address[]; identityId: string | null;
 let notificationsEnabled = true;
 let notificationSound = true;
 let brandLogosEnabled = true;
-const general = { keepInTray: true, autostart: false };
+const general = { keepInTray: true, autostart: false, conversations: false };
 let nextUid = 5000;
 
 function makeMessages(folder: string, count: number): MockMessage[] {
@@ -710,6 +710,36 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         messages: rows.map(({ to: _to, size: _size, hasAttachments: _has, ...row }) => row),
       };
     }
+    case "list_conversations": {
+      const accountId = str(args, "accountId");
+      const folder = str(args, "folder");
+      const limit = Math.max(1, Number(args.limit) || 50);
+      const list = sorted(folderMessages(accountId, folder)).slice(0, limit).map(summary);
+      const rows = list.map(({ to: _to, size: _size, hasAttachments: _has, ...latest }) => ({
+        key: { kind: "single" as const, uid: latest.uid },
+        source: "single" as const,
+        latest,
+        count: 1,
+        unread: !latest.seen,
+        members: [{ accountId, folder, uidValidity: MOCK_UID_VALIDITY, uid: latest.uid }],
+        complete: true,
+      }));
+      return { rows, next: null };
+    }
+    case "conversation_members": {
+      const message = args.message as MessageRef | undefined;
+      return message ? [message] : [];
+    }
+    case "conversation_action": {
+      const messages = (args.messages as MessageRef[] | undefined) ?? [];
+      const first = messages[0];
+      return {
+        applied: messages.length,
+        folder: first
+          ? { accountId: first.accountId, folder: first.folder, uidValidity: first.uidValidity }
+          : { accountId: "", folder: "", uidValidity: MOCK_UID_VALIDITY },
+      };
+    }
     case "get_header_cache_enabled":
       return headerCacheEnabled;
     case "set_header_cache_enabled":
@@ -835,6 +865,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return { ...general };
     case "set_keep_in_tray":
       general.keepInTray = Boolean(args.enabled);
+      return null;
+    case "set_conversations":
+      general.conversations = Boolean(args.enabled);
       return null;
     case "set_autostart":
       general.autostart = Boolean(args.enabled);

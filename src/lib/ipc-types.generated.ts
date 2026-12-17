@@ -395,7 +395,7 @@ markedDeleted: number,
  * What went wrong for the rest (the run is partial when this is not empty).
  */
 errors: Array<RuleProblem>, };
-export type GeneralSettings = { keepInTray: boolean, autostart: boolean, };
+export type GeneralSettings = { keepInTray: boolean, autostart: boolean, conversations: boolean, };
 export type OpenMessageTarget = { "kind": "message" } & MessageRef | { "kind": "folder", accountId: string, folder: string, };
 export type NewMailEvent = { accountId: string, };
 export type MailChangedEvent = { accountId: string, folder: string, };
@@ -564,3 +564,26 @@ failed: Array<RowProblem>, failedCount: number,
  * Photos that could not be stored. Their contacts were still written, without a photo.
  */
 photosFailed: number, };
+export type ThreadKey = { "kind": "gmail", threadId: string, } | { "kind": "server", root: string, } | { "kind": "single", uid: number, };
+export type ThreadSource = "threadrefs" | "gmailthrid" | "headerfallback" | "single";
+export type ConversationRow = { key: ThreadKey, source: ThreadSource, 
+/**
+ * Newest member in this folder.
+ */
+latest: CachedRow, count: number, 
+/**
+ * True when any member in this folder is unread.
+ */
+unread: boolean, 
+/**
+ * Members in this folder, newest first.
+ */
+members: Array<MessageRef>, 
+/**
+ * False when the cached folder window may have cut earlier ancestors.
+ */
+complete: boolean, };
+export type ConversationCursor = { date: string | null, uid: number, key: ThreadKey, };
+export type ConversationPage = { rows: Array<ConversationRow>, next: ConversationCursor | null, };
+export type ConversationAction = "markRead" | "markUnread" | "flag" | "unflag" | "move" | "archive" | "delete" | "junk";
+export type ConversationActionResult = { applied: number, folder: FolderRef, };

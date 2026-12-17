@@ -26,7 +26,7 @@
     try {
       settings = await api.getGeneralSettings();
     } catch {
-      settings = { keepInTray: true, autostart: false };
+      settings = { keepInTray: true, autostart: false, conversations: false };
     }
   });
 
