@@ -251,6 +251,7 @@ pub fn tray_labels(locale: Locale) -> [&'static str; 3] {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub keep_in_tray: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub conversations: bool,
 }
 
@@ -728,6 +729,18 @@ mod tests {
         let raw = std::fs::read_to_string(dir.0.join("general.json")).unwrap();
         let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(value, serde_json::json!({ "keepInTray": false }));
+    }
+
+    #[test]
+    fn conversations_defaults_off_and_round_trips() {
+        let dir = TempDir::new();
+        let settings = GeneralSettings::new(&dir.0);
+        assert!(!settings.conversations());
+        settings.set_conversations(true).unwrap();
+        assert!(settings.conversations());
+        assert!(GeneralSettings::new(&dir.0).conversations());
+        settings.set_conversations(false).unwrap();
+        assert!(!GeneralSettings::new(&dir.0).conversations());
     }
 
     #[test]
