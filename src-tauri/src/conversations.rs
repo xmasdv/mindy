@@ -24,7 +24,10 @@ use crate::message_ref::{FolderRef, MessageRef};
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub enum ThreadKey {
     /// Gmail `X-GM-THRID` as a decimal string.
-    Gmail { thread_id: String },
+    Gmail {
+        #[serde(rename = "threadId")]
+        thread_id: String,
+    },
     /// Server `THREAD=REFERENCES` root or header-fallback root Message-ID.
     Server { root: String },
     /// No grouping known: one message, never merged by guess.

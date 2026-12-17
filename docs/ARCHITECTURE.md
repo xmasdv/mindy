@@ -164,6 +164,9 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `mark_folder_read` | `accountId, folder`: marks every unread message of the folder as read; returns how many |
 | `folder_status` | `{path, unseen, total}[]` through IMAP STATUS; folders the server refuses are omitted |
 | `list_messages` | `MessagePage` (page 0 = newest); each summary carries `senderVerified` |
+| `list_conversations` | `ConversationPage` of grouped folder conversations (#211) |
+| `conversation_members` | `MessageRef[]` of members in a conversation, optionally including Sent replies (#211) |
+| `conversation_action` | Applies a folder-scoped action (`ConversationAction`) to every member of a conversation (#211) |
 | `cached_messages` | The header index rows of a folder and its UIDVALIDITY, with no network access |
 | `list_unified_inbox` | `{messages, cursor, failures, total}`: the INBOX of every account merged newest first |
 | `search_unified` | Flagged / Unread unified views searched on the server across accounts |
@@ -184,6 +187,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `clear_brand_logos` | Erases the cached logos |
 | `get_general_settings` | General settings (keep in tray, start with Windows, tray unread badge); implemented in `shell.rs` |
 | `set_keep_in_tray` | Keeps Mindy in the system tray when the window closes; implemented in `shell.rs` |
+| `set_conversations` | Switches grouped conversation view on or off in `general.json` (#211); implemented in `shell.rs` |
 | `set_autostart` | Starts Mindy with Windows; implemented in `shell.rs` |
 | `set_tray_unread` | Shows the unread count on the tray icon; implemented in `shell.rs` |
 | `set_window_backdrop` | Enables or clears the Windows 11 Mica backdrop for the Cristal theme; returns whether native translucency is active; implemented in `shell.rs` |

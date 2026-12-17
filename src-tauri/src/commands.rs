@@ -20,6 +20,7 @@ use crate::model::Account;
 pub mod accounts;
 pub mod attachments;
 pub mod contacts;
+pub mod conversations;
 pub mod folders;
 pub mod identity;
 pub mod messages;

@@ -5,7 +5,23 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DiscoveredSettings } from "./autodiscover";
 import type { ApiCommand } from "./commands";
 import type { DeleteOutcome } from "./delete-confirm";
-import type { AddressBook, Contact, ContactSettings, DuplicateAction, Group, ImportPreview, ImportSummary, PhotoInput, RowDecision, VcardExported, VcardVersion } from "./ipc-types.generated";
+import type {
+  AddressBook,
+  Contact,
+  ContactSettings,
+  ConversationAction,
+  ConversationActionResult,
+  ConversationCursor,
+  ConversationPage,
+  DuplicateAction,
+  Group,
+  ImportPreview,
+  ImportSummary,
+  PhotoInput,
+  RowDecision,
+  VcardExported,
+  VcardVersion,
+} from "./ipc-types.generated";
 import type {
   Account,
   Identity,
@@ -142,6 +158,16 @@ export const api = {
   /** Headers kept in the encrypted local index; empty when it is off or the folder was never opened. */
   cachedMessages: (accountId: string, folder: string) =>
     call<CachedPage | null>("cached_messages", { accountId, folder }),
+  listConversations: (accountId: string, folder: string, cursor: ConversationCursor | null = null, limit = PAGE_SIZE) =>
+    call<ConversationPage>("list_conversations", { accountId, folder, cursor, limit }),
+  conversationMembers: (message: MessageRef, includeSent = true) =>
+    call<MessageRef[]>("conversation_members", { message, includeSent }),
+  conversationAction: (
+    messages: MessageRef[],
+    action: ConversationAction,
+    target: string | null = null,
+    allowPermanent = false,
+  ) => call<ConversationActionResult>("conversation_action", { messages, action, target, allowPermanent }),
   getHeaderCacheEnabled: () => call<boolean>("get_header_cache_enabled"),
   setHeaderCacheEnabled: (enabled: boolean) => call<null>("set_header_cache_enabled", { enabled }),
   clearHeaderCache: () => call<null>("clear_header_cache"),
@@ -174,6 +200,7 @@ export const api = {
   sendTestNotification: () => call<null>("send_test_notification"),
   getGeneralSettings: () => call<GeneralSettings>("get_general_settings"),
   setKeepInTray: (enabled: boolean) => call<null>("set_keep_in_tray", { enabled }),
+  setConversations: (enabled: boolean) => call<null>("set_conversations", { enabled }),
   setAutostart: (enabled: boolean) => call<null>("set_autostart", { enabled }),
   setTrayUnread: (count: number) => call<null>("set_tray_unread", { count }),
   setWindowBackdrop: (translucent: boolean, dark: boolean) => call<boolean>("set_window_backdrop", { translucent, dark }),

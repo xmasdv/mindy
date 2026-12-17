@@ -20,6 +20,10 @@ use crate::contacts::model::{
     Contact, ContactSource, Frequency, Group, LabeledValue, PostalAddress, RelatedPerson,
 };
 use crate::contacts::settings::ContactSettings;
+use crate::conversations::{
+    ConversationAction, ConversationActionResult, ConversationCursor, ConversationPage,
+    ConversationRow, ThreadKey, ThreadSource,
+};
 use crate::cross_move::{MoveResult, MoveStatus};
 use crate::drafts::{DraftDetail, DraftSaved};
 use crate::error::{Cause, ErrorKind};
@@ -162,6 +166,14 @@ fn render() -> String {
         export::<RowProblem>(&cfg),
         export::<RowDecision>(&cfg),
         export::<ImportSummary>(&cfg),
+        // Conversations (2.0 #211)
+        export::<ThreadKey>(&cfg),
+        export::<ThreadSource>(&cfg),
+        export::<ConversationRow>(&cfg),
+        export::<ConversationCursor>(&cfg),
+        export::<ConversationPage>(&cfg),
+        export::<ConversationAction>(&cfg),
+        export::<ConversationActionResult>(&cfg),
     ];
     format!("{HEADER}\n{}\n", decls.join("\n"))
 }

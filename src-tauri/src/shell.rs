@@ -251,18 +251,25 @@ pub fn tray_labels(locale: Locale) -> [&'static str; 3] {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub keep_in_tray: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub conversations: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { keep_in_tray: true }
+        Self {
+            keep_in_tray: true,
+            conversations: false,
+        }
     }
 }
 
-/// The live "keep in tray" switch, read when the window is closed.
+/// Live general settings persisted to `general.json` (`keep_in_tray`, `conversations`).
 pub struct GeneralSettings {
     path: PathBuf,
+    write_lock: Mutex<()>,
     keep_in_tray: AtomicBool,
+    conversations: AtomicBool,
 }
 
 impl GeneralSettings {
@@ -282,7 +289,9 @@ impl GeneralSettings {
         };
         Self {
             path,
+            write_lock: Mutex::new(()),
             keep_in_tray: AtomicBool::new(settings.keep_in_tray),
+            conversations: AtomicBool::new(settings.conversations),
         }
     }
 
@@ -290,13 +299,37 @@ impl GeneralSettings {
         self.keep_in_tray.load(Ordering::Relaxed)
     }
 
+    pub fn conversations(&self) -> bool {
+        self.conversations.load(Ordering::Relaxed)
+    }
+
+    fn persist(&self, next: Settings) -> AppResult<()> {
+        let json =
+            serde_json::to_vec_pretty(&next).map_err(|e| AppError::Storage(e.to_string()))?;
+        crate::store::write_atomic(&self.path, &json)?;
+        self.keep_in_tray
+            .store(next.keep_in_tray, Ordering::Relaxed);
+        self.conversations
+            .store(next.conversations, Ordering::Relaxed);
+        Ok(())
+    }
+
     /// Saves first; the live value only changes once the file is written.
     pub fn set_keep_in_tray(&self, keep: bool) -> AppResult<()> {
-        let json = serde_json::to_vec_pretty(&Settings { keep_in_tray: keep })
-            .map_err(|e| AppError::Storage(e.to_string()))?;
-        crate::store::write_atomic(&self.path, &json)?;
-        self.keep_in_tray.store(keep, Ordering::Relaxed);
-        Ok(())
+        let _guard = crate::state::lock(&self.write_lock);
+        self.persist(Settings {
+            keep_in_tray: keep,
+            conversations: self.conversations(),
+        })
+    }
+
+    /// Saves the conversation-grouping preference; the live value changes once written.
+    pub fn set_conversations(&self, enabled: bool) -> AppResult<()> {
+        let _guard = crate::state::lock(&self.write_lock);
+        self.persist(Settings {
+            keep_in_tray: self.keep_in_tray(),
+            conversations: enabled,
+        })
     }
 }
 
@@ -541,6 +574,7 @@ pub fn refresh_tray(app: &AppHandle) {
 pub struct GeneralView {
     pub keep_in_tray: bool,
     pub autostart: bool,
+    pub conversations: bool,
 }
 
 #[tauri::command]
@@ -548,12 +582,18 @@ pub fn get_general_settings(app: AppHandle, settings: State<'_, GeneralSettings>
     GeneralView {
         keep_in_tray: settings.keep_in_tray(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        conversations: settings.conversations(),
     }
 }
 
 #[tauri::command]
 pub fn set_keep_in_tray(settings: State<'_, GeneralSettings>, enabled: bool) -> AppResult<()> {
     settings.set_keep_in_tray(enabled)
+}
+
+#[tauri::command]
+pub fn set_conversations(settings: State<'_, GeneralSettings>, enabled: bool) -> AppResult<()> {
+    settings.set_conversations(enabled)
 }
 
 #[tauri::command]
@@ -689,6 +729,18 @@ mod tests {
         let raw = std::fs::read_to_string(dir.0.join("general.json")).unwrap();
         let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(value, serde_json::json!({ "keepInTray": false }));
+    }
+
+    #[test]
+    fn conversations_defaults_off_and_round_trips() {
+        let dir = TempDir::new();
+        let settings = GeneralSettings::new(&dir.0);
+        assert!(!settings.conversations());
+        settings.set_conversations(true).unwrap();
+        assert!(settings.conversations());
+        assert!(GeneralSettings::new(&dir.0).conversations());
+        settings.set_conversations(false).unwrap();
+        assert!(!GeneralSettings::new(&dir.0).conversations());
     }
 
     #[test]
