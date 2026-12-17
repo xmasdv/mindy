@@ -125,8 +125,11 @@
     -webkit-line-clamp: 2;
     line-clamp: 2;
     overflow: hidden;
-    font-size: var(--text-preview);
-    color: var(--row-muted, var(--text-secondary));
+    margin-top: 2px;
+    font-size: var(--text-sm);
+    font-weight: 400;
+    line-height: 1.38;
+    color: var(--row-muted, var(--text-placeholder));
   }
   /* Compact: one line, no avatar or preview. */
   .row.compact {
@@ -237,6 +240,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: var(--text-body);
+    font-weight: 600;
+    letter-spacing: -0.005em;
     color: var(--row-text, var(--text-primary));
   }
   .from-btn {
@@ -265,10 +271,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: var(--text-md);
+    font-weight: 500;
     color: var(--row-muted, var(--text-secondary));
   }
-  /* Unread uses weight without changing row geometry. */
-  .unread .from,
+  /* Unread steps up one weight level without changing row geometry. */
+  .unread .from {
+    font-weight: 700;
+    color: var(--row-text, var(--text-primary));
+  }
   .unread .subject {
     font-weight: 600;
     color: var(--row-text, var(--text-primary));
