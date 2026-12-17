@@ -14,6 +14,8 @@
   import { showsSignInAgain } from "#lib/accounts-settings";
   import { t } from "#lib/i18n";
   import { isActionable, rowAccountId, rowRef } from "#lib/mail/rows";
+  import { actionScopeText, conversationScopeCount, hasGroupedConversation } from "#lib/mail/conversations";
+  import { folderLabel } from "#lib/format";
   import { openMessageInWindow, connectMessageWindows } from "#lib/message-windows";
   import { toasts } from "#lib/toast.svelte";
   import type { ListRow, SearchScope } from "#lib/types";
@@ -23,6 +25,7 @@
   import Icon from "./Icon.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageListBar from "./MessageListBar.svelte";
+  import ConversationRow from "./ConversationRow.svelte";
   import MessageRow, { domId } from "./MessageRow.svelte";
   import { groupByDate } from "#lib/date-groups";
   import { view } from "#lib/view.svelte";
@@ -281,7 +284,16 @@
     const spam = spamActions(rows.map((r) => mail.roleOfRow(r)));
     // The seed's account is the row's own (the open folder is null in unified views).
     const ruleSeed = one && messages[0] ? seedFromMessage(messages[0], messages[0].ref.accountId) : null;
+    const scopeHeading: MenuItem[] = (() => {
+      if (!hasGroupedConversation(messages)) return [];
+      const first = messages[0];
+      const f = first ? mail.accounts.folder(first.ref.accountId, first.ref.folder) : mail.currentFolder;
+      const folderName = f ? folderLabel(f) : (first?.ref.folder ?? mail.list.current?.folder ?? "");
+      if (!folderName) return [];
+      return [{ label: actionScopeText(conversationScopeCount(messages), folderName), heading: true, disabled: true }];
+    })();
     return [
+      ...scopeHeading,
       { label: t("compose.title.reply"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "reply") },
       { label: t("compose.title.replyAll"), icon: "reply", disabled: !one, run: () => void mail.composeFor(row, "replyAll") },
       { label: t("compose.title.forward"), icon: "forward", disabled: !one, run: () => void mail.composeFor(row, "forward") },
@@ -521,21 +533,39 @@
         {#if section.padBefore > 0}<div class="spacer" style:height="{section.padBefore}px" aria-hidden="true"></div>{/if}
         {#each section.rows as item (item.key)}
           {@const m = item.row}
-          <MessageRow
-            message={m}
-            rowIndex={item.rowIndex}
-            {compact}
-            {showRecipients}
-            selected={mail.selection.selected.has(m.id)}
-            cursor={mail.selection.cursorKey === m.id}
-            open={mail.reader.openKey === m.id || mail.selection.selected.has(m.id)}
-            account={chipOf(m)}
-            onpress={(event) => press(event, m.id)}
-            onchoose={(event) => choose(event, m.id)}
-            onopenwindow={() => openInWindow(m)}
-            oncontext={(event) => mail.openMenu({ x: event.clientX, y: event.clientY }, m.id)}
-            ontoggleflag={() => void mail.toggleFlagged([m.id])}
-          />
+          {#if m.state === "live" && m.conversation && m.conversation.count > 1}
+            <ConversationRow
+              message={m}
+              rowIndex={item.rowIndex}
+              {compact}
+              {showRecipients}
+              selected={mail.selection.selected.has(m.id)}
+              cursor={mail.selection.cursorKey === m.id}
+              open={mail.reader.openKey === m.id || mail.selection.selected.has(m.id)}
+              account={chipOf(m)}
+              onpress={(event) => press(event, m.id)}
+              onchoose={(event) => choose(event, m.id)}
+              onopenwindow={() => openInWindow(m)}
+              oncontext={(event) => mail.openMenu({ x: event.clientX, y: event.clientY }, m.id)}
+              ontoggleflag={() => void mail.toggleFlagged([m.id])}
+            />
+          {:else}
+            <MessageRow
+              message={m}
+              rowIndex={item.rowIndex}
+              {compact}
+              {showRecipients}
+              selected={mail.selection.selected.has(m.id)}
+              cursor={mail.selection.cursorKey === m.id}
+              open={mail.reader.openKey === m.id || mail.selection.selected.has(m.id)}
+              account={chipOf(m)}
+              onpress={(event) => press(event, m.id)}
+              onchoose={(event) => choose(event, m.id)}
+              onopenwindow={() => openInWindow(m)}
+              oncontext={(event) => mail.openMenu({ x: event.clientX, y: event.clientY }, m.id)}
+              ontoggleflag={() => void mail.toggleFlagged([m.id])}
+            />
+          {/if}
         {/each}
         {#if section.padAfter > 0}<div class="spacer" style:height="{section.padAfter}px" aria-hidden="true"></div>{/if}
       </div>

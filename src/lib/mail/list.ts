@@ -6,12 +6,14 @@ import { errorDetail, errorKind, errorRetryAfter, userMessage } from "../errors"
 import { hasCriteria } from "../search-all";
 import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
-import { sameFolder, type ListRow, type SearchFilters, type SearchScope, type UnifiedCursor, type UnifiedFailure } from "../types";
+import { sameFolder, type FolderRef, type ListRow, type SearchFilters, type SearchScope, type UnifiedCursor, type UnifiedFailure } from "../types";
 import type { AccountsStore } from "../stores/accounts.svelte";
 import type { ListStore, UnifiedAccountState, UnifiedView } from "../stores/list.svelte";
+import type { PrefsStore } from "../stores/prefs.svelte";
 import type { ReaderStore } from "../stores/reader.svelte";
 import type { SelectionStore } from "../stores/selection.svelte";
 import type { UiStore } from "../stores/ui.svelte";
+import { conversationToListRow } from "./conversations";
 import { cancelGesture, checkGesture } from "./drag";
 import { byNewest, folderRows, indexRows, isActionable, reconcile, rowAccountId, rowRef, unifiedRows } from "./rows";
 import type { Addressed } from "./accounts";
@@ -20,6 +22,7 @@ import type { Addressed } from "./accounts";
 export interface ListContext {
   readonly accounts: AccountsStore;
   readonly list: ListStore;
+  readonly prefs?: PrefsStore;
   readonly reader: ReaderStore;
   readonly selection: SelectionStore;
   readonly ui: UiStore;
@@ -97,6 +100,8 @@ export function resetList(s: ListContext) {
   s.list.syncError = null;
   s.list.listValidity = null;
   s.list.unifiedCursor = null;
+  s.list.conversationCursor = null;
+  s.list.conversationMode = false;
   s.list.unifiedAccounts.clear();
   s.list.accountRevisions.clear();
   s.list.accountSeq.clear();
@@ -589,25 +594,56 @@ export async function loadList(s: ListContext, showCached = false, merge = false
   s.list.loadingMore = false;
   s.list.listError = null;
   s.list.syncError = null;
-  if (showCached) void showCachedFolder(s, token, loc.accountId, loc.folder);
+  const useConversations = Boolean(s.prefs?.conversations) && !s.list.unified && !s.list.searchActive;
+  if (showCached && !useConversations) void showCachedFolder(s, token, loc.accountId, loc.folder);
   try {
-    const page = await api.listMessages(loc.accountId, loc.folder, 0, PAGE_SIZE);
-    if (token !== s.list.listToken) return;
-    s.list.syncError = null;
-    // A new generation of the folder means the loaded pages are of another folder: never merged.
-    const sameGeneration = s.list.listValidity === (page.uidValidity ?? null);
-    s.list.listValidity = page.uidValidity ?? null;
-    s.rememberRecipients(loc.accountId, page.messages);
-    const allFresh = folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.list.listValidity }).sort(byNewest);
-    const { rows: fresh, hidden: hiddenCount } = filterPendingDeletes(s, allFresh);
-    const merged = merge && sameGeneration ? mergeFirstPage(s.list.messages, fresh, page.messages.length < PAGE_SIZE) : null;
-    replaceRows(s, merged ? merged.rows : fresh);
-    s.list.total = Math.max(0, page.total - hiddenCount);
-    s.list.page = merged?.kept ? s.list.page : 0;
-    s.list.emptyPage = null;
-    s.list.searchActive = false;
-    s.list.searchMatches = null;
-    s.list.searchComplete = null;
+    if (useConversations) {
+      const page = await api.listConversations(loc.accountId, loc.folder, null, PAGE_SIZE);
+      if (token !== s.list.listToken) return;
+      s.list.syncError = null;
+      const firstMember = page.rows.find((r) => r.members.length > 0)?.members[0];
+      const folder: FolderRef = {
+        accountId: loc.accountId,
+        folder: loc.folder,
+        uidValidity: firstMember?.uidValidity ?? 0,
+      };
+      s.list.listValidity = firstMember?.uidValidity ?? null;
+      s.rememberRecipients(
+        loc.accountId,
+        page.rows.map((r) => ({ from: r.latest.from, to: [] })),
+      );
+      const allFresh = page.rows.map((r) => conversationToListRow(r, folder));
+      const { rows: fresh } = filterPendingDeletes(s, allFresh);
+      replaceRows(s, fresh);
+      s.list.conversationMode = true;
+      s.list.conversationCursor = page.next;
+      s.list.total = fresh.length + (page.next ? 1 : 0);
+      s.list.page = 0;
+      s.list.emptyPage = null;
+      s.list.searchActive = false;
+      s.list.searchMatches = null;
+      s.list.searchComplete = null;
+    } else {
+      s.list.conversationMode = false;
+      s.list.conversationCursor = null;
+      const page = await api.listMessages(loc.accountId, loc.folder, 0, PAGE_SIZE);
+      if (token !== s.list.listToken) return;
+      s.list.syncError = null;
+      // A new generation of the folder means the loaded pages are of another folder: never merged.
+      const sameGeneration = s.list.listValidity === (page.uidValidity ?? null);
+      s.list.listValidity = page.uidValidity ?? null;
+      s.rememberRecipients(loc.accountId, page.messages);
+      const allFresh = folderRows(page.messages, { accountId: loc.accountId, folder: loc.folder, uidValidity: s.list.listValidity }).sort(byNewest);
+      const { rows: fresh, hidden: hiddenCount } = filterPendingDeletes(s, allFresh);
+      const merged = merge && sameGeneration ? mergeFirstPage(s.list.messages, fresh, page.messages.length < PAGE_SIZE) : null;
+      replaceRows(s, merged ? merged.rows : fresh);
+      s.list.total = Math.max(0, page.total - hiddenCount);
+      s.list.page = merged?.kept ? s.list.page : 0;
+      s.list.emptyPage = null;
+      s.list.searchActive = false;
+      s.list.searchMatches = null;
+      s.list.searchComplete = null;
+    }
   } catch (e) {
     if (token !== s.list.listToken) return;
     reportListError(s, e);
@@ -621,6 +657,40 @@ export async function loadMore(s: ListContext) {
   const loc = s.list.current;
   if (!loc || s.list.loadingMore || s.list.listLoading || !s.list.hasMore || s.list.displayOnly) return;
   const token = s.list.listToken;
+  if (s.list.conversationMode) {
+    const cursor = s.list.conversationCursor;
+    if (!cursor) return;
+    s.list.loadingMore = true;
+    try {
+      const page = await api.listConversations(loc.accountId, loc.folder, cursor, PAGE_SIZE);
+      if (token !== s.list.listToken) return;
+      const firstMember = page.rows.find((r) => r.members.length > 0)?.members[0];
+      if (s.list.listValidity !== null && firstMember && s.list.listValidity !== firstMember.uidValidity) {
+        s.list.loadingMore = false;
+        await loadList(s);
+        return;
+      }
+      const folder: FolderRef = {
+        accountId: loc.accountId,
+        folder: loc.folder,
+        uidValidity: firstMember?.uidValidity ?? s.list.listValidity ?? 0,
+      };
+      s.rememberRecipients(
+        loc.accountId,
+        page.rows.map((r) => ({ from: r.latest.from, to: [] })),
+      );
+      const known = new Set(s.list.messages.map((m) => m.id));
+      const fresh = page.rows.map((r) => conversationToListRow(r, folder)).filter((m) => !known.has(m.id));
+      replaceRows(s, [...s.list.messages, ...fresh]);
+      s.list.conversationCursor = fresh.length ? page.next : null;
+      s.list.total = s.list.messages.length + (s.list.conversationCursor ? 1 : 0);
+    } catch (e) {
+      if (token === s.list.listToken) toasts.error(t("mail.list.loadMoreFailed", { reason: userMessage(e) }));
+    } finally {
+      if (token === s.list.listToken) s.list.loadingMore = false;
+    }
+    return;
+  }
   // Derive the next page from loaded rows so merged arrivals/deletions never gap, advancing past all-overlap pages.
   const base = Math.floor(s.list.messages.length / PAGE_SIZE);
   const next = s.list.emptyPage !== null ? Math.max(base, s.list.emptyPage + 1) : base;
@@ -670,6 +740,8 @@ export async function search(s: ListContext, query: string) {
   s.selection.keptOpenKey = null;
   s.list.searchQuery = q;
   s.list.searchActive = true;
+  s.list.conversationMode = false;
+  s.list.conversationCursor = null;
   s.list.listLoading = true;
   s.list.listError = null;
   s.list.syncError = null;

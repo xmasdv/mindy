@@ -5,6 +5,7 @@
   import Card from "./settings/Card.svelte";
   import Row from "./settings/Row.svelte";
   import Segmented from "./settings/Segmented.svelte";
+  import Switch from "./settings/Switch.svelte";
 
   const MODES: { value: ReadMode; labelKey: MessageKey }[] = [
     { value: "open", labelKey: "reading.mode.open" },
@@ -39,6 +40,9 @@
       />
     </Row>
   {/if}
+  <Row interactive label={t("conversation.settingLabel")} hint={t("conversation.settingHint")}>
+    <Switch checked={mail.prefs.conversations} onchange={(v) => void mail.setConversations(v)} />
+  </Row>
 </Card>
 
 <style>

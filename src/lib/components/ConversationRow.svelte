@@ -1,0 +1,384 @@
+<script lang="ts">
+  import { addressListLabel, senderLabel, formatFullDate, formatListDate } from "#lib/format";
+  import { t, tp } from "#lib/i18n";
+  import { accountColor, avatarColor, initials } from "#lib/avatar";
+  import type { ListRow } from "#lib/types";
+  import Icon from "./Icon.svelte";
+  import { domId } from "./MessageRow.svelte";
+  import SenderAvatar from "./SenderAvatar.svelte";
+  import { contacts } from "#lib/stores/contacts.svelte";
+
+  interface Props {
+    message: ListRow;
+    /** 1-based position among the message rows of the list (the grid's aria-rowindex). */
+    rowIndex: number;
+    compact: boolean;
+    /** Sent and Drafts show the recipients instead of the sender. */
+    showRecipients: boolean;
+    selected: boolean;
+    cursor: boolean;
+    open: boolean;
+    /** The account chip; set only in unified views. */
+    account: { id: string; label: string; email: string } | null;
+    /** A primary-button press that starts a pointer gesture (not on a button or input). */
+    onpress: (event: PointerEvent) => void;
+    /** A click that is not on the star. */
+    onchoose: (event: MouseEvent) => void;
+    /** A double-click that is not on the star. */
+    onopenwindow?: (event: MouseEvent) => void;
+    oncontext: (event: MouseEvent) => void;
+    ontoggleflag: () => void;
+  }
+  let { message: m, rowIndex, compact, showRecipients, selected: chosen, cursor, open, account, onpress, onchoose, onopenwindow, oncontext, ontoggleflag }: Props = $props();
+
+  const meta = $derived(m.state === "live" ? m.conversation : undefined);
+  const count = $derived(meta?.count ?? 1);
+  const complete = $derived(meta?.complete ?? true);
+
+  const person = $derived.by(() => {
+    const raw = showRecipients ? m.to[0] : m.from[0];
+    return raw ? contacts.resolveAddress(raw) : undefined;
+  });
+
+  function sender() {
+    if (showRecipients) return m.to.length ? t("messageList.row.toRecipients", { addresses: addressListLabel(contacts.resolveAddresses(m.to)) }) : t("messageList.row.noRecipients");
+    return senderLabel(contacts.resolveAddresses(m.from)) || t("messageList.row.noSender");
+  }
+</script>
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_interactive_supports_focus -- keyboard is handled by the grid (aria-activedescendant); the row only adds pointer gestures -->
+<div
+  id={domId(m.id)}
+  role="row"
+  aria-rowindex={rowIndex}
+  aria-selected={chosen}
+  class={["row", compact && "compact", !m.seen && "unread", cursor && "cursor", open && "open"]}
+  onpointerdown={(event) => {
+    if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button, input")) return;
+    onpress(event);
+  }}
+  ondragstart={(event) => event.preventDefault()}
+  oncontextmenu={(event) => {
+    event.preventDefault();
+    oncontext(event);
+  }}
+  onclick={(event) => {
+    // The star is a button in its own cell of this row: its click is the star's, not the row's.
+    if ((event.target as Element).closest("button")) return;
+    onchoose(event);
+  }}
+  ondblclick={(event) => {
+    if ((event.target as Element).closest("button")) return;
+    onopenwindow?.(event);
+  }}
+>
+  <div role="gridcell" class="cell main">
+    <span class="dot" aria-hidden="true"></span>
+    {#if !compact}
+      <SenderAvatar email={showRecipients ? "" : (person?.email ?? "")} verified={m.senderVerified} label={initials(person)} background={avatarColor(person?.email ?? "")} />
+    {/if}
+    <div class="content">
+      <div class="line1">
+        {#if !showRecipients && person}
+          <!-- The sender's name opens their card; the press does not select the row. -->
+          <button class="from from-btn" type="button" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); contacts.openCard(person, e.currentTarget as HTMLElement, e.detail === 0); }}>{sender()}</button>
+        {:else}
+          <span class="from">{sender()}</span>
+        {/if}
+        {#if count > 1}
+          <span class="conv-count num" aria-label={tp("conversation.count", count, { count })}>{count}</span>
+        {/if}
+        {#if !complete}
+          <span class="conv-incomplete" title={t("conversation.incomplete")}><Icon name="info" size={12} label={t("conversation.incomplete")} /></span>
+        {/if}
+        {#if m.answered}<span class="answered" title={t("messageList.row.replied")}><Icon name="reply" size={12} label={t("messageList.row.replied")} /></span>{/if}
+        {#if account}<span class="acct" title={account.email} style:--chip={accountColor(account.id)}><span class="acct-text" aria-hidden="true">{account.label}</span><span class="sr-only">{account.email}</span></span>{/if}
+        <time class="date num" datetime={m.date ?? undefined} title={formatFullDate(m.date)}>{formatListDate(m.date)}</time>
+      </div>
+      <div class="line2">
+        <span class="subject">{m.subject || t("message.noSubject")}</span>
+      </div>
+      {#if !compact && m.preview}<div class="preview">{m.preview}</div>{/if}
+    </div>
+    {#if !m.seen}<span class="sr-only">{t("conversation.unread")}</span>{/if}
+  </div>
+  <!-- The star is its own cell: a button never sits inside the cell that selects the row. -->
+  <div role="gridcell" class="cell flag">
+    <button
+      type="button"
+      tabindex="-1"
+      class={["star", m.flagged && "on"]}
+      aria-label={m.flagged ? t("messageList.row.unflag") : t("messageList.row.flag")}
+      aria-pressed={m.flagged}
+      onclick={ontoggleflag}
+    >
+      <Icon name="star" size={14} filled={m.flagged} />
+    </button>
+  </div>
+</div>
+
+<style>
+  .content {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .preview {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    margin-top: 2px;
+    font-size: var(--text-sm);
+    font-weight: 400;
+    line-height: 1.38;
+    color: var(--row-muted, var(--text-placeholder));
+  }
+  .row.compact {
+    padding-block: 5px;
+    align-items: center;
+  }
+  .row.compact .content {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .row.compact .line1,
+  .row.compact .line2 {
+    display: contents;
+  }
+  .row.compact .from {
+    flex: 0 0 32%;
+  }
+  .row.compact .date {
+    order: 5;
+    margin-inline-end: 22px;
+  }
+  :global(.list.kbd:focus-visible) .row.cursor {
+    box-shadow: inset 0 0 0 2px var(--border-focus);
+  }
+  .row {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 0 var(--space-2);
+    padding: 8px 10px 8px 22px;
+    font-size: var(--text-body);
+    border-radius: var(--radius-row);
+    border-bottom: var(--row-separator);
+    cursor: default;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-user-drag: none;
+    touch-action: none;
+    transition: background-color var(--dur-fast) var(--ease);
+  }
+  .row :global(*) {
+    -webkit-user-drag: none;
+    user-select: none;
+  }
+  .row:hover {
+    background: var(--selection-hover);
+    border-bottom-color: transparent;
+  }
+  .row.cursor {
+    background: var(--selection-hover);
+    box-shadow: inset 0 0 0 1px var(--border-default);
+  }
+  .row.open {
+    background: var(--selection-strong-bg);
+    box-shadow: none;
+    border-bottom-color: transparent;
+    --row-text: var(--selection-strong-text);
+    --row-muted: var(--selection-strong-muted);
+    --row-dot: var(--selection-strong-dot);
+    --row-flag: var(--selection-strong-flag);
+  }
+  .row.open:hover {
+    background: var(--selection-strong-bg-hover);
+  }
+  .row.open::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--selection-strong-edge);
+  }
+  .dot {
+    position: absolute;
+    inset-inline-start: 7px;
+    top: 21px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: transparent;
+  }
+  .row.compact .dot {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .unread .dot {
+    background: var(--row-dot, var(--data-unread));
+  }
+  .line1,
+  .line2 {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .from {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-body);
+    font-weight: 600;
+    letter-spacing: -0.005em;
+    color: var(--row-text, var(--text-primary));
+  }
+  .from-btn {
+    font: inherit;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+  }
+  .from-btn:hover {
+    text-decoration: underline;
+  }
+  .conv-count {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-sunken);
+    color: var(--row-muted, var(--text-secondary));
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 18px;
+  }
+  .unread .conv-count {
+    background: var(--nav-badge);
+    color: var(--row-text, var(--text-primary));
+  }
+  .conv-incomplete {
+    flex: none;
+    display: grid;
+    color: var(--row-muted, var(--text-secondary));
+  }
+  .answered {
+    color: var(--row-muted, var(--text-secondary));
+    display: grid;
+  }
+  .date {
+    flex: none;
+    font-size: var(--text-sm);
+    color: var(--row-muted, var(--text-secondary));
+  }
+  .subject {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-md);
+    font-weight: 500;
+    color: var(--row-muted, var(--text-secondary));
+  }
+  .unread .from {
+    font-weight: 700;
+    color: var(--row-text, var(--text-primary));
+  }
+  .unread .subject {
+    font-weight: 600;
+    color: var(--row-text, var(--text-primary));
+  }
+  .acct {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 140px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 6px;
+    height: 18px;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 18px;
+    background: var(--chip);
+    color: var(--avatar-text);
+    border: 0;
+  }
+  .acct-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row.open .acct {
+    box-shadow: var(--selection-strong-chip-ring);
+  }
+  .cell.main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: row;
+    align-items: inherit;
+    gap: 10px;
+  }
+  .cell.flag {
+    position: absolute;
+    inset-inline-end: 10px;
+    top: 31px;
+  }
+  .row.compact .cell.flag {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .line2 {
+    padding-inline-end: 22px;
+  }
+  .star {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--row-muted, var(--text-secondary));
+    opacity: 0;
+    transition:
+      opacity var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  .row:hover .star,
+  .row.cursor .star,
+  .row.open .star,
+  .star.on {
+    opacity: 1;
+  }
+  .star:hover {
+    color: var(--row-flag, var(--data-flagged));
+  }
+  .star.on {
+    color: var(--row-flag, var(--data-flagged));
+  }
+</style>

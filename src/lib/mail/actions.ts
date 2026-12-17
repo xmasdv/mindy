@@ -17,8 +17,8 @@ import type { ListStore } from "../stores/list.svelte";
 import type { ReaderStore } from "../stores/reader.svelte";
 import type { SelectionStore } from "../stores/selection.svelte";
 import type { UiStore } from "../stores/ui.svelte";
-import type { Folder, FlagName, ListRow, MessageRef, MoveResult, SpecialRole } from "../types";
-import { byNewest, groupRefs, isActionable, rowAccountId, rowRef, type Group } from "./rows";
+import { refKey, sameFolder, type DeleteOutcome, type Folder, type FlagName, type ListRow, type MoveResult, type SpecialRole } from "../types";
+import { byNewest, isActionable, rowAccountId, rowRef, type Group } from "./rows";
 
 /** What the message actions read and write: the list, the selection, the reader, and the account and folder flows they wait on. */
 export interface ActionsContext {
@@ -60,13 +60,34 @@ export async function syncFirst(s: ActionsContext, keys: string[], allowCached =
 async function groupsOf(s: ActionsContext, keys: string[], allowCached = false): Promise<Group[] | null> {
   const unique = [...new Set(keys)];
   if (!(await syncFirst(s, unique, allowCached))) return null;
-  const entries: { key: string; ref: MessageRef }[] = [];
+  const groups: Group[] = [];
   for (const key of unique) {
     const row = s.list.find(key);
     const ref = allowCached ? rowRef(row) : isActionable(row) ? row.ref : null;
-    if (ref) entries.push({ key, ref });
+    if (!ref) continue;
+    let group = groups.find((g) => sameFolder(g.folder, ref));
+    if (!group) {
+      group = {
+        folder: { accountId: ref.accountId, folder: ref.folder, uidValidity: ref.uidValidity },
+        refs: [],
+        keys: [],
+      };
+      groups.push(group);
+    }
+    group.keys.push(key);
+    const conv = row?.state === "live" ? row.conversation : undefined;
+    if (conv && conv.members.length > 0) {
+      if (conv.count > 1) group.isConversation = true;
+      for (const member of conv.members) {
+        if (sameFolder(group.folder, member) && !group.refs.some((r) => refKey(r) === refKey(member))) {
+          group.refs.push(member);
+        }
+      }
+    } else if (!group.refs.some((r) => refKey(r) === refKey(ref))) {
+      group.refs.push(ref);
+    }
   }
-  return groupRefs(entries);
+  return groups;
 }
 
 /**
@@ -184,7 +205,12 @@ export async function setFlag(s: ActionsContext, keys: string[], field: Extract<
   const groups = await groupsOf(s, keys);
   if (!groups) return;
   for (const g of groups) {
-    const result = await optimistic(s, () => patchFlag(s, g.keys, field, value), () => api.setFlag(g.refs, field, value));
+    const convAction = field === "seen" ? (value ? "markRead" : "markUnread") : (value ? "flag" : "unflag");
+    const result = await optimistic(
+      s,
+      () => patchFlag(s, g.keys, field, value),
+      () => (g.isConversation ? api.conversationAction(g.refs, convAction) : api.setFlag(g.refs, field, value)),
+    );
     if (!result.ok) {
       const key = field === "seen"
         ? (value ? "mail.actions.markReadFailed" : "mail.actions.markUnreadFailed")
@@ -342,8 +368,16 @@ async function deleteGroups(s: ActionsContext, groups: Group[], allowPermanent: 
     toasts.error(t("mail.actions.deleteFailed", { folder, accountId, reason: userMessage(e) }));
   };
 
+  const runDelete = async (group: Group, inTrash: boolean): Promise<DeleteOutcome | null> => {
+    if (group.isConversation) {
+      await api.conversationAction(group.refs, "delete", null, allowPermanent);
+      return inTrash ? "deleted" : "trashed";
+    }
+    return api.deleteMessages(group.refs, allowPermanent);
+  };
+
   const settled = await Promise.allSettled(
-    active.map(({ group }) => api.deleteMessages(group.refs, allowPermanent)),
+    active.map(({ group, inTrash }) => runDelete(group, inTrash)),
   );
 
   const needRole: { entry: ActiveEntry; role: SpecialRole }[] = [];
@@ -370,7 +404,7 @@ async function deleteGroups(s: ActionsContext, groups: Group[], allowPermanent: 
       continue;
     }
     try {
-      const value = await api.deleteMessages(entry.group.refs, allowPermanent);
+      const value = await runDelete(entry.group, entry.inTrash);
       onSuccess(entry, value);
     } catch (e) {
       onError(entry, e);
@@ -421,7 +455,7 @@ export async function reportSpam(s: ActionsContext, spam: boolean, keys: string[
           moved.openIndex = removed.openIndex ?? moved.openIndex;
           return removed.undo;
         },
-        () => s.withRole(accountId, () => api.reportSpam(g.refs, spam)),
+        () => s.withRole(accountId, () => (spam && g.isConversation ? api.conversationAction(g.refs, "junk") : api.reportSpam(g.refs, spam))),
       );
       if (result.ok) {
         s.reader.dropDetails(g.refs);
@@ -467,7 +501,13 @@ export async function moveToSpecial(s: ActionsContext, role: "archive" | "junk",
         toasts.error(t(role === "archive" ? "mail.actions.noArchiveFolder" : "mail.actions.noJunkFolder", { accountId }));
         continue;
       }
-      await moveGroups(s, accountId, target.path, groups.filter((group) => group.folder.accountId === accountId));
+      await moveGroups(
+        s,
+        accountId,
+        target.path,
+        groups.filter((group) => group.folder.accountId === accountId),
+        role === "archive" ? "archive" : "move",
+      );
     }
   } finally {
     s.selection.specialBusy = false;
@@ -481,7 +521,13 @@ export async function moveRows(s: ActionsContext, accountId: string, target: str
   if (groups) await moveGroups(s, accountId, target, groups);
 }
 
-async function moveGroups(s: ActionsContext, accountId: string, target: string, groups: Group[]) {
+async function moveGroups(
+  s: ActionsContext,
+  accountId: string,
+  target: string,
+  groups: Group[],
+  conversationAction: "move" | "archive" = "move",
+) {
   if (s.selection.batchBusy) return;
   const targetFolder = s.accounts.folders[accountId]?.find((f) => f.path === target && f.selectable);
   if (!groups.length || !targetFolder) {
@@ -507,6 +553,8 @@ async function moveGroups(s: ActionsContext, accountId: string, target: string, 
       const source = g.folder;
       if (movePath(source.accountId, accountId) === "cross-account") {
         // Another account's folder: copy then remove, one message at a time.
+        const movedRefs = new Set<string>();
+        const removedKeys = new Set<string>();
         for (let i = 0; i < g.refs.length; i++) {
           if (crossTotal > 1) {
             const text = crossMoveProgressText(++crossDone, crossTotal);
@@ -522,8 +570,22 @@ async function moveGroups(s: ActionsContext, accountId: string, target: string, 
           tallyResults(results, tally);
           if (results[0]?.status !== "moved") continue;
           s.reader.dropDetails([g.refs[i]]);
-          const removed = removeRows(s, [g.keys[i]]);
-          moved.openIndex = removed.openIndex ?? moved.openIndex;
+          movedRefs.add(refKey(g.refs[i]));
+          if (!g.isConversation) {
+            const removed = removeRows(s, [g.keys[i]]);
+            moved.openIndex = removed.openIndex ?? moved.openIndex;
+          } else {
+            for (const key of g.keys) {
+              if (removedKeys.has(key)) continue;
+              const row = s.list.find(key);
+              const members = row?.state === "live" && row.conversation?.members.length ? row.conversation.members : [g.refs[i]];
+              if (members.every((m) => movedRefs.has(refKey(m)))) {
+                removedKeys.add(key);
+                const removed = removeRows(s, [key]);
+                moved.openIndex = removed.openIndex ?? moved.openIndex;
+              }
+            }
+          }
         }
         void s.refreshStatus(source.accountId, [source.folder]);
         void s.refreshStatus(accountId, [target]);
@@ -537,7 +599,12 @@ async function moveGroups(s: ActionsContext, accountId: string, target: string, 
           moved.openIndex = removed.openIndex ?? moved.openIndex;
           return removed.undo;
         },
-        () => api.moveMessages(g.refs, target),
+        () =>
+          g.isConversation
+            ? conversationAction === "archive"
+              ? api.conversationAction(g.refs, "archive")
+              : api.conversationAction(g.refs, "move", target)
+            : api.moveMessages(g.refs, target),
       );
       if (result.ok) {
         s.reader.dropDetails(g.refs);

@@ -487,6 +487,7 @@ export const en = {
   "mail.prefs.soundFailed": "Could not change the notification sound: {reason}",
   "mail.prefs.notificationsFailed": "Could not change notifications: {reason}",
   "mail.prefs.checkIntervalFailed": "Could not change how often mail is checked: {reason}",
+  "mail.prefs.conversationsFailed": "Could not change conversation grouping: {reason}",
   "mail.prefs.toastDeleteFailed": "Could not delete the message from the notification: {reason}",
   "mail.prefs.toastFlagFailed": "Could not flag the message from the notification: {reason}",
   "mail.prefs.toastReplyFailed": "Could not reply to the message from the notification: {reason}",
@@ -1369,6 +1370,24 @@ export const en = {
   "error.page.title": "Something went wrong",
   "error.page.body": "This window ran into an unexpected error. Reload it to try again.",
   "error.page.reload": "Reload",
+
+  // Conversations
+  "conversation.settingLabel": "Group messages into conversations",
+  "conversation.settingHint": "Shows replies together as a single thread in your folder list.",
+  "conversation.count": {
+    one: "{count} message",
+    other: "{count} messages",
+  },
+  "conversation.unread": "Unread conversation",
+  "conversation.actionScope": {
+    one: "Applies to {count} message in {folder}",
+    other: "Applies to {count} messages in {folder}",
+  },
+  "conversation.incomplete": "Some earlier messages are not loaded",
+  "conversation.earlierMessage": "Earlier message",
+  "conversation.expandMessage": "Show message",
+  "conversation.collapseMessage": "Hide message",
+  "conversation.loadError": "Could not load this message: {reason}",
 } as const satisfies Record<string, MessageEntry>;
 
 export type AnyMessageKey = keyof typeof en;
