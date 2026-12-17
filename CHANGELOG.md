@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-17
+
+### Added
+
+- **Conversations (optional, off by default):** turn on **Settings → Reading → Group messages into conversations** to group replies into one row per conversation. The row shows how many messages it holds, and actions such as mark as read, move, archive, spam and delete apply to every message of the conversation in that folder (the toolbar and the menu say how many). Opening a conversation shows the newest message expanded and the earlier ones collapsed, including your replies from Sent; an earlier message is downloaded only when you expand it. Gmail groups by its own conversation id; other servers group by the reply headers, never by subject. With the setting off, the list works exactly as before.
+- **Contact names in your mail:** once an address is in your contacts, the message list, search results and reader show the name you saved (and its initials) instead of the address or the sender's own name, and they update as soon as you save the contact.
+
+### Changed
+
+- **Easier-to-scan message list:** sender, subject and preview now have clearly different sizes and weights, so the sender stands out and the preview stays in the background.
+- **Exporting contacts** asks for confirmation first and reminds you that the vCard file is plain text, not encrypted.
+- **Sign-in page in your language:** the page the browser shows after signing in with Google or Microsoft follows Mindy's language.
+
 ## [1.4.2] - 2026-12-16
 
 ### Fixed
@@ -411,7 +424,8 @@ First public preview. Unsigned Windows installer only.
 - Google Calendar and Contacts (including contact photos) and Microsoft OAuth are planned, not implemented (see the [roadmap](docs/ROADMAP.md)).
 - Limited live-server testing; macOS and Linux are untested by maintainers.
 
-[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.4.2...HEAD
+[Unreleased]: https://github.com/xmasdv/mindy/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/xmasdv/mindy/compare/v1.4.2...v1.5.0
 [1.4.2]: https://github.com/xmasdv/mindy/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/xmasdv/mindy/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/xmasdv/mindy/compare/v1.3.2...v1.4.0
