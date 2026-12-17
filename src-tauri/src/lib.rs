@@ -6,6 +6,7 @@ pub mod cache;
 pub mod commands;
 pub mod compose;
 pub mod contacts;
+pub mod conversations;
 pub mod cross_move;
 mod css;
 pub mod drafts;
