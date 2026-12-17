@@ -40,7 +40,7 @@ fn reorder_members(members: Vec<MessageRef>, sorted_uids: &[u32]) -> Vec<Message
         }
     }
     let mut rest: Vec<MessageRef> = by_uid.into_values().collect();
-    rest.sort_unstable_by(|a, b| b.uid.cmp(&a.uid));
+    rest.sort_unstable_by_key(|a| std::cmp::Reverse(a.uid));
     out.extend(rest);
     out
 }
