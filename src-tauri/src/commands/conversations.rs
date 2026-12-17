@@ -55,8 +55,8 @@ async fn folder_conversations(
 ) -> AppResult<(FolderRef, Vec<StoredRow>, Vec<ConversationRow>)> {
     let account = state.account(account_id).await?;
     let (folder_ref, rows, capped) = match cache.snapshot(account_id, folder) {
-        Some(cached) if !cached.messages.is_empty() && cached.uid_validity.is_some() => {
-            let uv = cached.uid_validity.unwrap_or_default();
+        Some(cached) if !cached.messages.is_empty() && cached.uid_validity != 0 => {
+            let uv = cached.uid_validity;
             let capped = cached.messages.len() >= cache::FOLDER_CAP;
             (
                 FolderRef {
