@@ -73,6 +73,18 @@ describe("ContactDetail actions", () => {
     expect(composeTo).toHaveBeenCalledWith(address);
     expect(mail.composer.inlineOpen).toBe(false);
   });
+
+  it("shows the plain-text warning before exporting a single contact vCard", async () => {
+    const exportSpy = vi.spyOn(api, "exportContacts").mockResolvedValue({ written: 1 });
+    render(ContactDetail, { props: { address, contact: person(), recent: [] } });
+    await fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await fireEvent.click(within(screen.getByRole("menu", { name: "More actions" })).getByRole("menuitem", { name: "Export vCard" }));
+    const ask = screen.getByRole("alertdialog", { name: "Export vCard" });
+    expect(ask.textContent).toContain("plain text");
+    expect(exportSpy).not.toHaveBeenCalled();
+    await fireEvent.click(within(ask).getByRole("button", { name: "Export vCard" }));
+    expect(exportSpy).toHaveBeenCalledWith(["11111111-1111-4111-8111-111111111111"], "4.0");
+  });
 });
 
 describe("ContactDetail fields", () => {

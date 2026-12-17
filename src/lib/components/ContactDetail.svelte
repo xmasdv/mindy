@@ -62,6 +62,8 @@
   let menu = $state<{ x: number; y: number; items: MenuItem[]; label: string } | null>(null);
   let confirmingDelete = $state(false);
   let deleting = $state(false);
+  let confirmingExport = $state(false);
+  let exporting = $state(false);
 
   /** Stored labels that have a name in the app; any other label is shown as typed. */
   const LABELS: Record<string, string> = {
@@ -154,11 +156,15 @@
 
   async function exportOne() {
     if (!contact) return;
+    exporting = true;
     try {
       const result = await contacts.exportVcf([contact.id], "4.0");
       if (result) toasts.success(tp("contacts.export.done", result.written));
+      confirmingExport = false;
     } catch (e) {
       toasts.error(t("contacts.export.failed", { reason: userMessage(e) }));
+    } finally {
+      exporting = false;
     }
   }
 
@@ -204,7 +210,7 @@
     const items: MenuItem[] = [];
     if (contact && !contact.readOnly) items.push({ label: t("contacts.card.edit"), icon: "edit", run: editContact });
     if (!contact && primary) items.push({ label: t("contacts.card.add"), icon: "plus", run: addContact });
-    if (contact) items.push({ label: t("contacts.export.vcard"), icon: "download", run: () => void exportOne() });
+    if (contact) items.push({ label: t("contacts.export.vcard"), icon: "download", run: () => (confirmingExport = true) });
     if (primary) items.push({ label: t("contacts.card.searchMail"), icon: "search", run: searchMail });
     if (contact && !contact.readOnly) items.push({ label: t("contacts.editor.delete"), icon: "trash", danger: true, separator: true, run: () => (confirmingDelete = true) });
     if (items.length) openMenu(event, items, t("contacts.action.more"));
@@ -359,6 +365,17 @@
 
 {#if menu}
   <Menu x={menu.x} y={menu.y} label={menu.label} items={menu.items} onclose={() => (menu = null)} />
+{/if}
+
+{#if confirmingExport && contact}
+  <ConfirmDialog
+    title={t("contacts.export.vcard")}
+    message={t("contacts.export.hint")}
+    confirmLabel={t("contacts.export.vcard")}
+    busy={exporting}
+    onconfirm={exportOne}
+    oncancel={() => (confirmingExport = false)}
+  />
 {/if}
 
 {#if confirmingDelete && contact}

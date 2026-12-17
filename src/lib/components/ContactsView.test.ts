@@ -42,6 +42,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  contacts.closeEditor();
   setBook({ contacts: [], groups: [], frequency: {} });
 });
 
@@ -170,6 +171,19 @@ describe("ContactsView states", () => {
     const { container } = render(ContactsView);
     expect(container.querySelector(".detail-pane form.editor.inline")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows the plain-text export warning before exporting the whole book", async () => {
+    const exportSpy = vi.spyOn(api, "exportContacts").mockResolvedValue({ written: 3 });
+    const user = userEvent.setup();
+    render(ContactsView);
+    await user.click(screen.getAllByRole("button", { name: "More actions" })[0]);
+    await user.click(screen.getByRole("menuitem", { name: "vCard 4.0" }));
+    const ask = screen.getByRole("alertdialog", { name: /Export contacts/ });
+    expect(ask.textContent).toContain("plain text");
+    expect(exportSpy).not.toHaveBeenCalled();
+    await user.click(within(ask).getByRole("button", { name: "Export contacts" }));
+    expect(exportSpy).toHaveBeenCalledWith(null, "4.0");
   });
 });
 
