@@ -21,6 +21,7 @@ mod preview_fetch;
 mod search;
 #[cfg(test)]
 mod tests;
+mod threads;
 mod uidplus;
 
 pub use bound::{Bound, bind_for_removal, select_bound, validity_matches};
@@ -47,6 +48,10 @@ pub use mutations::{
     set_flag, spam_plan, spam_target,
 };
 pub use search::{CriteriaHits, search, search_account, search_flag, search_uids};
+pub use threads::{
+    MAX_SENT_IDS, SentThreadHits, gmail_thread_ids, parse_thread, sent_members, sort_members,
+    validate_header_id,
+};
 pub(crate) use uidplus::append_message;
 pub use uidplus::{CopyUid, uid_copy_tracked, uid_move_tracked};
 
