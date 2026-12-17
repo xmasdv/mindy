@@ -42,6 +42,8 @@ export class PrefsStore {
   taskbarBadge = $state(loadTaskbarBadge());
   /** Keep the sidebar collapsed to the icon rail even on wide windows. */
   sidebarCollapsed = $state(loadSidebarCollapsed());
+  /** Group related replies into a single conversation row in folder lists. */
+  conversations = $state(false);
 
   setSidebarCollapsed(collapsed: boolean) {
     this.sidebarCollapsed = collapsed;

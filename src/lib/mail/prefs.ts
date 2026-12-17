@@ -7,14 +7,17 @@ import { toasts } from "../toast.svelte";
 import { clampSeconds, type ReadingSettings } from "../list-actions";
 import { BADGE_KEY } from "../taskbar-badge";
 import type { AccountsStore } from "../stores/accounts.svelte";
+import type { ListStore } from "../stores/list.svelte";
 import { READING_KEY, type PrefsStore } from "../stores/prefs.svelte";
 import type { ReaderStore } from "../stores/reader.svelte";
 
 /** What the preference flows read and write: the preferences, the accounts they check, and the open message's read timer. */
 export interface PrefsContext {
   readonly accounts: AccountsStore;
+  readonly list?: ListStore;
   readonly prefs: PrefsStore;
   readonly reader: ReaderStore;
+  refresh?(): Promise<void>;
   syncTaskbarBadge(): void;
 }
 
@@ -57,6 +60,20 @@ export async function setNotifications(s: PrefsContext, enabled: boolean) {
   } catch (e) {
     s.prefs.notificationsEnabled = before;
     toasts.error(t("mail.prefs.notificationsFailed", { reason: userMessage(e) }));
+  }
+}
+
+export async function setConversations(s: PrefsContext, enabled: boolean) {
+  const before = s.prefs.conversations;
+  s.prefs.conversations = enabled;
+  try {
+    await api.setConversations(enabled);
+    if (!s.list?.unified && s.list?.current && s.refresh) {
+      void s.refresh();
+    }
+  } catch (e) {
+    s.prefs.conversations = before;
+    toasts.error(t("mail.prefs.conversationsFailed", { reason: userMessage(e) }));
   }
 }
 

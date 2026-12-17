@@ -4,6 +4,11 @@ import type {
   AccountUpdateInput,
   Account,
   Address,
+  CachedRow,
+  ConversationAction,
+  ConversationCursor,
+  ConversationPage,
+  ConversationRow,
   DraftDetail,
   DraftRef,
   DraftSaved,
@@ -307,6 +312,55 @@ function refsOf(args: Args): MessageRef[] {
   for (const ref of refs) checkRef(ref);
   if (refs.some((r) => r.accountId !== refs[0].accountId || r.folder !== refs[0].folder)) throw appError("invalid", "Refs from several folders");
   return refs;
+}
+
+function toCachedRow(m: MockMessage): CachedRow {
+  const { to: _to, size: _size, hasAttachments: _has, ...row } = summary(m);
+  return row;
+}
+
+/** Browser preview conversations: groups two related INBOX messages into one thread when conversation mode is on. */
+function buildMockConversations(accountId: string, folder: string): ConversationRow[] {
+  const list = sorted(folderMessages(accountId, folder));
+  let groupedLead = -1;
+  let groupedOlder = -1;
+  if (folder === "INBOX") {
+    const matches: number[] = [];
+    for (let i = 0; i < list.length && matches.length < 2; i++) {
+      if (list[i].subject === "Re: Compiler meeting moved to Thursday") matches.push(i);
+    }
+    if (matches.length === 2) {
+      [groupedLead, groupedOlder] = matches;
+    }
+  }
+  const rows: ConversationRow[] = [];
+  for (let i = 0; i < list.length; i++) {
+    if (i === groupedOlder) continue;
+    const m = list[i];
+    if (i === groupedLead && groupedOlder >= 0) {
+      const older = list[groupedOlder];
+      rows.push({
+        key: { kind: "server", root: older.messageId },
+        source: "headerfallback",
+        latest: toCachedRow(m),
+        count: 2,
+        unread: !m.seen || !older.seen,
+        members: [refOf(accountId, folder, m.uid), refOf(accountId, folder, older.uid)],
+        complete: true,
+      });
+      continue;
+    }
+    rows.push({
+      key: { kind: "single", uid: m.uid },
+      source: "single",
+      latest: toCachedRow(m),
+      count: 1,
+      unread: !m.seen,
+      members: [refOf(accountId, folder, m.uid)],
+      complete: true,
+    });
+  }
+  return rows;
 }
 
 function refOf(accountId: string, folder: string, uid: number): MessageRef {
@@ -714,30 +768,66 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const accountId = str(args, "accountId");
       const folder = str(args, "folder");
       const limit = Math.max(1, Number(args.limit) || 50);
-      const list = sorted(folderMessages(accountId, folder)).slice(0, limit).map(summary);
-      const rows = list.map(({ to: _to, size: _size, hasAttachments: _has, ...latest }) => ({
-        key: { kind: "single" as const, uid: latest.uid },
-        source: "single" as const,
-        latest,
-        count: 1,
-        unread: !latest.seen,
-        members: [{ accountId, folder, uidValidity: MOCK_UID_VALIDITY, uid: latest.uid }],
-        complete: true,
-      }));
-      return { rows, next: null };
+      const cursor = (args.cursor as ConversationCursor | null) ?? null;
+      const all = buildMockConversations(accountId, folder);
+      const start = cursor ? all.findIndex((r) => r.latest.uid === cursor.uid) + 1 : 0;
+      const rows = all.slice(start, start + limit);
+      const last = rows.at(-1);
+      const next: ConversationCursor | null =
+        last && start + rows.length < all.length
+          ? { date: last.latest.date, uid: last.latest.uid, key: last.key }
+          : null;
+      return { rows, next } satisfies ConversationPage;
     }
     case "conversation_members": {
       const message = args.message as MessageRef | undefined;
-      return message ? [message] : [];
+      if (!message) return [];
+      checkRef(message);
+      const found = buildMockConversations(message.accountId, message.folder).find((row) =>
+        row.members.some((m) => m.uid === message.uid),
+      );
+      return found ? found.members : [message];
     }
     case "conversation_action": {
-      const messages = (args.messages as MessageRef[] | undefined) ?? [];
-      const first = messages[0];
+      const refs = refsOf(args);
+      const action = str(args, "action") as ConversationAction;
+      const { accountId, folder, uidValidity } = refs[0];
+      const list = folderMessages(accountId, folder);
+      const uids = new Set(refs.map((r) => r.uid));
+      if (action === "markRead" || action === "markUnread") {
+        for (const m of list) if (uids.has(m.uid)) m.seen = action === "markRead";
+      } else if (action === "flag" || action === "unflag") {
+        for (const m of list) if (uids.has(m.uid)) m.flagged = action === "flag";
+      } else if (action === "move" || action === "archive" || action === "junk" || action === "delete") {
+        const trashPath = resolvedFolders(accountId).find((f) => f.role === "trash")?.path ?? null;
+        const archivePath = resolvedFolders(accountId).find((f) => f.role === "archive")?.path ?? null;
+        const junkPath = resolvedFolders(accountId).find((f) => f.role === "junk")?.path ?? null;
+        let target: string | null = null;
+        if (action === "move") target = str(args, "target");
+        else if (action === "archive") {
+          if (!archivePath) throw appError("special_folder_missing", "No Archive folder", "archive");
+          target = archivePath;
+        } else if (action === "junk") {
+          if (!junkPath) throw appError("special_folder_missing", "No Junk folder", "junk");
+          target = junkPath;
+        } else {
+          if (!trashPath) throw appError("special_folder_missing", "No Trash folder", "trash");
+          if (folder === trashPath && args.allowPermanent !== true) {
+            throw appError("confirm_permanent_delete", "Permanent delete needs confirmation");
+          }
+          target = folder === trashPath ? null : trashPath;
+        }
+        const moved = list.filter((m) => uids.has(m.uid));
+        store.set(`${accountId}|${folder}`, list.filter((m) => !uids.has(m.uid)));
+        if (target && (target !== folder || action === "move")) {
+          folderMessages(accountId, target).push(
+            ...moved.map((m) => ({ ...m, seen: action === "junk" ? true : m.seen, uid: nextUid++ })),
+          );
+        }
+      }
       return {
-        applied: messages.length,
-        folder: first
-          ? { accountId: first.accountId, folder: first.folder, uidValidity: first.uidValidity }
-          : { accountId: "", folder: "", uidValidity: MOCK_UID_VALIDITY },
+        applied: refs.length,
+        folder: { accountId, folder, uidValidity },
       };
     }
     case "get_header_cache_enabled":

@@ -41,6 +41,9 @@ export async function init(s: AccountsContext) {
   void startMailEvents(s);
   void api.getNotificationsEnabled().then((enabled) => (s.prefs.notificationsEnabled = enabled), () => {});
   void api.getNotificationSound().then((enabled) => (s.prefs.notificationSound = enabled), () => {});
+  if (typeof api.getGeneralSettings === "function") {
+    await api.getGeneralSettings().then((g) => { s.prefs.conversations = g.conversations; }, () => {});
+  }
   const first = s.accounts.items[0];
   if (first) await expandAndOpenInbox(s, first.id);
 }

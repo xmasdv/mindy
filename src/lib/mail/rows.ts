@@ -94,6 +94,8 @@ export interface Group {
   folder: FolderRef;
   refs: MessageRef[];
   keys: string[];
+  /** True when at least one selected row represents a grouped conversation (`count > 1`). */
+  isConversation?: boolean;
 }
 
 /** Groups refs by folder generation; a folder listed under two generations makes two groups. */

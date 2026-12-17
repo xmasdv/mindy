@@ -16,7 +16,8 @@
   import Icon from "./Icon.svelte";
   import { chipKeyOpens } from "#lib/attachment-open";
   import { displayAttachmentName } from "#lib/attachment-risk";
-  import { refOf, type AttachmentInfo } from "#lib/types";
+  import { refOf, type AttachmentInfo, type MessageRef } from "#lib/types";
+  import ConversationReader from "./ConversationReader.svelte";
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
   import InlineComposer from "./InlineComposer.svelte";
@@ -69,6 +70,8 @@
   let showOriginal = $state(false);
   let showOriginalColours = $state(false);
   let saving = $state<number | null>(null);
+  let conversationMembers = $state<MessageRef[] | null>(null);
+  let membersToken = 0;
 
   $effect(() => {
     void mail.reader.openKey;
@@ -77,6 +80,26 @@
     showOriginal = false;
     showOriginalColours = false;
   });
+
+  $effect(() => {
+    const enabled = mail.prefs.conversations;
+    const ref = mail.reader.openRef;
+    const token = ++membersToken;
+    conversationMembers = null;
+    if (!enabled || !ref || typeof api.conversationMembers !== "function") return;
+    void api.conversationMembers(ref, true).then(
+      (members) => {
+        if (token === membersToken) conversationMembers = members;
+      },
+      () => {
+        if (token === membersToken) conversationMembers = null;
+      },
+    );
+  });
+
+  const isConversationView = $derived(
+    mail.prefs.conversations && !!mail.reader.openRef && !!conversationMembers && conversationMembers.length > 1,
+  );
 
   const showDarkMailToggle = $derived(
     theme.resolved.scheme === "dark" && theme.darkMessages && !!detail?.html.trim() && !showOriginal && !junkImages,
@@ -246,6 +269,21 @@
           <p class="detail">{mail.reader.detailError}</p>
           <button class="btn" type="button" onclick={() => mail.reader.openKey !== null && mail.open(mail.reader.openKey)}>{t("reader.tryAgain")}</button>
         </div>
+      {:else if isConversationView && conversationMembers && mail.reader.openRef}
+        <ConversationReader
+          members={conversationMembers}
+          anchorRef={mail.reader.openRef}
+          anchorDetail={detail}
+          anchorLoading={mail.reader.detailLoading}
+          {summary}
+          {folderName}
+          {imagesOffered}
+          {junkImages}
+          {showOriginal}
+          {showOriginalColours}
+          {cmdSlot}
+          onloadImages={loadImages}
+        />
       {:else if head || mail.reader.detailLoading}
         <article>
           <!-- While replying, the original lives under the reply (collapsed), so its own header and body step aside. -->

@@ -9,6 +9,7 @@ import type { Account } from "#lib/types";
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 
 const { default: AboutSettings } = await import("./AboutSettings.svelte");
+const { default: GeneralSettings } = await import("./GeneralSettings.svelte");
 const { default: ReadingSettings } = await import("./ReadingSettings.svelte");
 const { default: NotificationSettings } = await import("./NotificationSettings.svelte");
 
@@ -26,6 +27,15 @@ describe("each setting lives in one tab only", () => {
   it("Reading has no remote-images row: that setting lives in Privacy and security", () => {
     render(ReadingSettings);
     expect(screen.queryByText("Remote images")).toBeNull();
+  });
+
+  it("Conversations toggle lives in Reading and not in General", () => {
+    const reading = render(ReadingSettings);
+    expect(screen.getByText("Group messages into conversations")).toBeTruthy();
+    reading.unmount();
+
+    render(GeneralSettings);
+    expect(screen.queryByText("Group messages into conversations")).toBeNull();
   });
 
   it("the delay in seconds appears only when marking as read after a delay", async () => {

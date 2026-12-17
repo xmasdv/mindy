@@ -484,6 +484,7 @@ export const es = {
   "mail.prefs.soundFailed": "No se pudo cambiar el sonido de las notificaciones: {reason}",
   "mail.prefs.notificationsFailed": "No se pudieron cambiar las notificaciones: {reason}",
   "mail.prefs.checkIntervalFailed": "No se pudo cambiar cada cuánto se busca correo: {reason}",
+  "mail.prefs.conversationsFailed": "No se pudo cambiar la agrupación en conversaciones: {reason}",
   "mail.prefs.toastDeleteFailed": "No se pudo eliminar el mensaje desde la notificación: {reason}",
   "mail.prefs.toastFlagFailed": "No se pudo destacar el mensaje desde la notificación: {reason}",
   "mail.prefs.toastReplyFailed": "No se pudo responder al mensaje desde la notificación: {reason}",
@@ -1366,4 +1367,22 @@ export const es = {
   "error.page.title": "Algo salió mal",
   "error.page.body": "Esta ventana encontró un error inesperado. Recárgala para intentarlo de nuevo.",
   "error.page.reload": "Recargar",
+
+  // Conversations
+  "conversation.settingLabel": "Agrupar mensajes en conversaciones",
+  "conversation.settingHint": "Muestra las respuestas juntas como un solo hilo en la lista de la carpeta.",
+  "conversation.count": {
+    one: "{count} mensaje",
+    other: "{count} mensajes",
+  },
+  "conversation.unread": "Conversación no leída",
+  "conversation.actionScope": {
+    one: "Se aplica a {count} mensaje en {folder}",
+    other: "Se aplica a {count} mensajes en {folder}",
+  },
+  "conversation.incomplete": "Algunos mensajes anteriores no están cargados",
+  "conversation.earlierMessage": "Mensaje anterior",
+  "conversation.expandMessage": "Mostrar mensaje",
+  "conversation.collapseMessage": "Ocultar mensaje",
+  "conversation.loadError": "No se pudo cargar este mensaje: {reason}",
 } as const satisfies Catalogue;

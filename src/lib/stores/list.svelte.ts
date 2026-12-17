@@ -4,7 +4,7 @@
 // and writes that touch nothing else.
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { indexMap } from "../selection";
-import type { ListRow, SearchFilters, SearchScope, UnifiedCursor, UnifiedFailure } from "../types";
+import type { ConversationCursor, ListRow, SearchFilters, SearchScope, UnifiedCursor, UnifiedFailure } from "../types";
 import type { Location } from "./ui.svelte";
 
 export type UnifiedView = "all" | "unseen" | "flagged" | "search";
@@ -57,6 +57,10 @@ export class ListStore {
   listValidity: number | null = null;
   /** Cursor of the next unified page (null when there is none). */
   unifiedCursor = $state<UnifiedCursor | null>(null);
+  /** Cursor of the next conversation page (null when there is none). */
+  conversationCursor = $state<ConversationCursor | null>(null);
+  /** True while the active folder list is showing grouped conversations. */
+  conversationMode = $state(false);
   /** Per-account pagination/settlement state for the progressive "All inboxes" view. */
   unifiedAccounts = new SvelteMap<string, UnifiedAccountState>();
   /** Per-account revision bumped on account-scoped unified replacements so unrelated accounts' rollbacks stay valid. */
@@ -114,6 +118,7 @@ export class ListStore {
   get hasMore() {
     if (this.searchActive) return false;
     if (!this.unified && this.displayOnly) return false;
+    if (this.conversationMode) return this.conversationCursor !== null;
     return this.unified ? this.unifiedCursor !== null : this.messages.length < this.total;
   }
 

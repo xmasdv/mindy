@@ -8,6 +8,8 @@ import type {
   MessageRef,
   MessageSummary,
   SpecialFolders,
+  ThreadKey,
+  ThreadSource,
   UnifiedMessage,
   UnifiedPage as GeneratedUnifiedPage,
   WatcherStatusEvent,
@@ -25,6 +27,11 @@ export type {
   AuthMethod,
   CachedPage,
   CachedRow,
+  ConversationAction,
+  ConversationActionResult,
+  ConversationCursor,
+  ConversationPage,
+  ConversationRow,
   DeleteOutcome,
   DiscoverSource,
   DiscoveredSettings,
@@ -72,6 +79,8 @@ export type {
   SignaturesData,
   SpecialFolders,
   SpecialFoldersInfo,
+  ThreadKey,
+  ThreadSource,
   UnifiedFailure,
   UnifiedMessage,
   UnifiedSearchCriterion,
@@ -105,12 +114,22 @@ export type UnifiedPage = Omit<GeneratedUnifiedPage, "messages"> & {
   messages: UnifiedRow[];
 };
 
+/** Conversation metadata attached to a live row when conversation grouping is active. */
+export interface ConversationMeta {
+  key: ThreadKey;
+  source: ThreadSource;
+  count: number;
+  members: MessageRef[];
+  complete: boolean;
+}
+
 /** A message row that actions may target: it has the one identity of a message. */
 export interface LiveRow extends RowFields {
   state: "live";
   /** `refKey(ref)`: the row id and the cache key. */
   id: string;
   ref: MessageRef;
+  conversation?: ConversationMeta;
 }
 
 /**

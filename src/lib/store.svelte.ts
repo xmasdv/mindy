@@ -173,6 +173,7 @@ class MailStore {
   setReading(next: Partial<ReadingSettings>) { prefs.setReading(this, next); }
   setNotificationSound(enabled: boolean) { return prefs.setNotificationSound(this, enabled); }
   setNotifications(enabled: boolean) { return prefs.setNotifications(this, enabled); }
+  setConversations(enabled: boolean) { return prefs.setConversations(this, enabled); }
   setCheckInterval(accountId: string, minutes: number | null) { return prefs.setCheckInterval(this, accountId, minutes); }
   /** A notification button (Reply / Flag / Delete) that could not run: the app's usual error toast. */
   reportToastError(action: string, error: unknown) { prefs.reportToastError(action, error); }

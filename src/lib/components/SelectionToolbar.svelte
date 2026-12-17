@@ -1,7 +1,11 @@
 <script lang="ts">
   import { moveGroups } from "#lib/move-targets";
+  import { folderLabel } from "#lib/format";
+  import { actionScopeText, conversationScopeCount, hasGroupedConversation } from "#lib/mail/conversations";
+  import { rowAccountId, rowFolderName } from "#lib/mail/rows";
   import { mail } from "#lib/store.svelte";
   import { t } from "#lib/i18n";
+  import type { ListRow } from "#lib/types";
   import Icon from "./Icon.svelte";
   import { spamActions } from "#lib/spam";
   import Menu, { type MenuItem } from "./Menu.svelte";
@@ -9,6 +13,14 @@
   let menu = $state<{ x: number; y: number } | null>(null);
 
   const count = $derived(mail.selection.selected.size);
+  const selectedRows = $derived([...mail.selection.selected].map((id) => mail.list.find(id)).filter((r): r is ListRow => !!r));
+  const scopeText = $derived.by(() => {
+    if (!hasGroupedConversation(selectedRows)) return null;
+    const first = selectedRows[0];
+    const f = first ? mail.accounts.folder(rowAccountId(first), rowFolderName(first)) : mail.currentFolder;
+    const folderName = f ? folderLabel(f) : (first ? rowFolderName(first) : "");
+    return folderName ? actionScopeText(conversationScopeCount(selectedRows), folderName) : null;
+  });
   const busy = $derived(mail.selection.batchBusy || mail.selection.specialBusy);
   const spam = $derived(spamActions([...mail.selection.selected].map((r) => mail.roleOfRow(r))));
   // Folders of every account, grouped by account (a heading only when there are several).
@@ -29,7 +41,10 @@
 </script>
 
 <div class="batch" role="toolbar" aria-label={t("selection.toolbar")}>
-  <span class="count" aria-live="polite">{t("selection.count", { count })}</span>
+  <div class="summary" aria-live="polite">
+    <span class="count">{t("selection.count", { count })}</span>
+    {#if scopeText}<span class="scope">{scopeText}</span>{/if}
+  </div>
   <button class="tb" type="button" title={t("common.archive")} disabled={busy} onclick={() => mail.moveToSpecial("archive")}><Icon name="archive" size={16} /><span class="lbl">{t("common.archive")}</span></button>
   {#if spam.spam}
     <button class="tb" type="button" title={t("selection.spamTitle")} disabled={busy} onclick={() => mail.reportSpam(true)}><Icon name="junk" size={16} /><span class="lbl">{t("selection.spam")}</span></button>
@@ -60,14 +75,25 @@
     padding: 0 var(--space-2);
     font-size: var(--text-sm);
   }
-  .count {
+  .summary {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding-inline-start: var(--space-1);
+  }
+  .count {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: 600;
-    padding-inline-start: var(--space-1);
+  }
+  .scope {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
   }
   .tb {
     flex: none;
