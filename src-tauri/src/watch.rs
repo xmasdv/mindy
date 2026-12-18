@@ -29,11 +29,59 @@ pub const BOOT_WATCH_DELAY: Duration = Duration::from_secs(2);
 /// The longest wait between reconnect attempts.
 pub const BACKOFF_CAP: Duration = Duration::from_secs(5 * 60);
 
+/// Deterministic 64-bit FNV-1a hash of `input` for per-account jitter.
+fn fnv1a_64(input: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in input.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// Returns a deterministic fraction in `[0.0, 1.0)` derived from `account_id` and `salt`.
+fn account_jitter_unit(account_id: &str, salt: u64) -> f64 {
+    let h = fnv1a_64(account_id).wrapping_add(salt.wrapping_mul(0x9e3779b97f4a7c15));
+    let mixed = h ^ (h >> 30);
+    let mixed = mixed.wrapping_mul(0xbf58476d1ce4e5b9);
+    let mixed = mixed ^ (mixed >> 27);
+    ((mixed >> 40) as f64) / ((1u64 << 24) as f64)
+}
+
+/// Adds bounded deterministic per-account jitter (`0..3s`) to a non-zero boot delay.
+pub fn boot_delay_for(account_id: &str, base: Duration) -> Duration {
+    if base.is_zero() {
+        return Duration::ZERO;
+    }
+    let extra_ms = (account_jitter_unit(account_id, 0) * 3000.0) as u64;
+    base + Duration::from_millis(extra_ms)
+}
+
+/// Subtracts bounded deterministic per-account jitter (`0..10%`) from an IDLE
+/// renew interval so accounts on one host never renew simultaneously.
+pub fn idle_renew_delay(account_id: &str, base: Duration) -> Duration {
+    let factor = 1.0 - 0.10 * account_jitter_unit(account_id, 1);
+    let jittered = base.mul_f64(factor);
+    if base >= RENEW_MIN {
+        jittered.max(RENEW_MIN)
+    } else {
+        jittered
+    }
+}
+
 /// How long to wait before reconnect attempt number `attempt` (0-based):
 /// 2 s, 4 s, 8 s, ... doubling up to [`BACKOFF_CAP`].
 pub fn backoff_delay(attempt: u32) -> Duration {
     let secs = 2u64.saturating_pow(attempt.saturating_add(1));
     Duration::from_secs(secs).min(BACKOFF_CAP)
+}
+
+/// Reconnect backoff with bounded deterministic per-account jitter (`+0..25%`).
+pub fn backoff_delay_for(account_id: &str, attempt: u32) -> Duration {
+    let base = backoff_delay(attempt);
+    let extra =
+        base.mul_f64(0.25 * account_jitter_unit(account_id, u64::from(attempt).wrapping_add(2)));
+    base + extra
 }
 
 /// How long to wait before automatically retrying a bare-NO password failure:
@@ -53,6 +101,13 @@ pub fn auth_backoff_delay(attempt: u32) -> Duration {
 pub fn pause_delay(wait: Duration) -> Duration {
     wait.min(crate::host_guard::BUDGET_POLL)
         .max(Duration::from_secs(1))
+}
+
+/// Host-pause sleep with bounded deterministic per-account jitter (`+0..15s`)
+/// so accounts sharing an IP do not wake up and probe at the exact same millisecond.
+pub fn pause_delay_for(account_id: &str, wait: Duration) -> Duration {
+    let extra_ms = (account_jitter_unit(account_id, 99) * 15_000.0) as u64;
+    pause_delay(wait) + Duration::from_millis(extra_ms)
 }
 
 /// The UIDs above `last_seen`, ascending and without repeats. A UID FETCH of
@@ -85,9 +140,6 @@ const DROP_TOLERANCE: f64 = 0.3;
 
 /// IDLE is renewed at this fraction of the observed drop time.
 const RENEW_FRACTION: f64 = 0.75;
-
-/// After this long without trouble at a learned interval, learning restarts.
-pub const HEALTHY_RESET: Duration = Duration::from_secs(60 * 60);
 
 /// Closed idle connections are logged only every this many in a row.
 const QUIET_DROPS: u32 = 3;
@@ -424,10 +476,10 @@ impl Watchers {
         self.spawn(app, account_id, Duration::ZERO);
     }
 
-    /// Starts (or restarts) the watcher after `delay`, unless woken or
-    /// cancelled first. Used at boot so interactive INBOX sync goes first.
+    /// Starts (or restarts) the watcher after `delay` (with per-account jitter),
+    /// unless woken or cancelled first. Used at boot so interactive INBOX sync goes first.
     pub fn start_deferred(&self, app: &AppHandle, account_id: &str, delay: Duration) {
-        self.spawn(app, account_id, delay);
+        self.spawn(app, account_id, boot_delay_for(account_id, delay));
     }
 
     fn spawn(&self, app: &AppHandle, account_id: &str, delay: Duration) {
@@ -553,12 +605,6 @@ impl IdleLearner {
         self.consecutive_drops = 0;
     }
 
-    /// Forgets everything learned (after a long healthy session, so a
-    /// changed network is probed again).
-    pub fn reset(&mut self) {
-        *self = Self::default();
-    }
-
     /// Whether the last failure was a (quiet) drop; clears the mark.
     pub fn take_dropped(&mut self) -> bool {
         std::mem::take(&mut self.dropped)
@@ -602,7 +648,12 @@ async fn wait_for_next_check(
 /// rejected password or expired token triggers IP bans. The watcher parks until
 /// the user triggers a manual retry (`wake`) or the account is edited/removed
 /// (`cancel`).
+fn should_emit_status_error(error: &AppError, quiet: bool) -> bool {
+    !quiet && !matches!(error, AppError::HostPaused { .. })
+}
+
 async fn wait_after_error(
+    account_id: &str,
     error: &AppError,
     attempt: &mut u32,
     every: Option<Duration>,
@@ -626,15 +677,15 @@ async fn wait_after_error(
             _ = cancel.changed() => false,
         };
     }
-    let mut delay = backoff_delay(*attempt);
+    let mut delay = backoff_delay_for(account_id, *attempt);
     if let Some(every) = every {
         delay = delay.min(every);
     }
     *attempt = attempt.saturating_add(1);
     if let Some(wait) = host_wait {
         // The whole server is paused: wait for it together with the other
-        // accounts instead of retrying on this account's own schedule.
-        delay = pause_delay(wait);
+        // accounts (with bounded per-account jitter) instead of stampeding.
+        delay = pause_delay_for(account_id, wait);
     }
     tokio::select! {
         _ = tokio::time::sleep(delay) => true,
@@ -796,6 +847,7 @@ async fn run(
                         session,
                         &caps,
                         SessionLoop {
+                            account_id: &account.id,
                             last_seen: &mut last_seen,
                             validity: &mut validity,
                             attempt: &mut attempt,
@@ -855,7 +907,7 @@ async fn run(
                 if e_wait.is_none() && (!quiet || learner.should_log_drop()) {
                     crate::logging::log_error(&account.id, Stage::Watch, &e);
                 }
-                if !quiet {
+                if should_emit_status_error(&e, quiet) {
                     emit_status(&app, &account.id, WatchState::Error(text));
                 }
                 let host_wait = if is_auth {
@@ -866,8 +918,16 @@ async fn run(
                         None => app.state::<AppState>().host_wait(&account).await,
                     }
                 };
-                if !wait_after_error(&e, &mut attempt, every, host_wait, &mut cancel, &mut wake)
-                    .await
+                if !wait_after_error(
+                    &account.id,
+                    &e,
+                    &mut attempt,
+                    every,
+                    host_wait,
+                    &mut cancel,
+                    &mut wake,
+                )
+                .await
                 {
                     return;
                 }
@@ -1027,6 +1087,7 @@ enum Woken {
 /// state that outlives the connection (cursor, learner, retry count), the
 /// cancellation and wake-up channels, the limits and the callbacks.
 struct SessionLoop<'a, R, N, T, F> {
+    account_id: &'a str,
     last_seen: &'a mut Option<u32>,
     validity: &'a mut Option<u32>,
     attempt: &'a mut u32,
@@ -1061,6 +1122,7 @@ where
     F: FnMut(crate::model::FolderStatus),
 {
     let SessionLoop {
+        account_id,
         last_seen,
         validity,
         attempt,
@@ -1082,7 +1144,6 @@ where
         examine_inbox(&mut session, last_seen, validity, timing.op).await?;
     *attempt = 0;
     on_state(WatchState::Connected);
-    let mut connected_at = Instant::now();
 
     loop {
         // Always fetch after a wait: a timeout, or an EXISTS that arrived
@@ -1125,7 +1186,7 @@ where
         let mut handle = session.idle();
         bounded(timing.op, "idle", handle.init()).await?;
         let idle_started = Instant::now();
-        let renew = learner.renew().unwrap_or(timing.idle);
+        let renew = idle_renew_delay(account_id, learner.renew().unwrap_or(timing.idle));
         let outcome = {
             let (wait, stop) = handle.wait_with_timeout(renew);
             let outcome = tokio::select! {
@@ -1179,11 +1240,6 @@ where
             }
         }
         session = bounded(timing.op, "idle done", handle.done()).await?;
-        if learner.renew().is_some() && connected_at.elapsed() >= HEALTHY_RESET {
-            // Long and healthy: probe again whether the server still drops.
-            learner.reset();
-            connected_at = Instant::now();
-        }
     }
 }
 
@@ -1390,6 +1446,7 @@ mod tests {
                     session,
                     &caps,
                     SessionLoop {
+                        account_id: "test",
                         last_seen: &mut last_seen,
                         validity: &mut validity,
                         attempt: &mut attempt,
@@ -1534,6 +1591,7 @@ mod tests {
             session,
             &caps,
             SessionLoop {
+                account_id: "test",
                 last_seen: &mut last_seen,
                 validity: &mut validity,
                 attempt: &mut attempt,
@@ -1866,8 +1924,7 @@ mod tests {
         learner.record_healthy();
         learner.record_drop(SECS(60));
         assert!(!learner.should_log_drop());
-        learner.reset();
-        assert_eq!(learner.renew(), None);
+        assert_eq!(learner.renew(), Some(SECS(45)));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1901,20 +1958,21 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn learning_restarts_after_a_long_healthy_session() {
+    async fn learned_idle_renew_persists_across_long_healthy_session() {
         let mut learner = IdleLearner::default();
         learner.record_drop(SECS(60));
         learner.record_drop(SECS(60));
-        // The server stops dropping: an hour of renewals later, probe again.
+        let expected = learner.renew();
+        assert!(expected.is_some());
         let (result, _) = run_with(
             Script::new(vec![]),
-            HEALTHY_RESET + SECS(100),
+            Duration::from_secs(60 * 60 + 100),
             &mut learner,
             None,
         )
         .await;
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(learner.renew(), None);
+        assert_eq!(learner.renew(), expected);
     }
 
     #[tokio::test(start_paused = true)]
@@ -2856,6 +2914,7 @@ mod tests {
                     let err = AppError::Auth("Invalid credentials".into());
                     errors.lock().unwrap().push(err.to_string());
                     if !wait_after_error(
+                        "test",
                         &err,
                         &mut attempt,
                         Some(Duration::from_secs(60)),
@@ -2977,6 +3036,7 @@ mod tests {
             session,
             &caps,
             SessionLoop {
+                account_id: "test",
                 last_seen: &mut last_seen,
                 validity: &mut validity,
                 attempt: &mut attempt,
@@ -3045,6 +3105,7 @@ mod tests {
             session,
             &caps,
             SessionLoop {
+                account_id: "test",
                 last_seen: &mut last_seen,
                 validity: &mut validity,
                 attempt: &mut attempt,
@@ -3064,5 +3125,53 @@ mod tests {
         let commands = handle.await.unwrap();
         assert!(commands.iter().any(|c| c.starts_with("EXAMINE ")));
         assert!(statuses.is_empty());
+    }
+
+    #[test]
+    fn per_account_jitter_is_deterministic_and_bounded() {
+        let ids = ["acc-1", "acc-2", "acc-3", "acc-4"];
+        let boot_delays: Vec<Duration> = ids
+            .iter()
+            .map(|id| boot_delay_for(id, BOOT_WATCH_DELAY))
+            .collect();
+        assert_eq!(boot_delays[0], boot_delay_for("acc-1", BOOT_WATCH_DELAY));
+        for d in &boot_delays {
+            assert!(*d >= BOOT_WATCH_DELAY && *d <= BOOT_WATCH_DELAY + Duration::from_secs(3));
+        }
+        assert!(boot_delays.windows(2).any(|w| w[0] != w[1]));
+
+        let base_idle = Duration::from_secs(600);
+        let idle = idle_renew_delay("acc-1", base_idle);
+        assert_eq!(idle, idle_renew_delay("acc-1", base_idle));
+        assert!(idle >= Duration::from_secs(540) && idle <= base_idle);
+
+        let base_backoff = backoff_delay(2);
+        let backoff = backoff_delay_for("acc-1", 2);
+        assert!(backoff >= base_backoff && backoff <= base_backoff + base_backoff.mul_f64(0.25));
+
+        let base_pause = pause_delay(Duration::from_secs(30));
+        let pause = pause_delay_for("acc-1", Duration::from_secs(30));
+        assert!(pause >= base_pause && pause <= base_pause + Duration::from_secs(15));
+    }
+
+    #[test]
+    fn host_paused_does_not_emit_watcher_status_error() {
+        let paused = AppError::HostPaused {
+            host: "mail.example.com".into(),
+            minutes: 2,
+            wait: Duration::from_secs(120),
+        };
+        assert!(!should_emit_status_error(&paused, false));
+        assert!(should_emit_status_error(
+            &AppError::HostUnresponsive {
+                wait: Duration::from_secs(120)
+            },
+            false
+        ));
+        assert!(should_emit_status_error(
+            &AppError::Auth("bad".into()),
+            false
+        ));
+        assert!(!should_emit_status_error(&AppError::Timeout, true));
     }
 }
