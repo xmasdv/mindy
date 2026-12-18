@@ -279,7 +279,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             updater_configured,
             log_updater_failure,
-            shell::log_window_metrics,
             shell::get_general_settings,
             shell::set_keep_in_tray,
             shell::set_conversations,
