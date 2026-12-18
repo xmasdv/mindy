@@ -8,7 +8,7 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 
 [![CI](https://github.com/xmasdv/mindy/actions/workflows/ci.yml/badge.svg)](https://github.com/xmasdv/mindy/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version: 1.1](https://img.shields.io/badge/version-1.1-green.svg)](CHANGELOG.md)
+[![Version: 1.5.0](https://img.shields.io/badge/version-1.5.0-green.svg)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-stable-b7410e.svg?logo=rust)](https://www.rust-lang.org)
 [![Tauri 2](https://img.shields.io/badge/tauri-2-24c8db.svg?logo=tauri)](https://tauri.app)
 [![Svelte 5](https://img.shields.io/badge/svelte-5-ff3e00.svg?logo=svelte)](https://svelte.dev)
@@ -18,13 +18,13 @@ Built with Rust, [Tauri 2](https://tauri.app) and [Svelte 5](https://svelte.dev)
 
 </div>
 
-> **Status: 1.1, stable release.** Official builds include Windows installers (not yet code-signed) and Linux `.deb` / `.AppImage` packages; macOS can be built from source. Please [report problems](https://github.com/xmasdv/mindy/issues/new/choose).
+> **Status: 1.5.0, stable release.** Official builds include Windows installers (not yet code-signed), Linux `.deb` / `.AppImage` packages, and a universal macOS `.dmg` plus signed updater `.app.tar.gz` (ad-hoc signed). Please [report problems](https://github.com/xmasdv/mindy/issues/new/choose).
 
 ## Why Mindy
 
 - **Always online, almost nothing stored locally.** Every mailbox operation goes straight to your IMAP server. Message bodies and attachments are held in memory only and are gone when you quit. The one exception is an optional, encrypted local *index of headers* (sender, subject, date, flags and a short preview) so lists open instantly and then sync with the server; you can turn it off and erase it in Settings → Privacy and security. There is no local mail database of bodies to leak, sync, or corrupt.
 - **Private by default.** Mail HTML is sanitized in Rust and rendered without scripts. Remote images and other remote content are blocked until you approve them. No telemetry.
-- **Several accounts, one window.** Per-account folder trees, a unified "All inboxes" view, unread badges and desktop notifications.
+- **Several accounts, one window.** Per-account folder trees (with manual sidebar collapse/expand at any width via the sidebar footer button or <kbd>Ctrl</kbd>+<kbd>\</kbd>, persisted across restarts), a **Contacts** window (<kbd>Ctrl</kbd>+<kbd>K</kbd>) next to Compose, a unified "All inboxes" view, unread badges and desktop notifications.
 - **Familiar and fast.** Keyboard shortcuts for every common action, Light, Dark, System, Brisa, Aire and Cristal themes (with dark-mode message rendering), English and Latin American Spanish.
 - **Open.** MIT-licensed, small codebase, a documented architecture and a welcoming contribution process.
 
@@ -39,19 +39,19 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Area | What you get |
 |---|---|
 | Accounts | Any IMAP/SMTP provider with password or app password (with built-in app-password steps and provider links for Gmail, iCloud, Yahoo and Fastmail), plus **Sign in with Google** for Gmail and **Sign in with Microsoft** for Outlook.com, Hotmail and Live personal accounts (OAuth 2.0 with PKCE, XOAUTH2, shown when configured in the build). Server autodiscovery when adding an account; edit, delete and drag-to-reorder accounts with live preview in Settings → Accounts. |
-| Navigation | Folder tree per account (clicking a collapsed account expands it and opens its Inbox in one click; clicking an open account collapses it), unread counts from the server, and unified views (All inboxes, Unread, Flagged, search across accounts) with an account chip on each message. |
+| Navigation | Folder tree per account (clicking a collapsed account expands it and opens its Inbox in one click; clicking an open account collapses it; collapse or expand the sidebar manually at any width via the sidebar footer button or <kbd>Ctrl</kbd>+<kbd>\</kbd>, persisted across restarts), a **Contacts** window button (<kbd>Ctrl</kbd>+<kbd>K</kbd>) next to Compose, unread counts from the server, and unified views (All inboxes, Unread, Flagged, search across accounts) with an account chip on each message. |
 | Folders | Create, rename, move, delete and empty folders from the right-click menu. Trash, Junk, Drafts, Sent and Archive are recognized in many languages, can be mapped per account, and Mindy asks when it cannot tell. |
 | Notifications | Windows toasts for new INBOX mail via IMAP IDLE, with sender avatar, grouping and Reply, Flag and Delete buttons. |
-| Reading | Paged list (newest first), previews for every message, server-side search, sanitized HTML reader that uses the full pane width, dark-mode message rendering in dark themes (with a per-message **Show original colours** toggle), reply inside the reader. |
+| Reading | Paged list (newest first), previews for every message, server-side search, optional **Conversations** (off by default; **Settings → Reading → Group messages into conversations**; Gmail `X-GM-THRID`, other servers `References`/`In-Reply-To`, never subject; folder-scoped actions across all conversation messages in that folder; includes Sent replies; earlier messages downloaded only on expand), double-click to open a message in a standalone window, sanitized HTML reader that uses the full pane width, dark-mode message rendering in dark themes (with a per-message **Show original colours** toggle), reply inside the reader. |
 | Newsletters | A strict allowlist keeps safe layout CSS (selectors, spacing, colors, borders, tables) while stripping anything that could fetch or run code. |
 | Remote images | Blocked by default, and never loaded in Junk. Show them for one message or always for a trusted sender (Settings → Privacy and security). |
 | Link safety | Warns before opening a link whose visible address differs from its real destination, naming the real host. |
 | Writing | Rich-text composer sent as HTML plus a plain-text alternative. Reply, reply all, forward (forwards carry original attachments). Server-saved drafts. |
 | Attachments | Attach files with a picker or drag and drop, up to 25 MB per message. Opening or saving cleans unsafe filenames and checks dangerous extensions across all platforms (including Linux and macOS); on Windows, opening runs an in-memory **AMSI** content scan before writing to disk and marks files with Mark-of-the-Web. |
 | Signatures and identities | Several named HTML signatures with inline images, a default per account, and sender aliases with optional Reply-To. |
-| Undo send | Sending waits five seconds before SMTP is contacted; undo or close the composer to cancel. |
+| Undo send | Pressing Send closes the composer immediately and sends in the background after five seconds with an **Undo** pill (closing the composer does not cancel a pending send). |
 | Recipient suggestions | To, Cc and Bcc suggest your contacts first, then addresses from messages loaded this session (memory only). |
-| Contacts | A local address book, encrypted with its own key and erasable: search; a card from any name with Write, Call, Teams or Meet video and WhatsApp links; favorites; several emails and phones; groups; photos; import from vCard and Google or Outlook CSV files after a preview; vCard 3.0 and 4.0 export. After a reply, Mindy can offer to add the people it wrote to (off by default). |
+| Contacts | A local address book, encrypted with its own key and erasable: saved contact names and initials replace raw sender display names in message lists, search results, and the reader (updating live on save); search; a card from any name with Write, Call, Teams or Meet video and WhatsApp links (and matching-name offers to add a new address to an existing contact); favorites; several emails and phones; groups; photos; import from vCard 2.1/3.0/4.0 and Google or Outlook CSV files after a preview; vCard 3.0 and 4.0 export (with a confirmation warning that exported `.vcf` files are unencrypted plain text). After a reply, Mindy can offer to add the people it wrote to (off by default). |
 | Triage | Flags, mouse and keyboard multi-select (`Shift+Up` / `Shift+Down`, with `Delete`, read, star, archive and move shortcuts acting on the whole selection even with no message open), move, drag and drop to folders (also across accounts), archive, **Report spam / Not spam**, delete (to Trash; permanent deletes always ask for confirmation). |
 | Rules | Message rules applied by Mindy while it is open; drag-to-reorder with live preview in Settings → Rules. |
 | Sender logos | Brand logos (BIMI and site icon) cached per domain, with initials as fallback; can be turned off. |
@@ -67,7 +67,7 @@ Planned, **not** implemented yet: Google Calendar, syncing contacts with Google 
 
 While you write, Mindy saves the message to the account's **Drafts** folder on the IMAP server a few seconds after you stop typing, and again when you close the composer. Nothing is kept on this computer.
 
-- **Folder:** only a folder the server advertises with the SPECIAL-USE `\Drafts` attribute is used; Mindy never guesses by name. If there is none, saving fails with an explanation and the composer stays open (mark a Drafts folder in your provider's settings, then try again).
+- **Folder:** Mindy resolves the Drafts folder in order: your own mapping in **Special folders**, then the server's SPECIAL-USE `\Drafts` attribute, then localized Drafts folder name matching (such as *Borradores* or *Entwürfe*). If none matches, Mindy prompts you to choose it in **Special folders**; if you cancel, saving is cancelled and the composer stays open.
 - **Replacing:** each save appends the new copy first. Only after the server confirms it, the previous copy is removed by its UID (`UID STORE \Deleted` + `UID EXPUNGE`). That needs the UIDPLUS extension; without it Mindy keeps the earlier copies (and tells you once) rather than risk a mailbox-wide `EXPUNGE`. A failed save leaves the previous draft untouched, and saves are never retried automatically.
 - **Identity of a draft:** Mindy remembers each saved draft as account + folder + UID + UIDVALIDITY, taken from the server's `APPENDUID` answer or, without it, from a search that must match exactly one DRAFT-flagged message by Message-ID; if that is not certain the previous copy is kept. A draft is deleted only for the same account, in that account's Drafts folder, while UIDVALIDITY is unchanged. Changing the sender account leaves the old account's draft untouched and starts a new draft for the new account.
 - **Resume:** open a message in the Drafts folder to continue it in the composer, with its recipients (including Bcc), subject, formatted body and sender identity. Remote images stay blocked, as in the reader, and saving is paused until you show them (**Show images**) or choose **Remove images and continue**. Attachments are re-read from the draft on the server, like forwarded attachments.
@@ -153,7 +153,7 @@ Mindy's core promise is that your mail lives on your server, not on your disk. T
 |---|---|
 | Message bodies, attachments, folder lists, search results, recipient suggestions from this session | **Memory only.** Gone when the app exits. |
 | Address book: contacts, groups, favorites, notes and recipient counts (while counting is on), and one photo per contact | Encrypted in `contacts/` in the app data directory: `book.bin` and one `.bin` file per photo, with its own key `contacts-key` in the OS credential store, separate from the header index key. Erasable in Settings → Privacy and security → Contacts (**Delete all contacts**). Nothing is uploaded. |
-| Add-on-reply and counting switches | `contacts-settings.json` (no personal data) |
+| Add-on-reply, counting switches, and `defaultCountry` | `contacts-settings.json` (no personal data) |
 | Message **headers** (see below): sender, subject, date, read/starred/answered flags, a sender-verified flag, a ≤ 200-character plain-text preview, Message-ID, In-Reply-To, References, List-Id, List-Unsubscribe (and its One-Click flag), IMAP keywords and Gmail label names, and the sender state (no recipients, no sizes) | **Encrypted local index** (on by default): `cache/<account id>.bin` in the app data directory, newest 2,000 messages per folder. Encryption key in the OS credential store. Off and erasable in Settings → Privacy and security. |
 | Passwords, app passwords, OAuth refresh tokens | **OS credential store:** Windows Credential Manager, macOS Keychain, Secret Service on Linux. Never plain files. |
 | Account settings (server, port, security, username, display name, order, special-folder mapping) | `accounts.json` in the app config directory |
@@ -162,7 +162,9 @@ Mindy's core promise is that your mail lives on your server, not on your disk. T
 | Signatures and per-account defaults | `signatures.json` |
 | Sender identities | `identities.json` |
 | Notifications on/off | `notifications.json` |
-| Keep Mindy in the tray when closed, taskbar badge | `general.json` ("Start with Windows" is the OS autostart entry, not a Mindy file) |
+| Keep Mindy in the tray when closed (`keepInTray`) and conversation grouping (`conversations`) | `general.json` ("Start with Windows" is the OS autostart entry, not a Mindy file) |
+| Window size, position, and pane widths | `window-placement.json` in the app config directory |
+| Diagnostic log (closed-set diagnostics with no hostnames; 512 KiB each, 1 MiB total) | `mindy.log` / `mindy.log.1` in the app log directory |
 | Language | `language.json` (desktop) or browser local storage (UI preview) |
 | Theme | Webview `localStorage` |
 | Attachments, exported `.eml`, PDFs, exported vCard (`.vcf`, plain text) | Written only where you choose in a save dialog |
@@ -175,7 +177,7 @@ To open folders without waiting for the server, Mindy keeps an index of **header
 
 - **Encryption:** AES-256-GCM with a random 32-byte key kept in the OS credential store (service `app.mindy.mail`, entry `cache-key`). A fresh random nonce is used for every write and the account id is authenticated with the data. Files are replaced atomically.
 - **Self-healing:** a file that is corrupt, tampered with, encrypted with another key, or a folder whose UIDVALIDITY changed is discarded and rebuilt from the server.
-- **Sync:** opening a folder shows the index at once ("Syncing…"), then asks the server only for the newest messages (at most 200 per sync) above the highest cached UID, refreshes flags (CONDSTORE `CHANGEDSINCE` when available) and drops messages the server no longer has. The server remains the source of truth. Cached rows are **display-only** (no open, flag, move, delete or context menu) until the server list replaces them; opening a message sends the folder's UIDVALIDITY and the server refuses if it changed. If the server cannot be reached the cached rows stay visible with an error and a Retry.
+- **Sync:** opening a folder shows the index at once ("Syncing…"), then asks the server only for the newest messages (at most 200 per sync) above the highest cached UID, refreshes flags (CONDSTORE `CHANGEDSINCE` when available) and drops messages the server no longer has. The server remains the source of truth. Cached rows with a `uidValidity` can be opened and deleted immediately (guarded by `select_bound` / `stale_folder` rollback if the folder changed on the server); other mutations wait until the server list replaces them. If the server cannot be reached the cached rows stay visible with an error and a Retry.
 - **One writer:** Mindy is single-instance (`tauri-plugin-single-instance`): launching it again brings the running window forward (a `--minimized` login launch stays quiet) and the second process exits, so only one process ever writes the index.
 - **Control:** Settings → Privacy and security has a switch (**Keep an encrypted local index of headers**, on by default) and **Erase local index**. Turning it off deletes every file and stops all writing: the setting is persisted and re-checked under a lock before every write, so nothing is written after it returns, even by a second running instance. Removing an account deletes its file; if that fails, Mindy tells you, records the file and retries (and logs failures) at the next start.
 - **Limits:** the index protects against casual reading of files, not against malware running as your user that can also read your credential store. Use full-disk encryption for stronger protection of a lost device.

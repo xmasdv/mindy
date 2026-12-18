@@ -4,45 +4,43 @@ Phases are ordered by dependency, not dates. Items in later phases are intention
 
 | Phase | Status | Theme |
 |---|---|---|
-| 1.0 | Current | Usable, safe-by-default, always-online multi-account IMAP client |
-| 2. Hardening | Next (1.1: code-signing certificate) | Trust, distribution and real-world testing |
-| 3. Next features | In progress | Contacts (address book and import ship in the next release; online sync next), Google Calendar, more providers |
+| 1.5.0 | Current | Usable, safe-by-default, always-online multi-account IMAP client |
+| 2. Hardening | Next (code-signing certificates) | Trust, distribution and real-world testing |
+| 3. Next features | In progress | Online contact sync, Google Calendar, Microsoft 365 OAuth |
 | 4. Later | Ideas | Unscheduled |
 
-## Released in 1.0
+## Released through 1.5.0
 
 Implemented and documented in the [user guide](USER_GUIDE.md):
 
-- **Accounts:** generic IMAP/SMTP password accounts and Gmail OAuth (PKCE loopback, XOAUTH2); credentials in the OS credential store; server autodiscovery; edit, delete and reorder accounts in Settings → Accounts.
-- **Reading:** folder tree with unread badges, unified **All inboxes** (Unread, Flagged, search across accounts, with an account chip), paged lists, previews for every message type, server-side search, a sanitized reader that uses the full pane width, newsletter-safe CSS, reply inside the reader.
+- **Accounts:** generic IMAP/SMTP password accounts, Gmail OAuth (PKCE loopback, XOAUTH2), and personal Microsoft OAuth (Outlook.com, Hotmail, Live, shipped in 1.1.0); credentials in the OS credential store; server autodiscovery; edit, delete and reorder accounts in Settings → Accounts; **Sign in again** for expired or revoked OAuth tokens.
+- **Reading:** folder tree with unread badges, collapsible sidebar (`Ctrl+\`), unified **All inboxes** (Unread, Flagged, search across accounts, with an account chip), paged lists, previews for every message type, server-side search, optional **Conversations** ([#211](https://github.com/xmasdv/mindy/issues/211), shipped in 1.5.0), standalone message windows (double-click), a sanitized reader that uses the full pane width, dark-mode message rendering, reply inside the reader.
 - **Folders:** create, rename, move, delete, empty and **Mark all as read**; Trash, Junk, Drafts, Sent and Archive recognized in many languages and mappable per account.
-- **Writing:** rich-text composer with HTML and plain-text parts, attachments (25 MB), forwards with original attachments, server drafts, undo send, in-memory recipient suggestions, several HTML signatures with inline images and sender identities (aliases).
+- **Writing:** rich-text composer with HTML and plain-text parts, attachments (25 MB), forwards with original attachments, server drafts, undo send (background send), recipient suggestions from the encrypted address book and this session, several HTML signatures with inline images and sender identities (aliases).
+- **Contacts ([#229](https://github.com/xmasdv/mindy/issues/229), [#230](https://github.com/xmasdv/mindy/issues/230)):** local encrypted address book (Contacts window `Ctrl+K`), saved contact names and initials in message lists, search results, and the reader, contact cards from any name with write/call/Teams/Meet/WhatsApp actions and matching-name **Add to existing**, favorites, groups, photos, vCard 2.1/3.0/4.0 and Google/Outlook CSV import with preview, and vCard 3.0/4.0 export with plain-text warning.
 - **Triage:** multi-select, drag to folders (also across accounts), archive, **Report spam / Not spam**, move, delete with confirmation before any permanent delete, and message rules applied by Mindy while it is open.
-- **Safety:** remote images blocked by default (never in Junk), trusted senders honored only for messages the server verified, warning before deceptive links, attachment name cleaning, risky-type confirmation and Windows security scanning of saved files, sender brand logos (BIMI and site icon) for verified senders only.
-- **Notifications:** IMAP IDLE Windows toasts with Reply, Flag and Delete, an unread badge on the taskbar icon, and clicking one opens the message.
-- **Local data:** optional encrypted header index so folders open instantly (headers only, erasable).
-- **Look and language:** light, dark, system and Brisa themes; English and Español (Latinoamérica); keyboard presets.
-- **Distribution:** server certificates checked with the Windows certificate store; signed updater (official releases check for updates and install only after you confirm); Windows installer built by CI (not yet Authenticode-signed).
+- **Safety:** remote images blocked by default (never in Junk), trusted senders honored only for messages the server verified, warning before deceptive links, attachment name cleaning, risky-type confirmation, Windows AMSI pre-scan (shipped in 1.1.0) and Mark-of-the-Web / Attachment Manager verification of saved files, sender brand logos (BIMI and site icon) for verified senders only.
+- **Notifications:** IMAP IDLE Windows toasts with Reply, Flag and Delete, an unread badge on the taskbar icon and macOS Dock, and clicking one opens the message.
+- **Local data:** optional encrypted header index so folders open instantly (headers only, erasable, with immediate open/delete on bound cached rows).
+- **Look and language:** light, dark, system, Brisa, Aire and Cristal themes; English and Español (Latinoamérica); keyboard presets.
+- **Distribution:** server certificates checked with the OS certificate store; signed updater (official releases check for updates and install only after you confirm); official Windows (`.exe`, not yet Authenticode-signed), Linux (`.deb`, `.AppImage`), and macOS universal (`.dmg`, `.app.tar.gz`, ad-hoc signed) builds by CI.
 - **Print / Save PDF** and `.eml` export.
 
 ## Phase 2: Hardening
 
 - **Live-server testing** against Gmail, Fastmail, iCloud, Outlook IMAP and self-hosted servers (Dovecot, Cyrus) and fixes for protocol edge cases. Community help with unusual servers is especially valuable.
-- **Signed releases:** Windows Authenticode signing so SmartScreen stops warning (see [RELEASING.md](RELEASING.md)).
-- **macOS and Linux builds** in CI and official bundles (today they can be built from source but the repository only configures the Windows NSIS target and CI runs on Windows).
+- **Signed releases:** Windows Authenticode signing (so SmartScreen stops warning) and Apple Developer code signing / notarization for macOS (see [RELEASING.md](RELEASING.md)).
 - Independent external review of the security-sensitive modules.
-- **AMSI pre-scan** of saved attachments (1.0 hands files to the Windows Attachment Manager; the AMSI pre-scan was deferred).
 
 ## Phase 3: Next
 
 - **Google verification** of Sign in with Google (submitted December 2026). Sign in again, Cancel and clear sign-in errors shipped in 1.3.2.
 - **Google Calendar** (view and respond to invitations, basic agenda) via Google OAuth.
-- **Contacts first (2.0, plan [#236](https://github.com/xmasdv/mindy/issues/236)):** the owner moved contacts ahead of the other 2.0 work.
-  1. **Address book** ([#229](https://github.com/xmasdv/mindy/issues/229)), **done for the next release:** a Contacts window (button next to Compose, Ctrl+K), contact cards from any name, write/call/Teams/Meet/WhatsApp actions, favorites, groups, photos, recipient suggestions; stored locally, encrypted, erasable and exportable to vCard.
-  2. **Import** ([#230](https://github.com/xmasdv/mindy/issues/230)): vCard and Google/Outlook CSV with duplicate handling, **done for the next release**. Still planned: Thunderbird profiles and addresses collected from Sent.
-  3. **Online contacts** ([#231](https://github.com/xmasdv/mindy/issues/231)): Google Contacts, Microsoft contacts and CardDAV (iCloud, Fastmail, Nextcloud), read-only at first. Google Contacts waits for the current Google verification, because it adds a new permission that Google reviews again.
-- **Microsoft OAuth** (Outlook, Microsoft 365).
-- Richer unified views (other folders) and conversation threading, subject to design review.
+- **Contacts remaining work (from [#236](https://github.com/xmasdv/mindy/issues/236)):**
+  1. **Remaining import sources ([#230](https://github.com/xmasdv/mindy/issues/230)):** Thunderbird profiles and addresses collected from Sent.
+  2. **Online contacts ([#231](https://github.com/xmasdv/mindy/issues/231)):** Google Contacts, Microsoft contacts and CardDAV (iCloud, Fastmail, Nextcloud), read-only at first. Google Contacts waits for the current Google verification, because it adds a new permission that Google reviews again.
+- **Microsoft 365 OAuth** ([#226](https://github.com/xmasdv/mindy/issues/226)) for work and school accounts (personal Outlook.com/Hotmail/Live OAuth shipped in 1.1.0).
+- Richer unified views (other folders).
 
 Google Calendar and Google Contacts need new Google permissions, each reviewed by Google (see [PRODUCT.md](PRODUCT.md#known-limits)).
 

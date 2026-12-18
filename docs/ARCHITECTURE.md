@@ -8,7 +8,7 @@ Mindy is a Tauri 2 desktop app: a Rust core talks to mail servers, and a Svelte 
 | src/  (no network access) |   camelCase args, typed errors  | IMAP, SMTP, OAuth, keychain,  |
 | sandboxed iframe for mail |                                 | sanitizer, watchers, settings |
 +---------------------------+                                 +---------------+---------------+
-                                                                              | TLS (rustls, Windows
+                                                                              | TLS (rustls, OS
                                                                               | certificate store)
                                                                       mail servers and the other
                                                                       destinations in SECURITY.md
@@ -44,19 +44,24 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `commands/accounts.rs` | Sign-in, autodiscovery, edit, reorder, remove, check interval |
 | `commands/folders.rs` | Folder list, special-folder mapping, create/rename/move/delete, snapshot, empty, mark read, status |
 | `commands/messages.rs` | Lists, unified lists and search, open, flags, move, cross-account move, delete, spam |
+| `commands/conversations.rs` | Folder conversation listing, member resolution, and bulk conversation actions |
+| `commands/contacts.rs` | Local address book, groups, photos, settings, import/export, and contacts window commands |
 | `commands/outgoing.rs` | Send, server drafts, composer file pickers |
 | `commands/attachments.rs` | Save, open and export (every file goes through `attachment_safety`) |
 | `commands/rules.rs`, `commands/signatures.rs` | Rules and signatures |
 | `commands/identity.rs` | Sender identities |
-| `commands/privacy.rs` | Header index switch and erase, brand-logo switch, sender logo lookup, trusted senders |
-| `commands/settings.rs` | Language, notifications, taskbar badge |
+| `commands/privacy.rs` | Brand-logo switch, sender logo lookup, trusted senders |
+| `commands/settings.rs` | Language, notifications, taskbar badge, header index switch and erase |
 | `shell.rs` | Tray, autostart, `general.json`, notification clicks, and settings commands; tray Quit (`quit_app` / `cancel_quit`) |
 | `window_placement.rs` | `window-placement.json`: main-window normal bounds and maximized state persistence (`write_atomic`), plus multi-monitor work-area restoration (`restore_rect`) |
 | `message_ref.rs` | `MessageRef` / `FolderRef`: the one message identity (required UIDVALIDITY) |
 | `error.rs` | `AppError`, its typed causes and serialization to the UI |
 | `model.rs` | Shared serde types (camelCase) |
+| `ts_bindings.rs` | TypeScript IPC binding generation (`src/lib/ipc-types.generated.ts`) |
 | `state.rs` | In-memory state: accounts, cached IMAP sessions with idle-session eviction (`IDLE_SESSION_TTL = 60s`) and LRU cap eviction, access tokens; `AppState::run`, the central operation timeout |
-| `imap/` | IMAP client: `connect.rs` (TLS, LOGIN/XOAUTH2), `capabilities.rs` (server capability registry and per-mailbox keyword support), `uidplus.rs` (APPENDUID and COPYUID parsing), `bound.rs` (`select_bound`), `folders.rs`, `listing.rs` (fetch, incremental sync into the header index, the sender-verified verdict at list time), `mutations.rs` (flags, move, delete, spam, Sent append), `search.rs`, `message.rs` |
+| `imap/` | IMAP client: `connect.rs` (TLS, LOGIN/XOAUTH2), `capabilities.rs` (server capability registry and per-mailbox keyword support), `uidplus.rs` (APPENDUID and COPYUID parsing), `bound.rs` (`select_bound`), `folders.rs`, `listing.rs` (fetch, incremental sync into the header index, the sender-verified verdict at list time), `threads.rs` (JWZ/Subject threading and `X-GM-THRID`), `peek.rs`, `preview_fetch.rs`, `mutations.rs` (flags, move, delete, spam, Sent append), `search.rs`, `message.rs` |
+| `conversations.rs` | Folder conversation grouping, ordering, and member aggregation |
+| `contacts/` | Local encrypted address book: `store.rs`, `vcard.rs`, `csv.rs`, `decode.rs`, `import.rs`, `import_session.rs`, `export.rs`, `photo.rs`, `settings.rs`, `model.rs` |
 | `smtp.rs` | SMTP sending and message building (MIME tree: mixed, alternative, related) |
 | `compose.rs` | Outgoing helpers: HTML to plain text, `data:` images to `cid:` parts, attachment loading and the 25 MB limit |
 | `drafts.rs` | Server drafts: identity of a saved draft, replace-by-UID |
@@ -68,12 +73,14 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `host_guard.rs` | Per-server politeness: shared connect backoff (30 s–15 min), priority gate, scaled priority-aware burst/hourly budgets with interactive headroom, and RAII per-host active-connection cap `min(2 * N, 8)`, keyed by resolved IP; IMAP and SMTP both go through it |
 | `watch.rs` | Background INBOX watchers (IMAP IDLE with persistent learned renewal and per-account jitter, or command-session polling via `with_background_session` for `check_minutes` and non-IDLE servers), jittered backoff schedule, clock-jump detector, new-UID diff, `mail:*` events |
 | `notifications.rs` | Windows toast text, buttons and grouping; the on/off setting (`notifications.json`) |
-| `taskbar_badge.rs` | Unread count overlay on the taskbar icon |
+| `taskbar_badge.rs` | Unread count overlay on the Windows taskbar icon and macOS Dock badge |
 | `cache.rs` | Encrypted local header index: AES-256-GCM files, key provider, per-folder merge/cap, on/off setting |
 | `sealed_store.rs` | Shared AES-256-GCM sealed files: magic, AAD and a per-store key entry; read, atomic write, erase, key deletion (see [Sealed stores](#sealed-stores)) |
 | `store.rs` | `accounts.json` settings persistence; `write_atomic` shared by settings files |
+| `json_store.rs` | Versioned JSON settings store (`JsonStore<T>`) with corrupt-file preservation |
+| `forget.rs` | `ForgetAccount` trait and `forget_everywhere` cleanup on account removal |
 | `keychain.rs` | OS credential store access |
-| `oauth.rs` | Google OAuth 2.0 PKCE loopback flow, XOAUTH2 strings |
+| `oauth.rs` | Google and Microsoft OAuth 2.0 PKCE loopback flows, XOAUTH2 strings |
 | `tls.rs` | The one TLS client configuration (rustls with the platform verifier) and the one HTTPS client builder |
 | `safe_http.rs` | The one HTTP fetcher (https only, size and time caps, destination vetting, pinned addresses, no redirects off the scope); used by autodiscovery, signature images and brand logos |
 | `autodiscover.rs` | Account autodiscovery: built-in providers, autoconfig XML, verified host guesses |
@@ -84,28 +91,29 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `signatures.rs`, `signature_images.rs` | `signatures.json` (signatures and default per account); embeds signature images at save time (safe one-time download, magic-byte checks, optimization with the `image` crate, `data:` URI) |
 | `identities.rs` | `identities.json`: sender aliases per account, validated on save and again at send time |
 | `language.rs` | `language.json`: UI locale (`en` or `es-419`) shared with native strings such as the export dialog filter and notifications |
-| `logging.rs` | `mindy.log`: content-free diagnostics built only from fixed stages, kinds and reasons |
+| `logging.rs` | `mindy.log`: content-free diagnostics (512 KiB × 2 rotation, 1 MiB cap) built only from fixed stages, kinds, reasons, and closed-set `HostEvent` codes (no hostnames) |
 
 ### UI (`src/`)
 
 | File | Responsibility |
 |---|---|
-| `routes/+page.svelte`, `routes/+layout.svelte` | The single page and the global layout |
+| `routes/+page.svelte`, `routes/+layout.svelte`, `routes/compose/`, `routes/message/`, `routes/contacts/` | Main window, global layout, and separate composer, reader, and contacts windows |
 | `lib/api.ts` | Typed wrappers over Tauri `invoke` |
 | `lib/window-geometry.ts` | `bottomClip`: measures maximized bottom overflow against monitor `workArea` and `innerHeight` to set `--window-clip-bottom` |
 | `lib/commands.ts` | The one list of command names (`API_COMMANDS`, `SHELL_COMMANDS`); `commands.test.ts` checks it against Rust, `api.ts`, the mock and the [command table](#command-contract) |
-| `lib/errors.ts` | Typed IPC errors and `userMessage(e)`, the only place error text lives (English and Spanish via `tr`); no string parsing |
-| `lib/types.ts` | Types mirroring `model.rs`: `MessageRef`, `FolderRef`, summaries, details, `refKey` |
-| `lib/store.svelte.ts` | Reactive app state (Svelte 5 runes) and a thin facade over the modules below |
-| `lib/mail/*.ts` | The mail logic behind the store: `accounts` (accounts, folders, unread counts, live events), `list` (pages, search, unified views, header-index head start, the one `replaceRows`), `rows` (row identity), `selection`, `drag`, `actions` (flags, delete, move, spam, archive), `reader` (open message and body cache), `compose`, `signatures`, `prefs` |
+| `lib/errors.ts` | Typed IPC errors and `userMessage(e)`, the only place error text lives (English and Spanish via `i18n`); no string parsing |
+| `lib/types.ts`, `lib/ipc-types.generated.ts` | Types mirroring `model.rs` (`MessageRef`, `FolderRef`, summaries, details, `refKey`) and generated IPC bindings |
+| `lib/store.svelte.ts`, `lib/stores/*.svelte.ts` | Reactive app state (Svelte 5 runes): `accounts`, `list`, `reader`, `selection`, `compose`, `contacts`, `prefs`, `ui`, and the `store.svelte.ts` facade |
+| `lib/mail/*.ts` | The mail logic behind the store: `accounts`, `list`, `conversations`, `rows`, `selection`, `drag`, `actions`, `reader`, `compose`, `signatures`, `prefs` |
+| `lib/contacts/*.ts` | Address book logic: `actions`, `add-offer.svelte.ts`, `add-on-reply`, `after-send`, `import`, `list`, `phone`, `rank`, `window-bridge` |
 | `lib/mock.ts`, `lib/test-support.ts` | Browser-preview mock (throws the same typed errors as the backend) and test builders |
 | `lib/shortcuts.ts`, `lib/keyboard.svelte.ts` | Keyboard shortcut map, presets and the pure matcher |
 | `lib/editor/extensions.ts` | TipTap helpers: signature and quote blocks, paste sanitizing, signature insertion |
-| `lib/locale.svelte.ts` | `tr(en, es)` translation helper, current locale, persistence (native `set_language`/`read_language` or browser `localStorage`); see [TRANSLATING.md](TRANSLATING.md) |
+| `lib/locale.svelte.ts`, `lib/i18n/` | Typed `t(key)` / `tp(key)` translation catalogs (`en.ts`, `es.ts`, `index.ts`), current locale, persistence (native `set_language`/`read_language` or browser `localStorage`); see [TRANSLATING.md](TRANSLATING.md) |
 | `lib/update.ts`, `update-service.ts`, `update-client.ts` | Updater state machine, service and Tauri transport (fail closed when unconfigured) |
-| `lib/theme.svelte.ts`, `themes.ts`, `ui.svelte.ts`, `view.svelte.ts` | Theme registry and preference (light, dark, system, Brisa; `localStorage`), dialog open state, list density and pane position |
+| `lib/theme.svelte.ts`, `themes.ts`, `ui.svelte.ts`, `view.svelte.ts` | Theme registry and preference (light, dark, system, Brisa, Aire, Cristal; `localStorage`), dialog open state, list density and pane position |
 | `lib/*.ts` (pure helpers) | Unit-tested helpers next to their `*.test.ts`: selection, list actions, folder actions, delete confirmation, attachment risk, link safety, special folders, autodiscovery, sender logos, accounts settings, identity selection, recipient suggestions, undo send, taskbar badge… |
-| `lib/components/` | `Sidebar`, `FolderTree`, `MessageList`, `Reader`, `MessageFrame` (sandboxed iframe), `ComposerForm` (shared form used by `/compose`), `InlineComposer`, `RichTextEditor` (TipTap), `SettingsDialog` and one component per settings category, `AddAccountDialog`, `SpecialFoldersDialog`, `LinkWarningDialog`, `ConfirmDialog`, `Menu`, `ThemedSelect`, `Modal`, `TitleBar` (integrated window chrome: the main window has `decorations: false`; empty areas carry `data-tauri-drag-region`, double-click toggles maximize, and floating window controls sit top-right; inert in the browser preview) |
+| `lib/components/` | `Sidebar`, `FolderTree`, `MessageList`, `ConversationRow`, `Reader`, `ConversationReader`, `MessageFrame` (sandboxed iframe), `ComposerForm` (shared form used by `/compose`), `InlineComposer`, `RichTextEditor` (TipTap), `ContactsView`, `ContactCard`, `ImportWizard`, `SettingsDialog` and one component per settings category, `AddAccountDialog`, `SpecialFoldersDialog`, `LinkWarningDialog`, `ConfirmDialog`, `Menu`, `ThemedSelect`, `Modal`, `TitleBar` (integrated window chrome: `decorations: false` on Windows/Linux with floating window controls top-right, and macOS native overlay traffic lights; empty areas carry `data-tauri-drag-region`, double-click toggles maximize; inert in the browser preview) |
 
 **Capabilities and UIDPLUS.** `imap/capabilities.rs` defines the capability registry (`Capabilities`: MOVE, UIDPLUS, CONDSTORE, IDLE, SPECIAL-USE and the other checked extensions, read by `read_capabilities`) and `KeywordSupport`, which reads the keywords a selected mailbox accepts from its PERMANENTFLAGS. Capabilities belong to the connection; keyword support belongs to each SELECT or EXAMINE. `imap::connect` reads them once, right after LOGIN or AUTHENTICATE, and the connection keeps them next to its session (`PermittedSession.caps`, `TimedSession.caps`, and the watcher's own connection). Operations take `&Capabilities` from there, so one connection sends one CAPABILITY; a reconnect reads them again. `imap/uidplus.rs` reads the `APPENDUID` code (drafts, cross-account moves) and provides `uid_copy_tracked` and `uid_move_tracked`, which return the `COPYUID` mapping from source to destination UIDs. The move and copy paths do not call them yet. Each set expands up to `MAX_EXPANDED_UIDS`, and mismatched sizes give no mapping.
 
@@ -125,7 +133,7 @@ One identity everywhere: `MessageRef { accountId, folder, uidValidity, uid }` (R
 
 - **Network failures carry a typed cause** (`NoAnswer`, `Refused`, `Reset`, `Tls`, `Other`) derived from `io::ErrorKind` and timeouts at the point of failure. `host_guard.rs` and logging read that cause.
 - **Every user-visible refusal is a `Rejected{code}` or a dedicated variant**; `Invalid(String)` is only for internal preconditions. `detail` holds codes and identifiers only, never server text.
-- **Typed payloads instead of strings** where a result carries a reason: `MoveResult.reason`, rule-run problems and signature-image failures are `{ kind, detail? }` objects. `userMessage(e)` and its siblings in `errors.ts` turn them into English or Spanish text through `tr`.
+- **Typed payloads instead of strings** where a result carries a reason: `MoveResult.reason`, rule-run problems and signature-image failures are `{ kind, detail? }` objects. `userMessage(e)` and its siblings in `errors.ts` turn them into English or Spanish text through `t(key)` / `tp(key)`.
 - **SMTP errors** map to `auth`, `network`, `timeout` or `refused`, and SMTP connections go through `HostGuard` like IMAP.
 - The browser-preview mock throws the same typed payloads.
 
@@ -256,7 +264,11 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `mail:new` | `{accountId}` | New INBOX messages arrived (UID above the last one seen); the interface refreshes the list, which carries the new rows |
 | `mail:changed` | `{accountId, folder}` | The INBOX changed (new mail, flags, expunge); the UI refreshes badges and the list when it shows that INBOX or the unified view |
 | `mail:folder-status` | `{accountId, status}` | Best-effort `STATUS INBOX (MESSAGES UNSEEN)` emitted by a watcher right before `EXAMINE`; updates unread badges without extra command sessions |
+| `watcher:status` | `{accountId, status}` | Watcher connection or auth status change (for example `HostUnresponsive`, `Auth`, or persistent reconnect failures; routine transient `HostPaused` backoffs are suppressed) |
 | `shell:open-message` | `{kind: "message", accountId, folder, uidValidity, uid}` or `{kind: "folder", accountId, folder}` | A notification was clicked: a message (its ref flattened) or a grouped notice (the folder only) |
+| `shell:compose` | `{handoffId?, accountId?}` | Routes a compose request to the main window when a separate compose window is not used |
+| `compose:window-closed` | `{label}` | A separate `compose-*` window closed |
+| `message:window-closed` | `{label}` | A separate `message-*` window closed |
 | `shell:toast-action` | `{action, accountId, folder, uidValidity, uid}` | The toast's Reply button (Flag and Delete run in the backend and fail through `shell:toast-error`) |
 | `shell:quit-requested` | none | Tray Quit: refuse and notify while a send is owned, otherwise call `quit_app`; there is no automatic retry or forced exit |
 | `shell:toast-error` | `{action, message, error}` | A toast Flag or Delete failed; `error` is the typed error |
@@ -309,15 +321,17 @@ Settings files are JSON in the app config directory, written atomically through 
 | Signatures and the default signature per account | `signatures.json` |
 | Sender identities (display name, address, Reply-To) | `identities.json` |
 | Notifications on/off and sound | `notifications.json` |
-| Keep in tray, taskbar badge | `general.json` ("Start with Windows" is the OS autostart entry, not a Mindy file) |
+| Keep in tray, conversations view | `general.json` (`keepInTray` and `conversations`; "Start with Windows" is the OS autostart entry, not a Mindy file) |
 | Main window position, size, and maximized state | `window-placement.json` (normal physical bounds + `maximized`, validated against current monitor work areas on startup) |
 | UI language | `language.json` (desktop); `localStorage` in the browser preview |
 | Brand-logo switch | `brand_logos.json` |
-| Theme, list density and pane position, keyboard preset, reader zoom | `localStorage` in the webview (UI preferences) |
+| Address book settings (`addOnReply`, `countRecipients`, `defaultCountry`) | `contacts-settings.json` (config directory, plain JSON, no personal data) |
+| Theme, list density and pane position, keyboard preset, reader zoom, sidebar collapsed state | `localStorage` in the webview (UI preferences) |
 | Passwords, OAuth refresh tokens | OS credential store |
-| Message headers (sender, subject, date, flags, preview, sender-verified verdict; no recipients or sizes) | Encrypted index `cache/<account id>.bin` in the app data directory; on by default, erasable in Settings → Privacy and security |
+| Message headers (sender, subject, date, flags, preview, `senderVerified` verdict, and MDYC3 threading/list/keyword fields: `messageId`, `inReplyTo`, `references`, `listId`, `listUnsubscribe`, `listUnsubscribeOneClick`, `keywords`, `gmThreadId`, `senderState`; no recipients or sizes) | Encrypted index `cache/<account id>.bin` in the app data directory; on by default, erasable in Settings → Privacy and security |
 | Header index on/off; accounts whose index file could not be removed yet | `cache-settings.json`, `cache-pending-removal.json` in the app data directory |
-| Index and logo-index encryption keys | OS credential store (`cache-key` of service `app.mindy.mail`, and the logo key) |
+| Encrypted address book (contacts, groups, favorites, notes, EXIF-stripped photos, optional recipient counts) | `contacts/book.bin` and `contacts/photos/<id>.bin` in the app data directory; erasable in Settings → Privacy and security → Contacts |
+| Index, logo-index, and address-book encryption keys | OS credential store (`cache-key` of service `app.mindy.mail`, the logo key, and `contacts-key`) |
 | Brand-logo cache (encrypted index and logo files) | `%LOCALAPPDATA%\app.mindy.mail\logos\`; erasable in Settings → Privacy and security |
 | Toast avatars and button icons | `%LOCALAPPDATA%\app.mindy.mail\avatars` and `toast-icons` (small image files, at most 200 avatars) |
 | Diagnostics (no mail data) | `mindy.log` and `mindy.log.1` in the app log directory, 512 KiB each (1 MiB total) |
@@ -334,7 +348,7 @@ Settings files are JSON in the app config directory, written atomically through 
 
 Supersedes the earlier "nothing stored locally" rule **for headers only**; bodies and attachments are still never written.
 
-- **Format** (`cache.rs`): `MDYC3` magic, a 12-byte random nonce, then the AES-256-GCM ciphertext of a JSON document `{folders: {path: {uidValidity, highestUid, highestModseq, messages: [...]}}}`. A message row (`StoredRow`) holds **only** `uid`, `from`, `subject`, `date`, `seen`, `flagged`, `answered`, `preview`, the `senderVerified` verdict, and the MDYC3 header fields `messageId`, `inReplyTo`, `references`, `listId`, `listUnsubscribe`, `listUnsubscribeOneClick`, `keywords`, `gmThreadId` and `senderState`; recipients, size and attachment information are never persisted (a regression test decrypts a file and checks the exact key set). MDYC3 rows are read from the `HEADER.FIELDS` block that `imap/listing.rs` `summary_items` requests: Message-ID and In-Reply-To lose their angle brackets and any value with quotes, brackets, whitespace or control characters is dropped; References keeps the root and the last ten ids; List-Unsubscribe is cut at 1024 bytes. Gmail accounts add `X-GM-LABELS` only when they advertise `X-GM-EXT-1`; `gmThreadId` is reserved (async-imap 0.12 exposes no `X-GM-THRID` accessor, so it is not read yet). Caps are applied when a listing is read and again when a row is stored (`cache::cap_*`). The account id is bound as associated data, so a file moved to another account fails authentication. Writes go through `store::write_atomic` (temporary file, then rename).
+- **Format** (`cache.rs`): `MDYC3` magic, a 12-byte random nonce, then the AES-256-GCM ciphertext of a JSON document `{folders: {path: {uidValidity, highestUid, highestModseq, messages: [...]}}}`. A message row (`StoredRow`) holds **only** `uid`, `from`, `subject`, `date`, `seen`, `flagged`, `answered`, `preview`, the `senderVerified` verdict, and the MDYC3 header fields `messageId`, `inReplyTo`, `references`, `listId`, `listUnsubscribe`, `listUnsubscribeOneClick`, `keywords`, `gmThreadId` and `senderState`; recipients, size and attachment information are never persisted (a regression test decrypts a file and checks the exact key set). MDYC3 rows are read from the `HEADER.FIELDS` block that `imap/listing.rs` `summary_items` requests: Message-ID and In-Reply-To lose their angle brackets and any value with quotes, brackets, whitespace or control characters is dropped; References keeps the root and the last ten ids; List-Unsubscribe is cut at 1024 bytes. Gmail accounts add `X-GM-LABELS` only when they advertise `X-GM-EXT-1`; `commands/conversations.rs` also fetches `X-GM-THRID` via `imap::gmail_thread_ids` to group Gmail conversations and caches `gmThreadId` in the row. Caps are applied when a listing is read and again when a row is stored (`cache::cap_*`). The account id is bound as associated data, so a file moved to another account fails authentication. Writes go through `store::write_atomic` (temporary file, then rename).
 - **Key:** 32 random bytes from the OS, base64 in the credential store under `cache-key` (created on first use through the `SecretStore` abstraction, like passwords). Tests inject a fixed `KeyProvider` and never touch the real keychain.
 - **Discard and rebuild:** an unreadable, tampered, wrong-key or mismatched file is deleted and treated as empty; a folder whose UIDVALIDITY differs from the server's is dropped and rebuilt.
 - **Cap and bounds:** newest 2,000 messages per folder. A sync fetches envelopes of at most the newest 200 UIDs above the watermark (found with `UID SEARCH`, which returns every new UID as plain integers before the 200-envelope cap is applied; only envelopes are limited); a bigger gap rebuilds the index from the newest rows and older rows are added on demand as pages are read adjacent to what the index holds.
@@ -345,7 +359,7 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 
 ## Sealed stores
 
-`sealed_store.rs` is the one file format for encrypted local files: `MAGIC | nonce (12 random bytes, new for every write) | AES-256-GCM ciphertext and tag`. The magic names the format, the AAD binds a file to its owner (the account id for the header index, the store name for any other store), and each store has its own key entry in the credential store (`cache-key` for the header index; the 2.0 address book uses `contacts-key`). A key is created on first use and is never shared between stores, so erasing one store cannot touch another.
+`sealed_store.rs` is the one file format for encrypted local files: `MAGIC | nonce (12 random bytes, new for every write) | AES-256-GCM ciphertext and tag`. The magic names the format, the AAD binds a file to its owner (the account id for the header index, the store name for any other store), and each store has its own key entry in the credential store (`cache-key` for the header index; the address book uses `contacts-key`, shipped in v1.4.0). A key is created on first use and is never shared between stores, so erasing one store cannot touch another.
 
 - `SealedStore::read`: `None` for a missing file; an error for a file that does not authenticate. It never reads such a file as empty, so a later write cannot silently replace it.
 - `SealedStore::write`: seals with a fresh nonce and replaces the file atomically (`store::write_atomic`).
@@ -354,7 +368,7 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 
 ## Address book storage
 
-`contacts/` (2.0) keeps the address book under `<app data>/contacts/`; `commands/contacts.rs` is its IPC. Settings are `contacts-settings.json` in the config directory (plain JSON through `JsonStore`, no personal data):
+`contacts/` (shipped in v1.4.0) keeps the address book under `<app data>/contacts/`; `commands/contacts.rs` is its IPC. Settings are `contacts-settings.json` in the config directory (plain JSON through `JsonStore`, no personal data):
 
 - `book.bin`: one sealed file (magic `MDCT1`, AAD `contacts/book`, key entry `contacts-key`) holding contacts, groups and the recipient frequency counter (`BookFile`, `version` 1).
 - `photos/<contact id>.bin`: one sealed file per photo (magic `MDCP1`, AAD `contacts/photo/<id>`, same key), holding a `data:image/jpeg` URI. Every photo is decoded, turned upright from its JPEG EXIF Orientation (read by a small bounded parser in `photo.rs`, applied to the pixels before fitting), and re-encoded as a fresh JPEG (fit to 256 px, flattened onto white, quality 82 with fallbacks for noisy images), so EXIF, GPS and text chunks never reach disk; the output is capped at 64 KiB. Accepted input: PNG, JPEG, GIF (first frame), WebP; SVG is refused.
@@ -362,19 +376,19 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 - A book that does not open is `AppError::Unreadable` (kind `storage`, detail `unreadable`). Every write refuses while it is unreadable; only `ContactStore::erase_all` removes it, on explicit user request.
 - Every mutation is one locked read-modify-write; a failed change writes nothing. A save prepares its photo before the lock, and touches the photo file only after the book is written.
 - Ids are canonical lowercase UUIDs (safe as file names). Notes keep line breaks; every other field is single-line.
-- `contacts/decode.rs` (2.0 #230) reads an import file under the 20 MB cap, checking the size from metadata before reading, and decodes it from a BOM (UTF-8, UTF-16 LE or BE), strict UTF-8, or Windows-1252, reporting which one was used.
+- `contacts/decode.rs` (v1.4.0) reads an import file under the 20 MB cap, checking the size from metadata before reading, and decodes it from a BOM (UTF-8, UTF-16 LE or BE), strict UTF-8, or Windows-1252, reporting which one was used.
 - `contacts/import.rs` `check_overrides` refuses a row choice that is out of range, repeated, or not a duplicate in the run. It runs on the apply result inside the locked book write, so a refused commit writes nothing (`import_override`).
-- `contacts/vcard.rs` reads and writes vCard 2.1, 3.0 and 4.0 (2.1 quoted-printable and bare parameters included) without storing anything: unfolding, quoted parameters, escapes and inline photos are read; remote PHOTO URLs are ignored; input caps refuse oversized files with `TooLarge`; output is CRLF, folded at 75 octets, with `\`, `,`, `;` and newlines escaped.
+- `contacts/vcard.rs` reads vCard 2.1, 3.0, and 4.0 (2.1 quoted-printable and bare parameters included) and writes vCard 3.0 and 4.0 without storing anything: unfolding, quoted parameters, escapes and inline photos are read; remote PHOTO URLs are ignored; input caps refuse oversized files with `TooLarge`; output is CRLF, folded at 75 octets, with `\`, `,`, `;` and newlines escaped.
 
 ## State and session model
 
-`AppState` (`state.rs`) is managed Tauri state holding the account list, one lazily opened IMAP session slot per account (a mutex-guarded `ImapSession`), cached OAuth access tokens, and the credential store behind a trait (`KeyringStore` in production, `MemoryStore` in tests). Everything in it is memory only and is rebuilt after a restart; only account settings persist (`accounts.json`), with secrets in the keychain. The header index is separate managed state (`CacheStore`). Commands never hold a global lock: they lock only the slot for the account they use. Other managed state: `TrustedSenders`, `SignatureStore`, `IdentityStore`, `NotificationSettings`, `Language` and `Watchers`.
+`AppState` (`state.rs`) is managed Tauri state holding the account list, one lazily opened IMAP session slot per account (a mutex-guarded `ImapSession`), cached OAuth access tokens, and the credential store behind a trait (`KeyringStore` in production, `MemoryStore` in tests). Everything in it is memory only and is rebuilt after a restart; only account settings persist (`accounts.json`), with secrets in the keychain. The header index is separate managed state (`CacheStore`). Commands never hold a global lock: they lock only the slot for the account they use. Other managed state: `TrustedSenders`, `SignatureStore`, `IdentityStore`, `RuleStore`, `BrandLogos`, `ContactStore`, `ContactSettings`, `ImportSessions`, `NotificationSettings`, `Language`, `GeneralSettings`, `WindowPlacement`, `NotificationTargets`, `TrayState`, `Watchers`, and `Keepalive`.
 
 ## Session reuse and reconnect
 
 - One IMAP session per account is kept and reused.
 - `with_session` runs reads and idempotent changes (list, fetch, search, set flags). Before using a cached session it is probed with `NOOP`; a connection failure drops the session, reconnects once, and retries the operation once.
-- `with_session_once` is the **replay policy for operations that must not happen twice**: `move_messages`, `delete_messages` and the append of the Sent copy after SMTP. A cached session that no longer answers is replaced *before* the operation starts; once the operation has begun, a connection failure is returned to the caller and the operation is never re-run, because the server may already have applied it. Folder create/rename/delete follow the same rule. When adding a command that changes server state non-idempotently, use `with_session_once`.
+- `with_session_once` is the **replay policy for operations that must not happen twice**: `move_messages`, `delete_messages`, `report_spam`, `save_draft`/`delete_draft`, `empty_folder`, `conversation_action`, and the append of the Sent copy after SMTP. A cached session that no longer answers is replaced *before* the operation starts; once the operation has begun, a connection failure is returned to the caller and the operation is never re-run, because the server may already have applied it. Folder create/rename/delete follow the same rule. When adding a command that changes server state non-idempotently, use `with_session_once`.
 - **Move, delete, and append never re-run** after a connection failure; a dead session is reconnected before they start, so they cannot happen twice.
 - Server refusals (NO/BAD) are returned to the user and do not drop the session.
 - **At most two connections per account**: the watcher's own and the one cached session (commands hold the slot lock, so they never open a second one). Every new connection, watcher or on-demand, goes through `AppState::connect_with`.
@@ -395,7 +409,7 @@ An identity is `{id, displayName, email, replyTo?}` owned by one account in `ide
 
 ## Language
 
-The UI calls `tr(en, es)` for every visible string; the locale (`en` or `es-419`, default `es-419`) is a Svelte rune so changes re-render live. On desktop the choice is written by `set_language` (writes are serialized so rapid changes persist in order) and read at startup by `read_language`; native-side strings (notifications, the export dialog filter) read the same `Language` state so they match the UI.
+The UI calls typed `t(key)` / `tp(key)` helpers backed by catalogs in `src/lib/i18n/` (`en.ts`, `es.ts`, `index.ts`) for every visible string; the locale (`en` or `es-419`, default `es-419`) is a Svelte rune so changes re-render live. On desktop the choice is written by `set_language` (writes are serialized so rapid changes persist in order) and read at startup by `read_language`; native-side strings (notifications, the export dialog filter) read the same `Language` state so they match the UI.
 
 ## Undo send
 
@@ -411,7 +425,7 @@ The updater plugin is registered at startup only if `updater_trusted` accepts th
 
 ## TLS
 
-Every TLS connection (IMAP, SMTP, autodiscovery probes and HTTPS fetches) verifies the server with the operating system's certificate store through rustls and `rustls-platform-verifier` (on Windows, CryptoAPI), with the `ring` crypto provider. `tls.rs` holds the one client configuration and the one HTTPS client builder; lettre (SMTP) and reqwest use the same verifier through their own features. Hostname verification is always on and there is no option to skip verification: if the platform verifier cannot start, the connector is built with an empty root store and every handshake fails instead of falling back to weaker trust. A root CA that a company or an antivirus installed in Windows is therefore accepted without a list of Mindy's own.
+Every TLS connection (IMAP, SMTP, autodiscovery probes and HTTPS fetches) verifies the server with the operating system's certificate store through rustls and `rustls-platform-verifier` (CryptoAPI on Windows, Security.framework / Keychain on macOS, system trust store on Linux), with the `ring` crypto provider. `tls.rs` holds the one client configuration and the one HTTPS client builder; lettre (SMTP) and reqwest use the same verifier through their own features. Hostname verification is always on and there is no option to skip verification: if the platform verifier cannot start, the connector is built with an empty root store and every handshake fails instead of falling back to weaker trust. A root CA that a company or an antivirus installed in the OS certificate store is therefore accepted without a list of Mindy's own.
 
 ## Build toolchain
 
@@ -433,12 +447,13 @@ CI ([`ci.yml`](../.github/workflows/ci.yml)) and the release workflow run exactl
 | `npm run check` | Svelte and TypeScript checks |
 | `npm run lint` | ESLint, no warnings allowed |
 | `npm run build` | Production frontend build |
+| `npm run test:visual` | Playwright visual regression suite against baseline screenshots (also runs in the Playwright `visual` CI job) |
 | `cargo fmt --check --manifest-path src-tauri/Cargo.toml` | Rust formatting |
 | `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | Rust lints, warnings are errors |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Backend tests |
 | `cargo deny --manifest-path src-tauri/Cargo.toml check advisories licenses bans sources` | Dependency advisories, licenses, duplicates and sources (a CI job; needs `cargo-deny`) |
 
-There is no automated test for visual CSS regressions, and live-server testing is still planned (see [ROADMAP.md](ROADMAP.md)).
+Live-server testing is still planned (see [ROADMAP.md](ROADMAP.md)).
 
 ## Related documents
 
