@@ -3,6 +3,7 @@
   import { folderLabel, senderLabel } from "#lib/format";
   import { t, tp } from "#lib/i18n";
   import { userMessage } from "#lib/errors";
+  import { getListErrorMeta } from "#lib/mail/list";
   import { QUICK_FILTERS, type QuickFilter } from "#lib/list-actions";
   import { setLastCategory } from "#lib/settings-nav";
   import { mail } from "#lib/store.svelte";
@@ -24,6 +25,7 @@
     query: string;
     options: SearchOptions;
     filtersOpen: boolean;
+    inPane?: boolean;
     onsearch: () => void;
     onreset: () => void;
     onscope: (scope: SearchScope) => void;
@@ -34,6 +36,7 @@
     query = $bindable(),
     options = $bindable(),
     filtersOpen = $bindable(),
+    inPane = false,
     onsearch,
     onreset,
     onscope,
@@ -71,17 +74,70 @@
     return a ? a.email : "";
   };
   const primaryFailure = $derived(mail.list.unifiedFailures[0]);
+  const unifiedHostPausedOnly = $derived(
+    mail.list.unified &&
+      mail.list.unifiedFailures.length > 0 &&
+      mail.list.unifiedFailures.every((f) => f.kind === "host_paused"),
+  );
+  const showUnifiedBanner = $derived(
+    Boolean(mail.list.unified && primaryFailure) && !(inPane && mail.list.messages.length === 0),
+  );
+  const listErrorMeta = $derived(getListErrorMeta(mail.list));
+  const syncHostPaused = $derived(Boolean(mail.list.syncError) && listErrorMeta?.kind === "host_paused");
+  const listHostPaused = $derived(Boolean(mail.list.listError) && listErrorMeta?.kind === "host_paused");
   const retryMinutes = $derived(
     primaryFailure && primaryFailure.kind !== "auth" && primaryFailure.retryAfter && primaryFailure.retryAfter > 0
       ? Math.max(1, Math.ceil(primaryFailure.retryAfter / 60))
       : null,
   );
+  const syncRetryMinutes = $derived(
+    syncHostPaused && listErrorMeta?.retryAfter && listErrorMeta.retryAfter > 0
+      ? Math.max(1, Math.ceil(listErrorMeta.retryAfter / 60))
+      : null,
+  );
+
+  function clampRetrySeconds(seconds: number | undefined): number | null {
+    if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return null;
+    return Math.min(Math.max(seconds, 5), 900);
+  }
+
+  const autoRetrySeconds = $derived.by(() => {
+    if (unifiedHostPausedOnly) {
+      const waits = mail.list.unifiedFailures
+        .map((f) => clampRetrySeconds(f.retryAfter))
+        .filter((s): s is number => s !== null);
+      return waits.length ? Math.min(...waits) : null;
+    }
+    if (!mail.list.unified && (syncHostPaused || listHostPaused)) {
+      return clampRetrySeconds(listErrorMeta?.retryAfter);
+    }
+    return null;
+  });
+
+  $effect(() => {
+    const seconds = autoRetrySeconds;
+    void mail.list.listToken;
+    void mail.list.unified;
+    void mail.list.current?.accountId;
+    void mail.list.current?.folder;
+    if (seconds === null) return;
+    const timer = setTimeout(() => {
+      if (!mail.list.listLoading) void mail.refresh();
+    }, seconds * 1000);
+    return () => clearTimeout(timer);
+  });
 
   async function retryBar() {
     if (mail.list.unified) {
-      const ids = [...new Set(mail.list.unifiedFailures.map((f) => f.accountId))];
+      const ids = [
+        ...new Set(
+          mail.list.unifiedFailures
+            .filter((f) => !(f.kind === "host_paused" && (f.retryAfter ?? 0) > 0))
+            .map((f) => f.accountId),
+        ),
+      ];
       await Promise.allSettled(ids.map((id) => api.retryAccount(id)));
-    } else if (mail.list.current) {
+    } else if (mail.list.current && !(syncHostPaused && (listErrorMeta?.retryAfter ?? 0) > 0)) {
       await api.retryAccount(mail.list.current.accountId).catch(() => {});
     }
     await mail.refresh();
@@ -229,8 +285,8 @@
 
 <QuickFilters />
 
-{#if mail.list.unified && primaryFailure}
-  <div class="banner warn" role="alert">
+{#if showUnifiedBanner && primaryFailure}
+  <div class={["banner", unifiedHostPausedOnly ? "calm" : "warn"]} role="alert">
     {t("messageList.bar.unifiedFailed")} {mail.list.unifiedFailures
       .map((f) => accountLabel(f.accountId) || f.accountId)
       .join(", ")}: {#if primaryFailure.kind === "auth"}{t("messageList.bar.checkPassword")}
@@ -242,10 +298,17 @@
 {/if}
 
 {#if mail.list.syncError}
-  <div class="banner" role="alert">
-    {t("messageList.bar.syncFailed")} {mail.list.syncError}
-    <button class="link" type="button" onclick={() => void retryBar()}>{t("messageList.bar.retry")}</button>
-  </div>
+  {#if syncHostPaused}
+    <div class="banner calm" role="status">
+      {mail.list.syncError}{#if syncRetryMinutes !== null} · {t("messageList.bar.nextAttemptIn", { minutes: syncRetryMinutes })}{/if}
+      <button class="link" type="button" onclick={() => void retryBar()}>{t("messageList.bar.retry")}</button>
+    </div>
+  {:else}
+    <div class="banner" role="alert">
+      {t("messageList.bar.syncFailed")} {mail.list.syncError}
+      <button class="link" type="button" onclick={() => void retryBar()}>{t("messageList.bar.retry")}</button>
+    </div>
+  {/if}
 {/if}
 
 {#if filtered && !mail.list.listLoading && !mail.list.listError && mail.list.messages.length}
@@ -482,6 +545,10 @@
   }
   .banner.warn {
     color: var(--status-danger);
+    overflow-wrap: anywhere;
+  }
+  .banner.calm {
+    color: var(--text-secondary);
     overflow-wrap: anywhere;
   }
   .banner.notice {

@@ -658,7 +658,7 @@ export const en = {
   "error.blocked_attachment": "This attachment was blocked for your safety.",
   "error.too_large": "This is too large to open.",
   "error.refused": "The server refused the request.",
-  "error.host_paused": "Mindy paused connections to {host} so it doesn't get blocked. Try again later.",
+  "error.host_paused": "Reconnecting to {host} shortly.",
   "error.host_paused_default_host": "the server",
   "error.host_unresponsive": "The server isn't responding. Your IP may be blocked by the host's firewall.",
   "error.storage": "Mindy couldn't save your data on this device.",

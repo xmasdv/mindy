@@ -1,8 +1,9 @@
 // The message list: folder pages, search, the unified views, the header-index (cached) head start,
 // and the single place a list is replaced (`replaceRows`), which reconciles every piece of state
 // that points at rows.
+import { SvelteMap } from "svelte/reactivity";
 import { api, PAGE_SIZE } from "../api";
-import { errorDetail, errorKind, errorRetryAfter, userMessage } from "../errors";
+import { errorDetail, errorKind, errorRetryAfter, userMessage, type AppErrorKind } from "../errors";
 import { hasCriteria } from "../search-all";
 import { t } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
@@ -85,6 +86,28 @@ function mergedUnifiedCursor(
   return next;
 }
 
+export interface ListErrorMeta {
+  kind: AppErrorKind;
+  retryAfter?: number;
+}
+
+const listErrorMeta = new SvelteMap<ListStore, ListErrorMeta>();
+
+/** Typed error metadata (kind and retryAfter) for the current listError or syncError, when known. */
+export function getListErrorMeta(list: ListStore): ListErrorMeta | null {
+  return listErrorMeta.get(list) ?? null;
+}
+
+function setListErrorMeta(list: ListStore, e: unknown) {
+  const kind = errorKind(e);
+  const retryAfter = errorRetryAfter(e);
+  listErrorMeta.set(list, retryAfter !== undefined ? { kind, retryAfter } : { kind });
+}
+
+function clearListErrorMeta(list: ListStore) {
+  listErrorMeta.delete(list);
+}
+
 export function resetList(s: ListContext) {
   s.list.navigate();
   s.selection.quickFilter = "all";
@@ -98,6 +121,7 @@ export function resetList(s: ListContext) {
   s.list.listLoading = false;
   s.list.loadingMore = false;
   s.list.syncError = null;
+  clearListErrorMeta(s.list);
   s.list.listValidity = null;
   s.list.unifiedCursor = null;
   s.list.conversationCursor = null;
@@ -357,6 +381,7 @@ async function applyAccountPage0(s: ListContext, token: number, accountId: strin
     });
     clearUnifiedFailure(s, accountId);
     s.list.syncError = null;
+    clearListErrorMeta(s.list);
     s.list.page = 0;
     syncUnifiedTotalsAndCursor(s);
   } catch (e) {
@@ -364,7 +389,8 @@ async function applyAccountPage0(s: ListContext, token: number, accountId: strin
     const stale = await cachedInboxes([accountId], "all");
     if (token !== s.list.listToken || seq !== s.list.accountSeq.get(accountId)) return;
     const hasCachedOnScreen = s.list.messages.some((m) => rowAccountId(m) === accountId && m.state === "display");
-    if (!hasCachedOnScreen) {
+    const hasLiveOnScreen = s.list.messages.some((m) => rowAccountId(m) === accountId && m.state === "live");
+    if (!hasCachedOnScreen && (stale.length > 0 || !hasLiveOnScreen)) {
       const others = s.list.messages.filter((m) => rowAccountId(m) !== accountId);
       replaceRows(s, [...others, ...stale].sort(byNewest), false);
       s.list.bumpAccountRevision(accountId);
@@ -420,6 +446,7 @@ async function loadUnified(s: ListContext, showCached = false, merge = false) {
   s.list.loadingMore = false;
   s.list.listError = null;
   s.list.syncError = null;
+  clearListErrorMeta(s.list);
   const view = s.list.unifiedView;
   const searching = view === "search" ? s.list.allSearch : null;
   if (!searching && view === "all") {
@@ -456,9 +483,10 @@ async function loadUnified(s: ListContext, showCached = false, merge = false) {
   }
 }
 
-/** A failed refresh keeps the cached list on screen (offline); otherwise it shows the error state. */
+/** A failed refresh keeps already-loaded rows (cached or live) on screen; otherwise it shows the error state. */
 function reportListError(s: ListContext, e: unknown) {
-  if (s.list.displayOnly) s.list.syncError = userMessage(e);
+  setListErrorMeta(s.list, e);
+  if (s.list.displayOnly || s.list.messages.length > 0) s.list.syncError = userMessage(e);
   else s.list.listError = userMessage(e);
 }
 
@@ -594,6 +622,7 @@ export async function loadList(s: ListContext, showCached = false, merge = false
   s.list.loadingMore = false;
   s.list.listError = null;
   s.list.syncError = null;
+  clearListErrorMeta(s.list);
   const useConversations = Boolean(s.prefs?.conversations) && !s.list.unified && !s.list.searchActive;
   if (showCached && !useConversations) void showCachedFolder(s, token, loc.accountId, loc.folder);
   try {
@@ -745,6 +774,7 @@ export async function search(s: ListContext, query: string) {
   s.list.listLoading = true;
   s.list.listError = null;
   s.list.syncError = null;
+  clearListErrorMeta(s.list);
   try {
     const page = await api.searchMessages(loc.accountId, loc.folder, q);
     if (token !== s.list.listToken) return;
@@ -757,6 +787,7 @@ export async function search(s: ListContext, query: string) {
     s.list.searchComplete = page.complete ?? null;
   } catch (e) {
     if (token !== s.list.listToken) return;
+    setListErrorMeta(s.list, e);
     s.list.listError = userMessage(e);
     s.list.searchMatches = null;
     s.list.searchComplete = null;

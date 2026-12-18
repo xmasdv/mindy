@@ -97,8 +97,10 @@ describe("typed errors", () => {
     }
     setLocale("en");
     expect(userMessage({ kind: "special_folder_missing", detail: "trash" })).toContain("Trash");
+    expect(userMessage({ kind: "host_paused", detail: "mail.example.com" })).toBe("Reconnecting to mail.example.com shortly.");
     setLocale("es-419");
     expect(userMessage({ kind: "special_folder_missing", detail: "trash" })).toContain("Papelera");
+    expect(userMessage({ kind: "host_paused", detail: "mail.example.com" })).toBe("Reconectando con mail.example.com en breve.");
     setLocale("en");
   });
 });

@@ -117,4 +117,37 @@ describe("unified empty state with account failures", () => {
       expect(row.hasAttribute("tabindex")).toBe(false);
     }
   });
+
+  it("never renders both .banner.warn and .state.error stacked when messages is empty", () => {
+    locale.value = "en";
+    mail.list.unified = true;
+    mail.list.current = null;
+    mail.list.messages = [];
+    mail.list.total = 0;
+    mail.list.listLoading = false;
+    mail.list.listError = null;
+    mail.list.unifiedFailures = [{ accountId: "a", error: "timed out", kind: "timeout" }];
+
+    const { container } = render(MessageList);
+
+    expect(container.querySelector(".banner.warn")).toBeNull();
+    expect(container.querySelector(".state.error")).not.toBeNull();
+  });
+
+  it("renders a calm non-error state when unified fails only with host_paused and messages is empty", () => {
+    locale.value = "en";
+    mail.list.unified = true;
+    mail.list.current = null;
+    mail.list.messages = [];
+    mail.list.total = 0;
+    mail.list.listLoading = false;
+    mail.list.listError = null;
+    mail.list.unifiedFailures = [{ accountId: "a", error: "paused", kind: "host_paused", detail: "mail.example.com", retryAfter: 60 }];
+
+    const { container } = render(MessageList);
+
+    expect(container.querySelector(".banner.warn")).toBeNull();
+    expect(container.querySelector(".state.error")).toBeNull();
+    expect(screen.getByText(/Reconnecting to mail\.example\.com shortly\./)).toBeTruthy();
+  });
 });
