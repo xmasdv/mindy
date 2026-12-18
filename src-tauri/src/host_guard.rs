@@ -20,13 +20,35 @@ use tokio::time::Instant;
 
 use crate::error::{AppError, AppResult, NetCause};
 
-/// Most new connections per host in any rolling [`WINDOW`].
+/// Most new connections per host in any rolling [`WINDOW`] (base for 1-2 accounts).
 pub const MAX_CONNECTS_PER_WINDOW: usize = 30;
+pub const MAX_CONNECTS_PER_WINDOW_CAP: usize = 96;
 pub const WINDOW: Duration = Duration::from_secs(60 * 60);
 
-/// Most new connections per host in any rolling [`BURST_WINDOW`].
+/// Most new connections per host in any rolling [`BURST_WINDOW`] (base for 1-4 accounts).
 pub const MAX_CONNECTS_PER_BURST: usize = 8;
+pub const MAX_CONNECTS_PER_BURST_CAP: usize = 16;
 pub const BURST_WINDOW: Duration = Duration::from_secs(60);
+
+/// Burst and hourly slots reserved exclusively for [`Priority::Interactive`].
+pub const INTERACTIVE_BURST_RESERVE: usize = 2;
+pub const INTERACTIVE_WINDOW_RESERVE: usize = 6;
+
+/// Rolling 60-second burst budget for a host with `accounts_on_host` accounts:
+/// `max(8, 2 * N).min(16)`.
+pub fn host_burst_budget(accounts_on_host: usize) -> usize {
+    accounts_on_host
+        .saturating_mul(2)
+        .clamp(MAX_CONNECTS_PER_BURST, MAX_CONNECTS_PER_BURST_CAP)
+}
+
+/// Rolling 60-minute hourly budget for a host with `accounts_on_host` accounts:
+/// `max(30, 12 * N).min(96)`.
+pub fn host_window_budget(accounts_on_host: usize) -> usize {
+    accounts_on_host
+        .saturating_mul(12)
+        .clamp(MAX_CONNECTS_PER_WINDOW, MAX_CONNECTS_PER_WINDOW_CAP)
+}
 
 /// Hard ceiling on concurrent open IMAP sessions per resolved host IP.
 pub const MAX_ACTIVE_PER_HOST: usize = 8;
@@ -229,6 +251,7 @@ struct Host {
     failures: u32,
     timeouts: u32,
     budget_logged: bool,
+    accounts_on_host: usize,
     gate: Arc<PriorityGate>,
 }
 
@@ -260,16 +283,36 @@ fn window_wait(
     None
 }
 
-fn budget_wait(started: &VecDeque<Instant>, now: Instant) -> Option<Duration> {
-    let hourly = window_wait(started, now, WINDOW, MAX_CONNECTS_PER_WINDOW);
-    let burst = window_wait(started, now, BURST_WINDOW, MAX_CONNECTS_PER_BURST);
+fn budget_wait(
+    started: &VecDeque<Instant>,
+    now: Instant,
+    accounts_on_host: usize,
+    priority: Priority,
+) -> Option<Duration> {
+    let mut window_limit = host_window_budget(accounts_on_host);
+    let mut burst_limit = host_burst_budget(accounts_on_host);
+    if priority == Priority::Background {
+        window_limit = window_limit
+            .saturating_sub(INTERACTIVE_WINDOW_RESERVE)
+            .max(1);
+        burst_limit = burst_limit.saturating_sub(INTERACTIVE_BURST_RESERVE).max(1);
+    }
+    let hourly = window_wait(started, now, WINDOW, window_limit);
+    let burst = window_wait(started, now, BURST_WINDOW, burst_limit);
     match (hourly, burst) {
         (Some(a), Some(b)) => Some(a.max(b)),
         (a, b) => a.or(b),
     }
 }
 
-fn check_ready(host: &mut Host, now: Instant, label: &str) -> AppResult<()> {
+fn check_ready(
+    host: &mut Host,
+    now: Instant,
+    label: &str,
+    accounts_on_host: usize,
+    priority: Priority,
+) -> AppResult<()> {
+    host.accounts_on_host = accounts_on_host.max(1);
     while host
         .started
         .front()
@@ -289,14 +332,10 @@ fn check_ready(host: &mut Host, now: Instant, label: &str) -> AppResult<()> {
             }
         });
     }
-    if let Some(wait) = budget_wait(&host.started, now) {
+    if let Some(wait) = budget_wait(&host.started, now, host.accounts_on_host, priority) {
         if !host.budget_logged {
             host.budget_logged = true;
-            crate::logging::log_note(
-                label,
-                crate::logging::Stage::Host,
-                "connection budget used up; pausing new connections",
-            );
+            crate::logging::log_host(crate::logging::HostEvent::BudgetPaused);
         }
         return Err(AppError::HostPaused {
             host: label.to_string(),
@@ -339,24 +378,42 @@ impl HostGuard {
         )
     }
 
-    fn pace_delay(&self, key: &str, label: &str) -> AppResult<Option<Duration>> {
+    fn pace_delay(
+        &self,
+        key: &str,
+        label: &str,
+        accounts_on_host: usize,
+        priority: Priority,
+    ) -> AppResult<Option<Duration>> {
         let now = Instant::now();
         let mut hosts = crate::state::lock(&self.hosts);
         let host = hosts.entry(key.to_string()).or_default();
-        check_ready(host, now, label)?;
+        check_ready(host, now, label, accounts_on_host, priority)?;
         Ok(host.started.back().and_then(|last| {
             let elapsed = now.duration_since(*last);
             (elapsed < CONNECT_PACE).then(|| CONNECT_PACE - elapsed)
         }))
     }
 
-    /// Asks to open one connection to `key` (shown to the user as `label`).
+    /// Asks to open one interactive connection to `key` (shown to the user as `label`).
     /// On success the attempt is counted against the budget.
     pub fn acquire(&self, key: &str, label: &str) -> AppResult<()> {
+        self.acquire_with(key, label, 1, Priority::Interactive)
+    }
+
+    /// Asks to open one connection to `key` with explicit `accounts_on_host` scaling
+    /// and [`Priority`] headroom enforcement.
+    pub fn acquire_with(
+        &self,
+        key: &str,
+        label: &str,
+        accounts_on_host: usize,
+        priority: Priority,
+    ) -> AppResult<()> {
         let now = Instant::now();
         let mut hosts = crate::state::lock(&self.hosts);
         let host = hosts.entry(key.to_string()).or_default();
-        check_ready(host, now, label)?;
+        check_ready(host, now, label, accounts_on_host, priority)?;
         host.budget_logged = false;
         host.started.push_back(now);
         // After a failure, this is the one probe; others wait for its result.
@@ -365,7 +422,7 @@ impl HostGuard {
     }
 
     /// Records how an attempt ended. Failures back off the whole host.
-    pub fn report(&self, key: &str, label: &str, outcome: Outcome) {
+    pub fn report(&self, key: &str, outcome: Outcome) {
         let now = Instant::now();
         let mut hosts = crate::state::lock(&self.hosts);
         let host = hosts.entry(key.to_string()).or_default();
@@ -385,15 +442,11 @@ impl HostGuard {
                 let wait = BACKOFF[(host.failures as usize - 1).min(BACKOFF.len() - 1)];
                 host.blocked_until = Some(now + wait);
                 // Once per pause, not once per attempt.
-                crate::logging::log_note(
-                    label,
-                    crate::logging::Stage::Host,
-                    if outcome == Outcome::NoAnswer {
-                        "no answer; pausing all connections to this server"
-                    } else {
-                        "connection refused; pausing all connections to this server"
-                    },
-                );
+                crate::logging::log_host(if outcome == Outcome::NoAnswer {
+                    crate::logging::HostEvent::NoAnswer
+                } else {
+                    crate::logging::HostEvent::Refused
+                });
             }
         }
     }
@@ -406,7 +459,12 @@ impl HostGuard {
         if let Some(until) = host.blocked_until.filter(|u| *u > now) {
             return Some(until - now);
         }
-        budget_wait(&host.started, now)
+        budget_wait(
+            &host.started,
+            now,
+            host.accounts_on_host.max(1),
+            Priority::Interactive,
+        )
     }
 
     /// The error to show for a failed attempt: after repeated timeouts it
@@ -447,36 +505,49 @@ impl HostGuard {
         &self,
         key: &str,
         label: &str,
+        gate: &PriorityPermit,
+        connect: impl std::future::Future<Output = AppResult<T>>,
+    ) -> AppResult<T> {
+        self.run_after_gate_with_budget(key, label, 1, Priority::Interactive, gate, connect)
+            .await
+    }
+
+    /// Runs `connect` as one counted attempt on `key` while holding `gate`,
+    /// enforcing scaled budgets and [`Priority`] interactive headroom.
+    pub async fn run_after_gate_with_budget<T>(
+        &self,
+        key: &str,
+        label: &str,
+        accounts_on_host: usize,
+        priority: Priority,
         _gate: &PriorityPermit,
         connect: impl std::future::Future<Output = AppResult<T>>,
     ) -> AppResult<T> {
         struct AttemptGuard<'a> {
             guard: &'a HostGuard,
             key: &'a str,
-            label: &'a str,
             armed: bool,
         }
         impl Drop for AttemptGuard<'_> {
             fn drop(&mut self) {
                 if self.armed {
-                    self.guard.report(self.key, self.label, Outcome::NoAnswer);
+                    self.guard.report(self.key, Outcome::NoAnswer);
                 }
             }
         }
 
-        if let Some(pace) = self.pace_delay(key, label)? {
+        if let Some(pace) = self.pace_delay(key, label, accounts_on_host, priority)? {
             tokio::time::sleep(pace).await;
         }
-        self.acquire(key, label)?;
+        self.acquire_with(key, label, accounts_on_host, priority)?;
         let mut attempt = AttemptGuard {
             guard: self,
             key,
-            label,
             armed: true,
         };
         let result = connect.await;
         attempt.armed = false;
-        self.report(key, label, classify(&result));
+        self.report(key, classify(&result));
         result.map_err(|e| self.explain(key, e))
     }
 
@@ -490,8 +561,21 @@ impl HostGuard {
         priority: Priority,
         connect: impl std::future::Future<Output = AppResult<T>>,
     ) -> AppResult<T> {
+        self.run_with_budget(key, label, 1, priority, connect).await
+    }
+
+    /// Runs `connect` with explicit `accounts_on_host` budget scaling and [`Priority`].
+    pub async fn run_with_budget<T>(
+        &self,
+        key: &str,
+        label: &str,
+        accounts_on_host: usize,
+        priority: Priority,
+        connect: impl std::future::Future<Output = AppResult<T>>,
+    ) -> AppResult<T> {
         let gate = self.enter_gate(key, priority).await;
-        self.run_after_gate(key, label, &gate, connect).await
+        self.run_after_gate_with_budget(key, label, accounts_on_host, priority, &gate, connect)
+            .await
     }
 }
 
@@ -989,5 +1073,48 @@ mod tests {
         drop(p_other);
         assert_eq!(guard.active_sessions("1.2.3.4"), 0);
         assert_eq!(guard.active_sessions("5.6.7.8"), 0);
+    }
+
+    #[test]
+    fn budget_scales_with_accounts_on_host_within_caps() {
+        assert_eq!(host_burst_budget(0), 8);
+        assert_eq!(host_burst_budget(1), 8);
+        assert_eq!(host_burst_budget(4), 8);
+        assert_eq!(host_burst_budget(5), 10);
+        assert_eq!(host_burst_budget(8), 16);
+        assert_eq!(host_burst_budget(12), 16);
+
+        assert_eq!(host_window_budget(0), 30);
+        assert_eq!(host_window_budget(1), 30);
+        assert_eq!(host_window_budget(3), 36);
+        assert_eq!(host_window_budget(4), 48);
+        assert_eq!(host_window_budget(8), 96);
+        assert_eq!(host_window_budget(12), 96);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_budget_reserves_headroom_for_interactive() {
+        let guard = HostGuard::default();
+        let bg_burst = host_burst_budget(1) - INTERACTIVE_BURST_RESERVE;
+        for _ in 0..bg_burst {
+            guard
+                .acquire_with("h", "mail.example.com", 1, Priority::Background)
+                .unwrap();
+        }
+        let err = guard
+            .acquire_with("h", "mail.example.com", 1, Priority::Background)
+            .unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::HostPaused);
+
+        // Interactive still has its reserved burst slots available.
+        for _ in 0..INTERACTIVE_BURST_RESERVE {
+            guard
+                .acquire_with("h", "mail.example.com", 1, Priority::Interactive)
+                .unwrap();
+        }
+        let err = guard
+            .acquire_with("h", "mail.example.com", 1, Priority::Interactive)
+            .unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::HostPaused);
     }
 }

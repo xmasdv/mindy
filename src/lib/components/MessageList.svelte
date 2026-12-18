@@ -14,6 +14,7 @@
   import { showsSignInAgain } from "#lib/accounts-settings";
   import { t } from "#lib/i18n";
   import { isActionable, rowAccountId, rowRef } from "#lib/mail/rows";
+  import { getListErrorMeta } from "#lib/mail/list";
   import { actionScopeText, conversationScopeCount, hasGroupedConversation } from "#lib/mail/conversations";
   import { folderLabel } from "#lib/format";
   import { openMessageInWindow, connectMessageWindows } from "#lib/message-windows";
@@ -112,7 +113,10 @@
     if (mail.list.unified) {
       const authIds = mail.list.unifiedFailures.filter((f) => f.kind === "auth" && !renewable(f.accountId)).map((f) => f.accountId);
       await Promise.allSettled(authIds.map((id) => api.retryAccount(id)));
-    } else if (mail.list.current) {
+    } else if (
+      mail.list.current &&
+      !(listHostPaused && (getListErrorMeta(mail.list)?.retryAfter ?? 0) > 0)
+    ) {
       await api.retryAccount(mail.list.current.accountId).catch(() => {});
     }
     await mail.refresh();
@@ -227,6 +231,12 @@
   }
 
   const folder = $derived(mail.currentFolder);
+  const listHostPaused = $derived(Boolean(mail.list.listError) && getListErrorMeta(mail.list)?.kind === "host_paused");
+  const unifiedHostPausedOnly = $derived(
+    mail.list.unified &&
+      mail.list.unifiedFailures.length > 0 &&
+      mail.list.unifiedFailures.every((f) => f.kind === "host_paused"),
+  );
   const chipOf = (m: ListRow) => {
     if (!mail.list.unified) return null;
     const id = rowAccountId(m);
@@ -459,6 +469,7 @@
     bind:query
     bind:options
     bind:filtersOpen
+    inPane={true}
     onsearch={runSearch}
     onreset={resetFilters}
     onscope={setScope}
@@ -491,22 +502,38 @@
         </div>
       {/each}
     {:else if mail.list.listError}
-      <div class="state error" role="alert">
-        <Icon name="alert" size={22} />
-        <p class="state-title">{t("messageList.error.title")}</p>
-        <p class="state-detail">{mail.list.listError}</p>
-        {@render recovery()}
-      </div>
+      {#if listHostPaused}
+        <div class="state" role="status">
+          <Icon name="refresh" size={22} />
+          <p class="state-title">{mail.list.listError}</p>
+          {@render recovery()}
+        </div>
+      {:else}
+        <div class="state error" role="alert">
+          <Icon name="alert" size={22} />
+          <p class="state-title">{t("messageList.error.title")}</p>
+          <p class="state-detail">{mail.list.listError}</p>
+          {@render recovery()}
+        </div>
+      {/if}
     {:else if !mail.list.current && !mail.list.unified}
       <div class="state"><p class="state-detail">{t("messageList.state.selectFolder")}</p></div>
     {:else if !mail.list.messages.length}
       {#if mail.list.unified && mail.list.unifiedFailures.length > 0}
-        <div class="state error" role="alert">
-          <Icon name="alert" size={22} />
-          <p class="state-title">{t("messageList.error.title")}</p>
-          <p class="state-detail">{mail.list.unifiedFailures.map((f) => `${mail.accounts.find(f.accountId)?.email || f.accountId}: ${userMessage(f)}`).join(" · ")}</p>
-          {@render recovery()}
-        </div>
+        {#if unifiedHostPausedOnly}
+          <div class="state" role="status">
+            <Icon name="refresh" size={22} />
+            <p class="state-detail">{mail.list.unifiedFailures.map((f) => `${mail.accounts.find(f.accountId)?.email || f.accountId}: ${userMessage(f)}`).join(" · ")}</p>
+            {@render recovery()}
+          </div>
+        {:else}
+          <div class="state error" role="alert">
+            <Icon name="alert" size={22} />
+            <p class="state-title">{t("messageList.error.title")}</p>
+            <p class="state-detail">{mail.list.unifiedFailures.map((f) => `${mail.accounts.find(f.accountId)?.email || f.accountId}: ${userMessage(f)}`).join(" · ")}</p>
+            {@render recovery()}
+          </div>
+        {/if}
       {:else}
         <div class="state">
           <Icon name={mail.list.searchActive ? "search" : "inbox"} size={22} />

@@ -21,7 +21,7 @@ const FILE_NAME: &str = "mindy.log";
 const OLD_NAME: &str = "mindy.log.1";
 
 /// When the log would grow past this, it becomes `mindy.log.1`.
-pub const MAX_BYTES: u64 = 1024 * 1024;
+pub const MAX_BYTES: u64 = 512 * 1024;
 
 /// The part of the app a line comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +91,32 @@ impl Stage {
     }
 }
 
+/// Closed-set host-guard pause events; never carries a hostname or account id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostEvent {
+    NoAnswer,
+    Refused,
+    BudgetPaused,
+}
+
+impl HostEvent {
+    const fn code(self) -> &'static str {
+        match self {
+            HostEvent::NoAnswer => "no_answer",
+            HostEvent::Refused => "refused",
+            HostEvent::BudgetPaused => "budget_paused",
+        }
+    }
+
+    const fn reason(self) -> &'static str {
+        match self {
+            HostEvent::NoAnswer => "pausing connections to host",
+            HostEvent::Refused => "connection refused; pausing connections to host",
+            HostEvent::BudgetPaused => "connection budget used up; pausing connections to host",
+        }
+    }
+}
+
 /// What happened: a typed error (by kind alone), a rule problem (by kind
 /// alone) or a constant note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +129,7 @@ pub enum Outcome {
         kind: &'static str,
         code: &'static str,
     },
+    Host(HostEvent),
     Note,
 }
 
@@ -161,6 +188,7 @@ pub fn format_line(timestamp: &str, account_id: &str, stage: Stage, outcome: Out
         Outcome::Error(kind) => (code_of(kind), reason_of(kind)),
         Outcome::Problem(kind, cause) => (code_of(kind), cause.map_or("unclassified", reason_of)),
         Outcome::Login { kind, code } => (kind.to_string(), code),
+        Outcome::Host(event) => (event.code().to_string(), event.reason()),
         Outcome::Note => ("note".to_string(), "unclassified"),
     };
     let timestamp: String = timestamp
@@ -180,7 +208,11 @@ pub fn append(dir: &Path, line: &str, max_bytes: u64) -> std::io::Result<()> {
     let path = dir.join(FILE_NAME);
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     if size > 0 && size + line.len() as u64 > max_bytes {
-        std::fs::rename(&path, dir.join(OLD_NAME))?;
+        let old = dir.join(OLD_NAME);
+        if std::fs::rename(&path, &old).is_err() {
+            let _ = std::fs::remove_file(&old);
+            std::fs::rename(&path, &old)?;
+        }
     }
     let mut file = std::fs::OpenOptions::new()
         .create(true)
@@ -219,6 +251,12 @@ pub fn log_note(account_id: &str, stage: Stage, _note: &'static str) {
 /// Records a classified login failure using only closed kind and response-code constants.
 pub fn log_login(account_id: &str, kind: &'static str, code: &'static str) {
     write(account_id, Stage::Login, Outcome::Login { kind, code });
+}
+
+/// Records a host-guard pause event using only closed-set codes and `"-"`
+/// so hostnames never leak into `mindy.log`.
+pub fn log_host(event: HostEvent) {
+    write("-", Stage::Host, Outcome::Host(event));
 }
 
 #[cfg(test)]
@@ -406,5 +444,38 @@ mod tests {
         assert_eq!(current, line);
         assert_eq!(old, format!("{line}{line}"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn max_bytes_is_512_kib() {
+        assert_eq!(MAX_BYTES, 512 * 1024);
+    }
+
+    #[test]
+    fn rotation_replaces_existing_old_log_without_error() {
+        let dir = scratch();
+        let line = format_line("T", "a", Stage::Watch, Outcome::Error(ErrorKind::Network));
+        let cap = (line.len() * 2) as u64;
+        for _ in 0..5 {
+            append(&dir, &line, cap).unwrap();
+        }
+        let current = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        let old = std::fs::read_to_string(dir.join(OLD_NAME)).unwrap();
+        assert_eq!(current, line);
+        assert_eq!(old, format!("{line}{line}"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn host_events_log_closed_set_without_hostnames() {
+        for (event, code) in [
+            (HostEvent::NoAnswer, "no_answer"),
+            (HostEvent::Refused, "refused"),
+            (HostEvent::BudgetPaused, "budget_paused"),
+        ] {
+            let line = format_line("T", "-", Stage::Host, Outcome::Host(event));
+            assert!(line.starts_with("T [-] host: "), "{line}");
+            assert!(line.contains(code), "{line}");
+        }
     }
 }

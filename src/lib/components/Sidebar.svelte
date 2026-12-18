@@ -289,7 +289,7 @@
               {#each [0, 1, 2, 3] as i (i)}
                 <div class="folder-skel"><span class="skeleton nav-skel" style:width="{60 + i * 12}%"></span></div>
               {/each}
-            {:else if mail.accounts.foldersError[account.id]}
+            {:else if !folders?.length && mail.accounts.foldersError[account.id]}
               <div class="folder-error">
                 <span>{mail.accounts.foldersError[account.id]}</span>
                 <button type="button" class="link" onclick={() => void retryFolders(account.id)}>{t("common.retry")}</button>

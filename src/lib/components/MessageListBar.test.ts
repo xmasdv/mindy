@@ -107,10 +107,11 @@ describe("unified failure banner", () => {
       order.push("refresh");
     });
     mail.list.unified = true;
-    mail.list.unifiedFailures = [{ accountId: "a", kind: "host_paused", detail: "mail.example.com", error: "paused", retryAfter: 120 }];
+    mail.list.unifiedFailures = [{ accountId: "a", kind: "network", detail: "reset", error: "reset", retryAfter: 120 }];
 
     renderBar();
     const alert = screen.getByRole("alert");
+    expect(alert.classList.contains("warn")).toBe(true);
     expect(alert.textContent).toContain("Next attempt in 2 min");
     const retryBtn = screen.getByRole("button", { name: "Retry" });
     await fireEvent.click(retryBtn);
@@ -124,6 +125,53 @@ describe("unified failure banner", () => {
     const esAlert = screen.getByRole("alert");
     expect(esAlert.textContent).toContain("Próximo intento en 2 min");
     expect(screen.getByRole("button", { name: "Reintentar" })).toBeTruthy();
+  });
+
+  it("renders host_paused-only unified failures calmly without .warn, does not spam retryAccount, and auto-retries after clamped retryAfter", async () => {
+    vi.useFakeTimers();
+    try {
+      const retryAccount = vi.spyOn(api, "retryAccount").mockResolvedValue(null);
+      const refresh = vi.spyOn(mail, "refresh").mockResolvedValue();
+      mail.list.unified = true;
+      mail.list.unifiedFailures = [{ accountId: "a", kind: "host_paused", detail: "mail.example.com", error: "paused", retryAfter: 120 }];
+
+      renderBar();
+      const banner = screen.getByRole("alert");
+      expect(banner.classList.contains("warn")).toBe(false);
+      expect(banner.classList.contains("calm")).toBe(true);
+      expect(banner.textContent).toContain("Reconnecting to mail.example.com shortly.");
+      expect(banner.textContent).toContain("Next attempt in 2 min");
+
+      // Manual Retry in unified host_paused refreshes cleanly without hammering retryAccount.
+      await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+      expect(retryAccount).not.toHaveBeenCalled();
+
+      // Automatic quiet retry fires after retryAfter (120s).
+      refresh.mockClear();
+      await vi.advanceTimersByTimeAsync(119_000);
+      expect(refresh).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cleans up the scheduled host_paused auto-retry on unmount", async () => {
+    vi.useFakeTimers();
+    try {
+      const refresh = vi.spyOn(mail, "refresh").mockResolvedValue();
+      mail.list.unified = true;
+      mail.list.unifiedFailures = [{ accountId: "a", kind: "host_paused", detail: "mail.example.com", error: "paused", retryAfter: 10 }];
+
+      const { unmount } = renderBar();
+      unmount();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(refresh).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("calls retryAccount before refresh when retrying syncError", async () => {
@@ -144,5 +192,39 @@ describe("unified failure banner", () => {
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
     expect(retryAccount).toHaveBeenCalledWith("a");
     expect(order).toEqual(["retryAccount", "refresh"]);
+  });
+
+  it("does not call retryAccount on single-folder host_paused Retry and cancels auto-retry on folder switch", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(api, "cachedMessages").mockResolvedValue(null);
+      vi.spyOn(api, "folderStatus").mockResolvedValue([]);
+      vi.spyOn(api, "listMessages")
+        .mockResolvedValueOnce({ folder: "INBOX", total: 1, page: 0, pageSize: 50, uidValidity: 1, messages: [raw(1)] })
+        .mockRejectedValueOnce(Object.assign({ kind: "host_paused", detail: "mail.example.com", message: "paused", retryAfter: 90 }))
+        .mockResolvedValue({ folder: "INBOX", total: 1, page: 0, pageSize: 50, uidValidity: 1, messages: [raw(1)] });
+      const retryAccount = vi.spyOn(api, "retryAccount").mockResolvedValue(null);
+
+      await mail.selectFolder("a", "INBOX");
+      await mail.refresh();
+      renderBar();
+
+      await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(retryAccount).not.toHaveBeenCalled();
+
+      vi.spyOn(api, "listMessages").mockRejectedValueOnce(
+        Object.assign({ kind: "host_paused", detail: "mail.example.com", message: "paused", retryAfter: 1 }),
+      );
+      await mail.refresh();
+      const refreshSpy = vi.spyOn(mail, "refresh").mockResolvedValue();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(refreshSpy).not.toHaveBeenCalled();
+
+      mail.resetList();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(refreshSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -25,7 +25,6 @@
     let off: (() => void) | undefined;
     let dead = false;
     let syncSeq = 0;
-    let lastLoggedMaximized = false;
 
     const syncGeometry = async (w: import("@tauri-apps/api/window").Window) => {
       const seq = ++syncSeq;
@@ -37,22 +36,19 @@
       // preview) or fail, the layout keeps its full height and the window controls keep working.
       let measured;
       try {
-        const [{ currentMonitor }, { invoke }] = await Promise.all([
-          import("@tauri-apps/api/window"),
-          import("@tauri-apps/api/core"),
-        ]);
+        const { currentMonitor } = await import("@tauri-apps/api/window");
         const [innerPosition, innerSize, scaleFactor, monitor] = await Promise.all([
           w.innerPosition(),
           w.innerSize(),
           w.scaleFactor(),
           currentMonitor(),
         ]);
-        measured = { invoke, innerPosition, innerSize, scaleFactor, monitor };
+        measured = { innerPosition, innerSize, scaleFactor, monitor };
       } catch {
         return;
       }
       if (dead || seq !== syncSeq) return;
-      const { invoke, innerPosition, innerSize, scaleFactor, monitor } = measured;
+      const { innerPosition, innerSize, scaleFactor, monitor } = measured;
 
       const workArea = monitor?.workArea ?? {
         position: { x: innerPosition.x, y: innerPosition.y },
@@ -70,27 +66,6 @@
         maximized: isMax,
       });
       document.documentElement.style.setProperty("--window-clip-bottom", `${clip}px`);
-
-      if (isMax !== lastLoggedMaximized) {
-        lastLoggedMaximized = isMax;
-        void invoke("log_window_metrics", {
-          metrics: {
-            innerX: innerPosition.x,
-            innerY: innerPosition.y,
-            innerWidth: innerSize.width,
-            innerHeight: innerSize.height,
-            scaleFactor,
-            workX: workArea.position.x,
-            workY: workArea.position.y,
-            workWidth: workArea.size.width,
-            workHeight: workArea.size.height,
-            innerHeightCss,
-            dpr,
-            clipBottom: clip,
-            maximized: isMax,
-          },
-        }).catch(() => {});
-      }
     };
 
     if (isTauri) {

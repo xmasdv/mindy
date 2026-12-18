@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [1.5.0] - 2026-12-17
+## [1.5.0] - 2026-12-18
 
 ### Added
 
@@ -18,6 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Easier-to-scan message list:** sender, subject and preview now have clearly different sizes and weights, so the sender stands out and the preview stays in the background.
 - **Exporting contacts** asks for confirmation first and reminds you that the vCard file is plain text, not encrypted.
 - **Sign-in page in your language:** the page the browser shows after signing in with Google or Microsoft follows Mindy's language.
+
+### Fixed
+
+- **Shared-host IMAP reliability:** idle command sessions now close cleanly with `LOGOUT` after 60 seconds instead of staying open forever alongside IDLE watchers, cutting persistent sockets per shared server IP in half; learned IDLE renewal intervals persist instead of resetting hourly; watcher delays are jittered per account; and `HostGuard` scales budgets across accounts on the same IP while reserving headroom for interactive actions.
+- **Calm, cache-first reconnects:** temporary host pauses no longer replace loaded messages or folder trees with red error screens, no longer light up red sidebar badges for routine background backoff, and quietly retry automatically when the pause expires.
+- **Cleaner, smaller diagnostics log:** removed leftover window-maximize resize logging from `mindy.log`, tightened rotation to 512 KiB per file (1 MiB total) with Windows-safe fallback, and switched host-pause entries to closed-set event codes with no hostnames.
 
 ## [1.4.2] - 2026-12-16
 

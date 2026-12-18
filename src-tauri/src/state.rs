@@ -30,10 +30,11 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(45);
 /// through `with_session_for` / `with_session_once_for`.
 pub const OP_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Idle cached command sessions older than this receive a periodic `NOOP`.
-pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5 * 60);
-const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
-const KEEPALIVE_TICK: Duration = Duration::from_secs(60);
+/// Idle cached command sessions unused for at least this long are logged out
+/// and dropped so steady-state connections per host stay at N (watchers only).
+pub const IDLE_SESSION_TTL: Duration = Duration::from_secs(60);
+const LOGOUT_TIMEOUT: Duration = Duration::from_secs(2);
+const KEEPALIVE_TICK: Duration = Duration::from_secs(30);
 
 /// Locks a std mutex, taking the data back if a panicking holder poisoned it:
 /// the data these mutexes guard (maps, counters) stays consistent between
@@ -92,50 +93,57 @@ impl From<PermittedSession> for TimedSession<ImapSession> {
     }
 }
 
-async fn keepalive_slot<S: Stream>(
+async fn evict_idle_slot<S: Stream>(
     slot: &Mutex<Option<TimedSession<async_imap::Session<S>>>>,
-    min_idle: Duration,
-    timeout: Duration,
+    ttl: Duration,
 ) {
     let Ok(mut guard) = slot.try_lock() else {
         return;
     };
-    let Some(cached) = guard.as_mut() else {
+    let Some(cached) = guard.as_ref() else {
         return;
     };
-    if cached.last_used.elapsed() < min_idle {
+    if cached.last_used.elapsed() < ttl {
         return;
     }
-    match tokio::time::timeout(timeout, cached.session.noop()).await {
-        Ok(Ok(())) => {
-            cached.last_used = tokio::time::Instant::now();
-        }
-        Ok(Err(_)) | Err(_) => {
-            *guard = None;
-        }
+    if let Some(mut evicted) = guard.take() {
+        drop(guard);
+        let _ = tokio::time::timeout(LOGOUT_TIMEOUT, evicted.session.logout()).await;
     }
 }
 
 type TimedSlot<S> = Arc<Mutex<Option<TimedSession<async_imap::Session<S>>>>>;
 
 async fn evict_one_idle_from<S: Stream>(slots: Vec<TimedSlot<S>>, host_key: &str) -> bool {
-    for slot in slots {
-        let Ok(mut guard) = slot.try_lock() else {
+    let mut candidates: Vec<(usize, tokio::time::Instant)> = Vec::new();
+    for (idx, slot) in slots.iter().enumerate() {
+        let Ok(guard) = slot.try_lock() else {
+            continue;
+        };
+        if let Some(s) = guard.as_ref()
+            && s.host_key == host_key
+        {
+            candidates.push((idx, s.last_used));
+        }
+    }
+    candidates.sort_by_key(|&(_, last_used)| last_used);
+    for (idx, _) in candidates {
+        let Ok(mut guard) = slots[idx].try_lock() else {
             continue;
         };
         if guard.as_ref().is_some_and(|s| s.host_key == host_key)
             && let Some(mut evicted) = guard.take()
         {
             drop(guard);
-            let _ = tokio::time::timeout(Duration::from_secs(2), evicted.session.logout()).await;
+            let _ = tokio::time::timeout(LOGOUT_TIMEOUT, evicted.session.logout()).await;
             return true;
         }
     }
     false
 }
 
-/// Background keepalive task that periodically sends `NOOP` on idle cached
-/// command sessions so server inactivity timeouts do not silently drop them.
+/// Background reaper task that periodically logs out and drops idle cached
+/// command sessions so steady-state connections per host stay at N (watchers only).
 pub struct Keepalive {
     stop: tokio::sync::watch::Sender<bool>,
 }
@@ -154,7 +162,7 @@ impl Keepalive {
                     return;
                 }
                 app.state::<AppState>()
-                    .keepalive_pass(KEEPALIVE_INTERVAL)
+                    .keepalive_pass(IDLE_SESSION_TTL)
                     .await;
             }
         });
@@ -979,12 +987,12 @@ impl AppState {
         evict_one_idle_from(slots, host_key).await
     }
 
-    /// Sends `NOOP` on any unlocked cached command session idle for at least
-    /// `min_idle`, evicting sessions whose `NOOP` fails or times out.
+    /// Logs out and drops any unlocked cached command session idle for at least
+    /// `min_idle`, releasing its [`SessionPermit`].
     pub async fn keepalive_pass(&self, min_idle: Duration) {
         let slots: Vec<SessionSlot> = lock(&self.sessions).values().cloned().collect();
         for slot in slots {
-            keepalive_slot(&slot, min_idle, KEEPALIVE_TIMEOUT).await;
+            evict_idle_slot(&slot, min_idle).await;
         }
     }
 
@@ -1050,7 +1058,14 @@ impl AppState {
         };
         let result = self
             .guard
-            .run_after_gate(&key, &account.imap.host, &_gate, attempt)
+            .run_after_gate_with_budget(
+                &key,
+                &account.imap.host,
+                accounts_on_host,
+                priority,
+                &_gate,
+                attempt,
+            )
             .await;
         match result {
             Ok((session, caps)) => {
@@ -2447,7 +2462,7 @@ mod tests {
                         break;
                     };
                     commands.push(cmd.to_string());
-                    if cmd == "NOOP" {
+                    if cmd == "LOGOUT" {
                         if hang_noop {
                             continue;
                         }
@@ -2472,7 +2487,7 @@ mod tests {
 
         let guard = HostGuard::default();
 
-        // 1. Recently used slot is skipped; idle slot gets NOOP and refreshes last_used.
+        // 1. Recently used slot is skipped; idle slot (>= IDLE_SESSION_TTL) logs out and drops.
         let (session, handle) = spawn_imap(false, false).await;
         let permit = guard.try_acquire_session("1.2.3.4", 2).unwrap();
         let slot = Mutex::new(Some(TimedSession {
@@ -2482,14 +2497,22 @@ mod tests {
             host_key: "1.2.3.4".into(),
             last_used: tokio::time::Instant::now(),
         }));
-        tokio::time::advance(Duration::from_secs(60)).await;
-        keepalive_slot(&slot, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT).await;
-        tokio::time::advance(KEEPALIVE_INTERVAL).await;
-        keepalive_slot(&slot, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT).await;
+        tokio::time::advance(Duration::from_secs(30)).await;
+        evict_idle_slot(&slot, IDLE_SESSION_TTL).await;
+        assert!(slot.lock().await.is_some());
         assert_eq!(guard.active_sessions("1.2.3.4"), 1);
-        drop(slot);
+
+        tokio::time::advance(IDLE_SESSION_TTL).await;
+        evict_idle_slot(&slot, IDLE_SESSION_TTL).await;
+        assert!(slot.lock().await.is_none());
+        assert_eq!(guard.active_sessions("1.2.3.4"), 0);
         let cmds = handle.await.unwrap();
-        assert_eq!(cmds.iter().filter(|c| *c == "NOOP").count(), 1, "{cmds:?}");
+        assert_eq!(cmds.iter().filter(|c| *c == "NOOP").count(), 0, "{cmds:?}");
+        assert_eq!(
+            cmds.iter().filter(|c| *c == "LOGOUT").count(),
+            1,
+            "{cmds:?}"
+        );
 
         // 2. Busy (locked) slot is skipped without blocking.
         let (session, _handle) = spawn_imap(false, false).await;
@@ -2499,19 +2522,19 @@ mod tests {
             caps: Capabilities::default(),
             _permit: Some(permit),
             host_key: "1.2.3.4".into(),
-            last_used: tokio::time::Instant::now() - KEEPALIVE_INTERVAL,
+            last_used: tokio::time::Instant::now() - IDLE_SESSION_TTL,
         }));
         let held = slot.lock().await;
         tokio::time::timeout(
             Duration::from_millis(50),
-            keepalive_slot(&slot, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT),
+            evict_idle_slot(&slot, IDLE_SESSION_TTL),
         )
         .await
-        .expect("keepalive_slot must not block on a busy slot");
+        .expect("evict_idle_slot must not block on a busy slot");
         drop(held);
         drop(slot);
 
-        // 3. Timed-out / dead session is evicted and releases its SessionPermit.
+        // 3. Timed-out LOGOUT still evicts the slot and releases its SessionPermit.
         let (session, _handle) = spawn_imap(true, false).await;
         let permit = guard.try_acquire_session("1.2.3.4", 2).unwrap();
         let slot = Mutex::new(Some(TimedSession {
@@ -2519,12 +2542,72 @@ mod tests {
             caps: Capabilities::default(),
             _permit: Some(permit),
             host_key: "1.2.3.4".into(),
-            last_used: tokio::time::Instant::now() - KEEPALIVE_INTERVAL,
+            last_used: tokio::time::Instant::now() - IDLE_SESSION_TTL,
         }));
         assert_eq!(guard.active_sessions("1.2.3.4"), 1);
-        keepalive_slot(&slot, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT).await;
+        evict_idle_slot(&slot, IDLE_SESSION_TTL).await;
         assert!(slot.lock().await.is_none());
         assert_eq!(guard.active_sessions("1.2.3.4"), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn evict_one_idle_picks_oldest_last_used_lru_slot() {
+        use async_imap::Client;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        async fn spawn_ok() -> async_imap::Session<tokio::io::DuplexStream> {
+            let (client, server) = tokio::io::duplex(8192);
+            tokio::spawn(async move {
+                let (read, mut write) = tokio::io::split(server);
+                let mut read = BufReader::new(read);
+                loop {
+                    let mut line = String::new();
+                    if read.read_line(&mut line).await.unwrap() == 0 {
+                        break;
+                    }
+                    let Some((tag, cmd)) = line.trim_end().split_once(' ') else {
+                        break;
+                    };
+                    let reply = if cmd == "LOGOUT" {
+                        format!("* BYE bye\r\n{tag} OK logout\r\n")
+                    } else {
+                        format!("{tag} OK ok\r\n")
+                    };
+                    if write.write_all(reply.as_bytes()).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            Client::new(client).login("u", "p").await.unwrap()
+        }
+
+        let guard = HostGuard::default();
+        let cap = 2;
+        let p_newer = guard.try_acquire_session("1.2.3.4", cap).unwrap();
+        let p_older = guard.try_acquire_session("1.2.3.4", cap).unwrap();
+
+        let now = tokio::time::Instant::now();
+        let slot_newer = Arc::new(Mutex::new(Some(TimedSession {
+            session: spawn_ok().await,
+            caps: Capabilities::default(),
+            _permit: Some(p_newer),
+            host_key: "1.2.3.4".into(),
+            last_used: now - Duration::from_secs(10),
+        })));
+        let slot_older = Arc::new(Mutex::new(Some(TimedSession {
+            session: spawn_ok().await,
+            caps: Capabilities::default(),
+            _permit: Some(p_older),
+            host_key: "1.2.3.4".into(),
+            last_used: now - Duration::from_secs(45),
+        })));
+
+        let evicted =
+            evict_one_idle_from(vec![slot_newer.clone(), slot_older.clone()], "1.2.3.4").await;
+        assert!(evicted);
+        assert!(slot_newer.lock().await.is_some());
+        assert!(slot_older.lock().await.is_none());
+        assert_eq!(guard.active_sessions("1.2.3.4"), 1);
     }
 
     #[tokio::test]
