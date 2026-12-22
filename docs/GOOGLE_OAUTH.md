@@ -13,7 +13,7 @@ Mindy's code already implements the flow: OAuth 2.0 with PKCE over a loopback re
 | A domain you control, with DNS access | Google verifies the "top private domain" of the homepage and privacy policy in Search Console. A shared `*.github.io` is not accepted | `mindy.becominds.com` (subdomain of the maintainer's `becominds.com`) |
 | Public homepage | Brand verification | `https://mindy.becominds.com/` (from `site/index.html`) |
 | Public privacy policy, on the same domain | Brand and scope verification | `https://mindy.becominds.com/privacy.html` (from `site/privacy.html`). The URL cannot change after approval |
-| App logo, 120×120 PNG | Consent screen | From `docs/brand/` |
+| App logo, 120×120 PNG | Consent screen | `site/logo-120.png` (the teal Mindy icon) |
 | A support email you read | Consent screen and Google's review emails | The maintainer's address |
 
 ## 1. Domain (`mindy.becominds.com`)
@@ -40,7 +40,7 @@ The maintainer already owns `becominds.com`, whose DNS is on Cloudflare and whic
    - **Branding**:
      - App name: `Mindy`.
      - Support email: your address.
-     - Logo: the 120×120 PNG.
+     - Logo: upload `site/logo-120.png` (the teal Mindy icon, 120×120 PNG). After any icon change, upload the new file here again so the consent screen shows the current icon.
      - Home page: `https://mindy.becominds.com/`.
      - Privacy policy: `https://mindy.becominds.com/privacy.html`.
      - Authorized domain: `becominds.com`.
