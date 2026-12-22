@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Tracker notice in the reader:** when a message contains remote tracking pixels (1×1 images, images hidden with inline CSS, or images from a small bundled offline list of dedicated tracking hosts), the reader shows a discreet note with the number of blocked trackers. Even after **Show images** or for a trusted sender, detected trackers stay stripped and never load. Detection is offline, reports only a per-message count (never host names), and is not stored.
+
 ## [1.5.0] - 2026-12-18
 
 ### Added
