@@ -17,6 +17,12 @@
 /privacy
   Cache-Control: public, max-age=300, must-revalidate
 
+/download.html
+  Cache-Control: public, max-age=300, must-revalidate
+
+/download
+  Cache-Control: public, max-age=300, must-revalidate
+
 /style.css
   Cache-Control: public, max-age=300, must-revalidate
 

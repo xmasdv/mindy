@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="meta.title">Mindy: all your email accounts in one window</title>
-  <link rel="icon" type="image/png" href="mindy-icon.png">
-<meta name="description" content="Mindy is a free email app for your computer. Gmail, Outlook, iCloud, Yahoo and your work email in one window. Your mail goes straight to your provider, with no Mindy server in between." data-i18n-content="meta.desc">
+<link rel="icon" type="image/png" href="mindy-icon.png">
+<meta name="description" content="Mindy is a free, open-source email app for your computer. Gmail, Outlook, iCloud, Yahoo and your work email in one window, without ads." data-i18n-content="meta.desc">
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-version="1.6.0">
@@ -18,361 +18,192 @@
       <span>Mindy</span>
     </a>
     <nav class="app-nav" aria-label="Page sections" data-i18n-aria-label="nav.label">
-      <a href="#everything" data-i18n="nav.features">Features</a>
-      <a href="#whats-new" data-i18n="nav.new">What's new</a>
+      <a href="#works" data-i18n="nav.works">Your email</a>
       <a href="#privacy" data-i18n="nav.privacy">Privacy</a>
+      <a href="#faq" data-i18n="nav.faq">Questions</a>
     </nav>
     <div class="lang" role="group" aria-label="Language" data-i18n-aria-label="lang.label">
       <button type="button" data-lang="en" aria-pressed="true" lang="en">EN</button>
       <button type="button" data-lang="es" aria-pressed="false" lang="es">ES</button>
     </div>
-    <a class="btn primary hdr-dl" href="#download" data-i18n="nav.download">Download</a>
+    <a class="btn primary hdr-dl desk" href="/download" data-i18n="nav.download">Download</a>
   </div>
 </header>
 
 <main id="main">
+
+  <!-- 1. Hero -->
   <section class="hero" id="top" aria-labelledby="hero-title">
     <div class="wrap hero-grid">
       <div>
-        <h1 id="hero-title" data-i18n="hero.h1">All your email accounts, in one window.</h1>
-        <p class="lede" data-i18n="hero.lede">Mindy is a free email app for your computer. Gmail, Outlook, iCloud, Yahoo and your work email, side by side. Your mail goes straight to your provider, with no Mindy server in between.</p>
+        <h1 id="hero-title" data-i18n="hero.h1">All your email. One simple app.</h1>
+        <p class="lede" data-i18n="hero.lede">Gmail, Outlook, iCloud, Yahoo and your business email, together on your computer. Free and without ads.</p>
 
-        <div class="download" id="download">
+        <div class="download desk" id="download">
           <a class="btn primary lg dl-primary" href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe">
-            <span data-i18n="dl.win" data-os-label="win">Download for Windows</span>
-            <span data-i18n="dl.mac" data-os-label="mac" hidden>Download for Mac</span>
-            <span data-i18n="dl.linux" data-os-label="linux" hidden>Download for Linux</span>
+            <span data-i18n="dl.win" data-os-label="win">Download free for Windows</span>
+            <span data-i18n="dl.mac" data-os-label="mac" hidden>Download free for Mac</span>
+            <span data-i18n="dl.linux" data-os-label="linux" hidden>Download free for Linux</span>
           </a>
+          <p class="oss-line" data-i18n="oss.line">Free and open source · <a href="https://github.com/xmasdv/mindy">See the code on GitHub</a></p>
+          <p class="reassure" data-i18n="reassure">Your email stays in your account. Uninstall anytime and you lose nothing.</p>
           <p class="dl-meta"><span data-i18n="dl.version">Version</span> <span data-version-text>1.6.0</span></p>
-          <p class="trust" data-i18n="trust">Free. No ads. No account. Open source. Updates itself.</p>
-          <p class="dl-others-label" data-i18n="dl.others">Other systems</p>
-          <ul class="dl-others">
-            <li data-other="win"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe" data-asset="win">Windows</a></li>
-            <li data-other="mac"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_universal.dmg" data-asset="mac">Mac (.dmg)</a></li>
-            <li data-other="appimage"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_amd64.AppImage" data-asset="appimage">Linux (.AppImage)</a></li>
-            <li data-other="deb"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_amd64.deb" data-asset="deb">Linux (.deb)</a></li>
-          </ul>
+          <div class="dl-others">
+            <span class="dl-others-label" data-i18n="dl.others">Other systems:</span>
+            <ul>
+              <li data-other="win"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe" data-asset="win">Windows</a></li>
+              <li data-other="mac"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_universal.dmg" data-asset="mac">Mac</a></li>
+              <li data-other="appimage"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_amd64.AppImage" data-asset="appimage">Linux (AppImage)</a></li>
+              <li data-other="deb"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_amd64.deb" data-asset="deb">Linux (.deb, Ubuntu)</a></li>
+              <li class="all-dl"><a href="/download" data-i18n="dl.all">All downloads</a></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="phone">
+          <p class="phone-note" data-i18n="phone.note">Mindy is for your computer (Windows, Mac and Linux). There's no phone app yet.</p>
+          <button type="button" class="btn primary lg" id="share" data-i18n="share.btn">Share link</button>
+          <p class="share-status" role="status">
+            <span data-i18n="share.ok" id="share-ok" hidden>Link copied</span>
+            <span data-i18n="share.fail" id="share-fail" hidden>Copy this address:</span>
+            <span id="share-url" hidden>https://mindy.email/</span>
+          </p>
         </div>
       </div>
 
       <figure class="frame">
         <div class="frame-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Mindy</span></div>
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="shots/inbox-reader-dark.png">
-          <img src="shots/inbox-reader-light.png" width="1280" height="800" loading="eager" fetchpriority="high" alt="Mindy's main window. The sidebar lists All inboxes and two accounts, each with its folders. The message list in the middle shows mail from both accounts, and the reader on the right shows an open message with remote images blocked." data-i18n-alt="alt.hero">
+        <picture data-shot="inbox">
+          <source media="(prefers-color-scheme: dark)" srcset="shots/inbox-en-dark.png">
+          <img src="shots/inbox-en-light.png" width="1280" height="800" fetchpriority="high" alt="Mindy's main window: the sidebar shows All inboxes and two accounts, the message list shows mail from both, and the reader on the right shows an open message with its images blocked." data-i18n-alt="alt.hero">
         </picture>
         <figcaption data-i18n="cap.hero">Sample data.</figcaption>
       </figure>
     </div>
-    <div class="wrap strip">
-      <span class="chip" data-i18n="strip.1">One inbox for every account</span>
-      <span class="chip" data-i18n="strip.2">Search every account at once</span>
-      <span class="chip" data-i18n="strip.3">Detected trackers blocked</span>
-      <span class="chip" data-i18n="strip.4">Ctrl+Z to undo</span>
-      <span class="chip" data-i18n="strip.5">English and Español</span>
+  </section>
+
+  <!-- 2. Works with your email -->
+  <section class="works" id="works" aria-labelledby="works-title">
+    <div class="wrap">
+      <h2 id="works-title" data-i18n="works.h2">Works with the email you already use</h2>
+      <p class="lede" data-i18n="works.lede">Personal and work accounts, side by side.</p>
+      <ul class="providers">
+        <li>Gmail</li>
+        <li>Outlook and Hotmail</li>
+        <li data-i18n="prov.work">Microsoft 365 for work</li>
+        <li>iCloud</li>
+        <li>Yahoo</li>
+        <li data-i18n="prov.domain">Your own domain or hosting email</li>
+      </ul>
     </div>
   </section>
 
-  <section class="band" aria-labelledby="reply-title">
+  <!-- 3. Everything in one place -->
+  <section class="feature" id="everything" aria-labelledby="every-title">
     <div class="wrap split">
       <div class="copy">
-        <h2 id="reply-title" data-i18n="reply.h2">Reply right where you read.</h2>
-        <p class="lede" data-i18n="reply.lede">Reply beneath the message you're reading, or open it in its own window. Five seconds to take back a message after you press Send.</p>
+        <h2 id="every-title" data-i18n="every.h2">Everything in one place</h2>
+        <p class="lede" data-i18n="every.lede">All your inboxes together. Search every account at once, and get a notification when new mail arrives.</p>
       </div>
       <figure class="frame">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="shots/inline-reply-dark.png">
-          <img src="shots/inline-reply-light.png" width="1280" height="800" loading="lazy" alt="Mindy's inline reply: the reply editor sits in the reading pane above the original message, with the sender and subject shown." data-i18n-alt="alt.reply">
+        <picture data-shot="search">
+          <source media="(prefers-color-scheme: dark)" srcset="shots/search-en-dark.png">
+          <img src="shots/search-en-light.png" width="1280" height="800" loading="lazy" alt="Mindy searching every account at once: 14 results for “planning” from all accounts in one list." data-i18n-alt="alt.search">
         </picture>
       </figure>
     </div>
   </section>
 
-  <section class="band" aria-labelledby="look-title">
+  <!-- 4. Private -->
+  <section class="inverse" id="privacy" aria-labelledby="priv-title">
+    <div class="wrap narrow">
+      <h2 id="priv-title" data-i18n="priv.h2">Nobody reads your email. Not even us.</h2>
+      <p class="lede" data-i18n="priv.lede">No ads and no tracking. Mindy blocks images until you allow them, always blocks detected trackers, and your mail goes straight between your computer and your email provider.</p>
+      <p><a href="/privacy" data-i18n="priv.link">Read the privacy policy</a></p>
+    </div>
+  </section>
+
+  <!-- 5. Saves you from mistakes -->
+  <section class="feature" id="mistakes" aria-labelledby="mist-title">
     <div class="wrap split flip">
       <div class="copy">
-        <h2 id="look-title" data-i18n="look.h2">Make it yours.</h2>
-        <p class="lede" data-i18n="look.lede">Pick Light, Dark, System, Brisa, Aire or Cristal. Choose a roomy or compact message list, and put the reading pane on the right, below, or out of sight.</p>
+        <h2 id="mist-title" data-i18n="mist.h2">Saves you from mistakes</h2>
+        <ul class="points">
+          <li data-i18n="mist.1"><strong>Undo send.</strong> Take back a message for 5 seconds after you press Send.</li>
+          <li data-i18n="mist.2"><strong>Undo a move or delete.</strong> Press {undo} to bring it back.</li>
+          <li data-i18n="mist.3"><strong>Warnings.</strong> Mindy warns you about fake senders and suspicious links.</li>
+        </ul>
       </div>
       <figure class="frame">
-        <img src="shots/settings-appearance-light.png" width="1280" height="800" loading="lazy" alt="Settings open on Appearance, with the theme choices System, Light, Dark, Brisa, Aire and Cristal, plus the message list density and the reading pane position." data-i18n-alt="alt.settings">
+        <picture data-shot="reply">
+          <source media="(prefers-color-scheme: dark)" srcset="shots/reply-en-dark.png">
+          <img src="shots/reply-en-light.png" width="1280" height="800" loading="lazy" alt="Mindy's reply box open under the message you're reading, above the original message." data-i18n-alt="alt.reply">
+        </picture>
       </figure>
     </div>
   </section>
 
-  <section class="highlights" aria-labelledby="hl-title">
-    <div class="wrap">
-      <h2 id="hl-title" data-i18n="hl.h2">Highlights</h2>
-      <div class="cards">
-        <article class="card"><h3 data-i18n="hl.conv.t">Whole conversations</h3><p data-i18n="hl.conv.d">Follow a whole exchange as one conversation. It's optional, so you can keep the classic list.</p></article>
-        <article class="card"><h3 data-i18n="hl.undo.t">Take mistakes back</h3><p data-i18n="hl.undo.d">Ctrl+Z undoes a move, archive, spam report or delete in this session. Undo send gives you five seconds.</p></article>
-        <article class="card"><h3 data-i18n="hl.search.t">Search every account at once</h3><p data-i18n="hl.search.d">One search covers all your accounts. Narrow it by sender, date, unread or attachments.</p></article>
-        <article class="card"><h3 data-i18n="hl.contacts.t">A private address book</h3><p data-i18n="hl.contacts.d">Encrypted on your computer and never uploaded. Click a name to write, call or start a video call.</p></article>
-        <article class="card"><h3 data-i18n="hl.notify.t">Alerts you can act on</h3><p data-i18n="hl.notify.d">On Windows, reply, flag or delete straight from a new-mail alert.</p></article>
-        <article class="card"><h3 data-i18n="hl.security.t">Hidden trackers blocked</h3><p data-i18n="hl.security.d">Remote images wait for your OK. Detected trackers stay blocked, even when you show images.</p></article>
-      </div>
+  <!-- 6. Questions -->
+  <section class="faq" id="faq" aria-labelledby="faq-title">
+    <div class="wrap narrow">
+      <h2 id="faq-title" data-i18n="faq.h2">Questions</h2>
+      <details>
+        <summary data-i18n="q.free">Is it free? Why?</summary>
+        <p data-i18n="a.free">Yes, and it will stay free. Mindy is an open-source project made to give something back to the open-source community. No ads, and it doesn't live off your data.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.email">Does it work with my email?</summary>
+        <p data-i18n="a.email">Yes: Gmail, Outlook and Hotmail, Microsoft 365 for work, iCloud, Yahoo, and any email from your own domain or hosting.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.uninstall">Do I lose anything if I uninstall it?</summary>
+        <p data-i18n="a.uninstall">No. Your email stays in your account. Mindy only shows it.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.offline">Does it work without internet?</summary>
+        <p data-i18n="a.offline">It needs a connection to read mail. Lists appear right away, then refresh.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.phone">Is there a phone app?</summary>
+        <p data-i18n="a.phone">Not yet. Mindy works on Windows, Mac and Linux.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.calendar">Does it have a calendar?</summary>
+        <p data-i18n="a.calendar">Not yet, it's coming soon.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.safe">Is it really safe?</summary>
+        <p data-i18n="a.safe">The <a href="https://github.com/xmasdv/mindy">code is public on GitHub</a>, so anyone can review it. Passwords are kept in your computer's secure storage, and your mail goes straight between your computer and your provider, never through Mindy.</p>
+      </details>
     </div>
   </section>
 
-  <section class="why" aria-labelledby="why-title">
-    <div class="wrap">
-      <h2 id="why-title" data-i18n="why.h2">Why switch to Mindy</h2>
-      <ol class="why-list">
-        <li data-i18n="why.1">Your mail goes straight to your provider. There is no Mindy server in between.</li>
-        <li data-i18n="why.2">Full messages aren't saved to disk. The optional quick-load list is encrypted, and you can erase it.</li>
-        <li data-i18n="why.3">Tracker blocking, sender checks and link warnings are built in.</li>
-        <li data-i18n="why.4">Different providers share one inbox and one search. Drag mail between accounts.</li>
-        <li data-i18n="why.5">Mistakes can be undone: undo send, undo moves, and a confirmation before any permanent delete.</li>
-        <li data-i18n="why.6">A private address book that opens calls, video meetings and WhatsApp with one click.</li>
-        <li data-i18n="why.7">Outlook-style and Gmail-style shortcuts make switching easy.</li>
-        <li data-i18n="why.8">The code is public, and updates install only when you agree.</li>
-      </ol>
-    </div>
-  </section>
-
-  <section id="everything" class="everything" aria-labelledby="features-title">
-    <div class="wrap">
-      <h2 id="features-title" data-i18n="features.h2">Everything Mindy does</h2>
-      <p class="lede" data-i18n="features.lede">Grouped by what you do with mail. Each feature is in Mindy 1.6.</p>
-      <nav class="jump" aria-label="Feature groups" data-i18n-aria-label="jump.label">
-        <a href="#g-accounts" data-i18n="jump.1">Accounts</a>
-        <a href="#g-inbox" data-i18n="jump.2">Inbox</a>
-        <a href="#g-reading" data-i18n="jump.3">Reading</a>
-        <a href="#g-writing" data-i18n="jump.4">Writing</a>
-        <a href="#g-organizing" data-i18n="jump.5">Organizing</a>
-        <a href="#g-search" data-i18n="jump.6">Search</a>
-        <a href="#g-contacts" data-i18n="jump.7">Contacts</a>
-        <a href="#g-notify" data-i18n="jump.8">Notifications</a>
-        <a href="#g-security" data-i18n="jump.9">Security</a>
-        <a href="#g-appearance" data-i18n="jump.10">Appearance</a>
-        <a href="#g-keyboard" data-i18n="jump.11">Keyboard</a>
-        <a href="#g-platforms" data-i18n="jump.12">Platforms</a>
-      </nav>
-
-      <div class="cats">
-        <article class="cat" id="g-accounts">
-          <h3 data-i18n="grp.accounts">Accounts and sign-in</h3>
-          <ul class="feat">
-            <li data-i18n="i.accounts.1">Work and school email with Microsoft 365.</li>
-            <li data-i18n="i.accounts.2">Sign in on Google's or Microsoft's own page. Mindy never sees that password.</li>
-            <li data-i18n="i.accounts.3">Type your address and Mindy finds the settings for you.</li>
-            <li data-i18n="i.accounts.4">Plain steps when a provider asks for an app password.</li>
-          </ul>
-        </article>
-        <article class="cat" id="g-inbox">
-          <h3 data-i18n="grp.inbox">Inbox and navigation</h3>
-          <ul class="feat">
-            <li data-i18n="i.inbox.1">All your unread and flagged mail, across every inbox.</li>
-            <li data-i18n="i.inbox.2">Quick filters for unread, flagged and mail with attachments.</li>
-            <li data-i18n="i.inbox.3">Lists appear at once, then refresh.</li>
-            <li data-i18n="i.inbox.4">One slow account doesn't hold up the others.</li>
-          </ul>
-        </article>
-        <article class="cat" id="g-reading">
-          <h3 data-i18n="grp.reading">Reading</h3>
-          <ul class="feat">
-            <li data-i18n="i.reading.1">Double-click a message to open it in its own window.</li>
-            <li data-i18n="i.reading.2">Emails adapt to dark mode. Original colours are one click away.</li>
-            <li data-i18n="i.reading.3">Zoom message text from 50% to 300%.</li>
-            <li data-i18n="i.reading.4">Newsletters keep their layout.</li>
-            <li data-i18n="i.reading.5">Open or save attachments.</li>
-          </ul>
-        </article>
-        <article class="cat" id="g-writing">
-          <h3 data-i18n="grp.writing">Writing and sending</h3>
-          <ul class="feat">
-            <li data-i18n="i.writing.1">Write several emails at once, each in its own window.</li>
-            <li data-i18n="i.writing.2">Drafts save automatically to your account.</li>
-            <li data-i18n="i.writing.3">Bold, lists, links and quotes.</li>
-            <li data-i18n="i.writing.4">Paste screenshots and resize them, or drag files to attach (25 MB in total).</li>
-            <li data-i18n="i.writing.5">Several signatures with images, and a default for each account.</li>
-            <li data-i18n="i.writing.6">Send from your other addresses, if your provider allows it.</li>
-            <li data-i18n="i.writing.7">Suggests people as you type, the people you write to most first.</li>
-          </ul>
-        </article>
-        <article class="cat" id="g-organizing">
-          <h3 data-i18n="grp.organizing">Organizing</h3>
-          <ul class="feat">
-            <li data-i18n="i.organizing.1">Create a rule by right-clicking a message, and apply it to mail you already have.</li>
-            <li data-i18n="i.organizing.2">Drag messages to any folder, even one in another account.</li>
-            <li data-i18n="i.organizing.3">Act on many messages at once.</li>
-            <li data-i18n="i.organizing.4">Archive, flag, report spam, or rescue good mail from Junk.</li>
-            <li data-i18n="i.organizing.5">Star or delete a message by hovering over its row.</li>
-            <li data-i18n="i.organizing.6">Create, rename, move, empty and delete folders.</li>
-            <li data-i18n="i.organizing.7">Always asks before a permanent delete.</li>
-          </ul>
-        </article>
-        <article class="cat" id="g-search">
-          <h3 data-i18n="grp.search">Search</h3>
-          <ul class="feat">
-            <li data-i18n="i.search.1">Narrow results by sender, date, unread or attachments.</li>
-            <li data-i18n="i.search.2">Search only your inboxes, or every folder.</li>
-          </ul>
-        </article>
-        <article class="cat" id="g-contacts">
-          <h3 data-i18n="grp.contacts">Contacts</h3>
-          <ul class="feat">
-            <li data-i18n="i.contacts.1">Click a name to write, call, start a Teams or Meet video call, or open WhatsApp.</li>
-            <li data-i18n="i.contacts.2">Bring in contacts from Google, Outlook or a contacts file, with a preview and duplicate handling.</li>
-            <li data-i18n="i.contacts.3">Favorites, frequent people, groups and photos.</li>
-            <li data-i18n="i.contacts.4">Saved names appear throughout your mail.</li>
-          </ul>
-        </article>
-        <article class="cat" id="g-notify">
-          <h3 data-i18n="grp.notify">Notifications and tray</h3>
-          <ul class="feat">
-            <li data-i18n="i.notify.1">New-mail alerts with sender, subject and preview.</li>
-            <li data-i18n="i.notify.2">Keeps watching for mail after you close the window.</li>
-            <li data-i18n="i.notify.3">Unread count on the Windows taskbar or the Mac Dock (not on Linux).</li>
-          </ul>
-        </article>
-        <article class="cat" id="g-security">
-          <h3 data-i18n="grp.security">Security and privacy</h3>
-          <ul class="feat">
-            <li data-i18n="i.security.1">Remote images stay blocked until you allow them.</li>
-            <li data-i18n="i.security.2">Warns when a link goes somewhere other than it claims.</li>
-            <li data-i18n="i.security.3">Blocks dangerous attachments from opening.</li>
-            <li data-i18n="i.security.4">On Windows, attachments get a system security check.</li>
-            <li data-i18n="i.security.5">Passwords are kept in your system's secure vault.</li>
-          </ul>
-        </article>
-        <article class="cat" id="g-appearance">
-          <h3 data-i18n="grp.appearance">Appearance and comfort</h3>
-          <ul class="feat">
-            <li data-i18n="i.appearance.1">A roomy or a compact message list.</li>
-            <li data-i18n="i.appearance.2">Reading pane on the right, below, or hidden.</li>
-            <li data-i18n="i.appearance.3">English and Latin American Spanish, switched instantly.</li>
-            <li data-i18n="i.appearance.4">Cristal's see-through look works on Windows 11 only.</li>
-          </ul>
-        </article>
-        <article class="cat" id="g-keyboard">
-          <h3 data-i18n="grp.keyboard">Keyboard</h3>
-          <ul class="feat">
-            <li data-i18n="i.keyboard.1">Outlook-style or Gmail-style shortcuts.</li>
-          </ul>
-        </article>
-        <article class="cat" id="g-platforms">
-          <h3 data-i18n="grp.platforms">Platforms and updates</h3>
-          <ul class="feat">
-            <li data-i18n="i.platforms.1">Windows, Mac and Linux. Free and open source.</li>
-            <li data-i18n="i.platforms.2">Checks for updates and installs them only when you agree.</li>
-          </ul>
-        </article>
-      </div>
-
-      <div class="more">
-        <h3 data-i18n="more.h3">And much more</h3>
-        <ul>
-          <li data-i18n="m.1">Reconnect an expired sign-in without losing rules or signatures.</li>
-          <li data-i18n="m.2">Rename, edit and drag accounts into order.</li>
-          <li data-i18n="m.3">Account changes are tested before they are saved.</li>
-          <li data-i18n="m.4">Messages grouped as Today, Yesterday and This week.</li>
-          <li data-i18n="m.5">The sidebar collapses to icons.</li>
-          <li data-i18n="m.6">Very large folders stay responsive.</li>
-          <li data-i18n="m.7">You choose when a message counts as read.</li>
-          <li data-i18n="m.8">Print, or save a message as PDF.</li>
-          <li data-i18n="m.9">Save an email as a file, or open one saved on your computer.</li>
-          <li data-i18n="m.10">Different default signatures for new messages and replies.</li>
-          <li data-i18n="m.11">Trim or remove quoted text.</li>
-          <li data-i18n="m.12">Add a whole contact group to a message.</li>
-          <li data-i18n="m.13">Forwards keep their attachments.</li>
-          <li data-i18n="m.14">Flags invalid addresses, and asks before resending after an uncertain failure.</li>
-          <li data-i18n="m.15">Email links on websites open a pre-filled message. Nothing is sent automatically.</li>
-          <li data-i18n="m.16">Finds Trash, Sent and other special folders in seven languages, or lets you choose them.</li>
-          <li data-i18n="m.17">Mark a whole folder as read.</li>
-          <li data-i18n="m.18">A full right-click menu.</li>
-          <li data-i18n="m.19">Matching contacts and messages appear as you type.</li>
-          <li data-i18n="m.20">See all mail with one person from their contact card.</li>
-          <li data-i18n="m.21">Several email addresses and phone numbers per contact, plus birthdays, addresses and notes.</li>
-          <li data-i18n="m.22">A birthday countdown and recent emails on each contact.</li>
-          <li data-i18n="m.23">Optionally offers to save new people after you reply (off by default).</li>
-          <li data-i18n="m.24">Adds a new address to someone you already know.</li>
-          <li data-i18n="m.25">Export your contacts, or erase them all.</li>
-          <li data-i18n="m.26">On Windows, several new mails become one summary alert.</li>
-          <li data-i18n="m.27">Turn alert sounds on or off, and send a test alert.</li>
-          <li data-i18n="m.28">Check instantly, or every 1 to 10 minutes per account.</li>
-          <li data-i18n="m.29">Start with Windows.</li>
-          <li data-i18n="m.30">Always show images from senders you trust. Images never load in Junk.</li>
-          <li data-i18n="m.31">The quick-load list is encrypted. You can erase it or turn it off.</li>
-          <li data-i18n="m.32">Brand logos for verified senders, which you can turn off.</li>
-          <li data-i18n="m.33">The window reopens where you left it.</li>
-          <li data-i18n="m.34">Press ? to see all shortcuts.</li>
-          <li data-i18n="m.35">Shortcuts act on the whole selection.</li>
-          <li data-i18n="m.36">One click copies support details. Nothing personal is included.</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section class="news" id="whats-new" aria-labelledby="news-title">
-    <div class="wrap">
-      <p class="version"><span data-i18n="news.version">Version 1.6.0 · released 22 December 2026</span></p>
-      <h2 id="news-title" data-i18n="news.h2">What's new in version 1.6</h2>
-      <ul class="news-list">
-        <li data-i18n="news.1"><strong>Email links and saved email files open in Mindy</strong><span>Click a mailto: link and a new message opens, ready to send. Double-click a saved .eml file to read it.</span></li>
-        <li data-i18n="news.2"><strong>Ctrl+Z undoes your last move</strong><span>Undo a move, archive, junk or delete. Up to 10 actions in this session.</span></li>
-        <li data-i18n="news.3"><strong>See who really sent it</strong><span>A discreet check for verified senders, a calm warning when a sender can't be confirmed, and a warning for fake display names.</span></li>
-        <li data-i18n="news.4"><strong>Tracker count in the reader</strong><span>Each message shows how many detected trackers were blocked. Trackers stay blocked, even for trusted senders.</span></li>
-        <li data-i18n="news.5"><strong>Microsoft 365 work and school accounts</strong><span>Sign in with your work or school Microsoft account, next to personal Outlook.com and Hotmail accounts.</span></li>
-        <li data-i18n="news.6"><strong>Quick delete on hover</strong><span>A trash icon on each message row. Permanent deletes still ask first.</span></li>
-      </ul>
-      <p class="more-link"><a href="https://github.com/xmasdv/mindy/releases" data-i18n="news.more">Read the release notes</a></p>
-    </div>
-  </section>
-
-  <section class="themes" aria-labelledby="themes-title">
-    <div class="wrap">
-      <h2 id="themes-title" data-i18n="themes.h2">Your look, your colours</h2>
-      <p class="lede" data-i18n="themes.lede">The same layout in every theme, so the inbox never feels new.</p>
-      <div class="themes-row">
-        <figure class="frame"><img src="shots/inbox-reader-dark.png" width="1280" height="800" loading="lazy" alt="Mindy in the dark theme, with a dark sidebar and reader." data-i18n-alt="alt.dark"><figcaption data-i18n="theme.dark">Dark</figcaption></figure>
-        <figure class="frame"><img src="shots/inbox-reader-brisa.png" width="1280" height="800" loading="lazy" alt="Mindy in the Brisa theme: neutral surfaces with a blue selection." data-i18n-alt="alt.brisa"><figcaption>Brisa</figcaption></figure>
-        <figure class="frame"><img src="shots/inbox-reader-aire.png" width="1280" height="800" loading="lazy" alt="Mindy in the Aire theme: a soft grey background with white panels." data-i18n-alt="alt.aire"><figcaption>Aire</figcaption></figure>
-        <figure class="frame"><img src="shots/inbox-reader-cristal-light.png" width="1280" height="800" loading="lazy" alt="Mindy in the Cristal theme in light mode, with a cool blue background." data-i18n-alt="alt.cristal"><figcaption>Cristal</figcaption></figure>
-      </div>
-    </div>
-  </section>
-
-  <section class="inverse" id="privacy" aria-labelledby="privacy-title">
-    <div class="wrap">
-      <h2 id="privacy-title" data-i18n="priv.h2">Your mail stays between you and your provider</h2>
-      <p class="lede" data-i18n="priv.lede">Mindy connects straight to your mail provider. We never see your mail.</p>
-      <div class="cards">
-        <article class="card"><h3 data-i18n="priv.1.t">No Mindy server</h3><p data-i18n="priv.1.d">Mindy connects straight to your mail provider. There is no Mindy account and no Mindy cloud.</p></article>
-        <article class="card"><h3 data-i18n="priv.2.t">No ads, no tracking</h3><p data-i18n="priv.2.d">The app sends no usage data and no analytics.</p></article>
-        <article class="card"><h3 data-i18n="priv.3.t">Not saved to disk</h3><p data-i18n="priv.3.d">Full messages are kept in memory and gone when you quit. The optional quick-load list keeps headers and short previews only, encrypted.</p></article>
-        <article class="card"><h3 data-i18n="priv.4.t">Passwords in your keychain</h3><p data-i18n="priv.4.d">Passwords and sign-in tokens go to Windows Credential Manager, the macOS Keychain or your Linux keyring.</p></article>
-        <article class="card"><h3 data-i18n="priv.5.t">Remote pictures stay off</h3><p data-i18n="priv.5.d">Images from the internet wait until you allow them. Detected trackers never load.</p></article>
-      </div>
-    </div>
-  </section>
-
-
-  <section class="cta" aria-labelledby="cta-title">
+  <!-- 7. Final download -->
+  <section class="final" id="get" aria-labelledby="cta-title">
     <div class="wrap">
       <h2 id="cta-title" data-i18n="cta.h2">Ready when you are.</h2>
       <p class="lede" data-i18n="cta.lede">Free to download. Works on Windows, Mac and Linux.</p>
-      <div class="btn-row">
+      <div class="btn-row desk">
         <a class="btn primary lg dl-primary" href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe">
-          <span data-i18n="dl.win" data-os-label="win">Download for Windows</span>
-          <span data-i18n="dl.mac" data-os-label="mac" hidden>Download for Mac</span>
-          <span data-i18n="dl.linux" data-os-label="linux" hidden>Download for Linux</span>
+          <span data-i18n="dl.win" data-os-label="win">Download free for Windows</span>
+          <span data-i18n="dl.mac" data-os-label="mac" hidden>Download free for Mac</span>
+          <span data-i18n="dl.linux" data-os-label="linux" hidden>Download free for Linux</span>
         </a>
       </div>
-      <p class="dl-meta"><span data-i18n="dl.version">Version</span> <span data-version-text>1.6.0</span> · <span data-i18n="trust.short">Free. No ads. No account. Open source.</span></p>
+      <p class="dl-meta desk"><span data-i18n="dl.version">Version</span> <span data-version-text>1.6.0</span></p>
+      <p class="cta-alt"><a href="/download" data-i18n="cta.all">All downloads</a></p>
     </div>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
+    <p class="foot-brand" data-i18n="foot.text">Mindy · free and open source</p>
     <nav aria-label="Footer" data-i18n-aria-label="foot.label">
+      <a href="mailto:soporte@mindy.email" data-i18n="foot.help">Help: soporte@mindy.email</a>
       <a href="/privacy" data-i18n="foot.privacy">Privacy policy</a>
-      <a href="https://github.com/xmasdv/mindy/blob/main/docs/USER_GUIDE.md" data-i18n="foot.guide">User guide</a>
-      <a href="https://github.com/xmasdv/mindy/releases" data-i18n="foot.notes">Release notes</a>
       <a href="https://github.com/xmasdv/mindy" data-i18n="foot.source">Source code</a>
     </nav>
-    <p data-i18n="foot.text">Mindy 1.6.0 · Free and MIT licensed.</p>
   </div>
 </footer>
 <script src="download.js"></script>

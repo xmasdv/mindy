@@ -1,4 +1,4 @@
-/* Mindy website: EN/ES switch, OS-aware direct downloads, optional latest-release links.
+/* Mindy website: EN/ES switch, OS-aware direct downloads, phone share link, optional latest-release links.
    No libraries. The only network call is the GitHub API, and only if it succeeds the links are swapped.
    English is the HTML source; the Spanish dictionary below is applied on top of it. */
 (function () {
@@ -7,210 +7,101 @@
   var STORE_KEY = 'mindy-lang';
   var API = 'https://api.github.com/repos/xmasdv/mindy/releases/latest';
   var ORIGIN = 'https://github.com/xmasdv/mindy/releases/download/';
+  var SITE_URL = 'https://mindy.email/';
   var SUFFIX = { win: '_x64-setup.exe', mac: '_universal.dmg', appimage: '_amd64.AppImage', deb: '_amd64.deb' };
 
   var ES = {
     'meta.title': `Mindy: todas tus cuentas de correo en una sola ventana`,
-    'meta.desc': `Mindy es una app de correo gratuita para tu computadora. Gmail, Outlook, iCloud, Yahoo y tu correo de trabajo en una sola ventana. Tu correo va directo a tu proveedor, sin ningún servidor de Mindy en medio.`,
+    'meta.desc': `Mindy es una app de correo gratuita y de código abierto para tu computadora. Gmail, Outlook, iCloud, Yahoo y tu correo de trabajo en una sola ventana, sin anuncios.`,
     'skip': `Ir al contenido`,
     'nav.label': `Secciones de la página`,
-    'nav.features': `Funciones`,
-    'nav.new': `Novedades`,
+    'nav.works': `Tu correo`,
     'nav.privacy': `Privacidad`,
+    'nav.faq': `Preguntas`,
     'nav.download': `Descargar`,
     'lang.label': `Idioma`,
-    'hero.h1': `Todas tus cuentas de correo, en una sola ventana.`,
-    'hero.lede': `Mindy es una app de correo gratuita para tu computadora. Gmail, Outlook, iCloud, Yahoo y tu correo de trabajo, lado a lado. Tu correo va directo a tu proveedor, sin ningún servidor de Mindy en medio.`,
-    'dl.win': `Descargar para Windows`,
-    'dl.mac': `Descargar para Mac`,
-    'dl.linux': `Descargar para Linux`,
+    'hero.h1': `Todos tus correos. Una sola app.`,
+    'hero.lede': `Gmail, Outlook, iCloud, Yahoo y el correo de tu negocio, juntos en tu computadora. Gratis y sin anuncios.`,
+    'dl.win': `Descargar gratis para Windows`,
+    'dl.mac': `Descargar gratis para Mac`,
+    'dl.linux': `Descargar gratis para Linux`,
+    'reassure': `Tus correos siguen en tu cuenta de siempre. Si lo desinstalas, no pierdes nada.`,
     'dl.version': `Versión`,
-    'trust': `Gratis. Sin anuncios. Sin cuenta. Código abierto. Se actualiza sola.`,
-    'trust.short': `Gratis. Sin anuncios. Sin cuenta. Código abierto.`,
-    'dl.others': `Otros sistemas`,
-    'alt.hero': `La ventana principal de Mindy: la barra lateral muestra Todas las bandejas y dos cuentas con sus carpetas. La lista de mensajes del centro muestra correos de ambas cuentas, y el lector de la derecha muestra un mensaje abierto con las imágenes remotas bloqueadas.`,
+    'dl.others': `Otros sistemas:`,
     'cap.hero': `Datos de ejemplo.`,
-    'strip.1': `Una bandeja para cada cuenta`,
-    'strip.2': `Busca en todas las cuentas a la vez`,
-    'strip.3': `Rastreadores detectados, bloqueados`,
-    'strip.4': `Ctrl+Z para deshacer`,
-    'strip.5': `Inglés y español`,
-    'reply.h2': `Responde justo donde lees.`,
-    'reply.lede': `Responde debajo del mensaje que estás leyendo, o ábrelo en su propia ventana. Tienes cinco segundos para cancelar un envío después de pulsar Enviar.`,
-    'alt.reply': `La respuesta en línea de Mindy: el editor de respuesta aparece en el panel de lectura, encima del mensaje original, con el remitente y el asunto.`,
-    'look.h2': `Hazlo tuyo.`,
-    'look.lede': `Elige Claro, Oscuro, Sistema, Brisa, Aire o Cristal. Escoge una lista de mensajes espaciosa o compacta, y pon el panel de lectura a la derecha, abajo o fuera de la vista.`,
-    'alt.settings': `Ajustes abierto en Apariencia, con las opciones de tema Sistema, Claro, Oscuro, Brisa, Aire y Cristal, además de la densidad de la lista de mensajes y la posición del panel de lectura.`,
-    'hl.h2': `Lo más destacado`,
-    'hl.conv.t': `Conversaciones completas`,
-    'hl.conv.d': `Sigue un intercambio completo como una sola conversación. Es opcional, así que puedes mantener la lista clásica.`,
-    'hl.undo.t': `Corrige tus errores`,
-    'hl.undo.d': `Ctrl+Z deshace en esta sesión un movimiento, un archivado, un envío a correo no deseado o una eliminación. Deshacer envío te da cinco segundos.`,
-    'hl.search.t': `Busca en todas las cuentas a la vez`,
-    'hl.search.d': `Una sola búsqueda abarca todas tus cuentas. Afínala por remitente, fecha, no leídos o adjuntos.`,
-    'hl.contacts.t': `Una libreta de direcciones privada`,
-    'hl.contacts.d': `Cifrada en tu computadora y nunca se sube. Haz clic en un nombre para escribir, llamar o iniciar una videollamada.`,
-    'hl.notify.t': `Avisos con los que puedes actuar`,
-    'hl.notify.d': `En Windows, responde, marca o elimina directamente desde el aviso de correo nuevo.`,
-    'hl.security.t': `Rastreadores ocultos bloqueados`,
-    'hl.security.d': `Las imágenes remotas esperan tu permiso. Los rastreadores detectados siguen bloqueados, incluso si muestras las imágenes.`,
-    'why.h2': `Por qué cambiarte a Mindy`,
-    'why.1': `Tu correo va directo a tu proveedor. No hay ningún servidor de Mindy en medio.`,
-    'why.2': `Los mensajes completos no se guardan en disco. La lista de carga rápida opcional está cifrada, y puedes borrarla.`,
-    'why.3': `El bloqueo de rastreadores, la verificación de remitentes y las advertencias de enlaces vienen integrados.`,
-    'why.4': `Distintos proveedores comparten una bandeja y una búsqueda. Arrastra correos entre cuentas.`,
-    'why.5': `Los errores se pueden deshacer: deshacer envío, deshacer movimientos y una confirmación antes de cualquier eliminación definitiva.`,
-    'why.6': `Una libreta de direcciones privada que abre llamadas, videollamadas y WhatsApp con un clic.`,
-    'why.7': `Los atajos al estilo Outlook y al estilo Gmail facilitan el cambio.`,
-    'why.8': `El código es público, y las actualizaciones se instalan solo cuando tú lo aceptas.`,
-    'features.h2': `Todo lo que hace Mindy`,
-    'features.lede': `Agrupado por lo que haces con el correo. Cada función está en Mindy 1.6.`,
-    'jump.label': `Grupos de funciones`,
-    'jump.1': `Cuentas`,
-    'jump.2': `Bandeja`,
-    'jump.3': `Lectura`,
-    'jump.4': `Redacción`,
-    'jump.5': `Organización`,
-    'jump.6': `Búsqueda`,
-    'jump.7': `Contactos`,
-    'jump.8': `Avisos`,
-    'jump.9': `Seguridad`,
-    'jump.10': `Apariencia`,
-    'jump.11': `Teclado`,
-    'jump.12': `Plataformas`,
-    'grp.accounts': `Cuentas e inicio de sesión`,
-    'grp.inbox': `Bandeja y navegación`,
-    'grp.reading': `Lectura`,
-    'grp.writing': `Redacción y envío`,
-    'grp.organizing': `Organización`,
-    'grp.search': `Búsqueda`,
-    'grp.contacts': `Contactos`,
-    'grp.notify': `Avisos y bandeja del sistema`,
-    'grp.security': `Seguridad y privacidad`,
-    'grp.appearance': `Apariencia y comodidad`,
-    'grp.keyboard': `Teclado`,
-    'grp.platforms': `Plataformas y actualizaciones`,
-    'i.accounts.1': `Correo de trabajo y de la escuela con Microsoft 365.`,
-    'i.accounts.2': `Inicia sesión en la página de Google o de Microsoft. Mindy nunca ve esa contraseña.`,
-    'i.accounts.3': `Escribe tu dirección y Mindy encuentra la configuración por ti.`,
-    'i.accounts.4': `Pasos claros cuando un proveedor pide una contraseña de aplicación.`,
-    'i.inbox.1': `Todo tu correo no leído y destacado, de todas tus bandejas.`,
-    'i.inbox.2': `Filtros rápidos para no leídos, destacados y correos con adjuntos.`,
-    'i.inbox.3': `Las listas aparecen de inmediato y luego se actualizan.`,
-    'i.inbox.4': `Una cuenta lenta no retrasa a las demás.`,
-    'i.reading.1': `Haz doble clic en un mensaje para abrirlo en su propia ventana.`,
-    'i.reading.2': `Los correos se adaptan al modo oscuro. Los colores originales están a un clic.`,
-    'i.reading.3': `Amplía el texto del mensaje del 50 % al 300 %.`,
-    'i.reading.4': `Los boletines conservan su diseño.`,
-    'i.reading.5': `Abre o guarda los adjuntos.`,
-    'i.writing.1': `Redacta varios correos a la vez, cada uno en su propia ventana.`,
-    'i.writing.2': `Los borradores se guardan solos en tu cuenta.`,
-    'i.writing.3': `Negrita, listas, enlaces y citas.`,
-    'i.writing.4': `Pega capturas de pantalla y cambia su tamaño, o arrastra archivos para adjuntarlos (25 MB en total).`,
-    'i.writing.5': `Varias firmas con imágenes, y una predeterminada para cada cuenta.`,
-    'i.writing.6': `Envía desde tus otras direcciones, si tu proveedor lo permite.`,
-    'i.writing.7': `Sugiere personas mientras escribes, empezando por aquellas a las que más escribes.`,
-    'i.organizing.1': `Crea una regla haciendo clic derecho en un mensaje, y aplícala a correos que ya tienes.`,
-    'i.organizing.2': `Arrastra mensajes a cualquier carpeta, incluso una de otra cuenta.`,
-    'i.organizing.3': `Actúa sobre muchos mensajes a la vez.`,
-    'i.organizing.4': `Archiva, destaca, marca como spam o rescata correos buenos del Correo no deseado.`,
-    'i.organizing.5': `Destaca o elimina un mensaje pasando el cursor sobre su fila.`,
-    'i.organizing.6': `Crea, renombra, mueve, vacía y elimina carpetas.`,
-    'i.organizing.7': `Siempre pide confirmación antes de una eliminación definitiva.`,
-    'i.search.1': `Filtra por remitente, fecha, no leídos o adjuntos.`,
-    'i.search.2': `Busca solo en tus bandejas, o en todas las carpetas.`,
-    'i.contacts.1': `Haz clic en un nombre para escribir, llamar, iniciar una videollamada de Teams o Meet, o abrir WhatsApp.`,
-    'i.contacts.2': `Importa contactos de Google, Outlook o un archivo de contactos, con vista previa y manejo de duplicados.`,
-    'i.contacts.3': `Favoritos, personas frecuentes, grupos y fotos.`,
-    'i.contacts.4': `Los nombres guardados aparecen en todo tu correo.`,
-    'i.notify.1': `Avisos de correo nuevo con remitente, asunto y vista previa.`,
-    'i.notify.2': `Sigue atento al correo aunque cierres la ventana.`,
-    'i.notify.3': `Contador de no leídos en la barra de tareas de Windows o en el Dock de Mac (no en Linux).`,
-    'i.security.1': `Las imágenes remotas siguen bloqueadas hasta que las permitas.`,
-    'i.security.2': `Avisa cuando un enlace lleva a un sitio distinto del que dice.`,
-    'i.security.3': `Bloquea la apertura de adjuntos peligrosos.`,
-    'i.security.4': `En Windows, los adjuntos pasan una revisión de seguridad del sistema.`,
-    'i.security.5': `Las contraseñas se guardan en la bóveda segura de tu sistema.`,
-    'i.appearance.1': `Lista de mensajes espaciosa o compacta.`,
-    'i.appearance.2': `Panel de lectura a la derecha, abajo u oculto.`,
-    'i.appearance.3': `Inglés y español de Latinoamérica, con cambio instantáneo.`,
-    'i.appearance.4': `El aspecto translúcido de Cristal funciona solo en Windows 11.`,
-    'i.keyboard.1': `Atajos al estilo Outlook o al estilo Gmail.`,
-    'i.platforms.1': `Windows, Mac y Linux. Gratis y de código abierto.`,
-    'i.platforms.2': `Busca actualizaciones e instálalas solo cuando tú lo aceptes.`,
-    'more.h3': `Y mucho más`,
-    'm.1': `Reconecta un inicio de sesión vencido sin perder reglas ni firmas.`,
-    'm.2': `Renombra, edita y arrastra cuentas para ordenarlas.`,
-    'm.3': `Los cambios en una cuenta se prueban antes de guardarse.`,
-    'm.4': `Mensajes agrupados en Hoy, Ayer y Esta semana.`,
-    'm.5': `La barra lateral se contrae a iconos.`,
-    'm.6': `Las carpetas muy grandes siguen siendo rápidas.`,
-    'm.7': `Tú decides cuándo un mensaje cuenta como leído.`,
-    'm.8': `Imprime o guarda un mensaje como PDF.`,
-    'm.9': `Guarda un correo como archivo, o abre uno guardado en tu computadora.`,
-    'm.10': `Firmas predeterminadas distintas para mensajes nuevos y respuestas.`,
-    'm.11': `Recorta o quita el texto citado.`,
-    'm.12': `Agrega un grupo de contactos completo a un mensaje.`,
-    'm.13': `Los reenvíos conservan sus adjuntos.`,
-    'm.14': `Marca direcciones no válidas, y pregunta antes de reenviar tras un error incierto.`,
-    'm.15': `Los enlaces de correo en sitios web abren un mensaje listo para enviar. Nunca se envía nada solo.`,
-    'm.16': `Reconoce Papelera, Enviados y otras carpetas especiales en siete idiomas, o te deja elegirlas.`,
-    'm.17': `Marca como leída una carpeta completa.`,
-    'm.18': `Un menú completo al hacer clic derecho.`,
-    'm.19': `Los contactos y mensajes que coinciden aparecen mientras escribes.`,
-    'm.20': `Ve todo el correo con una persona desde su tarjeta de contacto.`,
-    'm.21': `Varios correos y teléfonos por contacto, además de cumpleaños, direcciones y notas.`,
-    'm.22': `Cuenta regresiva de cumpleaños y correos recientes en cada contacto.`,
-    'm.23': `Puede ofrecer guardar a personas nuevas después de responderles (desactivado por defecto).`,
-    'm.24': `Agrega una dirección nueva a alguien que ya conoces.`,
-    'm.25': `Exporta tus contactos o bórralos todos.`,
-    'm.26': `En Windows, varios correos nuevos se convierten en un solo aviso resumen.`,
-    'm.27': `Activa o desactiva los sonidos de aviso, y envía un aviso de prueba.`,
-    'm.28': `Revisa al instante, o cada 1 a 10 minutos por cuenta.`,
-    'm.29': `Inicia con Windows.`,
-    'm.30': `Muestra siempre las imágenes de remitentes de confianza. Las imágenes nunca se cargan en Correo no deseado.`,
-    'm.31': `La lista de carga rápida está cifrada. Puedes borrarla o desactivarla.`,
-    'm.32': `Logotipos de marca para remitentes verificados, que puedes desactivar.`,
-    'm.33': `La ventana se abre donde la dejaste.`,
-    'm.34': `Pulsa ? para ver todos los atajos.`,
-    'm.35': `Los atajos actúan sobre toda la selección.`,
-    'm.36': `Un clic copia los datos de soporte. No incluye nada personal.`,
-    'news.version': `Versión 1.6.0 · publicada el 22 de diciembre de 2026`,
-    'news.h2': `Novedades de la versión 1.6`,
-    'news.1': `<strong>Los enlaces de correo y los archivos guardados se abren en Mindy</strong><span>Haz clic en un enlace mailto: y se abre un mensaje nuevo, listo para enviar. Haz doble clic en un archivo .eml guardado para leerlo.</span>`,
-    'news.2': `<strong>Ctrl+Z deshace tu último movimiento</strong><span>Deshace un movimiento, archivado, envío a correo no deseado o eliminación. Hasta 10 acciones en esta sesión.</span>`,
-    'news.3': `<strong>Mira quién te escribió de verdad</strong><span>Una verificación discreta para remitentes confirmados, una advertencia tranquila cuando no se puede confirmar un remitente, y una alerta para nombres falsos.</span>`,
-    'news.4': `<strong>Contador de rastreadores en el lector</strong><span>Cada mensaje muestra cuántos rastreadores detectados se bloquearon. Los rastreadores siguen bloqueados, incluso para remitentes de confianza.</span>`,
-    'news.5': `<strong>Cuentas de trabajo y escuela de Microsoft 365</strong><span>Inicia sesión con tu cuenta Microsoft de trabajo o escuela, junto a tus cuentas personales de Outlook.com y Hotmail.</span>`,
-    'news.6': `<strong>Eliminación rápida al pasar el cursor</strong><span>Un icono de papelera en cada fila de mensaje. Las eliminaciones definitivas siguen pidiendo confirmación.</span>`,
-    'news.more': `Lee las notas de la versión`,
-    'themes.h2': `Tu estilo, tus colores`,
-    'themes.lede': `El mismo diseño en todos los temas, así la bandeja nunca se siente nueva.`,
-    'alt.dark': `Mindy en tema oscuro, con barra lateral y lector oscuros.`,
-    'alt.brisa': `Mindy en el tema Brisa: superficies neutras con una selección azul.`,
-    'alt.aire': `Mindy en el tema Aire: un fondo gris suave con paneles blancos.`,
-    'alt.cristal': `Mindy en el tema Cristal en modo claro, con un fondo azul frío.`,
-    'theme.dark': `Oscuro`,
-    'priv.h2': `Tu correo se queda entre tú y tu proveedor`,
-    'priv.lede': `Mindy se conecta directamente con tu proveedor de correo. Nosotros nunca vemos tu correo.`,
-    'priv.1.t': `Sin servidor de Mindy`,
-    'priv.1.d': `Mindy se conecta directamente con tu proveedor de correo. No hay cuenta de Mindy ni nube de Mindy.`,
-    'priv.2.t': `Sin anuncios ni rastreo`,
-    'priv.2.d': `La app no envía datos de uso ni analítica.`,
-    'priv.3.t': `No se guarda en disco`,
-    'priv.3.d': `Los mensajes completos viven en memoria y desaparecen al cerrar. La lista de carga rápida opcional solo guarda encabezados y vistas previas cortas, cifrados.`,
-    'priv.4.t': `Contraseñas en tu llavero`,
-    'priv.4.d': `Las contraseñas y los tokens de inicio de sesión van al Administrador de credenciales de Windows, al Llavero de macOS o al llavero de Linux.`,
-    'priv.5.t': `Las imágenes remotas siguen apagadas`,
-    'priv.5.d': `Las imágenes de internet esperan hasta que las permitas. Los rastreadores detectados nunca se cargan.`,
+    'alt.hero': `La ventana principal de Mindy: la barra lateral muestra Todas las bandejas y dos cuentas, la lista de mensajes muestra correos de ambas, y el lector de la derecha muestra un mensaje abierto con sus imágenes bloqueadas.`,
+    'phone.note': `Mindy es para tu computadora (Windows, Mac y Linux). Todavía no hay app para celular.`,
+    'share.btn': `Compartir el link`,
+    'share.ok': `Link copiado`,
+    'share.fail': `Copia esta dirección:`,
+    'works.h2': `Funciona con el correo que ya usas`,
+    'works.lede': `Cuentas personales y de trabajo, lado a lado.`,
+    'prov.work': `Microsoft 365 para el trabajo`,
+    'prov.domain': `El correo de tu propio dominio o hosting`,
+    'every.h2': `Todo en un solo lugar`,
+    'every.lede': `Todas tus bandejas juntas. Busca en todas tus cuentas a la vez y recibe un aviso cuando llegue correo nuevo.`,
+    'alt.search': `Mindy buscando en todas las cuentas a la vez: 14 resultados para «planning» de todas las cuentas en una sola lista.`,
+    'priv.h2': `Nadie lee tu correo. Ni siquiera nosotros.`,
+    'priv.lede': `Sin anuncios ni rastreo. Mindy bloquea las imágenes hasta que tú las permitas, siempre bloquea los rastreadores detectados, y tu correo viaja directo entre tu computadora y tu proveedor de correo.`,
+    'priv.link': `Lee la política de privacidad`,
+    'mist.h2': `Te protege de los errores`,
+    'mist.1': `<strong>Deshacer envío.</strong> Cancela un correo durante 5 segundos después de pulsar Enviar.`,
+    'mist.2': `<strong>Deshacer un movimiento o una eliminación.</strong> Pulsa {undo} para recuperarlo.`,
+    'mist.3': `<strong>Avisos.</strong> Mindy te avisa de remitentes falsos y enlaces sospechosos.`,
+    'alt.reply': `La caja de respuesta de Mindy abierta debajo del mensaje que lees, encima del mensaje original.`,
+    'faq.h2': `Preguntas`,
+    'q.free': `¿Es gratis? ¿Por qué?`,
+    'a.free': `Sí, y lo va a seguir siendo. Mindy es un proyecto de código abierto, hecho para aportar a la comunidad open source. Sin anuncios, y no vive de tus datos.`,
+    'q.email': `¿Funciona con mi correo?`,
+    'a.email': `Sí: Gmail, Outlook y Hotmail, Microsoft 365 para el trabajo, iCloud, Yahoo y cualquier correo de tu propio dominio o hosting.`,
+    'q.uninstall': `¿Pierdo algo si lo desinstalo?`,
+    'a.uninstall': `No. Tu correo sigue en tu cuenta. Mindy solo lo muestra.`,
+    'q.offline': `¿Funciona sin internet?`,
+    'a.offline': `Necesita conexión para leer el correo. Las listas aparecen al instante y luego se actualizan.`,
+    'q.phone': `¿Hay app para celular?`,
+    'a.phone': `Todavía no. Mindy funciona en Windows, Mac y Linux.`,
+    'q.calendar': `¿Tiene calendario?`,
+    'a.calendar': `Todavía no, llega muy pronto.`,
+    'q.safe': `¿Es realmente seguro?`,
+    'a.safe': `El <a href="https://github.com/xmasdv/mindy">código es público en GitHub</a>, así que cualquiera puede revisarlo. Las contraseñas se guardan en el almacén seguro de tu computadora, y tu correo va directo entre tu computadora y tu proveedor, nunca pasa por Mindy.`,
+    'oss.line': `Gratis y de código abierto · <a href="https://github.com/xmasdv/mindy">Ver el código en GitHub</a>`,
+    'dl.all': `Todas las descargas`,
+    'cta.all': `Todas las descargas`,
     'cta.h2': `Listo cuando tú lo estés.`,
     'cta.lede': `Descarga gratis. Funciona en Windows, Mac y Linux.`,
     'foot.label': `Pie de página`,
+    'foot.text': `Mindy · gratis y de código abierto`,
+    'foot.help': `Ayuda: soporte@mindy.email`,
     'foot.privacy': `Política de privacidad`,
-    'foot.guide': `Guía de usuario`,
-    'foot.notes': `Notas de la versión`,
     'foot.source': `Código fuente`,
-    'foot.text': `Mindy 1.6.0 · Gratis y con licencia MIT.`,
+    'dlp.title': `Descargar Mindy`,
+    'dlp.desc': `Descarga Mindy para Windows, Mac o Linux. Gratis y de código abierto.`,
+    'dlp.h1': `Descargar Mindy`,
+    'dlp.lede': `Gratis y de código abierto. Versión <span data-version-text>1.6.0</span>.`,
+    'dlp.cards': `Descargas`,
+    'dlp.yours': `Tu sistema`,
+    'card.win.req': `Windows 10 u 11, de 64 bits.`,
+    'card.win.file': `Instalador (.exe)`,
+    'card.win.btn': `Descargar para Windows`,
+    'card.win.note': `El instalador agrega Microsoft WebView2 si tu PC no lo tiene, algo común en Windows 10.`,
+    'card.mac.req': `Macs con Apple Silicon e Intel: una sola descarga para ambas.`,
+    'card.mac.file': `Imagen de disco (.dmg)`,
+    'card.mac.btn': `Descargar para Mac`,
+    'card.mac.note': `Abre el archivo y arrastra Mindy a Aplicaciones.`,
+    'card.lin.req': `PCs de 64 bits (x86_64).`,
+    'card.lin.appimage': `AppImage (cualquier distribución)`,
+    'card.lin.deb': `.deb (Ubuntu, Debian)`,
+    'card.lin.note': `Necesita WebKitGTK 4.1 y un servicio de llavero como GNOME Keyring o KWallet. El AppImage también necesita FUSE 2 (libfuse2).`,
+    'whats.h2': `Novedades de la versión 1.6`,
+    'whats.1': `Haz clic en una dirección de correo en una página web y Mindy abre un mensaje nuevo. Los correos guardados en tu computadora también se abren en Mindy.`,
+    'whats.2': `{undo} deshace tu último movimiento, archivado, envío a correo no deseado o eliminación en esta sesión.`,
+    'whats.3': `Mira quién te escribió de verdad: una verificación de remitentes confirmados y una advertencia para nombres falsos.`,
+    'whats.4': `Las cuentas de trabajo y escuela de Microsoft 365 se pueden agregar junto a tus cuentas personales de Outlook.com y Hotmail.`,
+    'whats.all': `Todos los cambios`,
+    'os.h2': `Código abierto`,
+    'os.text': `El código de Mindy es público. Cualquiera puede leerlo, revisarlo y mejorarlo.`,
+    'os.btn': `Ver el código en GitHub`,
+    'os.versions': `Todas las versiones`,
     'pp.title': `Mindy — Política de privacidad`,
     'pp.nav.home': `Inicio`,
     'pp.nav.download': `Descargar`,
@@ -271,8 +162,7 @@
     'pp.chg.h2': `Cambios en esta política`,
     'pp.chg': `Los cambios se publican en esta página y en el repositorio público del proyecto, donde cada cambio queda registrado. Si Mindy empieza algún día a manejar datos de una forma nueva, esta página se actualizará antes de publicar esa versión.`,
     'pp.contact.h2': `Contacto`,
-    'pp.contact': `Preguntas sobre privacidad: <a href="https://github.com/xmasdv/mindy/issues">abre un issue</a> en GitHub. Problemas de seguridad: sigue <a href="https://github.com/xmasdv/mindy/blob/main/SECURITY.md">SECURITY.md</a>.`,
-    'pp.foot': `Mindy — código abierto con licencia MIT.`
+    'pp.contact': `Preguntas sobre privacidad: <a href="https://github.com/xmasdv/mindy/issues">abre un issue</a> en GitHub. Problemas de seguridad: sigue <a href="https://github.com/xmasdv/mindy/blob/main/SECURITY.md">SECURITY.md</a>.`
   };
 
   var root = document.documentElement;
@@ -296,6 +186,37 @@
     return lang === 'es' && ES[key] != null ? ES[key] : fallback;
   }
 
+  /* OS helpers (defined first: translate() uses them) */
+  function detectOs() {
+    var ua = navigator.userAgent || '';
+    // Phones and tablets get the share link instead of an installer (Mindy has no phone app).
+    if (/Android|iPhone|iPad|iPod/i.test(ua)) return 'phone';
+    // iPadOS 13+ reports a Mac user agent with touch points.
+    if (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return 'phone';
+    var p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+    if (/Mac/i.test(p) || /Macintosh/.test(ua)) return 'mac';
+    if (/Linux|X11/i.test(p) || /Linux|X11/.test(ua)) return 'linux';
+    return 'win';
+  }
+  function isPhone() { return detectOs() === 'phone'; }
+
+  // The undo shortcut shown in the text: ⌘Z on Mac, Ctrl+Z elsewhere.
+  function fill(str) {
+    var key = detectOs() === 'mac' ? '⌘Z' : 'Ctrl+Z';
+    return str.replace(/\{undo\}/g, '<kbd>' + key + '</kbd>');
+  }
+
+  // Screenshots: the language decides which set of images to load (light/dark still come from the media query).
+  function showShots(lang) {
+    [].forEach.call(document.querySelectorAll('[data-shot]'), function (pic) {
+      var base = 'shots/' + pic.getAttribute('data-shot') + '-' + lang + '-';
+      var img = pic.querySelector('img');
+      var src = pic.querySelector('source');
+      if (img) img.setAttribute('src', base + 'light.png');
+      if (src) src.setAttribute('srcset', base + 'dark.png');
+    });
+  }
+
   function setVersion() {
     var v = body.getAttribute('data-version');
     [].forEach.call(document.querySelectorAll('[data-version-text]'), function (el) {
@@ -311,17 +232,18 @@
 
   function translate(lang) {
     root.setAttribute('lang', lang);
-    textEls.forEach(function (t) { t.el.innerHTML = text(t.key, lang, t.en); });
+    textEls.forEach(function (t) { t.el.innerHTML = fill(text(t.key, lang, t.en)); });
     attrEls.forEach(function (t) { t.el.setAttribute(t.attr, text(t.key, lang, t.en)); });
     setVersion();
     markButtons(lang);
+    showShots(lang);
   }
 
   function storedLang() {
-    try { return localStorage.getItem(STORE_KEY); } catch (e) { return null; }
+    try { return localStorage.getItem(STORE_KEY); } catch { return null; }
   }
   function saveLang(lang) {
-    try { localStorage.setItem(STORE_KEY, lang); } catch (e) { /* private mode: keep going */ }
+    try { localStorage.setItem(STORE_KEY, lang); } catch { /* private mode: keep going */ }
   }
   function initialLang() {
     var s = storedLang();
@@ -334,15 +256,6 @@
 
   /* Downloads */
   var current = 'win';
-
-  function detectOs() {
-    var ua = navigator.userAgent || '';
-    if (/Android|iPhone|iPad|iPod/i.test(ua)) return 'win';
-    var p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
-    if (/Mac/i.test(p) || /Macintosh/.test(ua)) return 'mac';
-    if (/Linux|X11/i.test(p) || /Linux|X11/.test(ua)) return 'linux';
-    return 'win';
-  }
 
   function assetFor(os) { return os === 'linux' ? 'appimage' : os; }
 
@@ -357,11 +270,12 @@
     [].forEach.call(document.querySelectorAll('[data-os-label]'), function (el) {
       el.hidden = el.getAttribute('data-os-label') !== os;
     });
-    [].forEach.call(document.querySelectorAll('[data-os-note]'), function (el) {
-      el.hidden = el.getAttribute('data-os-note') !== os;
-    });
     [].forEach.call(document.querySelectorAll('[data-other]'), function (el) {
       el.hidden = el.getAttribute('data-other') === asset;
+    });
+    // The visitor's system goes first and is highlighted on the downloads page.
+    [].forEach.call(document.querySelectorAll('[data-card]'), function (el) {
+      el.classList.toggle('is-current', el.getAttribute('data-card') === os);
     });
     var href = hrefFor(asset);
     if (href) {
@@ -374,6 +288,7 @@
     var version = String((rel && rel.tag_name) || '').replace(/^v/, '');
     if (!/^\d+\.\d+\.\d+$/.test(version) || !rel || !Array.isArray(rel.assets)) return;
     var urls = {};
+    var sizes = {};
     Object.keys(SUFFIX).forEach(function (key) {
       var suffix = SUFFIX[key];
       var prefix = 'Mindy_' + version + '_';
@@ -382,12 +297,21 @@
           a.name.slice(-suffix.length) === suffix &&
           typeof a.browser_download_url === 'string' && a.browser_download_url.indexOf(ORIGIN) === 0;
       })[0];
-      if (hit) urls[key] = hit.browser_download_url;
+      if (hit) {
+        urls[key] = hit.browser_download_url;
+        sizes[key] = hit.size;
+      }
     });
     if (Object.keys(urls).length !== Object.keys(SUFFIX).length) return;
     Object.keys(urls).forEach(function (key) {
       [].forEach.call(document.querySelectorAll('a[data-asset="' + key + '"]'), function (a) {
         a.setAttribute('href', urls[key]);
+      });
+    });
+    Object.keys(sizes).forEach(function (key) {
+      if (typeof sizes[key] !== 'number') return;
+      [].forEach.call(document.querySelectorAll('[data-size-asset="' + key + '"]'), function (el) {
+        el.textContent = (sizes[key] / 1e6).toFixed(1) + ' MB';
       });
     });
     body.setAttribute('data-version', version);
@@ -408,6 +332,38 @@
       .catch(function () { /* keep the pinned links */ });
   }
 
+  /* Phones and tablets: no installer, a share link instead */
+  function setPhoneMode() {
+    root.classList.add('is-phone');
+    var share = document.getElementById('share');
+    if (!share) return;
+    var ok = document.getElementById('share-ok');
+    var fail = document.getElementById('share-fail');
+    var url = document.getElementById('share-url');
+
+    function show(which) {
+      ok.hidden = which !== 'ok';
+      fail.hidden = which !== 'fail';
+      url.hidden = which !== 'fail';
+    }
+    function copy() {
+      var clip = navigator.clipboard;
+      if (!clip || !clip.writeText) { show('fail'); return; }
+      clip.writeText(SITE_URL).then(function () { show('ok'); }, function () { show('fail'); });
+    }
+
+    share.addEventListener('click', function () {
+      if (navigator.share) {
+        navigator.share({ title: 'Mindy', url: SITE_URL }).then(function () { show(''); }, function (err) {
+          // The user closing the share sheet is not an error; any other failure falls back to copying.
+          if (!err || err.name !== 'AbortError') copy();
+        });
+        return;
+      }
+      copy();
+    });
+  }
+
   /* Init */
   translate(initialLang());
 
@@ -419,8 +375,12 @@
     });
   });
 
-  if (document.querySelector('.dl-primary')) {
-    showOs(detectOs());
-    fetchLatest();
+  if (document.querySelector('[data-asset]')) {
+    if (isPhone()) {
+      setPhoneMode();
+    } else {
+      showOs(detectOs());
+      fetchLatest();
+    }
   }
 })();
