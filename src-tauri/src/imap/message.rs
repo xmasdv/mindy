@@ -9,6 +9,7 @@ use crate::error::{AppError, AppResult, invalid, not_found};
 use crate::message_ref::MessageRef;
 use crate::model::{Address, AttachmentInfo, MessageDetail, RemoteImages};
 use crate::sanitize::{sanitize_html_with, text_to_html};
+use crate::trusted::SenderState;
 
 /// Reads the raw bytes of one message. The ref is checked through
 /// [`select_bound`] first (a writable SELECT when the read is meant to mark
@@ -165,8 +166,10 @@ pub fn parse_message(
         text,
         attachments,
         remote_images,
+        trackers_blocked: sanitized.trackers,
         seen: false,
         flagged: false,
+        sender_state: SenderState::Unknown,
     })
 }
 

@@ -46,14 +46,14 @@ An export to vCard writes a plain `.vcf` file to a place you choose; that file i
 
 | Area | Included |
 |---|---|
-| Accounts | Generic IMAP/SMTP with password (or app password); Gmail via OAuth 2.0 (PKCE) and personal Outlook.com/Hotmail/Live accounts via **Sign in with Microsoft** (OAuth 2.0 + PKCE) |
+| Accounts | Generic IMAP/SMTP with password (or app password); Gmail via OAuth 2.0 (PKCE) and personal Outlook.com/Hotmail/Live plus Microsoft 365 work and school accounts via **Sign in with Microsoft** (OAuth 2.0 + PKCE) |
 | Navigation | Folder tree per account with unread badges; collapsible sidebar (<kbd>Ctrl</kbd>+<kbd>\</kbd>, persisted across restarts); unified **All inboxes**, **Unread**, **Flagged**, and cross-account search (shown with two or more accounts) |
 | Notifications | Desktop notifications for new INBOX mail through IMAP IDLE; clicking one opens the message; switch on or off in the sidebar or Settings → Notifications |
-| Reading | Paged message list (newest first), server-side search, optional **Conversations** (off by default), standalone message windows (double-click), sanitized HTML reader with dark-mode message rendering (and per-message **Show original colours**) |
+| Reading | Paged message list (newest first), server-side search, optional **Conversations** (off by default), standalone message windows (double-click), sender authenticity indicators in the reader (verified, unverified, via, display-name spoof) with an optional Inbox list marker (Settings → Privacy and security), sanitized HTML reader with dark-mode message rendering (and per-message **Show original colours**) |
 | Writing | Rich-text composer (bold, italic, underline, links, lists, quotes) sent as HTML with a plain-text alternative; reply, forward (SMTP) |
 | Drafts | Server drafts: the composer autosaves to the account's IMAP Drafts folder and drafts resume from there |
 | Signatures | Several named HTML signatures, a default per account, a picker in the composer |
-| Triage | Flags (read, starred, answered), move, delete (to Trash; permanent when already in Trash) |
+| Triage | Flags (read, starred, answered), move, archive, junk, delete (to Trash; permanent when already in Trash), session-only Undo / `Ctrl+Z` for moves, archive, junk and Trash deletes |
 | Attachments | Save to a user-chosen path; attach files when composing (25 MB total); forwards carry the original's attachments |
 | Contacts | A local address book, encrypted and erasable: saved contact names and initials in mail lists, search results, and the reader (updating live on save); search; a card from any name with Write, Call, Video call, WhatsApp and see-all-mail actions; favorites; several emails and phones; groups; photos; import from vCard (2.1, 3.0, 4.0) and Google or Outlook CSV files with a preview; vCard 3.0 and 4.0 export (with a plain-text confirmation warning); recipient suggestions in To, Cc and Bcc; and an offer to add the people a reply went to (off by default) |
 | Productivity | Sender identities, undo send (five seconds), recipient suggestions from the address book and this session, multi-select with move, archive and junk, folder create/rename/delete, print/PDF and `.eml` export |
@@ -67,7 +67,7 @@ An export to vCard writes a plain `.vcf` file to a place you choose; that file i
 | Offline mode | Requires the network; no sync engine |
 | Local mail store | Message bodies and attachments stay on the server; search is server-side. Only the optional encrypted header index (headers only) is kept locally (see the [README](../README.md#local-header-index)) |
 | Calendar and contact sync | Calendar is not included. The address book is local only; syncing contacts with Google or Microsoft is planned, see [ROADMAP.md](ROADMAP.md) |
-| Organizational Microsoft 365 OAuth | Personal Outlook.com/Hotmail/Live OAuth is included; organizational Microsoft 365 (work/school) OAuth is planned, see [ROADMAP.md](ROADMAP.md) |
+| Shared mailboxes and delegation | Microsoft 365 work and school mailboxes are supported for direct sign-in; shared mailboxes and delegated access are out of scope |
 | AI features | Out of scope |
 
 ## Known limits

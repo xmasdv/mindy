@@ -9,6 +9,7 @@ use super::folders::{
     DeletePlan, delete_plan, ensure_source_not_contested, is_junk, list_folders_mapped,
     require_role,
 };
+use super::uidplus::{CopyUid, uid_copy_tracked, uid_move_tracked};
 use super::{Stream, uid_ranges, uid_set};
 use crate::error::{AppError, AppResult, Capability};
 use crate::message_ref::FolderRef;
@@ -89,6 +90,7 @@ impl From<MoveError> for AppError {
 /// selected through [`select_bound`] (before any COPY, STORE or MOVE), so UIDs
 /// of another generation are refused with [`AppError::StaleFolder`]. A failed
 /// EXPUNGE after a successful COPY and STORE is [`MoveError::MarkedDeleted`].
+/// Returns the server's `COPYUID` mapping when UIDPLUS reported one.
 pub async fn move_messages<S: Stream>(
     session: &mut Session<S>,
     caps: &Capabilities,
@@ -96,7 +98,7 @@ pub async fn move_messages<S: Stream>(
     uids: &[u32],
     target: &str,
     policy: MovePolicy,
-) -> Result<(), MoveError> {
+) -> Result<Option<CopyUid>, MoveError> {
     let set = uid_set(uids).map_err(MoveError::Failed)?;
     if policy == MovePolicy::NativeOnly {
         native_move_plan(caps.move_cmd).map_err(MoveError::Failed)?;
@@ -112,24 +114,22 @@ pub async fn move_messages<S: Stream>(
         .await
         .map_err(MoveError::Failed)?;
     if caps.move_cmd {
-        session
-            .uid_mv(&set, target)
+        uid_move_tracked(session, &set, target)
             .await
-            .map_err(|e| MoveError::Failed(e.into()))?;
+            .map_err(MoveError::Failed)
     } else {
-        session
-            .uid_copy(&set, target)
+        let copied = uid_copy_tracked(session, &set, target)
             .await
-            .map_err(|e| MoveError::Failed(e.into()))?;
+            .map_err(MoveError::Failed)?;
         expunge_exact(session, &bound, uids).await?;
+        Ok(copied)
     }
-    Ok(())
 }
 
 /// Moves `uids` from an already-bound writable folder to `target` without
 /// selecting the folder a second time. Checks capabilities (`MOVE` or
 /// `UIDPLUS`) before copying or expunging, and records `UIDPLUS` on `bound`
-/// when advertised.
+/// when advertised. Returns the server's `COPYUID` mapping when reported.
 pub async fn move_messages_bound<S: Stream>(
     session: &mut Session<S>,
     caps: &Capabilities,
@@ -137,7 +137,7 @@ pub async fn move_messages_bound<S: Stream>(
     uids: &[u32],
     target: &str,
     policy: MovePolicy,
-) -> Result<(), MoveError> {
+) -> Result<Option<CopyUid>, MoveError> {
     let set = uid_set(uids).map_err(MoveError::Failed)?;
     if policy == MovePolicy::NativeOnly {
         native_move_plan(caps.move_cmd).map_err(MoveError::Failed)?;
@@ -151,18 +151,16 @@ pub async fn move_messages_bound<S: Stream>(
         bound.mark_uidplus();
     }
     if caps.move_cmd {
-        session
-            .uid_mv(&set, target)
+        uid_move_tracked(session, &set, target)
             .await
-            .map_err(|e| MoveError::Failed(e.into()))?;
+            .map_err(MoveError::Failed)
     } else {
-        session
-            .uid_copy(&set, target)
+        let copied = uid_copy_tracked(session, &set, target)
             .await
-            .map_err(|e| MoveError::Failed(e.into()))?;
+            .map_err(MoveError::Failed)?;
         expunge_exact(session, bound, uids).await?;
+        Ok(copied)
     }
-    Ok(())
 }
 
 /// THE removal of messages by UID, used by every delete, empty, cross-account
@@ -230,6 +228,27 @@ pub enum DeleteOutcome {
     Deleted,
 }
 
+/// IPC response for `delete_messages`: what happened and, when moved to Trash
+/// with a complete `COPYUID` mapping, the session undo group id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DeleteResult {
+    pub outcome: DeleteOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub undo: Option<u32>,
+}
+
+/// Internal IMAP result of `delete_messages`: carries the Trash folder path and
+/// `COPYUID` mapping only when messages were moved to Trash (never for permanent deletes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteEffect {
+    pub outcome: DeleteOutcome,
+    pub target: Option<String>,
+    pub copy_uid: Option<CopyUid>,
+}
+
 /// Moves messages to Trash, or deletes them for good when they already are in
 /// Trash (only with UID EXPUNGE; never a mailbox-wide EXPUNGE). With no known
 /// Trash it fails with [`AppError::SpecialFolderMissing`] before touching
@@ -242,17 +261,21 @@ pub async fn delete_messages<S: Stream>(
     uids: &[u32],
     mapping: &SpecialFolders,
     allow_permanent: bool,
-) -> AppResult<DeleteOutcome> {
+) -> AppResult<DeleteEffect> {
     uid_set(uids)?;
     // A contested source is refused before anything is listed or selected.
     ensure_source_not_contested(mapping, &folder.folder)?;
     let folders = list_folders_mapped(session, caps, mapping).await?;
     match delete_plan(&folders, &folder.folder)? {
         DeletePlan::MoveTo(trash) => {
-            move_messages(session, caps, folder, uids, &trash, MovePolicy::Any)
+            let copy_uid = move_messages(session, caps, folder, uids, &trash, MovePolicy::Any)
                 .await
-                .map(|()| DeleteOutcome::Trashed)
-                .map_err(AppError::from)
+                .map_err(AppError::from)?;
+            Ok(DeleteEffect {
+                outcome: DeleteOutcome::Trashed,
+                target: Some(trash),
+                copy_uid,
+            })
         }
         DeletePlan::ExpungeInPlace => {
             // Deleting for good needs the user's explicit say-so, decided here and not in the interface.
@@ -261,8 +284,12 @@ pub async fn delete_messages<S: Stream>(
             }
             remove_exact(session, caps, folder, uids)
                 .await
-                .map(|()| DeleteOutcome::Deleted)
-                .map_err(AppError::from)
+                .map_err(AppError::from)?;
+            Ok(DeleteEffect {
+                outcome: DeleteOutcome::Deleted,
+                target: None,
+                copy_uid: None,
+            })
         }
     }
 }
@@ -338,9 +365,10 @@ pub async fn report_spam<S: Stream>(
     uids: &[u32],
     target: &str,
     spam: bool,
-) -> AppResult<()> {
+) -> AppResult<Option<CopyUid>> {
     let set = uid_set(uids)?;
     let mut bound = select_bound(session, folder, true).await?;
+    let mut copy_uid = None;
     for step in spam_plan(
         &set,
         spam,
@@ -351,13 +379,14 @@ pub async fn report_spam<S: Stream>(
                 session.run_command_and_check_ok(command).await?;
             }
             SpamStep::Move => {
-                move_messages_bound(session, caps, &mut bound, uids, target, MovePolicy::Any)
-                    .await
-                    .map_err(AppError::from)?;
+                copy_uid =
+                    move_messages_bound(session, caps, &mut bound, uids, target, MovePolicy::Any)
+                        .await
+                        .map_err(AppError::from)?;
             }
         }
     }
-    Ok(())
+    Ok(copy_uid)
 }
 
 /// The folder a spam report moves to: the resolved Junk, or INBOX for "not spam".

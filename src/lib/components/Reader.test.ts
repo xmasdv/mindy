@@ -32,6 +32,7 @@ function detailFor(uid: number, html: string, text = "Plain text body"): Message
     text,
     attachments: [],
     remoteImages: "none",
+    trackersBlocked: 0,
   } as unknown as MessageDetail;
 }
 
@@ -210,6 +211,134 @@ describe("Reader header while the body loads (S5)", () => {
     expect(container.querySelector(".avatar")?.textContent?.trim()).toBe("LM");
     expect(container.querySelector(".recipients dd")?.textContent).toContain("Lucas San Miguel <lucas@ddv.com.ar>");
     contacts.book = { contacts: [], groups: [], frequency: {} };
+    unmount();
+  });
+});
+
+describe("Reader sender authenticity badge", () => {
+  it("renders verified, unverified, via, and spoofed states and hides everything in Junk", async () => {
+    mail.accounts.items = [account];
+    mail.accounts.folders = {
+      a: [
+        { path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true },
+        { path: "Junk", name: "Junk", delimiter: "/", role: "junk", selectable: true },
+      ],
+    };
+    open(30, "<p>Body</p>");
+    mail.reader.detail = {
+      ...detailFor(30, "<p>Body</p>"),
+      senderState: { kind: "verified", domain: "example.org" },
+    };
+
+    const { container, unmount } = render(Reader);
+    expect(container.querySelector(".sender-verified")?.getAttribute("title")).toBe(
+      "Verified: example.org signed this message",
+    );
+
+    mail.reader.detail = {
+      ...detailFor(30, "<p>Body</p>"),
+      senderState: { kind: "unverified", fromDomain: "example.org" },
+    };
+    await tick();
+    expect(container.querySelector(".sender-warning")?.textContent).toContain(
+      "Mindy could not confirm this message comes from example.org",
+    );
+
+    mail.reader.detail = {
+      ...detailFor(30, "<p>Body</p>"),
+      senderState: { kind: "via", fromDomain: "example.org", viaDomain: "sendgrid.net" },
+    };
+    await tick();
+    expect(container.querySelector(".sender-via")?.textContent?.trim()).toBe("via sendgrid.net");
+
+    mail.reader.detail = {
+      ...detailFor(30, "<p>Body</p>"),
+      senderState: { kind: "spoofed", shown: "bank@bank.com", actual: "evil@x.com" },
+    };
+    await tick();
+    expect(container.querySelector(".sender-spoofed")?.textContent).toContain(
+      "The name shows bank@bank.com, but the sender is evil@x.com",
+    );
+
+    // Moving the open message into Junk suppresses the badge even if detail holds a state.
+    mail.list.current = { accountId: "a", folder: "Junk" };
+    const junkRow = live("a", "Junk", 31, 1, { seen: true, subject: "Junk mail" });
+    mail.list.messages = [junkRow];
+    mail.reader.openKey = rowKey(junkRow);
+    mail.reader.openRef = refOfRow(junkRow);
+    mail.reader.detail = {
+      ...detailFor(31, "<p>Junk</p>"),
+      folder: "Junk",
+      senderState: { kind: "spoofed", shown: "bank@bank.com", actual: "evil@x.com" },
+    };
+    await tick();
+    expect(container.querySelector(".sender-spoofed")).toBeNull();
+    expect(container.querySelector(".sender-warning")).toBeNull();
+    expect(container.querySelector(".sender-verified")).toBeNull();
+    unmount();
+  });
+});
+
+describe("Reader tracker notice (#222)", () => {
+  function openWith(overrides: Partial<MessageDetail>, folder = "INBOX", role: "inbox" | "junk" = "inbox") {
+    mail.accounts.items = [account];
+    mail.accounts.folders = {
+      a: [{ path: folder, name: folder, delimiter: "/", role, selectable: true }],
+    };
+    mail.list.current = { accountId: "a", folder };
+    const row = live("a", folder, 40, 1, { seen: true, subject: "Weekly digest" });
+    mail.list.messages = [row];
+    mail.reader.openKey = rowKey(row);
+    mail.reader.openRef = refOfRow(row);
+    mail.reader.detail = { ...detailFor(40, "<p>Body</p>"), folder, ...overrides };
+  }
+
+  it("renders no tracker note when trackersBlocked is 0", () => {
+    openWith({ remoteImages: "blocked", trackersBlocked: 0 });
+    const { container, unmount } = render(Reader);
+    expect(container.querySelector(".tracker-note")).toBeNull();
+    expect(screen.queryByText(/tracker/i)).toBeNull();
+    unmount();
+  });
+
+  it("shows the singular and plural blocked tracker notes with role=status and no button", async () => {
+    openWith({ remoteImages: "blocked", trackersBlocked: 1 });
+    const { container, unmount } = render(Reader);
+    const note = container.querySelector(".tracker-note");
+    expect(note).not.toBeNull();
+    expect(note?.getAttribute("role")).toBe("status");
+    expect(note?.textContent?.trim()).toBe("Mindy blocked 1 tracker in this message.");
+    expect(note?.querySelector("button")).toBeNull();
+
+    mail.reader.detail = { ...mail.reader.detail!, trackersBlocked: 2 };
+    await tick();
+    expect(container.querySelector(".tracker-note")?.textContent?.trim()).toBe(
+      "Mindy blocked 2 trackers in this message.",
+    );
+    unmount();
+  });
+
+  it("shows the still-blocked text when remote images are shown, including tracker-only messages", async () => {
+    openWith({ remoteImages: "shown", trackersBlocked: 1 });
+    const { container, unmount } = render(Reader);
+    expect(container.querySelector(".tracker-note")?.textContent?.trim()).toBe(
+      "Showing images. 1 tracker stays blocked.",
+    );
+
+    mail.reader.detail = { ...mail.reader.detail!, trackersBlocked: 3 };
+    await tick();
+    expect(container.querySelector(".tracker-note")?.textContent?.trim()).toBe(
+      "Showing images. 3 trackers stay blocked.",
+    );
+    unmount();
+  });
+
+  it("never claims images are shown in the Junk folder", () => {
+    openWith({ remoteImages: "shown", trackersBlocked: 2 }, "Junk", "junk");
+    const { container, unmount } = render(Reader);
+    expect(container.querySelector(".tracker-note")?.textContent?.trim()).toBe(
+      "Mindy blocked 2 trackers in this message.",
+    );
     unmount();
   });
 });

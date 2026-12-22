@@ -189,7 +189,8 @@
       if (modals.menuOpen || (onControl && activation)) return;
     }
     // Never let the WebView act on Ctrl+R (reload), Ctrl+F (find), Ctrl+N (new window), F5, …
-    if (modified || match.run) event.preventDefault();
+    // Shortcuts with preventDefault: false (Ctrl+Z inside editors) keep native browser behavior.
+    if (match.preventDefault && (modified || match.run)) event.preventDefault();
     if (!match.run) return;
 
     const cursor = mail.selection.cursorKey ?? mail.reader.openKey;
@@ -236,6 +237,9 @@
         break;
       case "delete":
         if (rows.length) void mail.requestDelete(rows);
+        break;
+      case "undoMove":
+        void mail.undoLastMove();
         break;
       case "next":
         mail.moveCursor(1);

@@ -3,7 +3,7 @@
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
-use super::{GMAIL_IMAP_HOST, MICROSOFT_IMAP_HOST, MICROSOFT_SMTP_HOST};
+use super::{GMAIL_IMAP_HOST, MICROSOFT_IMAP_HOST, MICROSOFT_SMTP_HOST, MICROSOFT_WORK_SMTP_HOST};
 use crate::cache::CacheStore;
 use crate::error::{AppError, AppResult, invalid, sign_in};
 use crate::forget::{ForgetAccount, forget_everywhere};
@@ -12,13 +12,14 @@ use crate::imap::Credential;
 use crate::language::Language;
 use crate::logging::Stage;
 use crate::model::{
-    Account, AccountUpdate, AuthMethod, NewPasswordAccount, Security, ServerConfig,
+    Account, AccountUpdate, AuthMethod, MicrosoftKind, NewPasswordAccount, Security, ServerConfig,
 };
 use crate::oauth::{self, GoogleClient, MicrosoftClient};
 use crate::rules::RuleStore;
 use crate::shell::NotificationTargets;
 use crate::signatures::SignatureStore;
 use crate::state::AppState;
+use crate::undo_move::UndoHistory;
 use crate::watch::Watchers;
 
 #[tauri::command]
@@ -163,19 +164,26 @@ pub async fn add_microsoft_account(
     watchers: State<'_, Watchers>,
     language: State<'_, Language>,
     login_hint: Option<String>,
+    kind: Option<MicrosoftKind>,
 ) -> AppResult<Account> {
+    let kind = kind.unwrap_or_default();
     let client = MicrosoftClient::from_env()?;
     let hint = login_hint
         .as_deref()
         .map(str::trim)
         .filter(|h| !h.is_empty());
     let mut cancel = state.begin_sign_in();
-    let signed_in = oauth::sign_in_microsoft(&client, hint, language.read(), &mut cancel, |url| {
-        open_consent(&app, url)
-    })
-    .await?;
+    let signed_in =
+        oauth::sign_in_microsoft(&client, hint, kind, language.read(), &mut cancel, |url| {
+            open_consent(&app, url)
+        })
+        .await?;
     ensure_not_cancelled(&cancel)?;
 
+    let (smtp_host, auth) = match kind {
+        MicrosoftKind::Personal => (MICROSOFT_SMTP_HOST, AuthMethod::MicrosoftOauth),
+        MicrosoftKind::Work => (MICROSOFT_WORK_SMTP_HOST, AuthMethod::MicrosoftWorkOauth),
+    };
     let account = Account {
         id: uuid::Uuid::new_v4().to_string(),
         display_name: signed_in
@@ -191,11 +199,11 @@ pub async fn add_microsoft_account(
             security: Security::Tls,
         },
         smtp: ServerConfig {
-            host: MICROSOFT_SMTP_HOST.into(),
+            host: smtp_host.into(),
             port: 587,
             security: Security::StartTls,
         },
-        auth: AuthMethod::MicrosoftOauth,
+        auth,
         check_minutes: None,
         special_folders: Default::default(),
         credential_version: 0,
@@ -246,11 +254,17 @@ pub async fn reauth_account(
             .await?;
             (signed.email, signed.refresh_token, signed.access)
         }
-        AuthMethod::MicrosoftOauth => {
+        AuthMethod::MicrosoftOauth | AuthMethod::MicrosoftWorkOauth => {
+            let kind = if account.auth == AuthMethod::MicrosoftWorkOauth {
+                MicrosoftKind::Work
+            } else {
+                MicrosoftKind::Personal
+            };
             let client = MicrosoftClient::from_env()?;
             let signed = oauth::sign_in_microsoft(
                 &client,
                 Some(account.email.as_str()),
+                kind,
                 locale,
                 &mut cancel,
                 open,
@@ -401,11 +415,13 @@ pub async fn remove_account(
     watchers: State<'_, Watchers>,
     targets: State<'_, NotificationTargets>,
     cache: State<'_, CacheStore>,
+    undo_history: State<'_, UndoHistory>,
     account_id: String,
 ) -> AppResult<()> {
     state.remove_account(&account_id).await?;
     watchers.stop(&account_id);
     targets.forget_account(&account_id);
+    undo_history.clear_account(&account_id);
     // Every per-account store is called once, in this order. A failure is logged
     // and the rest still run: the account is already gone, and a stale entry is harmless.
     let stores: [&dyn ForgetAccount; 3] = [&*rules, &*signatures, &*identities];

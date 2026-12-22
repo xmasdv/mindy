@@ -255,9 +255,223 @@ pub fn dmarc_pass(auth_results: &[String], from_domain: &str, authserv: Option<&
         })
 }
 
+/// Locates the first `<` outside quoted strings and RFC 5322 comments.
+fn find_angle_open(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut escaped = false;
+    for (idx, c) in text.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' if quoted || depth > 0 => escaped = true,
+            '"' if depth == 0 => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted && depth > 0 => depth -= 1,
+            '<' if !quoted && depth == 0 => return Some(idx),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Strips unescaped double quotes and unescapes backslash-escaped characters in
+/// a display name.
+fn unquote_display_name(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut escaped = false;
+    for c in text.chars() {
+        if escaped {
+            out.push(c);
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' => escaped = true,
+            '"' => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Extracts the angle-bracketed sender address of a single `From:` header even
+/// when the display name before `<addr>` contains an unquoted `@`. Multi-address
+/// or group `From:` headers return `None`.
+fn parse_single_angle_address(value: &str) -> Option<String> {
+    let bare = strip_quoted(&strip_comments(value));
+    if bare.contains([',', ';', ':']) {
+        return None;
+    }
+    let open = find_angle_open(value)?;
+    let rest = &value[open + 1..];
+    let close = rest.find('>')?;
+    let address = rest[..close].trim();
+    let (local, host) = address.rsplit_once('@')?;
+    let local = local.trim();
+    if local.is_empty()
+        || local.contains('@')
+        || local.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    registrable_domain(&host)?;
+    Some(format!("{}@{host}", local.to_ascii_lowercase()))
+}
+
+/// Detects a display-name spoof on the single `From:` header: when the display
+/// name before `<addr>` contains an email address different from the actual
+/// sender address, returns `Some((shown, actual))` (both lowercase).
+pub fn display_name_spoof(raw: &[u8]) -> Option<(String, String)> {
+    let mut from = header_values(raw, "from");
+    if from.len() != 1 {
+        return None;
+    }
+    let value = from.remove(0);
+    let actual = from_address(raw).or_else(|| parse_single_angle_address(&value))?;
+    let open = find_angle_open(&value)?;
+    let display_raw = value[..open].trim();
+    if display_raw.is_empty() {
+        return None;
+    }
+    let unquoted = unquote_display_name(display_raw);
+    let decoded = if unquoted.contains("=?") {
+        crate::imap::decode_header_value(unquoted.as_bytes())
+    } else {
+        unquoted
+    };
+    for token in decoded.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '(' | ')' | '<' | '>' | '[' | ']' | ',' | ';' | ':'
+            )
+    }) {
+        let Some((local, host)) = token.split_once('@') else {
+            continue;
+        };
+        if local.is_empty() || host.contains('@') || local.chars().any(char::is_control) {
+            continue;
+        }
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        if registrable_domain(&host).is_none() {
+            continue;
+        }
+        let shown = format!("{}@{host}", local.to_ascii_lowercase());
+        if shown != actual {
+            return Some((shown, actual));
+        }
+    }
+    None
+}
+
+/// Whether the topmost `Authentication-Results` header carries at least one
+/// `method=result` entry (empty, malformed, or `none`-only headers yield
+/// `false`, which maps to `SenderState::Unknown`).
+fn has_auth_results(results: &[String]) -> bool {
+    let Some(top) = results.first() else {
+        return false;
+    };
+    let cleaned = strip_comments(top);
+    let parts = split_semicolons(&cleaned);
+    let start = usize::from(authserv_id(top).is_some());
+    parts.iter().skip(start).any(|part| {
+        part.split_whitespace()
+            .next()
+            .and_then(|t| t.split_once('='))
+            .is_some_and(|(method, result)| {
+                !method.trim().is_empty() && !result.trim().trim_matches('"').is_empty()
+            })
+    })
+}
+
+fn clean_domain_value(value: &str) -> String {
+    value
+        .trim_matches(['"', '<', '>'])
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+}
+
+fn clean_domain_from_identity(value: &str) -> Option<String> {
+    let trimmed = value.trim_matches(['"', '<', '>']);
+    let domain = match trimmed.rsplit_once('@') {
+        Some((_, host)) => host,
+        None => trimmed,
+    };
+    let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+    (!domain.is_empty()).then_some(domain)
+}
+
+/// Returns the authenticated domain from a passing DKIM or SPF result in the
+/// topmost `Authentication-Results` header (when its authserv-id matches
+/// `authserv`) if its registrable domain differs from `from_domain`.
+/// Prefers DKIM over SPF; returns `None` when no passing method vouches for a
+/// different registrable domain.
+fn via_authenticated_domain(
+    auth_results: &[String],
+    from_domain: &str,
+    authserv: Option<&str>,
+) -> Option<String> {
+    let (from_org, expected) = (registrable_domain(from_domain)?, authserv?);
+    let expected = expected.trim().to_ascii_lowercase();
+    let top = auth_results
+        .first()
+        .filter(|h| !expected.is_empty() && authserv_id(h).as_deref() == Some(expected.as_str()))?;
+    let cleaned = strip_comments(top);
+    let mut spf_via: Option<String> = None;
+    for part in split_semicolons(&cleaned).into_iter().skip(1) {
+        let mut tokens = part.split_whitespace();
+        let Some((method, result)) = tokens.next().and_then(|t| t.split_once('=')) else {
+            continue;
+        };
+        if !result.trim().trim_matches('"').eq_ignore_ascii_case("pass") {
+            continue;
+        }
+        let method_name = method.split('/').next().unwrap_or_default().trim();
+        let props: Vec<(&str, &str)> = tokens.filter_map(|t| t.split_once('=')).collect();
+        if method_name.eq_ignore_ascii_case("dkim") {
+            let domain = props
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("header.d"))
+                .map(|(_, v)| clean_domain_value(v))
+                .or_else(|| {
+                    props
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("header.i"))
+                        .and_then(|(_, v)| clean_domain_from_identity(v))
+                });
+            if let Some(d) = domain
+                && registrable_domain(&d).is_some_and(|org| org != from_org)
+            {
+                return Some(d);
+            }
+        } else if method_name.eq_ignore_ascii_case("spf") && spf_via.is_none() {
+            let domain = props
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("smtp.mailfrom"))
+                .and_then(|(_, v)| clean_domain_from_identity(v))
+                .or_else(|| {
+                    props
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("smtp.helo"))
+                        .map(|(_, v)| clean_domain_value(v))
+                });
+            if let Some(d) = domain
+                && registrable_domain(&d).is_some_and(|org| org != from_org)
+            {
+                spf_via = Some(d);
+            }
+        }
+    }
+    spf_via
+}
+
 /// The sender state shown in the list and the reader. It is settled from the
-/// same inputs as the sender verdict. Via and Spoofed come with issue 215.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// same inputs as the sender verdict.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub enum SenderState {
@@ -268,6 +482,17 @@ pub enum SenderState {
         #[serde(rename = "fromDomain")]
         from_domain: Option<String>,
     },
+    Via {
+        #[serde(rename = "fromDomain")]
+        from_domain: String,
+        #[serde(rename = "viaDomain")]
+        via_domain: String,
+    },
+    Spoofed {
+        shown: String,
+        actual: String,
+    },
+    #[default]
     Unknown,
 }
 
@@ -280,8 +505,12 @@ pub struct SenderCheck {
     /// The one `From` address the verdict was computed for (lowercase).
     address: Option<String>,
     dmarc_pass: bool,
+    /// Authenticated domain from passing DKIM/SPF when different from `from_domain`.
+    via_domain: Option<String>,
+    /// Display-name spoof `(shown, actual)` when the `From:` display name shows another address.
+    spoof: Option<(String, String)>,
     in_junk: bool,
-    /// The raw message carries at least one `Authentication-Results` header.
+    /// The raw message carries a non-empty `Authentication-Results` header with at least one result.
     has_results: bool,
     /// The account's authserv-id is known, so results can be read at all.
     learned: bool,
@@ -302,12 +531,21 @@ impl SenderCheck {
         let dmarc_pass = from_domain
             .as_deref()
             .is_some_and(|d| dmarc_pass(&results, d, authserv));
+        let via_domain = (!dmarc_pass)
+            .then(|| {
+                from_domain
+                    .as_deref()
+                    .and_then(|d| via_authenticated_domain(&results, d, authserv))
+            })
+            .flatten();
         Self {
             from_domain,
             address,
             dmarc_pass,
+            via_domain,
+            spoof: display_name_spoof(raw),
             in_junk,
-            has_results: !results.is_empty(),
+            has_results: has_auth_results(&results),
             learned: authserv.is_some_and(|id| !id.trim().is_empty()),
             sample: authserv_sample(raw),
         }
@@ -319,6 +557,8 @@ impl SenderCheck {
             from_domain: None,
             address: None,
             dmarc_pass: false,
+            via_domain: None,
+            spoof: None,
             in_junk,
             has_results: false,
             learned: false,
@@ -343,6 +583,7 @@ impl SenderCheck {
         );
         if !same {
             self.dmarc_pass = false;
+            self.via_domain = None;
         }
         self
     }
@@ -366,21 +607,43 @@ impl SenderCheck {
         self.dmarc_pass && !self.in_junk && self.from_domain.is_some()
     }
 
-    /// The state for the list and reader. Junk, a message without
-    /// `Authentication-Results`, or an authserv-id not learned yet is `Unknown`;
-    /// otherwise `Verified` exactly when [`verified`](Self::verified) holds, and
-    /// `Unverified` for any other results.
+    /// The state for the list and reader.
+    ///
+    /// Order of precedence:
+    /// 1. Junk is always `Unknown` (never shown in Junk).
+    /// 2. Display-name spoof wins over every auth state (even `Verified`).
+    /// 3. Missing/malformed `Authentication-Results`, or an unlearned
+    ///    authserv-id, is `Unknown`.
+    /// 4. `Verified` holds if and only if [`verified`](Self::verified) holds
+    ///    (when not spoofed).
+    /// 5. Passing DKIM/SPF for another registrable domain is `Via`.
+    /// 6. Any other results are `Unverified`.
     pub fn state(&self) -> SenderState {
-        if self.in_junk || !self.has_results || !self.learned {
+        if self.in_junk {
             return SenderState::Unknown;
         }
-        match self.authenticated_domain() {
-            Some(domain) => SenderState::Verified {
+        if let Some((shown, actual)) = &self.spoof {
+            return SenderState::Spoofed {
+                shown: shown.clone(),
+                actual: actual.clone(),
+            };
+        }
+        if !self.has_results || !self.learned {
+            return SenderState::Unknown;
+        }
+        if let Some(domain) = self.authenticated_domain() {
+            return SenderState::Verified {
                 domain: domain.to_owned(),
-            },
-            None => SenderState::Unverified {
-                from_domain: self.from_domain.clone(),
-            },
+            };
+        }
+        if let (Some(from_domain), Some(via_domain)) = (&self.from_domain, &self.via_domain) {
+            return SenderState::Via {
+                from_domain: from_domain.clone(),
+                via_domain: via_domain.clone(),
+            };
+        }
+        SenderState::Unverified {
+            from_domain: self.from_domain.clone(),
         }
     }
 }
@@ -1206,5 +1469,302 @@ mod tests {
             SenderState::Unknown
         );
         assert_eq!(SenderCheck::unverified(false).state(), SenderState::Unknown);
+    }
+
+    #[test]
+    fn pass_for_from_domain_is_verified() {
+        let raw = msg(&[PASS], "Ana <ana@example.com>");
+        let check = SenderCheck::from_headers(&raw, false, Some(AUTH));
+        assert_eq!(
+            check.state(),
+            SenderState::Verified {
+                domain: "example.com".into()
+            }
+        );
+    }
+
+    #[test]
+    fn fail_is_unverified() {
+        let raw = msg(
+            &["mx.google.com; dmarc=fail header.from=example.com"],
+            "Ana <ana@example.com>",
+        );
+        let check = SenderCheck::from_headers(&raw, false, Some(AUTH));
+        assert_eq!(
+            check.state(),
+            SenderState::Unverified {
+                from_domain: Some("example.com".into())
+            }
+        );
+    }
+
+    #[test]
+    fn missing_or_malformed_header_is_unknown() {
+        for raw in [
+            msg(&[], "Ana <ana@example.com>"),
+            msg(&[""], "Ana <ana@example.com>"),
+            msg(&["garbage"], "Ana <ana@example.com>"),
+            msg(&["mx.google.com; none"], "Ana <ana@example.com>"),
+        ] {
+            let check = SenderCheck::from_headers(&raw, false, Some(AUTH));
+            assert_eq!(check.state(), SenderState::Unknown);
+        }
+    }
+
+    #[test]
+    fn foreign_authserv_topmost_is_unverified_when_learned_and_unknown_when_unlearned() {
+        let raw = msg(
+            &["evil.example.net; dmarc=pass header.from=example.com"],
+            "Ana <ana@example.com>",
+        );
+        assert_eq!(
+            SenderCheck::from_headers(&raw, false, Some(AUTH)).state(),
+            SenderState::Unverified {
+                from_domain: Some("example.com".into())
+            }
+        );
+        assert_eq!(
+            SenderCheck::from_headers(&raw, false, None).state(),
+            SenderState::Unknown
+        );
+    }
+
+    #[test]
+    fn unlearned_authserv_is_unknown_not_unverified() {
+        let raw = msg(
+            &["mx.google.com; dmarc=fail header.from=example.com"],
+            "Ana <ana@example.com>",
+        );
+        assert_eq!(
+            SenderCheck::from_headers(&raw, false, None).state(),
+            SenderState::Unknown
+        );
+        assert_eq!(
+            SenderCheck::from_headers(&raw, false, Some("")).state(),
+            SenderState::Unknown
+        );
+    }
+
+    #[test]
+    fn dkim_or_spf_for_other_domain_is_via() {
+        let dkim_d = msg(
+            &["mx.google.com; dkim=pass header.d=sendgrid.net; dmarc=none header.from=example.com"],
+            "Ana <ana@example.com>",
+        );
+        assert_eq!(
+            SenderCheck::from_headers(&dkim_d, false, Some(AUTH)).state(),
+            SenderState::Via {
+                from_domain: "example.com".into(),
+                via_domain: "sendgrid.net".into(),
+            }
+        );
+        // DKIM header.i=@other.org also resolves as Via.
+        let dkim_i = msg(
+            &["mx.google.com; dkim=pass header.i=@mailchimp.com"],
+            "Ana <ana@example.com>",
+        );
+        assert_eq!(
+            SenderCheck::from_headers(&dkim_i, false, Some(AUTH)).state(),
+            SenderState::Via {
+                from_domain: "example.com".into(),
+                via_domain: "mailchimp.com".into(),
+            }
+        );
+        // SPF fallback when no passing DKIM vouches for another domain.
+        let spf = msg(
+            &["mx.google.com; spf=pass smtp.mailfrom=bounce@mailgun.org"],
+            "Ana <ana@example.com>",
+        );
+        assert_eq!(
+            SenderCheck::from_headers(&spf, false, Some(AUTH)).state(),
+            SenderState::Via {
+                from_domain: "example.com".into(),
+                via_domain: "mailgun.org".into(),
+            }
+        );
+        // DKIM passing for the same registrable domain without dmarc=pass is Unverified, not Via or Verified.
+        let same_org = msg(
+            &["mx.google.com; dkim=pass header.d=mail.example.com"],
+            "Ana <ana@example.com>",
+        );
+        assert_eq!(
+            SenderCheck::from_headers(&same_org, false, Some(AUTH)).state(),
+            SenderState::Unverified {
+                from_domain: Some("example.com".into())
+            }
+        );
+        // Foreign authserv never yields Via.
+        let foreign = msg(
+            &["evil.example.net; dkim=pass header.d=sendgrid.net"],
+            "Ana <ana@example.com>",
+        );
+        assert_eq!(
+            SenderCheck::from_headers(&foreign, false, Some(AUTH)).state(),
+            SenderState::Unverified {
+                from_domain: Some("example.com".into())
+            }
+        );
+        // Mismatched displayed address drops Via too.
+        let mismatched = SenderCheck::from_headers(&dkim_d, false, Some(AUTH))
+            .for_displayed(Some("other@x.com"));
+        assert_eq!(
+            mismatched.state(),
+            SenderState::Unverified {
+                from_domain: Some("example.com".into())
+            }
+        );
+    }
+
+    #[test]
+    fn display_name_spoof_is_spoofed_even_when_verified() {
+        let spoofed_verified = msg(
+            &["mx.google.com; dmarc=pass header.from=evil.test"],
+            "\"bank@bank.com\" <attacker@evil.test>",
+        );
+        let check = SenderCheck::from_headers(&spoofed_verified, false, Some(AUTH));
+        assert!(check.verified());
+        assert_eq!(
+            check.state(),
+            SenderState::Spoofed {
+                shown: "bank@bank.com".into(),
+                actual: "attacker@evil.test".into(),
+            }
+        );
+        // Unquoted and RFC 2047 encoded display names are caught too.
+        let unquoted = msg(&[], "bank@bank.com <attacker@evil.test>");
+        assert_eq!(
+            display_name_spoof(&unquoted),
+            Some(("bank@bank.com".into(), "attacker@evil.test".into()))
+        );
+        let encoded = msg(&[], "=?utf-8?q?bank=40bank.com?= <attacker@evil.test>");
+        assert_eq!(
+            display_name_spoof(&encoded),
+            Some(("bank@bank.com".into(), "attacker@evil.test".into()))
+        );
+        // Matching address (any case) or non-email display name is not a spoof.
+        assert_eq!(
+            display_name_spoof(&msg(&[], "\"ANA@EXAMPLE.COM\" <ana@example.com>")),
+            None
+        );
+        assert_eq!(
+            display_name_spoof(&msg(&[], "\"Ana @ Work\" <ana@example.com>")),
+            None
+        );
+        assert_eq!(
+            display_name_spoof(&msg(&[], "\"@handle\" <ana@example.com>")),
+            None
+        );
+        // Spoof is still suppressed in Junk.
+        assert_eq!(
+            SenderCheck::from_headers(&spoofed_verified, true, Some(AUTH)).state(),
+            SenderState::Unknown
+        );
+    }
+
+    #[test]
+    fn multi_address_from_is_never_verified() {
+        let raw = msg(&[PASS], "a@example.com, b@other.test");
+        let check = SenderCheck::from_headers(&raw, false, Some(AUTH));
+        assert!(!check.verified());
+        assert_eq!(check.state(), SenderState::Unverified { from_domain: None });
+    }
+
+    #[test]
+    fn sender_state_agrees_with_verified_for_all_fixtures() {
+        let fixtures: Vec<(Vec<u8>, bool, Option<&str>)> = vec![
+            (msg(&[PASS], "Ana <ana@example.com>"), false, Some(AUTH)),
+            (msg(&[PASS], "Ana <ana@example.com>"), true, Some(AUTH)),
+            (msg(&[PASS], "Ana <ana@example.com>"), false, None),
+            (
+                msg(
+                    &["mx.google.com; dmarc=fail header.from=example.com"],
+                    "Ana <ana@example.com>",
+                ),
+                false,
+                Some(AUTH),
+            ),
+            (
+                msg(
+                    &["mx.google.com; dkim=pass header.d=sendgrid.net"],
+                    "Ana <ana@example.com>",
+                ),
+                false,
+                Some(AUTH),
+            ),
+            (msg(&[], "Ana <ana@example.com>"), false, Some(AUTH)),
+            (
+                msg(&[PASS], "a@example.com, b@other.test"),
+                false,
+                Some(AUTH),
+            ),
+            (
+                msg(
+                    &["evil.example.net; dmarc=pass header.from=example.com"],
+                    "Ana <ana@example.com>",
+                ),
+                false,
+                Some(AUTH),
+            ),
+            (
+                msg(
+                    &["mx.google.com; dmarc=pass header.from=evil.test"],
+                    "\"bank@bank.com\" <attacker@evil.test>",
+                ),
+                false,
+                Some(AUTH),
+            ),
+        ];
+        for (raw, in_junk, authserv) in fixtures {
+            let check = SenderCheck::from_headers(&raw, in_junk, authserv);
+            let state = check.state();
+            if matches!(state, SenderState::Spoofed { .. }) {
+                assert!(!in_junk);
+            } else {
+                assert_eq!(
+                    matches!(state, SenderState::Verified { .. }),
+                    check.verified(),
+                    "state {state:?} must agree with verified()={}",
+                    check.verified()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sender_state_serialises_camel_case() {
+        assert_eq!(
+            serde_json::to_value(SenderState::Verified {
+                domain: "example.com".into()
+            })
+            .unwrap(),
+            serde_json::json!({ "kind": "verified", "domain": "example.com" })
+        );
+        assert_eq!(
+            serde_json::to_value(SenderState::Unverified {
+                from_domain: Some("example.com".into())
+            })
+            .unwrap(),
+            serde_json::json!({ "kind": "unverified", "fromDomain": "example.com" })
+        );
+        assert_eq!(
+            serde_json::to_value(SenderState::Via {
+                from_domain: "example.com".into(),
+                via_domain: "sendgrid.net".into()
+            })
+            .unwrap(),
+            serde_json::json!({ "kind": "via", "fromDomain": "example.com", "viaDomain": "sendgrid.net" })
+        );
+        assert_eq!(
+            serde_json::to_value(SenderState::Spoofed {
+                shown: "bank@bank.com".into(),
+                actual: "evil@x.com".into()
+            })
+            .unwrap(),
+            serde_json::json!({ "kind": "spoofed", "shown": "bank@bank.com", "actual": "evil@x.com" })
+        );
+        assert_eq!(
+            serde_json::to_value(SenderState::Unknown).unwrap(),
+            serde_json::json!({ "kind": "unknown" })
+        );
     }
 }

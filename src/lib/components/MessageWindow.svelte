@@ -23,7 +23,9 @@
   import Menu, { type MenuItem } from "./Menu.svelte";
   import MessageFrame from "./MessageFrame.svelte";
   import SenderAvatar from "./SenderAvatar.svelte";
+  import SenderBadge from "./SenderBadge.svelte";
   import SpecialFoldersDialog from "./SpecialFoldersDialog.svelte";
+  import TrackerNote from "./TrackerNote.svelte";
 
   interface Props {
     ref?: MessageRef;
@@ -70,7 +72,8 @@
   const imagesBlocked = $derived(detail?.remoteImages === "blocked");
   const imagesOffered = $derived(!isLocalEml && canOfferImages(openRole));
   const spam = $derived(spamActions([openRole]));
-  const junkImages = $derived(!isLocalEml && openRole === "junk" && detail?.remoteImages === "shown");
+  const inJunk = $derived(!isLocalEml && openRole === "junk");
+  const junkImages = $derived(inJunk && detail?.remoteImages === "shown");
   const senderEmail = $derived(detail?.from[0]?.email ?? "");
   const showDarkMailToggle = $derived(
     theme.resolved.scheme === "dark" && theme.darkMessages && !!detail?.html.trim() && !showOriginal && !junkImages,
@@ -501,6 +504,7 @@
                 <div class="from-line">
                   <span class="from-name">{addressLabel(headFrom) || t("common.unknownSender")}</span>
                   {#if headFrom?.name}<span class="from-email">&lt;{headFrom.email}&gt;</span>{/if}
+                  <SenderBadge state={detail.senderState} {inJunk} mode="inline" />
                 </div>
                 <dl class={["recipients", showAllRecipients && "all"]}>
                   {#if detail.to.length}<dt>{t("reader.to")}</dt><dd>{people(detail.to)}</dd>{/if}
@@ -518,6 +522,7 @@
                 <time class="date num" datetime={detail.date ?? undefined}>{formatFullDate(detail.date ?? null)}</time>
               </div>
             </div>
+            <SenderBadge state={detail.senderState} {inJunk} mode="banner" />
           </div>
         {/if}
 
@@ -579,6 +584,8 @@
               {/if}
             </div>
           {/if}
+
+          <TrackerNote count={detail.trackersBlocked} imagesShown={detail.remoteImages === "shown" && !junkImages} />
 
           <div class={["body", mailUsesLightSheet && "light-sheet"]}>
             {#if detail.html.trim() && !showOriginal && !junkImages}

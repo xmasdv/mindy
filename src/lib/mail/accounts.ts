@@ -13,6 +13,7 @@ import type { ListStore, UnifiedView } from "../stores/list.svelte";
 import type { PrefsStore } from "../stores/prefs.svelte";
 import type { ReaderStore } from "../stores/reader.svelte";
 import type { UiStore } from "../stores/ui.svelte";
+import type { UndoMoveStack } from "../undo-move";
 
 /** What the accounts and folders flow reads and writes: its stores, and the flows it hands work to. */
 export interface AccountsContext {
@@ -22,6 +23,7 @@ export interface AccountsContext {
   readonly composer: ComposeStore;
   readonly prefs: PrefsStore;
   readonly ui: UiStore;
+  readonly undoMoves: UndoMoveStack;
   ensureSignatures(): Promise<void>;
   dropJunkImageDetails(accountId: string): void;
   loadList(showCached?: boolean, merge?: boolean): Promise<void>;
@@ -41,6 +43,9 @@ export async function init(s: AccountsContext) {
   void startMailEvents(s);
   void api.getNotificationsEnabled().then((enabled) => (s.prefs.notificationsEnabled = enabled), () => {});
   void api.getNotificationSound().then((enabled) => (s.prefs.notificationSound = enabled), () => {});
+  if (typeof api.getListAuthenticityMarker === "function") {
+    void api.getListAuthenticityMarker().then((enabled) => (s.prefs.listAuthenticityMarker = enabled), () => {});
+  }
   if (typeof api.getGeneralSettings === "function") {
     await api.getGeneralSettings().then((g) => { s.prefs.conversations = g.conversations; }, () => {});
   }
@@ -266,6 +271,7 @@ export async function removeAccount(s: AccountsContext, accountId: string) {
   s.reader.dropDetailsWhere((ref) => ref.accountId === accountId);
   s.composer.discardFor(accountId);
   s.prefs.discardAccount(accountId);
+  s.undoMoves.clearAccount(accountId);
   if (s.list.unified) {
     if (s.accounts.items.length >= 2) await s.selectUnified(s.list.unifiedView);
     else {

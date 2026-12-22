@@ -50,7 +50,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `commands/attachments.rs` | Save, open and export (every file goes through `attachment_safety`) |
 | `commands/rules.rs`, `commands/signatures.rs` | Rules and signatures |
 | `commands/identity.rs` | Sender identities |
-| `commands/privacy.rs` | Brand-logo switch, sender logo lookup, trusted senders |
+| `commands/privacy.rs` | Brand-logo switch, sender logo lookup, trusted senders, Inbox unverified-sender list marker setting |
 | `commands/settings.rs` | Language, notifications, taskbar badge, header index switch and erase |
 | `shell.rs` | Tray, autostart, `general.json`, notification clicks, standalone compose/message/local-`.eml` windows, and settings commands; tray Quit (`quit_app` / `cancel_quit`) |
 | `os_open.rs` | RFC 6068 `mailto:` parser, bounded in-memory `.eml` loader (`LocalEmlStore`), cold-start queue (`PendingOsOpens`), single-instance / macOS `RunEvent::Opened` routing |
@@ -86,7 +86,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `safe_http.rs` | The one HTTP fetcher (https only, size and time caps, destination vetting, pinned addresses, no redirects off the scope); used by autodiscovery, signature images and brand logos |
 | `autodiscover.rs` | Account autodiscovery: built-in providers, autoconfig XML, verified host guesses |
 | `brand_logos.rs` | Sender brand logos (BIMI and site icon) cached per organisational domain in an encrypted index |
-| `trusted.rs` | `trusted_senders.json` and the sender-verified verdict (`Authentication-Results`, authserv-id) |
+| `trusted.rs` | `trusted_senders.json`, the sender-verified verdict (`Authentication-Results`, authserv-id), `SenderState` (verified, unverified, via, spoofed, unknown), and display-name spoof detection |
 | `attachment_safety.rs`, `attachment_open.rs` | Attachment name sanitizer, one risk classifier, Windows Attachment Manager scan and Mark-of-the-Web; staging for "Open" |
 | `sanitize.rs`, `css.rs` | HTML sanitizing (ammonia allowlist, remote content removal; a variant for user-written HTML that keeps `https` images); conservative CSS parsing and serialization (cssparser) |
 | `signatures.rs`, `signature_images.rs` | `signatures.json` (signatures and default per account); embeds signature images at save time (safe one-time download, magic-byte checks, optimization with the `image` crate, `data:` URI) |
@@ -143,7 +143,7 @@ One identity everywhere: `MessageRef { accountId, folder, uidValidity, uid }` (R
 
 Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.rs`, implemented in a `src-tauri/src/commands/` module (or `shell.rs`) and wrapped in `src/lib/api.ts`. The names live once in `src/lib/commands.ts`; `commands.test.ts` checks them, and every argument name, against the Rust signatures and the browser-preview mock, and checks that this table lists exactly `API_COMMANDS`. Arguments are camelCase. A message-addressing argument is always typed: `message` / `messages` are `MessageRef` / `MessageRef[]`, `draft` / `previous` a `DraftRef` (= `MessageRef`), a `folder` that names a generation a `FolderRef`; a bare UID never crosses IPC. Errors are typed (see [Typed errors](#typed-errors)). Six more commands, `read_language`, `set_language`, `updater_configured`, `log_updater_failure`, `quit_app` and `cancel_quit`, are invoked directly by the desktop shell code (`SHELL_COMMANDS`: language, updater and quit) and are not in this table. Quit (tray) first emits `shell:quit-requested`: the interface dispatches every pending send at once and calls `quit_app` when all succeeded (immediately when none is pending), or `cancel_quit` when one failed (it is restored on screen); the backend exits by itself 15 s after the request unless cancelled.
 
-`MessageSummary` carries `senderVerified: boolean`, the verdict described in [SECURITY.md](SECURITY.md#authentication-of-the-sender); `OutgoingMessage` carries `source?` (the `MessageRef` being answered), `identityId?` (an alias owned by the same account), `html?`, `attachments?: {path}[]` (read at send time), `forwardAttachments?: {message: MessageRef, indexes}` (re-fetched from the server at send time) and `draft?: DraftRef`.
+`MessageSummary` carries `senderVerified: boolean` and `senderState?: SenderState`, and `MessageDetail` carries `senderState: SenderState`, all derived from `SenderCheck` as described in [SECURITY.md](SECURITY.md#authentication-of-the-sender); `OutgoingMessage` carries `source?` (the `MessageRef` being answered), `identityId?` (an alias owned by the same account), `html?`, `attachments?: {path}[]` (read at send time), `forwardAttachments?: {message: MessageRef, indexes}` (re-fetched from the server at send time) and `draft?: DraftRef`.
 
 | Command | Purpose |
 |---|---|
@@ -153,7 +153,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `discover_mail_settings` | Server settings for an email address: built-in provider table, then the provider's autoconfig, then verified host guesses (see [Network destinations](SECURITY.md#network-destinations)) |
 | `add_password_account` | `Account`; logs in before saving; the password goes to the credential store |
 | `add_google_account` | `Account` after the browser PKCE sign-in (`loginHint?`) |
-| `add_microsoft_account` | `Account` after the Microsoft browser PKCE sign-in for Outlook.com, Hotmail and Live (`loginHint?`) |
+| `add_microsoft_account` | `Account` after the Microsoft browser PKCE sign-in for personal Outlook.com/Hotmail/Live or Microsoft 365 work/school (`loginHint?`, `kind?`: `"personal"` \| `"work"`) |
 | `update_account` | Edits name, servers, security, username and optionally the password of an account; verifies the login before saving |
 | `retry_account` | Explicitly retries an auth-paused account with a single interactive sign-in probe and wakes its watcher on success |
 | `reauth_account` | Signs an OAuth account (Google or Microsoft) in again as the same address (`accountId`): the sign-in must be that account, its refresh token is replaced, the pause and cached token are cleared and the watcher restarts. Settings, rules, signatures, identities and the local index are kept |
@@ -173,7 +173,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `empty_folder` | Permanently deletes the Trash/Junk messages of that folder generation up to `maxUid`; returns how many |
 | `mark_folder_read` | `accountId, folder`: marks every unread message of the folder as read; returns how many |
 | `folder_status` | `{path, unseen, total}[]` through IMAP STATUS; folders the server refuses are omitted |
-| `list_messages` | `MessagePage` (page 0 = newest); each summary carries `senderVerified` |
+| `list_messages` | `MessagePage` (page 0 = newest); each summary carries `senderVerified` and `senderState` |
 | `list_conversations` | `ConversationPage` of grouped folder conversations (#211) |
 | `conversation_members` | `MessageRef[]` of members in a conversation, optionally including Sent replies (#211) |
 | `conversation_action` | Applies a folder-scoped action (`ConversationAction`) to every member of a conversation (#211) |
@@ -211,17 +211,20 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `take_pending_os_opens` | Drains `mailto:` and `.eml` OS open events captured before the main window mounted and switches future opens to live `shell:os-open` emission; implemented in `os_open.rs` |
 | `get_local_eml` | Returns the parsed, sanitized `LocalEmlDetail` held in memory for an opaque `localId` token (never reads arbitrary filesystem paths from IPC); implemented in `os_open.rs` |
 | `close_local_eml` | Releases an in-memory local `.eml` entry when its standalone reader window closes; implemented in `os_open.rs` |
-| `get_message` | `MessageDetail` (its ref flattened into it; marks read per the setting; HTML sanitized; refused above the size cap). Remote images load only when `allowRemoteImages` is true, or the sender is trusted **and** the message is sender-verified, and never in Junk |
+| `get_message` | `MessageDetail` (its ref flattened into it; marks read per the setting; HTML sanitized; refused above the size cap; carries `senderState` derived by `SenderCheck`, always `unknown` in Junk). Remote images load only when `allowRemoteImages` is true, or the sender is trusted **and** the message is sender-verified, and never in Junk |
 | `get_print_message` | `MessageDetail` with remote content blocked even for trusted senders; does not mark as read |
 | `export_message` | Saves the original RFC 822 bytes to the path chosen in a save dialog, scanned and marked by Windows; `null` if cancelled |
 | `list_trusted_senders` | `string[]` (lowercase emails, sorted) |
 | `trust_sender` | Adds the address (case-insensitive, deduplicated); an invalid email is rejected and nothing changes |
 | `untrust_senders` | `emails: string[]`: removes all of them in one atomic write |
+| `get_list_authenticity_marker` | `bool`: whether unverified senders show a discreet marker in the Inbox list (default `true`, stored in `general.json`) |
+| `set_list_authenticity_marker` | Saves the Inbox unverified-sender list marker setting in `general.json` |
 | `set_flag` | `messages, flag, enabled`: `flag` is `seen`, `flagged` or `answered`; each folder generation is bound by its own `select_bound` |
-| `move_messages` | Moves messages of one folder generation to a folder of the same account |
-| `move_across_accounts` | `MoveResult[]`: copies to the other account, then removes the original, one message at a time; refusals are typed `{kind, detail?}` reasons |
-| `delete_messages` | `"trashed"` or `"deleted"`: to Trash; permanent only when already in Trash **and** `allowPermanent` (the user confirmed), else `confirm_permanent_delete` |
-| `report_spam` | "Report spam" (to Junk, read, `$Junk` when the server allows) / "Not spam" (back to INBOX) |
+| `move_messages` | Moves messages of one folder generation to a folder of the same account; returns an optional session undo group id when the server reported `COPYUID` |
+| `move_across_accounts` | `MoveResult[]`: copies to the other account, then removes the original, one message at a time; refusals are typed `{kind, detail?}` reasons; carries an optional `undo` group id when every moved message returned `APPENDUID` |
+| `delete_messages` | `DeleteResult {outcome: "trashed" \| "deleted", undo?}`: to Trash (with optional undo group id from `COPYUID`); permanent only when already in Trash **and** `allowPermanent` (the user confirmed), else `confirm_permanent_delete` (never undoable) |
+| `report_spam` | "Report spam" (to Junk, read, `$Junk` when the server allows) / "Not spam" (back to INBOX); returns an optional session undo group id when the server reported `COPYUID` |
+| `undo_move` | `UndoOutcome {restored, skipped, refused?}`: undoes a recent move, archive, junk or Trash action by session `groupId` after verifying destination/source `UIDVALIDITY` and destination UID existence (memory-only `UndoHistory`, cap 10, never guesses) |
 | `send_message` | SMTP send through the account; stores `\Answered` on `message.source` after success and returns `{answered: "stored" \| "failed" \| "none"}`; the copy is appended to Sent except on Gmail and Outlook.com |
 | `save_attachment` | Saved path, or `null` if cancelled; the effective name is classified, a risky one is confirmed, and the file is scanned and marked by Windows |
 | `open_attachment` | Stages the attachment in Mindy's temp folder, scans it and opens it with the default app; risky types are refused |
@@ -389,13 +392,13 @@ Supersedes the earlier "nothing stored locally" rule **for headers only**; bodie
 
 ## State and session model
 
-`AppState` (`state.rs`) is managed Tauri state holding the account list, one lazily opened IMAP session slot per account (a mutex-guarded `ImapSession`), cached OAuth access tokens, and the credential store behind a trait (`KeyringStore` in production, `MemoryStore` in tests). Everything in it is memory only and is rebuilt after a restart; only account settings persist (`accounts.json`), with secrets in the keychain. The header index is separate managed state (`CacheStore`). Commands never hold a global lock: they lock only the slot for the account they use. Other managed state: `TrustedSenders`, `SignatureStore`, `IdentityStore`, `RuleStore`, `BrandLogos`, `ContactStore`, `ContactSettings`, `ImportSessions`, `NotificationSettings`, `Language`, `GeneralSettings`, `WindowPlacement`, `NotificationTargets`, `TrayState`, `Watchers`, and `Keepalive`.
+`AppState` (`state.rs`) is managed Tauri state holding the account list, one lazily opened IMAP session slot per account (a mutex-guarded `ImapSession`), cached OAuth access tokens, and the credential store behind a trait (`KeyringStore` in production, `MemoryStore` in tests). Everything in it is memory only and is rebuilt after a restart; only account settings persist (`accounts.json`), with secrets in the keychain. The header index is separate managed state (`CacheStore`). Commands never hold a global lock: they lock only the slot for the account they use. Other managed state: `TrustedSenders`, `SignatureStore`, `IdentityStore`, `RuleStore`, `BrandLogos`, `ContactStore`, `ContactSettings`, `ImportSessions`, `UndoHistory`, `NotificationSettings`, `Language`, `GeneralSettings`, `WindowPlacement`, `NotificationTargets`, `TrayState`, `Watchers`, and `Keepalive`.
 
 ## Session reuse and reconnect
 
 - One IMAP session per account is kept and reused.
 - `with_session` runs reads and idempotent changes (list, fetch, search, set flags). Before using a cached session it is probed with `NOOP`; a connection failure drops the session, reconnects once, and retries the operation once.
-- `with_session_once` is the **replay policy for operations that must not happen twice**: `move_messages`, `delete_messages`, `report_spam`, `save_draft`/`delete_draft`, `empty_folder`, `conversation_action`, and the append of the Sent copy after SMTP. A cached session that no longer answers is replaced *before* the operation starts; once the operation has begun, a connection failure is returned to the caller and the operation is never re-run, because the server may already have applied it. Folder create/rename/delete follow the same rule. When adding a command that changes server state non-idempotently, use `with_session_once`.
+- `with_session_once` is the **replay policy for operations that must not happen twice**: `move_messages`, `delete_messages`, `report_spam`, `undo_move`, `save_draft`/`delete_draft`, `empty_folder`, `conversation_action`, and the append of the Sent copy after SMTP. A cached session that no longer answers is replaced *before* the operation starts; once the operation has begun, a connection failure is returned to the caller and the operation is never re-run, because the server may already have applied it. Folder create/rename/delete follow the same rule. When adding a command that changes server state non-idempotently, use `with_session_once`.
 - **Move, delete, and append never re-run** after a connection failure; a dead session is reconnected before they start, so they cannot happen twice.
 - Server refusals (NO/BAD) are returned to the user and do not drop the session.
 - **At most two connections per account**: the watcher's own and the one cached session (commands hold the slot lock, so they never open a second one). Every new connection, watcher or on-demand, goes through `AppState::connect_with`.

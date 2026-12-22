@@ -42,10 +42,10 @@ pub use message::{
     fetch_raw, get_attachment, get_attachments, parse_message, remote_images_allowed,
 };
 pub use mutations::{
-    DeleteOutcome, JunkKeywords, MoveError, MovePolicy, SpamStep, allows_junk_keywords,
-    append_sent, delete_messages, expunge_exact, is_junk_folder, move_messages,
-    move_messages_bound, native_move_plan, remove_exact, report_spam, require_native_move,
-    set_flag, spam_plan, spam_target,
+    DeleteEffect, DeleteOutcome, DeleteResult, JunkKeywords, MoveError, MovePolicy, SpamStep,
+    allows_junk_keywords, append_sent, delete_messages, expunge_exact, is_junk_folder,
+    move_messages, move_messages_bound, native_move_plan, remove_exact, report_spam,
+    require_native_move, set_flag, spam_plan, spam_target,
 };
 pub use search::{CriteriaHits, search, search_account, search_flag, search_uids};
 pub use threads::{

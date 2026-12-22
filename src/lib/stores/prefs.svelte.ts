@@ -44,6 +44,8 @@ export class PrefsStore {
   sidebarCollapsed = $state(loadSidebarCollapsed());
   /** Group related replies into a single conversation row in folder lists. */
   conversations = $state(false);
+  /** Show a discreet warning dot for unverified senders in the Inbox list. */
+  listAuthenticityMarker = $state(true);
 
   setSidebarCollapsed(collapsed: boolean) {
     this.sidebarCollapsed = collapsed;

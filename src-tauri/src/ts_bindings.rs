@@ -28,7 +28,7 @@ use crate::cross_move::{MoveResult, MoveStatus};
 use crate::drafts::{DraftDetail, DraftSaved};
 use crate::error::{Cause, ErrorKind};
 use crate::identities::Identity;
-use crate::imap::DeleteOutcome;
+use crate::imap::{DeleteOutcome, DeleteResult};
 use crate::message_ref::{FolderRef, MessageRef};
 use crate::model::{
     Account, AccountUpdate, Address, AnsweredOutcome, AttachmentFile, AttachmentInfo,
@@ -47,6 +47,7 @@ use crate::shell::{GeneralView, OpenTarget};
 use crate::signature_images::{ImageFailure, ImageFailureKind, ImageReplacement, LocalImage};
 use crate::signatures::{OptimizeSummary, Signature, SignatureImageFailure, Signatures};
 use crate::trusted::SenderState;
+use crate::undo_move::{UndoOutcome, UndoRefusal};
 use crate::unified::{Criterion, UnifiedFailure, UnifiedMessage, UnifiedPage};
 use crate::watch::{ChangedEvent, FolderStatusEvent, NewMailEvent, StatusEvent, WatcherState};
 
@@ -111,6 +112,9 @@ fn render() -> String {
         export::<MoveStatus>(&cfg),
         export::<MoveResult>(&cfg),
         export::<DeleteOutcome>(&cfg),
+        export::<DeleteResult>(&cfg),
+        export::<UndoRefusal>(&cfg),
+        export::<UndoOutcome>(&cfg),
         export::<DraftSaved>(&cfg),
         export::<DraftDetail>(&cfg),
         export::<AttachmentFile>(&cfg),

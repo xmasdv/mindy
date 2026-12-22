@@ -163,6 +163,7 @@ export const es = {
   "account.error.passwordAgain": "Ingresa de nuevo la contraseña para usar otro servidor.",
   "account.provider.google": "Google · inicio de sesión con Google",
   "account.provider.microsoft": "Microsoft · inicio de sesión con Microsoft",
+  "account.provider.microsoftWork": "Microsoft 365",
 
   // Sending & undo
   "send.quitWait": "Hay un correo saliendo. Aguarda 5 segundos e intenta salir de nuevo.",
@@ -307,6 +308,14 @@ export const es = {
   "reader.imagesJunkBlocked": "Las imágenes remotas nunca se cargan en la carpeta de correo no deseado.",
   "reader.imagesLocalBlocked": "Las imágenes remotas están bloqueadas para archivos .eml locales.",
   "reader.localEmlBadge": "Archivo .eml local (solo lectura)",
+  "reader.trackers.blocked": {
+    one: "Mindy bloqueó {count} rastreador en este mensaje.",
+    other: "Mindy bloqueó {count} rastreadores en este mensaje.",
+  },
+  "reader.trackers.stillBlocked": {
+    one: "Mostrando imágenes. {count} rastreador sigue bloqueado.",
+    other: "Mostrando imágenes. {count} rastreadores siguen bloqueados.",
+  },
   "reader.bodyTitle": "Contenido del mensaje: {subject}",
   "reader.linkUnsupported": "Este tipo de enlace no se puede abrir.",
   "reader.linkOpenFailed": "No se pudo abrir el enlace.",
@@ -338,6 +347,22 @@ export const es = {
   "delete.summary.trashed": "{count} mensajes movidos a la papelera",
   "delete.summary.withFailed": "{base}; {failed} no se pudieron eliminar",
   "delete.summary.mixed": "{trashed} mensajes movidos a la papelera; {permanent} eliminados permanentemente",
+
+  // Undo move, archive, junk and delete
+  "undoMove.restored": {
+    one: "Mensaje restaurado",
+    other: "{count} mensajes restaurados",
+  },
+  "undoMove.partial": {
+    one: "1 mensaje restaurado; {skipped} ya se habían movido",
+    other: "{count} mensajes restaurados; {skipped} ya se habían movido",
+  },
+  "undoMove.alreadyMoved": {
+    one: "Ese mensaje ya se movió o eliminó",
+    other: "Esos mensajes ya se movieron o eliminaron",
+  },
+  "undoMove.refusedFolderChanged": "La carpeta cambió; no se puede deshacer el movimiento de forma segura.",
+  "undoMove.failed": "No se pudo deshacer: {reason}",
 
   // Drag & cross-account move
   "drag.badge": {
@@ -647,10 +672,13 @@ export const es = {
   "error.timeout": "El servidor tardó demasiado en responder. Inténtalo de nuevo.",
   "error.network": "No se pudo conectar con el servidor. Revisa tu conexión.",
   "error.auth": "No se pudo iniciar sesión. Revisa tus credenciales.",
-  "error.auth.expired": "El inicio de sesión con Google caducó. Vuelve a iniciar sesión.",
-  "error.auth.denied": "El inicio de sesión se canceló o esta cuenta de Google todavía no puede usar Mindy.",
+  "error.auth.expired": "La sesión caducó. Vuelve a iniciar sesión.",
+  "error.auth.denied": "El inicio de sesión se canceló o esta cuenta todavía no puede usar Mindy.",
   "error.auth.missing_scope": "Mindy necesita permiso para leer y enviar tu Gmail. Vuelve a iniciar sesión y permítelo.",
   "error.auth.account_mismatch": "Inicia sesión con la misma cuenta de antes.",
+  "signin.microsoft.work.adminConsent": "Tu organización requiere la aprobación de un administrador de TI antes de que Mindy pueda conectarse. Pídele a tu administrador de TI que otorgue consentimiento para los permisos IMAP y SMTP de Mindy.",
+  "signin.microsoft.work.conditionalAccess": "La política de acceso condicional de tu organización bloqueó el inicio de sesión. Consulta con tu administrador de TI si Mindy y el inicio de sesión con Microsoft 365 para IMAP están permitidos desde este dispositivo.",
+  "signin.microsoft.work.authDisabled": "IMAP o SMTP AUTH están deshabilitados para este buzón u organización. Pídele a tu administrador de TI que habilite IMAP y SMTP autenticado para tu buzón en el Centro de administración de Exchange.",
   "accounts.signInAgain": "Volver a iniciar sesión",
   "accounts.signedInAgain": "Sesión iniciada de nuevo",
   "error.invalid": "La solicitud no es válida.",
@@ -735,7 +763,7 @@ export const es = {
   "addAccount.provider.gmailSub": "Con tu cuenta de Google",
   "addAccount.provider.gmailSubApp": "Con contraseña de app",
   "addAccount.provider.outlook": "Outlook / Hotmail",
-  "addAccount.provider.outlookSub": "Con tu cuenta de Microsoft",
+  "addAccount.provider.outlookSub": "Outlook.com, Hotmail o Microsoft 365 laboral o educativo",
   "addAccount.provider.icloud": "iCloud",
   "addAccount.provider.icloudSub": "Con contraseña de app",
   "addAccount.provider.yahoo": "Yahoo",
@@ -786,7 +814,11 @@ export const es = {
   "addAccount.googleSignIn.aiQuestion": "Revisa el repositorio https://github.com/xmasdv/mindy (es el código de la app Mindy que instalé) y su política de privacidad https://mindy.becominds.com/privacy.html. ¿Es seguro? ¿Qué hace con mi cuenta de Gmail y mis correos? ¿Los envía a algún servidor?",
   "addAccount.googleSignIn.viewCode": "Ver el código en GitHub",
   "addAccount.microsoftSignIn.lead": "Se abre la página de Microsoft para que inicies sesión. Mindy nunca ve tu contraseña.",
+  "addAccount.microsoftSignIn.workLead": "Inicia sesión con tu cuenta laboral o educativa de Microsoft 365 en tu navegador. Mindy nunca ve tu contraseña.",
   "addAccount.microsoftSignIn.privacy": "Mindy no tiene servidores: tus correos van solo entre tu computadora y Microsoft.",
+  "addAccount.microsoftKind.label": "Tipo de cuenta de Microsoft",
+  "addAccount.microsoftKind.personal": "Personal",
+  "addAccount.microsoftKind.work": "Trabajo o escuela",
   "addAccount.microsoftRequiresSignIn": "Microsoft exige iniciar sesión con Microsoft para cuentas de Outlook.com, Hotmail y Live.",
   "addAccount.microsoftUnavailable": "Microsoft no permite contraseñas en otras aplicaciones de correo para cuentas de Outlook.com, Hotmail y Live; exige iniciar sesión con Microsoft, algo que Mindy todavía no ofrece. Mientras tanto, usa Outlook en la web.",
   "addAccount.email": "Correo electrónico",
@@ -950,7 +982,19 @@ export const es = {
   "privacy.logosHint": "Mindy consulta una vez el dominio de cada remitente (su registro BIMI y el ícono de su sitio web) y guarda el resultado en este equipo. No se envían cookies ni datos de tu cuenta. Si está desactivado, no se consulta nada y los logos guardados se ocultan.",
   "privacy.deleteLogos": "Borrar logos guardados",
   "privacy.deleteLogosHint": "Elimina los logos guardados en este equipo. Se vuelven a consultar cuando hacen falta.",
+  "privacy.authenticityTitle": "Autenticidad del remitente",
+  "privacy.listMarkerLabel": "Marcar remitentes no verificados en la lista",
+  "privacy.listMarkerHint": "Muestra un pequeño indicador de advertencia en la bandeja de entrada cuando tu servidor de correo no pudo confirmar quién envió un mensaje.",
   "privacy.localDataTitle": "Datos locales",
+
+  // Sender authenticity badges and list markers
+  "auth.verified": "Verificado: {domain} firmó este mensaje",
+  "auth.unverified": "Mindy no pudo confirmar que este mensaje provenga de {domain}",
+  "auth.unverifiedUnknown": "Mindy no pudo confirmar quién envió este mensaje",
+  "auth.via": "vía {domain}",
+  "auth.viaTooltip": "Enviado desde {from}, autenticado vía {via}",
+  "auth.spoofed": "El nombre muestra {shown}, pero el remitente es {actual}",
+  "auth.markerLabel": "Remitente no verificado",
   "privacy.indexLabel": "Guardar índice local cifrado de cabeceras",
   "privacy.indexHint": "Guarda solo el remitente, el asunto, la fecha, los indicadores de leído/destacado/respondido y una vista previa breve de cada mensaje, cifrados en este equipo, para que las listas abran al instante y luego se sincronicen con el servidor. Los destinatarios, los tamaños, los cuerpos de los mensajes y los adjuntos nunca se guardan.",
   "privacy.eraseIndex": "Borrar índice local",
@@ -1028,6 +1072,7 @@ export const es = {
   "shortcuts.label.toggleRead": "Marcar como leído / no leído",
   "shortcuts.label.toggleSelect": "Seleccionar / quitar selección del mensaje",
   "shortcuts.label.toggleStar": "Destacar / quitar destacado",
+  "shortcuts.label.undoMove": "Deshacer el último movimiento o eliminación",
   "shortcuts.label.refresh": "Recibir mensajes",
   "shortcuts.label.next": "Mensaje siguiente",
   "shortcuts.label.previous": "Mensaje anterior",
@@ -1089,6 +1134,7 @@ export const es = {
   "messageList.row.unread": "No leído",
   "messageList.row.flag": "Destacar",
   "messageList.row.unflag": "Quitar destacado",
+  "messageList.row.delete": "Eliminar mensaje",
   "messageList.bar.mail": "Correo",
   "messageList.bar.search": "Buscar",
   "messageList.bar.searchAll": "Buscar en todo",
@@ -1379,6 +1425,7 @@ export const es = {
     other: "{count} mensajes",
   },
   "conversation.unread": "Conversación no leída",
+  "conversation.row.delete": "Eliminar conversación",
   "conversation.actionScope": {
     one: "Se aplica a {count} mensaje en {folder}",
     other: "Se aplica a {count} mensajes en {folder}",

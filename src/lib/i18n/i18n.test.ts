@@ -93,6 +93,16 @@ describe("i18n formatting and Intl.PluralRules", () => {
     expect(tpFor("es-419", "drag.badge", 1)).toBe("Mover 1 correo");
     expect(tpFor("es-419", "drag.badge", 2)).toBe("Mover 2 correos");
     expect(tpFor("es-419", "drag.badge", 5)).toBe("Mover 5 correos");
+
+    expect(tpFor("en", "reader.trackers.blocked", 1)).toBe("Mindy blocked 1 tracker in this message.");
+    expect(tpFor("en", "reader.trackers.blocked", 2)).toBe("Mindy blocked 2 trackers in this message.");
+    expect(tpFor("en", "reader.trackers.stillBlocked", 1)).toBe("Showing images. 1 tracker stays blocked.");
+    expect(tpFor("en", "reader.trackers.stillBlocked", 2)).toBe("Showing images. 2 trackers stay blocked.");
+
+    expect(tpFor("es-419", "reader.trackers.blocked", 1)).toBe("Mindy bloqueó 1 rastreador en este mensaje.");
+    expect(tpFor("es-419", "reader.trackers.blocked", 2)).toBe("Mindy bloqueó 2 rastreadores en este mensaje.");
+    expect(tpFor("es-419", "reader.trackers.stillBlocked", 1)).toBe("Mostrando imágenes. 1 rastreador sigue bloqueado.");
+    expect(tpFor("es-419", "reader.trackers.stillBlocked", 2)).toBe("Mostrando imágenes. 2 rastreadores siguen bloqueados.");
   });
 
   it("combines count and named parameters in pluralized messages", () => {

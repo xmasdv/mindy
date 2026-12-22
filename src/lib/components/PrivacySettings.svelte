@@ -19,6 +19,22 @@
   let removing = $state<string | null>(null);
   let logosEnabled = $state<boolean | null>(null);
   let logosBusy = $state(false);
+  let markerEnabled = $state<boolean | null>(null);
+  let markerBusy = $state(false);
+
+  async function toggleMarker(next: boolean) {
+    if (markerEnabled === null || markerBusy) return;
+    markerBusy = true;
+    try {
+      await api.setListAuthenticityMarker(next);
+      markerEnabled = next;
+      mail.prefs.listAuthenticityMarker = next;
+    } catch (e) {
+      toasts.error(t("settings.changeFailed", { reason: userMessage(e) }));
+    } finally {
+      markerBusy = false;
+    }
+  }
 
   async function toggleLogos(next: boolean) {
     if (logosEnabled === null || logosBusy) return;
@@ -130,6 +146,12 @@
     } catch {
       logosEnabled = null;
     }
+    try {
+      markerEnabled = await api.getListAuthenticityMarker();
+      mail.prefs.listAuthenticityMarker = markerEnabled;
+    } catch {
+      markerEnabled = null;
+    }
   });
 
   async function toggle(next: boolean) {
@@ -200,6 +222,17 @@
   </Row>
   <Row label={t("privacy.deleteLogos")} hint={t("privacy.deleteLogosHint")}>
     <button class="btn small" type="button" disabled={logosBusy} onclick={clearLogos}>{t("privacy.deleteLogos")}</button>
+  </Row>
+</Card>
+
+<Card title={t("privacy.authenticityTitle")}>
+  <Row interactive label={t("privacy.listMarkerLabel")} hint={t("privacy.listMarkerHint")}>
+    <Switch
+      checked={markerEnabled ?? true}
+      disabled={markerEnabled === null || markerBusy}
+      label={t("privacy.listMarkerLabel")}
+      onchange={toggleMarker}
+    />
   </Row>
 </Card>
 

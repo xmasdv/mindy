@@ -9,13 +9,16 @@ use tauri::{AppHandle, Manager, State};
 use super::{MAX_PAGE_SIZE, SEARCH_LIMIT, fan_out, note_index};
 use crate::cache::{CacheStore, CachedPage};
 use crate::cross_move::{self, MoveResult};
-use crate::error::{AppError, AppResult, Cause, invalid};
+use crate::error::{AppError, AppResult, Capability, Cause, invalid};
 use crate::imap;
 use crate::message_ref::{FolderRef, MessageRef, group_by_folder, single_folder};
 use crate::model::{MessageDetail, MessageFlag, MessagePage, MessageSummary, same_mailbox};
 use crate::search::{MAX_RESULTS, SearchFilters, SearchScope, build_criteria, merge_hits};
 use crate::state::AppState;
 use crate::trusted::{SenderCheck, TrustedSenders};
+use crate::undo_move::{
+    self, DestCheck, MovedMessage, UndoHistory, UndoKind, UndoOutcome, UndoRefusal,
+};
 use crate::unified::{self, AccountPage, Criterion, Cursor, UnifiedFailure, UnifiedPage};
 
 /// One account's answer to a unified listing or search.
@@ -362,8 +365,10 @@ pub async fn get_message(
         Vec::new()
     });
     let mut detail = imap::parse_message(&raw, &message, allow, &honored, in_junk)?;
+    let displayed = detail.from.first().map(|a| a.email.as_str());
     detail.seen = seen;
     detail.flagged = flagged;
+    detail.sender_state = check.for_displayed(displayed).state();
     // Reading marks the message seen on the server; the index mirrors that.
     note_index(&message.account_id, cache.opened(&message));
     Ok(detail)
@@ -468,6 +473,7 @@ pub async fn run_toast_action(
                                 imap::MovePolicy::NativeOnly,
                             )
                             .await
+                            .map(|_| ())
                             .map_err(AppError::from),
                         }
                     })
@@ -480,23 +486,25 @@ pub async fn run_toast_action(
 }
 
 /// Moves messages of one folder to another folder of the same account.
+/// Returns a session undo group id when the server reported an exact `COPYUID` mapping.
 #[tauri::command]
 pub async fn move_messages(
     state: State<'_, AppState>,
     cache: State<'_, CacheStore>,
+    undo_history: State<'_, UndoHistory>,
     messages: Vec<MessageRef>,
     target: String,
-) -> AppResult<()> {
+) -> AppResult<Option<u32>> {
     let (folder, uids) = one_folder(&messages)?;
     if target == folder.folder {
-        return Ok(());
+        return Ok(None);
     }
     // Archive, junk and every other move share this guard: no source folder in a conflicting mapping.
     imap::ensure_source_not_contested(
         &state.account(&folder.account_id).await?.special_folders,
         &folder.folder,
     )?;
-    state
+    let copy_uid = state
         .with_session_once(&folder.account_id, |s, caps| {
             let (folder, uids, target) = (folder.clone(), uids.clone(), target.clone());
             Box::pin(async move {
@@ -507,7 +515,9 @@ pub async fn move_messages(
         })
         .await?;
     note_index(&folder.account_id, cache.forget_messages(&folder, &uids));
-    Ok(())
+    let undo = undo_move::same_account_moves(&folder, &target, &uids, copy_uid)
+        .and_then(|moves| undo_history.push(UndoKind::Move, moves));
+    Ok(undo)
 }
 
 /// Moves messages to a folder of another account, one at a time: copy to the
@@ -519,6 +529,7 @@ pub async fn move_messages(
 pub async fn move_across_accounts(
     state: State<'_, AppState>,
     cache: State<'_, CacheStore>,
+    undo_history: State<'_, UndoHistory>,
     messages: Vec<MessageRef>,
     target_account_id: String,
     target_folder: String,
@@ -536,6 +547,8 @@ pub async fn move_across_accounts(
         ));
     }
     let mut results: Vec<MoveResult> = Vec::with_capacity(uids.len());
+    let mut undo_moves: Vec<MovedMessage> = Vec::with_capacity(uids.len());
+    let mut all_mapped = true;
     // Why the rest of the batch was not attempted, once something stops it.
     let mut stopped: Option<Cause> = None;
     for &uid in &uids {
@@ -548,6 +561,7 @@ pub async fn move_across_accounts(
         let message = match read {
             Ok(message) => message,
             Err(e) => {
+                all_mapped = false;
                 results.push(cross_move::failed_read(uid, &e));
                 if matches!(e, AppError::Network(_) | AppError::StaleFolder) {
                     stopped = Some(cross_move::not_attempted(&e));
@@ -562,14 +576,18 @@ pub async fn move_across_accounts(
                 Box::pin(async move { cross_move::store_copy(s, &folder, &message).await })
             })
             .await;
-        if let Err(e) = stored {
-            results.push(cross_move::failed(uid, &e));
-            if matches!(e, AppError::Network(_)) {
-                stopped = Some(cross_move::not_attempted(&e));
-                break;
+        let append_uid = match stored {
+            Ok(append_uid) => append_uid,
+            Err(e) => {
+                all_mapped = false;
+                results.push(cross_move::failed(uid, &e));
+                if matches!(e, AppError::Network(_)) {
+                    stopped = Some(cross_move::not_attempted(&e));
+                    break;
+                }
+                continue;
             }
-            continue;
-        }
+        };
         let removal = state
             .with_session_once(&source.account_id, |s, caps| {
                 let folder = source.clone();
@@ -583,6 +601,25 @@ pub async fn move_across_accounts(
         let result = cross_move::after_removal(uid, removal);
         if result.status == MoveStatus::Moved {
             note_index(&source.account_id, cache.forget_messages(&source, &[uid]));
+            if let Some((dest_uv, dest_uid)) = append_uid
+                && dest_uv != 0
+                && dest_uid != 0
+            {
+                undo_moves.push(MovedMessage {
+                    source: source.clone(),
+                    dest: MessageRef {
+                        account_id: target_account_id.clone(),
+                        folder: target_folder.clone(),
+                        uid_validity: dest_uv,
+                        uid: dest_uid,
+                    },
+                    cross_account: true,
+                });
+            } else {
+                all_mapped = false;
+            }
+        } else {
+            all_mapped = false;
         }
         results.push(result);
         if broken.is_some() {
@@ -591,12 +628,24 @@ pub async fn move_across_accounts(
         }
     }
     if let Some(why) = stopped {
+        all_mapped = false;
         for &uid in &uids[results.len()..] {
             results.push(MoveResult {
                 uid,
                 status: MoveStatus::Failed,
                 reason: Some(why.clone()),
+                undo: None,
             });
+        }
+    }
+    if all_mapped
+        && !undo_moves.is_empty()
+        && let Some(id) = undo_history.push(UndoKind::Move, undo_moves)
+    {
+        for result in &mut results {
+            if result.status == MoveStatus::Moved {
+                result.undo = Some(id);
+            }
         }
     }
     Ok(results)
@@ -604,16 +653,18 @@ pub async fn move_across_accounts(
 
 /// Moves messages to Trash, or deletes them for good when they already are in
 /// it (only with `allow_permanent`, which is true after the user confirmed).
+/// Permanent deletes never return an undo group id.
 #[tauri::command]
 pub async fn delete_messages(
     state: State<'_, AppState>,
     cache: State<'_, CacheStore>,
+    undo_history: State<'_, UndoHistory>,
     messages: Vec<MessageRef>,
     allow_permanent: bool,
-) -> AppResult<imap::DeleteOutcome> {
+) -> AppResult<imap::DeleteResult> {
     let (folder, uids) = one_folder(&messages)?;
     let mapping = state.account(&folder.account_id).await?.special_folders;
-    let outcome = state
+    let effect = state
         .with_session_once(&folder.account_id, |s, caps| {
             let (folder, uids, mapping) = (folder.clone(), uids.clone(), mapping.clone());
             Box::pin(async move {
@@ -622,24 +673,40 @@ pub async fn delete_messages(
         })
         .await?;
     note_index(&folder.account_id, cache.forget_messages(&folder, &uids));
-    Ok(outcome)
+    let undo = if effect.outcome == imap::DeleteOutcome::Trashed {
+        effect
+            .target
+            .as_deref()
+            .and_then(|target| {
+                undo_move::same_account_moves(&folder, target, &uids, effect.copy_uid)
+            })
+            .and_then(|moves| undo_history.push(UndoKind::Trash, moves))
+    } else {
+        None
+    };
+    Ok(imap::DeleteResult {
+        outcome: effect.outcome,
+        undo,
+    })
 }
 
 /// "Es spam" / "No es spam": marks (spam only) read, sets or clears the
 /// $Junk / $NotJunk keywords when the mailbox allows them, then moves the
 /// messages to the resolved Junk folder (spam) or INBOX. Bound to the
 /// UIDVALIDITY of the refs; a contested source is refused.
+/// Returns a session undo group id when the server reported an exact `COPYUID` mapping.
 #[tauri::command]
 pub async fn report_spam(
     state: State<'_, AppState>,
     cache: State<'_, CacheStore>,
+    undo_history: State<'_, UndoHistory>,
     messages: Vec<MessageRef>,
     spam: bool,
-) -> AppResult<()> {
+) -> AppResult<Option<u32>> {
     let (folder, uids) = one_folder(&messages)?;
     let mapping = state.account(&folder.account_id).await?.special_folders;
     imap::ensure_source_not_contested(&mapping, &folder.folder)?;
-    state
+    let (target, copy_uid) = state
         .with_session_once(&folder.account_id, |s, caps| {
             let (folder, uids, mapping) = (folder.clone(), uids.clone(), mapping.clone());
             Box::pin(async move {
@@ -651,12 +718,143 @@ pub async fn report_spam(
                         "The messages are already in that folder",
                     ));
                 }
-                imap::report_spam(s, caps, &folder, &uids, &target, spam).await
+                let copy_uid = imap::report_spam(s, caps, &folder, &uids, &target, spam).await?;
+                Ok((target, copy_uid))
             })
         })
         .await?;
     note_index(&folder.account_id, cache.forget_messages(&folder, &uids));
-    Ok(())
+    let undo = undo_move::same_account_moves(&folder, &target, &uids, copy_uid)
+        .and_then(|moves| undo_history.push(UndoKind::Junk, moves));
+    Ok(undo)
+}
+
+/// Undoes a recent move, archive, junk or Trash action by its session `group_id`.
+/// Takes the group out of history so a second call is a no-op; checks destination
+/// and source `UIDVALIDITY` and destination UID existence before mutating anything.
+#[tauri::command]
+pub async fn undo_move(
+    state: State<'_, AppState>,
+    cache: State<'_, CacheStore>,
+    undo_history: State<'_, UndoHistory>,
+    group_id: u32,
+) -> AppResult<UndoOutcome> {
+    let Some(group) = undo_history.take(group_id) else {
+        return Ok(UndoOutcome::empty());
+    };
+    if group.moves.is_empty() {
+        return Ok(UndoOutcome::empty());
+    }
+    let source = group.moves[0].source.clone();
+    let dest_folder = group.moves[0].dest.folder_ref();
+    let dest_uids: Vec<u32> = group.moves.iter().map(|m| m.dest.uid).collect();
+
+    if !group.moves[0].cross_account {
+        let outcome = state
+            .with_session_once(&source.account_id, |s, caps| {
+                let (source, dest_folder, dest_uids) =
+                    (source.clone(), dest_folder.clone(), dest_uids.clone());
+                Box::pin(async move {
+                    undo_move::undo_same_account(s, caps, &source, &dest_folder, &dest_uids).await
+                })
+            })
+            .await?;
+        if outcome.restored > 0 {
+            note_index(
+                &dest_folder.account_id,
+                cache.forget_messages(&dest_folder, &dest_uids),
+            );
+        }
+        return Ok(outcome);
+    }
+
+    // Cross-account undo: check destination UIDVALIDITY + existence first, then source
+    // UIDVALIDITY, then copy each message back and expunge only its exact destination UID.
+    let (verified, dest_has_uidplus) = state
+        .with_session(&dest_folder.account_id, |s, caps| {
+            let (dest_folder, dest_uids) = (dest_folder.clone(), dest_uids.clone());
+            Box::pin(async move {
+                let verified =
+                    undo_move::verify_dest_and_existing(s, &dest_folder, &dest_uids).await?;
+                Ok((verified, caps.uidplus))
+            })
+        })
+        .await?;
+    let (present, mut skipped) = match verified {
+        DestCheck::Ready { present, skipped } => (present, skipped),
+        DestCheck::Refused(refusal) => return Ok(UndoOutcome::refused(refusal)),
+    };
+    if present.is_empty() {
+        return Ok(UndoOutcome {
+            restored: 0,
+            skipped,
+            refused: None,
+        });
+    }
+    if !dest_has_uidplus {
+        return Err(AppError::Unsupported(Capability::Uidplus));
+    }
+    let source_check = state
+        .with_session(&source.account_id, |s, _| {
+            let source = source.clone();
+            Box::pin(async move { undo_move::verify_source_validity(s, &source).await })
+        })
+        .await?;
+    if let Some(refusal) = source_check {
+        return Ok(UndoOutcome::refused(refusal));
+    }
+
+    let mut restored = 0u32;
+    for uid in present {
+        let read = state
+            .with_session(&dest_folder.account_id, |s, _| {
+                let dest_folder = dest_folder.clone();
+                Box::pin(async move { cross_move::read_source(s, &dest_folder, uid).await })
+            })
+            .await;
+        let message = match read {
+            Ok(m) => m,
+            Err(AppError::NotFound(_)) => {
+                skipped = skipped.saturating_add(1);
+                continue;
+            }
+            Err(AppError::StaleFolder) if restored == 0 => {
+                return Ok(UndoOutcome::refused(UndoRefusal::FolderChanged));
+            }
+            Err(e) => return Err(e),
+        };
+        state
+            .with_session_once(&source.account_id, |s, _| {
+                let (folder, message) = (source.folder.clone(), message.clone());
+                Box::pin(async move { cross_move::store_copy(s, &folder, &message).await })
+            })
+            .await?;
+        let removal = state
+            .with_session_once(&dest_folder.account_id, |s, caps| {
+                let dest_folder = dest_folder.clone();
+                Box::pin(async move { cross_move::remove_source(s, caps, &dest_folder, uid).await })
+            })
+            .await?;
+        match removal {
+            cross_move::Removal::Removed => {
+                restored = restored.saturating_add(1);
+                note_index(
+                    &dest_folder.account_id,
+                    cache.forget_messages(&dest_folder, &[uid]),
+                );
+            }
+            cross_move::Removal::Kept(_) | cross_move::Removal::MarkedDeleted(_) => {
+                return Err(AppError::Imap(
+                    "Copied back, but the destination copy could not be removed".into(),
+                ));
+            }
+        }
+    }
+    Ok(UndoOutcome {
+        restored,
+        skipped,
+        refused: None,
+    })
 }
 
 #[cfg(test)]
@@ -754,5 +952,33 @@ mod tests {
         assert_eq!(json["uidValidity"], 1);
         assert_eq!(json["uid"], 7);
         assert_eq!(json["folder"], "INBOX");
+        assert_eq!(
+            json["senderState"],
+            serde_json::json!({ "kind": "unknown" })
+        );
+    }
+
+    #[test]
+    fn detail_sender_state_tracks_sender_check_and_suppresses_junk() {
+        use crate::trusted::SenderState;
+        let raw = b"Authentication-Results: mx.example.com; dmarc=pass header.from=example.com\r\nFrom: Ana <ana@example.com>\r\nSubject: hi\r\n\r\nhello";
+        let at = r("INBOX", 1, 9);
+        let mut inbox = imap::parse_message(raw, &at, false, &[], false).unwrap();
+        let displayed = inbox.from.first().map(|a| a.email.as_str());
+        inbox.sender_state = SenderCheck::from_headers(raw, false, Some("mx.example.com"))
+            .for_displayed(displayed)
+            .state();
+        assert_eq!(
+            inbox.sender_state,
+            SenderState::Verified {
+                domain: "example.com".into()
+            }
+        );
+        let mut junk = imap::parse_message(raw, &r("Junk", 1, 9), false, &[], true).unwrap();
+        let junk_displayed = junk.from.first().map(|a| a.email.as_str());
+        junk.sender_state = SenderCheck::from_headers(raw, true, Some("mx.example.com"))
+            .for_displayed(junk_displayed)
+            .state();
+        assert_eq!(junk.sender_state, SenderState::Unknown);
     }
 }

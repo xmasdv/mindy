@@ -45,6 +45,7 @@ mod tls;
 pub mod trusted;
 #[cfg(test)]
 mod ts_bindings;
+pub mod undo_move;
 pub mod unified;
 pub mod watch;
 pub mod window_placement;
@@ -241,6 +242,7 @@ pub fn run() {
             ));
             app.manage(contacts::settings::store(&dir));
             app.manage(contacts::import_session::ImportSessions::default());
+            app.manage(undo_move::UndoHistory::default());
             app.manage(state::AppState::new(store, accounts, secrets));
             notifications::register_app_id(&app.config().identifier);
             app.manage(notifications::NotificationSettings::new(
@@ -366,11 +368,14 @@ pub fn run() {
             commands::privacy::list_trusted_senders,
             commands::privacy::trust_sender,
             commands::privacy::untrust_senders,
+            commands::privacy::get_list_authenticity_marker,
+            commands::privacy::set_list_authenticity_marker,
             commands::messages::set_flag,
             commands::messages::move_messages,
             commands::messages::move_across_accounts,
             commands::messages::delete_messages,
             commands::messages::report_spam,
+            commands::messages::undo_move,
             commands::outgoing::send_message,
             commands::attachments::save_attachment,
             commands::attachments::open_attachment,

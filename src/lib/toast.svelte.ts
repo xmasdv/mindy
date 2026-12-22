@@ -89,11 +89,12 @@ class Toasts {
   }
 
   /** A message with one action button that the user may take; it leaves on its own after `timeout`. */
-  offer(message: string, action: ToastAction, timeout = 8000) {
+  offer(message: string, action: ToastAction, timeout = 8000, kind: ToastKind = "info") {
     const id = this.nextId++;
-    this.items.push({ id, kind: "info", message, action: { label: action.label, run: () => { this.dismiss(id); action.run(); } } });
+    this.items.push({ id, kind, message, action: { label: action.label, run: () => { this.dismiss(id); action.run(); } } });
     if (this.items.length > 4) this.dismiss(this.items[0].id);
-    setTimeout(() => this.dismiss(id), timeout);
+    const timer = setTimeout(() => this.dismiss(id), timeout);
+    this.stoppers.set(id, () => clearTimeout(timer));
     return id;
   }
 

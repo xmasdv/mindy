@@ -6,7 +6,7 @@ const target = { accountId: "account-b", folder: "Archive", uidValidity: 4, uid:
 const detail: MessageDetail = {
   ...target, subject: "<hello>", from: [{ name: null, email: "a@example.test" }],
   to: [], cc: [], replyTo: [], date: null, messageId: null, references: [],
-  html: "<p>safe message</p>", text: "", attachments: [], remoteImages: "blocked", seen: true, flagged: false,
+  html: "<p>safe message</p>", text: "", attachments: [], remoteImages: "blocked", trackersBlocked: 0, seen: true, flagged: false, senderState: { kind: "unknown" },
 };
 
 describe("print message", () => {

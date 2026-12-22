@@ -185,6 +185,9 @@ export const AUTH_MESSAGES: Record<string, () => string> = {
   access_denied: () => t("error.auth.denied"),
   missing_scope: () => t("error.auth.missing_scope"),
   account_mismatch: () => t("error.auth.account_mismatch"),
+  admin_consent: () => t("signin.microsoft.work.adminConsent"),
+  conditional_access: () => t("signin.microsoft.work.conditionalAccess"),
+  auth_disabled: () => t("signin.microsoft.work.authDisabled"),
 };
 
 /** What a server refusal needs (`refused` details: the capability the server lacks). */

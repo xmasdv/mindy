@@ -1,0 +1,35 @@
+# Dedicated email and web tracking-pixel hosts.
+# Keep entries lowercase, sorted, unique, and limited to dedicated tracking
+# hosts (never general newsletter or image CDNs).
+analytics.google.com
+awstrack.me
+bat.bing.com
+beacon.krxd.net
+ct.sendgrid.net
+doubleclick.net
+emltrk.com
+eoapxl.com
+google-analytics.com
+mailfoogae.appspot.com
+mailtrack.io
+mandrillapp.com
+mktotracking.com
+mltrk.io
+open.convertkit-mail.com
+open.convertkit-mail2.com
+p.liadm.com
+pixel.inbox.exacttarget.com
+pixel.monitor1.returnpath.net
+pixel.wp.com
+pstmrk.it
+px.ads.linkedin.com
+r20.rs6.net
+scorecardresearch.com
+sendibt2.com
+sendibt3.com
+spmailtechno.com
+t.yesware.com
+track.customer.io
+track.hubspot.com
+track.mixmax.com
+trk.klclick.com

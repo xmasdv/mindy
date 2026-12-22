@@ -2,12 +2,12 @@
 // front, from the rows asked for; row ids are refs, so a list that changes meanwhile can never
 // redirect an action to another message. Single-row and batch calls are the same code path.
 import { errorKind, errorReason, inSentence, userMessage } from "../errors";
-import { t } from "#lib/i18n";
+import { t, tp } from "#lib/i18n";
 import { toasts } from "../toast.svelte";
 import { api } from "../api";
 import { folderLabel } from "../format";
 import { movePath } from "../drag-move";
-import { deleteToastMessage, needsPermanentConfirm, resolveOutcome } from "../delete-confirm";
+import { deleteToastMessage, needsPermanentConfirm, resolveOutcome, resolveUndo } from "../delete-confirm";
 import { deleteSummaryMessage } from "../list-actions";
 import { crossMoveProgressText, crossMoveSummaryText, emptyTally, tallyResults, targetLabel } from "../move-targets";
 import { spamToastMessage } from "../spam";
@@ -17,7 +17,8 @@ import type { ListStore } from "../stores/list.svelte";
 import type { ReaderStore } from "../stores/reader.svelte";
 import type { SelectionStore } from "../stores/selection.svelte";
 import type { UiStore } from "../stores/ui.svelte";
-import { refKey, sameFolder, type DeleteOutcome, type Folder, type FlagName, type ListRow, type MoveResult, type SpecialRole } from "../types";
+import { executeUndoEntry, type UndoMoveEntry, type UndoMoveStack } from "../undo-move";
+import { refKey, sameFolder, type DeleteOutcome, type DeleteResult, type Folder, type FlagName, type ListRow, type MoveResult, type SpecialRole } from "../types";
 import { byNewest, isActionable, rowAccountId, rowRef, type Group } from "./rows";
 
 /** What the message actions read and write: the list, the selection, the reader, and the account and folder flows they wait on. */
@@ -27,6 +28,7 @@ export interface ActionsContext {
   readonly reader: ReaderStore;
   readonly selection: SelectionStore;
   readonly ui: UiStore;
+  readonly undoMoves: UndoMoveStack;
   folderRole(accountId: string, folder: string): string | null;
   ensureRole(accountId: string, role: SpecialRole, load?: boolean): Promise<boolean>;
   askForRole(accountId: string, role: SpecialRole): Promise<boolean>;
@@ -198,6 +200,82 @@ function openNeighbour(s: ActionsContext, index: number) {
   void s.open(next.id);
 }
 
+// ---------- Undo move, archive, junk and Trash ----------
+
+function refreshUndoFolders(s: ActionsContext, folders: { accountId: string; folder: string }[]) {
+  const byAccount = new Map<string, Set<string>>();
+  for (const { accountId, folder } of folders) {
+    let set = byAccount.get(accountId);
+    if (!set) {
+      set = new Set();
+      byAccount.set(accountId, set);
+    }
+    set.add(folder);
+  }
+  for (const [accountId, paths] of byAccount) {
+    void s.refreshStatus(accountId, [...paths]);
+  }
+}
+
+async function runUndoEntry(s: ActionsContext, entry: UndoMoveEntry) {
+  s.selection.specialBusy = true;
+  try {
+    const outcome = await executeUndoEntry(entry, (id) => api.undoMove(id));
+    if (!outcome) return;
+    if (outcome.refused === "folderChanged") {
+      toasts.error(t("undoMove.refusedFolderChanged"));
+      return;
+    }
+    if (outcome.restored > 0 || outcome.skipped > 0) {
+      void s.loadList();
+      refreshUndoFolders(s, entry.folders);
+    }
+    if (outcome.restored > 0 && outcome.skipped > 0) {
+      toasts.info(tp("undoMove.partial", outcome.restored, { skipped: outcome.skipped }));
+    } else if (outcome.restored > 0) {
+      toasts.success(tp("undoMove.restored", outcome.restored));
+    } else if (outcome.skipped > 0) {
+      toasts.info(tp("undoMove.alreadyMoved", outcome.skipped));
+    }
+  } catch (error) {
+    toasts.error(t("undoMove.failed", { reason: userMessage(error) }));
+  } finally {
+    s.selection.specialBusy = false;
+  }
+}
+
+/** Undoes the most recent undoable move, archive, junk or Trash action (Ctrl+Z). */
+export async function undoLastMove(s: ActionsContext) {
+  if (s.selection.batchBusy || s.selection.specialBusy) return;
+  const entry = s.undoMoves.pop();
+  if (!entry) return;
+  await runUndoEntry(s, entry);
+}
+
+/** Undoes a specific session move action from its toast Undo button. */
+export async function undoMoveById(s: ActionsContext, groupId: number) {
+  if (s.selection.batchBusy || s.selection.specialBusy) return;
+  const entry = s.undoMoves.takeById(groupId);
+  if (!entry) return;
+  await runUndoEntry(s, entry);
+}
+
+function recordUndoToast(
+  s: ActionsContext,
+  text: string,
+  ids: number[],
+  accounts: string[],
+  folders: { accountId: string; folder: string }[],
+) {
+  const pushed = s.undoMoves.push({ ids, accounts, folders });
+  if (!pushed) {
+    toasts.success(text);
+    return;
+  }
+  const primaryId = pushed.ids[0];
+  toasts.offer(text, { label: t("common.undo"), run: () => void undoMoveById(s, primaryId) }, 8000, "success");
+}
+
 // ---------- Flags ----------
 
 /** Marks rows read/unread or starred/unstarred: one implementation for a row or a selection. */
@@ -292,6 +370,10 @@ async function deleteGroups(s: ActionsContext, groups: Group[], allowPermanent: 
   let failed = 0;
   let permanentCount = 0;
   let cancelled = false;
+  const undoIds: number[] = [];
+  const undoAccounts: string[] = [];
+  const undoFolders: { accountId: string; folder: string }[] = [];
+  let allTrashedUndoable = true;
 
   const approved: { group: Group; inTrash: boolean }[] = [];
   for (const g of groups) {
@@ -349,7 +431,20 @@ async function deleteGroups(s: ActionsContext, groups: Group[], allowPermanent: 
     void s.refreshStatus(accountId, [folder]);
     deleted += group.refs.length;
     // What the server really did decides the message, not where we thought the folder was.
-    if (resolveOutcome(value, inTrash) === "deleted") permanentCount += group.refs.length;
+    if (resolveOutcome(value, inTrash) === "deleted") {
+      permanentCount += group.refs.length;
+    } else {
+      const undoId = resolveUndo(value);
+      if (undoId !== null) {
+        undoIds.push(undoId);
+        undoAccounts.push(accountId);
+        undoFolders.push({ accountId, folder });
+        const trash = s.accounts.folders[accountId]?.find((f) => f.role === "trash");
+        if (trash) undoFolders.push({ accountId, folder: trash.path });
+      } else {
+        allTrashedUndoable = false;
+      }
+    }
   };
   const onError = (entry: ActiveEntry, e: unknown) => {
     rollbackEntry(entry);
@@ -368,10 +463,11 @@ async function deleteGroups(s: ActionsContext, groups: Group[], allowPermanent: 
     toasts.error(t("mail.actions.deleteFailed", { folder, accountId, reason: userMessage(e) }));
   };
 
-  const runDelete = async (group: Group, inTrash: boolean): Promise<DeleteOutcome | null> => {
+  const runDelete = async (group: Group, inTrash: boolean): Promise<DeleteResult | DeleteOutcome | null> => {
     if (group.isConversation) {
-      await api.conversationAction(group.refs, "delete", null, allowPermanent);
-      return inTrash ? "deleted" : "trashed";
+      const res = await api.conversationAction(group.refs, "delete", null, allowPermanent);
+      const outcome: DeleteOutcome = inTrash ? "deleted" : "trashed";
+      return res?.undo ? { outcome, undo: res.undo } : outcome;
     }
     return api.deleteMessages(group.refs, allowPermanent);
   };
@@ -421,7 +517,11 @@ async function deleteGroups(s: ActionsContext, groups: Group[], allowPermanent: 
         ? deleteToastMessage(permanentCount ? "deleted" : "trashed", 1)
         : deleteSummaryMessage(deleted, failed, permanentCount > 0);
     if (failed) toasts.info(text);
-    else toasts.success(text);
+    else if (permanentCount === 0 && !cancelled && allTrashedUndoable && undoIds.length > 0) {
+      recordUndoToast(s, text, undoIds, undoAccounts, undoFolders);
+    } else {
+      toasts.success(text);
+    }
   }
 }
 
@@ -441,11 +541,17 @@ export async function reportSpam(s: ActionsContext, spam: boolean, keys: string[
   s.selection.specialBusy = true;
   const moved = { openIndex: null as number | null };
   let done = 0;
+  let hadError = false;
+  const undoIds: number[] = [];
+  const undoAccounts: string[] = [];
+  const undoFolders: { accountId: string; folder: string }[] = [];
+  let allUndoable = true;
   try {
     for (const g of groups) {
       const { accountId, folder } = g.folder;
       if (spam && !(await s.ensureRole(accountId, "junk", false))) {
         toasts.info(t("mail.actions.spamCancelled"));
+        hadError = true;
         continue;
       }
       const result = await optimistic(
@@ -455,21 +561,46 @@ export async function reportSpam(s: ActionsContext, spam: boolean, keys: string[
           moved.openIndex = removed.openIndex ?? moved.openIndex;
           return removed.undo;
         },
-        () => s.withRole(accountId, () => (spam && g.isConversation ? api.conversationAction(g.refs, "junk") : api.reportSpam(g.refs, spam))),
+        () =>
+          s.withRole(accountId, async () =>
+            spam && g.isConversation ? await api.conversationAction(g.refs, "junk") : await api.reportSpam(g.refs, spam),
+          ),
       );
       if (result.ok) {
         s.reader.dropDetails(g.refs);
         void s.refreshStatus(accountId, [folder, ...(spam ? [] : ["INBOX"])]);
         done += g.refs.length;
-      } else if (!(result.error instanceof RolePromptCancelled)) {
-        toasts.error(t("mail.actions.updateFailed", { folder, accountId, reason: userMessage(result.error) }));
+        const undoId = resolveUndo(result.value);
+        if (undoId !== null) {
+          undoIds.push(undoId);
+          undoAccounts.push(accountId);
+          undoFolders.push({ accountId, folder });
+          const destFolder = spam
+            ? s.accounts.folders[accountId]?.find((f) => f.role === "junk")?.path
+            : "INBOX";
+          if (destFolder) undoFolders.push({ accountId, folder: destFolder });
+        } else {
+          allUndoable = false;
+        }
+      } else {
+        hadError = true;
+        if (!(result.error instanceof RolePromptCancelled)) {
+          toasts.error(t("mail.actions.updateFailed", { folder, accountId, reason: userMessage(result.error) }));
+        }
       }
     }
     if (moved.openIndex !== null && wasOpen !== null && s.reader.openKey === null && !s.list.find(wasOpen)) openNeighbour(s, moved.openIndex);
   } finally {
     s.selection.specialBusy = false;
   }
-  if (done) toasts.success(spamToastMessage(spam, done));
+  if (done) {
+    const text = spamToastMessage(spam, done);
+    if (!hadError && allUndoable && undoIds.length > 0) {
+      recordUndoToast(s, text, undoIds, undoAccounts, undoFolders);
+    } else {
+      toasts.success(text);
+    }
+  }
 }
 
 // ---------- Move / archive ----------
@@ -546,6 +677,11 @@ async function moveGroups(
   const crossTotal = groups.filter((g) => g.folder.accountId !== accountId).reduce((n, g) => n + g.refs.length, 0);
   let crossDone = 0;
   let sameMoved = 0;
+  let sameFailed = false;
+  const undoIds: number[] = [];
+  const undoAccounts: string[] = [];
+  const undoFolders: { accountId: string; folder: string }[] = [];
+  let allUndoable = true;
   let progress: number | null = null;
   s.selection.batchBusy = true;
   try {
@@ -568,7 +704,18 @@ async function moveGroups(
             results = [{ uid: g.refs[i].uid, status: "failed", reason: errorReason(e) }];
           }
           tallyResults(results, tally);
-          if (results[0]?.status !== "moved") continue;
+          if (results[0]?.status !== "moved") {
+            allUndoable = false;
+            continue;
+          }
+          const undoId = resolveUndo(results[0]);
+          if (undoId !== null) {
+            undoIds.push(undoId);
+            undoAccounts.push(source.accountId, accountId);
+            undoFolders.push({ accountId: source.accountId, folder: source.folder }, { accountId, folder: target });
+          } else {
+            allUndoable = false;
+          }
           s.reader.dropDetails([g.refs[i]]);
           movedRefs.add(refKey(g.refs[i]));
           if (!g.isConversation) {
@@ -599,18 +746,28 @@ async function moveGroups(
           moved.openIndex = removed.openIndex ?? moved.openIndex;
           return removed.undo;
         },
-        () =>
+        async () =>
           g.isConversation
             ? conversationAction === "archive"
-              ? api.conversationAction(g.refs, "archive")
-              : api.conversationAction(g.refs, "move", target)
-            : api.moveMessages(g.refs, target),
+              ? await api.conversationAction(g.refs, "archive")
+              : await api.conversationAction(g.refs, "move", target)
+            : await api.moveMessages(g.refs, target),
       );
       if (result.ok) {
         s.reader.dropDetails(g.refs);
         sameMoved += g.refs.length;
         void s.refreshStatus(source.accountId, [source.folder, target]);
+        const undoId = resolveUndo(result.value);
+        if (undoId !== null) {
+          undoIds.push(undoId);
+          undoAccounts.push(source.accountId);
+          undoFolders.push({ accountId: source.accountId, folder: source.folder }, { accountId: source.accountId, folder: target });
+        } else {
+          allUndoable = false;
+        }
       } else {
+        sameFailed = true;
+        allUndoable = false;
         toasts.error(t("mail.actions.moveFailed", { folder: source.folder, accountId: source.accountId, reason: userMessage(result.error) }));
       }
     }
@@ -620,12 +777,22 @@ async function moveGroups(
     s.selection.batchBusy = false;
     if (progress !== null) toasts.dismiss(progress);
   }
+  const crossHadFailure = tally.copiedOnly + tally.markedDeleted + tally.removalUnconfirmed + tally.failed > 0;
   if (tally.moved + tally.copiedOnly + tally.markedDeleted + tally.removalUnconfirmed + tally.failed) {
     const email = s.accounts.find(accountId)?.email ?? accountId;
     const summary = crossMoveSummaryText(tally, `${targetLabel(targetFolder)} (${email})`);
-    toasts[summary.kind](summary.text);
+    if (!crossHadFailure && !sameFailed && summary.kind === "success" && allUndoable && undoIds.length > 0) {
+      recordUndoToast(s, summary.text, undoIds, undoAccounts, undoFolders);
+    } else {
+      toasts[summary.kind](summary.text);
+    }
   } else if (sameMoved) {
     const name = s.accounts.folders[accountId]?.find((f) => f.path === target);
-    toasts.success(t("mail.actions.movedTo", { folder: name ? folderLabel(name) : target }));
+    const text = t("mail.actions.movedTo", { folder: name ? folderLabel(name) : target });
+    if (!sameFailed && allUndoable && undoIds.length > 0) {
+      recordUndoToast(s, text, undoIds, undoAccounts, undoFolders);
+    } else {
+      toasts.success(text);
+    }
   }
 }

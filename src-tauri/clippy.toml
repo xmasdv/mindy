@@ -5,5 +5,7 @@ disallowed-methods = [
     { path = "reqwest::Client::new", reason = "build HTTPS clients with tls::http_client_builder(), which installs the TLS provider and keeps the platform verifier" },
     { path = "reqwest::ClientBuilder::danger_accept_invalid_certs", reason = "certificate verification is never switched off" },
     { path = "rustls::ClientConfig::builder", reason = "use tls::client_config() / tls::connector(): the platform verifier is the only trust source" },
+    { path = "rustls::ClientConfig::builder_with_provider", reason = "use tls::client_config() / tls::connector(): the platform verifier is the only trust source" },
+    { path = "rustls::ClientConfig::builder_with_details", reason = "use tls::client_config() / tls::connector(): the platform verifier is the only trust source" },
     { path = "rustls::ConfigBuilder::dangerous", reason = "certificate verification is never switched off" },
 ]

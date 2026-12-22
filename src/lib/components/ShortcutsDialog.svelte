@@ -16,6 +16,7 @@
     markUnread: "common.markAsUnread",
     archive: "common.archive",
     move: "common.moveTo",
+    undoMove: "shortcuts.label.undoMove",
     toggleSelect: "shortcuts.label.toggleSelect",
     toggleStar: "shortcuts.label.toggleStar",
     delete: "common.delete",

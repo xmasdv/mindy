@@ -104,6 +104,9 @@ pub enum ConversationAction {
 pub struct ConversationActionResult {
     pub applied: u32,
     pub folder: FolderRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub undo: Option<u32>,
 }
 
 struct Dsu {

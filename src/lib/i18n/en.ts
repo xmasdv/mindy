@@ -166,6 +166,7 @@ export const en = {
   "account.error.passwordAgain": "Enter the password again to use a different server.",
   "account.provider.google": "Google · sign-in with Google",
   "account.provider.microsoft": "Microsoft · sign-in with Microsoft",
+  "account.provider.microsoftWork": "Microsoft 365",
 
   // Sending & undo
   "send.quitWait": "A message is sending. Wait 5 seconds and try quitting again.",
@@ -310,6 +311,14 @@ export const en = {
   "reader.imagesJunkBlocked": "Remote images are never loaded in the Junk folder.",
   "reader.imagesLocalBlocked": "Remote images are blocked for local .eml files.",
   "reader.localEmlBadge": "Local .eml file (read-only)",
+  "reader.trackers.blocked": {
+    one: "Mindy blocked {count} tracker in this message.",
+    other: "Mindy blocked {count} trackers in this message.",
+  },
+  "reader.trackers.stillBlocked": {
+    one: "Showing images. {count} tracker stays blocked.",
+    other: "Showing images. {count} trackers stay blocked.",
+  },
   "reader.bodyTitle": "Message body: {subject}",
   "reader.linkUnsupported": "This link type can’t be opened.",
   "reader.linkOpenFailed": "Could not open the link.",
@@ -341,6 +350,22 @@ export const en = {
   "delete.summary.trashed": "{count} messages moved to Trash",
   "delete.summary.withFailed": "{base}; {failed} could not be deleted",
   "delete.summary.mixed": "{trashed} messages moved to Trash; {permanent} deleted permanently",
+
+  // Undo move, archive, junk and delete
+  "undoMove.restored": {
+    one: "Message put back",
+    other: "{count} messages put back",
+  },
+  "undoMove.partial": {
+    one: "1 message put back; {skipped} already moved",
+    other: "{count} messages put back; {skipped} already moved",
+  },
+  "undoMove.alreadyMoved": {
+    one: "That message was already moved or deleted",
+    other: "Those messages were already moved or deleted",
+  },
+  "undoMove.refusedFolderChanged": "The folder changed; the move cannot be undone safely.",
+  "undoMove.failed": "Could not undo: {reason}",
 
   // Drag & cross-account move
   "drag.badge": {
@@ -650,10 +675,13 @@ export const en = {
   "error.timeout": "The server took too long to answer. Try again.",
   "error.network": "Could not reach the server. Check your connection.",
   "error.auth": "Sign-in failed. Check your credentials.",
-  "error.auth.expired": "Google sign-in expired. Sign in again.",
-  "error.auth.denied": "Sign-in was cancelled, or this Google account isn't allowed to use Mindy yet.",
+  "error.auth.expired": "Sign-in expired. Sign in again.",
+  "error.auth.denied": "Sign-in was cancelled, or this account isn't allowed to use Mindy yet.",
   "error.auth.missing_scope": "Mindy needs permission to read and send your Gmail. Sign in again and allow it.",
   "error.auth.account_mismatch": "Sign in with the same account as before.",
+  "signin.microsoft.work.adminConsent": "Your organization requires IT administrator approval before Mindy can connect. Ask your IT administrator to grant consent for Mindy's IMAP and SMTP permissions.",
+  "signin.microsoft.work.conditionalAccess": "Your organization's Conditional Access policy blocked sign-in. Ask your IT administrator whether Mindy and Microsoft 365 sign-in for IMAP are permitted from this device.",
+  "signin.microsoft.work.authDisabled": "IMAP or SMTP AUTH is disabled for this mailbox or organization. Ask your IT administrator to enable IMAP and Authenticated SMTP for your mailbox in the Exchange Admin Center.",
   "accounts.signInAgain": "Sign in again",
   "accounts.signedInAgain": "Signed in again",
   "error.invalid": "That request isn't valid.",
@@ -738,7 +766,7 @@ export const en = {
   "addAccount.provider.gmailSub": "With your Google account",
   "addAccount.provider.gmailSubApp": "With an app password",
   "addAccount.provider.outlook": "Outlook / Hotmail",
-  "addAccount.provider.outlookSub": "With your Microsoft account",
+  "addAccount.provider.outlookSub": "Outlook.com, Hotmail, or Microsoft 365 work & school",
   "addAccount.provider.icloud": "iCloud",
   "addAccount.provider.icloudSub": "With an app password",
   "addAccount.provider.yahoo": "Yahoo",
@@ -789,7 +817,11 @@ export const en = {
   "addAccount.googleSignIn.aiQuestion": "Review the repository https://github.com/xmasdv/mindy (it is the source code of the Mindy app I installed) and its privacy policy https://mindy.becominds.com/privacy.html. Is it safe? What does it do with my Gmail account and my emails? Does it send them to any server?",
   "addAccount.googleSignIn.viewCode": "View code on GitHub",
   "addAccount.microsoftSignIn.lead": "Microsoft's sign-in page opens in your browser. Mindy never sees your password.",
+  "addAccount.microsoftSignIn.workLead": "Sign in with your Microsoft 365 work or school account in your browser. Mindy never sees your password.",
   "addAccount.microsoftSignIn.privacy": "Mindy has no servers: your emails travel only between your computer and Microsoft.",
+  "addAccount.microsoftKind.label": "Microsoft account type",
+  "addAccount.microsoftKind.personal": "Personal",
+  "addAccount.microsoftKind.work": "Work or school",
   "addAccount.microsoftRequiresSignIn": "Microsoft requires signing in with Microsoft for Outlook.com, Hotmail and Live accounts.",
   "addAccount.microsoftUnavailable": "Microsoft does not allow passwords in other mail apps for Outlook.com, Hotmail and Live accounts; it requires signing in with Microsoft, which Mindy does not offer yet. Until then, use Outlook on the web.",
   "addAccount.email": "Email",
@@ -953,7 +985,19 @@ export const en = {
   "privacy.logosHint": "Mindy consults each sender's domain once (its BIMI record and website icon) and keeps the result on this computer. No cookies or account data are sent. When off, nothing is looked up and saved logos are hidden.",
   "privacy.deleteLogos": "Delete saved logos",
   "privacy.deleteLogosHint": "Removes the logos stored on this computer. They are looked up again when needed.",
+  "privacy.authenticityTitle": "Sender authenticity",
+  "privacy.listMarkerLabel": "Mark unverified senders in the list",
+  "privacy.listMarkerHint": "Shows a small warning dot in the Inbox when your mail server could not confirm who sent a message.",
   "privacy.localDataTitle": "Local data",
+
+  // Sender authenticity badges and list markers
+  "auth.verified": "Verified: {domain} signed this message",
+  "auth.unverified": "Mindy could not confirm this message comes from {domain}",
+  "auth.unverifiedUnknown": "Mindy could not confirm who sent this message",
+  "auth.via": "via {domain}",
+  "auth.viaTooltip": "Sent from {from}, authenticated via {via}",
+  "auth.spoofed": "The name shows {shown}, but the sender is {actual}",
+  "auth.markerLabel": "Unverified sender",
   "privacy.indexLabel": "Keep an encrypted local index of headers",
   "privacy.indexHint": "Stores only the sender, subject, date, read/starred/answered flags and a short preview of each message, encrypted on this computer, so lists open instantly and then sync with the server. Recipients, sizes, message bodies and attachments are never stored.",
   "privacy.eraseIndex": "Erase local index",
@@ -1031,6 +1075,7 @@ export const en = {
   "shortcuts.label.toggleRead": "Mark as read / unread",
   "shortcuts.label.toggleSelect": "Select / unselect message",
   "shortcuts.label.toggleStar": "Star / unstar",
+  "shortcuts.label.undoMove": "Undo last move or delete",
   "shortcuts.label.refresh": "Get messages",
   "shortcuts.label.next": "Next message",
   "shortcuts.label.previous": "Previous message",
@@ -1092,6 +1137,7 @@ export const en = {
   "messageList.row.unread": "Unread",
   "messageList.row.flag": "Flag",
   "messageList.row.unflag": "Unflag",
+  "messageList.row.delete": "Delete message",
   "messageList.bar.mail": "Mail",
   "messageList.bar.search": "Search",
   "messageList.bar.searchAll": "Search all",
@@ -1382,6 +1428,7 @@ export const en = {
     other: "{count} messages",
   },
   "conversation.unread": "Unread conversation",
+  "conversation.row.delete": "Delete conversation",
   "conversation.actionScope": {
     one: "Applies to {count} message in {folder}",
     other: "Applies to {count} messages in {folder}",

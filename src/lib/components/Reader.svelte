@@ -23,6 +23,8 @@
   import InlineComposer from "./InlineComposer.svelte";
   import { avatarHue, initials } from "#lib/reader-avatar";
   import SenderAvatar from "./SenderAvatar.svelte";
+  import SenderBadge from "./SenderBadge.svelte";
+  import TrackerNote from "./TrackerNote.svelte";
   import { contacts } from "#lib/stores/contacts.svelte";
 
   const detail = $derived(mail.reader.detail);
@@ -49,6 +51,8 @@
   const spam = $derived(spamActions([openRole]));
   // Defensive: a body fetched with images allowed is never drawn for a Junk folder.
   const junkImages = $derived(openRole === "junk" && detail?.remoteImages === "shown");
+  const inJunk = $derived(openRole === "junk");
+  const senderState = $derived(detail?.senderState ?? summary?.senderState);
   const senderEmail = $derived(detail?.from[0]?.email ?? "");
   let loadingImages = $state(false);
 
@@ -300,6 +304,7 @@
                     <span class="from-name">{t("common.unknownSender")}</span>
                   {/if}
                   {#if headFrom?.name}<span class="from-email">&lt;{headFrom.email}&gt;</span>{/if}
+                  <SenderBadge state={senderState} {inJunk} mode="inline" />
                 </div>
                 {#if detail}
                 <dl class={["recipients", showAllRecipients && "all"]}>
@@ -321,6 +326,7 @@
                 <time class="date num" datetime={head?.date ?? undefined}>{formatFullDate(head?.date ?? null)}</time>
               </div>
             </div>
+            <SenderBadge state={senderState} {inJunk} mode="banner" />
           </div>
 
           {/if}
@@ -381,6 +387,8 @@
               {/if}
             </div>
           {/if}
+
+          <TrackerNote count={detail.trackersBlocked} imagesShown={detail.remoteImages === "shown" && !junkImages} />
 
           <div class={["body", mailUsesLightSheet && "light-sheet"]}>
             {#if detail.html.trim() && !showOriginal && !junkImages}
