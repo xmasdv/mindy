@@ -46,5 +46,5 @@ Desktop.ini
 /playwright-report/
 /blob-report/
 
-# Wrangler local state (created by wrangler dev/deploy under web/)
+# Wrangler local state (created by wrangler dev/deploy)
 .wrangler/
