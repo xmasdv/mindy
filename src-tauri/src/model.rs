@@ -522,6 +522,8 @@ pub struct MessageDetail {
     pub text: String,
     pub attachments: Vec<AttachmentInfo>,
     pub remote_images: RemoteImages,
+    #[serde(default)]
+    pub trackers_blocked: u32,
     pub seen: bool,
     pub flagged: bool,
 }

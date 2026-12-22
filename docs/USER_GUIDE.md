@@ -97,6 +97,8 @@ Remote images are blocked by default so that opening a message contacts no third
 
 Manage trusted senders in **Settings → Privacy and security**: the list shows every trusted address with a **Remove** button. If the list cannot be read, images stay blocked. Even then, Mindy only loads plain `http(s)` images; CSS backgrounds, frames, fonts and other remote content stay blocked. Printing never loads remote content.
 
+**Trackers:** when a message contains remote tracking pixels (1×1 images, images hidden with inline CSS, or images from Mindy's small bundled list of dedicated tracking hosts), the reader shows a discreet note stating how many trackers were blocked. If you click **Show images** (or the sender is trusted), normal images load while detected trackers remain blocked, and the note updates to say so. Detection is completely offline, reports only the count, and is not saved anywhere.
+
 **Junk folder:** messages in the Junk folder (the account's resolved Junk, whether detected or chosen in Special folders) never load remote images, even from a trusted sender or after **Show images**. The reader shows a short note instead of the buttons, and the rule is enforced when the message is read, not only in the interface. Use **Not spam** to move a message back to the Inbox, where the normal rules apply.
 
 ## Sender logos

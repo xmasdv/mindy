@@ -309,6 +309,14 @@ export const en = {
   "reader.imagesBlocked": "Remote images are blocked to protect your privacy.",
   "reader.alwaysShowFrom": "Always show from {email}",
   "reader.imagesJunkBlocked": "Remote images are never loaded in the Junk folder.",
+  "reader.trackers.blocked": {
+    one: "Mindy blocked {count} tracker in this message.",
+    other: "Mindy blocked {count} trackers in this message.",
+  },
+  "reader.trackers.stillBlocked": {
+    one: "Showing images. {count} tracker stays blocked.",
+    other: "Showing images. {count} trackers stay blocked.",
+  },
   "reader.bodyTitle": "Message body: {subject}",
   "reader.linkUnsupported": "This link type can’t be opened.",
   "reader.linkOpenFailed": "Could not open the link.",

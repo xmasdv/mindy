@@ -1072,6 +1072,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         html,
         text: m.text,
         remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
+        trackersBlocked: 0,
         seen: wasSeen,
         flagged: m.flagged,
         attachments:
@@ -1214,6 +1215,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
           subject: m.subject, from: m.from, to: m.to, cc: m.cc, replyTo: [], date: m.date,
           messageId: m.messageId, references: [], html, text: m.text, attachments: [],
           remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
+          trackersBlocked: 0,
           seen: m.seen, flagged: m.flagged,
         },
         bcc: extra?.bcc ?? [],

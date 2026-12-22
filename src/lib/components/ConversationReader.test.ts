@@ -108,4 +108,38 @@ describe("ConversationReader", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(getMessage).toHaveBeenCalledTimes(1);
   });
+
+  it("shows the tracker note on the anchor and expanded members when trackers were blocked", async () => {
+    const user = userEvent.setup();
+    const trackedAnchor = detailOf(anchorRef, {
+      ...anchorDetail,
+      remoteImages: "blocked",
+      trackersBlocked: 2,
+    });
+    const trackedOlder = detailOf(olderInboxRef, {
+      ...olderInboxDetail,
+      remoteImages: "shown",
+      trackersBlocked: 1,
+    });
+    vi.spyOn(api, "getMessage").mockResolvedValue(trackedOlder);
+
+    const { container } = render(ConversationReader, {
+      props: {
+        members: [anchorRef, olderInboxRef],
+        anchorRef,
+        anchorDetail: trackedAnchor,
+        folderName: "Inbox",
+      },
+    });
+
+    expect(container.querySelector(".anchor .tracker-note")?.textContent?.trim()).toBe(
+      "Mindy blocked 2 trackers in this message.",
+    );
+
+    const toggle = container.querySelector<HTMLButtonElement>(".member-toggle")!;
+    await user.click(toggle);
+    expect(container.querySelector(".member-body .tracker-note")?.textContent?.trim()).toBe(
+      "Showing images. 1 tracker stays blocked.",
+    );
+  });
 });
