@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import { tick } from "svelte";
-import { cleanup, render } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Contact } from "#lib/ipc-types.generated";
 import { contacts } from "#lib/stores/contacts.svelte";
-import { live } from "#lib/test-support";
+import { cachedRow, live } from "#lib/test-support";
 import type { ListRow } from "#lib/types";
 import MessageRow from "./MessageRow.svelte";
 
@@ -70,6 +70,7 @@ describe("MessageRow contact name resolution", () => {
         onchoose: () => {},
         oncontext: () => {},
         ontoggleflag: () => {},
+        ondelete: () => {},
       },
     });
     expect(container.querySelector(".from")?.textContent).toBe("lucas@ddv.com.ar");
@@ -101,9 +102,115 @@ describe("MessageRow contact name resolution", () => {
         onchoose: () => {},
         oncontext: () => {},
         ontoggleflag: () => {},
+        ondelete: () => {},
       },
     });
     expect(container.querySelector(".from")?.textContent).toContain("Lucas San Miguel");
     expect(container.querySelector(".avatar")?.textContent?.trim()).toBe("LM");
+  });
+});
+
+describe("MessageRow quick delete button", () => {
+  it("renders delete button inside the action cell with proper aria-label, title and tabindex=-1", () => {
+    const { container } = render(MessageRow, {
+      props: {
+        message: makeRow(),
+        rowIndex: 1,
+        compact: false,
+        showRecipients: false,
+        selected: false,
+        cursor: false,
+        open: false,
+        account: null,
+        onpress: () => {},
+        onchoose: () => {},
+        oncontext: () => {},
+        ontoggleflag: () => {},
+        ondelete: () => {},
+      },
+    });
+    const cells = within(container).getAllByRole("gridcell");
+    expect(cells).toHaveLength(2);
+    const deleteBtn = within(cells[1]).getByRole("button", { name: "Delete message" });
+    expect(deleteBtn.getAttribute("title")).toBe("Delete message");
+    expect(deleteBtn.getAttribute("tabindex")).toBe("-1");
+    expect(deleteBtn.classList.contains("delete-btn")).toBe(true);
+  });
+
+  it("clicking and pressing delete calls ondelete without triggering onchoose, ontoggleflag, onpress, or onopenwindow", async () => {
+    const onpress = vi.fn();
+    const onchoose = vi.fn();
+    const onopenwindow = vi.fn();
+    const ontoggleflag = vi.fn();
+    const ondelete = vi.fn();
+    const { container } = render(MessageRow, {
+      props: {
+        message: makeRow(),
+        rowIndex: 1,
+        compact: false,
+        showRecipients: false,
+        selected: false,
+        cursor: false,
+        open: false,
+        account: null,
+        onpress,
+        onchoose,
+        onopenwindow,
+        oncontext: () => {},
+        ontoggleflag,
+        ondelete,
+      },
+    });
+    const deleteBtn = within(container).getByRole("button", { name: "Delete message" });
+    await fireEvent.pointerDown(deleteBtn, { button: 0, isPrimary: true });
+    await fireEvent.click(deleteBtn);
+    await fireEvent.dblClick(deleteBtn);
+
+    expect(ondelete).toHaveBeenCalledTimes(1);
+    expect(onpress).not.toHaveBeenCalled();
+    expect(onchoose).not.toHaveBeenCalled();
+    expect(ontoggleflag).not.toHaveBeenCalled();
+    expect(onopenwindow).not.toHaveBeenCalled();
+  });
+
+  it("hides the delete button for unbound display-only rows without a generation, and keeps it for cached index rows with uidValidity", () => {
+    const unbound = render(MessageRow, {
+      props: {
+        message: live("acc", "INBOX", 10, null, { subject: "Unbound" }),
+        rowIndex: 1,
+        compact: false,
+        showRecipients: false,
+        selected: false,
+        cursor: false,
+        open: false,
+        account: null,
+        onpress: () => {},
+        onchoose: () => {},
+        oncontext: () => {},
+        ontoggleflag: () => {},
+        ondelete: () => {},
+      },
+    });
+    expect(within(unbound.container).queryByRole("button", { name: "Delete message" })).toBeNull();
+    unbound.unmount();
+
+    const cached = render(MessageRow, {
+      props: {
+        message: cachedRow("acc", "INBOX", 10, 1, { subject: "Cached" }),
+        rowIndex: 1,
+        compact: false,
+        showRecipients: false,
+        selected: false,
+        cursor: false,
+        open: false,
+        account: null,
+        onpress: () => {},
+        onchoose: () => {},
+        oncontext: () => {},
+        ontoggleflag: () => {},
+        ondelete: () => {},
+      },
+    });
+    expect(within(cached.container).getByRole("button", { name: "Delete message" })).toBeTruthy();
   });
 });

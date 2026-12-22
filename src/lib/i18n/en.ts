@@ -1105,6 +1105,7 @@ export const en = {
   "messageList.row.unread": "Unread",
   "messageList.row.flag": "Flag",
   "messageList.row.unflag": "Unflag",
+  "messageList.row.delete": "Delete message",
   "messageList.bar.mail": "Mail",
   "messageList.bar.search": "Search",
   "messageList.bar.searchAll": "Search all",
@@ -1395,6 +1396,7 @@ export const en = {
     other: "{count} messages",
   },
   "conversation.unread": "Unread conversation",
+  "conversation.row.delete": "Delete conversation",
   "conversation.actionScope": {
     one: "Applies to {count} message in {folder}",
     other: "Applies to {count} messages in {folder}",

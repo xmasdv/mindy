@@ -160,6 +160,7 @@ describe("MessageRow click vs double-click", () => {
         onopenwindow,
         oncontext: vi.fn(),
         ontoggleflag: vi.fn(),
+        ondelete: vi.fn(),
       },
     });
 
@@ -175,6 +176,10 @@ describe("MessageRow click vs double-click", () => {
 
     const star = container.querySelector("button.star") as HTMLElement;
     await fireEvent.dblClick(star);
+    expect(onopenwindow).toHaveBeenCalledTimes(1);
+
+    const del = container.querySelector("button.delete-btn") as HTMLElement;
+    await fireEvent.dblClick(del);
     expect(onopenwindow).toHaveBeenCalledTimes(1);
   });
 });

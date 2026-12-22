@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Quick delete on message and conversation rows:** hovering a row in the message list reveals a trash button below the star (or beside it in compact density) to delete that specific message or conversation in one click without selecting or opening it, while still asking for confirmation before permanent deletion in Trash.
 - **Tracker notice in the reader:** when a message contains remote tracking pixels (1×1 images, images hidden with inline CSS, or images from a small bundled offline list of dedicated tracking hosts), the reader shows a discreet note with the number of blocked trackers. Even after **Show images** or for a trusted sender, detected trackers stay stripped and never load. Detection is offline, reports only a per-message count (never host names), and is not stored.
 - **Microsoft 365 work and school accounts:** **Add account → Outlook / Hotmail** now offers a **Personal** vs **Work or school** choice so organizational Microsoft 365 mailboxes sign in via Microsoft Entra ID (`/organizations` OAuth 2.0 + PKCE, `outlook.office365.com:993`, `smtp.office365.com:587`) alongside existing personal Outlook.com/Hotmail/Live accounts. Mindy validates `tid`, `iss`, `aud`, and `exp` on Microsoft ID tokens (rejecting personal tokens on work sign-ins) and shows clear, actionable messages when an organization requires IT admin consent, blocks sign-in through Conditional Access, or has IMAP/SMTP AUTH disabled for the mailbox.
 

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { contacts } from "#lib/stores/contacts.svelte";
 import { ref } from "#lib/test-support";
@@ -47,6 +47,7 @@ const baseProps = {
   onchoose: () => {},
   oncontext: () => {},
   ontoggleflag: () => {},
+  ondelete: () => {},
 };
 
 beforeEach(() => {
@@ -115,5 +116,40 @@ describe("ConversationRow", () => {
     const chip = unifiedMode.container.querySelector(".acct");
     expect(chip).not.toBeNull();
     expect(chip?.querySelector(".acct-text")?.textContent).toBe("Ada");
+  });
+
+  it("renders quick delete button in the action cell and calls ondelete without triggering row selection, flag, press, or window open", async () => {
+    const onpress = vi.fn();
+    const onchoose = vi.fn();
+    const onopenwindow = vi.fn();
+    const ontoggleflag = vi.fn();
+    const ondelete = vi.fn();
+    const { container } = render(ConversationRowComponent, {
+      props: {
+        ...baseProps,
+        message: makeRow(),
+        onpress,
+        onchoose,
+        onopenwindow,
+        ontoggleflag,
+        ondelete,
+      },
+    });
+    const cells = within(container).getAllByRole("gridcell");
+    expect(cells).toHaveLength(2);
+    const deleteBtn = within(cells[1]).getByRole("button", { name: "Delete conversation" });
+    expect(deleteBtn.getAttribute("title")).toBe("Delete conversation");
+    expect(deleteBtn.getAttribute("tabindex")).toBe("-1");
+    expect(deleteBtn.classList.contains("delete-btn")).toBe(true);
+
+    await fireEvent.pointerDown(deleteBtn, { button: 0, isPrimary: true });
+    await fireEvent.click(deleteBtn);
+    await fireEvent.dblClick(deleteBtn);
+
+    expect(ondelete).toHaveBeenCalledTimes(1);
+    expect(onpress).not.toHaveBeenCalled();
+    expect(onchoose).not.toHaveBeenCalled();
+    expect(ontoggleflag).not.toHaveBeenCalled();
+    expect(onopenwindow).not.toHaveBeenCalled();
   });
 });

@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "#lib/api";
 import { mail } from "#lib/store.svelte";
-import { live, resetStore, select } from "#lib/test-support";
+import { live, ref, resetStore, select } from "#lib/test-support";
+import { conversationToListRow } from "#lib/mail/conversations";
 import type { Account } from "#lib/types";
 import MessageList from "./MessageList.svelte";
 
@@ -54,6 +55,87 @@ describe("the message list is a grid: rows with cells, the star in its own cell"
     expect(flag.mock.calls[0][0]).toEqual([{ accountId: "a", folder: "INBOX", uidValidity: 1, uid: 1 }]);
     expect(mail.selection.selected.size).toBe(0);
     expect(mail.reader.openKey).toBeNull();
+  });
+
+  it("the quick delete button deletes only its message without deleting unrelated selected rows or opening the row", async () => {
+    const user = userEvent.setup();
+    mail.accounts.folders = {
+      a: [
+        { path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true },
+        { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true },
+      ],
+    };
+    select(mail, [mail.list.messages[1].id]);
+    const del = vi.spyOn(api, "deleteMessages").mockResolvedValue("trashed");
+    render(MessageList);
+    const [first] = screen.getAllByRole("row");
+    await user.click(within(first).getByRole("button", { name: "Eliminar mensaje" }));
+    await vi.waitFor(() => expect(del).toHaveBeenCalledOnce());
+    expect(del.mock.calls[0][0]).toEqual([{ accountId: "a", folder: "INBOX", uidValidity: 1, uid: 1 }]);
+    expect([...mail.selection.selected]).toEqual([live("a", "INBOX", 2, 1).id]);
+    expect(mail.reader.openKey).toBeNull();
+  });
+
+  it("the quick delete button asks permanent confirmation in Trash instead of deleting immediately", async () => {
+    const user = userEvent.setup();
+    mail.list.current = { accountId: "a", folder: "Trash" };
+    mail.accounts.folders = {
+      a: [{ path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true }],
+    };
+    mail.list.messages = [live("a", "Trash", 1, 1, { subject: "Uno" })];
+    mail.list.total = 1;
+    const del = vi.spyOn(api, "deleteMessages").mockResolvedValue("deleted");
+    render(MessageList);
+    const [first] = screen.getAllByRole("row");
+    await user.click(within(first).getByRole("button", { name: "Eliminar mensaje" }));
+    expect(del).not.toHaveBeenCalled();
+    expect(mail.pendingDelete).toEqual([mail.list.messages[0].id]);
+  });
+
+  it("the quick delete button on a ConversationRow deletes all members of that conversation without deleting unrelated selected rows", async () => {
+    const user = userEvent.setup();
+    mail.accounts.folders = {
+      a: [
+        { path: "INBOX", name: "INBOX", delimiter: "/", role: "inbox", selectable: true },
+        { path: "Trash", name: "Trash", delimiter: "/", role: "trash", selectable: true },
+      ],
+    };
+    const conv = conversationToListRow(
+      {
+        key: { kind: "server", root: "r1@example.com" },
+        source: "threadrefs",
+        latest: {
+          uid: 10,
+          from: [{ name: "Grace", email: "grace@example.com" }],
+          subject: "Thread",
+          date: "2026-10-01T12:00:00Z",
+          seen: true,
+          flagged: false,
+          answered: false,
+          preview: "Latest reply",
+          senderVerified: false,
+        },
+        count: 2,
+        unread: false,
+        members: [ref("a", "INBOX", 10, 1), ref("a", "INBOX", 9, 1)],
+        complete: true,
+      },
+      { accountId: "a", folder: "INBOX", uidValidity: 1 },
+    );
+    const other = live("a", "INBOX", 20, 1, { subject: "Other", date: "2026-10-01T11:00:00Z" });
+    mail.list.messages = [conv, other];
+    mail.list.total = 2;
+    select(mail, [other.id]);
+    const convAction = vi.spyOn(api, "conversationAction").mockResolvedValue({
+      applied: 2,
+      folder: { accountId: "a", folder: "INBOX", uidValidity: 1 },
+    });
+    render(MessageList);
+    const [first] = screen.getAllByRole("row");
+    await user.click(within(first).getByRole("button", { name: "Eliminar conversación" }));
+    await vi.waitFor(() => expect(convAction).toHaveBeenCalledOnce());
+    expect(convAction).toHaveBeenCalledWith([ref("a", "INBOX", 10, 1), ref("a", "INBOX", 9, 1)], "delete", null, false);
+    expect([...mail.selection.selected]).toEqual([other.id]);
   });
 
   it("the aria-activedescendant names an id that exists even though the row id holds quotes and spaces", () => {
