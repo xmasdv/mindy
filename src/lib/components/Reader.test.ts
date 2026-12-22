@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { render, screen } from "@testing-library/svelte";
+import { render, screen, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { tick } from "svelte";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatFullDate } from "#lib/format";
 import { mail } from "#lib/store.svelte";
 import { theme } from "#lib/theme.svelte";
@@ -340,5 +340,61 @@ describe("Reader tracker notice (#222)", () => {
       "Mindy blocked 2 trackers in this message.",
     );
     unmount();
+  });
+});
+
+/** happy-dom has no layout: give elements a fixed bar and button width, and return a restore function. */
+function stubLayout(barWidth: number, buttonWidth: number): () => void {
+  const saved = {
+    clientWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth"),
+    offsetWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth"),
+  };
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => barWidth });
+  Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => buttonWidth });
+  return () => {
+    for (const [key, descriptor] of Object.entries(saved)) {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, key, descriptor);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
+    }
+  };
+}
+
+describe("Reader toolbar actions", () => {
+  let restoreLayout: (() => void) | null = null;
+  afterEach(() => {
+    restoreLayout?.();
+    restoreLayout = null;
+  });
+
+  it("shows print, export and show original as icon buttons when the bar is unmeasured", () => {
+    open(40, "<p>Hi</p>");
+    render(Reader);
+    const toolbar = screen.getByRole("toolbar", { name: "Message actions" });
+    for (const name of ["Print / Save PDF", "Export .eml", "Show original"]) {
+      expect(within(toolbar).getByRole("button", { name })).toBeTruthy();
+    }
+    // Nothing folded, so the overflow button is not drawn.
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+  });
+
+  it("reflects the show-original toggle with aria-pressed", async () => {
+    const user = userEvent.setup();
+    open(41, "<p>Hi</p>");
+    render(Reader);
+    expect(screen.getByRole("button", { name: "Show original" }).getAttribute("aria-pressed")).toBe("false");
+    await user.click(screen.getByRole("button", { name: "Show original" }));
+    expect(screen.getByRole("button", { name: "Show original" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("folds the lowest-priority actions into More actions when the measured bar is narrow", async () => {
+    const user = userEvent.setup();
+    restoreLayout = stubLayout(420, 42);
+    open(42, "<p>Hi</p>");
+    render(Reader);
+    // Reply is first in priority and stays; Show original is last and folds first.
+    expect(screen.getByRole("button", { name: "Reply" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show original" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Show original" })).toBeTruthy();
   });
 });

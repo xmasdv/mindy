@@ -14,6 +14,8 @@
   import { canOfferImages, spamActions } from "#lib/spam";
   import { moveGroups } from "#lib/move-targets";
   import Icon from "./Icon.svelte";
+  import { fitToolbar, measureToolbar, menuItemsFor, type ToolbarAction } from "./toolbar-overflow";
+  import { untrack } from "svelte";
   import { chipKeyOpens } from "#lib/attachment-open";
   import { displayAttachmentName } from "#lib/attachment-risk";
   import { refOf, type AttachmentInfo, type MessageRef } from "#lib/types";
@@ -150,24 +152,57 @@
     ];
   });
 
-  /** The toolbar's width; below it the secondary actions move into "More actions" so nothing slides under the window controls. */
-  // Every action as an icon, plus the space kept for the window controls.
-  const NARROW_BAR = 520;
+  /**
+   * Every toolbar action, in priority order: the first stays longest and the bar folds from the end into "···".
+   * Fit uses the measured bar width (see the effect below), not a breakpoint.
+   */
+  const actions = $derived.by((): ToolbarAction[] => {
+    const busy = mail.selection.batchBusy || mail.selection.specialBusy;
+    const spamAction: ToolbarAction[] = spam.spam
+      ? [{ id: "spam", label: t("reader.reportSpam"), icon: "junk", disabled: !summary || busy, run: () => mail.reader.openKey !== null && void mail.reportSpam(true, [mail.reader.openKey]) }]
+      : spam.notSpam
+        ? [{ id: "spam", label: t("common.notSpam"), icon: "junk", disabled: !summary || busy, run: () => mail.reader.openKey !== null && void mail.reportSpam(false, [mail.reader.openKey]) }]
+        : [];
+    return [
+      { id: "reply", label: t("compose.title.reply"), title: t("reader.replyTitle"), labelled: true, icon: "reply", disabled: !detail, run: () => mail.startCompose("reply") },
+      { id: "replyAll", label: t("compose.title.replyAll"), title: t("reader.replyAllTitle"), labelled: true, icon: "replyAll", disabled: !detail, run: () => mail.startCompose("replyAll") },
+      { id: "forward", label: t("compose.title.forward"), title: t("reader.forwardTitle"), labelled: true, icon: "forward", disabled: !detail, run: () => mail.startCompose("forward") },
+      { id: "divider-1", label: "", icon: "", separator: true },
+      { id: "mark", label: t("reader.mark"), labelled: true, icon: "star", filled: !!summary?.flagged, active: !!summary?.flagged, disabled: !summary, open: (e) => openMenu(e, t("reader.mark"), markItems), submenu: markItems },
+      { id: "archive", label: t("common.archive"), labelled: true, icon: "archive", disabled: !summary || busy, run: () => mail.reader.openKey !== null && void mail.moveToSpecial("archive", [mail.reader.openKey]) },
+      { id: "move", label: t("common.move"), menuLabel: t("reader.moveToFolder"), title: t("reader.moveToFolder"), labelled: true, icon: "move", disabled: !summary || !moveTargets.length, open: openMoveMenu, submenu: moveTargets },
+      { id: "delete", label: t("common.delete"), title: t("common.deleteShortcut"), labelled: true, icon: "trash", danger: true, disabled: !summary, run: () => mail.reader.openKey !== null && mail.requestDelete([mail.reader.openKey]) },
+      { id: "divider-2", label: "", icon: "", separator: true },
+      ...spamAction,
+      { id: "print", label: t("reader.printPdf"), icon: "printer", disabled: !detail || actionBusy, run: () => void messageAction("print") },
+      { id: "export", label: t("reader.exportEml"), icon: "exportFile", disabled: !detail || actionBusy, run: () => void messageAction("export") },
+      { id: "showOriginal", label: t("reader.showOriginal"), menuLabel: showOriginal ? t("reader.showFormatted") : t("reader.showOriginal"), icon: "code", disabled: !detail, pressed: showOriginal, run: () => (showOriginal = !showOriginal) },
+    ];
+  });
+
   let barWidth = $state(0);
-  const narrowBar = $derived(barWidth > 0 && barWidth < NARROW_BAR);
-  const foldedItems = $derived.by((): MenuItem[] => narrowBar ? [
-    { label: t("compose.title.replyAll"), icon: "replyAll", disabled: !detail, run: () => mail.startCompose("replyAll") },
-    { label: t("compose.title.forward"), icon: "forward", disabled: !detail, run: () => mail.startCompose("forward") },
-    { label: t("common.archive"), icon: "archive", disabled: !summary || mail.selection.batchBusy || mail.selection.specialBusy, run: () => mail.reader.openKey !== null && void mail.moveToSpecial("archive", [mail.reader.openKey]) },
-  ] : []);
-  const moreItems = $derived.by((): MenuItem[] => [
-    ...foldedItems,
-    ...(spam.spam ? [{ label: t("reader.reportSpam"), icon: "junk", disabled: !summary || mail.selection.batchBusy || mail.selection.specialBusy, run: () => mail.reader.openKey !== null && void mail.reportSpam(true, [mail.reader.openKey]) }] : []),
-    ...(spam.notSpam ? [{ label: t("common.notSpam"), icon: "junk", disabled: !summary || mail.selection.batchBusy || mail.selection.specialBusy, run: () => mail.reader.openKey !== null && void mail.reportSpam(false, [mail.reader.openKey]) }] : []),
-    { label: t("reader.printPdf"), icon: "download", disabled: !detail || actionBusy, separator: foldedItems.length > 0, run: () => void messageAction("print") },
-    { label: t("reader.exportEml"), icon: "download", disabled: !detail || actionBusy, run: () => void messageAction("export") },
-    { label: showOriginal ? t("reader.showFormatted") : t("reader.showOriginal"), icon: "mail", disabled: !detail, run: () => (showOriginal = !showOriginal) },
-  ]);
+  let toolbarEl = $state<HTMLElement | null>(null);
+  /** Free width for the actions, and each action's last measured width (folded ones keep theirs). */
+  let budget = $state(Infinity);
+  let widths = $state<Record<string, number>>({});
+  // Unmeasured (0 px, e.g. before layout): show everything rather than folding on no information.
+  const fit = $derived(fitToolbar(actions, widths, barWidth > 0 ? budget : Infinity));
+  const moreItems = $derived(menuItemsFor(fit.folded));
+
+  // Re-measure when the bar changes size or its fixed items change. Reads of the measurements are untracked so this does not loop.
+  $effect(() => {
+    void barWidth;
+    void composing;
+    void showDarkMailToggle;
+    void mail.reader.openKey;
+    const bar = toolbarEl;
+    if (!bar) return;
+    untrack(() => {
+      const measured = measureToolbar(bar);
+      budget = measured.budget;
+      widths = { ...widths, ...measured.widths };
+    });
+  });
 
   let chipMenu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
@@ -241,28 +276,35 @@
     {#if composing}
       <div class="toolbar cmd-slot" bind:this={cmdSlot} data-tauri-drag-region></div>
     {/if}
-    <div class="toolbar" hidden={composing} role="toolbar" aria-label={t("reader.toolbar")} data-tauri-drag-region bind:clientWidth={barWidth}>
+    <div class="toolbar" hidden={composing} role="toolbar" aria-label={t("reader.toolbar")} data-tauri-drag-region bind:clientWidth={barWidth} bind:this={toolbarEl}>
       {#if showBackToList(view.pane)}
         <button class="tb back" type="button" title={t("reader.backTitle")} onclick={() => mail.closeReader()}><span aria-hidden="true">←</span><span>{t("reader.back")}</span></button>
         <span class="sep" aria-hidden="true"></span>
       {/if}
-      <button class="tb" type="button" title={t("reader.replyTitle")} disabled={!detail} onclick={() => mail.startCompose("reply")}><Icon name="reply" size={17} /><span class="lbl">{t("compose.title.reply")}</span></button>
-      {#if !narrowBar}
-      <button class="tb" type="button" title={t("reader.replyAllTitle")} disabled={!detail} onclick={() => mail.startCompose("replyAll")}><Icon name="replyAll" size={17} /><span class="lbl">{t("compose.title.replyAll")}</span></button>
-      <button class="tb" type="button" title={t("reader.forwardTitle")} disabled={!detail} onclick={() => mail.startCompose("forward")}><Icon name="forward" size={17} /><span class="lbl">{t("compose.title.forward")}</span></button>
-      {/if}
-      <span class="sep" aria-hidden="true"></span>
-      <button type="button" title={t("reader.mark")} class={["tb", summary?.flagged && "active"]} aria-haspopup="menu" disabled={!summary} onclick={(e) => openMenu(e, t("reader.mark"), markItems)}><Icon name="star" size={17} filled={!!summary?.flagged} /><span class="lbl">{t("reader.mark")}</span></button>
-      {#if !narrowBar}
-      <button class="tb" type="button" title={t("common.archive")} disabled={!summary || mail.selection.batchBusy || mail.selection.specialBusy} onclick={() => mail.reader.openKey !== null && mail.moveToSpecial("archive", [mail.reader.openKey])}><Icon name="archive" size={17} /><span class="lbl">{t("common.archive")}</span></button>
-      {/if}
-      <button class="tb" type="button" title={t("reader.moveToFolder")} aria-haspopup="menu" disabled={!summary || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{t("common.move")}</span></button>
-      <button class="tb danger" type="button" title={t("common.deleteShortcut")} disabled={!summary} onclick={() => mail.reader.openKey !== null && mail.requestDelete([mail.reader.openKey])}><Icon name="trash" size={17} /><span class="lbl">{t("common.delete")}</span></button>
+      {#each fit.visible as a (a.id)}
+        {#if a.separator}
+          <span class="sep" data-divider aria-hidden="true"></span>
+        {:else}
+          <button
+            type="button"
+            data-action={a.id}
+            class={["tb", a.danger && "danger", (a.active || a.pressed) && "active"]}
+            title={a.title ?? a.label}
+            aria-label={a.labelled ? undefined : a.label}
+            aria-haspopup={a.open ? "menu" : undefined}
+            aria-pressed={a.pressed}
+            disabled={a.disabled}
+            onclick={(e) => (a.open ? a.open(e) : a.run?.())}
+          ><Icon name={a.icon} size={17} filled={a.filled} />{#if a.labelled}<span class="lbl">{a.label}</span>{/if}</button>
+        {/if}
+      {/each}
       {#if showDarkMailToggle}
         <button class={["tb", showOriginalColours && "active"]} type="button" title={t("reader.originalColours")} aria-label={t("reader.originalColours")} aria-pressed={showOriginalColours} onclick={() => (showOriginalColours = !showOriginalColours)}><Icon name="sun" size={17} /></button>
       {/if}
-      <button class="tb" type="button" title={t("common.moreActions")} aria-label={t("common.moreActions")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, t("common.moreActions"), moreItems)}><Icon name="more" size={17} /></button>
-      <span class="grow" data-tauri-drag-region></span>
+      {#if fit.folded.length}
+        <button class="tb" type="button" data-more title={t("common.moreActions")} aria-label={t("common.moreActions")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, t("common.moreActions"), moreItems)}><Icon name="more" size={17} /></button>
+      {/if}
+      <span class="grow" data-grow data-tauri-drag-region></span>
     </div>
 
     <div class="scroll" use:scrollEdge>
