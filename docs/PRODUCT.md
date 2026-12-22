@@ -46,7 +46,7 @@ An export to vCard writes a plain `.vcf` file to a place you choose; that file i
 
 | Area | Included |
 |---|---|
-| Accounts | Generic IMAP/SMTP with password (or app password); Gmail via OAuth 2.0 (PKCE) and personal Outlook.com/Hotmail/Live accounts via **Sign in with Microsoft** (OAuth 2.0 + PKCE) |
+| Accounts | Generic IMAP/SMTP with password (or app password); Gmail via OAuth 2.0 (PKCE) and personal Outlook.com/Hotmail/Live plus Microsoft 365 work and school accounts via **Sign in with Microsoft** (OAuth 2.0 + PKCE) |
 | Navigation | Folder tree per account with unread badges; collapsible sidebar (<kbd>Ctrl</kbd>+<kbd>\</kbd>, persisted across restarts); unified **All inboxes**, **Unread**, **Flagged**, and cross-account search (shown with two or more accounts) |
 | Notifications | Desktop notifications for new INBOX mail through IMAP IDLE; clicking one opens the message; switch on or off in the sidebar or Settings → Notifications |
 | Reading | Paged message list (newest first), server-side search, optional **Conversations** (off by default), standalone message windows (double-click), sanitized HTML reader with dark-mode message rendering (and per-message **Show original colours**) |
@@ -67,7 +67,7 @@ An export to vCard writes a plain `.vcf` file to a place you choose; that file i
 | Offline mode | Requires the network; no sync engine |
 | Local mail store | Message bodies and attachments stay on the server; search is server-side. Only the optional encrypted header index (headers only) is kept locally (see the [README](../README.md#local-header-index)) |
 | Calendar and contact sync | Calendar is not included. The address book is local only; syncing contacts with Google or Microsoft is planned, see [ROADMAP.md](ROADMAP.md) |
-| Organizational Microsoft 365 OAuth | Personal Outlook.com/Hotmail/Live OAuth is included; organizational Microsoft 365 (work/school) OAuth is planned, see [ROADMAP.md](ROADMAP.md) |
+| Shared mailboxes and delegation | Microsoft 365 work and school mailboxes are supported for direct sign-in; shared mailboxes and delegated access are out of scope |
 | AI features | Out of scope |
 
 ## Known limits

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Microsoft 365 work and school accounts:** **Add account → Outlook / Hotmail** now offers a **Personal** vs **Work or school** choice so organizational Microsoft 365 mailboxes sign in via Microsoft Entra ID (`/organizations` OAuth 2.0 + PKCE, `outlook.office365.com:993`, `smtp.office365.com:587`) alongside existing personal Outlook.com/Hotmail/Live accounts. Mindy validates `tid`, `iss`, `aud`, and `exp` on Microsoft ID tokens (rejecting personal tokens on work sign-ins) and shows clear, actionable messages when an organization requires IT admin consent, blocks sign-in through Conditional Access, or has IMAP/SMTP AUTH disabled for the mailbox.
+
 ## [1.5.0] - 2026-12-18
 
 ### Added
