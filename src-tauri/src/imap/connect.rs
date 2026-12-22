@@ -514,11 +514,17 @@ mod tests {
                 .await
                 .unwrap();
         });
+        let auth = if is_oauth {
+            AuthMethod::GoogleOauth
+        } else {
+            AuthMethod::Password
+        };
         let (peek_stream, peek) = PeekStream::new(client_io);
         let outcome = authenticate_with_peek(
             Client::new(peek_stream),
             "ana@example.com",
             cred,
+            auth,
             Some(&peek),
         )
         .await
