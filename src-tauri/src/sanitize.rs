@@ -254,7 +254,7 @@ fn is_hidden_element(node: &dom_query::NodeRef<'_>) -> bool {
     false
 }
 
-fn host_matches_list(host: &str, mut list: impl Iterator<Item = &str>) -> bool {
+fn host_matches_list<'a>(host: &str, mut list: impl Iterator<Item = &'a str>) -> bool {
     let normalized = host.trim_end_matches('.');
     if normalized.is_empty() {
         return false;

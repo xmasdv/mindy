@@ -1070,7 +1070,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         html,
         text: m.text,
         remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
-        trackersBlocked: hasRemote ? 1 : 0,
+        trackersBlocked: 0,
         seen: wasSeen,
         flagged: m.flagged,
         attachments:
