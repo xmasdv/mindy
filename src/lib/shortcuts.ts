@@ -24,7 +24,8 @@ export type ShortcutId =
   | "open"
   | "toggleSidebar"
   | "contacts"
-  | "help";
+  | "help"
+  | "print";
 
 /** Which key map is active: Mindy's own, or one that mimics Outlook or Gmail. */
 export type ShortcutPreset = "mindy" | "outlook" | "gmail";
@@ -67,6 +68,8 @@ const build = (defs: Def[]): readonly Shortcut[] =>
 // Shared by every preset: arrows, Enter, refresh, composer send, Esc, undo and help.
 const common = {
   undoMove: ["undoMove", "Undo last move or delete", "Messages", [c("z", ctrl)], ["Ctrl+Z"]] as Def,
+  // Ctrl+P (Cmd+P on macOS) prints the open message; it never fires while typing or with a dialog open.
+  print: ["print", "Print message", "Messages", [c("p", ctrl)], ["Ctrl+P"]] as Def,
   send: ["send", "Send message", "Composer", [c("Enter", ctrl)], ["Ctrl+Enter"], true] as Def,
   close: ["closeDialog", "Close message, composer, or dialog", "General", [c("Escape")], ["Esc"]] as Def,
   toggleSidebar: ["toggleSidebar", "Toggle sidebar", "General", [c("\\", ctrl)], ["Ctrl+\\"]] as Def,
@@ -82,6 +85,7 @@ export const SHORTCUTS: readonly Shortcut[] = build([
   ["toggleStar", "Star / unstar", "Messages", [c("s")], ["S"]],
   ["delete", "Delete", "Messages", [c("Delete")], ["Delete"]],
   common.undoMove,
+  common.print,
   ["next", "Next message", "Navigation", [c("ArrowDown"), c("j")], ["↓", "J"]],
   ["previous", "Previous message", "Navigation", [c("ArrowUp"), c("k")], ["↑", "K"]],
   ["open", "Open message", "Navigation", [c("Enter")], ["Enter"]],
@@ -106,6 +110,7 @@ const OUTLOOK: readonly Shortcut[] = build([
   ["archive", "Archive", "Messages", [c("Backspace")], ["Backspace"]],
   ["move", "Move to…", "Messages", [c("v", { ctrl: true, shift: true })], ["Ctrl+Shift+V"]],
   common.undoMove,
+  common.print,
   ["next", "Next message", "Navigation", [c("ArrowDown")], ["↓"]],
   ["previous", "Previous message", "Navigation", [c("ArrowUp")], ["↑"]],
   ["open", "Open message", "Navigation", [c("Enter")], ["Enter"]],
@@ -130,6 +135,7 @@ const GMAIL: readonly Shortcut[] = build([
   ["markUnread", "Mark as unread", "Messages", [c("u", shift)], ["Shift+U"]],
   ["toggleSelect", "Select / unselect message", "Messages", [c("x")], ["X"]],
   common.undoMove,
+  common.print,
   ["next", "Next message", "Navigation", [c("j"), c("ArrowDown")], ["J", "↓"]],
   ["previous", "Previous message", "Navigation", [c("k"), c("ArrowUp")], ["K", "↑"]],
   ["open", "Open message", "Navigation", [c("o"), c("Enter")], ["O", "Enter"]],
@@ -203,6 +209,9 @@ export function matchShortcut(event: KeyLike, context: ShortcutContext, preset: 
       : !context.typing && !context.modalOpen;
     if (shortcut.local) run = false;
     if (shortcut.id === "closeDialog") run = !context.modalOpen && !context.typing;
+    if (shortcut.id === "print") {
+      return { id: shortcut.id, preventDefault: true, run: !context.typing && !context.modalOpen };
+    }
     if (shortcut.id === "undoMove") {
       run = !context.modalOpen && !context.typing;
       return { id: shortcut.id, preventDefault: run, run };

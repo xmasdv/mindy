@@ -1073,6 +1073,7 @@ export const es = {
   "shortcuts.label.toggleSelect": "Seleccionar / quitar selección del mensaje",
   "shortcuts.label.toggleStar": "Destacar / quitar destacado",
   "shortcuts.label.undoMove": "Deshacer el último movimiento o eliminación",
+  "shortcuts.label.print": "Imprimir el mensaje",
   "shortcuts.label.refresh": "Recibir mensajes",
   "shortcuts.label.next": "Mensaje siguiente",
   "shortcuts.label.previous": "Mensaje anterior",

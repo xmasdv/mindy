@@ -17,6 +17,7 @@
     archive: "common.archive",
     move: "common.moveTo",
     undoMove: "shortcuts.label.undoMove",
+    print: "shortcuts.label.print",
     toggleSelect: "shortcuts.label.toggleSelect",
     toggleStar: "shortcuts.label.toggleStar",
     delete: "common.delete",

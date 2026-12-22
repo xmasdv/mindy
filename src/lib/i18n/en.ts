@@ -1076,6 +1076,7 @@ export const en = {
   "shortcuts.label.toggleSelect": "Select / unselect message",
   "shortcuts.label.toggleStar": "Star / unstar",
   "shortcuts.label.undoMove": "Undo last move or delete",
+  "shortcuts.label.print": "Print message",
   "shortcuts.label.refresh": "Get messages",
   "shortcuts.label.next": "Next message",
   "shortcuts.label.previous": "Previous message",
