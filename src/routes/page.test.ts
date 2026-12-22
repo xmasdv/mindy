@@ -134,7 +134,9 @@ describe("Ctrl+P prints the open message", () => {
   it("prints the message open in the reader", async () => {
     const user = userEvent.setup();
     render(Page);
-    await tick();
+    // Wait for the reader to render and for the page's startup to settle, so no dialog swallows the key.
+    await screen.findByRole("heading", { name: "Plan" });
+    await vi.waitFor(() => expect(modals.open).toBe(false));
     await user.keyboard("{Control>}p{/Control}");
     expect(printMessageNow).toHaveBeenCalledWith(expect.objectContaining({ accountId: "a", uid: 7 }));
   });
@@ -142,7 +144,8 @@ describe("Ctrl+P prints the open message", () => {
   it("does not print while typing in a field", async () => {
     const user = userEvent.setup();
     render(Page);
-    await tick();
+    await screen.findByRole("heading", { name: "Plan" });
+    await vi.waitFor(() => expect(modals.open).toBe(false));
     const field = document.createElement("textarea");
     document.body.append(field);
     field.focus();
