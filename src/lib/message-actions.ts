@@ -32,6 +32,16 @@ export async function printMessageNow(ref: MessageRef): Promise<void> {
   }
 }
 
+/** Saves a message as .eml through the save dialog; a cancelled dialog saves nothing and shows no toast. */
+export async function exportMessageNow(ref: MessageRef): Promise<void> {
+  try {
+    const path = await api.exportMessage(ref);
+    if (path) toasts.success(t("mail.reader.attachmentSaved", { path }));
+  } catch (e) {
+    toasts.error(t("reader.exportFailed", { reason: userMessage(e) }));
+  }
+}
+
 /** Print the isolated message frame, not the application window. */
 export function printDocument(html: string): void {
   const frame = document.createElement("iframe");

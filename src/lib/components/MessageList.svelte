@@ -19,6 +19,7 @@
   import { folderLabel } from "#lib/format";
   import { openMessageInWindow, connectMessageWindows } from "#lib/message-windows";
   import { toasts } from "#lib/toast.svelte";
+  import { exportMessageNow, printMessageNow } from "#lib/message-actions";
   import type { ListRow, SearchScope } from "#lib/types";
   import { listKeyAction } from "#lib/list-actions";
   import { dragBadgeText, dropTargetAt } from "#lib/drag-move";
@@ -288,6 +289,8 @@
   function menuItems(rows: string[]): MenuItem[] {
     const messages = rows.map((r) => mail.list.find(r)).filter(isActionable);
     const one = rows.length === 1;
+    // Print and export act on one message: they are disabled for a multi-selection.
+    const single = one ? messages[0] : undefined;
     const allSeen = messages.every((m) => m.seen);
     const allFlagged = messages.every((m) => m.flagged);
     const busy = mail.selection.batchBusy || mail.selection.specialBusy;
@@ -321,6 +324,8 @@
       { label: t("messageList.menu.archive"), icon: "archive", separator: true, disabled: busy, run: () => void mail.moveToSpecial("archive", rows) },
       ...(spam.spam ? [{ label: t("messageList.menu.reportSpam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(true, rows) }] : []),
       ...(spam.notSpam ? [{ label: t("messageList.menu.notSpam"), icon: "junk", disabled: busy, run: () => void mail.reportSpam(false, rows) }] : []),
+      { label: t("reader.printPdf"), icon: "printer", disabled: !single, run: () => single && void printMessageNow(single.ref) },
+      { label: t("reader.exportEml"), icon: "exportFile", disabled: !single, run: () => single && void exportMessageNow(single.ref) },
       {
         label: t("messageList.menu.moveTo"),
         icon: "move",
