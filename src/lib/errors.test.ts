@@ -12,6 +12,29 @@ describe("sign-in errors", () => {
     expect(codes.length).toBeGreaterThan(0);
     expect(Object.keys(AUTH_MESSAGES).sort()).toEqual(codes);
   });
+
+  it("words Microsoft work-account auth errors in English and Spanish with IT admin guidance", () => {
+    for (const detail of ["admin_consent", "conditional_access", "auth_disabled"]) {
+      setLocale("en");
+      const en = userMessage({ kind: "auth", detail });
+      setLocale("es-419");
+      const es = userMessage({ kind: "auth", detail });
+      expect(en, detail).not.toBe("Sign-in failed. Check your credentials.");
+      expect(es, detail).not.toBe("No se pudo iniciar sesión. Revisa tus credenciales.");
+      expect(es, detail).not.toBe(en);
+    }
+    setLocale("en");
+  });
+
+  it("keeps shared sign-in expiry and denial messages provider-neutral across locales", () => {
+    for (const locale of ["en", "es-419"] as const) {
+      setLocale(locale);
+      for (const detail of ["expired", "access_denied", "cancelled"]) {
+        expect(userMessage({ kind: "auth", detail }), `${locale}:${detail}`).not.toMatch(/google|gmail/i);
+      }
+    }
+    setLocale("en");
+  });
 });
 
 const ref = (over: Partial<MessageRef> = {}): MessageRef => ({ accountId: "a", folder: "INBOX", uidValidity: 7, uid: 42, ...over });

@@ -3,7 +3,7 @@
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
-use super::{GMAIL_IMAP_HOST, MICROSOFT_IMAP_HOST, MICROSOFT_SMTP_HOST};
+use super::{GMAIL_IMAP_HOST, MICROSOFT_IMAP_HOST, MICROSOFT_SMTP_HOST, MICROSOFT_WORK_SMTP_HOST};
 use crate::cache::CacheStore;
 use crate::error::{AppError, AppResult, invalid, sign_in};
 use crate::forget::{ForgetAccount, forget_everywhere};
@@ -12,7 +12,7 @@ use crate::imap::Credential;
 use crate::language::Language;
 use crate::logging::Stage;
 use crate::model::{
-    Account, AccountUpdate, AuthMethod, NewPasswordAccount, Security, ServerConfig,
+    Account, AccountUpdate, AuthMethod, MicrosoftKind, NewPasswordAccount, Security, ServerConfig,
 };
 use crate::oauth::{self, GoogleClient, MicrosoftClient};
 use crate::rules::RuleStore;
@@ -163,19 +163,26 @@ pub async fn add_microsoft_account(
     watchers: State<'_, Watchers>,
     language: State<'_, Language>,
     login_hint: Option<String>,
+    kind: Option<MicrosoftKind>,
 ) -> AppResult<Account> {
+    let kind = kind.unwrap_or_default();
     let client = MicrosoftClient::from_env()?;
     let hint = login_hint
         .as_deref()
         .map(str::trim)
         .filter(|h| !h.is_empty());
     let mut cancel = state.begin_sign_in();
-    let signed_in = oauth::sign_in_microsoft(&client, hint, language.read(), &mut cancel, |url| {
-        open_consent(&app, url)
-    })
-    .await?;
+    let signed_in =
+        oauth::sign_in_microsoft(&client, hint, kind, language.read(), &mut cancel, |url| {
+            open_consent(&app, url)
+        })
+        .await?;
     ensure_not_cancelled(&cancel)?;
 
+    let (smtp_host, auth) = match kind {
+        MicrosoftKind::Personal => (MICROSOFT_SMTP_HOST, AuthMethod::MicrosoftOauth),
+        MicrosoftKind::Work => (MICROSOFT_WORK_SMTP_HOST, AuthMethod::MicrosoftWorkOauth),
+    };
     let account = Account {
         id: uuid::Uuid::new_v4().to_string(),
         display_name: signed_in
@@ -191,11 +198,11 @@ pub async fn add_microsoft_account(
             security: Security::Tls,
         },
         smtp: ServerConfig {
-            host: MICROSOFT_SMTP_HOST.into(),
+            host: smtp_host.into(),
             port: 587,
             security: Security::StartTls,
         },
-        auth: AuthMethod::MicrosoftOauth,
+        auth,
         check_minutes: None,
         special_folders: Default::default(),
         credential_version: 0,
@@ -246,11 +253,17 @@ pub async fn reauth_account(
             .await?;
             (signed.email, signed.refresh_token, signed.access)
         }
-        AuthMethod::MicrosoftOauth => {
+        AuthMethod::MicrosoftOauth | AuthMethod::MicrosoftWorkOauth => {
+            let kind = if account.auth == AuthMethod::MicrosoftWorkOauth {
+                MicrosoftKind::Work
+            } else {
+                MicrosoftKind::Personal
+            };
             let client = MicrosoftClient::from_env()?;
             let signed = oauth::sign_in_microsoft(
                 &client,
                 Some(account.email.as_str()),
+                kind,
                 locale,
                 &mut cancel,
                 open,

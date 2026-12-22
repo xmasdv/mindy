@@ -15,6 +15,7 @@
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import ProviderIcon, { type ProviderIconKind } from "./ProviderIcon.svelte";
+  import Segmented from "./settings/Segmented.svelte";
 
   const PRIVACY_URL = "https://mindy.becominds.com/privacy.html";
 
@@ -142,6 +143,7 @@
   let microsoftAvailable = $state(false);
 
   let step = $state<Step>("pick");
+  let microsoftKind = $state<"personal" | "work">("personal");
   let whyOpen = $state(false);
   let showPassword = $state(false);
   let routedFromCustom = $state(false);
@@ -331,6 +333,7 @@
       return;
     }
     if (target === "outlook") {
+      microsoftKind = "personal";
       step = "outlook";
       return;
     }
@@ -379,6 +382,7 @@
     discoverState = "idle";
     routedFromCustom = false;
     passwordFromSignIn = false;
+    microsoftKind = "personal";
     whyOpen = false;
     step = "pick";
   }
@@ -412,6 +416,7 @@
     cancelDiscovery();
     discoverState = "idle";
     routedFromCustom = true;
+    microsoftKind = "personal";
     step = "outlook";
     return true;
   }
@@ -524,7 +529,7 @@
       const hint = isValidEmail(email) ? email.trim() : undefined;
       const account = provider === "google"
         ? await api.addGoogleAccount(hint)
-        : await api.addMicrosoftAccount(hint);
+        : await api.addMicrosoftAccount(hint, microsoftKind);
       addedAccount = account;
       void mail.accountAdded(account);
     } catch (e) {
@@ -791,8 +796,21 @@
               <span>{email.trim()}</span>
             </div>
           {/if}
+        {:else}
+          <Segmented
+            name="microsoft-kind"
+            label={t("addAccount.microsoftKind.label")}
+            value={microsoftKind}
+            options={[
+              { value: "personal", label: t("addAccount.microsoftKind.personal") },
+              { value: "work", label: t("addAccount.microsoftKind.work") },
+            ]}
+            onchange={(v) => (microsoftKind = v)}
+          />
         {/if}
-        <p class="lead">{t("addAccount.microsoftSignIn.lead")}</p>
+        <p class="lead">
+          {microsoftKind === "work" ? t("addAccount.microsoftSignIn.workLead") : t("addAccount.microsoftSignIn.lead")}
+        </p>
         <button type="button" class="btn primary block" onclick={() => void signInWithProvider("microsoft")}>
           {t("addAccount.continueMicrosoft")}
         </button>
