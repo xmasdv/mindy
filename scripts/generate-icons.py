@@ -16,8 +16,9 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "src-tauri" / "icons"
 SS = 8  # supersampling factor (geometry is snapped to final pixels first)
-C1, C2 = (37, 99, 235), (11, 42, 92)    # tile gradient: brand blue -> deep navy
-TEAL, BLUE, WHITE = (14, 165, 164), (96, 150, 255), (255, 255, 255)  # BLUE lifted to read on the brighter tile
+TILE_TOP_LEFT, TILE_BOTTOM_RIGHT = (14, 165, 164), (8, 108, 106)  # tile gradient: Mindy teal #0EA5A4 -> #086C6A
+LEFT_ARC, RIGHT_ARC = (37, 99, 235), (96, 150, 255)  # left: brand blue #2563EB (visible on the teal tile); right: light blue #6096FF
+WHITE = (255, 255, 255)                 # the M and the highlight ring
 RING_ALPHA = 46                         # ~18% white inner highlight ring (sizes <= 48)
 ICO_SIZES = [16, 20, 24, 30, 32, 36, 40, 48, 64, 72, 96, 128, 256]
 
@@ -65,7 +66,7 @@ def render(n):
     for y in range(gs):
         for x in range(gs):
             t = (x + y) / (2 * gs - 2)
-            px[x, y] = tuple(round(C1[i] + (C2[i] - C1[i]) * t) for i in range(3))
+            px[x, y] = tuple(round(TILE_TOP_LEFT[i] + (TILE_BOTTOM_RIGHT[i] - TILE_TOP_LEFT[i]) * t) for i in range(3))
     grad = grad.resize((big, big), Image.BILINEAR)
     mask = Image.new("L", (big, big), 0)
     m = g["m"] * s
@@ -113,14 +114,14 @@ def render(n):
             top = max(lw / 2 + s, T - n * 0.22 * s)
             end = T + n * 0.03 * s
             gap = max(lw / 2 + 0.5 * s, n * 0.06 * s)
-            curves = ((TEAL, (L + lw / 2, top), (cx - (cx - L) * 0.4, top), (cx - gap, end)),
-                      (BLUE, (R - lw / 2, top), (cx + (R - cx) * 0.4, top), (cx + gap, end)))
+            curves = ((LEFT_ARC, (L + lw / 2, top), (cx - (cx - L) * 0.4, top), (cx - gap, end)),
+                      (RIGHT_ARC, (R - lw / 2, top), (cx + (R - cx) * 0.4, top), (cx + gap, end)))
         else:
             k = big / 512
             lw = max(2 * s, round(24 * k) // s * s)
             curves = tuple((col, *[(a * k, b * k) for a, b in pts]) for col, *pts in (
-                (TEAL, (120, 135), (190, 135), (232, 205)),
-                (BLUE, (392, 135), (322, 135), (280, 205))))
+                (LEFT_ARC, (120, 135), (190, 135), (232, 205)),
+                (RIGHT_ARC, (392, 135), (322, 135), (280, 205))))
         for col, p0, p1, p2 in curves:
             for x, y in bezier(p0, p1, p2, steps=200):
                 d.ellipse([x - lw / 2, y - lw / 2, x + lw / 2, y + lw / 2], fill=col)
