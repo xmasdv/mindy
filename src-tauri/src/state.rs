@@ -16,7 +16,7 @@ use crate::host_guard::{
 };
 use crate::imap::{self, Capabilities, Credential, ImapSession, Stream};
 use crate::keychain::SecretStore;
-use crate::model::{Account, AccountUpdate, AuthMethod, Folder};
+use crate::model::{Account, AccountUpdate, AuthMethod, Folder, MicrosoftKind};
 use crate::oauth::{self, AccessToken, GoogleClient, MicrosoftClient};
 use crate::store::AccountStore;
 
@@ -545,10 +545,12 @@ impl AppState {
                     invalid::GOOGLE_SIGN_IN,
                     "Google accounts sign in with Google",
                 )),
-                AuthMethod::MicrosoftOauth => Err(AppError::rejected(
-                    invalid::MICROSOFT_SIGN_IN,
-                    "Microsoft accounts sign in with Microsoft",
-                )),
+                AuthMethod::MicrosoftOauth | AuthMethod::MicrosoftWorkOauth => {
+                    Err(AppError::rejected(
+                        invalid::MICROSOFT_SIGN_IN,
+                        "Microsoft accounts sign in with Microsoft",
+                    ))
+                }
                 AuthMethod::Password => unreachable!(),
             };
         }
@@ -754,7 +756,12 @@ impl AppState {
                     .await?;
                 Ok(Credential::Bearer(bearer))
             }
-            AuthMethod::MicrosoftOauth => {
+            AuthMethod::MicrosoftOauth | AuthMethod::MicrosoftWorkOauth => {
+                let kind = if account.auth == AuthMethod::MicrosoftWorkOauth {
+                    MicrosoftKind::Work
+                } else {
+                    MicrosoftKind::Personal
+                };
                 let key = account.secret_key();
                 let account_id = account.id.clone();
                 let bearer = self
@@ -765,9 +772,12 @@ impl AppState {
                                     .into(),
                             )
                         })?;
-                        let refreshed =
-                            oauth::refresh_microsoft(&MicrosoftClient::from_env()?, &refresh_token)
-                                .await?;
+                        let refreshed = oauth::refresh_microsoft(
+                            &MicrosoftClient::from_env()?,
+                            &refresh_token,
+                            kind,
+                        )
+                        .await?;
                         if let Some(rotated) = refreshed
                             .refresh_token
                             .filter(|next| !next.is_empty() && next != &refresh_token)

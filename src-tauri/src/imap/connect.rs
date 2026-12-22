@@ -7,8 +7,8 @@ use tokio_rustls::client::TlsStream;
 
 use super::peek::{PeekHandle, PeekStream};
 use super::{Capabilities, Credential, ImapSession, read_capabilities};
-use crate::error::{AppError, AppResult, NetCause, invalid};
-use crate::model::{Account, Security};
+use crate::error::{AppError, AppResult, NetCause, invalid, sign_in};
+use crate::model::{Account, AuthMethod, Security};
 
 /// The XOAUTH2 response: the token on the first challenge, then an empty response.
 /// Gmail answers a rejected token with a base64 JSON error challenge; answering it
@@ -115,14 +115,21 @@ pub async fn connect(
         }
     }
 
-    let mut session =
-        match authenticate_with_peek(client, &account.username, credential, Some(&peek)).await {
-            Ok(session) => session,
-            Err((err, kind, code)) => {
-                crate::logging::log_login(&account.id, kind, code);
-                return Err(err);
-            }
-        };
+    let mut session = match authenticate_with_peek(
+        client,
+        &account.username,
+        credential,
+        account.auth,
+        Some(&peek),
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err((err, kind, code)) => {
+            crate::logging::log_login(&account.id, kind, code);
+            return Err(err);
+        }
+    };
     let caps = read_capabilities(&mut session).await?;
     Ok((session, caps))
 }
@@ -135,7 +142,25 @@ pub(super) async fn authenticate<S: super::Stream>(
     username: &str,
     credential: &Credential,
 ) -> AppResult<async_imap::Session<S>> {
-    authenticate_with_peek(client, username, credential, None)
+    authenticate_with_peek(
+        client,
+        username,
+        credential,
+        AuthMethod::MicrosoftOauth,
+        None,
+    )
+    .await
+    .map_err(|(err, _, _)| err)
+}
+
+#[cfg(test)]
+pub(super) async fn authenticate_with_auth<S: super::Stream>(
+    client: Client<S>,
+    username: &str,
+    credential: &Credential,
+    auth: AuthMethod,
+) -> AppResult<async_imap::Session<S>> {
+    authenticate_with_peek(client, username, credential, auth, None)
         .await
         .map_err(|(err, _, _)| err)
 }
@@ -144,6 +169,7 @@ async fn authenticate_with_peek<S: super::Stream>(
     client: Client<S>,
     username: &str,
     credential: &Credential,
+    auth: AuthMethod,
     peek: Option<&PeekHandle>,
 ) -> Result<async_imap::Session<S>, (AppError, &'static str, &'static str)> {
     let (res, is_password) = match credential {
@@ -167,8 +193,34 @@ async fn authenticate_with_peek<S: super::Stream>(
         }
         Err((e, _)) => {
             let captured = peek.map(PeekHandle::take_text);
-            Err(classify_login_error(e, is_password, captured.as_deref()))
+            let (err, kind, code) = classify_login_error(e, is_password, captured.as_deref());
+            let err = map_work_imap_auth_disabled(auth, err, captured.as_deref());
+            Err((err, kind, code))
         }
+    }
+}
+
+fn is_imap_auth_disabled(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("user is authenticated but not connected")
+        || lower.contains("authenticate failed")
+}
+
+fn map_work_imap_auth_disabled(
+    auth: AuthMethod,
+    err: AppError,
+    captured: Option<&str>,
+) -> AppError {
+    if auth != AuthMethod::MicrosoftWorkOauth {
+        return err;
+    }
+    match err {
+        AppError::Auth(msg)
+            if is_imap_auth_disabled(&msg) || captured.is_some_and(is_imap_auth_disabled) =>
+        {
+            AppError::sign_in(sign_in::AUTH_DISABLED, msg)
+        }
+        other => other,
     }
 }
 
@@ -525,6 +577,7 @@ mod tests {
             Client::new(peek_stream),
             "ana@example.com",
             &pw,
+            AuthMethod::Password,
             Some(&peek),
         )
         .await
@@ -567,11 +620,65 @@ mod tests {
             Client::new(peek_stream),
             "ana@example.com",
             &Credential::Password("never-recorded-password".into()),
+            AuthMethod::Password,
             Some(&peek),
         )
         .await
         .unwrap();
         server.await.unwrap();
         assert_eq!(peek.take_text(), "");
+    }
+
+    #[tokio::test]
+    async fn work_imap_disabled_xoauth2_maps_to_auth_disabled_only_for_work_oauth() {
+        async fn run_xoauth2(reply: &str, auth: AuthMethod) -> AppError {
+            let (client_io, server_io) = tokio::io::duplex(4096);
+            let reply = reply.to_string();
+            let server = tokio::spawn(async move {
+                let (read, mut write) = tokio::io::split(server_io);
+                let mut reader = BufReader::new(read);
+                let mut line = String::new();
+                reader.read_line(&mut line).await.unwrap();
+                let tag = line.trim_end().split_once(' ').unwrap().0.to_string();
+                write.write_all(b"+ \r\n").await.unwrap();
+                let mut response = String::new();
+                reader.read_line(&mut response).await.unwrap();
+                write
+                    .write_all(format!("{tag} {reply}\r\n").as_bytes())
+                    .await
+                    .unwrap();
+            });
+            let err = authenticate_with_auth(
+                Client::new(client_io),
+                "ana@contoso.com",
+                &Credential::Bearer("work-token".into()),
+                auth,
+            )
+            .await
+            .unwrap_err();
+            server.await.unwrap();
+            err
+        }
+
+        for reply in [
+            "NO User is authenticated but not connected.",
+            "NO AUTHENTICATE failed.",
+        ] {
+            let work_err = run_xoauth2(reply, AuthMethod::MicrosoftWorkOauth).await;
+            assert_eq!(work_err.kind(), crate::error::ErrorKind::Auth);
+            assert_eq!(
+                work_err.detail().as_deref(),
+                Some(sign_in::AUTH_DISABLED),
+                "expected auth_disabled for work reply {reply:?}"
+            );
+
+            let personal_err = run_xoauth2(reply, AuthMethod::MicrosoftOauth).await;
+            assert_eq!(personal_err.kind(), crate::error::ErrorKind::Auth);
+            assert_eq!(
+                personal_err.detail(),
+                None,
+                "personal OAuth should stay generic Auth for {reply:?}"
+            );
+        }
     }
 }
