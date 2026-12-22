@@ -54,6 +54,10 @@ The private key never enters the repository or build logs. The maintainer keeps 
 6. Only after the new release is published and verified as latest, delete superseded releases if wanted. Publish first, delete after, so `releases/latest` never points at nothing. Keep the git tags.
 7. After the new release is published, update the pinned version in `site/index.html`: the `data-version` attribute on `<body>` and the four installer links (`Mindy_<version>_x64-setup.exe`, `_universal.dmg`, `_amd64.AppImage`, `_amd64.deb`), so the website's no-JavaScript download links point to the new release.
 
+## Website
+
+The public website (`site/`, served at `mindy.email`) is published by **Cloudflare Workers Builds** from `web/wrangler.jsonc` on every push to `main`. It is an assets-only Worker: there is no build step and no Worker script. Setup and dashboard settings are in [`web/README.md`](../web/README.md). Updating the pinned version in `site/index.html` (step 7 above) publishes the new download links the same way.
+
 ## Immutable releases
 
 Enable **immutable releases** in the repository settings: once published, a release's assets and tag can no longer be changed or replaced. Fix a bad release with a new version, never by editing it. Because the draft is edited before it is published, review every asset before publishing.
