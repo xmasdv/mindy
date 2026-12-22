@@ -312,8 +312,11 @@ export type BackendMoveResult = { uid: number, status: MoveStatus,
 /**
  * Why it did not complete, as typed data (`None` when it moved).
  */
-reason?: BackendErrorReason, };
+reason?: BackendErrorReason, undo?: number, };
 export type DeleteOutcome = "trashed" | "deleted";
+export type DeleteResult = { outcome: DeleteOutcome, undo?: number, };
+export type UndoRefusal = "folderChanged";
+export type UndoOutcome = { restored: number, skipped: number, refused?: UndoRefusal, };
 export type DraftSaved = { 
 /**
  * The new draft; absent when the server did not let us identify it with certainty.
@@ -586,4 +589,4 @@ complete: boolean, };
 export type ConversationCursor = { date: string | null, uid: number, key: ThreadKey, };
 export type ConversationPage = { rows: Array<ConversationRow>, next: ConversationCursor | null, };
 export type ConversationAction = "markRead" | "markUnread" | "flag" | "unflag" | "move" | "archive" | "delete" | "junk";
-export type ConversationActionResult = { applied: number, folder: FolderRef, };
+export type ConversationActionResult = { applied: number, folder: FolderRef, undo?: number, };

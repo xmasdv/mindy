@@ -75,6 +75,7 @@ export const API_COMMANDS = [
   "move_across_accounts",
   "delete_messages",
   "report_spam",
+  "undo_move",
   "send_message",
   "save_attachment",
   "open_attachment",

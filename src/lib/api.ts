@@ -13,12 +13,14 @@ import type {
   ConversationActionResult,
   ConversationCursor,
   ConversationPage,
+  DeleteResult,
   DuplicateAction,
   Group,
   ImportPreview,
   ImportSummary,
   PhotoInput,
   RowDecision,
+  UndoOutcome,
   VcardExported,
   VcardVersion,
 } from "./ipc-types.generated";
@@ -234,7 +236,7 @@ export const api = {
   untrustSenders: (emails: string[]) => call<null>("untrust_senders", { emails }),
   /** All messages must be of one folder generation (one `select_bound`); `flag` is one of `seen`, `flagged`, `answered`. */
   setFlag: (messages: MessageRef[], flag: FlagName, enabled: boolean) => call<null>("set_flag", { messages, flag, enabled }),
-  moveMessages: (messages: MessageRef[], target: string) => call<null>("move_messages", { messages, target }),
+  moveMessages: (messages: MessageRef[], target: string) => call<number | null>("move_messages", { messages, target }),
   /** Copies each message to a folder of another account, then removes the original. One result per message. */
   moveAcrossAccounts: (messages: MessageRef[], targetAccountId: string, targetFolder: string) =>
     call<MoveResult[]>("move_across_accounts", { messages, targetAccountId, targetFolder }),
@@ -243,9 +245,11 @@ export const api = {
    * `allowPermanent` is only true after the user confirmed: without it the server refuses to delete for good.
    */
   deleteMessages: (messages: MessageRef[], allowPermanent = false) =>
-    call<DeleteOutcome | null>("delete_messages", { messages, allowPermanent }),
+    call<DeleteResult | DeleteOutcome | null>("delete_messages", { messages, allowPermanent }),
   /** Es spam (move to Junk, mark read, $Junk when allowed) or No es spam (back to INBOX, $NotJunk). */
-  reportSpam: (messages: MessageRef[], spam: boolean) => call<null>("report_spam", { messages, spam }),
+  reportSpam: (messages: MessageRef[], spam: boolean) => call<number | null>("report_spam", { messages, spam }),
+  /** Undoes a recent move, archive, junk or Trash action by its session group id. */
+  undoMove: (groupId: number) => call<UndoOutcome>("undo_move", { groupId }),
   /** Sends; with `message.source` set (a reply) the backend also stores \Answered on it and says whether it did. */
   sendMessage: (message: OutgoingMessage) => call<SendResult>("send_message", { message }),
   saveAttachment: (message: MessageRef, index: number) => call<string | null>("save_attachment", { message, index }),

@@ -48,6 +48,7 @@ import { ListStore, type UnifiedView } from "./stores/list.svelte";
 import { SelectionStore } from "./stores/selection.svelte";
 import { AccountsStore } from "./stores/accounts.svelte";
 import { PrefsStore } from "./stores/prefs.svelte";
+import { UndoMoveStack } from "./undo-move";
 
 export type { UnifiedView };
 
@@ -66,6 +67,8 @@ class MailStore {
   readonly list = new ListStore();
   /** The selection, cursor and quick filter over the list (see stores/selection.svelte.ts). */
   readonly selection = new SelectionStore(this.list, this.reader);
+  /** In-memory session stack of undoable move/archive/junk/Trash group ids (#218). */
+  readonly undoMoves = new UndoMoveStack();
 
   private badgeSync = createBadgeSync((count) => api.setTaskbarBadge(count));
 
@@ -225,6 +228,8 @@ class MailStore {
   reportSpam(spam: boolean, keys: string[] = [...this.selection.selected]) { return actions.reportSpam(this, spam, keys); }
   moveToSpecial(role: "archive" | "junk", keys: string[] = [...this.selection.selected]) { return actions.moveToSpecial(this, role, keys); }
   moveSelected(accountId: string, target: string, keys: string[] = [...this.selection.selected]) { return actions.moveRows(this, accountId, target, keys); }
+  undoLastMove() { return actions.undoLastMove(this); }
+  undoMove(groupId: number) { return actions.undoMoveById(this, groupId); }
 
   // ---------- Reader ----------
 
