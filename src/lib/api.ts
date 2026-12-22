@@ -34,6 +34,7 @@ import type {
   FolderStatus,
   FolderStatusEvent,
   GeneralSettings,
+  LocalEmlDetail,
   MailChangedEvent,
   MessageRef,
   MoveResult,
@@ -46,6 +47,7 @@ import type {
   NewPasswordAccount,
   AccountUpdateInput,
   OpenMessageTarget,
+  OsOpenEvent,
   OutgoingMessage,
   AttachmentFile,
   DraftDetail,
@@ -224,8 +226,12 @@ export const api = {
   focusComposeWindow: (label: string) => call<boolean>("focus_compose_window", { label }),
   listComposeWindows: () => call<string[]>("list_compose_windows"),
   openMessageWindow: (message: MessageRef) => call<string>("open_message_window", { message }),
+  openLocalEmlWindow: (localId: string) => call<string>("open_local_eml_window", { localId }),
   focusMessageWindow: (label: string) => call<boolean>("focus_message_window", { label }),
   listMessageWindows: () => call<string[]>("list_message_windows"),
+  takePendingOsOpens: () => call<OsOpenEvent[]>("take_pending_os_opens"),
+  getLocalEml: (localId: string) => call<LocalEmlDetail>("get_local_eml", { localId }),
+  closeLocalEml: (localId: string) => call<null>("close_local_eml", { localId }),
   searchMessages: (accountId: string, folder: string, query: string) =>
     call<MessagePage>("search_messages", { accountId, folder, query }),
   /** Every message command takes a `MessageRef`: the server refuses a stale `uidValidity` with `stale_folder`. */

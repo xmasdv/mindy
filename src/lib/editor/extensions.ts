@@ -204,9 +204,9 @@ export function signatureBlockHtml(signature: Signature): string {
   return `<div data-mindy-signature="${escapeHtml(signature.id)}">${signature.html || "<p></p>"}</div>`;
 }
 
-/** Initial editor content: an empty line for the user, the signature, then the quoted original. */
-export function composeHtml(signature: Signature | null, quote: string): string {
-  return `<p></p>${signature ? signatureBlockHtml(signature) : ""}${quote ? `<div data-mindy-quote>${quote}</div>` : ""}`;
+/** Initial editor content: the optional body or empty line, the signature, then the quoted original. */
+export function composeHtml(signature: Signature | null, quote: string, bodyHtml = ""): string {
+  return `${bodyHtml || "<p></p>"}${signature ? signatureBlockHtml(signature) : ""}${quote ? `<div data-mindy-quote>${quote}</div>` : ""}`;
 }
 
 /** Replaces the signature block in the editor (or inserts it above the quote); null removes it. */

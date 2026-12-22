@@ -306,6 +306,8 @@ export const es = {
   "reader.imagesBlocked": "Las imágenes remotas están bloqueadas para proteger tu privacidad.",
   "reader.alwaysShowFrom": "Mostrar siempre las imágenes de {email}",
   "reader.imagesJunkBlocked": "Las imágenes remotas nunca se cargan en la carpeta de correo no deseado.",
+  "reader.imagesLocalBlocked": "Las imágenes remotas están bloqueadas para archivos .eml locales.",
+  "reader.localEmlBadge": "Archivo .eml local (solo lectura)",
   "reader.trackers.blocked": {
     one: "Mindy bloqueó {count} rastreador en este mensaje.",
     other: "Mindy bloqueó {count} rastreadores en este mensaje.",
@@ -317,6 +319,7 @@ export const es = {
   "reader.bodyTitle": "Contenido del mensaje: {subject}",
   "reader.linkUnsupported": "Este tipo de enlace no se puede abrir.",
   "reader.linkOpenFailed": "No se pudo abrir el enlace.",
+  "osOpen.noAccount": "Agrega una cuenta para redactar mensajes desde enlaces mailto.",
 
   // Message actions
   "message.noSubject": "(sin asunto)",

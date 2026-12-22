@@ -56,7 +56,7 @@ Everything below is implemented in the code today. See the [user guide](docs/USE
 | Triage | Flags, mouse and keyboard multi-select (`Shift+Up` / `Shift+Down`, with `Delete`, read, star, archive and move shortcuts acting on the whole selection even with no message open), move, drag and drop to folders (also across accounts), archive, **Report spam / Not spam**, delete (to Trash; permanent deletes always ask for confirmation), and session-only **Undo** (`Ctrl+Z`) for moves, archive, junk and Trash deletes. |
 | Rules | Message rules applied by Mindy while it is open; drag-to-reorder with live preview in Settings → Rules. |
 | Sender logos | Brand logos (BIMI and site icon) cached per domain, with initials as fallback; can be turned off. |
-| Print and export | Print or save as PDF through the system dialog (remote content always blocked) and export the original message as `.eml`. |
+| Print and export | Print or save as PDF through the system dialog (remote content always blocked), export the original message as `.eml`, open local `.eml` files in a standalone read-only sanitized reader, and open `mailto:` links directly in a pre-filled compose window. |
 | Appearance | **Light**, **Dark**, **System**, **Brisa**, **Aire** (light with rounded floating cards) and **Cristal** (translucent Windows 11 Mica backdrop following system light/dark, with solid fallback), plus dark-mode message rendering. |
 | Language | English and Español (Latinoamérica), switchable live. |
 | Shortcuts | Several keyboard presets. Press <kbd>?</kbd> in the app. |

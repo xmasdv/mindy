@@ -24,6 +24,7 @@ pub mod message_ref;
 pub mod model;
 pub mod notifications;
 pub mod oauth;
+pub mod os_open;
 pub mod paging;
 pub mod preview;
 pub mod rules;
@@ -134,7 +135,9 @@ pub fn run() {
     // the --minimized login start. Registered first, as the plugin requires.
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-        if second_launch_shows_window(&args) {
+        let inputs = os_open::classify_launch_args(args.get(1..).unwrap_or(&[]));
+        let handled = os_open::handle_inputs(app, inputs);
+        if handled || second_launch_shows_window(&args) {
             shell::show_main(app);
         }
     }));
@@ -185,6 +188,9 @@ pub fn run() {
                         .emit("compose:window-closed", window.label());
                 }
                 tauri::WindowEvent::Destroyed if shell::is_message_window(window.label()) => {
+                    if let Some(store) = window.try_state::<os_open::LocalEmlStore>() {
+                        store.remove_by_window(window.label());
+                    }
                     let _ = window
                         .app_handle()
                         .emit("message:window-closed", window.label());
@@ -251,6 +257,13 @@ pub fn run() {
             app.manage(placement);
             app.manage(shell::NotificationTargets::default());
             app.manage(shell::TrayState::default());
+            let local_emls = os_open::LocalEmlStore::default();
+            let pending_opens = os_open::PendingOsOpens::default();
+            let cold_args: Vec<String> = std::env::args().skip(1).collect();
+            let cold_inputs = os_open::classify_launch_args(&cold_args);
+            os_open::ingest_cold_start(cold_inputs, &local_emls, &pending_opens);
+            app.manage(local_emls);
+            app.manage(pending_opens);
             // Clicking a desktop notification brings Mindy forward and opens its message.
             let handle = app.handle().clone();
             app.notification().on_action(move |performed| {
@@ -291,8 +304,12 @@ pub fn run() {
             shell::focus_compose_window,
             shell::list_compose_windows,
             shell::open_message_window,
+            shell::open_local_eml_window,
             shell::focus_message_window,
             shell::list_message_windows,
+            os_open::take_pending_os_opens,
+            os_open::get_local_eml,
+            os_open::close_local_eml,
             shell::quit_app,
             shell::cancel_quit,
             commands::accounts::list_accounts,
@@ -403,6 +420,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                let inputs = os_open::classify_urls(urls);
+                if os_open::handle_inputs(app, inputs) {
+                    shell::show_main(app);
+                }
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Some(placement) = app.try_state::<window_placement::WindowPlacement>() {
                     placement.flush();

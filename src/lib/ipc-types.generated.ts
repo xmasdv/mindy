@@ -400,6 +400,9 @@ markedDeleted: number,
 errors: Array<RuleProblem>, };
 export type GeneralSettings = { keepInTray: boolean, autostart: boolean, conversations: boolean, };
 export type OpenMessageTarget = { "kind": "message" } & MessageRef | { "kind": "folder", accountId: string, folder: string, };
+export type MailtoDraft = { to: Array<string>, cc: Array<string>, bcc: Array<string>, subject: string, body: string, };
+export type OsOpenEvent = { "kind": "mailto" } & MailtoDraft | { "kind": "eml", localId: string, fileName: string, };
+export type LocalEmlDetail = { localId: string, fileName: string, message: MessageDetail, };
 export type NewMailEvent = { accountId: string, };
 export type MailChangedEvent = { accountId: string, folder: string, };
 export type WatcherState = "connected" | "idle" | "error";

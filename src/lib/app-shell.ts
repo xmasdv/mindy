@@ -3,21 +3,24 @@
 // (keep in tray, start with Windows).
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { isTauri, onShellEvents } from "./api";
+import { api, isTauri, onShellEvents } from "./api";
 import { connectComposeWindows, prepareComposeWindowsForQuit } from "./compose-windows";
+import { connectOsOpen } from "./os-open";
 import { beginClosing, endClosing, isSendBusy } from "./pending-send";
 import { t } from "#lib/i18n";
 import { toasts } from "./toast.svelte";
 import { userMessage } from "./errors";
-import { refOf, type GeneralSettings, type MessageRef, type OpenMessageTarget } from "./types";
+import { refOf, type GeneralSettings, type MailtoDraft, type MessageRef, type OpenMessageTarget } from "./types";
 
 /** The parts of the mail store the shell drives (kept narrow so it is testable). */
 export interface ShellMail {
-  accounts: { readonly items: readonly { id: string }[] };
+  accounts: { readonly items: readonly { id: string }[]; readonly loaded?: boolean };
+  loadAccounts?(): Promise<void>;
   selectFolder(accountId: string, folder: string): Promise<void>;
   /** Opens the message with exactly this ref when the list on screen holds it; false otherwise. */
   openByRef(ref: MessageRef): Promise<boolean>;
   startCompose(mode: "new" | "reply"): void;
+  composeMailto?(draft: MailtoDraft): void;
   /** Shows the app's usual error toast for a failed notification button (`error` is a typed IPC error). */
   reportToastError(action: string, error: unknown): void;
   draftsChanged?(accountId: string): Promise<void>;
@@ -124,6 +127,13 @@ export async function connectShell(
       failed: (event) => mail.reportToastError(event.action, event.error),
     }),
     connectComposeWindows((accountId) => void mail.draftsChanged?.(accountId)),
+    connectOsOpen({
+      ensureAccounts: async () => {
+        if (!mail.accounts.loaded && mail.loadAccounts) await mail.loadAccounts();
+      },
+      composeMailto: (draft) => mail.composeMailto?.(draft),
+      openLocalEml: (localId) => api.openLocalEmlWindow(localId),
+    }),
   ]);
   return () => offs.forEach((off) => off());
 }

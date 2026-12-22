@@ -43,11 +43,12 @@ pub enum Stage {
     Tray,
     RemoveAccount,
     Updater,
+    OsOpen,
 }
 
 impl Stage {
     /// Every stage, for tests that check the names are well formed.
-    pub const ALL: [Stage; 17] = [
+    pub const ALL: [Stage; 18] = [
         Stage::Watch,
         Stage::Login,
         Stage::Rules,
@@ -65,6 +66,7 @@ impl Stage {
         Stage::Tray,
         Stage::RemoveAccount,
         Stage::Updater,
+        Stage::OsOpen,
     ];
 
     /// The name written to the log.
@@ -87,6 +89,7 @@ impl Stage {
             Stage::Tray => "tray",
             Stage::RemoveAccount => "remove-account",
             Stage::Updater => "updater",
+            Stage::OsOpen => "os-open",
         }
     }
 }
@@ -331,6 +334,7 @@ mod tests {
             (Stage::Tray, "tray"),
             (Stage::RemoveAccount, "remove-account"),
             (Stage::Updater, "updater"),
+            (Stage::OsOpen, "os-open"),
         ] {
             assert_eq!(stage.name(), name);
         }

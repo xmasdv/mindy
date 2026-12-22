@@ -8,6 +8,7 @@ import { userMessage } from "#lib/errors";
 import { applySignature, composeHtml, inlineImageBytes } from "#lib/editor/extensions";
 import { signatureKindFor } from "#lib/signatures";
 import { emptyDraft, formatSize, invalidRecipients, parseAddressList, type ComposeDraft, type ForwardChip } from "#lib/format";
+import { plainTextToHtml } from "#lib/os-open";
 import { mail } from "#lib/store.svelte";
 import { startPendingSend, type SendSource } from "#lib/pending-send";
 import { isSendPending } from "#lib/pending-registry";
@@ -178,7 +179,8 @@ export class ComposeController {
       const carried = handoff !== null || !!start.resume;
       const signature = carried ? null : mail.defaultSignature(start.accountId, signatureKindFor(start.mode));
       if (!handoff) this.signatureId = signature?.id ?? "";
-      this.initialContent = handoff ? handoff.html : start.resume ? start.resume.html : composeHtml(signature, start.quote);
+      const bodyHtml = start.initialBody ? plainTextToHtml(start.initialBody) : "";
+      this.initialContent = handoff ? handoff.html : start.resume ? start.resume.html : composeHtml(signature, start.quote, bodyHtml);
       this.editorReady = true;
     });
 

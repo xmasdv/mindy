@@ -9,9 +9,10 @@ import { isClosing } from "../pending-send";
 import { clearComposeWindow, findWindowEditingDraft, openComposeWithHandoff, setComposeWindowDraft } from "../compose-windows";
 import type { ComposeHandoff } from "../compose-handoff";
 import { emptyDraft, formatAddress, forwardDraft, replyDraft, type ComposeDraft } from "../format";
+import { mailtoDraft } from "../os-open";
 import { RolePromptCancelled } from "../special-folders";
 import { afterAcceptedSend } from "../contacts/after-send";
-import { refKey, refOf, sameRef, type Account, type Address, type DraftRef, type ForwardAttachments, type SpecialRole } from "../types";
+import { refKey, refOf, sameRef, type Account, type Address, type DraftRef, type ForwardAttachments, type MailtoDraft, type SpecialRole } from "../types";
 import type { AccountsStore } from "../stores/accounts.svelte";
 import type { ComposeStore, UnsentMessage } from "../stores/compose.svelte";
 import type { ListStore } from "../stores/list.svelte";
@@ -64,6 +65,18 @@ export function composeTo(s: ComposeContext, address: Address) {
     return;
   }
   const draft = { ...emptyDraft(account.id), to: formatAddress(address) };
+  void openComposeWithHandoff({ draft, handoff: null }).catch((e) => toasts.error(userMessage(e)));
+}
+
+/** Opens a standalone compose window pre-filled from a `mailto:` link. Never auto-sends. */
+export function composeMailto(s: ComposeContext, mailto: MailtoDraft) {
+  if (isClosing()) return;
+  const account = s.activeAccount ?? s.currentAccount ?? s.accounts.items[0];
+  if (!account) {
+    toasts.info(t("osOpen.noAccount"));
+    return;
+  }
+  const draft = mailtoDraft(account.id, mailto);
   void openComposeWithHandoff({ draft, handoff: null }).catch((e) => toasts.error(userMessage(e)));
 }
 

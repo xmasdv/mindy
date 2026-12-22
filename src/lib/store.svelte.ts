@@ -19,6 +19,7 @@ import type {
   Folder,
   FolderSnapshot,
   ForwardAttachments,
+  MailtoDraft,
   MessageRef,
   OptimizeSummary,
   SavedSignature,
@@ -249,6 +250,7 @@ class MailStore {
 
   startCompose(mode: "new" | "reply" | "replyAll" | "forward") { compose.startCompose(this, mode); }
   composeTo(address: Address) { compose.composeTo(this, address); }
+  composeMailto(mailto: MailtoDraft) { compose.composeMailto(this, mailto); }
   composeFor(key: string, mode: "reply" | "replyAll" | "forward") { return compose.composeFor(this, key, mode); }
   popOutCompose(draft: ComposeDraft, handoff: ComposeHandoff) { return compose.popOutCompose(this, draft, handoff); }
   closeCompose() { compose.closeCompose(this); }

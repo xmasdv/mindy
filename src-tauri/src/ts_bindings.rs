@@ -37,6 +37,7 @@ use crate::model::{
     RemoteImages, Security, SendOutcome, ServerConfig, SpecialFolders, SpecialFoldersInfo,
     SpecialRole,
 };
+use crate::os_open::{LocalEmlDetail, MailtoDraft, OsOpenEvent};
 use crate::rules::{
     Action, ApplyResult, Condition, Field, InvalidRule, MatchMode, Op, Problem, ProblemKind, Rule,
     RuleList,
@@ -142,6 +143,9 @@ fn render() -> String {
         // Shell and watcher events
         export::<GeneralView>(&cfg),
         export::<OpenTarget>(&cfg),
+        export::<MailtoDraft>(&cfg),
+        export::<OsOpenEvent>(&cfg),
+        export::<LocalEmlDetail>(&cfg),
         export::<NewMailEvent>(&cfg),
         export::<ChangedEvent>(&cfg),
         export::<WatcherState>(&cfg),

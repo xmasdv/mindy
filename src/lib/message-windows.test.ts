@@ -16,6 +16,7 @@ import {
   clearMessageWindows,
   findWindowShowingMessage,
   openMessageInWindow,
+  parseLocalEmlRoute,
   parseMessageRoute,
   setMessageWindowRef,
 } from "./message-windows";
@@ -49,6 +50,17 @@ describe("message route encoding and parsing", () => {
     expect(parseMessageRoute("?accountId=a&folder=INBOX&uidValidity=1&uid=abc")).toBeNull();
     expect(parseMessageRoute("?accountId=&folder=INBOX&uidValidity=1&uid=2")).toBeNull();
     expect(parseMessageRoute("?accountId=a&folder=&uidValidity=1&uid=2")).toBeNull();
+  });
+
+  it("parses valid localEmlId routes and rejects path-like or malformed ids", () => {
+    expect(parseLocalEmlRoute("?localEmlId=550e8400-e29b-41d4-a716-446655440000")).toBe(
+      "550e8400-e29b-41d4-a716-446655440000",
+    );
+    expect(parseLocalEmlRoute("")).toBeNull();
+    expect(parseLocalEmlRoute("?localEmlId=")).toBeNull();
+    expect(parseLocalEmlRoute("?localEmlId=../secret.eml")).toBeNull();
+    expect(parseLocalEmlRoute("?localEmlId=/etc/passwd")).toBeNull();
+    expect(parseLocalEmlRoute("?localEmlId=has%20space")).toBeNull();
   });
 });
 
@@ -406,5 +418,62 @@ describe("MessageWindow flags, reading mode, and move failure handling", () => {
     await vi.waitFor(() => expect(api.moveAcrossAccounts).toHaveBeenCalledWith([refA], "acc-2", "CustomBox"));
     expect(onclose).not.toHaveBeenCalled();
     expect(toasts.items.some((toast) => toast.kind === "error")).toBe(true);
+  });
+});
+
+describe("MessageWindow local .eml read-only mode", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    toasts.items.splice(0);
+  });
+
+  it("loads via getLocalEml, hides server actions, blocks remote images, and releases on unmount", async () => {
+    const localId = "550e8400-e29b-41d4-a716-446655440000";
+    const getLocalEml = vi.spyOn(api, "getLocalEml").mockResolvedValue({
+      localId,
+      fileName: "contract.eml",
+      message: makeDetail({
+        accountId: "__local__",
+        folder: "LOCAL",
+        subject: "Signed contract",
+        remoteImages: "blocked",
+        attachments: [{ index: 0, filename: "terms.pdf", contentType: "application/pdf", size: 2048 }],
+      }),
+    });
+    const closeLocalEml = vi.spyOn(api, "closeLocalEml").mockResolvedValue(null);
+    const getMessage = vi.spyOn(api, "getMessage");
+    const setFlag = vi.spyOn(api, "setFlag");
+    const loadAccounts = vi.spyOn(mail, "loadAccounts");
+
+    const { unmount } = render(MessageWindow, {
+      props: {
+        localEmlId: localId,
+        onclose: vi.fn(),
+      },
+    });
+
+    expect(await screen.findByText("Signed contract")).toBeTruthy();
+    expect(screen.getByText("contract.eml")).toBeTruthy();
+    expect(screen.getByText(t("reader.localEmlBadge"))).toBeTruthy();
+    expect(screen.getByText(t("reader.imagesLocalBlocked"))).toBeTruthy();
+    expect(screen.getByText("terms.pdf")).toBeTruthy();
+
+    // Server-only actions and remote image override buttons must not exist in local .eml mode.
+    expect(screen.queryByRole("button", { name: t("compose.title.reply") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("compose.title.forward") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("common.delete") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("common.archive") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("common.move") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("common.showImages") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("reader.openAttachment", { name: "terms.pdf" }) })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("reader.saveAttachment", { name: "terms.pdf" }) })).toBeNull();
+
+    expect(getLocalEml).toHaveBeenCalledWith(localId);
+    expect(getMessage).not.toHaveBeenCalled();
+    expect(setFlag).not.toHaveBeenCalled();
+    expect(loadAccounts).not.toHaveBeenCalled();
+
+    unmount();
+    expect(closeLocalEml).toHaveBeenCalledWith(localId);
   });
 });

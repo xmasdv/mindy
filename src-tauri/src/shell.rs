@@ -175,6 +175,12 @@ pub fn message_window_route(message: &MessageRef) -> String {
     )
 }
 
+pub fn local_eml_window_route(local_id: &str) -> String {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("localEmlId", local_id);
+    format!("/message?{}", query.finish())
+}
+
 #[tauri::command]
 pub async fn open_message_window(app: AppHandle, message: MessageRef) -> AppResult<String> {
     let label = message_window_label(NEXT_MESSAGE_ID.fetch_add(1, Ordering::Relaxed));
@@ -191,6 +197,33 @@ pub async fn open_message_window(app: AppHandle, message: MessageRef) -> AppResu
     apply_window_chrome(builder)
         .build()
         .map_err(|e| AppError::Storage(e.to_string()))?;
+    Ok(label)
+}
+
+#[tauri::command]
+pub async fn open_local_eml_window(
+    app: AppHandle,
+    store: State<'_, crate::os_open::LocalEmlStore>,
+    local_id: String,
+) -> AppResult<String> {
+    if !store.contains(&local_id) {
+        return Err(AppError::NotFound(crate::error::not_found::MESSAGE));
+    }
+    let label = message_window_label(NEXT_MESSAGE_ID.fetch_add(1, Ordering::Relaxed));
+    let route = local_eml_window_route(&local_id);
+    let builder =
+        tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(route.into()))
+            .title("Mindy")
+            .transparent(true)
+            .resizable(true)
+            .inner_size(820.0, 680.0)
+            .min_inner_size(560.0, 480.0)
+            .center()
+            .visible(true);
+    apply_window_chrome(builder)
+        .build()
+        .map_err(|e| AppError::Storage(e.to_string()))?;
+    store.bind_window(&label, &local_id);
     Ok(label)
 }
 
@@ -918,6 +951,10 @@ mod tests {
         assert_eq!(
             message_window_route(&message),
             "/message?accountId=a%2Bb%40c.com&folder=INBOX%2FSub+%26+Co&uidValidity=7&uid=42"
+        );
+        assert_eq!(
+            local_eml_window_route("abc-123"),
+            "/message?localEmlId=abc-123"
         );
     }
 }

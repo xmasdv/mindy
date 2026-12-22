@@ -293,6 +293,17 @@ Mindy recognizes an account's Trash, Junk, Drafts, Sent and Archive folders in t
 
 In an open message choose **Print / Save PDF**. The system print dialog opens, where you can choose a printer or a PDF destination. The print view is separate from the reader and always blocks remote content, even for trusted senders. Choose **Export .eml** to save the original message exactly as the server holds it; cancelling the save dialog saves nothing.
 
+## Opening `mailto:` links and `.eml` files
+
+Mindy can open `mailto:` links from browsers or other apps and display local `.eml` files directly—whether Mindy is already running (handed off to the running instance) or launched fresh.
+
+- **`mailto:` links:** Mindy parses `to`, `cc`, `bcc`, `subject`, and `body` according to RFC 6068 and opens a standalone compose window pre-filled with those fields using your active or first configured account. Links never auto-send—you always review and click **Send** yourself. Unknown or unsafe parameters (such as `attach` or `from`) are ignored. If no account is configured yet, Mindy shows a calm reminder instead of opening an empty composer.
+- **Local `.eml` files:** double-clicking a saved `.eml` file opens it in a standalone read-only reader window. The file is parsed in memory (up to 25 MB) through Mindy's HTML sanitizer with remote images blocked—nothing is uploaded to a mail server or written to a local database, and server-only actions (Reply, Archive, Move, Delete) are hidden.
+- **Setting Mindy as your default handler:**
+  - **Windows:** open **Settings → Apps → Default apps → Mindy** to assign `.eml` files (registered by the installer) and `MAILTO` links.
+  - **macOS:** Mindy declares both `.eml` documents and the `mailto` URL scheme in its bundle; choose Mindy under **Mail → Settings → General → Default email reader** (or right-click any `.eml` file → **Get Info → Open with → Change All**).
+  - **Linux:** the `.deb` package registers the `message/rfc822` MIME type for `.eml` files; to also set Mindy as your `mailto:` handler, configure `x-scheme-handler/mailto` in your desktop environment's default apps settings (or via `xdg-mime`).
+
 ## Appearance
 
 **Settings → Appearance → Theme** shows one swatch card per theme:

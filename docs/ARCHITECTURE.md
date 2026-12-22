@@ -52,7 +52,8 @@ This document is for contributors. For end-user behavior see the [user guide](US
 | `commands/identity.rs` | Sender identities |
 | `commands/privacy.rs` | Brand-logo switch, sender logo lookup, trusted senders, Inbox unverified-sender list marker setting |
 | `commands/settings.rs` | Language, notifications, taskbar badge, header index switch and erase |
-| `shell.rs` | Tray, autostart, `general.json`, notification clicks, and settings commands; tray Quit (`quit_app` / `cancel_quit`) |
+| `shell.rs` | Tray, autostart, `general.json`, notification clicks, standalone compose/message/local-`.eml` windows, and settings commands; tray Quit (`quit_app` / `cancel_quit`) |
+| `os_open.rs` | RFC 6068 `mailto:` parser, bounded in-memory `.eml` loader (`LocalEmlStore`), cold-start queue (`PendingOsOpens`), single-instance / macOS `RunEvent::Opened` routing |
 | `window_placement.rs` | `window-placement.json`: main-window normal bounds and maximized state persistence (`write_atomic`), plus multi-monitor work-area restoration (`restore_rect`) |
 | `message_ref.rs` | `MessageRef` / `FolderRef`: the one message identity (required UIDVALIDITY) |
 | `error.rs` | `AppError`, its typed causes and serialization to the UI |
@@ -99,6 +100,7 @@ This document is for contributors. For end-user behavior see the [user guide](US
 |---|---|
 | `routes/+page.svelte`, `routes/+layout.svelte`, `routes/compose/`, `routes/message/`, `routes/contacts/` | Main window, global layout, and separate composer, reader, and contacts windows |
 | `lib/api.ts` | Typed wrappers over Tauri `invoke` |
+| `lib/os-open.ts` | Cold-start drain and live `shell:os-open` routing for `mailto:` links and local `.eml` files |
 | `lib/window-geometry.ts` | `bottomClip`: measures maximized bottom overflow against monitor `workArea` and `innerHeight` to set `--window-clip-bottom` |
 | `lib/commands.ts` | The one list of command names (`API_COMMANDS`, `SHELL_COMMANDS`); `commands.test.ts` checks it against Rust, `api.ts`, the mock and the [command table](#command-contract) |
 | `lib/errors.ts` | Typed IPC errors and `userMessage(e)`, the only place error text lives (English and Spanish via `i18n`); no string parsing |
@@ -203,8 +205,12 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `focus_compose_window` | Shows, unminimizes, and focuses an existing `compose-*` window by label; implemented in `shell.rs` |
 | `list_compose_windows` | Returns the labels of all currently open `compose-*` windows; implemented in `shell.rs` |
 | `open_message_window` | Opens a separate frameless message reader window (`message-<n>`) at `/message?accountId=...&folder=...&uidValidity=...&uid=...`; implemented in `shell.rs` |
+| `open_local_eml_window` | Opens a separate read-only message reader window (`message-<n>`) at `/message?localEmlId=...` for a validated `LocalEmlStore` token; implemented in `shell.rs` |
 | `focus_message_window` | Shows, unminimizes, and focuses an existing `message-*` window by label; implemented in `shell.rs` |
 | `list_message_windows` | Returns the labels of all currently open `message-*` windows; implemented in `shell.rs` |
+| `take_pending_os_opens` | Drains `mailto:` and `.eml` OS open events captured before the main window mounted and switches future opens to live `shell:os-open` emission; implemented in `os_open.rs` |
+| `get_local_eml` | Returns the parsed, sanitized `LocalEmlDetail` held in memory for an opaque `localId` token (never reads arbitrary filesystem paths from IPC); implemented in `os_open.rs` |
+| `close_local_eml` | Releases an in-memory local `.eml` entry when its standalone reader window closes; implemented in `os_open.rs` |
 | `get_message` | `MessageDetail` (its ref flattened into it; marks read per the setting; HTML sanitized; refused above the size cap; carries `senderState` derived by `SenderCheck`, always `unknown` in Junk). Remote images load only when `allowRemoteImages` is true, or the sender is trusted **and** the message is sender-verified, and never in Junk |
 | `get_print_message` | `MessageDetail` with remote content blocked even for trusted senders; does not mark as read |
 | `export_message` | Saves the original RFC 822 bytes to the path chosen in a save dialog, scanned and marked by Windows; `null` if cancelled |
@@ -270,6 +276,7 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `watcher:status` | `{accountId, status}` | Watcher connection or auth status change (for example `HostUnresponsive`, `Auth`, or persistent reconnect failures; routine transient `HostPaused` backoffs are suppressed) |
 | `shell:open-message` | `{kind: "message", accountId, folder, uidValidity, uid}` or `{kind: "folder", accountId, folder}` | A notification was clicked: a message (its ref flattened) or a grouped notice (the folder only) |
 | `shell:compose` | `{handoffId?, accountId?}` | Routes a compose request to the main window when a separate compose window is not used |
+| `shell:os-open` | `{kind: "mailto", to, cc, bcc, subject, body}` or `{kind: "eml", localId, fileName}` | An OS `mailto:` link or local `.eml` file arrived via single-instance handoff or macOS `RunEvent::Opened` after the main window mounted |
 | `compose:window-closed` | `{label}` | A separate `compose-*` window closed |
 | `message:window-closed` | `{label}` | A separate `message-*` window closed |
 | `shell:toast-action` | `{action, accountId, folder, uidValidity, uid}` | The toast's Reply button (Flag and Delete run in the backend and fail through `shell:toast-error`) |

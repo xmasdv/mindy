@@ -39,6 +39,16 @@ export function parseMessageRoute(search: string): MessageRef | null {
   return { accountId, folder, uidValidity, uid };
 }
 
+const LOCAL_EML_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** Parses a /message?localEmlId=... route for a read-only local .eml reader window. */
+export function parseLocalEmlRoute(search: string): string | null {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const id = (params.get("localEmlId") ?? "").trim();
+  if (!id || !LOCAL_EML_ID_RE.test(id)) return null;
+  return id;
+}
+
 export function setMessageWindowRef(windowLabel: string, ref: MessageRef | null): void {
   if (ref) openMessages.set(windowLabel, ref);
   else openMessages.delete(windowLabel);
