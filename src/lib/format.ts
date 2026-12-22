@@ -213,6 +213,8 @@ export interface ComposeDraft {
   forward: { ref: MessageRef; attachments: ForwardChip[] } | null;
   /** The message being answered (reply and reply all); its answered flag is set after sending. */
   source?: MessageRef | null;
+  /** Optional plain-text initial body (used when pre-filling from a `mailto:` link). */
+  initialBody?: string;
   /** Set when the composer resumes a server draft: where it lives, its HTML body, identity and image state. */
   resume?: { draft: DraftRef; html: string; identityId: string | null; remoteImages: RemoteImages } | null;
 }

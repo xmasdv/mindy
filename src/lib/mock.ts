@@ -1007,10 +1007,24 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       }
       return "message-1";
     }
+    case "open_local_eml_window": {
+      const localId = typeof args.localId === "string" ? args.localId : "";
+      if (localId && typeof window !== "undefined" && typeof window.open === "function") {
+        const params = new URLSearchParams({ localEmlId: localId });
+        window.open(`/message?${params.toString()}`, "_blank");
+      }
+      return "message-local-1";
+    }
     case "focus_message_window":
       return false;
     case "list_message_windows":
       return [];
+    case "take_pending_os_opens":
+      return [];
+    case "get_local_eml":
+      throw appError("not_found", "Local message not found", "message");
+    case "close_local_eml":
+      return null;
     case "search_messages": {
       const q = str(args, "query").toLowerCase();
       const list = sorted(folderMessages(str(args, "accountId"), str(args, "folder"))).filter(

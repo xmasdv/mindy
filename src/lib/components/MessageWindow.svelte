@@ -26,10 +26,15 @@
   import SpecialFoldersDialog from "./SpecialFoldersDialog.svelte";
 
   interface Props {
-    ref: MessageRef;
+    ref?: MessageRef;
+    localEmlId?: string;
     onclose: () => void;
   }
-  let { ref, onclose }: Props = $props();
+  let { ref, localEmlId, onclose }: Props = $props();
+
+  const isLocalEml = $derived(!!localEmlId);
+  let localFileName = $state("");
+  let closedLocal = false;
 
   let detail = $state<MessageDetail | null>(null);
   let loading = $state(true);
@@ -53,17 +58,19 @@
   let barWidth = $state(0);
   const narrowBar = $derived(barWidth > 0 && barWidth < NARROW_BAR);
 
-  const openRole = $derived(mail.folderRole(ref.accountId, ref.folder));
+  const openRole = $derived(ref ? mail.folderRole(ref.accountId, ref.folder) : null);
   const folderName = $derived.by(() => {
+    if (isLocalEml) return localFileName;
+    if (!ref) return "";
     const f = (mail.accounts.folders[ref.accountId] ?? []).find((x) => x.path === ref.folder);
     return f ? folderLabel(f) : ref.folder;
   });
 
   const headFrom = $derived(detail?.from[0] ? contacts.resolveAddress(detail.from[0]) : undefined);
   const imagesBlocked = $derived(detail?.remoteImages === "blocked");
-  const imagesOffered = $derived(canOfferImages(openRole));
+  const imagesOffered = $derived(!isLocalEml && canOfferImages(openRole));
   const spam = $derived(spamActions([openRole]));
-  const junkImages = $derived(openRole === "junk" && detail?.remoteImages === "shown");
+  const junkImages = $derived(!isLocalEml && openRole === "junk" && detail?.remoteImages === "shown");
   const senderEmail = $derived(detail?.from[0]?.email ?? "");
   const showDarkMailToggle = $derived(
     theme.resolved.scheme === "dark" && theme.darkMessages && !!detail?.html.trim() && !showOriginal && !junkImages,
@@ -71,6 +78,7 @@
   const mailUsesLightSheet = $derived(showOriginal || showOriginalColours || !theme.darkMessages);
 
   const moveTargets = $derived.by((): MenuItem[] => {
+    if (!ref) return [];
     const groups = moveGroups(mail.accounts.items, mail.accounts.folders, { accountId: ref.accountId, folder: ref.folder });
     if (!groups.length) return [{ label: t("common.loadingFolders"), disabled: true, run: () => {} }];
     return groups.flatMap((g): MenuItem[] => [
@@ -83,7 +91,31 @@
     ]);
   });
 
+  function releaseLocalEml() {
+    if (!localEmlId || closedLocal) return;
+    closedLocal = true;
+    void api.closeLocalEml(localEmlId).catch(() => {});
+  }
+
+  async function loadLocalEml(id: string) {
+    loading = !detail;
+    error = null;
+    try {
+      const fetched = await api.getLocalEml(id);
+      if (!alive) return;
+      localFileName = fetched.fileName;
+      detail = fetched.message;
+      document.title = fetched.message.subject ? `${fetched.message.subject} — Mindy` : `${fetched.fileName} — Mindy`;
+    } catch (e) {
+      if (!alive) return;
+      error = userMessage(e);
+    } finally {
+      if (alive) loading = false;
+    }
+  }
+
   async function keepUnread() {
+    if (!ref) return;
     try {
       await api.setFlag([ref], "seen", false);
       if (!alive || seen) return;
@@ -97,14 +129,15 @@
 
   function scheduleRead() {
     clearTimeout(readTimer);
-    if (mail.prefs.reading.mode !== "delay") return;
+    if (!ref || mail.prefs.reading.mode !== "delay") return;
+    const currentRef = ref;
     readTimer = setTimeout(() => {
       if (!alive || seen) return;
-      void api.setFlag([ref], "seen", true).then(
+      void api.setFlag([currentRef], "seen", true).then(
         () => {
           if (!alive) return;
           seen = true;
-          void notifyMailChanged(ref.accountId, ref.folder);
+          void notifyMailChanged(currentRef.accountId, currentRef.folder);
         },
         (e) => toasts.error(t("mail.actions.markReadFailed", { reason: userMessage(e) })),
       );
@@ -112,6 +145,7 @@
   }
 
   async function loadMessage(allowRemoteImages = false) {
+    if (!ref) return;
     loading = !detail;
     error = null;
     try {
@@ -146,11 +180,27 @@
   }
 
   onMount(() => {
+    if (localEmlId) {
+      const id = localEmlId;
+      void loadLocalEml(id);
+      return () => {
+        alive = false;
+        releaseLocalEml();
+      };
+    }
+    if (!ref) {
+      loading = false;
+      error = t("reader.openErrorTitle");
+      return () => {
+        alive = false;
+      };
+    }
+    const currentRef = ref;
     void contacts.ensureLoaded();
     const stopContacts = contacts.watchFocus();
     void (async () => {
       await mail.loadAccounts();
-      void mail.loadFolders(ref.accountId);
+      void mail.loadFolders(currentRef.accountId);
       await loadMessage(false);
     })();
     return () => {
@@ -178,6 +228,7 @@
   }
 
   function startComposeWindow(mode: "reply" | "replyAll" | "forward") {
+    if (!ref) return;
     void api
       .openComposeWindow(ref.accountId, {
         mode,
@@ -189,7 +240,7 @@
   }
 
   async function setSeen(value: boolean) {
-    if (actionBusy) return;
+    if (!ref || actionBusy) return;
     clearTimeout(readTimer);
     actionBusy = true;
     try {
@@ -205,7 +256,7 @@
   }
 
   async function toggleFlag() {
-    if (actionBusy) return;
+    if (!ref || actionBusy) return;
     actionBusy = true;
     const next = !flagged;
     try {
@@ -220,7 +271,7 @@
   }
 
   async function archiveMessage() {
-    if (actionBusy) return;
+    if (!ref || actionBusy) return;
     const folders = mail.accounts.folders[ref.accountId] ?? (await mail.loadFolders(ref.accountId));
     const archiveFolder = folders.find((f) => f.role === "archive");
     if (!archiveFolder) {
@@ -232,7 +283,7 @@
   }
 
   async function moveTo(targetAccountId: string, targetFolder: string) {
-    if (actionBusy) return;
+    if (!ref || actionBusy) return;
     if (targetAccountId === ref.accountId && targetFolder === ref.folder) return;
     actionBusy = true;
     try {
@@ -268,7 +319,7 @@
   }
 
   async function deleteMessage(allowPermanent = false) {
-    if (actionBusy) return;
+    if (!ref || actionBusy) return;
     actionBusy = true;
     try {
       await api.deleteMessages([ref], allowPermanent);
@@ -289,7 +340,7 @@
   }
 
   async function reportSpam(isSpam: boolean) {
-    if (actionBusy) return;
+    if (!ref || actionBusy) return;
     actionBusy = true;
     try {
       await api.reportSpam([ref], isSpam);
@@ -404,22 +455,30 @@
 
 <section class="reader" aria-label={t("reader.section")}>
   <div class="toolbar" role="toolbar" aria-label={t("reader.toolbar")} data-tauri-drag-region bind:clientWidth={barWidth}>
-    <button class="tb" type="button" title={t("reader.replyTitle")} disabled={!detail} onclick={() => startComposeWindow("reply")}><Icon name="reply" size={17} /><span class="lbl">{t("compose.title.reply")}</span></button>
-    {#if !narrowBar}
-      <button class="tb" type="button" title={t("reader.replyAllTitle")} disabled={!detail} onclick={() => startComposeWindow("replyAll")}><Icon name="replyAll" size={17} /><span class="lbl">{t("compose.title.replyAll")}</span></button>
-      <button class="tb" type="button" title={t("reader.forwardTitle")} disabled={!detail} onclick={() => startComposeWindow("forward")}><Icon name="forward" size={17} /><span class="lbl">{t("compose.title.forward")}</span></button>
+    {#if isLocalEml}
+      <span class="local-badge">{t("reader.localEmlBadge")}</span>
+      {#if showDarkMailToggle}
+        <button class={["tb", showOriginalColours && "active"]} type="button" title={t("reader.originalColours")} aria-label={t("reader.originalColours")} aria-pressed={showOriginalColours} onclick={() => (showOriginalColours = !showOriginalColours)}><Icon name="sun" size={17} /></button>
+      {/if}
+      <button class="tb" type="button" disabled={!detail} onclick={() => (showOriginal = !showOriginal)}><Icon name="mail" size={17} /><span class="lbl">{showOriginal ? t("reader.showFormatted") : t("reader.showOriginal")}</span></button>
+    {:else}
+      <button class="tb" type="button" title={t("reader.replyTitle")} disabled={!detail} onclick={() => startComposeWindow("reply")}><Icon name="reply" size={17} /><span class="lbl">{t("compose.title.reply")}</span></button>
+      {#if !narrowBar}
+        <button class="tb" type="button" title={t("reader.replyAllTitle")} disabled={!detail} onclick={() => startComposeWindow("replyAll")}><Icon name="replyAll" size={17} /><span class="lbl">{t("compose.title.replyAll")}</span></button>
+        <button class="tb" type="button" title={t("reader.forwardTitle")} disabled={!detail} onclick={() => startComposeWindow("forward")}><Icon name="forward" size={17} /><span class="lbl">{t("compose.title.forward")}</span></button>
+      {/if}
+      <span class="sep" aria-hidden="true"></span>
+      <button type="button" title={t("reader.mark")} class={["tb", flagged && "active"]} aria-haspopup="menu" disabled={!detail || actionBusy} onclick={(e) => openMenu(e, t("reader.mark"), markItems)}><Icon name="star" size={17} filled={flagged} /><span class="lbl">{t("reader.mark")}</span></button>
+      {#if !narrowBar}
+        <button class="tb" type="button" title={t("common.archive")} disabled={!detail || actionBusy} onclick={() => void archiveMessage()}><Icon name="archive" size={17} /><span class="lbl">{t("common.archive")}</span></button>
+      {/if}
+      <button class="tb" type="button" title={t("reader.moveToFolder")} aria-haspopup="menu" disabled={!detail || actionBusy || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{t("common.move")}</span></button>
+      <button class="tb danger" type="button" title={t("common.deleteShortcut")} disabled={!detail || actionBusy} onclick={() => void deleteMessage(false)}><Icon name="trash" size={17} /><span class="lbl">{t("common.delete")}</span></button>
+      {#if showDarkMailToggle}
+        <button class={["tb", showOriginalColours && "active"]} type="button" title={t("reader.originalColours")} aria-label={t("reader.originalColours")} aria-pressed={showOriginalColours} onclick={() => (showOriginalColours = !showOriginalColours)}><Icon name="sun" size={17} /></button>
+      {/if}
+      <button class="tb" type="button" title={t("common.moreActions")} aria-label={t("common.moreActions")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, t("common.moreActions"), moreItems)}><Icon name="more" size={17} /></button>
     {/if}
-    <span class="sep" aria-hidden="true"></span>
-    <button type="button" title={t("reader.mark")} class={["tb", flagged && "active"]} aria-haspopup="menu" disabled={!detail || actionBusy} onclick={(e) => openMenu(e, t("reader.mark"), markItems)}><Icon name="star" size={17} filled={flagged} /><span class="lbl">{t("reader.mark")}</span></button>
-    {#if !narrowBar}
-      <button class="tb" type="button" title={t("common.archive")} disabled={!detail || actionBusy} onclick={() => void archiveMessage()}><Icon name="archive" size={17} /><span class="lbl">{t("common.archive")}</span></button>
-    {/if}
-    <button class="tb" type="button" title={t("reader.moveToFolder")} aria-haspopup="menu" disabled={!detail || actionBusy || !moveTargets.length} onclick={openMoveMenu}><Icon name="move" size={17} /><span class="lbl">{t("common.move")}</span></button>
-    <button class="tb danger" type="button" title={t("common.deleteShortcut")} disabled={!detail || actionBusy} onclick={() => void deleteMessage(false)}><Icon name="trash" size={17} /><span class="lbl">{t("common.delete")}</span></button>
-    {#if showDarkMailToggle}
-      <button class={["tb", showOriginalColours && "active"]} type="button" title={t("reader.originalColours")} aria-label={t("reader.originalColours")} aria-pressed={showOriginalColours} onclick={() => (showOriginalColours = !showOriginalColours)}><Icon name="sun" size={17} /></button>
-    {/if}
-    <button class="tb" type="button" title={t("common.moreActions")} aria-label={t("common.moreActions")} aria-haspopup="menu" disabled={!detail} onclick={(e) => openMenu(e, t("common.moreActions"), moreItems)}><Icon name="more" size={17} /></button>
     <span class="grow" data-tauri-drag-region></span>
   </div>
 
@@ -429,7 +488,7 @@
         <Icon name="alert" size={22} />
         <p class="title">{t("reader.openErrorTitle")}</p>
         <p class="detail">{error}</p>
-        <button class="btn" type="button" onclick={() => void loadMessage(false)}>{t("reader.tryAgain")}</button>
+        <button class="btn" type="button" onclick={() => void (localEmlId ? loadLocalEml(localEmlId) : loadMessage(false))}>{t("reader.tryAgain")}</button>
       </div>
     {:else if detail || loading}
       <article>
@@ -470,26 +529,34 @@
           {#if detail.attachments.length}
             <ul class="attachments" aria-label={t("common.attachments")}>
               {#each detail.attachments as a (a.index)}
-                <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- the attachment chip is a focusable group so Enter/Space open it and Shift+F10 shows its menu -->
-                <li
-                  role="group"
-                  aria-label={a.filename}
-                  tabindex="0"
-                  title={t("reader.attachmentHint")}
-                  ondblclick={() => void openAtt(a)}
-                  onkeydown={(e) => { if (chipKeyOpens(e)) { e.preventDefault(); void openAtt(a); } }}
-                  oncontextmenu={(e) => showChipMenu(e, a)}
-                >
-                  <Icon name="paperclip" size={14} />
-                  <span class="att-name" title={displayAttachmentName(a.filename)}>{displayAttachmentName(a.filename) || t("reader.attachmentFallback")}</span>
-                  <span class="att-size num">{formatSize(a.size)}</span>
-                  <button class="icon-btn small" type="button" aria-label={t("reader.openAttachment", { name: a.filename })} title={t("common.open")} onclick={() => void openAtt(a)}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
-                  </button>
-                  <button class="icon-btn small" type="button" aria-label={t("reader.saveAttachment", { name: a.filename })} title={t("common.saveEllipsis")} disabled={saving === a.index} onclick={() => void saveAtt(a)}>
-                    {#if saving === a.index}<span class="spinner"></span>{:else}<Icon name="download" size={14} />{/if}
-                  </button>
-                </li>
+                {#if isLocalEml}
+                  <li aria-label={a.filename}>
+                    <Icon name="paperclip" size={14} />
+                    <span class="att-name" title={displayAttachmentName(a.filename)}>{displayAttachmentName(a.filename) || t("reader.attachmentFallback")}</span>
+                    <span class="att-size num">{formatSize(a.size)}</span>
+                  </li>
+                {:else}
+                  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- the attachment chip is a focusable group so Enter/Space open it and Shift+F10 shows its menu -->
+                  <li
+                    role="group"
+                    aria-label={a.filename}
+                    tabindex="0"
+                    title={t("reader.attachmentHint")}
+                    ondblclick={() => void openAtt(a)}
+                    onkeydown={(e) => { if (chipKeyOpens(e)) { e.preventDefault(); void openAtt(a); } }}
+                    oncontextmenu={(e) => showChipMenu(e, a)}
+                  >
+                    <Icon name="paperclip" size={14} />
+                    <span class="att-name" title={displayAttachmentName(a.filename)}>{displayAttachmentName(a.filename) || t("reader.attachmentFallback")}</span>
+                    <span class="att-size num">{formatSize(a.size)}</span>
+                    <button class="icon-btn small" type="button" aria-label={t("reader.openAttachment", { name: a.filename })} title={t("common.open")} onclick={() => void openAtt(a)}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
+                    </button>
+                    <button class="icon-btn small" type="button" aria-label={t("reader.saveAttachment", { name: a.filename })} title={t("common.saveEllipsis")} disabled={saving === a.index} onclick={() => void saveAtt(a)}>
+                      {#if saving === a.index}<span class="spinner"></span>{:else}<Icon name="download" size={14} />{/if}
+                    </button>
+                  </li>
+                {/if}
               {/each}
             </ul>
           {/if}
@@ -508,7 +575,7 @@
                   <button class="btn small" type="button" disabled={loadingImages} onclick={() => void loadImages(true)}>{t("reader.alwaysShowFrom", { email: senderEmail })}</button>
                 {/if}
               {:else}
-                <span class="notice-text">{t("reader.imagesJunkBlocked")}</span>
+                <span class="notice-text">{isLocalEml ? t("reader.imagesLocalBlocked") : t("reader.imagesJunkBlocked")}</span>
               {/if}
             </div>
           {/if}
@@ -624,6 +691,15 @@
   }
   .grow {
     flex: 1;
+  }
+  .local-badge {
+    padding: 3px 10px;
+    border-radius: var(--radius-md);
+    background: var(--surface-sunken);
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+    margin-inline-end: var(--space-2);
+    white-space: nowrap;
   }
   .scroll {
     flex: 1;
