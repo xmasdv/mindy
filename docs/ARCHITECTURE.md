@@ -205,12 +205,14 @@ Every command below is registered in the `invoke_handler` of `src-tauri/src/lib.
 | `open_message_window` | Opens a separate frameless message reader window (`message-<n>`) at `/message?accountId=...&folder=...&uidValidity=...&uid=...`; implemented in `shell.rs` |
 | `focus_message_window` | Shows, unminimizes, and focuses an existing `message-*` window by label; implemented in `shell.rs` |
 | `list_message_windows` | Returns the labels of all currently open `message-*` windows; implemented in `shell.rs` |
-| `get_message` | `MessageDetail` (its ref flattened into it; marks read per the setting; HTML sanitized; refused above the size cap). Remote images load only when `allowRemoteImages` is true, or the sender is trusted **and** the message is sender-verified, and never in Junk |
+| `get_message` | `MessageDetail` (its ref flattened into it; marks read per the setting; HTML sanitized; refused above the size cap; carries `senderState` derived by `SenderCheck`, always `unknown` in Junk). Remote images load only when `allowRemoteImages` is true, or the sender is trusted **and** the message is sender-verified, and never in Junk |
 | `get_print_message` | `MessageDetail` with remote content blocked even for trusted senders; does not mark as read |
 | `export_message` | Saves the original RFC 822 bytes to the path chosen in a save dialog, scanned and marked by Windows; `null` if cancelled |
 | `list_trusted_senders` | `string[]` (lowercase emails, sorted) |
 | `trust_sender` | Adds the address (case-insensitive, deduplicated); an invalid email is rejected and nothing changes |
 | `untrust_senders` | `emails: string[]`: removes all of them in one atomic write |
+| `get_list_authenticity_marker` | `bool`: whether unverified senders show a discreet marker in the Inbox list (default `true`, stored in `general.json`) |
+| `set_list_authenticity_marker` | Saves the Inbox unverified-sender list marker setting in `general.json` |
 | `set_flag` | `messages, flag, enabled`: `flag` is `seen`, `flagged` or `answered`; each folder generation is bound by its own `select_bound` |
 | `move_messages` | Moves messages of one folder generation to a folder of the same account |
 | `move_across_accounts` | `MoveResult[]`: copies to the other account, then removes the original, one message at a time; refusals are typed `{kind, detail?}` reasons |

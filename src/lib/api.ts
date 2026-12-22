@@ -232,6 +232,8 @@ export const api = {
   trustSender: (email: string) => call<null>("trust_sender", { email }),
   /** Removes every listed sender in one step (all or none). */
   untrustSenders: (emails: string[]) => call<null>("untrust_senders", { emails }),
+  getListAuthenticityMarker: () => call<boolean>("get_list_authenticity_marker"),
+  setListAuthenticityMarker: (enabled: boolean) => call<null>("set_list_authenticity_marker", { enabled }),
   /** All messages must be of one folder generation (one `select_bound`); `flag` is one of `seen`, `flagged`, `answered`. */
   setFlag: (messages: MessageRef[], flag: FlagName, enabled: boolean) => call<null>("set_flag", { messages, flag, enabled }),
   moveMessages: (messages: MessageRef[], target: string) => call<null>("move_messages", { messages, target }),

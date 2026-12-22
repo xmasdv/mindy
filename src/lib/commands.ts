@@ -70,6 +70,8 @@ export const API_COMMANDS = [
   "list_trusted_senders",
   "trust_sender",
   "untrust_senders",
+  "get_list_authenticity_marker",
+  "set_list_authenticity_marker",
   "set_flag",
   "move_messages",
   "move_across_accounts",

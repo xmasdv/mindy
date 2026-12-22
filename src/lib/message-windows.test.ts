@@ -201,6 +201,7 @@ describe("MessageWindow reply and forward routing", () => {
       remoteImages: "none",
       seen: true,
       flagged: false,
+      senderState: { kind: "unknown" },
       attachments: [],
     });
     const openCompose = vi.spyOn(api, "openComposeWindow").mockResolvedValue("compose-1");

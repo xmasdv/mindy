@@ -511,6 +511,8 @@ pub struct MessageDetail {
     pub remote_images: RemoteImages,
     pub seen: bool,
     pub flagged: bool,
+    #[serde(default)]
+    pub sender_state: SenderState,
 }
 
 /// A message to send.
@@ -686,6 +688,27 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&summary).unwrap()["senderVerified"],
             true
+        );
+    }
+
+    #[test]
+    fn summary_serialises_sender_state_camel_case() {
+        let summary = MessageSummary {
+            uid: 1,
+            sender_state: Some(SenderState::Via {
+                from_domain: "example.com".into(),
+                via_domain: "sendgrid.net".into(),
+            }),
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&summary).unwrap();
+        assert_eq!(
+            value["senderState"],
+            serde_json::json!({
+                "kind": "via",
+                "fromDomain": "example.com",
+                "viaDomain": "sendgrid.net"
+            })
         );
     }
 

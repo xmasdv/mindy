@@ -72,6 +72,7 @@ export type {
   SearchScope,
   Security,
   SendResult,
+  SenderState,
   ServerConfig,
   Signature,
   SignatureImage,

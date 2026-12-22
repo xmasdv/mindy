@@ -6,6 +6,7 @@ use tauri::State;
 
 use crate::brand_logos::{BrandLogos, NetSource};
 use crate::error::AppResult;
+use crate::shell::GeneralSettings;
 use crate::trusted::TrustedSenders;
 
 /// The brand logo of a sender address as a data URI, or `None` (no logo, or
@@ -51,4 +52,17 @@ pub fn trust_sender(trusted: State<'_, TrustedSenders>, email: String) -> AppRes
 #[tauri::command]
 pub fn untrust_senders(trusted: State<'_, TrustedSenders>, emails: Vec<String>) -> AppResult<()> {
     trusted.remove_many(&emails)
+}
+
+#[tauri::command]
+pub fn get_list_authenticity_marker(settings: State<'_, GeneralSettings>) -> bool {
+    settings.list_authenticity_marker()
+}
+
+#[tauri::command]
+pub fn set_list_authenticity_marker(
+    settings: State<'_, GeneralSettings>,
+    enabled: bool,
+) -> AppResult<()> {
+    settings.set_list_authenticity_marker(enabled)
 }

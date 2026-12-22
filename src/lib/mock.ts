@@ -205,6 +205,7 @@ const draftExtras = new Map<number, { bcc: Address[]; identityId: string | null;
 let notificationsEnabled = true;
 let notificationSound = true;
 let brandLogosEnabled = true;
+let listAuthenticityMarker = true;
 const general = { keepInTray: true, autostart: false, conversations: false };
 let nextUid = 5000;
 
@@ -1041,6 +1042,11 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       }
       return null;
     }
+    case "get_list_authenticity_marker":
+      return listAuthenticityMarker;
+    case "set_list_authenticity_marker":
+      listAuthenticityMarker = Boolean(args.enabled);
+      return null;
     case "get_message":
     case "get_print_message": {
       const ref = args.message as MessageRef;
@@ -1072,6 +1078,13 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
         seen: wasSeen,
         flagged: m.flagged,
+        senderState:
+          command === "get_print_message" || inJunk
+            ? { kind: "unknown" }
+            : (m.senderState ??
+                (m.senderVerified && m.from[0]?.email.includes("@")
+                  ? { kind: "verified", domain: m.from[0].email.split("@")[1] }
+                  : { kind: "unknown" })),
         attachments:
           m.uid % 4 === 0
             ? [
@@ -1212,7 +1225,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
           subject: m.subject, from: m.from, to: m.to, cc: m.cc, replyTo: [], date: m.date,
           messageId: m.messageId, references: [], html, text: m.text, attachments: [],
           remoteImages: !hasRemote ? "none" : allow ? "shown" : "blocked",
-          seen: m.seen, flagged: m.flagged,
+          seen: m.seen, flagged: m.flagged, senderState: { kind: "unknown" },
         },
         bcc: extra?.bcc ?? [],
         inReplyTo: extra?.inReplyTo ?? null,

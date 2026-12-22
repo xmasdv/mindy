@@ -37,7 +37,7 @@ export const keysOf = (rows: ListRow[]) => rows.map((m) => m.id);
 export function detailOf(r: MessageRef, extra: Partial<MessageDetail> = {}): MessageDetail {
   return {
     ...r, subject: "s", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null,
-    references: [], html: "", text: "", attachments: [], remoteImages: "none", ...extra,
+    references: [], html: "", text: "", attachments: [], remoteImages: "none", seen: true, flagged: false, senderState: { kind: "unknown" }, ...extra,
   } as unknown as MessageDetail;
 }
 
