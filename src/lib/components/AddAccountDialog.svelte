@@ -17,7 +17,7 @@
   import ProviderIcon, { type ProviderIconKind } from "./ProviderIcon.svelte";
   import Segmented from "./settings/Segmented.svelte";
 
-  const PRIVACY_URL = "https://mindy.becominds.com/privacy.html";
+  const PRIVACY_URL = "https://mindy.email/privacy.html";
 
   type Step = "pick" | "gmail" | "gmail-password" | "outlook" | "icloud" | "yahoo" | "custom";
   type PresetId = "gmail" | "icloud" | "yahoo" | "fastmail" | "custom";
