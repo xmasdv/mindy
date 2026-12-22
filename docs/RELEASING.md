@@ -52,6 +52,11 @@ The private key never enters the repository or build logs. The maintainer keeps 
    - **`tauri-action` 1.0 note**: the workflow uses `uploadUpdaterJson: true`, which emits GitHub API asset URLs (`https://api.github.com/repos/.../releases/assets/<id>`) in `latest.json`. In addition, `releaseDraft: true` fails if a non-draft release already exists for that tag. Before publishing the first release built with `tauri-action` 1.0, validate the draft's `latest.json` and update flow against an installed `1.0` client.
 5. Add release notes from `docs/release-notes/` and publish it as a regular release (not a prerelease).
 6. Only after the new release is published and verified as latest, delete superseded releases if wanted. Publish first, delete after, so `releases/latest` never points at nothing. Keep the git tags.
+7. After the new release is published, update the pinned version in `site/index.html`: the `data-version` attribute on `<body>` and the four installer links (`Mindy_<version>_x64-setup.exe`, `_universal.dmg`, `_amd64.AppImage`, `_amd64.deb`), so the website's no-JavaScript download links point to the new release.
+
+## Website
+
+The public website (`site/`, served at `mindy.email`) is published by **Cloudflare Workers Builds** from `web/wrangler.jsonc` on every push to `main`. It is an assets-only Worker: there is no build step and no Worker script. Setup and dashboard settings are in [`web/README.md`](../web/README.md). Updating the pinned version in `site/index.html` (step 7 above) publishes the new download links the same way.
 
 ## Immutable releases
 

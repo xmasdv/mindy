@@ -1,49 +1,211 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mindy — a fast, private desktop email client</title>
-  <meta name="description" content="Mindy is an open-source (MIT) desktop email client for people with several accounts. Your mail stays on your mail server; nothing is sent to us.">
-  <link rel="stylesheet" href="style.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="meta.title">Mindy: all your email accounts in one window</title>
+<link rel="icon" type="image/png" href="mindy-icon.png">
+<meta name="description" content="Mindy is a free, open-source email app for your computer. Gmail, Outlook, iCloud, Yahoo and your work email in one window, without ads." data-i18n-content="meta.desc">
+<link rel="stylesheet" href="style.css">
 </head>
-<body>
-<main>
-  <header>
-    <h1>Mindy</h1>
-    <p class="lead">A fast, private, always-online desktop email client for people who juggle several accounts.</p>
-    <nav>
-      <a class="button" href="https://github.com/xmasdv/mindy/releases/latest">Download</a>
-      <a href="https://github.com/xmasdv/mindy">Source code</a>
-      <a href="https://github.com/xmasdv/mindy/blob/main/docs/USER_GUIDE.md">User guide</a>
-      <a href="privacy.html">Privacy policy</a>
+<body data-version="1.6.0">
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<header class="app-bar">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Mindy">
+      <img src="mindy-icon.png" width="28" height="28" alt="">
+      <span>Mindy</span>
+    </a>
+    <nav class="app-nav" aria-label="Page sections" data-i18n-aria-label="nav.label">
+      <a href="#works" data-i18n="nav.works">Your email</a>
+      <a href="#privacy" data-i18n="nav.privacy">Privacy</a>
+      <a href="#faq" data-i18n="nav.faq">Questions</a>
     </nav>
-  </header>
-
-  <div class="card">
-    <h2>What Mindy is</h2>
-    <p>Mindy is a desktop application for Windows, macOS and Linux that reads and sends email for your own accounts over the standard IMAP and SMTP protocols. It works with any provider: Gmail, Outlook.com, iCloud, Yahoo, Fastmail or your own server.</p>
-    <p>It is free and open source under the MIT License. Anyone can read, build and audit its code.</p>
+    <div class="lang" role="group" aria-label="Language" data-i18n-aria-label="lang.label">
+      <button type="button" data-lang="en" aria-pressed="true" lang="en">EN</button>
+      <button type="button" data-lang="es" aria-pressed="false" lang="es">ES</button>
+    </div>
+    <a class="btn primary hdr-dl desk" href="/download" data-i18n="nav.download">Download</a>
   </div>
+</header>
 
-  <div class="card">
-    <h2>Your mail stays on your server</h2>
-    <ul>
-      <li>Mindy connects directly from your computer to your mail provider. There is no Mindy server in between, and the developers never receive your mail, your contacts or your credentials.</li>
-      <li>Message bodies and attachments are kept in memory while you read them and are gone when you quit. Nothing is uploaded anywhere. An optional encrypted local header index and encrypted local address book are stored on your computer and can be erased at any time in Settings.</li>
-      <li>Passwords and sign-in tokens are stored in your operating system's credential store.</li>
-      <li>No telemetry, no analytics, no ads, no tracking.</li>
-    </ul>
-  </div>
+<main id="main">
 
-  <div class="card">
-    <h2>Sign in with Google or Microsoft</h2>
-    <p>For Gmail and Microsoft (Outlook.com, Hotmail, Live) accounts, Mindy can use Google or Microsoft sign-in (OAuth 2.0) instead of an app password. Mindy asks your provider for permission to access your account over IMAP and SMTP so that it can show, organize and send your mail. The permission is used only on your own computer, for the features you use. See the <a href="privacy.html">privacy policy</a> for details, including how Mindy complies with the Google API Services User Data Policy.</p>
-  </div>
+  <!-- 1. Hero -->
+  <section class="hero" id="top" aria-labelledby="hero-title">
+    <div class="wrap hero-grid">
+      <div>
+        <h1 id="hero-title" data-i18n="hero.h1">All your email. One simple app.</h1>
+        <p class="lede" data-i18n="hero.lede">Gmail, Outlook, iCloud, Yahoo and your business email, together on your computer. Free and without ads.</p>
 
-  <footer>
-    Mindy is an open-source project maintained on <a href="https://github.com/xmasdv/mindy">GitHub</a>. Questions or problems: <a href="https://github.com/xmasdv/mindy/issues">open an issue</a>.
-  </footer>
+        <div class="download desk" id="download">
+          <a class="btn primary lg dl-primary" href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe">
+            <span data-i18n="dl.win" data-os-label="win">Download free for Windows</span>
+            <span data-i18n="dl.mac" data-os-label="mac" hidden>Download free for Mac</span>
+            <span data-i18n="dl.linux" data-os-label="linux" hidden>Download free for Linux</span>
+          </a>
+          <p class="oss-line" data-i18n="oss.line">Free and open source · <a href="https://github.com/xmasdv/mindy">See the code on GitHub</a></p>
+          <p class="reassure" data-i18n="reassure">Your email stays in your account. Uninstall anytime and you lose nothing.</p>
+          <p class="dl-meta"><span data-i18n="dl.version">Version</span> <span data-version-text>1.6.0</span></p>
+          <div class="dl-others">
+            <span class="dl-others-label" data-i18n="dl.others">Other systems:</span>
+            <ul>
+              <li data-other="win"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe" data-asset="win">Windows</a></li>
+              <li data-other="mac"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_universal.dmg" data-asset="mac">Mac</a></li>
+              <li data-other="appimage"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_amd64.AppImage" data-asset="appimage">Linux (AppImage)</a></li>
+              <li data-other="deb"><a href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_amd64.deb" data-asset="deb">Linux (.deb, Ubuntu)</a></li>
+              <li class="all-dl"><a href="/download" data-i18n="dl.all">All downloads</a></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="phone">
+          <p class="phone-note" data-i18n="phone.note">Mindy is for your computer (Windows, Mac and Linux). There's no phone app yet.</p>
+          <button type="button" class="btn primary lg" id="share" data-i18n="share.btn">Share link</button>
+          <p class="share-status" role="status">
+            <span data-i18n="share.ok" id="share-ok" hidden>Link copied</span>
+            <span data-i18n="share.fail" id="share-fail" hidden>Copy this address:</span>
+            <span id="share-url" hidden>https://mindy.email/</span>
+          </p>
+        </div>
+      </div>
+
+      <figure class="frame">
+        <div class="frame-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Mindy</span></div>
+        <picture data-shot="inbox">
+          <source media="(prefers-color-scheme: dark)" srcset="shots/inbox-en-dark.png">
+          <img src="shots/inbox-en-light.png" width="1280" height="800" fetchpriority="high" alt="Mindy's main window: the sidebar shows All inboxes and two accounts, the message list shows mail from both, and the reader on the right shows an open message with its images blocked." data-i18n-alt="alt.hero">
+        </picture>
+        <figcaption data-i18n="cap.hero">Sample data.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 2. Works with your email -->
+  <section class="works" id="works" aria-labelledby="works-title">
+    <div class="wrap">
+      <h2 id="works-title" data-i18n="works.h2">Works with the email you already use</h2>
+      <p class="lede" data-i18n="works.lede">Personal and work accounts, side by side.</p>
+      <ul class="providers">
+        <li>Gmail</li>
+        <li>Outlook and Hotmail</li>
+        <li data-i18n="prov.work">Microsoft 365 for work</li>
+        <li>iCloud</li>
+        <li>Yahoo</li>
+        <li data-i18n="prov.domain">Your own domain or hosting email</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 3. Everything in one place -->
+  <section class="feature" id="everything" aria-labelledby="every-title">
+    <div class="wrap split">
+      <div class="copy">
+        <h2 id="every-title" data-i18n="every.h2">Everything in one place</h2>
+        <p class="lede" data-i18n="every.lede">All your inboxes together. Search every account at once, and get a notification when new mail arrives.</p>
+      </div>
+      <figure class="frame">
+        <picture data-shot="search">
+          <source media="(prefers-color-scheme: dark)" srcset="shots/search-en-dark.png">
+          <img src="shots/search-en-light.png" width="1280" height="800" loading="lazy" alt="Mindy searching every account at once: 14 results for “planning” from all accounts in one list." data-i18n-alt="alt.search">
+        </picture>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 4. Private -->
+  <section class="inverse" id="privacy" aria-labelledby="priv-title">
+    <div class="wrap narrow">
+      <h2 id="priv-title" data-i18n="priv.h2">Nobody reads your email. Not even us.</h2>
+      <p class="lede" data-i18n="priv.lede">No ads and no tracking. Mindy blocks images until you allow them, always blocks detected trackers, and your mail goes straight between your computer and your email provider.</p>
+      <p><a href="/privacy" data-i18n="priv.link">Read the privacy policy</a></p>
+    </div>
+  </section>
+
+  <!-- 5. Saves you from mistakes -->
+  <section class="feature" id="mistakes" aria-labelledby="mist-title">
+    <div class="wrap split flip">
+      <div class="copy">
+        <h2 id="mist-title" data-i18n="mist.h2">Saves you from mistakes</h2>
+        <ul class="points">
+          <li data-i18n="mist.1"><strong>Undo send.</strong> Take back a message for 5 seconds after you press Send.</li>
+          <li data-i18n="mist.2"><strong>Undo a move or delete.</strong> Press {undo} to bring it back.</li>
+          <li data-i18n="mist.3"><strong>Warnings.</strong> Mindy warns you about fake senders and suspicious links.</li>
+        </ul>
+      </div>
+      <figure class="frame">
+        <picture data-shot="reply">
+          <source media="(prefers-color-scheme: dark)" srcset="shots/reply-en-dark.png">
+          <img src="shots/reply-en-light.png" width="1280" height="800" loading="lazy" alt="Mindy's reply box open under the message you're reading, above the original message." data-i18n-alt="alt.reply">
+        </picture>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 6. Questions -->
+  <section class="faq" id="faq" aria-labelledby="faq-title">
+    <div class="wrap narrow">
+      <h2 id="faq-title" data-i18n="faq.h2">Questions</h2>
+      <details>
+        <summary data-i18n="q.free">Is it free? Why?</summary>
+        <p data-i18n="a.free">Yes, and it will stay free. Mindy is an open-source project made to give something back to the open-source community. No ads, and it doesn't live off your data.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.email">Does it work with my email?</summary>
+        <p data-i18n="a.email">Yes: Gmail, Outlook and Hotmail, Microsoft 365 for work, iCloud, Yahoo, and any email from your own domain or hosting.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.uninstall">Do I lose anything if I uninstall it?</summary>
+        <p data-i18n="a.uninstall">No. Your email stays in your account. Mindy only shows it.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.offline">Does it work without internet?</summary>
+        <p data-i18n="a.offline">It needs a connection to read mail. Lists appear right away, then refresh.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.phone">Is there a phone app?</summary>
+        <p data-i18n="a.phone">Not yet. Mindy works on Windows, Mac and Linux.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.calendar">Does it have a calendar?</summary>
+        <p data-i18n="a.calendar">Not yet, it's coming soon.</p>
+      </details>
+      <details>
+        <summary data-i18n="q.safe">Is it really safe?</summary>
+        <p data-i18n="a.safe">The <a href="https://github.com/xmasdv/mindy">code is public on GitHub</a>, so anyone can review it. Passwords are kept in your computer's secure storage, and your mail goes straight between your computer and your provider, never through Mindy.</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- 7. Final download -->
+  <section class="final" id="get" aria-labelledby="cta-title">
+    <div class="wrap">
+      <h2 id="cta-title" data-i18n="cta.h2">Ready when you are.</h2>
+      <p class="lede" data-i18n="cta.lede">Free to download. Works on Windows, Mac and Linux.</p>
+      <div class="btn-row desk">
+        <a class="btn primary lg dl-primary" href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe">
+          <span data-i18n="dl.win" data-os-label="win">Download free for Windows</span>
+          <span data-i18n="dl.mac" data-os-label="mac" hidden>Download free for Mac</span>
+          <span data-i18n="dl.linux" data-os-label="linux" hidden>Download free for Linux</span>
+        </a>
+      </div>
+      <p class="dl-meta desk"><span data-i18n="dl.version">Version</span> <span data-version-text>1.6.0</span></p>
+      <p class="cta-alt"><a href="/download" data-i18n="cta.all">All downloads</a></p>
+    </div>
+  </section>
 </main>
+
+<footer>
+  <div class="wrap">
+    <p class="foot-brand" data-i18n="foot.text">Mindy · free and open source</p>
+    <nav aria-label="Footer" data-i18n-aria-label="foot.label">
+      <a href="mailto:soporte@mindy.email" data-i18n="foot.help">Help: soporte@mindy.email</a>
+      <a href="/privacy" data-i18n="foot.privacy">Privacy policy</a>
+      <a href="https://github.com/xmasdv/mindy" data-i18n="foot.source">Source code</a>
+    </nav>
+  </div>
+</footer>
+<script src="download.js"></script>
 </body>
 </html>

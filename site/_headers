@@ -1,0 +1,39 @@
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+
+/
+  Cache-Control: public, max-age=300, must-revalidate
+
+/index.html
+  Cache-Control: public, max-age=300, must-revalidate
+
+/privacy.html
+  Cache-Control: public, max-age=300, must-revalidate
+
+/privacy
+  Cache-Control: public, max-age=300, must-revalidate
+
+/download.html
+  Cache-Control: public, max-age=300, must-revalidate
+
+/download
+  Cache-Control: public, max-age=300, must-revalidate
+
+/style.css
+  Cache-Control: public, max-age=300, must-revalidate
+
+/download.js
+  Cache-Control: public, max-age=300, must-revalidate
+
+/shots/*
+  Cache-Control: public, max-age=604800
+
+/mindy-icon.png
+  Cache-Control: public, max-age=604800
+
+/logo-120.png
+  Cache-Control: public, max-age=604800

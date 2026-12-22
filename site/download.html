@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="dlp.title">Download Mindy</title>
+<link rel="icon" type="image/png" href="mindy-icon.png">
+<meta name="description" content="Download Mindy for Windows, Mac or Linux. Free and open source." data-i18n-content="dlp.desc">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-version="1.6.0">
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<header class="app-bar">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Mindy">
+      <img src="mindy-icon.png" width="28" height="28" alt="">
+      <span>Mindy</span>
+    </a>
+    <nav class="app-nav" aria-label="Pages" data-i18n-aria-label="nav.label">
+      <a href="/" data-i18n="pp.nav.home">Home</a>
+      <a href="/privacy" data-i18n="nav.privacy">Privacy</a>
+      <a href="https://github.com/xmasdv/mindy" data-i18n="foot.source">Source code</a>
+    </nav>
+    <div class="lang" role="group" aria-label="Language" data-i18n-aria-label="lang.label">
+      <button type="button" data-lang="en" aria-pressed="true" lang="en">EN</button>
+      <button type="button" data-lang="es" aria-pressed="false" lang="es">ES</button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+  <!-- Title -->
+  <section class="dl-hero">
+    <div class="wrap">
+      <h1 data-i18n="dlp.h1">Download Mindy</h1>
+      <p class="lede" data-i18n="dlp.lede">Free and open source. Version <span data-version-text>1.6.0</span>.</p>
+    </div>
+  </section>
+
+  <!-- One card per system; the visitor's system is moved to the front and highlighted by download.js -->
+  <section class="dl-cards desk" aria-label="Downloads" data-i18n-aria-label="dlp.cards">
+    <div class="wrap os-cards">
+
+      <article class="os-card" data-card="win">
+        <p class="os-tag" data-i18n="dlp.yours">Your system</p>
+        <h2>Windows</h2>
+        <p class="os-req" data-i18n="card.win.req">Windows 10 or 11, 64-bit.</p>
+        <p class="os-file"><span data-i18n="card.win.file">Installer (.exe)</span> · <span data-size-asset="win">5.2 MB</span></p>
+        <a class="btn primary lg" href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_x64-setup.exe" data-asset="win" data-i18n="card.win.btn">Download for Windows</a>
+        <p class="os-note" data-i18n="card.win.note">The installer adds Microsoft WebView2 if your PC doesn't have it, which is common on Windows 10.</p>
+      </article>
+
+      <article class="os-card" data-card="mac">
+        <p class="os-tag" data-i18n="dlp.yours">Your system</p>
+        <h2>Mac</h2>
+        <p class="os-req" data-i18n="card.mac.req">Apple Silicon and Intel Macs: one download for both.</p>
+        <p class="os-file"><span data-i18n="card.mac.file">Disk image (.dmg)</span> · <span data-size-asset="mac">13.8 MB</span></p>
+        <a class="btn primary lg" href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_universal.dmg" data-asset="mac" data-i18n="card.mac.btn">Download for Mac</a>
+        <p class="os-note" data-i18n="card.mac.note">Open the file and drag Mindy to Applications.</p>
+      </article>
+
+      <article class="os-card" data-card="linux">
+        <p class="os-tag" data-i18n="dlp.yours">Your system</p>
+        <h2>Linux</h2>
+        <p class="os-req" data-i18n="card.lin.req">64-bit (x86_64) PCs.</p>
+        <div class="os-btns">
+          <a class="btn primary" href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_amd64.AppImage" data-asset="appimage">
+            <span data-i18n="card.lin.appimage">AppImage (any distro)</span><span class="btn-size" data-size-asset="appimage">86.7 MB</span>
+          </a>
+          <a class="btn" href="https://github.com/xmasdv/mindy/releases/download/v1.6.0/Mindy_1.6.0_amd64.deb" data-asset="deb">
+            <span data-i18n="card.lin.deb">.deb (Ubuntu, Debian)</span><span class="btn-size" data-size-asset="deb">8.7 MB</span>
+          </a>
+        </div>
+        <p class="os-note" data-i18n="card.lin.note">Needs WebKitGTK 4.1 and a keyring service such as GNOME Keyring or KWallet. The AppImage also needs FUSE 2 (libfuse2).</p>
+      </article>
+
+    </div>
+  </section>
+
+  <!-- Phones and tablets: no installer, a share link instead -->
+  <section class="phone-block phone">
+    <div class="wrap">
+      <p class="phone-note" data-i18n="phone.note">Mindy is for your computer (Windows, Mac and Linux). There's no phone app yet.</p>
+      <button type="button" class="btn primary lg" id="share" data-i18n="share.btn">Share link</button>
+      <p class="share-status" role="status">
+        <span data-i18n="share.ok" id="share-ok" hidden>Link copied</span>
+        <span data-i18n="share.fail" id="share-fail" hidden>Copy this address:</span>
+        <span id="share-url" hidden>https://mindy.email/</span>
+      </p>
+    </div>
+  </section>
+
+  <!-- What's new -->
+  <section class="whats-new">
+    <div class="wrap narrow">
+      <h2 data-i18n="whats.h2">What's new in 1.6</h2>
+      <ul class="points">
+        <li data-i18n="whats.1">Click an email address on a website and Mindy opens a new message. Emails saved on your computer open in Mindy too.</li>
+        <li data-i18n="whats.2">{undo} undoes your last move, archive, junk or delete in this session.</li>
+        <li data-i18n="whats.3">See who really sent it: a check for verified senders and a warning for fake display names.</li>
+        <li data-i18n="whats.4">Microsoft 365 work and school accounts can be added next to personal Outlook.com and Hotmail accounts.</li>
+      </ul>
+      <p><a href="https://github.com/xmasdv/mindy/releases" data-i18n="whats.all">All changes</a></p>
+    </div>
+  </section>
+
+  <!-- Open source -->
+  <section class="inverse open-source">
+    <div class="wrap narrow">
+      <h2 data-i18n="os.h2">Open source</h2>
+      <p class="lede" data-i18n="os.text">Mindy's code is public. Anyone can read it, check it and improve it.</p>
+      <div class="btn-row">
+        <a class="btn primary lg" href="https://github.com/xmasdv/mindy" data-i18n="os.btn">See the code on GitHub</a>
+      </div>
+      <p class="os-versions"><a href="https://github.com/xmasdv/mindy/releases" data-i18n="os.versions">All versions</a></p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="foot-brand" data-i18n="foot.text">Mindy · free and open source</p>
+    <nav aria-label="Footer" data-i18n-aria-label="foot.label">
+      <a href="mailto:soporte@mindy.email" data-i18n="foot.help">Help: soporte@mindy.email</a>
+      <a href="/privacy" data-i18n="foot.privacy">Privacy policy</a>
+      <a href="https://github.com/xmasdv/mindy" data-i18n="foot.source">Source code</a>
+    </nav>
+  </div>
+</footer>
+<script src="download.js"></script>
+</body>
+</html>

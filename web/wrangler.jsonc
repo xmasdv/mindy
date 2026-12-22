@@ -1,0 +1,20 @@
+{
+  // Assets-only Worker that publishes the static site in ../site.
+  // Deployed by Cloudflare Workers Builds (root directory: web). See web/README.md.
+  "name": "mindy-site",
+  "compatibility_date": "2026-12-22",
+  // No Worker script: every request is served from the static assets directory.
+  // Paths are relative to this file.
+  "assets": {
+    "directory": "../site",
+    // "auto-trailing-slash": "/" serves index.html and /privacy.html redirects to the clean URL /privacy.
+    // ("none" was tested: it makes "/" return 404, so it is not used.)
+    "html_handling": "auto-trailing-slash",
+    // The site has no custom 404 page, so unknown paths get the default Cloudflare 404.
+    "not_found_handling": "none"
+  },
+  "routes": [
+    { "pattern": "mindy.email", "custom_domain": true },
+    { "pattern": "www.mindy.email", "custom_domain": true }
+  ]
+}
