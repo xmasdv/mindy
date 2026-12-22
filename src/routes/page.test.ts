@@ -15,12 +15,21 @@ import { printMessageNow } from "#lib/message-actions";
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
 vi.mock("#lib/message-actions", async (importOriginal) => ({ ...(await importOriginal<typeof import("#lib/message-actions")>()), printMessageNow: vi.fn(() => Promise.resolve()) }));
 
+// Startup (mail.init) reloads the inbox a few ms after mount, and that reload closes the reader.
+// Left running, it can land inside a later test (or a later test's key press) and wipe the state it seeded.
+// Stubbed for every test here: these tests cover the page's handlers, not startup.
+let init: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   localStorage.clear();
   mail.prefs.setSidebarCollapsed(false);
   resetStore(mail);
+  init = vi.spyOn(mail, "init").mockResolvedValue(undefined);
+  mail.accounts.loaded = true; // what init sets after loading accounts; the page waits for it
 });
-afterEach(cleanup);
+afterEach(() => {
+  init.mockRestore();
+  cleanup();
+});
 
 describe("the page owns the one permanent-delete confirmation", () => {
   it("shows it for the pending rows, and Cancel drops the request without deleting", async () => {
@@ -70,7 +79,7 @@ describe("the page owns the one permanent-delete confirmation", () => {
     select(mail, mail.list.messages.map(rowKey));
     await mail.requestDelete();
     const dialog = await screen.findByRole("alertdialog", { name: "Delete permanently?", hidden: true });
-    await tick();
+    await vi.waitFor(() => expect(modals.open).toBe(true));
     await user.keyboard("{Control>}n{/Control}");
     expect(startCompose).not.toHaveBeenCalled();
     expect(mail.ui.addAccountOpen).toBe(false);
@@ -115,6 +124,7 @@ describe("the page owns the one permanent-delete confirmation", () => {
 
 describe("Ctrl+P prints the open message", () => {
   beforeEach(() => {
+    vi.mocked(printMessageNow).mockClear(); // the mock is shared: count only this test's calls
     mail.accounts.items = [{
       id: "a",
       email: "ada@example.com",
@@ -135,6 +145,18 @@ describe("Ctrl+P prints the open message", () => {
     const user = userEvent.setup();
     render(Page);
     // Wait for the reader to render and for the page's startup to settle, so no dialog swallows the key.
+    await screen.findByRole("heading", { name: "Plan" });
+    await vi.waitFor(() => expect(modals.open).toBe(false));
+    await vi.waitFor(() => expect(mail.reader.openRef).not.toBeNull());
+    await user.keyboard("{Control>}p{/Control}");
+    expect(printMessageNow).toHaveBeenCalledWith(expect.objectContaining({ accountId: "a", uid: 7 }));
+  });
+
+  it("prints as soon as the message is open, even while its body is still loading", async () => {
+    const user = userEvent.setup();
+    mail.reader.detail = null;
+    mail.reader.detailLoading = true;
+    render(Page);
     await screen.findByRole("heading", { name: "Plan" });
     await vi.waitFor(() => expect(modals.open).toBe(false));
     await user.keyboard("{Control>}p{/Control}");
