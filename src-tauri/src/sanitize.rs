@@ -110,6 +110,208 @@ pub struct Sanitized {
     pub html: String,
     /// The original had `http`/`https` images, whether or not they were kept.
     pub remote_images: bool,
+    /// Remote image elements that matched a tracker rule in the original HTML.
+    pub trackers: u32,
+}
+
+/// Bundled list of dedicated tracking-pixel hosts (lowercase, sorted, unique).
+const TRACKER_HOSTS_RAW: &str = include_str!("tracker_hosts.txt");
+
+/// Ancestor levels inspected above an `<img>` for inline `display: none` or `visibility: hidden`.
+const MAX_HIDDEN_ANCESTOR_DEPTH: usize = 3;
+
+/// Maximum pixel dimension (both width and height) treated as a tracking pixel.
+const TRACKER_MAX_PX: f32 = 1.0;
+
+fn tracker_hosts() -> impl Iterator<Item = &'static str> {
+    TRACKER_HOSTS_RAW
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+}
+
+fn is_http_url(trimmed: &str) -> bool {
+    trimmed
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+        || trimmed
+            .get(..8)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+}
+
+fn strip_ascii_suffix<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    let head_len = s.len().checked_sub(suffix.len())?;
+    let (head, tail) = s.split_at_checked(head_len)?;
+    tail.eq_ignore_ascii_case(suffix).then_some(head)
+}
+
+fn strip_css_important(raw: &str) -> &str {
+    let trimmed = raw.trim_matches(|c: char| c.is_ascii_whitespace());
+    let Some(before_important) = strip_ascii_suffix(trimmed, "important") else {
+        return trimmed;
+    };
+    let before_bang = before_important.trim_end_matches(|c: char| c.is_ascii_whitespace());
+    match before_bang.strip_suffix('!') {
+        Some(rest) => rest.trim_end_matches(|c: char| c.is_ascii_whitespace()),
+        None => trimmed,
+    }
+}
+
+fn inline_declarations(style: &str) -> impl Iterator<Item = (&str, &str)> {
+    style.split(';').filter_map(|decl| {
+        let (name, value) = decl.split_once(':')?;
+        let name = name.trim_matches(|c: char| c.is_ascii_whitespace());
+        let value = strip_css_important(value);
+        (!name.is_empty() && !value.is_empty()).then_some((name, value))
+    })
+}
+
+fn parse_px(raw: &str, allow_unitless: bool) -> Option<f32> {
+    let s = raw.trim_matches(|c: char| c.is_ascii_whitespace());
+    if s.is_empty() {
+        return None;
+    }
+    let num = if let Some(prefix) = strip_ascii_suffix(s, "px") {
+        prefix.trim_end_matches(|c: char| c.is_ascii_whitespace())
+    } else if allow_unitless || s == "0" {
+        s
+    } else {
+        return None;
+    };
+    if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    let value: f32 = num.parse().ok()?;
+    (value.is_finite() && value >= 0.0).then_some(value)
+}
+
+#[derive(Clone, Copy)]
+enum StyleLength {
+    Px(f32),
+    Other,
+}
+
+fn is_tiny_dimensions(node: &dom_query::NodeRef<'_>) -> bool {
+    let attr_w = node.attr("width").and_then(|v| parse_px(&v, true));
+    let attr_h = node.attr("height").and_then(|v| parse_px(&v, true));
+
+    let mut style_w: Option<StyleLength> = None;
+    let mut style_h: Option<StyleLength> = None;
+    if let Some(style) = node.attr("style") {
+        for (name, value) in inline_declarations(&style) {
+            if name.eq_ignore_ascii_case("width") {
+                style_w = Some(parse_px(value, false).map_or(StyleLength::Other, StyleLength::Px));
+            } else if name.eq_ignore_ascii_case("height") {
+                style_h = Some(parse_px(value, false).map_or(StyleLength::Other, StyleLength::Px));
+            }
+        }
+    }
+
+    let width = match style_w {
+        Some(StyleLength::Px(v)) => Some(v),
+        Some(StyleLength::Other) => None,
+        None => attr_w,
+    };
+    let height = match style_h {
+        Some(StyleLength::Px(v)) => Some(v),
+        Some(StyleLength::Other) => None,
+        None => attr_h,
+    };
+
+    matches!((width, height), (Some(w), Some(h)) if w <= TRACKER_MAX_PX && h <= TRACKER_MAX_PX)
+}
+
+fn has_hidden_inline_style(node: &dom_query::NodeRef<'_>) -> bool {
+    let Some(style) = node.attr("style") else {
+        return false;
+    };
+    let mut display_none = false;
+    let mut visibility_hidden = false;
+    for (name, value) in inline_declarations(&style) {
+        if name.eq_ignore_ascii_case("display") {
+            display_none = value.eq_ignore_ascii_case("none");
+        } else if name.eq_ignore_ascii_case("visibility") {
+            visibility_hidden = value.eq_ignore_ascii_case("hidden");
+        }
+    }
+    display_none || visibility_hidden
+}
+
+fn is_hidden_element(node: &dom_query::NodeRef<'_>) -> bool {
+    if has_hidden_inline_style(node) {
+        return true;
+    }
+    let mut parent = node.parent();
+    for _ in 0..MAX_HIDDEN_ANCESTOR_DEPTH {
+        let Some(anc) = parent else {
+            break;
+        };
+        if has_hidden_inline_style(&anc) {
+            return true;
+        }
+        parent = anc.parent();
+    }
+    false
+}
+
+fn host_matches_list(host: &str, mut list: impl Iterator<Item = &str>) -> bool {
+    let normalized = host.trim_end_matches('.');
+    if normalized.is_empty() {
+        return false;
+    }
+    list.any(|entry| {
+        if normalized.eq_ignore_ascii_case(entry) {
+            return true;
+        }
+        let Some(prefix_len) = normalized.len().checked_sub(entry.len() + 1) else {
+            return false;
+        };
+        if prefix_len == 0 {
+            return false;
+        }
+        let Some(dot_and_tail) = normalized.get(prefix_len..) else {
+            return false;
+        };
+        dot_and_tail
+            .strip_prefix('.')
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(entry))
+    })
+}
+
+fn in_clean_content_tag(node: &dom_query::NodeRef<'_>) -> bool {
+    let mut current = node.parent();
+    while let Some(anc) = current {
+        if let Some(name) = anc.node_name()
+            && CLEAN_CONTENT_TAGS
+                .iter()
+                .any(|&tag| name.eq_ignore_ascii_case(tag))
+        {
+            return true;
+        }
+        current = anc.parent();
+    }
+    false
+}
+
+fn is_tracker_image(node: &dom_query::NodeRef<'_>) -> bool {
+    if in_clean_content_tag(node) {
+        return false;
+    }
+    let Some(raw_src) = node.attr("src") else {
+        return false;
+    };
+    let trimmed = raw_src.trim_matches(|c: char| c.is_ascii_whitespace());
+    if !is_http_url(trimmed) {
+        return false;
+    }
+    if is_tiny_dimensions(node) || is_hidden_element(node) {
+        return true;
+    }
+    url::Url::parse(trimmed).ok().is_some_and(|parsed| {
+        parsed
+            .host_str()
+            .is_some_and(|host| host_matches_list(host, tracker_hosts()))
+    })
 }
 
 /// Which remote (non-inline) image sources survive sanitizing.
@@ -244,7 +446,7 @@ fn filter_attribute<'u>(
 /// targets so the UI can open them externally.
 pub fn sanitize_html_with(html: &str, allow_remote_images: bool) -> Sanitized {
     let seen = Arc::new(AtomicBool::new(false));
-    let html = sanitize_document(
+    let (html, trackers) = sanitize_document(
         html,
         if allow_remote_images {
             Images::Remote
@@ -256,6 +458,7 @@ pub fn sanitize_html_with(html: &str, allow_remote_images: bool) -> Sanitized {
     Sanitized {
         html,
         remote_images: seen.load(Ordering::Relaxed),
+        trackers,
     }
 }
 
@@ -268,15 +471,19 @@ pub fn sanitize_html(html: &str) -> String {
 /// [`sanitize_html`], but `https` images are kept because the sender chose
 /// them. Scripts, forms, frames, event handlers and remote CSS stay removed.
 pub fn sanitize_signature_html(html: &str) -> String {
-    sanitize_document(html, Images::HttpsOnly, Arc::new(AtomicBool::new(false)))
+    sanitize_document(html, Images::HttpsOnly, Arc::new(AtomicBool::new(false))).0
 }
 
-fn sanitize_document(html: &str, images: Images, seen: Arc<AtomicBool>) -> String {
+fn sanitize_document(html: &str, images: Images, seen: Arc<AtomicBool>) -> (String, u32) {
     let mut styles = Vec::new();
+    let mut trackers: u32 = 0;
+    let mut stripped_html: Option<String> = None;
+
     if images != Images::HttpsOnly {
-        // Extract style text from an HTML5 tree, not by scanning the source markup.
-        // User-authored signatures and outgoing bodies retain their original policy:
-        // style elements are removed, while safe inline formatting is kept.
+        // Extract style text and detect tracking pixels from an HTML5 tree,
+        // not by scanning the source markup. User-authored signatures and
+        // outgoing bodies retain their original policy: style elements are
+        // removed, safe inline formatting is kept, and tracker detection is skipped.
         let source = dom_query::Document::fragment(html);
         for node in source.select("style").nodes() {
             let css = crate::css::sanitize_stylesheet(&node.text());
@@ -284,16 +491,30 @@ fn sanitize_document(html: &str, images: Images, seen: Arc<AtomicBool>) -> Strin
                 styles.push(css);
             }
         }
+        for node in source.select("img").nodes() {
+            if is_tracker_image(node) {
+                trackers = trackers.saturating_add(1);
+                seen.store(true, Ordering::Relaxed);
+                if images == Images::Remote {
+                    node.remove_attr("src");
+                }
+            }
+        }
+        if images == Images::Remote && trackers > 0 {
+            stripped_html = Some(source.html_root().inner_html().to_string());
+        }
     }
-    let clean = cleaner(images, seen).clean(html).to_string();
+    let input = stripped_html.as_deref().unwrap_or(html);
+    let clean = cleaner(images, seen).clean(input).to_string();
     let document = dom_query::Document::fragment(clean);
     document.select("img:not([src])").remove();
     let body = document.html_root().inner_html().to_string();
-    if styles.is_empty() {
+    let out = if styles.is_empty() {
         body
     } else {
         format!("<style>{}</style>{body}", styles.join(" "))
-    }
+    };
+    (out, trackers)
 }
 
 /// Escapes plain text and keeps its line breaks, for text-only messages.
@@ -1004,5 +1225,251 @@ mod tests {
         ] {
             assert!(out.contains(needle), "missing {needle}: {out}");
         }
+    }
+
+    #[test]
+    fn detects_one_by_one_image() {
+        let cases = [
+            r#"<img src="https://cdn.example/p.gif" width="1" height="1">"#,
+            r#"<img src="http://cdn.example/p.gif" width="1px" height="1px">"#,
+            r#"<img src="https://cdn.example/p.gif" width="0" height="0">"#,
+            r#"<img src="https://cdn.example/p.gif" width="0.5px" height="0.5px">"#,
+            r#"<img src="https://cdn.example/p.gif" style="width: 1px; height: 1px">"#,
+            r#"<img src="https://cdn.example/p.gif" style="WIDTH: 0; HEIGHT: 0px !important">"#,
+            r#"<img src="https://cdn.example/p.gif" style="width:0.5px;height:1px!IMPORTANT">"#,
+            r#"<img src="https://cdn.example/p.gif" width="1" style="height: 1px">"#,
+        ];
+        for html in cases {
+            let out = sanitize_html_with(html, false);
+            assert!(out.remote_images, "{html}");
+            assert_eq!(out.trackers, 1, "{html}");
+        }
+
+        // Only one dimension or an inline style overriding to a real image size is not tiny.
+        let not_tiny = [
+            r#"<img src="https://cdn.example/a.png" width="1">"#,
+            r#"<img src="https://cdn.example/a.png" width="1" height="100">"#,
+            r#"<img src="https://cdn.example/a.png" width="2" height="2">"#,
+            r#"<img src="https://cdn.example/a.png" width="1" height="1" style="width: 600px; height: 200px">"#,
+            r#"<img src="https://cdn.example/a.png" width="1" height="1" style="width: 100%">"#,
+        ];
+        for html in not_tiny {
+            let out = sanitize_html_with(html, false);
+            assert!(out.remote_images, "{html}");
+            assert_eq!(out.trackers, 0, "{html}");
+        }
+    }
+
+    #[test]
+    fn detects_display_none_and_visibility_hidden() {
+        let hidden = [
+            r#"<img src="https://cdn.example/p.gif" style="display: none">"#,
+            r#"<img src="https://cdn.example/p.gif" style="DISPLAY : NONE !important">"#,
+            r#"<img src="https://cdn.example/p.gif" style="visibility: hidden !IMPORTANT">"#,
+            // Ancestor depth 1, 2, and 3.
+            r#"<div style="display:none"><img src="https://cdn.example/p.gif"></div>"#,
+            r#"<div style="visibility: hidden"><p><img src="https://cdn.example/p.gif"></p></div>"#,
+            r#"<div style="display: none !important"><span><p><img src="https://cdn.example/p.gif"></p></span></div>"#,
+        ];
+        for html in hidden {
+            let out = sanitize_html_with(html, false);
+            assert_eq!(out.trackers, 1, "{html}");
+            assert!(out.remote_images, "{html}");
+        }
+
+        // Ancestor at depth 4 is outside the inspected ancestor window.
+        let depth_four = r#"<div style="display: none"><div><span><p><img src="https://cdn.example/p.gif" width="40" height="40"></p></span></div></div>"#;
+        assert_eq!(sanitize_html_with(depth_four, false).trackers, 0);
+
+        // Overridden back to visible in the same style attribute is not hidden.
+        let visible =
+            r#"<img src="https://cdn.example/p.png" style="display: none; display: block">"#;
+        assert_eq!(sanitize_html_with(visible, false).trackers, 0);
+    }
+
+    #[test]
+    fn detects_listed_host_and_subdomain() {
+        let list = ["tracker.example"];
+        assert!(host_matches_list("tracker.example", list.iter().copied()));
+        assert!(host_matches_list(
+            "pixel.tracker.example",
+            list.iter().copied()
+        ));
+        assert!(host_matches_list(
+            "A.B.TRACKER.EXAMPLE.",
+            list.iter().copied()
+        ));
+        assert!(!host_matches_list(
+            "nottracker.example",
+            list.iter().copied()
+        ));
+        assert!(!host_matches_list(".tracker.example", list.iter().copied()));
+        assert!(!host_matches_list(
+            "tracker.example.org",
+            list.iter().copied()
+        ));
+
+        // End-to-end against bundled tracker_hosts.txt (exact host, subdomain, plain http).
+        let html = concat!(
+            r#"<img src="https://track.hubspot.com/open.gif" width="40" height="40">"#,
+            r#"<img src="http://pixel.emltrk.com/v1/abc.png" width="40" height="40">"#,
+            r#"<img src="https://notemltrk.com/photo.png" width="40" height="40">"#,
+        );
+        let out = sanitize_html_with(html, false);
+        assert!(out.remote_images);
+        assert_eq!(out.trackers, 2);
+    }
+
+    #[test]
+    fn normal_newsletter_images_are_not_counted() {
+        let html = concat!(
+            r#"<img src="https://cdn.example/banner.jpg" width="600" height="200" alt="Banner">"#,
+            r#"<img src="https://cdn.example/logo.png" style="width: 120px; height: 32px">"#,
+            r#"<img src="https://cdn.example/social.png" width="24" height="24">"#,
+        );
+        let out = sanitize_html_with(html, false);
+        assert!(out.remote_images);
+        assert_eq!(out.trackers, 0);
+    }
+
+    #[test]
+    fn data_images_are_never_counted() {
+        let html = concat!(
+            r#"<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="1" height="1">"#,
+            r#"<img src="data:image/png;base64,AAAA" style="display: none">"#,
+            r#"<img src="cid:pixel@example.com" width="1" height="1">"#,
+            r#"<img width="1" height="1">"#,
+        );
+        let out = sanitize_html_with(html, false);
+        assert!(!out.remote_images);
+        assert_eq!(out.trackers, 0);
+    }
+
+    #[test]
+    fn showing_images_removes_tracker_src_but_keeps_other_images() {
+        let html = concat!(
+            r#"<p>Hello</p>"#,
+            r#"<img src="https://cdn.example/photo.png" width="600" height="200" alt="Photo">"#,
+            r#"<img src="https://cdn.example/pixel.gif" width="1" height="1">"#,
+            r#"<div style="display: none"><img src="https://cdn.example/hidden.gif"></div>"#,
+            r#"<img src="https://open.emltrk.com/track.png" width="20" height="20">"#,
+        );
+        let out = sanitize_html_with(html, true);
+        assert!(out.remote_images);
+        assert_eq!(out.trackers, 3);
+        assert!(
+            out.html.contains(r#"src="https://cdn.example/photo.png""#),
+            "{}",
+            out.html
+        );
+        assert!(
+            out.html.contains(r#"referrerpolicy="no-referrer""#),
+            "{}",
+            out.html
+        );
+        for stripped in ["pixel.gif", "hidden.gif", "emltrk.com"] {
+            assert!(!out.html.contains(stripped), "{stripped}: {}", out.html);
+        }
+
+        // A message whose only remote image is a tracker still reports remote_images = true.
+        let tracker_only =
+            r#"<p>Hi</p><img src="https://cdn.example/open.gif" width="1" height="1">"#;
+        let shown = sanitize_html_with(tracker_only, true);
+        assert!(shown.remote_images);
+        assert_eq!(shown.trackers, 1);
+        assert!(!shown.html.contains("open.gif"), "{}", shown.html);
+        assert!(!shown.html.contains("<img"), "{}", shown.html);
+    }
+
+    #[test]
+    fn blocked_mode_reports_count_without_loading() {
+        let html = concat!(
+            r#"<img src="https://cdn.example/banner.png" width="600" height="200">"#,
+            r#"<img src="https://cdn.example/pixel.gif" width="1" height="1">"#,
+            r#"<img src="https://track.hubspot.com/t.png" width="20" height="20">"#,
+        );
+        let out = sanitize_html_with(html, false);
+        assert!(out.remote_images);
+        assert_eq!(out.trackers, 2);
+        assert!(!out.html.contains("cdn.example"), "{}", out.html);
+        assert!(!out.html.contains("hubspot.com"), "{}", out.html);
+        assert!(!out.html.contains("<img"), "{}", out.html);
+    }
+
+    #[test]
+    fn bundled_list_is_lowercase_and_unique() {
+        let entries: Vec<&str> = TRACKER_HOSTS_RAW
+            .lines()
+            .filter(|line| {
+                let trimmed = line.trim();
+                !trimmed.is_empty() && !trimmed.starts_with('#')
+            })
+            .collect();
+        assert!(!entries.is_empty(), "tracker_hosts.txt must not be empty");
+        for &entry in &entries {
+            assert_eq!(entry, entry.trim(), "unexpected whitespace in {entry:?}");
+            assert_eq!(
+                entry,
+                entry.to_ascii_lowercase(),
+                "host must be lowercase: {entry:?}"
+            );
+            assert!(
+                entry.contains('.'),
+                "host must contain at least one dot: {entry:?}"
+            );
+            for label in entry.split('.') {
+                assert!(
+                    !label.is_empty() && label.len() <= 63,
+                    "invalid label in {entry:?}"
+                );
+                assert!(
+                    label.starts_with(|c: char| c.is_ascii_alphanumeric())
+                        && label.ends_with(|c: char| c.is_ascii_alphanumeric()),
+                    "label must start and end with alphanumeric in {entry:?}"
+                );
+                assert!(
+                    label
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+                    "invalid character in {entry:?}"
+                );
+            }
+        }
+        for pair in entries.windows(2) {
+            assert!(
+                pair[0] < pair[1],
+                "tracker_hosts.txt must be strictly sorted and unique: {:?} vs {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    #[test]
+    fn signatures_skip_tracker_detection() {
+        let html = r#"<img src="https://ok.example/spacer.png" width="1" height="1">"#;
+        let out = sanitize_signature_html(html);
+        assert!(out.contains("https://ok.example/spacer.png"), "{out}");
+    }
+
+    #[test]
+    fn fixture_messages_report_trackers_and_keep_real_images_when_shown() {
+        let gh_blocked = sanitize_html_with(GITHUB, false);
+        assert!(gh_blocked.remote_images);
+        assert_eq!(gh_blocked.trackers, 1);
+
+        let gh_shown = sanitize_html_with(GITHUB, true);
+        assert!(gh_shown.remote_images);
+        assert_eq!(gh_shown.trackers, 1);
+        assert!(
+            gh_shown.html.contains("github.githubassets.com"),
+            "{}",
+            gh_shown.html
+        );
+        assert!(!gh_shown.html.contains("beacon"), "{}", gh_shown.html);
+
+        let nl_blocked = sanitize_html_with(NEWSLETTER, false);
+        assert!(nl_blocked.remote_images);
+        assert_eq!(nl_blocked.trackers, 1);
     }
 }

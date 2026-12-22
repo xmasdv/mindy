@@ -271,7 +271,7 @@ html: string,
 /**
  * Plain-text body, used for quoting replies.
  */
-text: string, attachments: Array<AttachmentInfo>, remoteImages: RemoteImages, seen: boolean, flagged: boolean, accountId: string, folder: string, uidValidity: number, uid: number, };
+text: string, attachments: Array<AttachmentInfo>, remoteImages: RemoteImages, trackersBlocked: number, seen: boolean, flagged: boolean, accountId: string, folder: string, uidValidity: number, uid: number, };
 export type AttachmentRef = { path: string, };
 export type ForwardAttachments = { message: MessageRef, indexes: Array<number>, };
 export type OutgoingMessage = { accountId: string, 

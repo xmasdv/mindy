@@ -32,6 +32,7 @@ function detailFor(uid: number, html: string, text = "Plain text body"): Message
     text,
     attachments: [],
     remoteImages: "none",
+    trackersBlocked: 0,
   } as unknown as MessageDetail;
 }
 
