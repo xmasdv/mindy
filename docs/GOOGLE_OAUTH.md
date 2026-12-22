@@ -21,17 +21,14 @@ Mindy's code already implements the flow: OAuth 2.0 with PKCE over a loopback re
 The official site is `mindy.email`, with its DNS on Cloudflare. (The site started on `mindy.becominds.com`; free shared domains were ruled out: `*.github.io` cannot be verified, and `is-a.dev` only accepts developer sites.)
 
 1. Cloudflare → **Add a domain** `mindy.email` (Free plan), then set the two Cloudflare nameservers at the registrar.
-2. Cloudflare → `mindy.email` → **DNS**, all records **DNS only** (grey cloud) so GitHub can issue the HTTPS certificate:
-   - `A` `@` → `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`
-   - `AAAA` `@` → `2606:50c0:8000::153`, `2606:50c0:8001::153`, `2606:50c0:8002::153`, `2606:50c0:8003::153`
-   - `CNAME` `www` → `xmasdv.github.io`
+2. No manual DNS records are needed for the site: it is a Cloudflare Worker (`web/wrangler.jsonc`, see `web/README.md`) with the custom domains `mindy.email` and `www.mindy.email`, and Cloudflare creates their DNS records and HTTPS certificate when the Worker is deployed. Delete any other `A`/`AAAA`/`CNAME` record on those names first.
 3. Old address: Cloudflare → `becominds.com` → make the `mindy` record **Proxied** (orange cloud) and add **Rules → Redirect Rules**: when hostname equals `mindy.becominds.com`, dynamic redirect to `concat("https://mindy.email", http.request.uri.path)`, status `301`, preserve query string. Installed copies of Mindy 1.6 and older link to the old privacy URL, so keep this redirect.
 
 ## 2. Publish the site on the domain
 
-1. `site/` is published by the **Pages** workflow (Settings → Pages → Source: **GitHub Actions**).
-2. Settings → Pages → **Custom domain** `mindy.email`, then **Enforce HTTPS** once the certificate is issued. Optional but recommended: verify `mindy.email` for your GitHub account (Settings → Pages → **Verified domains**, a `TXT` record) so nobody else can claim it on GitHub Pages.
-3. Keep the repository public. A private repository makes the URLs return 404, and Google withdraws the approval.
+1. `site/` is published by **Cloudflare Workers Builds** from `web/wrangler.jsonc` on every push to `main` (setup in `web/README.md`). Pull requests get a preview URL.
+2. Once `https://mindy.email/` answers, disable GitHub Pages (Settings → Pages) and delete `.github/workflows/pages.yml`; `mindy.becominds.com` keeps working through the Cloudflare redirect above.
+3. Keep the site online: if `https://mindy.email/` or `/privacy.html` stops answering, Google withdraws the approval.
 
 ## 3. Verify the domain in Search Console
 
