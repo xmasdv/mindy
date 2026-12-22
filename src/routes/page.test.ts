@@ -10,8 +10,10 @@ import { modals } from "#lib/modal-state.svelte";
 import { ui } from "#lib/ui.svelte";
 import type { Account } from "#lib/types";
 import Page from "./+page.svelte";
+import { printMessageNow } from "#lib/message-actions";
 
 vi.mock("#lib/locale.svelte", () => ({ tr: (en: string) => en, currentLocale: () => "en" }));
+vi.mock("#lib/message-actions", async (importOriginal) => ({ ...(await importOriginal<typeof import("#lib/message-actions")>()), printMessageNow: vi.fn(() => Promise.resolve()) }));
 
 beforeEach(() => {
   localStorage.clear();
@@ -108,6 +110,45 @@ describe("the page owns the one permanent-delete confirmation", () => {
     expect(ui.settingsOpen).toBe(true);
     expect(screen.getByRole("dialog", { name: "Settings", hidden: true })).toBeTruthy();
     ui.settingsOpen = false;
+  });
+});
+
+describe("Ctrl+P prints the open message", () => {
+  beforeEach(() => {
+    mail.accounts.items = [{
+      id: "a",
+      email: "ada@example.com",
+      username: "ada@example.com",
+      displayName: "Ada",
+      imap: { host: "imap.example.com", port: 993, security: "tls" },
+      smtp: { host: "smtp.example.com", port: 465, security: "tls" },
+    } as Account];
+    const row = live("a", "INBOX", 7, 1, { seen: true, subject: "Plan" });
+    mail.list.current = { accountId: "a", folder: "INBOX" };
+    mail.list.messages = [row];
+    mail.reader.openKey = rowKey(row);
+    mail.reader.openRef = { accountId: "a", folder: "INBOX", uidValidity: 1, uid: 7 };
+    mail.reader.detail = { accountId: "a", folder: "INBOX", uidValidity: 1, uid: 7, subject: "Plan", from: [], to: [], cc: [], replyTo: [], date: null, messageId: null, references: [], html: "", text: "body", attachments: [], remoteImages: "none", trackersBlocked: 0 } as never;
+  });
+
+  it("prints the message open in the reader", async () => {
+    const user = userEvent.setup();
+    render(Page);
+    await tick();
+    await user.keyboard("{Control>}p{/Control}");
+    expect(printMessageNow).toHaveBeenCalledWith(expect.objectContaining({ accountId: "a", uid: 7 }));
+  });
+
+  it("does not print while typing in a field", async () => {
+    const user = userEvent.setup();
+    render(Page);
+    await tick();
+    const field = document.createElement("textarea");
+    document.body.append(field);
+    field.focus();
+    await user.keyboard("{Control>}p{/Control}");
+    field.remove();
+    expect(printMessageNow).not.toHaveBeenCalled();
   });
 });
 
